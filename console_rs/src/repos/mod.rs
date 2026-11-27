@@ -2,6 +2,7 @@
 
 pub mod advisor;
 pub mod agents;
+pub mod changes;
 pub mod chat;
 pub mod evidence;
 pub mod governance;

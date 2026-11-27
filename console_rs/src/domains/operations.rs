@@ -30,7 +30,7 @@ use crate::{
 
 const TEMPLATE: &str = include_str!("../../templates/operations.html");
 
-const PANELS: [&str; 18] = [
+const PANELS: [&str; 20] = [
     "live",
     "gpu",
     "incidents",
@@ -48,6 +48,8 @@ const PANELS: [&str; 18] = [
     "background-tasks",
     "scheduled-continuations",
     "provision",
+    "change-requests",
+    "change-calendar",
     "onboarding",
 ];
 
@@ -2124,8 +2126,8 @@ mod tests {
     }
 
     #[test]
-    fn operations_registers_all_18_panels() {
-        assert_eq!(panel_ids().len(), 18);
+    fn operations_registers_all_20_panels() {
+        assert_eq!(panel_ids().len(), 20);
         let mut unique = std::collections::BTreeSet::new();
         for panel in panel_ids() {
             assert!(unique.insert(*panel), "duplicate panel id: {panel}");
@@ -2133,7 +2135,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn operations_page_renders_all_18_panels_without_legacy_links() -> Result<(), String> {
+    async fn operations_page_renders_all_20_panels_without_legacy_links() -> Result<(), String> {
         let app = build_router(offline_state());
         let req = Request::builder()
             .uri("/operations")

@@ -594,10 +594,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unscoped_enables_all_65_panels() {
+    fn unscoped_enables_all_68_panels() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 65);
+        assert_eq!(p.enabled_panels.len(), 68);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
     }

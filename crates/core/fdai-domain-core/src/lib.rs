@@ -1,3 +1,5 @@
+pub mod change_verification;
+pub mod change_management;
 pub mod azure_iam_catalog;
 pub mod migrated;
 pub mod causal_ontology;

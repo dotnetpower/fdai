@@ -304,11 +304,17 @@
       font-size: 12.5px;
       color: var(--cs-text-soft);
     }
+    .lin-workbench {
+      grid-template-columns: 248px minmax(0, 1fr) !important;
+    }
+    .lin-workbench > .lin-inspector:not(.is-float-open) {
+      display: none !important;
+    }
     .lin-webgl-host {
       position: relative;
       width: 100%;
-      height: 540px;
-      min-height: 460px;
+      height: 580px;
+      min-height: 480px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
@@ -338,7 +344,7 @@
       padding: 6px 8px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
-      background: color-mix(in srgb, var(--cs-card) 92%, transparent);
+      background: color-mix(in srgb, var(--cs-card) 94%, transparent);
       backdrop-filter: blur(6px);
       font-size: 12px;
     }
@@ -354,7 +360,7 @@
       padding: 5px 10px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
-      background: color-mix(in srgb, var(--cs-card) 92%, transparent);
+      background: color-mix(in srgb, var(--cs-card) 94%, transparent);
       font-size: 12px;
       color: var(--cs-text-soft);
       pointer-events: none;
@@ -365,7 +371,7 @@
       position: absolute;
       z-index: 5;
       pointer-events: none;
-      max-width: 300px;
+      max-width: 320px;
       padding: 7px 10px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
@@ -374,6 +380,75 @@
       box-shadow: var(--cs-shadow-md);
       font-size: 12px;
       line-height: 1.4;
+    }
+    .lin-wheel-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 46px;
+      transform: translateX(-50%);
+      z-index: 6;
+      pointer-events: none;
+      padding: 7px 14px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: 999px;
+      background: var(--cs-card);
+      color: var(--cs-text);
+      box-shadow: var(--cs-shadow-md);
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .lin-acc-group {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      margin-bottom: 6px;
+      overflow: hidden;
+    }
+    .lin-acc-group > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+    }
+    .lin-acc-group > summary::-webkit-details-marker { display: none; }
+    .lin-acc-group > summary:hover { background: var(--cs-shade); }
+    .lin-acc-body {
+      padding: 4px 6px 6px 10px;
+      display: grid;
+      gap: 4px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .lin-acc-sub {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+    }
+    .lin-acc-sub > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text);
+    }
+    .lin-acc-sub > summary::-webkit-details-marker { display: none; }
+    .lin-acc-sub > summary:hover { background: var(--cs-shade); }
+    .lin-acc-leaves {
+      padding: 4px 6px 6px;
+      display: grid;
+      gap: 3px;
+      border-top: 1px solid var(--cs-hairline-soft);
     }
     .gov-textarea {
       width: 100%;
@@ -707,7 +782,7 @@
 <nav class="hub-tabs" role="tablist" aria-label="거버넌스 메뉴 허브">
   <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="rules"><span>운영 규칙</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="ontology"><span>온톨로지</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
-  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="blast-radius"><span>변경 영향 분석</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
+  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="blast-radius"><span>변경 영향 분석</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-builder"><span>자동화 편집기</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="knowledge"><span>지식 관리</span><span class="tab-count" aria-label="하위 메뉴 5개">5</span></button>
 </nav>
@@ -723,6 +798,7 @@
 <div class="subtab-bar" data-subtab-group="blast-radius" hidden><div class="seg-group" role="tablist" aria-label="blast-radius 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="blast-radius" data-hub-owner="blast-radius" data-panel-title="변경 영향 분석">변경 영향 분석</button>
   <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="promotion-gates" data-hub-owner="blast-radius" data-panel-title="자동화 적용 심사">자동화 적용 심사</button>
+  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-policies" data-hub-owner="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그">변경 정책 · 표준 카탈로그</button>
 </div></div>
 <div class="subtab-bar" data-subtab-group="knowledge" hidden><div class="seg-group" role="tablist" aria-label="knowledge 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="knowledge" data-hub-owner="knowledge" data-panel-title="지식 관리">지식 관리</button>
@@ -1335,31 +1411,32 @@
             <span class="is-focus">④ 온톨로지 인스턴스</span>
             <span>⑤ 규칙 · 이벤트 · 감사</span>
           </div>
-          <div class="lin-canvas-viewport svg-graph-stage" id="linCanvasViewport">
-            <div class="lin-webgl-host" id="linWebglHost" hidden>
-              <canvas class="lin-webgl-canvas" id="linWebglCanvas" aria-label="온톨로지 전체 노드 데이터 계통 WebGL 그래프"></canvas>
+          <div class="lin-canvas-viewport" id="linCanvasViewport">
+            <div class="lin-webgl-host" id="linWebglHost">
+              <canvas class="lin-webgl-canvas" id="linWebglCanvas" aria-label="온톨로지 데이터 계통 연속 Semantic Zoom WebGL 그래프"></canvas>
               <canvas class="lin-label-canvas" id="linLabelCanvas" aria-hidden="true"></canvas>
-              <div class="lin-webgl-hud" role="toolbar" aria-label="데이터 계통 WebGL 제어">
-                <div class="seg-group" role="group" aria-label="노드 표시 모드">
-                  <button type="button" class="seg-btn is-active" id="linModeFullBtn" data-lin-graph-mode="full" aria-pressed="true">전체 노드 (WebGL)</button>
-                  <button type="button" class="seg-btn" id="linModeClusterBtn" data-lin-graph-mode="clustered" aria-pressed="false">클러스터 요약</button>
+              <div class="lin-webgl-hud" role="toolbar" aria-label="데이터 계통 WebGL Semantic Zoom 제어">
+                <div class="seg-group" role="group" aria-label="확대 계층 빠른 이동">
+                  <button type="button" class="seg-btn is-active" id="linLod1Btn" data-lin-lod="1" data-lin-graph-mode="clustered" aria-pressed="true">L1 개념</button>
+                  <button type="button" class="seg-btn" id="linLod2Btn" data-lin-lod="2" aria-pressed="false">L2 유형</button>
+                  <button type="button" class="seg-btn" id="linLod3Btn" data-lin-lod="3" data-lin-graph-mode="full" aria-pressed="false">L3 전체 상세</button>
                 </div>
                 <button type="button" class="cs-btn cs-btn-sm" id="linZoomInBtn" aria-label="확대">+</button>
                 <button type="button" class="cs-btn cs-btn-sm" id="linZoomOutBtn" aria-label="축소">−</button>
                 <button type="button" class="cs-btn cs-btn-sm" id="linZoomFitBtn">전체 맞춤</button>
-                <span class="cs-badge tone-live" id="linWebglStatsBadge"><span class="cs-dot"></span>WebGL 준비</span>
+                <span class="cs-badge tone-live" id="linWebglStatsBadge"><span class="cs-dot"></span>L1 개념 · 100%</span>
               </div>
               <div class="lin-webgl-legend" aria-hidden="true">
                 <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#0ea5e9"></span>① 원천</span>
                 <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#6366f1"></span>② 스냅샷</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#8b5cf6"></span>③ 유형 클러스터</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#10b981"></span>④ 전체 리소스</span>
+                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#8b5cf6"></span>③ 개념·유형</span>
+                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#10b981"></span>④ 상세 인스턴스</span>
                 <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#f59e0b"></span>⑤ 감사 원장</span>
-                <span>드래그 이동 · 휠 확대/축소 · 클릭 시 상/하류 계통 추적</span>
+                <span><strong>Ctrl + 스크롤</strong> 확대·축소 (자동 상세 전환) · 드래그 이동 · 클릭 확장/추적</span>
               </div>
+              <div class="lin-wheel-toast" id="linWheelToast" role="status" aria-live="polite" hidden>Ctrl + 스크롤로 확대·축소하세요 (확대 시 개념 → 유형 → 전체 리소스로 자동 확장)</div>
               <div class="lin-webgl-tip" id="linWebglTip" hidden></div>
             </div>
-            <svg class="graph-canvas-svg" id="linStageSvg" style="width:100%;height:auto;max-height:500px" viewBox="0 0 1200 440" role="img" aria-label="원천 소스부터 FDAI 파이프라인을 거쳐 온톨로지 인스턴스 및 감사 원장까지 연결되는 5단계 데이터 계통 그래프"></svg>
           </div>
         </div>
 
@@ -2086,6 +2163,42 @@
           <li class="gov-timeline-item"><strong>11-24 22:10 · aks.spot_node_drain</strong><span class="cell-muted">즉시 회수(Recall) 발동 → Shadow 강등 봉인 (sha256:4a9c..e1)</span></li>
           <li class="gov-timeline-item"><strong>11-20 11:05 · redis.stale_key_evict</strong><span class="cell-muted">Enforce 승격 완료 · 승인자 sre-lead@corp</span></li>
         </ul>
+      </div>
+    </aside>
+  </section>
+</section>
+<section class="panel-view" data-panel-id="change-policies" data-hub-root="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그" data-panel-summary="Multimodal Change Model(Standard/Normal/Emergency), Standard Change 카탈로그, Freeze/Active Incident Hold 정책, CI/CD 게이팅 및 ServiceNow/JSM 양방향 브리지" hidden>
+  <div class="gov-note-bar" style="margin-bottom:12px">
+    <span><strong>단일 리스크 판단 원칙</strong>: 모든 Change Model은 <code class="inline-code">rule-catalog/risk-classification.yaml</code> 및 6축 RiskGate 상한에 단일 매핑되며, 외부 ITSM(ServiceNow/JSM) 승인은 A4 거부나 7대 안전장치를 우회할 수 없습니다.</span>
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow → Enforce 승격 필수</span>
+  </div>
+  <section class="split-2to1" aria-label="표준 변경 카탈로그 및 게이트 정책">
+    <div class="surface-card">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Standard Change 사전 승인 카탈로그</h3>
+          <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기반 — Enforce 승격 + Change Success Score 임계치 + Dry-Run 통과 시에만 T0/T1 자동 승인을 허용합니다.</p>
+        </div>
+        <span class="cs-badge tone-neutral" id="govChgPolicyStatusBadge"><span class="cs-dot"></span>카탈로그 기본값</span>
+      </div>
+      <div id="govStdTemplateList" style="display:grid;gap:8px;margin-top:8px;">
+        <div class="insp-card">
+          <div class="insp-kv"><strong>std.tls-cert-rotation</strong><span class="cs-badge tone-human">A2 · Shadow · Score ≥ 92%</span></div>
+          <div class="insp-kv"><strong>std.nonprod-autoscale-tuning</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
+          <div class="insp-kv"><strong>std.change-summary-publish</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
+        </div>
+      </div>
+    </div>
+    <aside class="surface-card" aria-label="외부 ITSM 및 CI/CD 배포 게이팅 정책">
+      <div class="card-head"><h3 class="card-title">CI/CD 게이팅 · 외부 ITSM 브리지</h3></div>
+      <div class="insp-kv"><span>CI/CD 배포 게이트</span><strong>GitHub · Azure DevOps · GitLab</strong></div>
+      <div class="insp-kv"><span>양방향 ITSM 브리지</span><strong>ServiceNow · Jira Service Mgmt</strong></div>
+      <div class="insp-kv"><span>Active Incident Hold</span><span class="cs-badge tone-live">Sev1/Sev2 자동 보류</span></div>
+      <div class="insp-kv"><span>Emergency 예외</span><strong>Quorum ≥ 2 + 사후 PIR 강제</strong></div>
+      <div style="display:grid;gap:6px;margin-top:8px;">
+        <a class="insp-action-item" href="/operations/change-requests"><span>변경 요청 보드 열기</span><span>→</span></a>
+        <a class="insp-action-item" href="/operations/change-calendar"><span>변경 캘린더 · Freeze 창 보기</span><span>→</span></a>
+        <a class="insp-action-item" href="/settings/integrations"><span>ServiceNow · JSM 연동 설정</span><span>→</span></a>
       </div>
     </aside>
   </section>
@@ -5385,6 +5498,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       "architecture": "/api/v4/governance/architecture",
       "blast-radius": "/api/v4/governance/blast-radius",
       "promotion-gates": "/api/v4/governance/promotion-gates",
+      "change-policies": "/api/v4/changes/policies",
       "workflow-builder": "/api/v4/governance/workflows",
       "knowledge": "/api/v4/governance/knowledge",
       "github": "/api/v4/governance/knowledge/github",
@@ -8215,7 +8329,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     }
 
-    /* ── 9c-webgl. Pure WebGL2 (+ 2D Canvas Fallback + HiDPI Korean Labels) Full-Node Lineage Graph ── */
+    /* ── 9c-webgl. Single-Canvas Pure WebGL2 (+ 2D Fallback) 3-Level Continuous Semantic Zoom Lineage ── */
     const linGraphState = {
       mode: "full",
       cache: new Map(),
@@ -8224,11 +8338,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       edges: [],
       outAdj: [],
       inAdj: [],
+      childrenByParent: new Map(),
       types: [],
       edgeKinds: [],
       camX: 0.5,
       camY: 0.5,
       zoom: 1.0,
+      animRaf: 0,
       selectedIdx: -1,
       hoveredIdx: -1,
       highlightNodes: new Set(),
@@ -8251,6 +8367,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       dragCamX: 0.5,
       dragCamY: 0.5,
       lastRenderMs: 0,
+      wheelToastTimer: 0,
       wired: false,
       reqSeq: 0
     };
@@ -8258,15 +8375,28 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     const LIN_STAGE_COLORS = [
       [0.055, 0.647, 0.914], // 0: source (#0ea5e9)
       [0.388, 0.400, 0.945], // 1: snapshot (#6366f1)
-      [0.545, 0.361, 0.965], // 2: cluster (#8b5cf6)
+      [0.545, 0.361, 0.965], // 2: domain/type (#8b5cf6)
       [0.063, 0.725, 0.506], // 3: resource (#10b981)
       [0.961, 0.620, 0.043]  // 4: audit (#f59e0b)
     ];
 
-    function compileWebGlShader(gl, type, src) {
+    function smoothstep01(edge0, edge1, x) {
+      const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function currentLineageLodInfo(z) {
+      const l2Alpha = smoothstep01(1.30, 1.75, z);
+      const l3Alpha = smoothstep01(2.35, 2.95, z);
+      const activeLod = z >= 2.55 ? 3 : (z >= 1.45 ? 2 : 1);
+      const label = activeLod === 1 ? "L1 개념 조망" : (activeLod === 2 ? "L2 유형 확장" : "L3 상세 인스턴스");
+      return { activeLod, label, l2Alpha, l3Alpha };
+    }
+
+    function compileWebGlShader(gl, type, srcCode) {
       const sh = gl.createShader(type);
       if (!sh) return null;
-      gl.shaderSource(sh, src);
+      gl.shaderSource(sh, srcCode);
       gl.compileShader(sh);
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
         gl.deleteShader(sh);
@@ -8329,7 +8459,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           void main() {
             vec2 p = (aPos - uCam) * uZoom * 2.0;
             gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
-            gl_PointSize = clamp(aSize * sqrt(uZoom) * uDpr, 3.0 * uDpr, 36.0 * uDpr);
+            gl_PointSize = clamp(aSize * uDpr, 3.0 * uDpr, 44.0 * uDpr);
             vColor = aColor;
           }`;
         const nodeFs = `#version 300 es
@@ -8340,9 +8470,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
             vec2 c = gl_PointCoord - vec2(0.5);
             float d = length(c);
             if (d > 0.5) discard;
-            float aa = smoothstep(0.5, 0.41, d);
-            float ring = smoothstep(0.36, 0.44, d);
-            vec3 col = mix(vColor.rgb, vColor.rgb * 0.72, ring * 0.45);
+            float aa = smoothstep(0.5, 0.42, d);
+            float ring = smoothstep(0.35, 0.44, d);
+            vec3 col = mix(vColor.rgb, vColor.rgb * 0.68, ring * 0.45);
             outColor = vec4(col, vColor.a * aa);
           }`;
         const ep = createWebGlProgram(gl, edgeVs, edgeFs);
@@ -8373,6 +8503,39 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         ((sx / Math.max(1, w)) - 0.5) / linGraphState.zoom + linGraphState.camX,
         ((sy / Math.max(1, h)) - 0.5) / linGraphState.zoom + linGraphState.camY
       ];
+    }
+
+    function animateLineageCamera(targetX, targetY, targetZoom, durationMs) {
+      if (linGraphState.animRaf) window.cancelAnimationFrame(linGraphState.animRaf);
+      const x0 = linGraphState.camX;
+      const y0 = linGraphState.camY;
+      const z0 = linGraphState.zoom;
+      const tStart = performance.now();
+      const dur = Math.max(120, durationMs || 300);
+      const step = (now) => {
+        const u = Math.min(1, (now - tStart) / dur);
+        const ease = 1 - Math.pow(1 - u, 3);
+        linGraphState.camX = x0 + (targetX - x0) * ease;
+        linGraphState.camY = y0 + (targetY - y0) * ease;
+        linGraphState.zoom = z0 + (targetZoom - z0) * ease;
+        renderLineageWebGlFrame();
+        if (u < 1) {
+          linGraphState.animRaf = window.requestAnimationFrame(step);
+        } else {
+          linGraphState.animRaf = 0;
+        }
+      };
+      linGraphState.animRaf = window.requestAnimationFrame(step);
+    }
+
+    function flashLineageWheelToast() {
+      const toast = document.getElementById("linWheelToast");
+      if (!toast) return;
+      toast.hidden = false;
+      window.clearTimeout(linGraphState.wheelToastTimer);
+      linGraphState.wheelToastTimer = window.setTimeout(() => {
+        toast.hidden = true;
+      }, 1900);
     }
 
     function computeLineageHighlightSet() {
@@ -8414,12 +8577,34 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     }
 
+    function nodeLodAlpha(n, lodInfo, hasSel) {
+      if (hasSel && linGraphState.highlightNodes.has(n.idx)) return 1.0;
+      if (linGraphState.searchMatches.has(n.idx)) return 1.0;
+      if (n.lod === 1) {
+        // Keep stage 0/1 always crisp; soften L1 domain/audit hubs slightly when deeply zoomed into L2/L3
+        if (n.stage === 2 || n.stage === 4) {
+          return 1.0 - 0.55 * lodInfo.l2Alpha;
+        }
+        return 1.0;
+      }
+      if (n.lod === 2) return lodInfo.l2Alpha;
+      return lodInfo.l3Alpha;
+    }
+
     function scheduleLineageRender() {
       if (linGraphState.rafPending) return;
       linGraphState.rafPending = true;
       window.requestAnimationFrame(() => {
         linGraphState.rafPending = false;
         renderLineageWebGlFrame();
+      });
+    }
+
+    function syncLineageLodButtons(activeLod) {
+      document.querySelectorAll("[data-lin-lod]").forEach((btn) => {
+        const on = Number(btn.getAttribute("data-lin-lod")) === activeLod;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
       });
     }
 
@@ -8433,7 +8618,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const t0 = performance.now();
       const rect = host.getBoundingClientRect();
       const cssW = Math.max(320, Math.round(rect.width || 960));
-      const cssH = Math.max(360, Math.round(rect.height || 540));
+      const cssH = Math.max(400, Math.round(rect.height || 580));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pxW = Math.round(cssW * dpr);
       const pxH = Math.round(cssH * dpr);
@@ -8448,11 +8633,20 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
 
       const nodes = linGraphState.nodes;
       const edges = linGraphState.edges;
+      const lodInfo = currentLineageLodInfo(linGraphState.zoom);
+      syncLineageLodButtons(lodInfo.activeLod);
       const hasSel = linGraphState.selectedIdx >= 0;
       const hasSearch = linGraphState.searchMatches.size > 0;
       const hiNodes = linGraphState.highlightNodes;
       const hiEdges = linGraphState.highlightEdges;
       const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+
+      // Compute visible world bounds for viewport culling (keeps L3 super fast!)
+      const [wMinX, wMinY] = linScreenToWorld(-40, -40, cssW, cssH);
+      const [wMaxX, wMaxY] = linScreenToWorld(cssW + 40, cssH + 40, cssW, cssH);
+
+      let visibleNodeCount = 0;
+      let visibleEdgeCount = 0;
 
       if (linGraphState.backend === "webgl2" && linGraphState.gl) {
         const gl = linGraphState.gl;
@@ -8462,177 +8656,256 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-        // 1. Draw all edges in 1 GPU call
-        const edgeData = new Float32Array(edges.length * 12);
-        let eOff = 0;
+        // 1. Build smooth Bézier polylines for L1/L2 edges + straight lines for L3 viewport edges
+        const edgeVerts = [];
         for (let i = 0; i < edges.length; i += 1) {
           const e = edges[i];
+          const eLod = Number(e[3] || 1);
+          const isHi = hiEdges.has(i);
+          let lodA = eLod === 1 ? (1.0 - 0.55 * lodInfo.l2Alpha) : (eLod === 2 ? lodInfo.l2Alpha : lodInfo.l3Alpha);
+          if (isHi) lodA = 1.0;
+          if (lodA < 0.03) continue;
+
           const a = nodes[e[0]];
           const b = nodes[e[1]];
           if (!a || !b) continue;
-          const isHi = hiEdges.has(i);
-          let r = isDark ? 0.58 : 0.35;
-          let g = isDark ? 0.64 : 0.42;
-          let bl = isDark ? 0.72 : 0.52;
-          let alpha = hasSel ? (isHi ? 0.88 : 0.04) : (linGraphState.mode === "full" ? 0.14 : 0.32);
+          if ((a.x < wMinX && b.x < wMinX) || (a.x > wMaxX && b.x > wMaxX) || (a.y < wMinY && b.y < wMinY) || (a.y > wMaxY && b.y > wMaxY)) {
+            continue;
+          }
+          visibleEdgeCount += 1;
+
+          const baseAlpha = eLod === 1 ? 0.46 : (eLod === 2 ? 0.28 : 0.16);
+          let alpha = hasSel ? (isHi ? 0.90 : 0.03) : (baseAlpha * lodA);
+          let r = isDark ? 0.56 : 0.38;
+          let g = isDark ? 0.64 : 0.46;
+          let bl = isDark ? 0.76 : 0.58;
           if (isHi) {
             r = 0.055; g = 0.647; bl = 0.914;
+          } else if (eLod === 1) {
+            const sc = LIN_STAGE_COLORS[a.stage] || LIN_STAGE_COLORS[2];
+            r = sc[0]; g = sc[1]; bl = sc[2];
           }
-          edgeData[eOff++] = a.x; edgeData[eOff++] = a.y;
-          edgeData[eOff++] = r; edgeData[eOff++] = g; edgeData[eOff++] = bl; edgeData[eOff++] = alpha;
-          edgeData[eOff++] = b.x; edgeData[eOff++] = b.y;
-          edgeData[eOff++] = r; edgeData[eOff++] = g; edgeData[eOff++] = bl; edgeData[eOff++] = alpha;
-        }
-        gl.useProgram(linGraphState.glEdgeProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, linGraphState.glEdgeBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, edgeData.subarray(0, eOff), gl.DYNAMIC_DRAW);
-        const ePosLoc = gl.getAttribLocation(linGraphState.glEdgeProg, "aPos");
-        const eColLoc = gl.getAttribLocation(linGraphState.glEdgeProg, "aColor");
-        gl.enableVertexAttribArray(ePosLoc);
-        gl.vertexAttribPointer(ePosLoc, 2, gl.FLOAT, false, 24, 0);
-        gl.enableVertexAttribArray(eColLoc);
-        gl.vertexAttribPointer(eColLoc, 4, gl.FLOAT, false, 24, 8);
-        gl.uniform2f(gl.getUniformLocation(linGraphState.glEdgeProg, "uCam"), linGraphState.camX, linGraphState.camY);
-        gl.uniform1f(gl.getUniformLocation(linGraphState.glEdgeProg, "uZoom"), linGraphState.zoom);
-        gl.drawArrays(gl.LINES, 0, eOff / 6);
 
-        // 2. Draw all nodes in 1 GPU call
-        const nodeData = new Float32Array(nodes.length * 7);
-        let nOff = 0;
+          if (eLod <= 2 || isHi) {
+            // Smooth 10-segment cubic Bézier curve for concept & type flows
+            const segs = 10;
+            const dx = (b.x - a.x) * 0.45;
+            const c1x = a.x + dx, c1y = a.y;
+            const c2x = b.x - dx, c2y = b.y;
+            let px = a.x, py = a.y;
+            for (let s = 1; s <= segs; s += 1) {
+              const t = s / segs;
+              const mt = 1 - t;
+              const nx = mt * mt * mt * a.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * b.x;
+              const ny = mt * mt * mt * a.y + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t * t * t * b.y;
+              edgeVerts.push(px, py, r, g, bl, alpha, nx, ny, r, g, bl, alpha);
+              px = nx; py = ny;
+            }
+          } else {
+            edgeVerts.push(a.x, a.y, r, g, bl, alpha, b.x, b.y, r, g, bl, alpha);
+          }
+        }
+        if (edgeVerts.length) {
+          const edgeArr = new Float32Array(edgeVerts);
+          gl.useProgram(linGraphState.glEdgeProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, linGraphState.glEdgeBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, edgeArr, gl.DYNAMIC_DRAW);
+          const ePosLoc = gl.getAttribLocation(linGraphState.glEdgeProg, "aPos");
+          const eColLoc = gl.getAttribLocation(linGraphState.glEdgeProg, "aColor");
+          gl.enableVertexAttribArray(ePosLoc);
+          gl.vertexAttribPointer(ePosLoc, 2, gl.FLOAT, false, 24, 0);
+          gl.enableVertexAttribArray(eColLoc);
+          gl.vertexAttribPointer(eColLoc, 4, gl.FLOAT, false, 24, 8);
+          gl.uniform2f(gl.getUniformLocation(linGraphState.glEdgeProg, "uCam"), linGraphState.camX, linGraphState.camY);
+          gl.uniform1f(gl.getUniformLocation(linGraphState.glEdgeProg, "uZoom"), linGraphState.zoom);
+          gl.drawArrays(gl.LINES, 0, edgeArr.length / 6);
+        }
+
+        // 2. Build visible LOD nodes (single GPU draw call)
+        const nodeVerts = [];
         for (let i = 0; i < nodes.length; i += 1) {
           const n = nodes[i];
+          const lodA = nodeLodAlpha(n, lodInfo, hasSel);
+          if (lodA < 0.04) continue;
+          if (n.x < wMinX || n.x > wMaxX || n.y < wMinY || n.y > wMaxY) continue;
+          visibleNodeCount += 1;
+
           const baseCol = LIN_STAGE_COLORS[n.stage] || LIN_STAGE_COLORS[3];
           const isSel = i === linGraphState.selectedIdx;
           const isHov = i === linGraphState.hoveredIdx;
           const isHi = hiNodes.has(i);
           const isMatch = linGraphState.searchMatches.has(i);
-          let sz = n.stage === 3 ? 5.5 : (n.stage === 2 ? Math.min(18, 9 + Math.log2(Math.max(1, n.count)) * 1.4) : 12.5);
-          if (isSel || isHov) sz = Math.max(sz + 5, 16);
-          else if (isMatch) sz = Math.max(sz + 3, 12);
+
+          let sz = n.lod === 1
+            ? Math.min(28, 15 + Math.log2(Math.max(1, n.count)) * 1.4)
+            : (n.lod === 2 ? Math.min(18, 9 + Math.log2(Math.max(1, n.count)) * 1.1) : (5.5 + Math.min(5, linGraphState.zoom * 0.9)));
+          if (isSel || isHov) sz = Math.max(sz + 5, 18);
+          else if (isMatch) sz = Math.max(sz + 3, 13);
+
           let r = baseCol[0], g = baseCol[1], bl = baseCol[2];
-          let alpha = 0.92;
-          if (hasSel && !isHi) alpha = 0.14;
-          if (hasSearch && !isMatch && !isSel) alpha = Math.min(alpha, 0.20);
+          let alpha = 0.94 * lodA;
+          if (hasSel && !isHi) alpha *= 0.14;
+          if (hasSearch && !isMatch && !isSel) alpha *= 0.22;
           if (isSel) { r = 0.937; g = 0.267; bl = 0.267; alpha = 1.0; }
           else if (isMatch) { r = 0.961; g = 0.620; bl = 0.043; alpha = 1.0; }
-          nodeData[nOff++] = n.x; nodeData[nOff++] = n.y;
-          nodeData[nOff++] = sz;
-          nodeData[nOff++] = r; nodeData[nOff++] = g; nodeData[nOff++] = bl; nodeData[nOff++] = alpha;
+
+          nodeVerts.push(n.x, n.y, sz, r, g, bl, alpha);
         }
-        gl.useProgram(linGraphState.glNodeProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, linGraphState.glNodeBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, nodeData.subarray(0, nOff), gl.DYNAMIC_DRAW);
-        const nPosLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aPos");
-        const nSzLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aSize");
-        const nColLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aColor");
-        gl.enableVertexAttribArray(nPosLoc);
-        gl.vertexAttribPointer(nPosLoc, 2, gl.FLOAT, false, 28, 0);
-        gl.enableVertexAttribArray(nSzLoc);
-        gl.vertexAttribPointer(nSzLoc, 1, gl.FLOAT, false, 28, 8);
-        gl.enableVertexAttribArray(nColLoc);
-        gl.vertexAttribPointer(nColLoc, 4, gl.FLOAT, false, 28, 12);
-        gl.uniform2f(gl.getUniformLocation(linGraphState.glNodeProg, "uCam"), linGraphState.camX, linGraphState.camY);
-        gl.uniform1f(gl.getUniformLocation(linGraphState.glNodeProg, "uZoom"), linGraphState.zoom);
-        gl.uniform1f(gl.getUniformLocation(linGraphState.glNodeProg, "uDpr"), dpr);
-        gl.drawArrays(gl.POINTS, 0, nOff / 7);
+        if (nodeVerts.length) {
+          const nodeArr = new Float32Array(nodeVerts);
+          gl.useProgram(linGraphState.glNodeProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, linGraphState.glNodeBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, nodeArr, gl.DYNAMIC_DRAW);
+          const nPosLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aPos");
+          const nSzLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aSize");
+          const nColLoc = gl.getAttribLocation(linGraphState.glNodeProg, "aColor");
+          gl.enableVertexAttribArray(nPosLoc);
+          gl.vertexAttribPointer(nPosLoc, 2, gl.FLOAT, false, 28, 0);
+          gl.enableVertexAttribArray(nSzLoc);
+          gl.vertexAttribPointer(nSzLoc, 1, gl.FLOAT, false, 28, 8);
+          gl.enableVertexAttribArray(nColLoc);
+          gl.vertexAttribPointer(nColLoc, 4, gl.FLOAT, false, 28, 12);
+          gl.uniform2f(gl.getUniformLocation(linGraphState.glNodeProg, "uCam"), linGraphState.camX, linGraphState.camY);
+          gl.uniform1f(gl.getUniformLocation(linGraphState.glNodeProg, "uZoom"), linGraphState.zoom);
+          gl.uniform1f(gl.getUniformLocation(linGraphState.glNodeProg, "uDpr"), dpr);
+          gl.drawArrays(gl.POINTS, 0, nodeArr.length / 7);
+        }
       } else if (linGraphState.ctx2d) {
-        // Automatic 2D Canvas viewport-culled fallback when WebGL2 is unavailable
+        // Automatic 2D Canvas viewport-culled fallback with smooth Bézier curves
         const ctx = linGraphState.ctx2d;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, cssW, cssH);
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.25;
         for (let i = 0; i < edges.length; i += 1) {
           const e = edges[i];
-          const a = nodes[e[0]];
-          const b = nodes[e[1]];
+          const eLod = Number(e[3] || 1);
+          const isHi = hiEdges.has(i);
+          let lodA = eLod === 1 ? (1.0 - 0.55 * lodInfo.l2Alpha) : (eLod === 2 ? lodInfo.l2Alpha : lodInfo.l3Alpha);
+          if (isHi) lodA = 1.0;
+          if (lodA < 0.04) continue;
+          const a = nodes[e[0]], b = nodes[e[1]];
           if (!a || !b) continue;
           const [ax, ay] = linWorldToScreen(a.x, a.y, cssW, cssH);
           const [bx, by] = linWorldToScreen(b.x, b.y, cssW, cssH);
-          if ((ax < -20 && bx < -20) || (ax > cssW + 20 && bx > cssW + 20) || (ay < -20 && by < -20) || (ay > cssH + 20 && by > cssH + 20)) continue;
-          const isHi = hiEdges.has(i);
-          ctx.strokeStyle = isHi
-            ? "rgba(14,165,233,0.85)"
-            : (hasSel ? "rgba(100,116,139,0.06)" : (linGraphState.mode === "full" ? "rgba(100,116,139,0.14)" : "rgba(100,116,139,0.32)"));
+          if ((ax < -30 && bx < -30) || (ax > cssW + 30 && bx > cssW + 30) || (ay < -30 && by < -30) || (ay > cssH + 30 && by > cssH + 30)) continue;
+          visibleEdgeCount += 1;
+          const alpha = hasSel ? (isHi ? 0.88 : 0.04) : ((eLod === 1 ? 0.34 : 0.20) * lodA);
+          ctx.strokeStyle = isHi ? `rgba(14,165,233,${alpha})` : `rgba(100,116,139,${alpha})`;
           ctx.beginPath();
           ctx.moveTo(ax, ay);
-          ctx.lineTo(bx, by);
+          if (eLod <= 2 || isHi) {
+            const dx = (bx - ax) * 0.45;
+            ctx.bezierCurveTo(ax + dx, ay, bx - dx, by, bx, by);
+          } else {
+            ctx.lineTo(bx, by);
+          }
           ctx.stroke();
         }
         for (let i = 0; i < nodes.length; i += 1) {
           const n = nodes[i];
+          const lodA = nodeLodAlpha(n, lodInfo, hasSel);
+          if (lodA < 0.04) continue;
           const [sx, sy] = linWorldToScreen(n.x, n.y, cssW, cssH);
           if (sx < -24 || sx > cssW + 24 || sy < -24 || sy > cssH + 24) continue;
+          visibleNodeCount += 1;
           const baseCol = LIN_STAGE_COLORS[n.stage] || LIN_STAGE_COLORS[3];
           const isSel = i === linGraphState.selectedIdx;
-          const isHov = i === linGraphState.hoveredIdx;
-          const isHi = hiNodes.has(i);
           const isMatch = linGraphState.searchMatches.has(i);
-          let rad = (n.stage === 3 ? 2.8 : (n.stage === 2 ? Math.min(9, 4.5 + Math.log2(Math.max(1, n.count)) * 0.7) : 6.2)) * Math.sqrt(linGraphState.zoom);
-          if (isSel || isHov) rad = Math.max(rad + 2.5, 8);
-          let alpha = hasSel && !isHi ? 0.14 : 0.92;
-          if (hasSearch && !isMatch && !isSel) alpha = Math.min(alpha, 0.20);
+          const rad = n.lod === 1 ? 10 : (n.lod === 2 ? 6.5 : 3.5);
+          let alpha = 0.94 * lodA;
+          if (hasSel && !hiNodes.has(i)) alpha *= 0.14;
           const rgb = isSel ? [239, 68, 68] : (isMatch ? [245, 158, 11] : [Math.round(baseCol[0] * 255), Math.round(baseCol[1] * 255), Math.round(baseCol[2] * 255)]);
           ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
           ctx.beginPath();
-          ctx.arc(sx, sy, Math.min(18, Math.max(2, rad)), 0, Math.PI * 2);
+          ctx.arc(sx, sy, rad, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // 3. Crisp HiDPI Korean label overlay (screen-space collision-culled so labels stay readable!)
+      // 3. Crisp HiDPI Korean Card/Pill Labels (clean, zero clutter, Semantic Zoom aware!)
       const lctx = labelCanvas.getContext("2d");
       if (lctx) {
         lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         lctx.clearRect(0, 0, cssW, cssH);
-        lctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        lctx.textBaseline = "middle";
-        const occupied = new Set();
-        const tryDrawLabel = (n, priority) => {
+        const occupied = [];
+        const drawLabelPill = (n, priority, alphaMult) => {
           const [sx, sy] = linWorldToScreen(n.x, n.y, cssW, cssH);
-          if (sx < 8 || sx > cssW - 12 || sy < 14 || sy > cssH - 14) return false;
-          const cellX = Math.floor(sx / 120);
-          const cellY = Math.floor(sy / 22);
-          const key = `${cellX}:${cellY}`;
-          if (!priority && occupied.has(key)) return false;
-          occupied.add(key);
-          const txt = truncateAsciiEllipsis(n.label, 24);
+          if (sx < 6 || sx > cssW - 6 || sy < 16 || sy > cssH - 16) return false;
+          const isConcept = n.lod === 1;
+          lctx.font = isConcept
+            ? '600 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+            : '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          const countTag = n.count > 1 ? ` · ${Number(n.count).toLocaleString("ko-KR")}` : "";
+          const txt = `${truncateAsciiEllipsis(n.label, isConcept ? 22 : 20)}${countTag}`;
           const tw = lctx.measureText(txt).width;
-          const lx = sx + 8;
-          const drawX = lx + tw + 10 > cssW ? sx - tw - 12 : lx;
-          lctx.fillStyle = isDark ? "rgba(15, 23, 42, 0.84)" : "rgba(255, 255, 255, 0.88)";
-          lctx.fillRect(drawX - 4, sy - 9, tw + 8, 18);
+          const padX = isConcept ? 9 : 7;
+          const boxW = tw + padX * 2;
+          const boxH = isConcept ? 24 : 20;
+          let bx = isConcept ? (sx - boxW / 2) : (sx + 10);
+          if (!isConcept && bx + boxW > cssW - 10) bx = sx - boxW - 9;
+          bx = Math.max(8, Math.min(cssW - boxW - 8, bx));
+          const by = isConcept
+            ? Math.max(52, Math.min(cssH - boxH - 42, sy + 16))
+            : Math.max(8, Math.min(cssH - boxH - 8, sy - boxH / 2));
+
+          if (!priority) {
+            for (let k = 0; k < occupied.length; k += 1) {
+              const o = occupied[k];
+              if (bx < o[2] + 4 && bx + boxW + 4 > o[0] && by < o[3] + 3 && by + boxH + 3 > o[1]) {
+                return false;
+              }
+            }
+          }
+          occupied.push([bx, by, bx + boxW, by + boxH]);
+
+          lctx.save();
+          lctx.globalAlpha = Math.max(0.15, Math.min(1, alphaMult));
+          lctx.fillStyle = isDark ? "rgba(15, 23, 42, 0.90)" : "rgba(255, 255, 255, 0.94)";
+          lctx.strokeStyle = isDark ? "rgba(148, 163, 184, 0.28)" : "rgba(15, 23, 42, 0.14)";
+          lctx.lineWidth = 1;
+          lctx.beginPath();
+          const r = 6;
+          lctx.roundRect ? lctx.roundRect(bx, by, boxW, boxH, r) : lctx.rect(bx, by, boxW, boxH);
+          lctx.fill();
+          lctx.stroke();
           lctx.fillStyle = isDark ? "#f1f5f9" : "#0f172a";
-          lctx.fillText(txt, drawX, sy);
+          lctx.textBaseline = "middle";
+          lctx.fillText(txt, bx + padX, by + boxH / 2);
+          lctx.restore();
           return true;
         };
 
-        // Priority labels: selected, hovered, search matches
-        if (linGraphState.selectedIdx >= 0) tryDrawLabel(nodes[linGraphState.selectedIdx], true);
+        if (linGraphState.selectedIdx >= 0) drawLabelPill(nodes[linGraphState.selectedIdx], true, 1.0);
         if (linGraphState.hoveredIdx >= 0 && linGraphState.hoveredIdx !== linGraphState.selectedIdx) {
-          tryDrawLabel(nodes[linGraphState.hoveredIdx], true);
+          drawLabelPill(nodes[linGraphState.hoveredIdx], true, 1.0);
         }
         let drawn = 0;
         for (const mIdx of linGraphState.searchMatches) {
-          if (drawn >= 24) break;
-          if (tryDrawLabel(nodes[mIdx], false)) drawn += 1;
+          if (drawn >= 20) break;
+          if (drawLabelPill(nodes[mIdx], false, 1.0)) drawn += 1;
         }
-        // Structural stage labels (source, snapshot, cluster, audit) + zoomed-in resources
-        for (let i = 0; i < nodes.length && drawn < 85; i += 1) {
+        // Draw active-LOD labels cleanly first
+        const targetLod = lodInfo.activeLod;
+        for (let i = 0; i < nodes.length && drawn < 65; i += 1) {
           const n = nodes[i];
           if (hasSel && !hiNodes.has(i)) continue;
-          if (n.stage === 3 && !hasSel && linGraphState.zoom < 1.9) continue;
-          if (tryDrawLabel(n, false)) drawn += 1;
+          if (targetLod === 1 && n.lod !== 1) continue;
+          if (targetLod === 2 && n.lod === 3) continue;
+          const a = nodeLodAlpha(n, lodInfo, hasSel);
+          if (a < 0.25) continue;
+          if (drawLabelPill(n, false, a)) drawn += 1;
         }
       }
 
       linGraphState.lastRenderMs = Math.max(0.1, performance.now() - t0);
       const badge = document.getElementById("linWebglStatsBadge");
       if (badge) {
-        const engineLbl = linGraphState.backend === "webgl2" ? "WebGL2 GPU" : "2D Canvas 폴백";
+        const engineLbl = linGraphState.backend === "webgl2" ? "WebGL2" : "2D 폴백";
+        const pct = Math.round(linGraphState.zoom * 100);
         setBadgeEl(
           badge,
           "live",
-          `${engineLbl} · 노드 ${nodes.length.toLocaleString("ko-KR")} · 엣지 ${edges.length.toLocaleString("ko-KR")} · ${linGraphState.lastRenderMs.toFixed(1)}ms`,
+          `${lodInfo.label} · ${pct}% · ${engineLbl} (${visibleNodeCount.toLocaleString("ko-KR")}/${nodes.length.toLocaleString("ko-KR")}노드 · ${linGraphState.lastRenderMs.toFixed(1)}ms)`,
           true
         );
       }
@@ -8640,10 +8913,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
 
     function pickLineageNodeAt(sx, sy, w, h) {
       const nodes = linGraphState.nodes;
+      const lodInfo = currentLineageLodInfo(linGraphState.zoom);
+      const hasSel = linGraphState.selectedIdx >= 0;
       let best = -1;
-      let bestDistSq = 18 * 18;
+      let bestDistSq = 22 * 22;
       for (let i = nodes.length - 1; i >= 0; i -= 1) {
         const n = nodes[i];
+        if (nodeLodAlpha(n, lodInfo, hasSel) < 0.20) continue;
         const [nx, ny] = linWorldToScreen(n.x, n.y, w, h);
         const dx = sx - nx;
         const dy = sy - ny;
@@ -8659,35 +8935,38 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     function selectLineageGraphNode(idx, opts = {}) {
       linGraphState.selectedIdx = idx;
       computeLineageHighlightSet();
-      scheduleLineageRender();
       const targetBadge = document.getElementById("linActiveTargetBadge");
       if (idx < 0 || idx >= linGraphState.nodes.length) {
+        scheduleLineageRender();
         if (targetBadge) {
           setBadgeEl(targetBadge, "live", `전체 ${Number(linGraphState.data?.metrics?.total_resources || linGraphState.nodes.length).toLocaleString("ko-KR")}개 리소스`, true);
         }
         return;
       }
       const n = linGraphState.nodes[idx];
-      const stageNames = ["① 원천 수집기", "② 수집 스냅샷", "③ 리소스 유형 클러스터", "④ 온톨로지 인스턴스", "⑤ 감사 원장"];
+      const stageNames = ["① 원천 수집기", "② 수집 스냅샷", "③ 개념 도메인 · 유형", "④ 온톨로지 인스턴스", "⑤ 감사 · 제어 원장"];
+      const lodNames = { 1: "L1 개념 노드", 2: "L2 리소스 유형", 3: "L3 개별 인스턴스" };
       const typeName = linGraphState.types[n.typeIdx] || "온톨로지 노드";
-      if (targetBadge) {
-        setBadgeEl(targetBadge, "live", `${truncateAsciiEllipsis(n.label, 24)} · 연결 ${linGraphState.highlightNodes.size}노드`, true);
-      }
-      if (opts.center) {
-        linGraphState.camX = n.x;
-        linGraphState.camY = n.y;
-        linGraphState.zoom = Math.max(linGraphState.zoom, n.stage === 3 ? 3.0 : 1.6);
+
+      if (opts.flyTo) {
+        const desiredZoom = opts.zoom || (n.lod === 1 ? 1.95 : (n.lod === 2 ? 3.30 : Math.max(linGraphState.zoom, 3.60)));
+        animateLineageCamera(n.x, n.y, desiredZoom, 300);
+      } else {
         scheduleLineageRender();
+      }
+
+      if (targetBadge) {
+        setBadgeEl(targetBadge, "live", `${truncateAsciiEllipsis(n.label, 24)} · ${lodNames[n.lod] || ""}`, true);
       }
       if (opts.updateUrl !== false && activeGovernancePanelId() === "ontology") {
         selSetItem(`lin:${n.id}`);
       }
 
-      // Populate right forensic inspector with upstream & downstream neighbor lists
+      // Populate right forensic inspector (Body-Portal scrollable)
       const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
       setT("linInspTitle", n.label);
       const badge = document.getElementById("linInspBadge");
-      if (badge) setBadgeEl(badge, "live", stageNames[n.stage] || "계통 노드", true);
+      if (badge) setBadgeEl(badge, "live", `${stageNames[n.stage] || "계통"} · ${lodNames[n.lod] || ""}`, true);
       setT("linInspSub", `${typeName}${n.rg ? ` · 리소스 그룹: ${n.rg}` : ""}${n.count > 1 ? ` · 포함 ${Number(n.count).toLocaleString("ko-KR")}건` : ""}`);
 
       const body = document.getElementById("linInspBody");
@@ -8695,10 +8974,29 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         clearEl(body);
         const inList = (linGraphState.inAdj[idx] || []).map((e) => ({ node: linGraphState.nodes[e.nodeIdx], kind: linGraphState.edgeKinds[e.kindIdx] || "연결" }));
         const outList = (linGraphState.outAdj[idx] || []).map((e) => ({ node: linGraphState.nodes[e.nodeIdx], kind: linGraphState.edgeKinds[e.kindIdx] || "연결" }));
+        const kids = linGraphState.childrenByParent.get(idx) || [];
 
         const summary = mkEl("div", { className: "drawer-summary-card" });
-        summary.textContent = `${stageNames[n.stage] || "계통"} 노드 '${n.label}'의 전체 계통 경로입니다. 상류(유입) ${inList.length}건 · 하류(유출) ${outList.length}건 · 추적 경로 총 ${linGraphState.highlightNodes.size}개 노드.`;
+        summary.textContent = n.lod < 3
+          ? `'${n.label}' 개념 계층입니다. 하위 항목 ${kids.length.toLocaleString("ko-KR")}개 · 상류 ${inList.length}건 · 하류 ${outList.length}건. 캔버스를 확대(Ctrl+스크롤)하거나 하위 항목을 클릭하면 상세 노드로 자동 확장됩니다.`
+          : `'${n.label}' 개별 인스턴스의 데이터 계통입니다. 상류(유입) ${inList.length}건 · 하류(유출) ${outList.length}건 · 추적 경로 총 ${linGraphState.highlightNodes.size}개 노드.`;
         body.appendChild(summary);
+
+        if (kids.length) {
+          const kidCard = mkEl("div", { className: "insp-card" });
+          kidCard.appendChild(mkEl("div", { className: "insp-title" }, `하위 확장 노드 (${kids.length.toLocaleString("ko-KR")}개)`));
+          const wrap = mkEl("div", { className: "gov-chip-wrap" });
+          kids.slice(0, 28).forEach((kIdx) => {
+            const kn = linGraphState.nodes[kIdx];
+            if (!kn) return;
+            const btn = mkEl("button", { type: "button", className: "gov-chip-btn" }, `${truncateAsciiEllipsis(kn.label, 22)}${kn.count > 1 ? ` (${kn.count})` : ""}`);
+            btn.addEventListener("click", () => selectLineageGraphNode(kn.idx, { flyTo: true }));
+            wrap.appendChild(btn);
+          });
+          if (kids.length > 28) wrap.appendChild(mkEl("span", { className: "cell-muted" }, `외 ${(kids.length - 28).toLocaleString("ko-KR")}개`));
+          kidCard.appendChild(wrap);
+          body.appendChild(kidCard);
+        }
 
         const mkNeighborCard = (title, items) => {
           const card = mkEl("div", { className: "insp-card" });
@@ -8707,14 +9005,12 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
             card.appendChild(mkEl("p", { className: "cell-muted" }, "연결된 노드가 없습니다."));
           } else {
             const wrap = mkEl("div", { className: "gov-chip-wrap" });
-            items.slice(0, 24).forEach((it) => {
+            items.slice(0, 20).forEach((it) => {
               const btn = mkEl("button", { type: "button", className: "gov-chip-btn" }, `${truncateAsciiEllipsis(it.node.label, 22)} (${it.kind})`);
-              btn.addEventListener("click", () => selectLineageGraphNode(it.node.idx, { center: true }));
+              btn.addEventListener("click", () => selectLineageGraphNode(it.node.idx, { flyTo: true }));
               wrap.appendChild(btn);
             });
-            if (items.length > 24) {
-              wrap.appendChild(mkEl("span", { className: "cell-muted" }, `외 ${items.length - 24}건`));
-            }
+            if (items.length > 20) wrap.appendChild(mkEl("span", { className: "cell-muted" }, `외 ${items.length - 20}건`));
             card.appendChild(wrap);
           }
           return card;
@@ -8723,8 +9019,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         body.appendChild(mkNeighborCard("하류 계통 (Downstream) ▶", outList));
         renderInspectorTechDetails(body, [
           ["노드 ID", n.id],
+          ["계층 단계", lodNames[n.lod] || String(n.lod)],
           ["유형", typeName],
-          ["단계", stageNames[n.stage] || String(n.stage)],
           ["리소스 그룹", n.rg || "—"],
           ["좌표 (DAG)", `(${n.x.toFixed(3)}, ${n.y.toFixed(3)})`]
         ], "linWebglTechDetails");
@@ -8737,6 +9033,89 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     }
 
+    function renderLineageAccordionExplorer(searchQuery) {
+      const listEl = document.getElementById("linInstanceList");
+      if (!listEl) return;
+      clearEl(listEl);
+      const q = String(searchQuery || "").trim().toLowerCase();
+      const frag = document.createDocumentFragment();
+
+      if (q) {
+        // Flat filtered search results across all 2,213+ nodes with 1-click Fly-To
+        const matches = linGraphState.nodes.filter((n) => {
+          const tLbl = (linGraphState.types[n.typeIdx] || "").toLowerCase();
+          return n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q) || n.rg.toLowerCase().includes(q) || tLbl.includes(q);
+        });
+        if (!matches.length) {
+          listEl.appendChild(mkEl("p", { className: "cell-muted", style: "padding:10px;font-size:12px" }, `'${searchQuery}'에 일치하는 계통 노드가 없습니다.`));
+          return;
+        }
+        matches.slice(0, 60).forEach((n) => {
+          const btn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(n.idx) });
+          btn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(n.label, 24)));
+          btn.appendChild(mkEl("span", { className: "gov-rail-count" }, `L${n.lod}`));
+          btn.addEventListener("click", () => selectLineageGraphNode(n.idx, { flyTo: true }));
+          frag.appendChild(btn);
+        });
+        listEl.appendChild(frag);
+        return;
+      }
+
+      // Clean 3-level collapsible accordion tree: L1 Concept Domain > L2 Resource Type > L3 Lazy Instances
+      const l1Domains = linGraphState.nodes.filter((n) => n.lod === 1 && n.stage === 2);
+      l1Domains.forEach((domNode) => {
+        const det = mkEl("details", { className: "lin-acc-group" });
+        const sum = mkEl("summary");
+        sum.appendChild(mkEl("span", {}, domNode.label));
+        sum.appendChild(mkEl("span", { className: "gov-rail-count" }, Number(domNode.count).toLocaleString("ko-KR")));
+        det.appendChild(sum);
+
+        const body = mkEl("div", { className: "lin-acc-body" });
+        const focusDomBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(domNode.idx) });
+        focusDomBtn.appendChild(mkEl("span", {}, "이 도메인으로 확대 이동 →"));
+        focusDomBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, "L2"));
+        focusDomBtn.addEventListener("click", () => selectLineageGraphNode(domNode.idx, { flyTo: true, zoom: 1.95 }));
+        body.appendChild(focusDomBtn);
+
+        const l2Children = (linGraphState.childrenByParent.get(domNode.idx) || []).map((i) => linGraphState.nodes[i]).filter(Boolean);
+        l2Children.forEach((typeNode) => {
+          const sub = mkEl("details", { className: "lin-acc-sub" });
+          const subSum = mkEl("summary");
+          subSum.appendChild(mkEl("span", {}, truncateAsciiEllipsis(typeNode.label, 20)));
+          subSum.appendChild(mkEl("span", { className: "gov-rail-count" }, Number(typeNode.count).toLocaleString("ko-KR")));
+          sub.appendChild(subSum);
+
+          const leaves = mkEl("div", { className: "lin-acc-leaves" });
+          sub.appendChild(leaves);
+          sub.addEventListener("toggle", () => {
+            if (!sub.open || sub.dataset.rendered === "1") return;
+            sub.dataset.rendered = "1";
+            const focusTypeBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(typeNode.idx) });
+            focusTypeBtn.appendChild(mkEl("span", {}, "유형 전체 확대 보기 →"));
+            focusTypeBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, "L3"));
+            focusTypeBtn.addEventListener("click", () => selectLineageGraphNode(typeNode.idx, { flyTo: true, zoom: 3.30 }));
+            leaves.appendChild(focusTypeBtn);
+
+            const l3Kids = (linGraphState.childrenByParent.get(typeNode.idx) || []).map((i) => linGraphState.nodes[i]).filter(Boolean);
+            l3Kids.slice(0, 35).forEach((resNode) => {
+              const rBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(resNode.idx) });
+              rBtn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(resNode.label, 22)));
+              rBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, resNode.rg ? truncateAsciiEllipsis(resNode.rg, 8) : "L3"));
+              rBtn.addEventListener("click", () => selectLineageGraphNode(resNode.idx, { flyTo: true, zoom: 3.80 }));
+              leaves.appendChild(rBtn);
+            });
+            if (l3Kids.length > 35) {
+              leaves.appendChild(mkEl("span", { className: "cell-muted", style: "padding:4px 8px;font-size:12px" }, `외 ${(l3Kids.length - 35).toLocaleString("ko-KR")}개는 검색 또는 캔버스 확대로 탐색`));
+            }
+          });
+          body.appendChild(sub);
+        });
+        det.appendChild(body);
+        frag.appendChild(det);
+      });
+      listEl.appendChild(frag);
+    }
+
     function wireLineageWebglInteractions() {
       if (linGraphState.wired) return;
       linGraphState.wired = true;
@@ -8746,6 +9125,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (!host || !canvas) return;
 
       canvas.addEventListener("pointerdown", (e) => {
+        if (linGraphState.animRaf) { window.cancelAnimationFrame(linGraphState.animRaf); linGraphState.animRaf = 0; }
         linGraphState.dragging = true;
         linGraphState.dragMoved = false;
         linGraphState.dragStartX = e.clientX;
@@ -8778,11 +9158,10 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           if (hit >= 0) {
             const n = linGraphState.nodes[hit];
             const tLbl = linGraphState.types[n.typeIdx] || "";
-            const degIn = (linGraphState.inAdj[hit] || []).length;
-            const degOut = (linGraphState.outAdj[hit] || []).length;
-            tip.textContent = `${n.label} · ${tLbl}${n.rg ? ` · ${n.rg}` : ""} (상류 ${degIn} / 하류 ${degOut})`;
-            tip.style.left = `${Math.min(rect.width - 260, Math.max(8, sx + 12))}px`;
-            tip.style.top = `${Math.min(rect.height - 48, Math.max(8, sy + 12))}px`;
+            const hint = n.lod === 1 ? "클릭 시 L2 유형으로 확대" : (n.lod === 2 ? "클릭 시 L3 개별 리소스로 확대" : "클릭 시 상·하류 계통 추적");
+            tip.textContent = `${n.label}${n.count > 1 ? ` (${Number(n.count).toLocaleString("ko-KR")}건)` : ""} · ${tLbl} — ${hint}`;
+            tip.style.left = `${Math.min(rect.width - 280, Math.max(8, sx + 12))}px`;
+            tip.style.top = `${Math.min(rect.height - 52, Math.max(8, sy + 12))}px`;
             tip.hidden = false;
           } else {
             tip.hidden = true;
@@ -8797,49 +9176,59 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (!wasMoved) {
           const rect = host.getBoundingClientRect();
           const hit = pickLineageNodeAt(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
-          selectLineageGraphNode(hit, { openDrawer: hit >= 0 });
+          if (hit >= 0) {
+            const n = linGraphState.nodes[hit];
+            selectLineageGraphNode(hit, { flyTo: n.lod < 3, openDrawer: true });
+          } else {
+            selectLineageGraphNode(-1, { openDrawer: false, updateUrl: false });
+          }
         }
       };
       canvas.addEventListener("pointerup", endDrag);
       canvas.addEventListener("pointercancel", endDrag);
+
+      // Standard Ctrl+Scroll zoom policy: plain wheel scrolls page cleanly and flashes non-blocking Ctrl+Scroll hint!
       canvas.addEventListener("wheel", (e) => {
+        if (!e.ctrlKey && !e.metaKey) {
+          flashLineageWheelToast();
+          return;
+        }
         e.preventDefault();
+        if (linGraphState.animRaf) { window.cancelAnimationFrame(linGraphState.animRaf); linGraphState.animRaf = 0; }
         const rect = host.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
         const [wx0, wy0] = linScreenToWorld(sx, sy, rect.width, rect.height);
-        const factor = e.deltaY < 0 ? 1.18 : 0.85;
-        linGraphState.zoom = Math.max(0.6, Math.min(14.0, linGraphState.zoom * factor));
+        const factor = e.deltaY < 0 ? 1.22 : 0.82;
+        linGraphState.zoom = Math.max(0.70, Math.min(14.0, linGraphState.zoom * factor));
         const [wx1, wy1] = linScreenToWorld(sx, sy, rect.width, rect.height);
         linGraphState.camX += (wx0 - wx1);
         linGraphState.camY += (wy0 - wy1);
         scheduleLineageRender();
       }, { passive: false });
 
-      document.querySelectorAll("[data-lin-graph-mode]").forEach((btn) => {
+      // Quick LOD level jump buttons (L1 Concept / L2 Type / L3 Detail)
+      document.querySelectorAll("[data-lin-lod]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const m = btn.getAttribute("data-lin-graph-mode") || "full";
-          document.querySelectorAll("[data-lin-graph-mode]").forEach((b) => {
-            const on = b === btn;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-pressed", on ? "true" : "false");
-          });
-          loadLiveLineageGraph(m, false);
+          const lod = Number(btn.getAttribute("data-lin-lod") || "1");
+          if (lod === 1) {
+            animateLineageCamera(0.5, 0.5, 1.0, 260);
+          } else if (lod === 2) {
+            animateLineageCamera(0.58, 0.50, 1.85, 280);
+          } else {
+            animateLineageCamera(0.64, 0.50, 3.10, 300);
+          }
         });
       });
       document.getElementById("linZoomInBtn")?.addEventListener("click", () => {
-        linGraphState.zoom = Math.min(14.0, linGraphState.zoom * 1.35);
-        scheduleLineageRender();
+        animateLineageCamera(linGraphState.camX, linGraphState.camY, Math.min(14.0, linGraphState.zoom * 1.42), 200);
       });
       document.getElementById("linZoomOutBtn")?.addEventListener("click", () => {
-        linGraphState.zoom = Math.max(0.6, linGraphState.zoom * 0.74);
-        scheduleLineageRender();
+        animateLineageCamera(linGraphState.camX, linGraphState.camY, Math.max(0.70, linGraphState.zoom * 0.70), 200);
       });
       const resetView = () => {
-        linGraphState.camX = 0.5;
-        linGraphState.camY = 0.5;
-        linGraphState.zoom = 1.0;
         selectLineageGraphNode(-1, { openDrawer: false, updateUrl: false });
+        animateLineageCamera(0.5, 0.5, 1.0, 260);
       };
       document.getElementById("linZoomFitBtn")?.addEventListener("click", resetView);
       document.getElementById("linShowAllFleetBtn")?.addEventListener("click", resetView);
@@ -8866,6 +9255,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
             }
           });
         }
+        renderLineageAccordionExplorer(q);
         scheduleLineageRender();
       });
       window.addEventListener("resize", () => {
@@ -8879,17 +9269,28 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       linGraphState.edgeKinds = Array.isArray(d.edge_kinds) ? d.edge_kinds : [];
       const rawNodes = Array.isArray(d.nodes) ? d.nodes : [];
       const rawEdges = Array.isArray(d.edges) ? d.edges : [];
-      linGraphState.nodes = rawNodes.map((r) => ({
-        idx: Number(r[0]),
-        id: String(r[1] || ""),
-        label: String(r[2] || ""),
-        typeIdx: Number(r[3] || 0),
-        stage: Number(r[4] || 3),
-        count: Number(r[5] || 1),
-        x: Number(r[6] || 0.5),
-        y: Number(r[7] || 0.5),
-        rg: String(r[8] || "")
-      }));
+      linGraphState.childrenByParent = new Map();
+      linGraphState.nodes = rawNodes.map((r) => {
+        const idx = Number(r[0]);
+        const pIdx = r.length > 10 ? Number(r[10]) : -1;
+        if (pIdx >= 0) {
+          if (!linGraphState.childrenByParent.has(pIdx)) linGraphState.childrenByParent.set(pIdx, []);
+          linGraphState.childrenByParent.get(pIdx).push(idx);
+        }
+        return {
+          idx,
+          id: String(r[1] || ""),
+          label: String(r[2] || ""),
+          typeIdx: Number(r[3] || 0),
+          stage: Number(r[4] || 3),
+          count: Number(r[5] || 1),
+          x: Number(r[6] || 0.5),
+          y: Number(r[7] || 0.5),
+          rg: String(r[8] || ""),
+          lod: r.length > 9 ? Number(r[9] || 3) : 3,
+          parentIdx: pIdx
+        };
+      });
       linGraphState.edges = rawEdges;
       linGraphState.outAdj = Array.from({ length: linGraphState.nodes.length }, () => []);
       linGraphState.inAdj = Array.from({ length: linGraphState.nodes.length }, () => []);
@@ -8907,40 +9308,57 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       linGraphState.zoom = 1.0;
 
       const host = document.getElementById("linWebglHost");
-      const svg = document.getElementById("linStageSvg");
       if (host) host.hidden = false;
-      if (svg) svg.hidden = true;
       const totRes = Number(d.metrics?.total_resources || linGraphState.nodes.length);
       const cntEl = document.getElementById("linInstanceCount");
-      if (cntEl) cntEl.textContent = `${totRes.toLocaleString("ko-KR")}개 전체 인스턴스`;
+      if (cntEl) cntEl.textContent = `${totRes.toLocaleString("ko-KR")}개 · ${Number(d.concept_domain_count || 7)}개 개념 도메인`;
       const targetBadge = document.getElementById("linActiveTargetBadge");
-      if (targetBadge) setBadgeEl(targetBadge, "live", `전체 ${totRes.toLocaleString("ko-KR")}개 리소스 · ${rawEdges.length.toLocaleString("ko-KR")}개 연결`, true);
+      if (targetBadge) setBadgeEl(targetBadge, "live", `전체 ${totRes.toLocaleString("ko-KR")}개 리소스 · Ctrl+스크롤 자동 상세 확장`, true);
 
-      // Populate left explorer list with top clusters + resources (clickable to pan & zoom on WebGL canvas!)
-      const listEl = document.getElementById("linInstanceList");
-      if (listEl) {
-        clearEl(listEl);
-        const frag = document.createDocumentFragment();
-        const showNodes = linGraphState.nodes.filter((n) => n.stage === 2 || n.stage === 3).slice(0, 120);
-        showNodes.forEach((n) => {
-          const btn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(n.idx) });
-          btn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(n.label, 24)));
-          btn.appendChild(mkEl("span", { className: "gov-rail-count" }, n.stage === 2 ? `${n.count}` : (linGraphState.types[n.typeIdx] || "리소스").slice(0, 8)));
-          btn.addEventListener("click", () => selectLineageGraphNode(n.idx, { center: true }));
-          frag.appendChild(btn);
-        });
-        listEl.appendChild(frag);
-      }
-
+      renderLineageAccordionExplorer("");
       wireLineageWebglInteractions();
       scheduleLineageRender();
     }
 
+    function loadSampleLineageWebgl() {
+      applyLineageGraphPayload({
+        types: ["원천 수집기", "인벤토리 스냅샷", "개념 도메인", "AKS 쿠버네티스 클러스터", "네트워크 보안 그룹 (NSG)", "감사 · 제어 원장"],
+        edge_kinds: ["관측 수집", "도메인 분류", "유형 세분화", "인스턴스 소속", "감사 · 제어 계통"],
+        concept_domain_count: 2,
+        metrics: { total_resources: 42, total_nodes: 10, total_edges: 9 },
+        nodes: [
+          [0, "src:sample", "샘플 인벤토리 수집기", 0, 0, 120, 0.08, 0.50, "", 1, -1],
+          [1, "snap:sample", "샘플 스냅샷 (활성)", 1, 1, 42, 0.25, 0.50, "", 1, -1],
+          [2, "domain:compute", "컴퓨팅 · 컨테이너", 2, 2, 24, 0.48, 0.34, "", 1, 1],
+          [3, "domain:network", "네트워크 · 경계 보안", 2, 2, 18, 0.48, 0.66, "", 1, 1],
+          [4, "type:aks", "AKS 쿠버네티스 클러스터", 3, 2, 24, 0.60, 0.34, "", 2, 2],
+          [5, "type:nsg", "네트워크 보안 그룹 (NSG)", 4, 2, 18, 0.60, 0.66, "", 2, 3],
+          [6, "res:aks-01", "prod-aks-01 (샘플)", 3, 3, 1, 0.72, 0.30, "rg-prod", 3, 4],
+          [7, "res:nsg-01", "nsg-edge-01 (샘플)", 4, 3, 1, 0.72, 0.66, "rg-prod", 3, 5],
+          [8, "audit:ctrl", "자율 제어 · 정책 판정", 5, 4, 64, 0.88, 0.50, "", 1, -1]
+        ],
+        edges: [
+          [0, 1, 0, 1, 120],
+          [1, 2, 1, 1, 24],
+          [1, 3, 1, 1, 18],
+          [2, 4, 2, 2, 24],
+          [3, 5, 2, 2, 18],
+          [4, 6, 3, 3, 1],
+          [5, 7, 3, 3, 1],
+          [2, 8, 4, 1, 64],
+          [3, 8, 4, 1, 64]
+        ]
+      });
+    }
+
     async function loadLiveLineageGraph(mode, force) {
-      if (!isGovernanceLiveMode()) return;
+      if (!isGovernanceLiveMode()) {
+        loadSampleLineageWebgl();
+        return;
+      }
       const live = window.fdaiV4Live;
       if (!live || typeof live.fetchJson !== "function") return;
-      const normMode = mode === "clustered" ? "clustered" : "full";
+      const normMode = "full";
       linGraphState.mode = normMode;
       if (!force && linGraphState.cache.has(normMode)) {
         applyLineageGraphPayload(linGraphState.cache.get(normMode));
@@ -8948,20 +9366,16 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
       const seq = ++linGraphState.reqSeq;
       const badge = document.getElementById("linWebglStatsBadge");
-      if (badge) setBadgeEl(badge, "neutral", "전체 계통 그래프 로딩 중…", true);
-      const res = await live.fetchJson(`/api/v4/governance/ontology/lineage/graph?mode=${encodeURIComponent(normMode)}`);
+      if (badge) setBadgeEl(badge, "neutral", "개념·상세 계통 로딩 중…", true);
+      const res = await live.fetchJson("/api/v4/governance/ontology/lineage/graph?mode=full");
       if (!isGovernanceLiveMode() || seq !== linGraphState.reqSeq) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
-        const host = document.getElementById("linWebglHost");
-        const svg = document.getElementById("linStageSvg");
-        if (host) host.hidden = true;
-        if (svg) svg.hidden = false;
+        if (badge) setBadgeEl(badge, "sec", "미측정 · 계통 API 연결 대기", true);
         return;
       }
       linGraphState.cache.set(normMode, res.data.data);
       applyLineageGraphPayload(res.data.data);
     }
-
     function hydrateLiveScope(payload) {
       if (!isGovernanceLiveMode() || !payload) return;
       const monEntries = Array.isArray(payload.monitoring?.entries) ? payload.monitoring.entries : [];
@@ -10914,11 +11328,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (activeRail.startsWith("sec-")) {
         renderSecurityGovernanceView(activeRail);
       }
-      const linHost = document.getElementById("linWebglHost");
-      const linSvgRestore = document.getElementById("linStageSvg");
-      if (linHost) linHost.hidden = true;
-      if (linSvgRestore) linSvgRestore.hidden = false;
       linGraphState.cache.clear();
+      if (typeof loadSampleLineageWebgl === "function") loadSampleLineageWebgl();
       renderLiveBadgeWithPulse(activeGovernancePanelId(), "not-measured", "sample");
     }
 

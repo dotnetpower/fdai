@@ -643,15 +643,15 @@ mod tests {
     }
 
     #[test]
-    fn all_65_panels_are_registered_without_duplicates() {
+    fn all_68_panels_are_registered_without_duplicates() {
         let ids = domains::all_panel_ids();
-        assert_eq!(ids.len(), 65);
+        assert_eq!(ids.len(), 68);
         let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-        assert_eq!(uniq.len(), 65);
+        assert_eq!(uniq.len(), 68);
     }
 
     #[tokio::test]
-    async fn all_65_clean_canonical_panel_urls_return_200_without_hash() {
+    async fn all_68_clean_canonical_panel_urls_return_200_without_hash() {
         let app = build_router(test_state());
         for pid in domains::all_panel_ids() {
             let path = shell::canonical_panel_path(pid);

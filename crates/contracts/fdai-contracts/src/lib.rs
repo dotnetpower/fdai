@@ -1,3 +1,4 @@
+pub mod change_management;
 pub mod azure_iam_groups;
 pub mod migrated;
 pub mod http_compat;

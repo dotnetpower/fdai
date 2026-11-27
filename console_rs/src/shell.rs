@@ -36,6 +36,8 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "background-tasks"
         | "scheduled-continuations"
         | "provision"
+        | "change-requests"
+        | "change-calendar"
         | "onboarding" => format!("/operations/{panel_id}"),
         "pantheon" | "handover" | "agent-activity" | "skills" | "capabilities" => {
             format!("/agents/{panel_id}")
@@ -47,6 +49,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "architecture"
         | "blast-radius"
         | "promotion-gates"
+        | "change-policies"
         | "workflow-builder"
         | "knowledge"
         | "github"

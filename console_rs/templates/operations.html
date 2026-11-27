@@ -1221,9 +1221,17 @@
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="hil-queue"><span>승인 요청</span><span class="cs-badge tone-human" id="hubBadgeHilQueue" aria-label="대기 중 3건">3</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="workflow-apps"><span>자동화 실행</span></button>
             <span class="hub-tabs-sep" aria-hidden="true"></span>
-            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="provision"><span>배포 관리</span></button>
+            <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="provision"><span>배포 관리</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
             <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="onboarding"><span>초기 설정</span></button>
           </nav>
+
+          <div class="subtab-bar" data-subtab-group="provision" hidden>
+            <div class="seg-group" role="tablist" aria-label="배포 · 변경 관리 하위 탭">
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="provision" data-hub-owner="provision" data-panel-title="배포 관리">배포 관리</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-requests" data-hub-owner="provision" data-panel-title="변경 요청 관리">변경 요청 관리</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-calendar" data-hub-owner="provision" data-panel-title="변경 캘린더 · 프리즈">변경 캘린더 · 프리즈</button>
+            </div>
+          </div>
 
           <div class="subtab-bar" data-subtab-group="live">
             <div class="seg-group" role="tablist" aria-label="실시간 모니터링 하위 탭">
@@ -2147,6 +2155,79 @@
             </section>
           </section>
 
+          <!-- ==================== 16b. CHANGE REQUESTS (변경 요청 관리) ==================== -->
+          <section class="panel-view" data-panel-id="change-requests" data-hub-root="provision" data-panel-title="변경 요청 관리" data-panel-summary="Standard · Normal · Emergency 변경 생애주기, 5대 결정론적 게이트, CI/CD 배포 게이팅, Heimdall CV 검증 및 Vidar 자동 롤백" hidden>
+            <section class="split-2to1" aria-label="변경 요청 목록 및 5대 게이트 검증">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">변경 요청 보드 (Change Requests)</h3>
+                    <p class="card-sub">결정론적 5대 게이트(Policy What-If · Drift · Blast Radius · Freeze/Conflict · Active Incident Hold) 통과 증거와 7대 안전장치를 확인합니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <span class="cs-badge tone-neutral" id="chgReqStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="chgDryRunBtn">5대 게이트 Dry-Run 평가</button>
+                  </div>
+                </div>
+                <div id="chgReqListBody" style="display:grid;gap:8px;margin-top:8px;">
+                  <div class="insp-card">
+                    <div class="insp-title">라이브 데이터 연결 상태</div>
+                    <p class="card-sub">PostgreSQL <code class="inline-code">change_request</code> 테이블 연결 시 실제 변경 요청이 자동 표시됩니다. 미연결 시 0으로 위조하지 않고 <code class="inline-code">not_measured</code>를 유지합니다.</p>
+                  </div>
+                </div>
+              </div>
+              <aside class="surface-card" aria-label="변경 안전 요약 및 5대 게이트">
+                <div class="card-head"><h3 class="card-title">5대 게이트 · 7대 안전장치 · 연계</h3></div>
+                <div class="insp-kv"><span>정책 위반 허용치</span><strong class="ops-mono">0 (Fail-Closed)</strong></div>
+                <div class="insp-kv"><span>A4 리스크 등급</span><span class="cs-badge tone-sec">항상 거부</span></div>
+                <div class="insp-kv"><span>자동 검증 (CV)</span><strong>Heimdall → Vidar 롤백</strong></div>
+                <div class="insp-kv"><span>감사 계보 · PIR</span><strong>Saga 불변 원장</strong></div>
+                <div id="chgDryRunResultBox" class="insp-card" hidden>
+                  <div class="insp-title">최근 Dry-Run 5대 게이트 판정</div>
+                  <pre id="chgDryRunResultPre" style="font-size:11.5px;white-space:pre-wrap;margin:6px 0 0;"></pre>
+                </div>
+                <div style="display:grid;gap:6px;margin-top:8px;">
+                  <a class="insp-action-item" href="/operations/hil-queue"><span>승인 요청 큐 (Var HIL · CAB)</span><span>→</span></a>
+                  <a class="insp-action-item" href="/governance/change-policies"><span>변경 정책 · 프리즈 · 표준 카탈로그</span><span>→</span></a>
+                  <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 분석 (1~3홉 충돌)</span><span>→</span></a>
+                  <a class="insp-action-item" href="/evidence/audit"><span>Saga 감사 로그 · PIR 증적</span><span>→</span></a>
+                </div>
+              </aside>
+            </section>
+          </section>
+
+          <!-- ==================== 16c. CHANGE CALENDAR & FREEZE (변경 캘린더 · 프리즈) ==================== -->
+          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="provision" data-panel-title="변경 캘린더 · 프리즈" data-panel-summary="유지보수(Maintenance) · 동결(Freeze) · 차단(Blackout) 창, 온톨로지 리소스 충돌 및 미승인 외부 변경(Unauthorized Change) 탐지" hidden>
+            <section class="split-2to1" aria-label="변경 캘린더 및 미승인 변경 탐지">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">변경 캘린더 · Freeze / Blackout 창</h3>
+                    <p class="card-sub">예정 변경과 Freeze/Blackout 창, 진행 중 Sev1/Sev2 인시던트(Active Incident Hold)를 단일 타임라인에서 교차 검증합니다.</p>
+                  </div>
+                  <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                </div>
+                <div id="chgCalWindowsBody" style="display:grid;gap:8px;margin-top:8px;">
+                  <div class="insp-card">
+                    <div class="insp-title">변경 창 (change_window) 상태</div>
+                    <p class="card-sub"><code class="inline-code">/api/v4/changes/calendar</code> 응답을 수신하면 활성 Maintenance/Freeze/Blackout 창 목록이 표시됩니다.</p>
+                  </div>
+                </div>
+              </div>
+              <aside class="surface-card" aria-label="미승인 외부 변경 탐지">
+                <div class="card-head"><h3 class="card-title">미승인 변경 탐지 (Out-of-Band)</h3></div>
+                <p class="card-sub">Azure Resource Graph Change Feed와 승인된 CR을 대조하여 포털·CLI 직접 변경을 자동 식별합니다.</p>
+                <div id="chgUnauthBody" style="display:grid;gap:6px;margin-top:8px;">
+                  <div class="insp-kv"><span>탐지 상태</span><span class="cs-badge tone-neutral" id="chgUnauthBadge">not_measured</span></div>
+                </div>
+                <div style="display:grid;gap:6px;margin-top:8px;">
+                  <a class="insp-action-item" href="/operations/configuration-baselines"><span>설정 기준선 · 드리프트 복구</span><span>→</span></a>
+                  <a class="insp-action-item" href="/operations/incidents"><span>활성 인시던트 · 변경 상관관계</span><span>→</span></a>
+                </div>
+              </aside>
+            </section>
+          </section>
+
           <!-- ==================== 17. ONBOARDING (초기 설정 — 2:1 체크리스트 토글 + 진행률) ==================== -->
           <section class="panel-view" data-panel-id="onboarding" data-hub-root="onboarding" data-panel-title="초기 설정" data-panel-summary="구독 읽기 권한, 관측 수집기, 알림 채널, 모의 실행(Shadow) 안전 기준 단계별 체크리스트" hidden>
             <section class="split-2to1" aria-label="초기 설정 체크리스트 및 준비 진행률">
@@ -2192,7 +2273,7 @@
 
           <footer class="footer-note" role="note">
             <span>측정 원칙: 미수집 데이터는 0으로 대체하지 않음 · 정책 위반 허용치 = 0 · 승인자 ≠ 실행자 분리</span>
-            <span>운영 (18개 운영 화면)</span>
+            <span>운영 (20개 운영 화면)</span>
           </footer>
         </div>
       </main>
@@ -7062,6 +7143,8 @@
       "background-tasks": "/api/v4/operations/background-tasks",
       "scheduled-continuations": "/api/v4/operations/scheduled-continuations",
       provision: "/api/v4/operations/provision",
+      "change-requests": "/api/v4/changes/requests",
+      "change-calendar": "/api/v4/changes/calendar",
       onboarding: "/api/v4/operations/onboarding",
     };
 
@@ -10477,6 +10560,107 @@
       const subCnt = Math.max(0, (e.currentTarget.options?.length || 1) - 1);
       showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독 필터 적용: ${currentSub}`);
     });
+  })();
+  </script>
+  <script>
+  (() => {
+    async function loadChangePanels() {
+      const reqBadge = document.getElementById("chgReqStatusBadge");
+      const calBadge = document.getElementById("chgCalStatusBadge");
+      const unauthBadge = document.getElementById("chgUnauthBadge");
+      try {
+        const [reqRes, calRes, unauthRes] = await Promise.all([
+          fetch("/api/v4/changes/requests", { headers: { Accept: "application/json" } }),
+          fetch("/api/v4/changes/calendar", { headers: { Accept: "application/json" } }),
+          fetch("/api/v4/changes/unauthorized", { headers: { Accept: "application/json" } }),
+        ]);
+        if (reqRes.ok && reqBadge) {
+          const data = await reqRes.json();
+          const st = String(data.measurement_status || "not_measured");
+          reqBadge.textContent = st === "measured" ? `실측 ${data.count ?? 0}건` : "미측정 (not_measured)";
+        }
+        if (calRes.ok && calBadge) {
+          const data = await calRes.json();
+          const st = String(data.measurement_status || "not_measured");
+          calBadge.textContent = st === "measured" ? `Freeze ${data.freeze_count ?? 0}건` : "미측정 (not_measured)";
+        }
+        if (unauthRes.ok && unauthBadge) {
+          const data = await unauthRes.json();
+          const st = String(data.measurement_status || "not_measured");
+          unauthBadge.textContent = st === "measured" ? `탐지 ${data.count ?? 0}건` : "not_measured";
+        }
+      } catch (_err) {
+        // Honest fail-closed: leave default not_measured status intact.
+      }
+    }
+
+    const dryRunBtn = document.getElementById("chgDryRunBtn");
+    if (dryRunBtn) {
+      dryRunBtn.addEventListener("click", async () => {
+        const box = document.getElementById("chgDryRunResultBox");
+        const pre = document.getElementById("chgDryRunResultPre");
+        try {
+          const res = await fetch("/api/v4/changes/evaluate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              request: {
+                change_id: "CHG-DRYRUN-PREVIEW",
+                change_model: "normal",
+                state: "assessed",
+                risk_tier: "A3",
+                promotion_mode: "shadow",
+                target_scope: "sub-prod/rg-core",
+                affected_resources: ["aks-core-01"],
+                summary: "Dry-run 5-gate evaluation preview",
+                requested_by: "console-operator",
+                planned_start_utc: "2026-11-28T01:00:00Z",
+                planned_end_utc: "2026-11-28T02:00:00Z",
+                rollback_ref: "git:revert/preview",
+                idempotency_key: "dryrun-preview-01",
+                evidence_digest: "preview-ev-01",
+                quorum_required: 1,
+                quorum_approved: 0,
+                external_ticket_ref: null,
+              },
+              gate_inputs: {
+                policy_what_if_passed: true,
+                policy_what_if_fresh: true,
+                baseline_drift_clear: true,
+                blast_radius_resources: 2,
+                blast_radius_limit: 5,
+                active_sev1_sev2_incidents: 0,
+                has_blocking_conflict: false,
+                in_freeze_window: false,
+                emergency_freeze_override_allowed: true,
+                all_seven_safeguards_ready: true,
+              },
+            }),
+          });
+          if (res.ok && box && pre) {
+            const payload = await res.json();
+            box.hidden = false;
+            pre.textContent = JSON.stringify(
+              {
+                outcome: payload.evaluation?.outcome,
+                admitted: payload.evaluation?.admitted,
+                fail_closed: payload.evaluation?.fail_closed,
+                blocking_reasons: payload.evaluation?.blocking_reasons,
+                canonical_digest: payload.canonical_digest,
+              },
+              null,
+              2,
+            );
+          }
+        } catch (_err) {
+          if (box && pre) {
+            box.hidden = false;
+            pre.textContent = "Dry-run evaluation unavailable (not_measured)";
+          }
+        }
+      });
+    }
+    loadChangePanels();
   })();
   </script>
 </body>

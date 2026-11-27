@@ -1,3 +1,4 @@
+pub mod change_bridges;
 pub mod migrated;
 pub use fdai_contracts::RuntimeScopeReceipt;
 pub use fdai_domain_core::GateVerdict;

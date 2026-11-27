@@ -234,7 +234,7 @@ fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> String {
 
 const TEMPLATE: &str = include_str!("../../templates/governance.html");
 
-const PANELS: [&str; 13] = [
+const PANELS: [&str; 14] = [
     "rules",
     "trust-routing",
     "ontology",
@@ -242,6 +242,7 @@ const PANELS: [&str; 13] = [
     "architecture",
     "blast-radius",
     "promotion-gates",
+    "change-policies",
     "workflow-builder",
     "knowledge",
     "github",
@@ -1900,9 +1901,9 @@ mod tests {
     }
 
     #[test]
-    fn governance_panel_manifest_has_exact_13_panels() {
+    fn governance_panel_manifest_has_exact_14_panels() {
         let ids = panel_ids();
-        assert_eq!(ids.len(), 13);
+        assert_eq!(ids.len(), 14);
         for required in [
             "rules",
             "trust-routing",
@@ -1911,6 +1912,7 @@ mod tests {
             "architecture",
             "blast-radius",
             "promotion-gates",
+            "change-policies",
             "workflow-builder",
             "knowledge",
             "github",

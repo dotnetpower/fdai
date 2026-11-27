@@ -1,8 +1,10 @@
-//! Domain registry uniting all 8 top-level menus (65 panels) + Component Catalog.
-//! Advisor REST APIs (`/api/v4/advisor/*`) are mounted inline across existing domains.
+//! Domain registry uniting all 8 top-level menus (68 panels) + Component Catalog.
+//! Advisor (`/api/v4/advisor/*`) and Change Management (`/api/v4/changes/*`) REST APIs
+//! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
 pub mod advisor;
 pub mod agents;
+pub mod changes;
 pub mod chat;
 pub mod components;
 pub mod evidence;
@@ -102,6 +104,7 @@ pub fn router() -> Router<AppState> {
     let base = Router::new()
         .merge(overview::router())
         .merge(advisor::router())
+        .merge(changes::router())
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())
@@ -114,7 +117,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub fn all_panel_ids() -> Vec<&'static str> {
-    let mut ids = Vec::with_capacity(65);
+    let mut ids = Vec::with_capacity(68);
     ids.extend_from_slice(overview::panel_ids());
     ids.extend_from_slice(operations::panel_ids());
     ids.extend_from_slice(agents::panel_ids());

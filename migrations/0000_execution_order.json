@@ -248,6 +248,7 @@
     "services/0098_branches__core-control-plane__versions__20261031_core_saga_compact_checkpoint.sql",
     "services/0099_branches__core-control-plane__versions__20261031_core_saga_header_storage.sql",
     "0002_temporal_causal_ontology.sql",
+    "0003_change_management.sql",
     "services/0131_branches__operator-service__versions__20260819_operator_incident_projection_read.sql",
     "services/0141_branches__operator-service__versions__20260828_operator_cost_governance.sql",
     "services/0145_branches__operator-service__versions__20260831_operator_cost_governance_settings_read.sql",

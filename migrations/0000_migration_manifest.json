@@ -2061,8 +2061,8 @@
   "execution_order_manifest": "0000_execution_order.json",
   "schema": "sql_migration_ddl_manifest/v1",
   "service_migrations_extracted": 165,
-  "tables_verified": 250,
-  "total_sql_files": 259,
-  "total_sql_statements": 469,
+  "tables_verified": 258,
+  "total_sql_files": 260,
+  "total_sql_statements": 479,
   "workspace_prefix": "fdai"
 }

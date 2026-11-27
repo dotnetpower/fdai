@@ -1452,6 +1452,72 @@
             </div>
           </section>
 
+          <!-- 8b. Change Management Shared Components (Component-First Registry) -->
+          <section class="cat-section" data-section="change-management">
+            <div class="sec-head">
+              <div>
+                <h3>Change Management 공용 컴포넌트 (6종 · 8대 도메인 통합 규격)</h3>
+                <p>신규 최상위 메뉴 없이 <code class="inline-code">/operations/change-requests</code>, <code class="inline-code">/operations/change-calendar</code>, <code class="inline-code">/governance/change-policies</code> 및 기존 패널에 공유되는 중립 테두리 · 국소 시맨틱 배지 기반 컴포넌트입니다.</p>
+              </div>
+              <span class="sec-src">console_rs/src/domains/changes.rs · Component-First</span>
+            </div>
+            <div class="specimen-grid">
+              <div class="specimen-box">
+                <div class="specimen-title"><span>1. ChangeRiskBadge</span><span class="specimen-src">Standard · Normal · Emergency · Unauthorized</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Standard · A2 · Auto</span>
+                  <span class="status-pill pill-human">Normal · A3 · Var HIL</span>
+                  <span class="status-pill pill-sre">Emergency · A3-E · Quorum 2</span>
+                  <span class="status-pill pill-sec">Unauthorized · High</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>2. ChangeGateChecklist</span><span class="specimen-src">5대 결정론적 게이트 (Fail-Closed)</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Policy What-If ✓</span>
+                  <span class="status-pill pill-live">Baseline Drift ✓</span>
+                  <span class="status-pill pill-live">Blast Radius 2/5 ✓</span>
+                  <span class="status-pill pill-human">Freeze · Conflict Hold</span>
+                  <span class="status-pill pill-live">Active Incident Clear ✓</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>3. ChangeCalendarTimeline</span><span class="specimen-src">Maintenance · Freeze · Blackout · Collision</span></div>
+                <div style="margin-top:8px;padding:10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;"><span>Q4 Peak Commerce Freeze</span><span class="status-pill pill-sec">Freeze · Emergency Only</span></div>
+                  <div style="color:var(--cs-text-soft);margin-top:4px;">2026-11-27 00:00Z ~ 2026-11-30 23:59Z · Scope: sub-prod/* · 충돌 0건</div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>4. ChangeSuccessScoreMeter</span><span class="specimen-src">Norns 90일 신뢰 점수 (Policy Escape = 0)</span></div>
+                <div style="margin-top:8px;padding:10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card-subtle);font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:700;"><span>ops.rotate-tls-cert</span><span class="status-pill pill-live">96 / 100 · Enforce 적격</span></div>
+                  <div style="color:var(--cs-text-soft);margin-top:4px;">90일 24/25 성공 · 롤백 0건 · Policy Escapes 0건 (미수집 시 not-measured 표기)</div>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>5. ChangeVerificationProgress</span><span class="specimen-src">Heimdall CV · Vidar 자동 롤백</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">Canary 25% · 5m ✓</span>
+                  <span class="status-pill pill-live">Canary 50% · 15m ✓</span>
+                  <span class="status-pill pill-sre">Rollout 100% · 30m 검증 중</span>
+                </div>
+              </div>
+              <div class="specimen-box">
+                <div class="specimen-title"><span>6. ChangeLineageStepper</span><span class="specimen-src">Saga 불변 변경 계보 · 자동 PIR</span></div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <span class="status-pill pill-live">1.Request</span>
+                  <span class="status-pill pill-live">2.Assess</span>
+                  <span class="status-pill pill-live">3.5-Gates</span>
+                  <span class="status-pill pill-human">4.Var Approve</span>
+                  <span class="status-pill pill-sre">5.Thor Execute</span>
+                  <span class="status-pill pill-sre">6.Heimdall CV</span>
+                  <span class="status-pill pill-live">7.Saga PIR</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- 9. Live-Scanned Full Console Component Inventory -->
           <section class="cat-section" data-section="inventory">
             <div class="sec-head">
