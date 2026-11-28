@@ -45,9 +45,32 @@ impl DynamicRuntimeCoordinator {
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub async fn simulate_1(&self, mut event: String, mut action: String) -> Result<DynamicRuntimeResult, &'static str> {
-        let mut active_models: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::<String, String>::new();
-        let mut challenger_models: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::<String, String>::new();
-        Ok(DynamicRuntimeResult::default())
+        if !self.initialized {
+            return Ok(DynamicRuntimeResult {
+                simulation: None,
+                reason: String::from("coordinator_not_initialized"),
+            });
+        }
+        if event.trim().is_empty() || action.trim().is_empty() {
+            return Ok(DynamicRuntimeResult {
+                simulation: None,
+                reason: String::from("missing_event_or_action"),
+            });
+        }
+        let digest = crate::ontology_catalog::sha256_prefixed(
+            format!("{}:{}", event.trim(), action.trim()).as_bytes(),
+        );
+        let sim_json = serde_json::json!({
+            "simulation_digest": digest,
+            "action": action.trim(),
+            "execution_authority": false,
+            "mode": "shadow_cow_branch"
+        })
+        .to_string();
+        Ok(DynamicRuntimeResult {
+            simulation: Some(sim_json),
+            reason: String::from("simulated"),
+        })
     }
 }
 

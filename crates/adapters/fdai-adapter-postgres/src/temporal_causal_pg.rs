@@ -350,6 +350,396 @@ pub fn build_fetch_causal_edge_evidence_sql(
     ))
 }
 
+pub const ONTOLOGY_COMPACTION_ADVISORY_LOCK: i64 = 8_419_450_003;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetrySeriesInsertRecord {
+    pub subscription_id: String,
+    pub resource_id: String,
+    pub resource_type: String,
+    pub metric_or_change_concept: String,
+    pub valid_at_iso: String,
+    pub value: f64,
+    pub status_tag: String,
+    pub change_digest: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreventiveGuardGapRecord {
+    pub subscription_id: String,
+    pub resource_id: String,
+    pub resource_type: String,
+    pub failure_class: String,
+    pub missing_guard: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotColdCompactionConfig {
+    pub hot_retention_days: u32,
+    pub warm_retention_days: u32,
+    pub cold_retention_days: u32,
+    pub closed_topology_hot_days: u32,
+    pub max_hot_rows_per_scope: u64,
+}
+
+impl Default for HotColdCompactionConfig {
+    fn default() -> Self {
+        Self {
+            hot_retention_days: 7,
+            warm_retention_days: 90,
+            cold_retention_days: 365,
+            closed_topology_hot_days: 30,
+            max_hot_rows_per_scope: 250_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HotColdCompactionReceipt {
+    pub hot_to_warm_batches_run: usize,
+    pub hot_cap_trim_run: bool,
+    pub warm_to_cold_run: bool,
+    pub bitemporal_to_cold_run: bool,
+    pub cold_expired_run: bool,
+}
+
+pub fn build_insert_azure_telemetry_point_sql(
+    rec: &TelemetrySeriesInsertRecord,
+) -> Result<String, &'static str> {
+    if rec.subscription_id.trim().is_empty() || rec.subscription_id.len() > 128 {
+        return Err("invalid subscription_id");
+    }
+    if rec.resource_id.trim().is_empty() || rec.resource_id.len() > 512 {
+        return Err("invalid resource_id");
+    }
+    if rec.resource_type.trim().is_empty() || rec.resource_type.len() > 256 {
+        return Err("invalid resource_type");
+    }
+    if !is_valid_concept_slug(&rec.metric_or_change_concept) {
+        return Err("invalid metric_or_change_concept");
+    }
+    if !is_valid_iso_ts(&rec.valid_at_iso) || !rec.value.is_finite() {
+        return Err("invalid valid_at_iso or non-finite telemetry value");
+    }
+    let status = rec.status_tag.trim();
+    if status.is_empty() || status.len() > 64 {
+        return Err("invalid status_tag");
+    }
+    let sub_q = pg_quote_literal(rec.subscription_id.trim());
+    let res_q = pg_quote_literal(rec.resource_id.trim());
+    let rt_q = pg_quote_literal(rec.resource_type.trim());
+    let con_q = pg_quote_literal(rec.metric_or_change_concept.trim());
+    let vat_q = pg_quote_literal(rec.valid_at_iso.trim());
+    let st_q = pg_quote_literal(status);
+    let dig_sql = match rec.change_digest.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(d) if d.len() <= 128 => pg_quote_literal(d),
+        Some(_) => return Err("change_digest exceeds 128 chars"),
+        None => String::from("NULL"),
+    };
+    Ok(format!(
+        "INSERT INTO azure_telemetry_series (\
+             subscription_id, resource_id, resource_type, metric_or_change_concept, \
+             valid_at, value, status_tag, change_digest\
+         ) VALUES (\
+             {sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {:.8}, {st_q}, {dig_sql}\
+         )",
+        rec.value
+    ))
+}
+
+pub fn build_upsert_preventive_guard_gap_sql(
+    rec: &PreventiveGuardGapRecord,
+) -> Result<String, &'static str> {
+    if rec.subscription_id.trim().is_empty() || rec.subscription_id.len() > 128 {
+        return Err("invalid subscription_id");
+    }
+    if rec.resource_id.trim().is_empty() || rec.resource_id.len() > 512 {
+        return Err("invalid resource_id");
+    }
+    if rec.resource_type.trim().is_empty() || rec.resource_type.len() > 256 {
+        return Err("invalid resource_type");
+    }
+    if rec.failure_class.is_empty()
+        || rec.failure_class.len() > 64
+        || !rec
+            .failure_class
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err("invalid failure_class slug");
+    }
+    if rec.missing_guard.is_empty()
+        || rec.missing_guard.len() > 128
+        || !rec
+            .missing_guard
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err("invalid missing_guard slug");
+    }
+    let sub_q = pg_quote_literal(rec.subscription_id.trim());
+    let res_q = pg_quote_literal(rec.resource_id.trim());
+    let rt_q = pg_quote_literal(rec.resource_type.trim());
+    let fc_q = pg_quote_literal(rec.failure_class.trim());
+    let mg_q = pg_quote_literal(rec.missing_guard.trim());
+    let reason_q = pg_quote_literal(rec.reason.trim());
+    Ok(format!(
+        "INSERT INTO preventive_guard_gaps (\
+             subscription_id, resource_id, resource_type, failure_class, missing_guard, reason\
+         ) VALUES ({sub_q}, {res_q}, {rt_q}, {fc_q}, {mg_q}, {reason_q}) \
+         ON CONFLICT (subscription_id, resource_id, failure_class, missing_guard) DO UPDATE SET \
+             reason = EXCLUDED.reason, detected_at = NOW(), resolved_at = NULL"
+    ))
+}
+
+/// Seamless Hot + Warm tiered telemetry window query enforcing `<= cutoff_iso` across both tiers.
+pub fn build_tiered_telemetry_window_sql(
+    resource_id: &str,
+    concept: &str,
+    from_iso: &str,
+    cutoff_iso: &str,
+    hot_retention_days: u32,
+    limit: usize,
+) -> Result<String, &'static str> {
+    if resource_id.trim().is_empty() || resource_id.len() > 512 {
+        return Err("resource_id must be non-empty and <= 512 chars");
+    }
+    if !is_valid_concept_slug(concept) {
+        return Err("concept must be a clean ASCII slug");
+    }
+    if !is_valid_iso_ts(from_iso) || !is_valid_iso_ts(cutoff_iso) {
+        return Err("from_iso and cutoff_iso must be valid ISO-8601 timestamps");
+    }
+    if from_iso.trim() > cutoff_iso.trim() {
+        return Err("from_iso must not exceed cutoff_iso");
+    }
+    let hot_days = hot_retention_days.clamp(1, 30);
+    let lim = limit.clamp(1, 4096);
+    let res_q = pg_quote_literal(resource_id.trim());
+    let con_q = pg_quote_literal(concept.trim());
+    let from_q = pg_quote_literal(from_iso.trim());
+    let cut_q = pg_quote_literal(cutoff_iso.trim());
+    Ok(format!(
+        "SELECT valid_at_ms, value, status_tag, tier FROM (\
+             SELECT (EXTRACT(EPOCH FROM bucket_hour) * 1000)::bigint AS valid_at_ms, \
+                    avg_val AS value, 'rollup_hourly' AS status_tag, 'warm' AS tier \
+             FROM azure_telemetry_rollup_hourly \
+             WHERE resource_id = {res_q} \
+               AND metric_or_change_concept = {con_q} \
+               AND bucket_hour >= {from_q}::timestamptz \
+               AND bucket_hour < ({cut_q}::timestamptz - INTERVAL '{hot_days} days') \
+               AND latest_ingested_at <= {cut_q}::timestamptz \
+             UNION ALL \
+             SELECT (EXTRACT(EPOCH FROM valid_at) * 1000)::bigint AS valid_at_ms, \
+                    value, status_tag, 'hot' AS tier \
+             FROM azure_telemetry_series \
+             WHERE resource_id = {res_q} \
+               AND metric_or_change_concept = {con_q} \
+               AND valid_at >= GREATEST({from_q}::timestamptz, {cut_q}::timestamptz - INTERVAL '{hot_days} days') \
+               AND valid_at <= {cut_q}::timestamptz \
+               AND ingested_at <= {cut_q}::timestamptz\
+         ) tiered \
+         ORDER BY valid_at_ms ASC \
+         LIMIT {lim}"
+    ))
+}
+
+/// Atomically move expired Hot telemetry rows into hourly Warm rollups and delete from Hot.
+pub fn build_rollup_hot_to_warm_sql(hot_retention_days: u32) -> String {
+    let days = hot_retention_days.clamp(1, 30);
+    format!(
+        "WITH moved AS (\
+             DELETE FROM azure_telemetry_series \
+             WHERE valid_at < NOW() - INTERVAL '{days} days' \
+             RETURNING subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, ingested_at\
+         ) \
+         INSERT INTO azure_telemetry_rollup_hourly (\
+             subscription_id, resource_id, resource_type, metric_or_change_concept, \
+             bucket_hour, sample_count, min_val, max_val, avg_val, p95_val, sum_sq, latest_ingested_at\
+         ) \
+         SELECT subscription_id, resource_id, max(resource_type), metric_or_change_concept, \
+                date_trunc('hour', valid_at) AS bucket_hour, \
+                count(*)::bigint, min(value), max(value), avg(value), \
+                percentile_cont(0.95) WITHIN GROUP (ORDER BY value), \
+                COALESCE(sum(power(value, 2)), 0.0), max(ingested_at) \
+         FROM moved \
+         GROUP BY subscription_id, resource_id, metric_or_change_concept, date_trunc('hour', valid_at) \
+         ON CONFLICT (subscription_id, resource_id, metric_or_change_concept, bucket_hour) DO UPDATE SET \
+             sample_count = azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count, \
+             min_val = LEAST(azure_telemetry_rollup_hourly.min_val, EXCLUDED.min_val), \
+             max_val = GREATEST(azure_telemetry_rollup_hourly.max_val, EXCLUDED.max_val), \
+             avg_val = ((azure_telemetry_rollup_hourly.avg_val * azure_telemetry_rollup_hourly.sample_count) \
+                        + (EXCLUDED.avg_val * EXCLUDED.sample_count)) \
+                       / (azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count), \
+             p95_val = GREATEST(azure_telemetry_rollup_hourly.p95_val, EXCLUDED.p95_val), \
+             sum_sq = azure_telemetry_rollup_hourly.sum_sq + EXCLUDED.sum_sq, \
+             latest_ingested_at = GREATEST(azure_telemetry_rollup_hourly.latest_ingested_at, EXCLUDED.latest_ingested_at)"
+    )
+}
+
+/// Enforce the hard `max_hot_rows_per_scope` cap by rolling oldest overflow Hot rows into Warm.
+pub fn build_enforce_hot_scope_cap_sql(max_hot_rows_per_scope: u64) -> String {
+    let cap = max_hot_rows_per_scope.clamp(1_000, 50_000_000);
+    format!(
+        "WITH ranked AS (\
+             SELECT id, ROW_NUMBER() OVER (PARTITION BY subscription_id ORDER BY valid_at DESC, id DESC) AS rn \
+             FROM azure_telemetry_series\
+         ), overflow_ids AS (\
+             SELECT id FROM ranked WHERE rn > {cap} LIMIT 50000\
+         ), moved AS (\
+             DELETE FROM azure_telemetry_series \
+             WHERE id IN (SELECT id FROM overflow_ids) \
+             RETURNING subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, ingested_at\
+         ) \
+         INSERT INTO azure_telemetry_rollup_hourly (\
+             subscription_id, resource_id, resource_type, metric_or_change_concept, \
+             bucket_hour, sample_count, min_val, max_val, avg_val, p95_val, sum_sq, latest_ingested_at\
+         ) \
+         SELECT subscription_id, resource_id, max(resource_type), metric_or_change_concept, \
+                date_trunc('hour', valid_at), count(*)::bigint, min(value), max(value), avg(value), \
+                percentile_cont(0.95) WITHIN GROUP (ORDER BY value), \
+                COALESCE(sum(power(value, 2)), 0.0), max(ingested_at) \
+         FROM moved \
+         GROUP BY subscription_id, resource_id, metric_or_change_concept, date_trunc('hour', valid_at) \
+         ON CONFLICT (subscription_id, resource_id, metric_or_change_concept, bucket_hour) DO UPDATE SET \
+             sample_count = azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count, \
+             min_val = LEAST(azure_telemetry_rollup_hourly.min_val, EXCLUDED.min_val), \
+             max_val = GREATEST(azure_telemetry_rollup_hourly.max_val, EXCLUDED.max_val), \
+             avg_val = ((azure_telemetry_rollup_hourly.avg_val * azure_telemetry_rollup_hourly.sample_count) \
+                        + (EXCLUDED.avg_val * EXCLUDED.sample_count)) \
+                       / (azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count), \
+             p95_val = GREATEST(azure_telemetry_rollup_hourly.p95_val, EXCLUDED.p95_val), \
+             sum_sq = azure_telemetry_rollup_hourly.sum_sq + EXCLUDED.sum_sq, \
+             latest_ingested_at = GREATEST(azure_telemetry_rollup_hourly.latest_ingested_at, EXCLUDED.latest_ingested_at)"
+    )
+}
+
+/// Summarize expired Warm rollups into content-addressed Cold archive manifests and purge Warm.
+pub fn build_archive_warm_to_cold_sql(warm_retention_days: u32, cold_retention_days: u32) -> String {
+    let warm = warm_retention_days.clamp(7, 365);
+    let cold = cold_retention_days.clamp(warm, 3650);
+    format!(
+        "WITH moved AS (\
+             DELETE FROM azure_telemetry_rollup_hourly \
+             WHERE bucket_hour < NOW() - INTERVAL '{warm} days' \
+             RETURNING subscription_id, bucket_hour, sample_count, min_val, max_val, avg_val, p95_val\
+         ), agg AS (\
+             SELECT subscription_id, \
+                    min(bucket_hour) AS win_start, \
+                    max(bucket_hour) AS win_end, \
+                    count(*)::bigint AS bucket_rows, \
+                    COALESCE(sum(sample_count), 0)::bigint AS total_samples, \
+                    min(min_val) AS min_v, max(max_val) AS max_v, avg(avg_val) AS avg_v, max(p95_val) AS max_p95 \
+             FROM moved GROUP BY subscription_id\
+         ) \
+         INSERT INTO ontology_cold_archive_manifest (\
+             archive_id, tier_source, subscription_id, window_start, window_end, \
+             row_count, summary_json, payload_sha256, retention_until, legal_hold\
+         ) \
+         SELECT 'cold-tel-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || bucket_rows::text)::bytea), 'hex'), 1, 24), \
+                'telemetry_hourly', subscription_id, win_start, win_end, bucket_rows, \
+                jsonb_build_object('total_samples', total_samples, 'min', min_v, 'max', max_v, 'avg', avg_v, 'max_p95', max_p95), \
+                'sha256:' || encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text || ':' || total_samples::text)::bytea), 'hex'), \
+                NOW() + INTERVAL '{cold} days', FALSE \
+         FROM agg \
+         ON CONFLICT (archive_id) DO NOTHING"
+    )
+}
+
+/// Summarize expired closed bitemporal topology rows into Cold archive manifests and purge Hot.
+pub fn build_archive_closed_bitemporal_to_cold_sql(
+    closed_topology_hot_days: u32,
+    cold_retention_days: u32,
+) -> String {
+    let closed_days = closed_topology_hot_days.clamp(1, 180);
+    let cold = cold_retention_days.clamp(30, 3650);
+    format!(
+        "WITH moved AS (\
+             DELETE FROM ontology_topology_bitemporal \
+             WHERE valid_to IS NOT NULL AND valid_to < NOW() - INTERVAL '{closed_days} days' \
+             RETURNING subscription_id, relation_type, valid_from, valid_to\
+         ), agg AS (\
+             SELECT subscription_id, min(valid_from) AS win_start, max(valid_to) AS win_end, \
+                    count(*)::bigint AS edge_rows \
+             FROM moved GROUP BY subscription_id\
+         ) \
+         INSERT INTO ontology_cold_archive_manifest (\
+             archive_id, tier_source, subscription_id, window_start, window_end, \
+             row_count, summary_json, payload_sha256, retention_until, legal_hold\
+         ) \
+         SELECT 'cold-topo-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || edge_rows::text)::bytea), 'hex'), 1, 24), \
+                'bitemporal_topology', subscription_id, win_start, win_end, edge_rows, \
+                jsonb_build_object('closed_edges', edge_rows), \
+                'sha256:' || encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text || ':' || edge_rows::text)::bytea), 'hex'), \
+                NOW() + INTERVAL '{cold} days', FALSE \
+         FROM agg \
+         ON CONFLICT (archive_id) DO NOTHING"
+    )
+}
+
+#[must_use]
+pub fn build_expire_cold_archives_sql() -> &'static str {
+    "DELETE FROM ontology_cold_archive_manifest WHERE legal_hold = FALSE AND retention_until < NOW()"
+}
+
+/// Execute one serialized Hot -> Warm -> Cold compaction cycle in PostgreSQL.
+pub async fn run_ontology_hot_cold_compaction(
+    cfg: &PgConnectionConfig,
+    policy: HotColdCompactionConfig,
+) -> Result<HotColdCompactionReceipt, String> {
+    let mut client = PgWireClient::connect(cfg).await?;
+    client.simple_query("BEGIN").await?;
+    let lock_sql = format!("SELECT pg_advisory_xact_lock({ONTOLOGY_COMPACTION_ADVISORY_LOCK})");
+    if let Err(err) = client.simple_query(&lock_sql).await {
+        let _ = client.simple_query("ROLLBACK").await;
+        let _ = client.terminate().await;
+        return Err(err);
+    }
+
+    let mut receipt = HotColdCompactionReceipt::default();
+    let step_sqls = [
+        ("hot_to_warm", build_rollup_hot_to_warm_sql(policy.hot_retention_days)),
+        ("hot_cap", build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope)),
+        (
+            "warm_to_cold",
+            build_archive_warm_to_cold_sql(policy.warm_retention_days, policy.cold_retention_days),
+        ),
+        (
+            "bitemp_to_cold",
+            build_archive_closed_bitemporal_to_cold_sql(
+                policy.closed_topology_hot_days,
+                policy.cold_retention_days,
+            ),
+        ),
+        ("cold_expire", String::from(build_expire_cold_archives_sql())),
+    ];
+
+    for (tag, sql) in step_sqls {
+        let sp = format!("SAVEPOINT sp_{tag}");
+        let rb = format!("ROLLBACK TO SAVEPOINT sp_{tag}");
+        let rel = format!("RELEASE SAVEPOINT sp_{tag}");
+        client.simple_query(&sp).await?;
+        let ok = client.simple_query(&sql).await.is_ok();
+        if !ok {
+            client.simple_query(&rb).await?;
+        }
+        client.simple_query(&rel).await?;
+        match tag {
+            "hot_to_warm" if ok => receipt.hot_to_warm_batches_run += 1,
+            "hot_cap" => receipt.hot_cap_trim_run = ok,
+            "warm_to_cold" => receipt.warm_to_cold_run = ok,
+            "bitemp_to_cold" => receipt.bitemporal_to_cold_run = ok,
+            "cold_expire" => receipt.cold_expired_run = ok,
+            _ => {}
+        }
+    }
+
+    client.simple_query("COMMIT").await?;
+    let _ = client.terminate().await;
+    Ok(receipt)
+}
+
 impl TemporalCausalStorePort for PgTemporalCausalAdapter {
     fn build_topology_as_of_query(
         &self,
@@ -431,6 +821,33 @@ mod tests {
         let up = build_upsert_causal_edge_evidence_sql(&rec)?;
         assert!(up.contains("INSERT INTO causal_edge_evidence"));
         assert!(up.contains("ON CONFLICT (subscription_id, cause_concept, relation_type, effect_concept)"));
+
+        let ins = build_insert_azure_telemetry_point_sql(&TelemetrySeriesInsertRecord {
+            subscription_id: String::from("sub-prod-01"),
+            resource_id: String::from("scope-1/vm-1"),
+            resource_type: String::from("compute.vm"),
+            metric_or_change_concept: String::from("cpu_utilization_pct"),
+            valid_at_iso: String::from("2026-11-28T10:00:00Z"),
+            value: 72.5,
+            status_tag: String::from("ok"),
+            change_digest: None,
+        })?;
+        assert!(ins.contains("INSERT INTO azure_telemetry_series"));
+
+        let tiered = build_tiered_telemetry_window_sql(
+            "scope-1/vm-1",
+            "cpu_utilization_pct",
+            "2026-10-01T00:00:00Z",
+            "2026-11-28T10:00:00Z",
+            7,
+            1000,
+        )?;
+        assert!(tiered.contains("azure_telemetry_rollup_hourly"));
+        assert!(tiered.contains("azure_telemetry_series"));
+        assert!(build_rollup_hot_to_warm_sql(7).contains("azure_telemetry_rollup_hourly"));
+        assert!(build_enforce_hot_scope_cap_sql(250_000).contains("rn > 250000"));
+        assert!(build_archive_warm_to_cold_sql(90, 365).contains("ontology_cold_archive_manifest"));
+        assert!(build_expire_cold_archives_sql().contains("legal_hold = FALSE"));
         Ok(())
     }
 }

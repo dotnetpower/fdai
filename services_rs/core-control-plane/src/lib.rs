@@ -4,6 +4,7 @@ pub mod azure_inventory_observer;
 pub mod ontology_catalog_sync;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
+pub mod telemetry_series_collector;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
@@ -62,6 +63,7 @@ pub fn build_service_axum_routes_with_observer(
             observer_state,
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
+        .merge(telemetry_series_collector::build_telemetry_and_storage_routes())
 }
 
 #[must_use]

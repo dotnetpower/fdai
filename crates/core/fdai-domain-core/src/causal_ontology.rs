@@ -418,4 +418,428 @@ mod tests {
         assert!(win.should_promote(32, 0.8));
         Ok(())
     }
+
+    #[test]
+    fn nonlinear_time_unrolled_feedback_rls_conformal_and_did_bridge_work() -> Result<(), &'static str> {
+        let edges = vec![
+            DynamicalCausalEdge {
+                from: String::from("retry_storm"),
+                to: String::from("pool_util"),
+                weight: 0.7,
+                polarity: CausalPolarity::Excitatory,
+                mechanism: CausalMechanismKind::PiecewiseSaturation {
+                    threshold: 0.6,
+                    knee_gain: 1.8,
+                },
+                lag_steps: 1,
+                unless_inhibitors: vec![String::from("circuit_breaker_open")],
+            },
+            DynamicalCausalEdge {
+                from: String::from("pool_util"),
+                to: String::from("latency_ms"),
+                weight: 0.8,
+                polarity: CausalPolarity::Excitatory,
+                mechanism: CausalMechanismKind::QueueingKingman {
+                    capacity_ceiling: 1.5,
+                },
+                lag_steps: 1,
+                unless_inhibitors: vec![],
+            },
+            DynamicalCausalEdge {
+                from: String::from("latency_ms"),
+                to: String::from("retry_storm"),
+                weight: 0.25,
+                polarity: CausalPolarity::Excitatory,
+                mechanism: CausalMechanismKind::Linear,
+                lag_steps: 1,
+                unless_inhibitors: vec![],
+            },
+        ];
+        let mut init = BTreeMap::new();
+        init.insert(String::from("retry_storm"), 0.8);
+        init.insert(String::from("pool_util"), 0.4);
+        init.insert(String::from("latency_ms"), 0.3);
+        let sim = simulate_time_unrolled_feedback(
+            &edges,
+            &init,
+            "retry_storm",
+            0.2,
+            12,
+            0.6,
+            &BTreeMap::new(),
+        )?;
+        assert!(sim.steps_executed >= 1);
+        assert!(sim.final_values.contains_key("latency_ms"));
+
+        let mut learner = RollingCausalLearner::new(0.95, 1000)?;
+        for i in 1..=80 {
+            let x = (i as f64) * 0.1;
+            let y = 2.0 * x + 0.5 + if i % 2 == 0 { 0.05 } else { -0.05 };
+            learner.update(x, y);
+        }
+        // Must continue adapting past the old 64-sample freeze
+        assert_eq!(learner.total_samples(), 80);
+        let ci = learner.predict_conformal(5.0, 0.90)?;
+        assert!(ci.lower < ci.point && ci.point < ci.upper);
+
+        assert_eq!(
+            promote_quasi_experimental_grade(0.02, 0.45, 24, true, false),
+            "quasi_experimental"
+        );
+        assert_eq!(
+            promote_quasi_experimental_grade(0.01, 0.45, 24, true, true),
+            "interventional_verified"
+        );
+        assert_eq!(
+            promote_quasi_experimental_grade(0.30, 0.45, 24, true, false),
+            "confounded"
+        );
+        Ok(())
+    }
+}
+
+// ── Plane B Dynamical Extensions: Polarity, Nonlinear Mechanisms, Time-Unrolled Feedback,
+//    Rolling RLS + Conformal Uncertainty, and Quasi-Experimental Grade Bridge ──
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CausalPolarity {
+    #[default]
+    Excitatory,
+    Inhibitory,
+    Homeostatic,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CausalMechanismKind {
+    #[default]
+    Linear,
+    PiecewiseSaturation { threshold: f64, knee_gain: f64 },
+    QueueingKingman { capacity_ceiling: f64 },
+    ThresholdBreaker { trip_point: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicalCausalEdge {
+    pub from: String,
+    pub to: String,
+    pub weight: f64,
+    pub polarity: CausalPolarity,
+    pub mechanism: CausalMechanismKind,
+    pub lag_steps: usize,
+    pub unless_inhibitors: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeUnrolledFeedbackReceipt {
+    pub treatment: String,
+    pub do_value: f64,
+    pub steps_executed: usize,
+    pub converged: bool,
+    pub max_step_delta: f64,
+    pub inhibited_edges: usize,
+    pub uncertain_edges: usize,
+    pub final_values: BTreeMap<String, f64>,
+}
+
+#[must_use]
+pub fn evaluate_edge_mechanism(
+    kind: CausalMechanismKind,
+    polarity: CausalPolarity,
+    weight: f64,
+    parent_val: f64,
+) -> f64 {
+    if !weight.is_finite() || !parent_val.is_finite() {
+        return 0.0;
+    }
+    let sign = match polarity {
+        CausalPolarity::Excitatory => 1.0,
+        CausalPolarity::Inhibitory => -1.0,
+        CausalPolarity::Homeostatic => {
+            if parent_val >= 0.0 {
+                -0.5
+            } else {
+                0.5
+            }
+        }
+    };
+    let raw = match kind {
+        CausalMechanismKind::Linear => weight * parent_val,
+        CausalMechanismKind::PiecewiseSaturation {
+            threshold,
+            knee_gain,
+        } => {
+            if parent_val <= threshold {
+                weight * parent_val
+            } else {
+                weight * threshold + weight * knee_gain * (parent_val - threshold)
+            }
+        }
+        CausalMechanismKind::QueueingKingman { capacity_ceiling } => {
+            let cap = capacity_ceiling.max(0.1);
+            let util = (parent_val.abs() / cap).clamp(0.0, 0.95);
+            weight * (util / (1.0 - util))
+        }
+        CausalMechanismKind::ThresholdBreaker { trip_point } => {
+            if parent_val >= trip_point {
+                weight
+            } else {
+                0.0
+            }
+        }
+    };
+    let out = sign * raw;
+    if out.is_finite() {
+        out.clamp(-1e6, 1e6)
+    } else {
+        0.0
+    }
+}
+
+/// Time-unrolled bounded fixed-point solver supporting nonlinear saturation and cyclic
+/// cloud feedback loops (e.g., retry storm <-> pool saturation) with guaranteed termination.
+pub fn simulate_time_unrolled_feedback(
+    edges: &[DynamicalCausalEdge],
+    initial_state: &BTreeMap<String, f64>,
+    treatment: &str,
+    do_value: f64,
+    steps: usize,
+    damping: f64,
+    active_inhibitors: &BTreeMap<String, Option<bool>>,
+) -> Result<TimeUnrolledFeedbackReceipt, &'static str> {
+    if !(1..=32).contains(&steps) {
+        return Err("time-unrolled steps must be within 1..=32");
+    }
+    if !damping.is_finite() || damping <= 0.0 || damping >= 1.0 {
+        return Err("damping must be finite and strictly within (0.0, 1.0)");
+    }
+    if !do_value.is_finite() || initial_state.values().any(|v| !v.is_finite()) {
+        return Err("non-finite initial state or do_value rejected");
+    }
+
+    let mut nodes: BTreeSet<String> = initial_state.keys().cloned().collect();
+    for e in edges {
+        nodes.insert(e.from.clone());
+        nodes.insert(e.to.clone());
+    }
+    if !nodes.contains(treatment) {
+        return Err("target node not present in dynamical causal graph");
+    }
+
+    let mut current: BTreeMap<String, f64> = nodes
+        .iter()
+        .map(|n| (n.clone(), initial_state.get(n).copied().unwrap_or(0.0)))
+        .collect();
+    current.insert(treatment.to_string(), do_value);
+
+    let mut converged = false;
+    let mut max_delta = 0.0_f64;
+    let mut steps_executed = 0_usize;
+    let mut inhibited_edges = 0_usize;
+    let mut uncertain_edges = 0_usize;
+
+    for step in 1..=steps {
+        steps_executed = step;
+        let mut next = current.clone();
+        max_delta = 0.0;
+        let mut step_inhibited = 0_usize;
+        let mut step_uncertain = 0_usize;
+
+        for node in &nodes {
+            if node == treatment {
+                next.insert(node.clone(), do_value);
+                continue;
+            }
+            let mut acc = 0.0_f64;
+            let mut has_incoming = false;
+            for e in edges.iter().filter(|e| &e.to == node) {
+                has_incoming = true;
+                let proxy = CausalEdge {
+                    from: e.from.clone(),
+                    to: e.to.clone(),
+                    weight: e.weight,
+                    unless_inhibitors: e.unless_inhibitors.clone(),
+                };
+                match evaluate_unless_inhibition(&proxy, active_inhibitors) {
+                    UnlessVerdict::Allow => {
+                        let pv = current.get(&e.from).copied().unwrap_or(0.0);
+                        acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
+                    }
+                    UnlessVerdict::Inhibit => step_inhibited += 1,
+                    UnlessVerdict::Unknown => step_uncertain += 1,
+                }
+            }
+            if !has_incoming {
+                continue;
+            }
+            let prev = current.get(node).copied().unwrap_or(0.0);
+            let updated = ((1.0 - damping) * prev + damping * acc).clamp(-1e6, 1e6);
+            if !updated.is_finite() {
+                return Err("numeric overflow during time-unrolled feedback simulation");
+            }
+            let delta = (updated - prev).abs();
+            if delta > max_delta {
+                max_delta = delta;
+            }
+            next.insert(node.clone(), updated);
+        }
+        inhibited_edges = step_inhibited;
+        uncertain_edges = step_uncertain;
+        current = next;
+        if max_delta < 1e-4 {
+            converged = true;
+            break;
+        }
+    }
+
+    Ok(TimeUnrolledFeedbackReceipt {
+        treatment: treatment.to_string(),
+        do_value,
+        steps_executed,
+        converged,
+        max_step_delta: max_delta,
+        inhibited_edges,
+        uncertain_edges,
+        final_values: current,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConformalInterval {
+    pub lower: f64,
+    pub point: f64,
+    pub upper: f64,
+    pub target_coverage: f64,
+}
+
+/// Online Forgetting-Factor RLS causal effect learner with bounded rolling conformal residuals
+/// (eliminates the legacy 64-sample permanent freeze and monotonically exploding radii).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RollingCausalLearner {
+    lambda: f64,
+    residual_window_cap: usize,
+    gain: f64,
+    offset: f64,
+    p00: f64,
+    p01: f64,
+    p11: f64,
+    total_samples: u64,
+    abs_residuals: VecDeque<f64>,
+}
+
+impl RollingCausalLearner {
+    pub fn new(lambda: f64, residual_window_cap: usize) -> Result<Self, &'static str> {
+        if !lambda.is_finite() || !(0.85..=0.999).contains(&lambda) {
+            return Err("forgetting factor lambda must be within 0.85..=0.999");
+        }
+        let cap = residual_window_cap.clamp(16, 1_000);
+        Ok(Self {
+            lambda,
+            residual_window_cap: cap,
+            gain: 0.0,
+            offset: 0.0,
+            p00: 100.0,
+            p01: 0.0,
+            p11: 100.0,
+            total_samples: 0,
+            abs_residuals: VecDeque::with_capacity(cap),
+        })
+    }
+
+    pub fn update(&mut self, x: f64, y: f64) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let pred = self.gain * x + self.offset;
+        let err = y - pred;
+        if self.abs_residuals.len() >= self.residual_window_cap {
+            let _ = self.abs_residuals.pop_front();
+        }
+        self.abs_residuals.push_back(err.abs());
+
+        // 2x2 RLS update for theta = [gain, offset]^T with phi = [x, 1]^T
+        let px0 = self.p00 * x + self.p01;
+        let px1 = self.p01 * x + self.p11;
+        let denom = self.lambda + x * px0 + px1;
+        if denom.is_finite() && denom > 1e-12 {
+            let k0 = px0 / denom;
+            let k1 = px1 / denom;
+            self.gain += k0 * err;
+            self.offset += k1 * err;
+            let inv_l = 1.0 / self.lambda;
+            self.p00 = ((self.p00 - k0 * px0) * inv_l).clamp(1e-6, 1e6);
+            self.p01 = ((self.p01 - k0 * px1) * inv_l).clamp(-1e6, 1e6);
+            self.p11 = ((self.p11 - k1 * px1) * inv_l).clamp(1e-6, 1e6);
+        }
+        self.total_samples = self.total_samples.saturating_add(1);
+    }
+
+    #[must_use]
+    pub const fn total_samples(&self) -> u64 {
+        self.total_samples
+    }
+
+    #[must_use]
+    pub const fn parameters(&self) -> (f64, f64) {
+        (self.gain, self.offset)
+    }
+
+    pub fn predict_conformal(
+        &self,
+        x: f64,
+        target_coverage: f64,
+    ) -> Result<ConformalInterval, &'static str> {
+        if !x.is_finite() || !target_coverage.is_finite() || !(0.5..=0.999).contains(&target_coverage)
+        {
+            return Err("invalid input or target_coverage (must be 0.5..=0.999)");
+        }
+        if self.abs_residuals.len() < 8 {
+            return Err("insufficient residual samples for conformal calibration");
+        }
+        let mut sorted: Vec<f64> = self.abs_residuals.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        let n = sorted.len();
+        let rank = (((n as f64 + 1.0) * target_coverage).ceil() as usize)
+            .saturating_sub(1)
+            .min(n - 1);
+        let q = sorted[rank];
+        let point = self.gain * x + self.offset;
+        Ok(ConformalInterval {
+            lower: point - q,
+            point,
+            upper: point + q,
+            target_coverage,
+        })
+    }
+}
+
+/// Bridge Rung 1.5 temporal precedence to `quasi_experimental` or `interventional_verified`
+/// using Difference-in-Differences / Interrupted Time-Series / randomized canary evidence.
+#[must_use]
+pub fn promote_quasi_experimental_grade(
+    pre_trend_divergence: f64,
+    post_intervention_effect: f64,
+    sample_count: usize,
+    confounder_controlled: bool,
+    is_randomized_intervention: bool,
+) -> &'static str {
+    if !pre_trend_divergence.is_finite()
+        || !post_intervention_effect.is_finite()
+        || sample_count < 8
+    {
+        return "insufficient_evidence";
+    }
+    if !confounder_controlled {
+        return "confounded";
+    }
+    if pre_trend_divergence.abs() > 0.15 {
+        return "confounded";
+    }
+    if post_intervention_effect.abs() < 0.05 {
+        return "association_only";
+    }
+    if is_randomized_intervention {
+        "interventional_verified"
+    } else {
+        "quasi_experimental"
+    }
 }

@@ -1,0 +1,93 @@
+schema_version: "1.0.0"
+version: "1.0.0"
+default_tier_policy:
+  hot_retention_days: 7
+  warm_retention_days: 90
+  cold_retention_days: 365
+  closed_topology_hot_days: 30
+  max_hot_rows_per_scope: 250000
+specs:
+  - concept: cpu_utilization_pct
+    version: "1.0.0"
+    aggregation: gauge
+    unit: percent
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 300
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 7
+    warm_retention_days: 90
+    cold_retention_days: 365
+    description: Host or container CPU utilization percentage.
+  - concept: memory_saturation_pct
+    version: "1.0.0"
+    aggregation: gauge
+    unit: percent
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 300
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 7
+    warm_retention_days: 90
+    cold_retention_days: 365
+    description: Memory working-set saturation percentage.
+  - concept: http_5xx_rate
+    version: "1.0.0"
+    aggregation: event_rate
+    unit: ratio
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 180
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 7
+    warm_retention_days: 90
+    cold_retention_days: 365
+    description: Server-side HTTP 5xx error ratio over total requests.
+  - concept: latency_p95_ms
+    version: "1.0.0"
+    aggregation: quantile
+    unit: milliseconds
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 180
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 7
+    warm_retention_days: 90
+    cold_retention_days: 365
+    description: 95th percentile request latency in milliseconds.
+  - concept: db_connection_pool_pct
+    version: "1.0.0"
+    aggregation: gauge
+    unit: percent
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 180
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 7
+    warm_retention_days: 90
+    cold_retention_days: 365
+    description: Active database connections as percentage of max_connections.
+  - concept: deployment_change_event
+    version: "1.0.0"
+    aggregation: counter
+    unit: events
+    cadence_seconds: 60
+    late_arrival_watermark_seconds: 300
+    allow_interpolation: false
+    require_differencing_on_unit_root: false
+    hot_retention_days: 14
+    warm_retention_days: 180
+    cold_retention_days: 730
+    description: Recorded control-plane or workload deployment change signal.
+  - concept: cost_hourly_usd
+    version: "1.0.0"
+    aggregation: gauge
+    unit: usd
+    cadence_seconds: 3600
+    late_arrival_watermark_seconds: 3600
+    allow_interpolation: false
+    require_differencing_on_unit_root: true
+    hot_retention_days: 14
+    warm_retention_days: 180
+    cold_retention_days: 730
+    description: Hourly amortized cloud spend in USD.

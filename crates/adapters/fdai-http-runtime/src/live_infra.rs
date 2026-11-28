@@ -4,7 +4,8 @@
 use fdai_adapter_kafka::{KafkaBrokerConfig, KafkaWireClient};
 use fdai_adapter_postgres::temporal_causal_pg::{
     build_bitemporal_topology_as_of_sql, build_fetch_causal_edge_evidence_sql,
-    build_upsert_causal_edge_evidence_sql, CausalEdgeEvidenceRecord,
+    build_tiered_telemetry_window_sql, build_upsert_causal_edge_evidence_sql,
+    build_upsert_preventive_guard_gap_sql, CausalEdgeEvidenceRecord, PreventiveGuardGapRecord,
 };
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use serde_json::{json, Map, Value};
@@ -1373,6 +1374,49 @@ impl LiveInfraHandle {
         now_iso: &str,
     ) -> bool {
         let Ok(sql) = build_upsert_causal_edge_evidence_sql(rec) else {
+            return false;
+        };
+        self.pg_query(&sql, now_iso).await.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn query_tiered_telemetry_series(
+        &self,
+        resource_id: &str,
+        concept: &str,
+        from_iso: &str,
+        cutoff_iso: &str,
+        hot_retention_days: u32,
+        limit: usize,
+        now_iso: &str,
+    ) -> Option<Vec<(i64, f64, String)>> {
+        let sql = build_tiered_telemetry_window_sql(
+            resource_id,
+            concept,
+            from_iso,
+            cutoff_iso,
+            hot_retention_days,
+            limit,
+        )
+        .ok()?;
+        let res = self.pg_query(&sql, now_iso).await?;
+        let mut pts = Vec::with_capacity(res.rows.len());
+        for r in &res.rows {
+            if let (Ok(ts), Ok(val)) = (cell_str(r, 0).parse::<i64>(), cell_str(r, 1).parse::<f64>()) {
+                if val.is_finite() {
+                    pts.push((ts, val, cell_str(r, 3).to_string()));
+                }
+            }
+        }
+        Some(pts)
+    }
+
+    pub async fn upsert_preventive_guard_gap(
+        &self,
+        rec: &PreventiveGuardGapRecord,
+        now_iso: &str,
+    ) -> bool {
+        let Ok(sql) = build_upsert_preventive_guard_gap_sql(rec) else {
             return false;
         };
         self.pg_query(&sql, now_iso).await.is_some()

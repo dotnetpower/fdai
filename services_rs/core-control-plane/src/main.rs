@@ -48,6 +48,25 @@ async fn main() {
             }
         }
     }
+    if args.iter().any(|a| a == "--compact-ontology-storage") {
+        match fdai_core_control_plane::telemetry_series_collector::compact_ontology_storage_from_env().await {
+            Ok(receipt) => {
+                println!(
+                    "ONTOLOGY_STORAGE_COMPACTED hot_to_warm={} hot_cap={} warm_to_cold={} bitemp_to_cold={} cold_expired={}",
+                    receipt.hot_to_warm_batches_run,
+                    receipt.hot_cap_trim_run,
+                    receipt.warm_to_cold_run,
+                    receipt.bitemporal_to_cold_run,
+                    receipt.cold_expired_run
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("ontology storage compaction failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--sync-inventory-once") {
         let observer = fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
         match observer.run_sync_once().await {
@@ -72,6 +91,7 @@ async fn main() {
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
     observer_state.spawn_background_loop();
+    fdai_core_control_plane::telemetry_series_collector::spawn_background_compaction_loop();
     let service_routes =
         fdai_core_control_plane::build_service_axum_routes_with_observer(observer_state);
     if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {

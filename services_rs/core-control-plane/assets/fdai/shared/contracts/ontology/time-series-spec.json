@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fdai.dev/schemas/ontology/time-series-spec/1.0.0",
+  "title": "OntologyTimeSeriesSpec",
+  "description": "Declares one first-class Plane B time-series concept with sampling cadence, aggregation semantics, anti-interpolation rules, and Hot/Warm/Cold retention policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "concept",
+    "version",
+    "aggregation",
+    "unit",
+    "cadence_seconds",
+    "allow_interpolation",
+    "hot_retention_days",
+    "warm_retention_days",
+    "cold_retention_days"
+  ],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "concept": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "aggregation": {"type": "string", "enum": ["gauge", "counter", "histogram", "quantile", "event_rate"]},
+    "unit": {"type": "string", "minLength": 1, "maxLength": 32},
+    "cadence_seconds": {"type": "integer", "minimum": 1, "maximum": 86400},
+    "late_arrival_watermark_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 300},
+    "allow_interpolation": {"const": false},
+    "require_differencing_on_unit_root": {"type": "boolean", "default": true},
+    "hot_retention_days": {"type": "integer", "minimum": 1, "maximum": 30},
+    "warm_retention_days": {"type": "integer", "minimum": 7, "maximum": 365},
+    "cold_retention_days": {"type": "integer", "minimum": 30, "maximum": 3650},
+    "description": {"type": "string"}
+  }
+}
