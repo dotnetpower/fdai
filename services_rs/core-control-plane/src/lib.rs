@@ -1,5 +1,6 @@
 pub mod aks_outbound_connector;
 pub mod ai_mcp_and_rule_evolution;
+pub mod azure_inventory_observer;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod migrated;
@@ -24,6 +25,14 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_observer(
+        azure_inventory_observer::AzureInventoryObserverState::from_env(),
+    )
+}
+
+pub fn build_service_axum_routes_with_observer(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+) -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
     fdai_http_runtime::axum::Router::new()
@@ -47,6 +56,9 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
         ))
         .merge(subscription_shield_gateway::build_subscription_shield_routes(
             shield_state,
+        ))
+        .merge(azure_inventory_observer::build_inventory_observer_routes(
+            observer_state,
         ))
 }
 

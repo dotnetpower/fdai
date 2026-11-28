@@ -47,6 +47,7 @@ load_env_key() {
 }
 
 LOCAL_OP_ENV="$ROOT/.fdai/local-operator-service.env"
+LOCAL_RUNTIME_ENV="$ROOT/.fdai/local-runtime.env"
 if [[ -f "$LOCAL_OP_ENV" ]]; then
   for k in \
     FDAI_DATABASE_URL \
@@ -57,6 +58,17 @@ if [[ -f "$LOCAL_OP_ENV" ]]; then
     KAFKA_TOPIC_EVENTS \
     FDAI_START_CONSUMER; do
     load_env_key "$LOCAL_OP_ENV" "$k"
+  done
+fi
+if [[ -f "$LOCAL_RUNTIME_ENV" ]]; then
+  for k in \
+    FDAI_DATABASE_URL \
+    FDAI_STATE_STORE_DSN \
+    FDAI_AZURE_SUBSCRIPTION_ID \
+    FDAI_AZURE_SUBSCRIPTION_IDS \
+    FDAI_AZURE_INVENTORY_OBSERVER_ENABLED \
+    FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS; do
+    load_env_key "$LOCAL_RUNTIME_ENV" "$k"
   done
 fi
 
