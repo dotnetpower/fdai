@@ -1,0 +1,153 @@
+{
+  "schema_version": "1.0.0",
+  "catalog_id": "fdai.subscription-security-attack-paths.v1",
+  "default_autonomy_mode": "shadow",
+  "requires_hil_approval": true,
+  "default_alert_cooldown_seconds": 3600,
+  "default_correlation_window_ms": 300000,
+  "signatures": [
+    {
+      "id": "AP-01",
+      "severity": "critical",
+      "category": "network_exposure_to_crown_jewel",
+      "title_en": "Internet or AzureCloud exposure reaching a Crown Jewel resource",
+      "title_ko": "인터넷 또는 AzureCloud 노출 경로에서 핵심 자산(Crown Jewel) 도달 가능",
+      "mitre_techniques": ["T1190", "T1552.005", "T1530"],
+      "recommended_action_type": "remediate.disable-public-access",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-02",
+      "severity": "critical",
+      "category": "anti_wiper_ransomware",
+      "title_en": "Crown Jewel lacks CanNotDelete lock or Key Vault Purge Protection",
+      "title_ko": "핵심 자산의 삭제 잠금(CanNotDelete) 또는 Key Vault Purge Protection 누락",
+      "mitre_techniques": ["T1485", "T1490"],
+      "recommended_action_type": "remediate.enable-purge-protection",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-03",
+      "severity": "critical",
+      "category": "privilege_escalation",
+      "title_en": "Unconstrained RBAC mutation / privilege escalation path reachable",
+      "title_ko": "조건 없는 RBAC 권한 변경 및 권한 상승 경로 도달 가능",
+      "mitre_techniques": ["T1098", "T1078.004"],
+      "recommended_action_type": "remediate.right-size-role",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-04",
+      "severity": "critical",
+      "category": "subscription_guardrail_gap",
+      "title_en": "Subscription lacks Azure Policy Deny guardrails or Defender for Cloud",
+      "title_ko": "구독 전역 Azure Policy Deny 가드레일 또는 Defender for Cloud 미구성",
+      "mitre_techniques": ["T1562.001", "T1578"],
+      "recommended_action_type": "remediate.azure-policy-managed",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-05",
+      "severity": "high",
+      "category": "identity_colocation_imds",
+      "title_en": "Multiple privileged Managed Identities co-located on a single workload",
+      "title_ko": "단일 워크로드에 복수 고권한 Managed Identity 동시 결속(IMDS 횡적 탈취 위험)",
+      "mitre_techniques": ["T1552.005", "T1528"],
+      "recommended_action_type": "remediate.right-size-role",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-06",
+      "severity": "high",
+      "category": "unrestricted_egress_exfiltration",
+      "title_en": "Privileged workload has unrestricted outbound internet egress",
+      "title_ko": "민감 워크로드의 무제한 인터넷 아웃바운드(C2/데이터 유출 경로)",
+      "mitre_techniques": ["T1041", "T1048"],
+      "recommended_action_type": "remediate.restrict-network-access",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-07",
+      "severity": "high",
+      "category": "local_auth_exposure",
+      "title_en": "Static password or shared-key authentication enabled on sensitive service",
+      "title_ko": "핵심 데이터/AI/레지스트리 서비스에 정적 패스워드·공유키 인증 허용",
+      "mitre_techniques": ["T1552.001", "T1078"],
+      "recommended_action_type": "remediate.enable-rbac",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-08",
+      "severity": "high",
+      "category": "audit_blinding",
+      "title_en": "Audit log daily ingestion cap risk or quota exhaustion",
+      "title_ko": "감사 로그 일일 수집 쿼터 상한 설정 또는 소진(Audit Blinding 위험)",
+      "mitre_techniques": ["T1562.008"],
+      "recommended_action_type": "remediate.enable-diagnostic-settings",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-09",
+      "severity": "high",
+      "category": "evidence_tampering",
+      "title_en": "Evidence or audit storage WORM immutability policy unlocked",
+      "title_ko": "증적·감사 스토리지 WORM 불변성 정책 미잠금(흔적 인멸 위험)",
+      "mitre_techniques": ["T1070", "T1485"],
+      "recommended_action_type": "remediate.set-retention-policy",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-10",
+      "severity": "high",
+      "category": "supply_chain_and_host_integrity",
+      "title_en": "Unsigned container deployment or privileged runner without Trusted Launch",
+      "title_ko": "미서명 컨테이너 배포 또는 Trusted Launch 미적용 고권한 러너 호스트",
+      "mitre_techniques": ["T1525", "T1542", "T1610"],
+      "recommended_action_type": "remediate.kubernetes-network-policy",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-11",
+      "severity": "high",
+      "category": "indirect_guardrail_bypass",
+      "title_en": "Broad write permission can weaken security controls without Azure Policy boundary",
+      "title_ko": "Azure Policy 경계 없는 광역 쓰기 권한의 보안 통제 간접 우회 가능",
+      "mitre_techniques": ["T1562.007", "T1098"],
+      "recommended_action_type": "remediate.right-size-role",
+      "notification_route": "subscription_security_attack_path_alert"
+    },
+    {
+      "id": "AP-12",
+      "severity": "critical",
+      "category": "active_temporal_attack_chain",
+      "title_en": "Correlated guardrail tampering and anomalous data access within correlation window",
+      "title_ko": "가드레일/설정 변조 직후 상관 창 내 비정상 데이터 접근 연쇄 탐지(능동 침해)",
+      "mitre_techniques": ["T1562", "T1530", "T1041"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-13",
+      "severity": "critical",
+      "category": "canary_honeytoken_tripwire",
+      "title_en": "Canary honeytoken accessed — confirmed intrusion tripwire",
+      "title_ko": "카나리 허니토큰 접근 탐지 — 침해 확정 트립와이어",
+      "mitre_techniques": ["T1552", "T1087"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    },
+    {
+      "id": "AP-14",
+      "severity": "high",
+      "category": "ai_prompt_injection_abuse",
+      "title_en": "Prompt-injection attempt targeting AI or autonomous control-plane endpoint",
+      "title_ko": "AI·자율 제어면 엔드포인트 대상 프롬프트 인젝션 시도 탐지",
+      "mitre_techniques": ["AML.T0051", "T1059"],
+      "recommended_action_type": "tool.file-security-followup",
+      "notification_route": "subscription_security_attack_path_alert",
+      "bypasses_cooldown_and_change_window": true
+    }
+  ]
+}
