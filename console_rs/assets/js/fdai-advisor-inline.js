@@ -113,10 +113,18 @@
       };
       const pid = activePanelId();
       if (pid === "rules") {
-        put("adv_pillar", st.pillar, "all");
-        put("adv_viewing", st.viewing, "active");
-        put("adv_sort", st.sort, "score_desc");
-        put("advisor_view", st.advisorView, "");
+        const host = document.querySelector('.panel-view[data-panel-id="rules"] #govAdvisorWafPane');
+        if (host && host.hidden) {
+          sp.delete("adv_pillar");
+          sp.delete("adv_viewing");
+          sp.delete("adv_sort");
+          sp.delete("advisor_view");
+        } else {
+          put("adv_pillar", st.pillar, "all");
+          put("adv_viewing", st.viewing, "active");
+          put("adv_sort", st.sort, "score_desc");
+          put("advisor_view", st.advisorView, "");
+        }
       }
       put("adv_rule", st.activeRule?.id || "", "");
       const qs = sp.toString();
@@ -132,9 +140,9 @@
       const viewing = sp.get("adv_viewing");
       const sort = sp.get("adv_sort");
       const advView = (sp.get("advisor_view") || "").toLowerCase();
-      if (pillar) st.pillar = pillar;
-      if (viewing) st.viewing = viewing;
-      if (sort) st.sort = sort;
+      st.pillar = pillar || "all";
+      st.viewing = viewing || "active";
+      st.sort = sort || "score_desc";
       st.advisorView = advView === "retirements" || advView === "assessments" ? advView : "";
       st.retirementsOnly = st.advisorView === "retirements";
       if (st.retirementsOnly && !pillar) {
@@ -1058,7 +1066,7 @@
       if (typeof window.fdaiActivateGovernanceRulesRail === "function") {
         window.fdaiActivateGovernanceRulesRail("adv-waf");
       } else {
-        const railBtn = panel.querySelector('[data-rail="adv-waf"], [data-gov-rail="adv-waf"]');
+        const railBtn = panel.querySelector('[data-rule-rail="adv-waf"], [data-rail="adv-waf"], [data-gov-rail="adv-waf"]');
         if (railBtn) railBtn.click();
         else host.hidden = false;
       }
@@ -1083,7 +1091,7 @@
       fetchJson("/api/v4/advisor/assessments", null, "adv_gov_assess"),
     ]);
     host.setAttribute("aria-busy", "false");
-    if (!recs) return;
+    if (!recs || host.hidden) return;
     syncAdvisorUrlState();
 
     const rawItems = recs.items || [];
@@ -1596,12 +1604,24 @@
     else if (pid === "settings-runtime") enhanceSettingsRuntime();
   }
 
+  function closeAdvisorDrawer() {
+    const scrim = document.getElementById("advSharedDrawerScrim");
+    if (scrim && !scrim.hidden) scrim.hidden = true;
+    st.activeRule = null;
+    st.pendingConfirm = null;
+    st.statusBanner = "";
+  }
+
   window.fdaiAdvisor = {
     openRule: openRuleDrawer,
+    closeDrawer: closeAdvisorDrawer,
     loadRulesPane: (host) => enhanceGovernanceRules(host),
     refresh: () => enhanceActivePanel(true),
   };
 
+  window.addEventListener("fdai:urlstatechange", () => {
+    hydrateFromUrl();
+  });
   window.addEventListener("fdai:panelchange", () => setTimeout(() => {
     hydrateFromUrl();
     enhanceActivePanel(false);

@@ -5638,8 +5638,12 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (fwPane) fwPane.hidden = !isFw;
       if (secPane) secPane.hidden = !isSec;
       if (advPane) advPane.hidden = !isAdv;
+      if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
-        window.FdaiUrlState.set({ framework: isFw ? railKey.replace(/^fw-/, "") : ((isSec || isAdv) ? railKey : null) });
+        const urlPatch = { framework: isFw ? railKey.replace(/^fw-/, "") : ((isSec || isAdv) ? railKey : null) };
+        if (!isAdv) Object.assign(urlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
+        if (!isSec) Object.assign(urlPatch, { sec_q: null, sec_sev: null, sec_exp: null });
+        window.FdaiUrlState.set(urlPatch);
       }
       if (isFw) {
         renderFrameworkMatrix(railKey);
@@ -5656,16 +5660,15 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         }
       } else {
         const catSel = document.getElementById("govRuleCat");
+        const resetSecurityCategory = catSel && catSel.value === "보안" && railKey === "rules-all";
         if (railKey === "rules-security") {
           if (catSel) catSel.value = "보안";
-          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
-            fetchLiveRulesPage({ reset: true, category: "security" });
-          }
-        } else if (catSel && catSel.value === "보안" && railKey === "rules-all") {
+        } else if (resetSecurityCategory) {
           catSel.value = "all";
-          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
-            fetchLiveRulesPage({ reset: true, category: "" });
-          }
+        }
+        if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
+          && (railKey === "rules-security" || resetSecurityCategory || (RULES.length === 0 && !rulesInfLoading))) {
+          fetchLiveRulesPage({ reset: true, category: railKey === "rules-security" ? "security" : "" });
         }
         renderRulesTable();
       }

@@ -282,7 +282,9 @@
     if (localEl) {
       const resolvedCurrent = panelFromLocation();
       const samePanel = location.pathname === targetUrl || resolvedCurrent === panelId;
+      const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);
       activatePanel(panelId);
+      let urlStateReset = false;
       if (IS_STATIC_MOCK) {
         const nextHash = `#tab=${panelId}`;
         if (location.hash !== nextHash) {
@@ -291,13 +293,18 @@
             else history.pushState({ panelId }, "", nextHash);
           } catch (_e) { location.hash = nextHash; }
         }
-      } else if (location.pathname !== targetUrl || location.hash) {
-        const preserveSearch = (samePanel || Boolean(replace)) && Boolean(location.search);
+      } else if (location.pathname !== targetUrl || location.hash || shouldResetSamePanelQuery) {
+        const preserveSearch = Boolean(replace) && Boolean(location.search);
         const nextUrl = preserveSearch ? `${targetUrl}${location.search}` : targetUrl;
+        const prevSearch = location.search;
         try {
           if (replace) history.replaceState({ panelId }, "", nextUrl);
           else history.pushState({ panelId }, "", nextUrl);
         } catch (_e) {}
+        urlStateReset = Boolean(prevSearch) && !preserveSearch;
+      }
+      if (urlStateReset) {
+        window.dispatchEvent(new CustomEvent("fdai:urlstatechange", { detail: { params: FdaiUrlState.get(), url: targetUrl } }));
       }
       window.dispatchEvent(new CustomEvent("fdai:panelchange", { detail: { panelId, url: targetUrl } }));
       return;

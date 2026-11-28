@@ -860,7 +860,9 @@ mod tests {
         assert_eq!(shell_resp.status(), StatusCode::OK);
         let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(shell_js.contains("const resolvedCurrent = panelFromLocation();"));
-        assert!(shell_js.contains("const preserveSearch = (samePanel || Boolean(replace)) && Boolean(location.search);"));
+        assert!(shell_js.contains("const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);"));
+        assert!(shell_js.contains("const preserveSearch = Boolean(replace) && Boolean(location.search);"));
+        assert!(shell_js.contains("if (urlStateReset) {"));
 
         let adv_resp = app
             .clone()
@@ -872,8 +874,21 @@ mod tests {
         assert!(adv_js.contains("fdaiActivateGovernanceRulesRail"));
         assert!(adv_js.contains("advisor_view"));
         assert!(adv_js.contains("advSharedOpenInRulesBtn"));
+        assert!(adv_js.contains("if (!recs || host.hidden) return;"));
+        assert!(adv_js.contains(r#"st.pillar = pillar || "all";"#));
+        assert!(adv_js.contains(r#"window.addEventListener("fdai:urlstatechange""#));
+        assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
         assert!(adv_js.contains(r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#));
         assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
+
+        let gov_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/governance/rules").body(Body::empty())?)
+            .await?;
+        assert_eq!(gov_resp.status(), StatusCode::OK);
+        let gov_html = String::from_utf8(gov_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(gov_html.contains("adv_pillar: null"));
+        assert!(gov_html.contains("advisor_view: null"));
 
         let live_resp = app
             .clone()
