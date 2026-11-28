@@ -6,6 +6,7 @@ pub mod azure_iam_catalog;
 pub mod subscription_security_shield;
 pub mod migrated;
 pub mod causal_ontology;
+pub mod ontology_catalog;
 pub mod temporal_causal;
 pub use fdai_contracts::ServiceKind;
 

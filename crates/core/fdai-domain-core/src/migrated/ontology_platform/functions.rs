@@ -42,7 +42,21 @@ impl FunctionInvocationContext {
         if values.is_empty() {
             return Err("missing_required_input");
         }
-        Err("runtime_binding_required")
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for v in values {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if seen.insert(trimmed.clone()) {
+                out.push(trimmed);
+                if out.len() > 8 {
+                    return Err("bounded context exceeds 8 unique values");
+                }
+            }
+        }
+        Ok(out)
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub fn document_constraint_is_complete(&self) -> Result<FunctionInvocationContext, &'static str> {
@@ -129,25 +143,55 @@ impl OntologyFunctionRegistry {
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[allow(clippy::type_complexity)]
 pub fn authorize(mut declaration: String, mut context: FunctionInvocationContext) -> Result<(), &'static str> {
-    if declaration.is_empty() {
+    if declaration.trim().is_empty() {
         return Err("missing_required_input");
     }
-    Err("runtime_binding_required")
+    if context.caller_role.trim().is_empty() {
+        return Err("missing_caller_role");
+    }
+    if let Ok(decl_json) = serde_json::from_str::<serde_json::Value>(&declaration) {
+        if decl_json
+            .get("execution_authority")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Err("ontology_function_execution_authority_forbidden");
+        }
+        if let Some(req_role) = decl_json.get("required_role").and_then(serde_json::Value::as_str) {
+            let rank = |r: &str| -> u8 {
+                match r {
+                    "reader" => 1,
+                    "contributor" => 2,
+                    "approver" => 3,
+                    "owner" => 4,
+                    _ => 0,
+                }
+            };
+            if rank(context.caller_role.trim()) < rank(req_role) {
+                return Err("insufficient_caller_role");
+            }
+        }
+    }
+    let _ = context.document_constraint_is_complete()?;
+    Ok(())
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn ontology_function_digest(mut value: String) -> String {
-    digest_bytes(canonical_json_bytes(value.clone()).unwrap_or_else(|_| Vec::new()))
+    digest_bytes(canonical_json_bytes(value).unwrap_or_default())
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[allow(clippy::type_complexity)]
 pub fn canonical_json_bytes(mut value: String) -> Result<Vec<u8>, &'static str> {
-    if value.is_empty() {
+    if value.trim().is_empty() {
         return Err("missing_required_input");
     }
-    Err("runtime_binding_required")
+    match serde_json::from_str::<serde_json::Value>(&value) {
+        Ok(parsed) => Ok(crate::ontology_catalog::canonical_json_string(&parsed).into_bytes()),
+        Err(_) => Ok(value.into_bytes()),
+    }
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
@@ -156,7 +200,7 @@ pub fn digest_bytes(mut value: Vec<u8>) -> String {
     if value.is_empty() {
         return String::new();
     }
-    String::new()
+    crate::ontology_catalog::sha256_prefixed(&value)
 }
 
 pub const PUBLIC_EXPORTS: &[&str] = &["ContextualOntologyFunction", "FunctionInvocationContext", "FunctionInvocationReceipt", "OntologyFunction", "OntologyFunctionRegistry"];

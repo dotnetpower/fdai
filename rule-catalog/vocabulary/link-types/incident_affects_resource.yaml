@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: incident_affects_resource
+version: 1.0.0
+from_type: Incident
+to_type: Resource
+cardinality: many_to_many
+forward_role: affects_resource
+reverse_role: affected_by_incident
+semantic_traits:
+- dependency
+description: Links an Incident to each affected cloud Resource.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:incident_affects_resource@1.0.0
+  content_hash: sha256:2554e341d90924c52369f1aa134e9ca0b3406f295c2e7bbfe419eb9eab4ed380
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

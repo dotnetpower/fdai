@@ -423,16 +423,17 @@ pub async fn build_console_get_projection(
                 "execution_authority": false,
                 "mutation_authority": false,
                 "source_kind": "inventory_snapshot_resource",
-                "source_generation": "rust-axum-gen-1",
-                "ontology_generation": "rust-axum-gen-1",
-                "ontology_manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "invalidation_watermark": 1,
+                "source_generation": "rust-axum-unbacked",
+                "ontology_generation": "rust-axum-unbacked",
+                "ontology_manifest_digest": null,
+                "ontology_release_digest": null,
+                "invalidation_watermark": 0,
                 "source_cutoff": now_iso,
                 "total_count": 0,
                 "resources": [],
                 "next_cursor": null,
-                "complete": true
+                "complete": false,
+                "truncation_reason": "store_unavailable"
             }))
         }
         "/ontology/instances" => {
@@ -441,15 +442,48 @@ pub async fn build_console_get_projection(
             }
             Some(json!({
                 "schema_version": "1.0.0",
-                "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "source_generation": "rust-axum-gen-1",
+                "ontology_release_digest": null,
+                "source_generation": "rust-axum-unbacked",
                 "source_cutoff": now_iso,
                 "search": null,
                 "resources": [],
-                "complete": true,
-                "truncation_reason": null,
+                "next_cursor": null,
+                "complete": false,
+                "truncation_reason": "store_unavailable",
                 "execution_authority": false,
                 "mutation_authority": false
+            }))
+        }
+        "/ontology/instances/explore" => {
+            if let Some(live) = infra.query_ontology_instances_explore(query_str, now_iso).await {
+                return Some(live);
+            }
+            Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "ontology_release_digest": null,
+                "root": null,
+                "nodes": [],
+                "edges": [],
+                "complete": false,
+                "truncation_reason": "store_unavailable"
+            }))
+        }
+        "/ontology/instances/lineage" => {
+            if let Some(live) = infra.query_ontology_instances_lineage(query_str, now_iso).await {
+                return Some(live);
+            }
+            Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "ontology_release_digest": null,
+                "resource": null,
+                "upstream": [],
+                "downstream": [],
+                "complete": false,
+                "truncation_reason": "store_unavailable"
             }))
         }
         "/ontology/graph" => infra.query_ontology_graph(now_iso).await,

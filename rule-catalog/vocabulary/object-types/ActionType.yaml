@@ -16,10 +16,14 @@ properties:
   operation:
     type: string
     required: true
+    query_terms:
+    - operation
+    - 작업
+    - 동작
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:ActionType@1.0.0
-  content_hash: sha256:b73948f9ea915af6ad241856600ef33ffe5c0705a05205191fe94f079977216a
+  content_hash: sha256:4e732d5fee301a7cb6e12d99c13a528e4953b11351ac1e9466095bc1cd13fa06
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: catalog_as_code

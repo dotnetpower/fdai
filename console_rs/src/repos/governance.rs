@@ -38,23 +38,139 @@ fn clean_opt(raw: Option<&str>) -> Option<&str> {
 #[must_use]
 pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
     match object_type.trim() {
-        "Resource" => "클라우드 리소스",
-        "FrameworkControl" => "프레임워크 통제",
-        "BenchmarkValidation" => "벤치마크 검증",
-        "ResourceType" => "리소스 유형",
-        "DiagnosticMechanism" => "진단 메커니즘",
+        "AccessGrant" => "접근 권한 부여",
+        "AccessGrantRequest" => "접근 권한 요청",
+        "ActionOption" => "조치 선택지",
+        "ActionRun" => "조치 실행",
         "ActionType" => "조치 유형",
-        "Rule" => "운영 규칙",
-        "PolicyArtifact" => "정책 아티팩트",
-        "Property" => "온톨로지 속성",
-        "ResourceClass" => "리소스 분류",
-        "SignalType" => "신호 유형",
-        "Framework" => "평가 프레임워크",
+        "AdvisorAlertRule" => "어드바이저 알림 규칙",
+        "AdvisorScopeConfig" => "어드바이저 범위 설정",
+        "AdvisorScoreSnapshot" => "어드바이저 점수 스냅샷",
+        "Agent" => "운영 에이전트",
+        "Approval" => "승인 기록",
+        "ArchitectureConstraint" => "아키텍처 제약",
+        "AuthorizationCapability" => "인가 역량",
+        "AuthorizationDecision" => "인가 결정",
+        "AuthorizationObservation" => "인가 관측",
+        "AuthorizationPolicyAssignment" => "인가 정책 할당",
+        "AuthorizationRequirement" => "인가 요구사항",
+        "BenchmarkValidation" => "벤치마크 검증",
+        "BriefingRun" => "브리핑 실행",
+        "BriefingSubscription" => "브리핑 구독",
+        "Budget" => "비용 예산",
+        "BusinessCapability" => "비즈니스 역량",
+        "BusinessService" => "비즈니스 서비스",
+        "CapacityForecast" => "용량 예측",
+        "CapacityGraduationRecommendation" => "용량 승격 권고",
+        "CausalHypothesis" => "인과 가설",
+        "Change" => "변경 사항",
+        "ChangeSummary" => "변경 요약",
+        "ChangeWindow" => "변경 허용 창",
+        "ConfigurationBaseline" => "구성 기준선",
+        "ConfigurationDriftCheck" => "구성 드리프트 점검",
+        "ConfigurationDriftEvidence" => "구성 드리프트 근거",
+        "ConfigurationDriftFinding" => "구성 드리프트 탐지",
         "ControlObjective" => "통제 목표",
-        "RuleObjectiveBinding" => "규칙-목표 바인딩",
+        "Conversation" => "대화 세션",
+        "ConversationPolicy" => "대화 정책",
+        "CostAnomaly" => "비용 이상 징후",
+        "CostObjective" => "비용 목표",
+        "CostObservation" => "비용 관측",
+        "Decision" => "운영 결정",
+        "DecisionCase" => "의사결정 케이스",
+        "DiagnosticEvidence" => "진단 근거",
+        "DiagnosticFinding" => "진단 탐지",
+        "DiagnosticMechanism" => "진단 메커니즘",
+        "Environment" => "운영 환경",
+        "EquivalenceValidationReceipt" => "동등성 검증 영수증",
+        "EvidenceArtifact" => "증거 아티팩트",
+        "EvidenceConflict" => "증거 충돌",
+        "ExecutionProfile" => "실행 프로파일",
+        "ExpectedEffect" => "예상 효과",
+        "Experiment" => "카오스 실험",
+        "Finding" => "규칙 탐지 결과",
+        "Forecast" => "운영 예측",
+        "Framework" => "평가 프레임워크",
+        "FrameworkControl" => "프레임워크 통제",
+        "HandoffEscalation" => "에스컬레이션 인계",
+        "ImpactEnvelope" => "영향 경계",
+        "Incident" => "인시던트",
+        "Issue" => "운영 이슈",
+        "Observation" => "관측 기록",
+        "ObservedOutcome" => "관측 결과",
+        "Ownership" => "책임 소유권",
+        "Pattern" => "운영 패턴",
+        "PolicyArtifact" => "정책 아티팩트",
+        "PostTurnReview" => "사후 대화 검토",
+        "Principal" => "보안 주체",
+        "Process" => "운영 프로세스",
+        "Property" => "온톨로지 속성",
+        "ProspectiveLineage" => "사전 계보 추적",
+        "ProviderPermissionSet" => "프로바이더 권한 집합",
+        "PythonTask" => "스크립트 작업",
+        "RecommendationInstance" => "권고 인스턴스",
+        "RecommendationRule" => "권고 규칙",
+        "RecoveryObjective" => "복구 목표 (RTO/RPO)",
+        "RecoveryPlan" => "복구 계획",
+        "Resource" => "클라우드 리소스",
+        "ResourceClass" => "리소스 분류",
+        "ResourceType" => "리소스 유형",
         "ReviewCase" => "검토 케이스",
         "ReviewCheck" => "검토 점검",
+        "Rule" => "운영 규칙",
+        "RuleCandidate" => "규칙 후보",
+        "RuleObjectiveBinding" => "규칙-목표 바인딩",
+        "SecurityEvent" => "보안 이벤트",
+        "ServiceObjective" => "서비스 목표 (SLO)",
+        "ServiceRetirementNotice" => "서비스 종료 공지",
+        "Signal" => "운영 신호",
+        "SignalType" => "신호 유형",
+        "SizingRecommendation" => "적정 규모 권고",
+        "Turn" => "대화 턴",
+        "UserMemoryFact" => "운영자 메모리",
+        "UserPreference" => "사용자 선호 설정",
+        "VmTaskRun" => "VM 작업 실행",
+        "WorkflowBinding" => "워크플로 바인딩",
+        "WorkflowDefinition" => "워크플로 정의",
+        "Workload" => "워크로드",
         _ => "온톨로지 객체",
+    }
+}
+
+#[must_use]
+pub fn ontology_type_community(object_type: &str) -> &'static str {
+    match object_type.trim() {
+        "Resource" | "ResourceType" | "ResourceClass" | "Property" | "Environment"
+        | "Workload" | "BusinessService" | "BusinessCapability" | "Ownership"
+        | "ArchitectureConstraint" | "ServiceRetirementNotice" => "infra",
+        "Rule" | "RuleCandidate" | "PolicyArtifact" | "Framework" | "FrameworkControl"
+        | "ControlObjective" | "RuleObjectiveBinding" | "ConfigurationBaseline"
+        | "ConfigurationDriftCheck" | "ConfigurationDriftEvidence"
+        | "ConfigurationDriftFinding" | "EquivalenceValidationReceipt" | "Principal"
+        | "AccessGrant" | "AccessGrantRequest" | "AuthorizationCapability"
+        | "AuthorizationDecision" | "AuthorizationObservation"
+        | "AuthorizationPolicyAssignment" | "AuthorizationRequirement"
+        | "ProviderPermissionSet" | "SecurityEvent" => "governance",
+        "ActionType" | "ActionOption" | "ActionRun" | "Approval" | "Agent"
+        | "ExecutionProfile" | "Process" | "Workflow" | "WorkflowBinding"
+        | "WorkflowDefinition" | "ReviewCase" | "ReviewCheck" | "Change"
+        | "ChangeSummary" | "ChangeWindow" | "Decision" | "DecisionCase"
+        | "ExpectedEffect" | "Experiment" | "ImpactEnvelope" | "HandoffEscalation"
+        | "RecoveryObjective" | "RecoveryPlan" | "PythonTask" | "VmTaskRun"
+        | "ProspectiveLineage" => "automation",
+        "DiagnosticMechanism" | "DiagnosticEvidence" | "DiagnosticFinding"
+        | "BenchmarkValidation" | "Signal" | "SignalType" | "Finding" | "Incident"
+        | "Issue" | "Observation" | "ObservedOutcome" | "CausalHypothesis"
+        | "EvidenceArtifact" | "EvidenceConflict" | "Forecast" | "CapacityForecast"
+        | "Pattern" | "ServiceObjective" => "observability",
+        "Budget" | "CostAnomaly" | "CostObjective" | "CostObservation"
+        | "SizingRecommendation" | "CapacityGraduationRecommendation" => "finops",
+        "AdvisorAlertRule" | "AdvisorScopeConfig" | "AdvisorScoreSnapshot"
+        | "RecommendationInstance" | "RecommendationRule" => "advisor",
+        "Conversation" | "ConversationPolicy" | "Turn" | "PostTurnReview"
+        | "BriefingRun" | "BriefingSubscription" | "UserMemoryFact"
+        | "UserPreference" => "conversation",
+        _ => "ontology",
     }
 }
 
@@ -446,14 +562,7 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
             let desc = cell_str(row, 3);
             let inst_cnt = *ot_counts.get(&name).unwrap_or(&0);
             let label_ko = ontology_type_label_ko(&name);
-            let community = match name.as_str() {
-                "Resource" | "ResourceType" | "ResourceClass" | "Property" => "infra",
-                "Rule" | "PolicyArtifact" | "Framework" | "FrameworkControl" | "ControlObjective"
-                | "RuleObjectiveBinding" => "governance",
-                "ActionType" | "Workflow" | "ReviewCase" | "ReviewCheck" => "automation",
-                "DiagnosticMechanism" | "BenchmarkValidation" | "SignalType" => "observability",
-                _ => "ontology",
-            };
+            let community = ontology_type_community(&name);
             object_types.push(json!({
                 "name": name,
                 "label_ko": label_ko,

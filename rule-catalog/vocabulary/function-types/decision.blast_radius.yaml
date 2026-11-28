@@ -1,0 +1,37 @@
+schema_version: 1.0.0
+name: decision.blast_radius
+version: 1.0.0
+kind: derive
+artifact_digest: sha256:33cc9ec9a950c47dd8bbec7a01b2729460255b56d47205e4546c16268bb8251b
+publisher: fdai
+input_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - target_id
+  properties:
+    target_id:
+      type: string
+output_schema:
+  type: object
+read_sets:
+- ontology.object-set
+- ontology.link-graph
+execution_class: deterministic
+required_role: reader
+purpose_bindings:
+- operations-review
+- change-safety
+timeout_seconds: 30
+cpu_millis: 1000
+memory_bytes: 134217728
+max_output_bytes: 262144
+network_allowed: false
+credentials_allowed: false
+execution_authority: false
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: function-type:decision.blast_radius@1.0.0
+  content_hash: sha256:0fbb30aa8b916e4e386400ad386dd0c4250faa2f52011e664babc6534b91e122
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

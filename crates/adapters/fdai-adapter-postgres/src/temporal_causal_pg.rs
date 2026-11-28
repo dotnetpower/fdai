@@ -22,6 +22,18 @@ pub struct CausalEdgeEvidenceRecord {
     pub graph_digest: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BitemporalTopologyEdgeRecord {
+    pub subscription_id: String,
+    pub source_ref: String,
+    pub relation_type: String,
+    pub target_ref: String,
+    pub weight: f64,
+    pub unless_inhibitors_json: String,
+    pub graph_generation: i64,
+    pub valid_from_iso: String,
+}
+
 fn is_valid_iso_ts(ts: &str) -> bool {
     let tr = ts.trim();
     tr.len() >= 19
@@ -209,6 +221,105 @@ impl PgTemporalCausalAdapter {
         let sql = build_upsert_causal_edge_evidence_sql(rec).map_err(String::from)?;
         PgWireClient::query_once(&self.config, &sql).await
     }
+
+    pub async fn insert_bitemporal_topology_edge(
+        &self,
+        rec: &BitemporalTopologyEdgeRecord,
+    ) -> Result<PgQueryResult, String> {
+        let sql = build_insert_bitemporal_topology_edge_sql(rec).map_err(String::from)?;
+        PgWireClient::query_once(&self.config, &sql).await
+    }
+
+    pub async fn fetch_causal_edge_evidence(
+        &self,
+        subscription_id: &str,
+        limit: usize,
+    ) -> Result<PgQueryResult, String> {
+        let sql = build_fetch_causal_edge_evidence_sql(subscription_id, limit)
+            .map_err(String::from)?;
+        PgWireClient::query_once(&self.config, &sql).await
+    }
+}
+
+/// Build an injection-safe SQL insert projecting a verified ontology topology edge into
+/// `ontology_topology_bitemporal` without duplicating an identical currently-open edge.
+pub fn build_insert_bitemporal_topology_edge_sql(
+    rec: &BitemporalTopologyEdgeRecord,
+) -> Result<String, &'static str> {
+    if rec.subscription_id.trim().is_empty() || rec.subscription_id.len() > 128 {
+        return Err("invalid subscription_id");
+    }
+    if rec.source_ref.trim().is_empty()
+        || rec.source_ref.len() > 512
+        || rec.target_ref.trim().is_empty()
+        || rec.target_ref.len() > 512
+    {
+        return Err("invalid source_ref or target_ref");
+    }
+    if rec.relation_type.trim().is_empty()
+        || rec.relation_type.len() > 64
+        || !rec
+            .relation_type
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | ':' | '-'))
+    {
+        return Err("invalid relation_type slug");
+    }
+    if !rec.weight.is_finite() || !(-10.0..=10.0).contains(&rec.weight) {
+        return Err("weight must be finite within -10.0..=10.0");
+    }
+    if rec.graph_generation < 1 || !is_valid_iso_ts(&rec.valid_from_iso) {
+        return Err("invalid graph_generation or valid_from_iso");
+    }
+    let sub_q = pg_quote_literal(rec.subscription_id.trim());
+    let src_q = pg_quote_literal(rec.source_ref.trim());
+    let rel_q = pg_quote_literal(rec.relation_type.trim());
+    let dst_q = pg_quote_literal(rec.target_ref.trim());
+    let inh_q = pg_quote_literal(if rec.unless_inhibitors_json.trim().is_empty() {
+        "[]"
+    } else {
+        rec.unless_inhibitors_json.trim()
+    });
+    let vf_q = pg_quote_literal(rec.valid_from_iso.trim());
+    Ok(format!(
+        "INSERT INTO ontology_topology_bitemporal (\
+             subscription_id, source_ref, relation_type, target_ref, weight, \
+             unless_inhibitors, graph_generation, valid_from\
+         ) \
+         SELECT {sub_q}, {src_q}, {rel_q}, {dst_q}, {:.6}, {inh_q}::jsonb, {}, {vf_q}::timestamptz \
+         WHERE NOT EXISTS (\
+             SELECT 1 FROM ontology_topology_bitemporal \
+             WHERE subscription_id = {sub_q} \
+               AND source_ref = {src_q} \
+               AND relation_type = {rel_q} \
+               AND target_ref = {dst_q} \
+               AND valid_to IS NULL\
+         )",
+        rec.weight, rec.graph_generation
+    ))
+}
+
+/// Build an injection-safe SQL query fetching persisted `causal_edge_evidence` grades for a scope.
+pub fn build_fetch_causal_edge_evidence_sql(
+    subscription_id: &str,
+    limit: usize,
+) -> Result<String, &'static str> {
+    if subscription_id.trim().is_empty() || subscription_id.len() > 128 {
+        return Err("invalid subscription_id");
+    }
+    let sub_q = pg_quote_literal(subscription_id.trim());
+    let lim = limit.clamp(1, 512);
+    Ok(format!(
+        "SELECT cause_concept, relation_type, effect_concept, evidence_grade, \
+                optimal_lag_seconds, granger_r2_gain, confounder_controlled, \
+                counterfactual_verified, \
+                to_char(evidence_cutoff AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                graph_digest \
+         FROM causal_edge_evidence \
+         WHERE subscription_id = {sub_q} \
+         ORDER BY updated_at DESC \
+         LIMIT {lim}"
+    ))
 }
 
 impl TemporalCausalStorePort for PgTemporalCausalAdapter {

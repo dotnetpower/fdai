@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: incident_triggers_action_run
+version: 1.0.0
+from_type: Incident
+to_type: ActionRun
+cardinality: one_to_many
+forward_role: triggers_action_run
+reverse_role: triggered_by_incident
+semantic_traits:
+- dependency
+description: Links an Incident to governed remediation ActionRuns proposed or executed
+  for it.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:incident_triggers_action_run@1.0.0
+  content_hash: sha256:e26b1f63720fe204dbd74ff1621a555ccf2dfddb4ba0ba2763daa5fce6aa3495
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

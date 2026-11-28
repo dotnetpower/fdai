@@ -11,6 +11,9 @@ properties:
   target_ref:
     type: string
     required: true
+    query_terms:
+    - target
+    - 대상 리소스
   metric:
     type: string
     required: true
@@ -23,6 +26,9 @@ properties:
   observed_at:
     type: datetime
     required: true
+    query_terms:
+    - observed at
+    - 관측 시각
   evidence_ref:
     type: string
     required: true
@@ -42,7 +48,7 @@ lifecycle:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Observation@1.0.0
-  content_hash: sha256:841971857b04fd71701b31a1481da80d6f060bf5b3b8a0e804c9f9af0912bb46
+  content_hash: sha256:7c180078f36a8f2c57e0773438e2b2b5c830fac61b95f44d9740e4bf90d8d6b3
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

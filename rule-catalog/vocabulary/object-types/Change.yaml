@@ -11,6 +11,9 @@ properties:
   change_kind:
     type: string
     required: true
+    query_terms:
+    - change kind
+    - 변경 유형
   source_kind:
     type: string
     required: false
@@ -26,6 +29,10 @@ properties:
   status:
     type: string
     required: true
+    query_terms:
+    - status
+    - state
+    - 상태
   occurred_at:
     type: datetime
     required: true
@@ -60,7 +67,7 @@ lifecycle:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Change@1.1.0
-  content_hash: sha256:9c8dfa1681e82563d77203063b95f8716ca8f8db223ef715b1fb132411c78679
+  content_hash: sha256:41e91fde15d35c698ab154f264236aa0464c7d7dffb1c5ef07aaf752b1e057ff
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

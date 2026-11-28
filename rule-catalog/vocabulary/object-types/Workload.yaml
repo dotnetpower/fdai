@@ -15,12 +15,18 @@ properties:
   name:
     type: string
     required: true
+    query_terms:
+    - name
+    - 워크로드 이름
   aliases:
     type: array
     required: false
   workload_kind:
     type: string
     required: true
+    query_terms:
+    - workload kind
+    - 워크로드 유형
   effective_from:
     type: datetime
     required: true
@@ -43,7 +49,7 @@ lifecycle:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Workload@1.0.0
-  content_hash: sha256:f4c54689c647be1c20c65520428b177f50d4ab8f41e5597250bec02393933373
+  content_hash: sha256:566fe291bc0ba26b7feb12edd328ad7f69803f000c54f8f803c89b5cb711de4a
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

@@ -770,6 +770,12 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 }
             };
             let mut g = crate::causal_ontology::CausalGraph::default();
+            let mut topology_source = "request_payload";
+            let subscription_id = parsed
+                .get("subscription_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             if let Some(edges) = parsed.get("edges").and_then(serde_json::Value::as_array) {
                 if edges.len() > 512 {
                     let err = serde_json::json!({"error":{"status":400,"message":"causal graph exceeds 512 edge limit"}});
@@ -793,6 +799,33 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     }
                 }
             }
+            if g.edges.is_empty() {
+                if let Some(sub_id) = subscription_id {
+                    let as_of = parsed
+                        .get("as_of")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&now_iso);
+                    let effective = parsed
+                        .get("effective")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(as_of);
+                    if let Some(db_edges) = state
+                        .infra
+                        .query_bitemporal_causal_topology(sub_id, as_of, effective, &now_iso)
+                        .await
+                    {
+                        topology_source = "postgres_bitemporal_topology";
+                        for (from, to, weight, inh) in db_edges.into_iter().take(512) {
+                            let inh_refs: Vec<&str> = inh.iter().map(String::as_str).collect();
+                            g.add_edge(&from, &to, weight, &inh_refs);
+                        }
+                    }
+                }
+            }
+            let evidence_grades = match subscription_id {
+                Some(sub_id) => state.infra.query_causal_edge_evidence(sub_id, &now_iso).await,
+                None => Vec::new(),
+            };
             const MAX_CAUSAL_NODES: usize = 256;
             if g.nodes.len() > MAX_CAUSAL_NODES {
                 let err = serde_json::json!({"error":{"status":400,"message":"causal graph exceeds 256 node limit"}});
@@ -835,8 +868,41 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             if norm_path.ends_with("/counterfactual") {
                 match g.evaluate_counterfactual(&obs, target, do_val, outcome, &inhibitors) {
                     Ok(cf) => {
+                        let mut persisted = false;
+                        if parsed
+                            .get("persist_evidence")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            if let Some(sub_id) = subscription_id {
+                                let graph_digest = fdai_domain_core::ontology_catalog::sha256_prefixed(
+                                    format!("{topology_source}:{}:{}:{}", g.nodes.len(), g.edges.len(), target).as_bytes(),
+                                );
+                                let rec = fdai_adapter_postgres::temporal_causal_pg::CausalEdgeEvidenceRecord {
+                                    subscription_id: sub_id.to_string(),
+                                    cause_concept: cf.treatment.clone(),
+                                    relation_type: String::from("causes"),
+                                    effect_concept: cf.outcome.clone(),
+                                    evidence_grade: if cf.uncertain_edges == 0 {
+                                        String::from("interventional_verified")
+                                    } else {
+                                        String::from("quasi_experimental")
+                                    },
+                                    optimal_lag_seconds: 0,
+                                    granger_r2_gain: 0.0,
+                                    confounder_controlled: true,
+                                    counterfactual_verified: cf.uncertain_edges == 0,
+                                    evidence_cutoff_iso: now_iso.clone(),
+                                    graph_digest,
+                                };
+                                persisted = state.infra.persist_causal_edge_evidence(&rec, &now_iso).await;
+                            }
+                        }
                         let body = serde_json::json!({
                             "rung": 3,
+                            "topology_source": topology_source,
+                            "evidence_grades": evidence_grades,
+                            "evidence_persisted": persisted,
                             "treatment": cf.treatment,
                             "outcome": cf.outcome,
                             "factual_outcome": cf.factual_outcome,
@@ -858,6 +924,8 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     Ok(rec) => {
                         let body = serde_json::json!({
                             "rung": 2,
+                            "topology_source": topology_source,
+                            "evidence_grades": evidence_grades,
                             "target": rec.target,
                             "do_value": rec.do_value,
                             "severed_incoming_edges": rec.severed_incoming_edges,

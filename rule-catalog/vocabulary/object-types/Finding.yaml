@@ -21,6 +21,9 @@ properties:
     type: string
     required: true
     description: Effective severity after per-scope overrides (Severity enum value).
+    query_terms:
+    - severity
+    - 심각도
   evaluation_ts:
     type: datetime
     required: true
@@ -32,7 +35,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Finding@1.0.0
-  content_hash: sha256:e191b4adf4ef6247e9c25c61708b3ad8264edfb78e379882c47275826ee6aac6
+  content_hash: sha256:61447228a6d69d31e32b2513f90f9f88389a97071bdc0dbf2ba031adab3a81bc
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: projection_owned

@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+name: query.manifest
+version: 1.0.0
+kind: query
+artifact_digest: sha256:ab6ee8032b8861fe4272ccde0fb26847d9716087813a9755dcde5cc2e9a0c685
+publisher: fdai
+input_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+output_schema:
+  type: object
+read_sets:
+- ontology.declarations
+execution_class: deterministic
+required_role: reader
+purpose_bindings:
+- operations-review
+timeout_seconds: 30
+cpu_millis: 1000
+memory_bytes: 134217728
+max_output_bytes: 262144
+network_allowed: false
+credentials_allowed: false
+execution_authority: false
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: function-type:query.manifest@1.0.0
+  content_hash: sha256:787906eb88de39e30da2ced3f456fbb659622b8b8665f3f21b689fe3ef03ac01
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

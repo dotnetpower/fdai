@@ -1,0 +1,37 @@
+schema_version: 1.0.0
+name: decision.cost_of_delay
+version: 1.0.0
+kind: derive
+artifact_digest: sha256:5c3544bf24d5739befe7eadf62dca075f1c60dc08f1e2497840fa1f0ef5103c6
+publisher: fdai
+input_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - target_id
+  properties:
+    target_id:
+      type: string
+output_schema:
+  type: object
+read_sets:
+- ontology.object-set
+- ontology.cost-objectives
+execution_class: deterministic
+required_role: reader
+purpose_bindings:
+- cost-governance
+- operations-review
+timeout_seconds: 30
+cpu_millis: 1000
+memory_bytes: 134217728
+max_output_bytes: 262144
+network_allowed: false
+credentials_allowed: false
+execution_authority: false
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: function-type:decision.cost_of_delay@1.0.0
+  content_hash: sha256:f8ae019c840dc13087d3aae54acc30180ffe251abe6e9c3a6d32a70834bf443e
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

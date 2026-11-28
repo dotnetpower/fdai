@@ -12,6 +12,42 @@ async fn main() {
         println!("SERVICE_READY service={} runtime=axum-0.8 auth={} health_bytes={} routes={}", desc.service_id, auth_mode, health.len(), router.total_method_bindings());
         return;
     }
+    if args.iter().any(|a| a == "--validate-ontology-catalog") {
+        match fdai_core_control_plane::ontology_catalog_sync::validate_catalog_on_disk() {
+            Ok((summary, release)) => {
+                println!(
+                    "ONTOLOGY_CATALOG_VALID object_types={} link_types={} interfaces={} functions={} actions={} isolated={} release={}",
+                    summary.object_type_count,
+                    summary.link_type_count,
+                    summary.interface_type_count,
+                    summary.function_type_count,
+                    summary.action_type_count,
+                    summary.isolated_object_types.len(),
+                    release.digest
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("ontology catalog validation failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if args.iter().any(|a| a == "--sync-ontology-catalog") {
+        match fdai_core_control_plane::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
+            Ok(receipt) => {
+                println!(
+                    "ONTOLOGY_CATALOG_SYNCED object_types={} link_types={} release={}",
+                    receipt.object_types_synced, receipt.link_types_synced, receipt.release_digest
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("ontology catalog sync failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--sync-inventory-once") {
         let observer = fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
         match observer.run_sync_once().await {

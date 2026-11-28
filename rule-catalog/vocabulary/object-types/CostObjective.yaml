@@ -13,9 +13,16 @@ properties:
   currency:
     type: string
     required: true
+    query_terms:
+    - currency
+    - 통화
   target:
     type: number
     required: true
+    query_terms:
+    - target
+    - budget target
+    - 목표 비용
   period_seconds:
     type: integer
     required: true
@@ -44,7 +51,7 @@ lifecycle:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:CostObjective@1.0.0
-  content_hash: sha256:05580128c816e9cb179a64123703339795726078a256269467d3196ead58a3cf
+  content_hash: sha256:74e9bb08e9f610a0a8d5bed73ac9ae6e0a642521b1408f5fdd44106cec397042
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

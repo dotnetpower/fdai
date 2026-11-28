@@ -26,6 +26,9 @@ use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
+    build_insert_bitemporal_topology_edge_sql, BitemporalTopologyEdgeRecord,
+};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
@@ -1735,6 +1738,27 @@ async fn persist_observed_rows(
                     );
                     client.simple_query(&link_sql).await?;
                     links_upserted_count += 1;
+
+                    let sub_scope = link
+                        .from_id
+                        .split('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("default");
+                    if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
+                        &BitemporalTopologyEdgeRecord {
+                            subscription_id: sub_scope.to_string(),
+                            source_ref: link.from_id.clone(),
+                            relation_type: link.link_type.clone(),
+                            target_ref: link.to_id.clone(),
+                            weight: 1.0,
+                            unless_inhibitors_json: String::from("[]"),
+                            graph_generation: 1,
+                            valid_from_iso: now_iso.clone(),
+                        },
+                    ) {
+                        let _ = client.simple_query(&bitemp_sql).await;
+                    }
                 }
             }
 

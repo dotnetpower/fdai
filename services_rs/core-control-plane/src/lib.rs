@@ -1,6 +1,7 @@
 pub mod aks_outbound_connector;
 pub mod ai_mcp_and_rule_evolution;
 pub mod azure_inventory_observer;
+pub mod ontology_catalog_sync;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod migrated;
@@ -60,6 +61,7 @@ pub fn build_service_axum_routes_with_observer(
         .merge(azure_inventory_observer::build_inventory_observer_routes(
             observer_state,
         ))
+        .merge(ontology_catalog_sync::build_ontology_catalog_routes())
 }
 
 #[must_use]
