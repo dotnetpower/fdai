@@ -63,6 +63,14 @@ const ALLOWED_ROLLBACK_CONTRACTS: &[&str] = &[
     "state_forward_only",
 ];
 const ALLOWED_ACTION_MODES: &[&str] = &["shadow", "enforce"];
+const ALLOWED_CAUSAL_POLARITIES: &[&str] = &["excitatory", "inhibitory", "homeostatic"];
+const ALLOWED_MECHANISM_KINDS: &[&str] = &[
+    "linear",
+    "piecewise_saturation",
+    "queueing_kingman",
+    "threshold_breaker",
+];
+const ALLOWED_TS_AGGREGATIONS: &[&str] = &["gauge", "counter", "histogram", "quantile", "event_rate"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PropertyDecl {
@@ -100,7 +108,24 @@ pub struct LinkTypeDecl {
     pub reverse_role: Option<String>,
     pub semantic_traits: Vec<String>,
     pub description: String,
+    pub causal_polarity: Option<String>,
+    pub mechanism_kind: Option<String>,
+    pub propagation_lag_seconds: Option<u32>,
+    pub unless_guard_predicates: Vec<String>,
     pub provenance_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TimeSeriesSpecDecl {
+    pub concept: String,
+    pub version: String,
+    pub aggregation: String,
+    pub unit: String,
+    pub cadence_seconds: u32,
+    pub allow_interpolation: bool,
+    pub hot_retention_days: u32,
+    pub warm_retention_days: u32,
+    pub cold_retention_days: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -156,6 +181,7 @@ pub struct OntologyCatalog {
     pub interface_implementations: Vec<InterfaceImplDecl>,
     pub function_types: Vec<FunctionTypeDecl>,
     pub action_types: Vec<ActionTypeDecl>,
+    pub time_series_specs: Vec<TimeSeriesSpecDecl>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -550,6 +576,21 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 errors.push(format!("LinkType {} invalid semantic_trait: {}", lt.name, tr));
             }
         }
+        if let Some(ref pol) = lt.causal_polarity {
+            if !ALLOWED_CAUSAL_POLARITIES.contains(&pol.as_str()) {
+                errors.push(format!("LinkType {} invalid causal_polarity: {pol}", lt.name));
+            }
+        }
+        if let Some(ref mk) = lt.mechanism_kind {
+            if !ALLOWED_MECHANISM_KINDS.contains(&mk.as_str()) {
+                errors.push(format!("LinkType {} invalid mechanism_kind: {mk}", lt.name));
+            }
+        }
+        if let Some(lag) = lt.propagation_lag_seconds {
+            if lag > 86_400 {
+                errors.push(format!("LinkType {} propagation_lag_seconds {} exceeds 86400", lt.name, lag));
+            }
+        }
         match lt.provenance_hash.as_deref() {
             Some(h) if is_sha256_digest(h) => {}
             Some(_) => errors.push(format!("LinkType {} invalid provenance content_hash", lt.name)),
@@ -730,6 +771,34 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
             Some(h) if is_sha256_digest(h) => {}
             Some(_) => errors.push(format!("FunctionType {} invalid provenance content_hash", ft.name)),
             None => errors.push(format!("FunctionType {} missing provenance content_hash", ft.name)),
+        }
+    }
+
+    let mut ts_concepts: BTreeSet<&str> = BTreeSet::new();
+    for ts in &catalog.time_series_specs {
+        if ts.concept.trim().is_empty() || ts.concept.len() > 128 {
+            errors.push(format!("TimeSeriesSpec invalid concept: {}", ts.concept));
+        }
+        if !ts_concepts.insert(ts.concept.as_str()) {
+            errors.push(format!("duplicate TimeSeriesSpec: {}", ts.concept));
+        }
+        if !is_semver(&ts.version) {
+            errors.push(format!("TimeSeriesSpec {} invalid version: {}", ts.concept, ts.version));
+        }
+        if !ALLOWED_TS_AGGREGATIONS.contains(&ts.aggregation.as_str()) {
+            errors.push(format!("TimeSeriesSpec {} invalid aggregation: {}", ts.concept, ts.aggregation));
+        }
+        if ts.allow_interpolation {
+            errors.push(format!("TimeSeriesSpec {} MUST set allow_interpolation=false", ts.concept));
+        }
+        if ts.cadence_seconds == 0 || ts.cadence_seconds > 86_400 {
+            errors.push(format!("TimeSeriesSpec {} cadence_seconds out of 1..=86400", ts.concept));
+        }
+        if ts.hot_retention_days == 0
+            || ts.warm_retention_days < ts.hot_retention_days
+            || ts.cold_retention_days < ts.warm_retention_days
+        {
+            errors.push(format!("TimeSeriesSpec {} invalid hot/warm/cold retention ordering", ts.concept));
         }
     }
 
@@ -1149,6 +1218,10 @@ mod tests {
                 reverse_role: Some(String::from("affected_by_incident")),
                 semantic_traits: vec![String::from("dependency")],
                 description: String::from("Incident affects resource"),
+                causal_polarity: Some(String::from("excitatory")),
+                mechanism_kind: Some(String::from("linear")),
+                propagation_lag_seconds: Some(60),
+                unless_guard_predicates: vec![],
                 provenance_hash: Some(sha256_prefixed(b"incident_affects_resource")),
             }],
             interface_types: vec![InterfaceTypeDecl {
@@ -1185,6 +1258,7 @@ mod tests {
                 default_mode: String::from("shadow"),
                 provenance_hash: Some(sha256_prefixed(b"ops.restart-service")),
             }],
+            time_series_specs: vec![],
         }
     }
 

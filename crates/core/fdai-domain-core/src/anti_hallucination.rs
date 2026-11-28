@@ -99,6 +99,13 @@ pub fn deduplicate_source_lineage_claims(claims: &[EpistemicClaim]) -> Deduplica
     }
 }
 
+pub const ALLOWED_RUBRIC_CRITERIA: &[&str] = &[
+    "faithfulness",
+    "evidence_action_alignment",
+    "completeness",
+    "reasoning_coherence",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubtractiveRubricResult {
     pub decision: &'static str,
@@ -168,6 +175,13 @@ pub fn evaluate_subtractive_rubric(
 
     let mut min_score = 1.0_f64;
     let mut failed_any = false;
+    for criterion in thresholds.keys().chain(criterion_scores.keys()) {
+        if !ALLOWED_RUBRIC_CRITERIA.contains(&criterion.as_str()) {
+            reasons.push(format!("rubric_unknown_criterion:{criterion}"));
+            failed_any = true;
+            min_score = 0.0;
+        }
+    }
     for (criterion, &min_threshold) in thresholds {
         if !min_threshold.is_finite() {
             reasons.push(format!("rubric_invalid_threshold:{criterion}"));
@@ -334,7 +348,74 @@ pub struct AsOfCutoffBinding {
     pub reason: Option<&'static str>,
 }
 
-/// Enforce `requested_as_of <= gateway_now` (prevents future-sample leakage).
+fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let d = i64::from(day);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Parse an RFC-3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into UTC epoch seconds.
+#[must_use]
+pub fn parse_rfc3339_epoch_secs(ts: &str) -> Option<i64> {
+    let s = ts.trim();
+    if s.len() < 20 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b't') {
+        return None;
+    }
+    if bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: u32 = s.get(5..7)?.parse().ok()?;
+    let day: u32 = s.get(8..10)?.parse().ok()?;
+    let hour: u32 = s.get(11..13)?.parse().ok()?;
+    let min: u32 = s.get(14..16)?.parse().ok()?;
+    let sec: u32 = s.get(17..19)?.parse().ok()?;
+    if hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let rest = s.get(19..)?;
+    let tz_part = if let Some(after_dot) = rest.strip_prefix('.') {
+        let frac_end = after_dot
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after_dot.len());
+        after_dot.get(frac_end..)?
+    } else {
+        rest
+    };
+    let tz_offset_secs: i64 = if tz_part.eq_ignore_ascii_case("Z") {
+        0
+    } else if tz_part.len() == 6 && (tz_part.starts_with('+') || tz_part.starts_with('-')) {
+        let sign = if tz_part.starts_with('+') { 1_i64 } else { -1_i64 };
+        let th: i64 = tz_part.get(1..3)?.parse().ok()?;
+        let tm: i64 = tz_part.get(4..6)?.parse().ok()?;
+        if tz_part.as_bytes()[3] != b':' || th > 23 || tm > 59 {
+            return None;
+        }
+        sign * (th * 3600 + tm * 60)
+    } else {
+        return None;
+    };
+    let days = days_from_civil(year, month, day)?;
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec))?
+        .checked_sub(tz_offset_secs)?;
+    Some(secs)
+}
+
+/// Enforce `requested_as_of <= gateway_now + max_skew_seconds` using exact RFC-3339 epoch seconds.
 pub fn bind_as_of_cutoff(
     requested_as_of: &str,
     gateway_now: &str,
@@ -345,13 +426,13 @@ pub fn bind_as_of_cutoff(
     }
     let req = requested_as_of.trim();
     let now = gateway_now.trim();
-    if now.is_empty() {
+    let Some(now_secs) = parse_rfc3339_epoch_secs(now) else {
         return Ok(AsOfCutoffBinding {
             accepted: false,
             cutoff: None,
-            reason: Some("gateway_clock_missing"),
+            reason: Some("gateway_clock_invalid"),
         });
-    }
+    };
     if req.is_empty() {
         return Ok(AsOfCutoffBinding {
             accepted: true,
@@ -359,7 +440,14 @@ pub fn bind_as_of_cutoff(
             reason: None,
         });
     }
-    if req > now {
+    let Some(req_secs) = parse_rfc3339_epoch_secs(req) else {
+        return Ok(AsOfCutoffBinding {
+            accepted: false,
+            cutoff: None,
+            reason: Some("requested_as_of_invalid_rfc3339"),
+        });
+    };
+    if req_secs > now_secs.saturating_add(max_skew_seconds) {
         return Ok(AsOfCutoffBinding {
             accepted: false,
             cutoff: None,

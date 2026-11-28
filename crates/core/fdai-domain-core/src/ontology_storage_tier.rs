@@ -130,7 +130,7 @@ pub fn rollup_telemetry_points_hourly(points: &[TelemetryPoint]) -> Vec<HourlyRo
         let max_val = vals[n - 1];
         let sum: f64 = vals.iter().copied().sum();
         let avg_val = sum / (n as f64);
-        let sum_sq: f64 = vals.iter().map(|v| (v - avg_val) * (v - avg_val)).sum();
+        let sum_sq: f64 = vals.iter().map(|v| v * v).sum();
         let p95_idx = ((n.saturating_sub(1)) * 95) / 100;
         let p95_val = vals[p95_idx.min(n - 1)];
         out.push(HourlyRollupBucket {

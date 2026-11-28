@@ -615,6 +615,33 @@ pub fn simulate_time_unrolled_feedback(
     if !do_value.is_finite() || initial_state.values().any(|v| !v.is_finite()) {
         return Err("non-finite initial state or do_value rejected");
     }
+    if edges.is_empty() {
+        return Err("dynamical causal graph requires at least one edge");
+    }
+    for e in edges {
+        if e.from.is_empty()
+            || e.to.is_empty()
+            || e.from == e.to
+            || !e.weight.is_finite()
+            || !(-10.0..=10.0).contains(&e.weight)
+        {
+            return Err("invalid dynamical edge weight or self-loop");
+        }
+        let mech_ok = match e.mechanism {
+            CausalMechanismKind::Linear => true,
+            CausalMechanismKind::PiecewiseSaturation {
+                threshold,
+                knee_gain,
+            } => threshold.is_finite() && knee_gain.is_finite() && knee_gain >= 0.0,
+            CausalMechanismKind::QueueingKingman { capacity_ceiling } => {
+                capacity_ceiling.is_finite() && capacity_ceiling > 0.0
+            }
+            CausalMechanismKind::ThresholdBreaker { trip_point } => trip_point.is_finite(),
+        };
+        if !mech_ok {
+            return Err("invalid nonlinear mechanism parameter");
+        }
+    }
 
     let mut nodes: BTreeSet<String> = initial_state.keys().cloned().collect();
     for e in edges {
@@ -630,6 +657,7 @@ pub fn simulate_time_unrolled_feedback(
         .map(|n| (n.clone(), initial_state.get(n).copied().unwrap_or(0.0)))
         .collect();
     current.insert(treatment.to_string(), do_value);
+    let mut history: Vec<BTreeMap<String, f64>> = vec![current.clone()];
 
     let mut converged = false;
     let mut max_delta = 0.0_f64;
@@ -661,7 +689,9 @@ pub fn simulate_time_unrolled_feedback(
                 };
                 match evaluate_unless_inhibition(&proxy, active_inhibitors) {
                     UnlessVerdict::Allow => {
-                        let pv = current.get(&e.from).copied().unwrap_or(0.0);
+                        let lag = e.lag_steps.clamp(1, 8);
+                        let src_idx = history.len().saturating_sub(lag);
+                        let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
                         acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
                     }
                     UnlessVerdict::Inhibit => step_inhibited += 1,
@@ -685,6 +715,10 @@ pub fn simulate_time_unrolled_feedback(
         inhibited_edges = step_inhibited;
         uncertain_edges = step_uncertain;
         current = next;
+        history.push(current.clone());
+        if history.len() > 16 {
+            history.remove(0);
+        }
         if max_delta < 1e-4 {
             converged = true;
             break;
@@ -781,6 +815,29 @@ impl RollingCausalLearner {
     #[must_use]
     pub const fn parameters(&self) -> (f64, f64) {
         (self.gain, self.offset)
+    }
+
+    /// Detect concept drift when recent residual MAE exceeds 2.0x the long-horizon baseline MAE.
+    #[must_use]
+    pub fn is_concept_drift_detected(&self) -> bool {
+        if self.abs_residuals.len() < 32 {
+            return false;
+        }
+        let recent_n = 16_usize;
+        let base_n = self.abs_residuals.len() - recent_n;
+        let base_mae: f64 = self.abs_residuals.iter().take(base_n).copied().sum::<f64>()
+            / (base_n as f64);
+        let recent_mae: f64 = self
+            .abs_residuals
+            .iter()
+            .skip(base_n)
+            .copied()
+            .sum::<f64>()
+            / (recent_n as f64);
+        base_mae.is_finite()
+            && recent_mae.is_finite()
+            && base_mae > 1e-6
+            && recent_mae > base_mae * 2.0
     }
 
     pub fn predict_conformal(

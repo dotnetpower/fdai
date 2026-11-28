@@ -613,6 +613,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
         && norm_path != "/ontology/causal/simulate-feedback"
         && norm_path != "/ontology/temporal/infer"
         && norm_path != "/ontology/temporal/predict-change-risk"
+        && norm_path != "/ontology/twin/simulate"
     {
         APPROVAL_ROLES.as_slice()
     } else {
@@ -709,17 +710,54 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 .or_else(|| parsed_req.get("question"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
+            let evidence_ctx = parsed_req
+                .get("evidence_context")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let selected_node = parsed_req
+                .get("selected_node")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
             let pl = prompt_text.to_ascii_lowercase();
             let audit_cnt = state.store.audit_count().await;
             let (answer, model_name, source_tag) = if let Some(az_cfg) = crate::AzureOpenAiConfig::from_env() {
-                let adapter = match crate::KeylessAzureAdapter::try_new(None) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":e}});
-                        return json_api_response(StatusCode::BAD_GATEWAY, &err, entitlement, &[], false);
+                static SHARED_AZURE_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
+                    std::sync::OnceLock::new();
+                let adapter = if let Some(existing) = SHARED_AZURE_ADAPTER.get() {
+                    existing
+                } else {
+                    match crate::KeylessAzureAdapter::try_new(None) {
+                        Ok(a) => SHARED_AZURE_ADAPTER.get_or_init(|| a),
+                        Err(e) => {
+                            let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":e}});
+                            return json_api_response(StatusCode::BAD_GATEWAY, &err, entitlement, &[], false);
+                        }
                     }
                 };
-                match adapter.stream_chat_completions(&az_cfg, prompt_text).await {
+                let mut sys_prompt = String::from(
+                    "You are Bragi, FDAI's autonomous cloud-operations and code-security assistant.\n\
+                     Rules:\n\
+                     - Answer in the same language as the user (Korean if the user writes in Korean).\n\
+                     - Ground runtime facts strictly in the provided FDAI Measured Evidence below. Never fabricate runtime metrics, cluster IDs, or scan results.\n\
+                     - Clearly separate: (1) Measured operational/runtime impact from FDAI evidence, and (2) Concrete, safe remediation/patch steps and verification checks.\n\
+                     - Remind briefly that AI chat is read-only and state mutations go through approval/PR workflows when remediation is discussed.\n\
+                     - Use clean, concise Markdown with headings, bullet points, and code blocks where helpful."
+                );
+                if !selected_node.is_empty() {
+                    sys_prompt.push_str("\nActive Console Context: ");
+                    sys_prompt.push_str(selected_node);
+                }
+                if !evidence_ctx.is_empty() {
+                    sys_prompt.push_str("\n\n--- FDAI Measured Evidence (Read-Only Local DB) ---\n");
+                    let bounded: String = evidence_ctx.chars().take(6000).collect();
+                    sys_prompt.push_str(&bounded);
+                }
+                match adapter
+                    .stream_chat_completions_with_system(&az_cfg, &sys_prompt, prompt_text)
+                    .await
+                {
                     Ok(chunks) if !chunks.is_empty() => (
                         chunks.concat(),
                         az_cfg.deployment.clone(),
@@ -776,6 +814,127 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             let event = Event::default().event("done").data(data);
             build_single_shot_sse_response(state.active_sse_leases, vec![event], entitlement)
         }
+        ("POST", "/ontology/twin/simulate") => {
+            let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
+                Ok(b) => b,
+                Err(_) => {
+                    let err = serde_json::json!({"error":{"status":413,"message":"twin payload exceeds 16 KiB limit"}});
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                }
+            };
+            let parsed: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = serde_json::json!({"error":{"status":400,"message":"invalid twin JSON payload"}});
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                }
+            };
+            let mut edges = Vec::new();
+            if let Some(arr) = parsed.get("edges").and_then(serde_json::Value::as_array) {
+                if arr.len() > 512 {
+                    let err = serde_json::json!({"error":{"status":400,"message":"twin graph exceeds 512 edge limit"}});
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                }
+                for e in arr {
+                    let from = e.get("from").and_then(serde_json::Value::as_str).unwrap_or("");
+                    let to = e.get("to").and_then(serde_json::Value::as_str).unwrap_or("");
+                    let weight = e.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
+                    let polarity = match e.get("polarity").and_then(serde_json::Value::as_str).unwrap_or("excitatory") {
+                        "inhibitory" => crate::causal_ontology::CausalPolarity::Inhibitory,
+                        "homeostatic" => crate::causal_ontology::CausalPolarity::Homeostatic,
+                        _ => crate::causal_ontology::CausalPolarity::Excitatory,
+                    };
+                    let inh: Vec<String> = e
+                        .get("unless")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|a| a.iter().filter_map(serde_json::Value::as_str).take(16).map(String::from).collect())
+                        .unwrap_or_default();
+                    edges.push(crate::causal_ontology::DynamicalCausalEdge {
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        weight,
+                        polarity,
+                        mechanism: crate::causal_ontology::CausalMechanismKind::Linear,
+                        lag_steps: e.get("lag_steps").and_then(serde_json::Value::as_u64).unwrap_or(1) as usize,
+                        unless_inhibitors: inh,
+                    });
+                }
+            }
+            let mut init = BTreeMap::new();
+            if let Some(obj) = parsed.get("initial_state").and_then(serde_json::Value::as_object) {
+                for (k, v) in obj.iter().take(256) {
+                    if let Some(f) = v.as_f64().filter(|x| x.is_finite()) {
+                        init.insert(k.clone(), f);
+                    }
+                }
+            }
+            let mut inhibitors = BTreeMap::new();
+            if let Some(obj) = parsed.get("inhibitors").and_then(serde_json::Value::as_object) {
+                for (k, v) in obj.iter().take(256) {
+                    inhibitors.insert(k.clone(), v.as_bool());
+                }
+            }
+            let branches: Vec<fdai_domain_core::assurance_twin_core::TwinBranchSpec> = parsed
+                .get("branches")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .take(32)
+                        .filter_map(|b| {
+                            Some(fdai_domain_core::assurance_twin_core::TwinBranchSpec {
+                                branch_id: b.get("branch_id")?.as_str()?.to_string(),
+                                action_type_id: b.get("action_type_id")?.as_str()?.to_string(),
+                                treatment_node: b.get("treatment_node")?.as_str()?.to_string(),
+                                do_value: b.get("do_value")?.as_f64()?,
+                                outcome_node: b.get("outcome_node")?.as_str()?.to_string(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let steps = parsed.get("steps").and_then(serde_json::Value::as_u64).unwrap_or(12) as usize;
+            let damping = parsed.get("damping").and_then(serde_json::Value::as_f64).unwrap_or(0.6);
+            let half_w = parsed.get("conformal_half_width").and_then(serde_json::Value::as_f64).unwrap_or(0.1);
+            let cov = parsed.get("target_coverage").and_then(serde_json::Value::as_f64).unwrap_or(0.9);
+            let minimize = parsed.get("objective").and_then(serde_json::Value::as_str) != Some("maximize");
+            match fdai_domain_core::assurance_twin_core::simulate_twin_branches(
+                &edges, &init, &branches, &inhibitors, steps, damping, half_w, cov, minimize,
+            ) {
+                Ok(rep) => {
+                    let br_json: Vec<serde_json::Value> = rep
+                        .branches
+                        .iter()
+                        .map(|o| {
+                            serde_json::json!({
+                                "branch_id": o.branch_id,
+                                "action_type_id": o.action_type_id,
+                                "predicted_outcome": o.predicted_outcome,
+                                "conformal_lower": o.conformal_interval.lower,
+                                "conformal_upper": o.conformal_interval.upper,
+                                "target_coverage": o.conformal_interval.target_coverage,
+                                "converged": o.converged,
+                                "steps_executed": o.steps_executed,
+                                "inhibited_edges": o.inhibited_edges,
+                                "uncertain_edges": o.uncertain_edges,
+                                "scenario_digest": o.scenario_digest
+                            })
+                        })
+                        .collect();
+                    let body = serde_json::json!({
+                        "execution_authority": false,
+                        "objective": rep.objective,
+                        "recommended_branch_id": rep.recommended_branch_id,
+                        "comparison_digest": rep.comparison_digest,
+                        "branches": br_json
+                    });
+                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                }
+                Err(e) => {
+                    let err = serde_json::json!({"error":{"status":422,"message":e}});
+                    json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false)
+                }
+            }
+        }
         ("POST", "/ontology/causal/simulate-feedback") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_INTERVENTION_BODY_BYTES).await {
                 Ok(b) => b,
@@ -793,7 +952,11 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             };
             let mut edges = Vec::new();
             if let Some(arr) = parsed.get("edges").and_then(serde_json::Value::as_array) {
-                for e in arr.iter().take(512) {
+                if arr.len() > 512 {
+                    let err = serde_json::json!({"error":{"status":400,"message":"feedback graph exceeds 512 edge limit"}});
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                }
+                for e in arr {
                     let from = e.get("from").and_then(serde_json::Value::as_str).unwrap_or("");
                     let to = e.get("to").and_then(serde_json::Value::as_str).unwrap_or("");
                     let weight = e.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
@@ -833,6 +996,10 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                         unless_inhibitors: inh,
                     });
                 }
+            }
+            if edges.is_empty() {
+                let err = serde_json::json!({"error":{"status":400,"message":"feedback graph requires at least one edge"}});
+                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
             }
             let mut init = BTreeMap::new();
             if let Some(obj) = parsed.get("initial_state").and_then(serde_json::Value::as_object) {
@@ -896,6 +1063,40 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 let err = serde_json::json!({"error":{"status":400,"message":"cause_concept and effect_concept are required"}});
                 return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
             }
+            let wants_persist = parsed
+                .get("persist_evidence")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if wants_persist {
+                let can_write = identity.principal.roles.contains(&OperatorRole::Contributor)
+                    || identity.principal.roles.contains(&OperatorRole::Approver)
+                    || identity.principal.roles.contains(&OperatorRole::Owner);
+                if !can_write {
+                    let err = serde_json::json!({
+                        "error": {
+                            "status": 403,
+                            "code": "temporal_persist_evidence_forbidden",
+                            "message": "persist_evidence requires Contributor, Approver, or Owner role"
+                        }
+                    });
+                    return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                }
+            }
+            if let Some(req_cutoff) = parsed.get("cutoff").and_then(serde_json::Value::as_str) {
+                if !fdai_domain_core::anti_hallucination::bind_as_of_cutoff(req_cutoff, &now_iso, 300)
+                    .map(|b| b.accepted)
+                    .unwrap_or(false)
+                {
+                    let err = serde_json::json!({
+                        "error": {
+                            "status": 400,
+                            "code": "temporal_cutoff_exceeds_now",
+                            "message": "requested cutoff exceeds server clock skew bound"
+                        }
+                    });
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                }
+            }
             let parse_pts = |key: &str| -> Vec<fdai_domain_core::temporal_causal::TelemetryPoint> {
                 parsed
                     .get(key)
@@ -953,6 +1154,16 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     }
                 }
             }
+            if cause_pts.is_empty() || effect_pts.is_empty() {
+                let err = serde_json::json!({
+                    "error": {
+                        "status": 422,
+                        "code": "empty_temporal_series",
+                        "message": "cause_series and effect_series must be non-empty"
+                    }
+                });
+                return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
+            }
             let max_lag = parsed.get("max_lag").and_then(serde_json::Value::as_u64).unwrap_or(4).clamp(1, 12) as usize;
             let cutoff_ms = parsed
                 .get("evidence_cutoff_ms")
@@ -996,10 +1207,33 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 fdai_domain_core::temporal_causal::CausalEvidenceGrade::QuasiExperimental => "quasi_experimental",
                 fdai_domain_core::temporal_causal::CausalEvidenceGrade::InterventionalVerified => "interventional_verified",
             };
+            let mut persisted = false;
+            if wants_persist {
+                if let Some(sub_id) = parsed.get("subscription_id").and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    let g_digest = fdai_domain_core::ontology_catalog::sha256_prefixed(
+                        format!("{cause_concept}:{effect_concept}:{}", verdict.aligned_samples).as_bytes(),
+                    );
+                    let rec = fdai_adapter_postgres::temporal_causal_pg::CausalEdgeEvidenceRecord {
+                        subscription_id: sub_id.to_string(),
+                        cause_concept: verdict.cause_concept.clone(),
+                        relation_type: String::from("causes"),
+                        effect_concept: verdict.effect_concept.clone(),
+                        evidence_grade: grade_slug.to_string(),
+                        optimal_lag_seconds: (verdict.optimal_lag_steps as i64).saturating_mul(60),
+                        granger_r2_gain: verdict.forward_granger_r2_gain.clamp(0.0, 1.0),
+                        confounder_controlled: verdict.confounder_blocked,
+                        counterfactual_verified: false,
+                        evidence_cutoff_iso: parsed.get("cutoff").and_then(serde_json::Value::as_str).unwrap_or(&now_iso).to_string(),
+                        graph_digest: g_digest,
+                    };
+                    persisted = state.infra.persist_causal_edge_evidence(&rec, &now_iso).await;
+                }
+            }
             let body = serde_json::json!({
                 "execution_authority": false,
                 "series_source": series_source,
                 "tiers_used": tiers_used,
+                "evidence_persisted": persisted,
                 "cause_concept": verdict.cause_concept,
                 "effect_concept": verdict.effect_concept,
                 "evidence_cutoff_ms": verdict.evidence_cutoff_ms,
@@ -1043,6 +1277,25 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     active_guards.insert(k.clone(), v.as_bool());
                 }
             }
+            let wants_persist_gaps = parsed
+                .get("persist_gaps")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if wants_persist_gaps {
+                let can_write = identity.principal.roles.contains(&OperatorRole::Contributor)
+                    || identity.principal.roles.contains(&OperatorRole::Approver)
+                    || identity.principal.roles.contains(&OperatorRole::Owner);
+                if !can_write {
+                    let err = serde_json::json!({
+                        "error": {
+                            "status": 403,
+                            "code": "persist_gaps_forbidden",
+                            "message": "persist_gaps requires Contributor, Approver, or Owner role"
+                        }
+                    });
+                    return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                }
+            }
             let graph = fdai_domain_core::temporal_causal::build_azure_failure_ontology_graph();
             let pred = fdai_domain_core::temporal_causal::predict_azure_change_risk(
                 resource_id,
@@ -1051,8 +1304,26 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 &active_guards,
                 &graph,
             );
+            let mut gap_persisted = false;
+            if wants_persist_gaps {
+                if let (Some(sub_id), Some(missing_guard)) = (
+                    parsed.get("subscription_id").and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
+                    pred.missing_recommended_guard.as_deref(),
+                ) {
+                    let rec = fdai_adapter_postgres::temporal_causal_pg::PreventiveGuardGapRecord {
+                        subscription_id: sub_id.to_string(),
+                        resource_id: pred.resource_id.clone(),
+                        resource_type: parsed.get("resource_type").and_then(serde_json::Value::as_str).unwrap_or("resource").to_string(),
+                        failure_class: pred.failure_class.slug().to_string(),
+                        missing_guard: missing_guard.to_string(),
+                        reason: format!("change_risk_prediction:{change_concept}"),
+                    };
+                    gap_persisted = state.infra.upsert_preventive_guard_gap(&rec, &now_iso).await;
+                }
+            }
             let body = serde_json::json!({
                 "execution_authority": false,
+                "gap_persisted": gap_persisted,
                 "resource_id": pred.resource_id,
                 "change_concept": pred.change_concept,
                 "failure_class": pred.failure_class.slug(),

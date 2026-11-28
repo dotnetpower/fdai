@@ -516,6 +516,16 @@ pub fn build_tiered_telemetry_window_sql(
     }
     let hot_days = hot_retention_days.clamp(1, 30);
     let lim = limit.clamp(1, 4096);
+    let concept_lc = concept.trim().to_ascii_lowercase();
+    let warm_val_col = if concept_lc.contains("p95")
+        || concept_lc.contains("p99")
+        || concept_lc.contains("latency")
+        || concept_lc.contains("max")
+    {
+        "p95_val"
+    } else {
+        "avg_val"
+    };
     let res_q = pg_quote_literal(resource_id.trim());
     let con_q = pg_quote_literal(concept.trim());
     let from_q = pg_quote_literal(from_iso.trim());
@@ -523,7 +533,7 @@ pub fn build_tiered_telemetry_window_sql(
     Ok(format!(
         "SELECT valid_at_ms, value, status_tag, tier FROM (\
              SELECT (EXTRACT(EPOCH FROM bucket_hour) * 1000)::bigint AS valid_at_ms, \
-                    avg_val AS value, 'rollup_hourly' AS status_tag, 'warm' AS tier \
+                    {warm_val_col} AS value, 'rollup_hourly' AS status_tag, 'warm' AS tier \
              FROM azure_telemetry_rollup_hourly \
              WHERE resource_id = {res_q} \
                AND metric_or_change_concept = {con_q} \
@@ -545,13 +555,30 @@ pub fn build_tiered_telemetry_window_sql(
     ))
 }
 
-/// Atomically move expired Hot telemetry rows into hourly Warm rollups and delete from Hot.
+/// Fetch persisted Hot/Warm/Cold storage tier policy row by `policy_key`.
+pub fn build_fetch_storage_tier_policy_sql(policy_key: &str) -> Result<String, &'static str> {
+    let key = policy_key.trim();
+    if key.is_empty() || key.len() > 64 {
+        return Err("invalid policy_key");
+    }
+    let key_q = pg_quote_literal(key);
+    Ok(format!(
+        "SELECT hot_retention_days, warm_retention_days, cold_retention_days, \
+                closed_topology_hot_days, max_hot_rows_per_scope \
+         FROM ontology_storage_tier_policy \
+         WHERE policy_key = {key_q} LIMIT 1"
+    ))
+}
+
+/// Atomically move a bounded batch (<= 50,000 rows) of expired Hot telemetry rows into hourly Warm rollups.
 pub fn build_rollup_hot_to_warm_sql(hot_retention_days: u32) -> String {
     let days = hot_retention_days.clamp(1, 30);
     format!(
         "WITH moved AS (\
              DELETE FROM azure_telemetry_series \
-             WHERE valid_at < NOW() - INTERVAL '{days} days' \
+             WHERE ctid IN (SELECT ctid FROM azure_telemetry_series \
+                            WHERE valid_at < NOW() - INTERVAL '{days} days' \
+                            ORDER BY valid_at ASC LIMIT 50000) \
              RETURNING subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, ingested_at\
          ) \
          INSERT INTO azure_telemetry_rollup_hourly (\
@@ -637,13 +664,20 @@ pub fn build_archive_warm_to_cold_sql(warm_retention_days: u32, cold_retention_d
              archive_id, tier_source, subscription_id, window_start, window_end, \
              row_count, summary_json, payload_sha256, retention_until, legal_hold\
          ) \
-         SELECT 'cold-tel-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || bucket_rows::text)::bytea), 'hex'), 1, 24), \
+         SELECT 'cold-tel-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text)::bytea), 'hex'), 1, 24), \
                 'telemetry_hourly', subscription_id, win_start, win_end, bucket_rows, \
                 jsonb_build_object('total_samples', total_samples, 'min', min_v, 'max', max_v, 'avg', avg_v, 'max_p95', max_p95), \
                 'sha256:' || encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text || ':' || total_samples::text)::bytea), 'hex'), \
                 NOW() + INTERVAL '{cold} days', FALSE \
          FROM agg \
-         ON CONFLICT (archive_id) DO NOTHING"
+         ON CONFLICT (archive_id) DO UPDATE SET \
+             window_start = LEAST(ontology_cold_archive_manifest.window_start, EXCLUDED.window_start), \
+             window_end = GREATEST(ontology_cold_archive_manifest.window_end, EXCLUDED.window_end), \
+             row_count = ontology_cold_archive_manifest.row_count + EXCLUDED.row_count, \
+             summary_json = EXCLUDED.summary_json, \
+             payload_sha256 = EXCLUDED.payload_sha256, \
+             retention_until = GREATEST(ontology_cold_archive_manifest.retention_until, EXCLUDED.retention_until), \
+             archived_at = NOW()"
     )
 }
 
@@ -668,13 +702,58 @@ pub fn build_archive_closed_bitemporal_to_cold_sql(
              archive_id, tier_source, subscription_id, window_start, window_end, \
              row_count, summary_json, payload_sha256, retention_until, legal_hold\
          ) \
-         SELECT 'cold-topo-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || edge_rows::text)::bytea), 'hex'), 1, 24), \
+         SELECT 'cold-topo-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text)::bytea), 'hex'), 1, 24), \
                 'bitemporal_topology', subscription_id, win_start, win_end, edge_rows, \
                 jsonb_build_object('closed_edges', edge_rows), \
                 'sha256:' || encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text || ':' || edge_rows::text)::bytea), 'hex'), \
                 NOW() + INTERVAL '{cold} days', FALSE \
          FROM agg \
-         ON CONFLICT (archive_id) DO NOTHING"
+         ON CONFLICT (archive_id) DO UPDATE SET \
+             window_start = LEAST(ontology_cold_archive_manifest.window_start, EXCLUDED.window_start), \
+             window_end = GREATEST(ontology_cold_archive_manifest.window_end, EXCLUDED.window_end), \
+             row_count = ontology_cold_archive_manifest.row_count + EXCLUDED.row_count, \
+             summary_json = EXCLUDED.summary_json, \
+             payload_sha256 = EXCLUDED.payload_sha256, \
+             retention_until = GREATEST(ontology_cold_archive_manifest.retention_until, EXCLUDED.retention_until), \
+             archived_at = NOW()"
+    )
+}
+
+/// Summarize old resolved `preventive_guard_gaps` rows into Cold archive manifests and purge Hot.
+pub fn build_archive_resolved_gaps_to_cold_sql(
+    closed_hot_days: u32,
+    cold_retention_days: u32,
+) -> String {
+    let closed_days = closed_hot_days.clamp(1, 180);
+    let cold = cold_retention_days.clamp(30, 3650);
+    format!(
+        "WITH moved AS (\
+             DELETE FROM preventive_guard_gaps \
+             WHERE resolved_at IS NOT NULL AND resolved_at < NOW() - INTERVAL '{closed_days} days' \
+             RETURNING subscription_id, failure_class, detected_at, resolved_at\
+         ), agg AS (\
+             SELECT subscription_id, min(detected_at) AS win_start, max(resolved_at) AS win_end, \
+                    count(*)::bigint AS gap_rows \
+             FROM moved GROUP BY subscription_id\
+         ) \
+         INSERT INTO ontology_cold_archive_manifest (\
+             archive_id, tier_source, subscription_id, window_start, window_end, \
+             row_count, summary_json, payload_sha256, retention_until, legal_hold\
+         ) \
+         SELECT 'cold-gaps-' || substr(encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text)::bytea), 'hex'), 1, 24), \
+                'preventive_guard_gaps', subscription_id, win_start, win_end, gap_rows, \
+                jsonb_build_object('resolved_gaps', gap_rows), \
+                'sha256:' || encode(sha256((subscription_id || ':' || win_start::text || ':' || win_end::text || ':' || gap_rows::text)::bytea), 'hex'), \
+                NOW() + INTERVAL '{cold} days', FALSE \
+         FROM agg \
+         ON CONFLICT (archive_id) DO UPDATE SET \
+             window_start = LEAST(ontology_cold_archive_manifest.window_start, EXCLUDED.window_start), \
+             window_end = GREATEST(ontology_cold_archive_manifest.window_end, EXCLUDED.window_end), \
+             row_count = ontology_cold_archive_manifest.row_count + EXCLUDED.row_count, \
+             summary_json = EXCLUDED.summary_json, \
+             payload_sha256 = EXCLUDED.payload_sha256, \
+             retention_until = GREATEST(ontology_cold_archive_manifest.retention_until, EXCLUDED.retention_until), \
+             archived_at = NOW()"
     )
 }
 
@@ -708,6 +787,13 @@ pub async fn run_ontology_hot_cold_compaction(
         (
             "bitemp_to_cold",
             build_archive_closed_bitemporal_to_cold_sql(
+                policy.closed_topology_hot_days,
+                policy.cold_retention_days,
+            ),
+        ),
+        (
+            "gaps_to_cold",
+            build_archive_resolved_gaps_to_cold_sql(
                 policy.closed_topology_hot_days,
                 policy.cold_retention_days,
             ),

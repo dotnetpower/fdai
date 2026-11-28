@@ -10,7 +10,7 @@
 use fdai_domain_core::ontology_catalog::{
     build_ontology_release, validate_catalog, ActionTypeDecl, CatalogValidationSummary,
     FunctionTypeDecl, InterfaceImplDecl, InterfaceTypeDecl, LinkTypeDecl, ObjectTypeDecl,
-    OntologyCatalog, OntologyRelease, PropertyDecl,
+    OntologyCatalog, OntologyRelease, PropertyDecl, TimeSeriesSpecDecl,
 };
 use fdai_http_runtime::axum::{
     http::{header, HeaderMap, StatusCode},
@@ -382,6 +382,15 @@ pub fn load_catalog_from_dir(catalog_root: &Path) -> Result<OntologyCatalog, Str
             reverse_role: sc.get("reverse_role").cloned(),
             semantic_traits: ls.get("semantic_traits").cloned().unwrap_or_default(),
             description: sc.get("description").cloned().unwrap_or_default(),
+            causal_polarity: sc.get("causal_polarity").cloned(),
+            mechanism_kind: sc.get("mechanism_kind").cloned(),
+            propagation_lag_seconds: sc
+                .get("propagation_lag_seconds")
+                .and_then(|v| v.parse::<u32>().ok()),
+            unless_guard_predicates: ls
+                .get("unless_guard_predicates")
+                .cloned()
+                .unwrap_or_default(),
             provenance_hash: prov,
         });
     }
@@ -454,6 +463,56 @@ pub fn load_catalog_from_dir(catalog_root: &Path) -> Result<OntologyCatalog, Str
                 .unwrap_or_else(|| String::from("shadow")),
             provenance_hash: prov,
         });
+    }
+
+    let ts_path = vocab.join("time-series-specs.yaml");
+    if ts_path.is_file() {
+        let ts_content = std::fs::read_to_string(&ts_path)
+            .map_err(|e| format!("failed to read {}: {e}", ts_path.display()))?;
+        let mut in_specs = false;
+        let mut cur: Option<TimeSeriesSpecDecl> = None;
+        for raw_line in ts_content.lines() {
+            let cleaned = strip_comment(raw_line);
+            let trimmed = cleaned.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if leading_spaces(cleaned) == 0 {
+                in_specs = trimmed == "specs:";
+                continue;
+            }
+            if !in_specs {
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("- ") {
+                if let Some(prev) = cur.take() {
+                    catalog.time_series_specs.push(prev);
+                }
+                let mut decl = TimeSeriesSpecDecl::default();
+                if let Some((k, v)) = rest.split_once(':') {
+                    if k.trim() == "concept" {
+                        decl.concept = unquote_scalar(v);
+                    }
+                }
+                cur = Some(decl);
+            } else if let (Some(ref mut decl), Some((k, v))) = (cur.as_mut(), trimmed.split_once(':')) {
+                match unquote_scalar(k).as_str() {
+                    "concept" => decl.concept = unquote_scalar(v),
+                    "version" => decl.version = unquote_scalar(v),
+                    "aggregation" => decl.aggregation = unquote_scalar(v),
+                    "unit" => decl.unit = unquote_scalar(v),
+                    "cadence_seconds" => decl.cadence_seconds = unquote_scalar(v).parse().unwrap_or(0),
+                    "allow_interpolation" => decl.allow_interpolation = parse_bool(v),
+                    "hot_retention_days" => decl.hot_retention_days = unquote_scalar(v).parse().unwrap_or(0),
+                    "warm_retention_days" => decl.warm_retention_days = unquote_scalar(v).parse().unwrap_or(0),
+                    "cold_retention_days" => decl.cold_retention_days = unquote_scalar(v).parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(last) = cur.take() {
+            catalog.time_series_specs.push(last);
+        }
     }
 
     Ok(catalog)

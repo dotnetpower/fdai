@@ -132,3 +132,58 @@ pub fn simulate_twin_branches(
         execution_authority: false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::causal_ontology::{CausalMechanismKind, CausalPolarity};
+
+    #[test]
+    fn simulate_twin_branches_ranks_interventions_with_conformal_bounds_and_no_authority() -> Result<(), &'static str> {
+        let edges = vec![DynamicalCausalEdge {
+            from: String::from("pool_cap"),
+            to: String::from("latency_ms"),
+            weight: 0.8,
+            polarity: CausalPolarity::Inhibitory,
+            mechanism: CausalMechanismKind::Linear,
+            lag_steps: 1,
+            unless_inhibitors: vec![],
+        }];
+        let mut init = BTreeMap::new();
+        init.insert(String::from("pool_cap"), 1.0);
+        init.insert(String::from("latency_ms"), 0.5);
+        let branches = vec![
+            TwinBranchSpec {
+                branch_id: String::from("scale_small"),
+                action_type_id: String::from("ops.scale-out"),
+                treatment_node: String::from("pool_cap"),
+                do_value: 2.0,
+                outcome_node: String::from("latency_ms"),
+            },
+            TwinBranchSpec {
+                branch_id: String::from("scale_large"),
+                action_type_id: String::from("ops.scale-out"),
+                treatment_node: String::from("pool_cap"),
+                do_value: 4.0,
+                outcome_node: String::from("latency_ms"),
+            },
+        ];
+        let report = simulate_twin_branches(
+            &edges,
+            &init,
+            &branches,
+            &BTreeMap::new(),
+            12,
+            0.7,
+            0.15,
+            0.90,
+            true,
+        )?;
+        assert!(!report.execution_authority);
+        assert_eq!(report.branches.len(), 2);
+        assert_eq!(report.branches[0].branch_id, "scale_large");
+        assert!(report.branches[0].conformal_interval.lower < report.branches[0].conformal_interval.upper);
+        assert!(report.comparison_digest.starts_with("sha256:"));
+        Ok(())
+    }
+}
