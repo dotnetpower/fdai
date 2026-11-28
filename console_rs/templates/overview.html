@@ -6603,7 +6603,6 @@
         overlay.hidden = !on;
       }
 
-      let dashSlidingLastFrameMs = 0;
       function stopDashSlidingTimer() {
         if (dashSlidingTimer) {
           window.cancelAnimationFrame(dashSlidingTimer);
@@ -6612,19 +6611,17 @@
       }
 
       function startDashSlidingTimer() {
-        if (dashSlidingTimer || document.hidden) return;
-        dashSlidingLastFrameMs = 0;
+        if (dashSlidingTimer || document.hidden || dashPulsePaused) return;
+        if (typeof ovScatterGl === "undefined" || !ovScatterGl || typeof ovScatterGl.canSlide !== "function" || !ovScatterGl.canSlide()) {
+          return;
+        }
         const step = (ts) => {
           dashSlidingTimer = null;
-          if (document.hidden || !isLiveModeActive() || dashPulsePaused) {
+          if (document.hidden || dashPulsePaused || !ovScatterGl.canSlide()) {
             return;
           }
-          // Adaptive 24fps throttle (~42ms) for silky-smooth sliding with minimal CPU/GPU load
-          if (ts - dashSlidingLastFrameMs >= 42) {
-            dashSlidingLastFrameMs = ts;
-            if (resolveActivePanelId() === "dashboard" && liveDashData) {
-              ovScatterGl.tickLiveClock();
-            }
+          if (resolveActivePanelId() === "dashboard" && activeDashChartMode === "scatter") {
+            ovScatterGl.tickLiveClock(ts);
           }
           dashSlidingTimer = window.requestAnimationFrame(step);
         };
@@ -6755,17 +6752,33 @@
           baseStartMs: Date.now() - 15 * 60 * 1000,
           baseEndMs: Date.now(),
           isLiveSliding: true,
+          isSampleMode: false,
+          userPinnedArchive: false,
+          archiveAnchorMs: null,
+          archiveRecordCount: 0,
+          followNow: true,
+          serverClockOffsetMs: 0,
+          clockBaseEpochMs: Date.now(),
+          clockBasePerfMs: performance.now(),
+          lastPerfTs: 0,
+          sampleSimNowMs: Date.now(),
           winMs: 15 * 60 * 1000,
           winLabel: "15m",
+          dbPoints: [],
+          pulsePoints: [],
           points: [],
+          pointsVer: 0,
+          staggerKey: "",
           screenPts: [],
           forecastPts: [],
           freshRipples: new Map(),
           lastGridTickMs: 0,
+          lastMinimapTickMs: 0,
           emptyReason: "",
           hoveredIdx: -1,
           selectedId: "",
           hoverX: null,
+          hoverY: null,
           dragging: false,
           dragStartX: 0,
           dragOrigStart: 0,
@@ -6949,6 +6962,7 @@
               vec4 outCol = vec4(0.03 * shadowA, 0.05 * shadowA, 0.11 * shadowA, shadowA);
               vec4 bodyLayer = vec4(litCol * fillMask, fillMask);
               outCol = bodyLayer + outCol * (1.0 - bodyLayer.a);
+              outCol *= vColor.a;
               if (outCol.a < 0.004) discard;
               gl_FragColor = outCol;
             }
@@ -7087,7 +7101,29 @@
           }
         }
 
-        function drawGridLayer() {
+        function formatClockHms(ms) {
+          if (!Number.isFinite(ms)) return "--:--:--";
+          const d = new Date(ms);
+          const pad = (n) => String(n).padStart(2, "0");
+          return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        }
+
+        function pickNiceTickStepMs(spanMs, plotW) {
+          const targetTicks = Math.max(3, Math.min(7, Math.floor(plotW / 120)));
+          const rawStep = spanMs / targetTicks;
+          const steps = [
+            200, 500,
+            1000, 2000, 5000, 10000, 15000, 30000,
+            60000, 120000, 180000, 300000, 600000, 900000, 1800000,
+            3600000, 7200000, 14400000, 21600000, 43200000, 86400000,
+          ];
+          for (let i = 0; i < steps.length; i += 1) {
+            if (steps[i] >= rawStep) return steps[i];
+          }
+          return 86400000;
+        }
+
+        function drawGridLayer(perfNow) {
           const canvas = document.getElementById("ovScatterGridCanvas");
           if (!canvas) return;
           const ctx = canvas.getContext("2d");
@@ -7095,6 +7131,7 @@
           if (!st.palette) refreshPalette();
           const pal = st.palette;
           const g = getPlotGeom();
+          const plotW = Math.max(1, g.xDiv - g.xLeft);
 
           ctx.save();
           ctx.scale(st.dpr, st.dpr);
@@ -7137,16 +7174,110 @@
             ctx.fillText(labels[i], g.xLeft - 8, y);
           });
 
-          // Live / Anchor right divider line
+          // Time-anchored sliding vertical gridlines & KST labels (glides smoothly left with particles at 60fps)
+          const spanMs = Math.max(500, st.viewEndMs - st.viewStartMs);
+          const stepMs = pickNiceTickStepMs(spanMs, plotW);
+          const halfStepMs = stepMs / 2;
+          const tickY = g.yBot + 20;
+          const firstTick = Math.ceil(st.viewStartMs / stepMs) * stepMs;
+          const rightLabelReserve = (st.isLiveSliding && st.followNow) ? 104 : 132;
+
           ctx.save();
-          ctx.strokeStyle = pal.liveStr;
-          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.rect(g.xLeft, g.yTop, plotW, g.h - g.yTop);
+          ctx.clip();
+          ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textBaseline = "middle";
+          ctx.textAlign = "center";
+
+          // Subtle half-step sub-gridlines to keep continuous leftward 60fps motion visibly legible
+          if (halfStepMs >= 500) {
+            const firstHalf = Math.ceil(st.viewStartMs / halfStepMs) * halfStepMs;
+            for (let tMs = firstHalf; tMs < st.viewEndMs; tMs += halfStepMs) {
+              if (Math.abs((tMs % stepMs)) < 1) continue;
+              const tx = g.xLeft + ((tMs - st.viewStartMs) / spanMs) * plotW;
+              if (tx < g.xLeft - 1 || tx > g.xDiv - 2) continue;
+              const leftAlpha = Math.max(0, Math.min(1, (tx - g.xLeft) / 28));
+              const rightLineAlpha = Math.max(0, Math.min(1, (g.xDiv - tx) / 14));
+              ctx.save();
+              ctx.strokeStyle = pal.hairlineSoftStr;
+              ctx.globalAlpha = 0.42 * leftAlpha * rightLineAlpha;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([1, 5]);
+              ctx.beginPath();
+              ctx.moveTo(tx, g.yTop);
+              ctx.lineTo(tx, g.yBot);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
+          for (let tMs = firstTick; tMs < st.viewEndMs; tMs += stepMs) {
+            const tx = g.xLeft + ((tMs - st.viewStartMs) / spanMs) * plotW;
+            if (tx < g.xLeft - 1 || tx > g.xDiv - 2) continue;
+            const leftAlpha = Math.max(0, Math.min(1, (tx - g.xLeft) / 28));
+            const rightLineAlpha = Math.max(0, Math.min(1, (g.xDiv - tx) / 14));
+
+            ctx.save();
+            ctx.strokeStyle = pal.hairlineSoftStr;
+            ctx.globalAlpha = 0.9 * leftAlpha * rightLineAlpha;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 4]);
+            ctx.beginPath();
+            ctx.moveTo(tx, g.yTop);
+            ctx.lineTo(tx, g.yBot);
+            ctx.stroke();
+            ctx.restore();
+
+            // Fade tick labels smoothly before reaching either plot edge or the pinned right label
+            const rightLabelAlpha = Math.max(0, Math.min(1, ((g.xDiv - rightLabelReserve) - tx) / 30));
+            const lblAlpha = leftAlpha * rightLabelAlpha;
+            if (lblAlpha > 0.04) {
+              ctx.save();
+              ctx.globalAlpha = lblAlpha;
+              ctx.fillStyle = pal.textSoftStr;
+              ctx.fillText(formatAxisTick(tMs, spanMs), tx, tickY);
+              ctx.restore();
+            }
+          }
+          ctx.restore();
+
+          // Live / Anchor right divider line (+ subtle breathing intake pulse while live sliding)
+          const activeSliding = st.isLiveSliding && st.followNow && !dashPulsePaused;
+          ctx.save();
+          ctx.strokeStyle = activeSliding ? pal.liveStr : pal.textSoftStr;
+          ctx.lineWidth = activeSliding ? 1.5 : 1.25;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
           ctx.moveTo(g.xDiv + 0.5, g.yTop);
           ctx.lineTo(g.xDiv + 0.5, g.yBot);
           ctx.stroke();
+          if (activeSliding) {
+            const tNow = typeof perfNow === "number" ? perfNow : performance.now();
+            const pulse = 0.5 + 0.5 * Math.sin(tNow * 0.0045);
+            ctx.setLineDash([]);
+            ctx.fillStyle = pal.liveStr;
+            ctx.globalAlpha = 0.16 + 0.14 * pulse;
+            ctx.beginPath();
+            ctx.arc(g.xDiv + 0.5, g.yTop + 2, 5.5 + pulse * 2.0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 0.95;
+            ctx.beginPath();
+            ctx.arc(g.xDiv + 0.5, g.yTop + 2, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
+
+          // Pinned right-edge clock label (always HH:MM:SS for NOW while live-sliding, honest anchor label when user pinned archive)
+          const rightLbl = (st.isLiveSliding && st.followNow)
+            ? `NOW ${formatClockHms(st.viewEndMs)}`
+            : (st.userPinnedArchive
+                ? `마지막 기록 ${formatClockHms(st.viewEndMs)}`
+                : formatAxisTick(st.viewEndMs, spanMs));
+          ctx.fillStyle = (st.isLiveSliding && st.followNow) ? pal.liveTextStr : pal.textStr;
+          ctx.font = '600 12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = "right";
+          ctx.fillText(rightLbl, g.xDiv - 4, tickY);
 
           // Future header & honest not-measured state
           const fMid = (g.xDiv + g.xRight) / 2;
@@ -7162,41 +7293,6 @@
             ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
             ctx.fillText("예측 모델 연결 대기", fMid, midY + 13);
           }
-
-          // Dynamic subdivided X-axis KST ticks
-          const spanMs = Math.max(500, st.viewEndMs - st.viewStartMs);
-          const tickCount = g.xDiv - g.xLeft > 560 ? 5 : 4;
-          const tickY = g.yBot + 20;
-          const seenTick = new Set();
-          for (let i = 0; i < tickCount; i += 1) {
-            const frac = i / (tickCount - 1);
-            const tMs = st.viewStartMs + frac * spanMs;
-            const tx = g.xLeft + frac * (g.xDiv - g.xLeft);
-            const isRightEdge = i === tickCount - 1;
-            const rawLbl = (isRightEdge && st.isLiveSliding && st.zoom <= 1.02)
-              ? `NOW ${ovHumanize.localClock(tMs)}`
-              : formatAxisTick(tMs, spanMs);
-            if (!isRightEdge && seenTick.has(rawLbl)) continue;
-            seenTick.add(rawLbl);
-
-            // Vertical faint grid guide at tick
-            if (i > 0 && !isRightEdge) {
-              ctx.save();
-              ctx.strokeStyle = pal.hairlineSoftStr;
-              ctx.lineWidth = 1;
-              ctx.setLineDash([2, 4]);
-              ctx.beginPath();
-              ctx.moveTo(Math.round(tx) + 0.5, g.yTop);
-              ctx.lineTo(Math.round(tx) + 0.5, g.yBot);
-              ctx.stroke();
-              ctx.restore();
-            }
-
-            ctx.fillStyle = isRightEdge ? (st.isLiveSliding ? pal.liveTextStr : pal.textStr) : pal.textSoftStr;
-            ctx.font = `${isRightEdge ? "600 " : ""}12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-            ctx.textAlign = i === 0 ? "left" : (isRightEdge ? "right" : "center");
-            ctx.fillText(rawLbl, i === 0 ? g.xLeft + 2 : (isRightEdge ? g.xDiv - 4 : tx), tickY);
-          }
           ctx.fillStyle = pal.textSoftStr;
           ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textAlign = "center";
@@ -7206,30 +7302,49 @@
           st.gridDirty = false;
         }
 
-        function computeScreenPoints() {
-          const g = getPlotGeom();
-          const spanMs = Math.max(500, st.viewEndMs - st.viewStartMs);
-          const enabledSeries = activeSeriesSet();
-          const out = [];
+        function ensurePointStagger(spanMs) {
+          // Time-invariant stagger offsets quantized to discrete power-of-2 time tiers:
+          // guarantees particles glide smoothly leftward with zero bucket-boundary jitter.
+          const rawBucketMs = Math.max(100, spanMs / 64);
+          const bucketMs = Math.pow(2, Math.round(Math.log2(rawBucketMs)));
+          const key = `${st.pointsVer}:${bucketMs}`;
+          if (st.staggerKey === key) return;
+          st.staggerKey = key;
           const colOcc = new Map();
-          const plotW = g.xDiv - g.xLeft;
-
-          st.points.forEach((pt, idx) => {
-            if (!enabledSeries.has(pt.sKey)) return;
-            if (pt.epochMs < st.viewStartMs - spanMs * 0.02 || pt.epochMs > st.viewEndMs + spanMs * 0.02) return;
-            const ratio = (pt.epochMs - st.viewStartMs) / spanMs;
-            const rawX = g.xLeft + Math.max(0.01, Math.min(0.992, ratio)) * plotW;
-            const band = pt.band;
-            // Subtle deterministic post-it stagger so co-located events visibly layer with shadows
-            const bucket = Math.round(rawX / 10);
-            const cKey = `${bucket}:${band}`;
+          for (let i = 0; i < st.points.length; i += 1) {
+            const pt = st.points[i];
+            const tBucket = Math.floor(pt.epochMs / bucketMs);
+            const cKey = `${tBucket}:${pt.band}`;
             const occ = colOcc.get(cKey) || 0;
             colOcc.set(cKey, occ + 1);
             const ring = occ === 0 ? 0 : ((occ % 2 === 1 ? 1 : -1) * Math.ceil(occ / 2));
-            const offX = occ === 0 ? 0 : (((occ % 5) - 2) * 2.2);
-            const offY = Math.max(-18, Math.min(18, ring * 4.6));
-            const cx = Math.max(g.xLeft + 8, Math.min(g.xDiv - 8, rawX + offX));
-            const cy = Math.max(g.yTop + 10, Math.min(g.yBot - 8, g.bandY[band] + offY));
+            pt.offX = occ === 0 ? 0 : (((occ % 5) - 2) * 2.2);
+            pt.offY = Math.max(-18, Math.min(18, ring * 4.6));
+          }
+        }
+
+        function computeScreenPoints() {
+          const g = getPlotGeom();
+          const spanMs = Math.max(500, st.viewEndMs - st.viewStartMs);
+          ensurePointStagger(spanMs);
+          const enabledSeries = activeSeriesSet();
+          const out = [];
+          const plotW = Math.max(1, g.xDiv - g.xLeft);
+
+          for (let idx = 0; idx < st.points.length; idx += 1) {
+            const pt = st.points[idx];
+            if (!enabledSeries.has(pt.sKey)) continue;
+            const ratio = (pt.epochMs - st.viewStartMs) / spanMs;
+            if (ratio < -0.04 || ratio > 1.04) continue;
+            const cx = g.xLeft + ratio * plotW + (pt.offX || 0);
+            const r = SIZE_MAP[pt.sKey] || 6.8;
+            const padMargin = r * 2.5;
+            if (cx < g.xLeft - padMargin || cx > g.xDiv + padMargin) continue;
+            const cy = Math.max(g.yTop + 10, Math.min(g.yBot - 8, g.bandY[pt.band] + (pt.offY || 0)));
+            const leftFade = Math.max(0, Math.min(1, (cx - (g.xLeft - 4)) / 24));
+            const rightFade = Math.max(0, Math.min(1, ((g.xDiv + 8) - cx) / 14));
+            const alpha = leftFade * rightFade;
+            if (alpha <= 0.01) continue;
             const seed = Number(pt.seq || idx + 1);
             const tilt = pt.sKey === "auto" ? 0 : (((seed % 7) - 3) * 0.032); // ±5.5 deg sticky-note tilt
             out.push({
@@ -7237,11 +7352,12 @@
               idx,
               cx,
               cy,
-              r: SIZE_MAP[pt.sKey] || 6.8,
+              r,
+              alpha,
               shape: SHAPE_MAP[pt.sKey] ?? 0,
               tilt,
             });
-          });
+          }
           st.screenPts = out;
         }
 
@@ -7256,18 +7372,29 @@
             return;
           }
           const gl = st.gl;
+          gl.disable(gl.SCISSOR_TEST);
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
 
           if (!st.screenPts.length) return;
 
+          // Clip strictly to the plot horizontal band [xLeft..xDiv] so particles glide seamlessly in/out
+          const g = getPlotGeom();
+          const dpr = st.dpr;
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(
+            Math.max(0, Math.floor(g.xLeft * dpr)),
+            0,
+            Math.max(1, Math.ceil((g.xDiv - g.xLeft) * dpr)),
+            canvas.height
+          );
+
           // Zero-allocation direct write into pre-allocated vertex buffer:
           // Pass 1: normal & settling notes chronologically; Pass 2: selected, then hovered on top.
           const verts = st.vertBuf;
           let ptr = 0;
           let vertCount = 0;
-          const dpr = st.dpr;
           const totalPts = st.screenPts.length;
           const startIdx = totalPts > MAX_GL_POINTS ? (totalPts - MAX_GL_POINTS) : 0;
           const nowMs = st.freshRipples.size > 0 ? Date.now() : 0;
@@ -7283,15 +7410,15 @@
             const half = (sp.r * (state >= 0.6 ? 2.55 : 2.30)) * dpr;
             const cx = sp.cx * dpr;
             const cy = sp.cy * dpr;
-            const r = col[0], g = col[1], b = col[2], a = col[3];
+            const r = col[0], gr = col[1], b = col[2], a = col[3] * (sp.alpha ?? 1);
             const shape = sp.shape, tilt = sp.tilt;
             // 2 triangles (6 vertices) unrolled to avoid per-vertex array allocation
-            verts[ptr++] = cx - half; verts[ptr++] = cy - half; verts[ptr++] = -1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
-            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
-            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
-            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
-            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
-            verts[ptr++] = cx + half; verts[ptr++] = cy + half; verts[ptr++] =  1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx - half; verts[ptr++] = cy - half; verts[ptr++] = -1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy + half; verts[ptr++] =  1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = gr; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
             vertCount += 6;
           };
 
@@ -7319,7 +7446,10 @@
             pushQuad(st.screenPts[st.hoveredIdx], 1.0);
           }
 
-          if (vertCount === 0) return;
+          if (vertCount === 0) {
+            gl.disable(gl.SCISSOR_TEST);
+            return;
+          }
 
           gl.useProgram(st.program);
           gl.bindBuffer(gl.ARRAY_BUFFER, st.buf);
@@ -7342,21 +7472,27 @@
           gl.uniform1f(st.uniforms.uShadowAlpha, pal.isDark ? 0.62 : 0.36);
 
           gl.drawArrays(gl.TRIANGLES, 0, vertCount);
+          gl.disable(gl.SCISSOR_TEST);
         }
 
         function drawParticles2dFallback(canvas) {
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
           const pal = st.palette;
+          const g = getPlotGeom();
           ctx.save();
           ctx.scale(st.dpr, st.dpr);
           ctx.clearRect(0, 0, st.width, st.height);
+          ctx.beginPath();
+          ctx.rect(g.xLeft, 0, Math.max(1, g.xDiv - g.xLeft), g.h);
+          ctx.clip();
           st.screenPts.forEach((sp, sIdx) => {
             const isHov = sIdx === st.hoveredIdx;
             const isSel = Boolean(st.selectedId && sp.pt.itemId === st.selectedId);
             const elevated = isHov || isSel;
             const r = sp.r * (elevated ? 1.12 : 1);
             ctx.save();
+            ctx.globalAlpha = sp.alpha ?? 1;
             ctx.translate(sp.cx - (elevated ? 1.1 : 0), sp.cy - (elevated ? 1.3 : 0));
             ctx.rotate(sp.tilt);
             ctx.shadowColor = pal.isDark ? "rgba(0,0,0,0.62)" : "rgba(15,23,42,0.34)";
@@ -7525,28 +7661,101 @@
           const leftBtn = document.getElementById("ovGlJumpLeft");
           const rightBtn = document.getElementById("ovGlJumpRight");
           if (!leftBtn || !rightBtn) return;
-          if (st.zoom <= 1.02 || !st.points.length) {
+          const g = getPlotGeom();
+          const enabledSeries = activeSeriesSet();
+
+          // Live archive-pinned mode: always provide immediate "실시간 NOW 복귀 ▶" button on right
+          if (!st.isSampleMode && st.userPinnedArchive) {
+            let leftN = 0;
+            if (st.zoom > 1.02) {
+              st.points.forEach((pt) => {
+                if (enabledSeries.has(pt.sKey) && pt.epochMs < st.viewStartMs) leftN += 1;
+              });
+            }
+            if (leftN > 0) {
+              leftBtn.textContent = `← 이전 ${leftN.toLocaleString()}건`;
+              leftBtn.setAttribute("data-jump-action", "pan-left");
+              leftBtn.hidden = false;
+            } else {
+              leftBtn.hidden = true;
+            }
+            rightBtn.textContent = "실시간 NOW 복귀 ▶";
+            rightBtn.setAttribute("data-jump-action", "resume-now");
+            rightBtn.style.right = `${Math.max(12, Math.round(st.width - g.xDiv + 10))}px`;
+            rightBtn.hidden = false;
+            return;
+          }
+
+          // Live sliding mode at 1.0x: show archive jump pill when past DB records sit left of the live window
+          if (st.zoom <= 1.02) {
+            if (!st.isSampleMode && st.dbPoints.length > 0) {
+              let pastDbCount = 0;
+              let latestPastMs = 0;
+              for (let i = 0; i < st.dbPoints.length; i += 1) {
+                const pt = st.dbPoints[i];
+                if (!enabledSeries.has(pt.sKey)) continue;
+                if (pt.epochMs < st.viewStartMs) {
+                  pastDbCount += 1;
+                  if (pt.epochMs > latestPastMs) latestPastMs = pt.epochMs;
+                }
+              }
+              if (pastDbCount > 0) {
+                const anchorClock = formatClockHms(st.archiveAnchorMs || latestPastMs);
+                leftBtn.textContent = `◀ 마지막 기록 구간 보기 (${anchorClock} · ${pastDbCount.toLocaleString()}건)`;
+                leftBtn.setAttribute("data-jump-action", "pin-archive");
+                leftBtn.hidden = false;
+              } else {
+                leftBtn.hidden = true;
+              }
+            } else {
+              leftBtn.hidden = true;
+            }
+            rightBtn.hidden = true;
+            return;
+          }
+
+          if (!st.points.length) {
             leftBtn.hidden = true;
             rightBtn.hidden = true;
             return;
           }
-          const enabledSeries = activeSeriesSet();
           let leftN = 0;
           let rightN = 0;
+          let pastDbCount = 0;
+          let latestPastMs = 0;
           st.points.forEach((pt) => {
             if (!enabledSeries.has(pt.sKey)) return;
-            if (pt.epochMs < st.viewStartMs) leftN += 1;
-            else if (pt.epochMs > st.viewEndMs) rightN += 1;
+            if (pt.epochMs < st.viewStartMs) {
+              leftN += 1;
+              if (!pt.isLivePulse && pt.epochMs < st.baseStartMs) {
+                pastDbCount += 1;
+                if (pt.epochMs > latestPastMs) latestPastMs = pt.epochMs;
+              }
+            } else if (pt.epochMs > st.viewEndMs) {
+              rightN += 1;
+            }
           });
-          const g = getPlotGeom();
           if (leftN > 0) {
-            leftBtn.textContent = `← 이전 ${leftN.toLocaleString()}건`;
+            if (!st.isSampleMode && pastDbCount === leftN) {
+              const anchorClock = formatClockHms(st.archiveAnchorMs || latestPastMs);
+              leftBtn.textContent = `◀ 마지막 기록 구간 보기 (${anchorClock} · ${pastDbCount.toLocaleString()}건)`;
+              leftBtn.setAttribute("data-jump-action", "pin-archive");
+            } else {
+              leftBtn.textContent = `← 이전 ${leftN.toLocaleString()}건`;
+              leftBtn.setAttribute("data-jump-action", "pan-left");
+            }
             leftBtn.hidden = false;
           } else {
             leftBtn.hidden = true;
           }
           if (rightN > 0) {
             rightBtn.textContent = `최신 ${rightN.toLocaleString()}건 →`;
+            rightBtn.setAttribute("data-jump-action", "pan-right");
+            rightBtn.style.right = `${Math.max(12, Math.round(st.width - g.xDiv + 10))}px`;
+            rightBtn.hidden = false;
+          } else if (!st.isSampleMode && st.isLiveSliding && !st.followNow) {
+            rightBtn.textContent = "실시간 NOW 복귀 ▶";
+            rightBtn.setAttribute("data-jump-action", "resume-now");
             rightBtn.style.right = `${Math.max(12, Math.round(st.width - g.xDiv + 10))}px`;
             rightBtn.hidden = false;
           } else {
@@ -7554,7 +7763,74 @@
           }
         }
 
+        function updateScatterFooterTip() {
+          const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
+          const tip = sec?.querySelector('[data-chart-view="scatter"] [data-chart-tip]');
+          if (!tip) return;
+          const winKo = ovPeriodLabelKo(st.winLabel).replace(/^최근\s*/, "");
+          if (st.userPinnedArchive && st.archiveAnchorMs) {
+            tip.textContent = `마지막 기록 구간(${formatClockHms(st.archiveAnchorMs)} 기준 · ${st.archiveRecordCount.toLocaleString()}건) 고정 보기 · 우측 [실시간 NOW 복귀 ▶]로 실시간 흐름 재개`;
+          } else if (st.dbPoints.length > 0 || st.pulsePoints.length > 0) {
+            const pulseNote = st.pulsePoints.length > 0 ? ` · 실시간 SSE 핑 ${st.pulsePoints.length}건` : "";
+            tip.textContent = `WebGL 실시간 관제 흐름 · ${winKo} 실측 이벤트 ${st.dbPoints.length.toLocaleString()}건${pulseNote} · Ctrl+스크롤로 초·0.1초 단위 세분화 확대 · 점 클릭 시 상세 근거 열림`;
+          } else {
+            tip.textContent = st.emptyReason || `최근 ${winKo} 신규 이벤트가 없어 실시간 감시를 유지 중입니다.`;
+          }
+        }
+
+        function pinArchiveView() {
+          if (st.isSampleMode) return;
+          const anchor = st.archiveAnchorMs || (st.dbPoints.length ? st.dbPoints[st.dbPoints.length - 1].epochMs : null);
+          if (!anchor) return;
+          st.userPinnedArchive = true;
+          st.isLiveSliding = false;
+          st.followNow = false;
+          dashTimelineMode = "last-recorded";
+          stopDashSlidingTimer();
+          st.zoom = 1;
+          st.baseEndMs = anchor;
+          st.baseStartMs = anchor - st.winMs;
+          st.viewStartMs = st.baseStartMs;
+          st.viewEndMs = st.baseEndMs;
+          st.gridDirty = true;
+          renderAll(true);
+          updateScatterFooterTip();
+          updateDashboardChartSummary();
+        }
+
+        function resumeLiveNow() {
+          st.userPinnedArchive = false;
+          st.isLiveSliding = true;
+          st.followNow = true;
+          dashTimelineMode = "live";
+          const nowMs = st.isSampleMode ? st.sampleSimNowMs : currentLiveNowMs();
+          st.zoom = 1;
+          st.baseEndMs = nowMs;
+          st.baseStartMs = nowMs - st.winMs;
+          st.viewStartMs = st.baseStartMs;
+          st.viewEndMs = st.baseEndMs;
+          st.gridDirty = true;
+          renderAll(true);
+          if (!st.isSampleMode) {
+            updateScatterFooterTip();
+            updateDashboardChartSummary();
+          }
+          if (!dashPulsePaused) {
+            startDashSlidingTimer();
+          }
+        }
+
         function jumpToOffscreen(direction) {
+          const leftBtn = document.getElementById("ovGlJumpLeft");
+          const rightBtn = document.getElementById("ovGlJumpRight");
+          if (direction === "left" && leftBtn?.getAttribute("data-jump-action") === "pin-archive") {
+            pinArchiveView();
+            return;
+          }
+          if (direction === "right" && (st.userPinnedArchive || rightBtn?.getAttribute("data-jump-action") === "resume-now")) {
+            resumeLiveNow();
+            return;
+          }
           const enabledSeries = activeSeriesSet();
           const curSpan = Math.max(500, st.viewEndMs - st.viewStartMs);
           let targetMs = null;
@@ -7573,6 +7849,7 @@
           if (ne > st.baseEndMs) { ne = st.baseEndMs; ns = Math.max(st.baseStartMs, ne - curSpan); }
           st.viewStartMs = ns;
           st.viewEndMs = ne;
+          st.followNow = st.isLiveSliding && (ne >= st.baseEndMs - Math.max(200, curSpan * 0.015));
           st.gridDirty = true;
           renderAll(true);
         }
@@ -7750,16 +8027,27 @@
           st.zoom = baseSpan / Math.max(500, nextEnd - nextStart);
           st.viewStartMs = nextStart;
           st.viewEndMs = nextEnd;
+          st.followNow = st.isLiveSliding && (nextEnd >= st.baseEndMs - Math.max(200, (nextEnd - nextStart) * 0.015));
           st.gridDirty = true;
           renderAll(true);
         }
 
         function resetZoom() {
+          st.userPinnedArchive = false;
+          st.isLiveSliding = true;
           st.zoom = 1;
+          if (!st.isSampleMode) {
+            const nowMs = currentLiveNowMs();
+            st.baseEndMs = nowMs;
+            st.baseStartMs = nowMs - st.winMs;
+            dashTimelineMode = "live";
+          }
           st.viewStartMs = st.baseStartMs;
           st.viewEndMs = st.baseEndMs;
+          st.followNow = st.isLiveSliding;
           st.gridDirty = true;
           renderAll(true);
+          if (!dashPulsePaused) startDashSlidingTimer();
         }
 
         function flashWheelHint() {
@@ -7820,7 +8108,9 @@
               if (ne > st.baseEndMs) { ne = st.baseEndMs; ns = ne - span; }
               st.viewStartMs = ns;
               st.viewEndMs = ne;
+              st.followNow = st.isLiveSliding && (ne >= st.baseEndMs - Math.max(200, span * 0.015));
               st.hoverX = null;
+              st.hoverY = null;
               window.fdaiTip?.hide?.();
               st.gridDirty = true;
               renderAll(true);
@@ -7828,6 +8118,7 @@
             }
 
             st.hoverX = (x >= g.xLeft && x <= g.xDiv) ? x : null;
+            st.hoverY = st.hoverX !== null ? y : null;
             const hit = hitTest(x, y);
             if (hit !== st.hoveredIdx) {
               st.hoveredIdx = hit;
@@ -7854,6 +8145,7 @@
 
           canvas.addEventListener("pointerleave", () => {
             st.hoverX = null;
+            st.hoverY = null;
             if (st.hoveredIdx !== -1) {
               st.hoveredIdx = -1;
               drawWebglParticles();
@@ -7895,6 +8187,7 @@
               if (ne > st.baseEndMs) { ne = st.baseEndMs; ns = ne - curSpan; }
               st.viewStartMs = ns;
               st.viewEndMs = ne;
+              st.followNow = st.isLiveSliding && (ne >= st.baseEndMs - Math.max(200, curSpan * 0.015));
               st.gridDirty = true;
               renderAll(true);
             };
@@ -7917,26 +8210,153 @@
           }
         }
 
+        function syncClockAnchor(serverNowMs) {
+          const localNow = Date.now();
+          if (typeof serverNowMs === "number" && Number.isFinite(serverNowMs) && serverNowMs > 0) {
+            st.serverClockOffsetMs = serverNowMs - localNow;
+          }
+          st.clockBaseEpochMs = localNow + st.serverClockOffsetMs;
+          st.clockBasePerfMs = performance.now();
+        }
+
+        function currentLiveNowMs(perfTs) {
+          const perfNow = (typeof perfTs === "number" && Number.isFinite(perfTs)) ? perfTs : performance.now();
+          const localNow = Date.now() + st.serverClockOffsetMs;
+          const expected = st.clockBaseEpochMs + (perfNow - st.clockBasePerfMs);
+          if (!Number.isFinite(expected) || Math.abs(localNow - expected) > 500) {
+            st.clockBaseEpochMs = localNow;
+            st.clockBasePerfMs = perfNow;
+            return localNow;
+          }
+          return expected;
+        }
+
+        function rebuildMergedPoints() {
+          st.points = st.dbPoints.concat(st.pulsePoints);
+          st.pointsVer += 1;
+          st.staggerKey = "";
+        }
+
+        function pushLivePulse(payload, opts) {
+          if (!payload || typeof payload !== "object" || st.isSampleMode || !isLiveModeActive()) return false;
+          if (payload.measurement_status && payload.measurement_status !== "measured") return false;
+          bindEvents();
+
+          let ep = NaN;
+          if (typeof payload.server_now_epoch_ms === "number" && Number.isFinite(payload.server_now_epoch_ms)) {
+            ep = payload.server_now_epoch_ms;
+            if (Math.abs((ep - Date.now()) - st.serverClockOffsetMs) > 400) {
+              syncClockAnchor(ep);
+            }
+          } else {
+            const rawTs = payload.server_now || payload.emitted_at || payload.timestamp || payload.recorded_at;
+            if (typeof rawTs === "number" && Number.isFinite(rawTs)) {
+              ep = rawTs;
+            } else if (typeof rawTs === "string" && rawTs.trim()) {
+              ep = Date.parse(rawTs);
+            }
+          }
+          if (!Number.isFinite(ep) || ep <= 0) {
+            ep = currentLiveNowMs();
+          }
+
+          const tickNum = Number(payload.tick);
+          const hasTick = Number.isFinite(tickNum) && tickNum > 0;
+          const pulseId = hasTick ? `pulse:${tickNum}` : `pulse:${Math.round(ep)}`;
+          if (st.pulsePoints.some((p) => p.itemId === pulseId)) return false;
+
+          const dAudit = Number(payload.delta_audit || 0);
+          const dWm = Number(payload.delta_watermark || 0);
+          const seqTxt = payload.audit_latest_seq != null ? `감사 시퀀스 #${payload.audit_latest_seq}` : "실측 스트림 연결됨";
+          const deltaTxt = (dAudit > 0 || dWm > 0)
+            ? `감사 +${dAudit}건 · 리소스 저널 +${dWm}건`
+            : "신규 이상 없음 (정상 관측 유지)";
+          const isoAt = new Date(ep).toISOString();
+          const rawObj = {
+            id: pulseId,
+            seq: hasTick ? tickNum : null,
+            source_table: "live_sse_pulse",
+            series: "auto",
+            severity: "info",
+            severity_band: 0,
+            recorded_at: isoAt,
+            recorded_epoch_ms: ep,
+            actor: "실시간 SSE 관제",
+            action_kind: "sse.live_pulse",
+            target: hasTick ? `SSE 틱 #${tickNum}` : "실시간 관제 핑",
+            resource_name: "실시간 관제 핑 (실측 SSE)",
+            resource_type: "telemetry.stream",
+            reason: `${seqTxt} · ${deltaTxt}`,
+            mode: "shadow",
+            tier: "T0",
+            deep_link_panel: "audit",
+            deep_link_item: payload.audit_latest_seq != null ? `audit:${payload.audit_latest_seq}` : pulseId,
+          };
+          const ev = buildScatterEventView(rawObj, "auto");
+          ev.title = "실시간 관제 핑 (실측 SSE)";
+          ev.resDisplay = hasTick ? `실시간 관제 핑 (실측 SSE · 틱 #${tickNum})` : "실시간 관제 핑 (실측 SSE)";
+          ev.actionLine = "실시간 관제 핑 (실측 SSE)";
+          ev.causeLine = `${seqTxt} · ${deltaTxt}`;
+          ev.drawerBody = `실제 SSE(/api/v4/live/pulse) 실측 하트비트 수신 기록입니다. ${seqTxt}, ${deltaTxt}.`;
+
+          st.pulsePoints.push({
+            raw: rawObj,
+            ev,
+            sKey: "auto",
+            band: 0,
+            epochMs: ep,
+            seq: hasTick ? tickNum : st.pulsePoints.length + 1,
+            itemId: pulseId,
+            isLivePulse: true,
+            offX: 0,
+            offY: 0,
+          });
+          if (st.pulsePoints.length > 120) {
+            st.pulsePoints.splice(0, st.pulsePoints.length - 120);
+          }
+          markFreshEvent(pulseId);
+          rebuildMergedPoints();
+
+          if (!opts || !opts.silentRender) {
+            if (resolveActivePanelId() === "dashboard" && activeDashChartMode === "scatter") {
+              computeScreenPoints();
+              drawWebglParticles();
+              drawHudLayer();
+              drawMinimap();
+              updateOffscreenJumpPills();
+            }
+            if (st.isLiveSliding && !dashPulsePaused) {
+              startDashSlidingTimer();
+            }
+          }
+          return true;
+        }
+
         function setLiveData(data, emptyReason) {
           bindEvents();
+          st.isSampleMode = false;
           const pts = data && Array.isArray(data.scatter_points) ? data.scatter_points : [];
           const meta = (data && data.timeline_meta && typeof data.timeline_meta === "object") ? data.timeline_meta : {};
           const forecast = (data && data.forecast && typeof data.forecast === "object") ? data.forecast : {};
           st.forecastPts = Array.isArray(forecast.points) ? forecast.points : [];
           st.emptyReason = emptyReason || "";
+          const prevWinLabel = st.winLabel;
           st.winLabel = meta.window || activeDashWindow || "15m";
           st.winMs = windowDurationMs(st.winLabel);
 
-          const nowMs = Date.now();
-          const hasRecent = Boolean(meta.has_recent_events);
-          const anchorMs = typeof meta.anchor_epoch_ms === "number" && Number.isFinite(meta.anchor_epoch_ms)
-            ? meta.anchor_epoch_ms
-            : nowMs;
+          const serverNowMs = typeof meta.server_now_epoch_ms === "number" && Number.isFinite(meta.server_now_epoch_ms)
+            ? meta.server_now_epoch_ms
+            : null;
+          if (serverNowMs !== null) {
+            const newOffset = serverNowMs - Date.now();
+            if (Math.abs(newOffset - st.serverClockOffsetMs) > 400 || st.pointsVer === 0) {
+              syncClockAnchor(serverNowMs);
+            }
+          } else if (st.pointsVer === 0) {
+            syncClockAnchor(null);
+          }
 
-          st.isLiveSliding = hasRecent || pts.length === 0;
-          const endMs = st.isLiveSliding ? nowMs : anchorMs;
-          const startMs = endMs - st.winMs;
-
+          const nowMs = currentLiveNowMs();
           const parsed = [];
           pts.forEach((raw, idx) => {
             const ep = typeof raw.recorded_epoch_ms === "number" && Number.isFinite(raw.recorded_epoch_ms)
@@ -7957,31 +8377,51 @@
               epochMs: ep,
               seq: raw.seq || idx,
               itemId,
+              isLivePulse: false,
+              offX: 0,
+              offY: 0,
             });
           });
 
-          st.points = parsed;
+          const anchorMs = typeof meta.anchor_epoch_ms === "number" && Number.isFinite(meta.anchor_epoch_ms)
+            ? meta.anchor_epoch_ms
+            : (parsed.length ? parsed[parsed.length - 1].epochMs : null);
+          st.archiveAnchorMs = anchorMs;
+          st.archiveRecordCount = parsed.length;
+
+          // Live mode always slides continuously at NOW unless user explicitly pinned archive view
+          const wasLiveSliding = st.isLiveSliding;
+          st.isLiveSliding = !st.userPinnedArchive;
+          const endMs = st.isLiveSliding ? nowMs : (anchorMs || nowMs);
+          const startMs = endMs - st.winMs;
+
+          st.dbPoints = parsed;
+          if (st.pulsePoints.length === 0 && typeof lastPulsePayload !== "undefined" && lastPulsePayload) {
+            pushLivePulse(lastPulsePayload, { silentRender: true });
+          } else {
+            rebuildMergedPoints();
+          }
+
           const prevBaseSpan = st.baseEndMs - st.baseStartMs;
-          const resetView = st.zoom <= 1.02 || Math.abs(prevBaseSpan - st.winMs) > 1000;
+          const winChanged = prevWinLabel !== st.winLabel || Math.abs(prevBaseSpan - st.winMs) > 1000;
+          const modeChanged = wasLiveSliding !== st.isLiveSliding;
+          const resetView = st.zoom <= 1.02 || winChanged || modeChanged;
           st.baseStartMs = startMs;
           st.baseEndMs = endMs;
           if (resetView) {
             st.zoom = 1;
             st.viewStartMs = startMs;
             st.viewEndMs = endMs;
+            st.followNow = st.isLiveSliding;
+          } else if (st.isLiveSliding && st.followNow) {
+            const curSpan = Math.max(500, st.viewEndMs - st.viewStartMs);
+            st.viewEndMs = endMs;
+            st.viewStartMs = endMs - curSpan;
           }
           st.hoveredIdx = -1;
           st.gridDirty = true;
           renderAll(true);
-
-          const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-          const tip = sec?.querySelector('[data-chart-view="scatter"] [data-chart-tip]');
-          const winKo = ovPeriodLabelKo(st.winLabel).replace(/^최근\s*/, "");
-          if (tip) {
-            tip.textContent = parsed.length
-              ? `WebGL 실시간 관제 흐름 · ${winKo} 실측 이벤트 ${parsed.length.toLocaleString()}건 · Ctrl+스크롤로 초·0.1초 단위 세분화 확대 · 점 클릭 시 상세 근거 열림`
-              : (emptyReason || `최근 ${winKo} 신규 이벤트가 없어 실시간 감시를 유지 중입니다.`);
-          }
+          updateScatterFooterTip();
 
           if (st.isLiveSliding && isLiveModeActive() && !dashPulsePaused) {
             startDashSlidingTimer();
@@ -7992,6 +8432,12 @@
 
         function setSampleData() {
           bindEvents();
+          st.isSampleMode = true;
+          st.userPinnedArchive = false;
+          st.archiveAnchorMs = null;
+          st.archiveRecordCount = 0;
+          st.dbPoints = [];
+          st.pulsePoints = [];
           const nowMs = Date.now();
           const winMs = windowDurationMs(activeDashWindow || "15m");
           const svg = document.getElementById("ovScatterSvg");
@@ -8023,15 +8469,20 @@
               };
               const ev = buildScatterEventView(rawObj, sKey);
               ev.title = rawTip;
-              samplePts.push({ raw: rawObj, ev, sKey, band, epochMs: ep, seq: idx + 1, itemId: `sample:${idx}` });
+              samplePts.push({ raw: rawObj, ev, sKey, band, epochMs: ep, seq: idx + 1, itemId: `sample:${idx}`, offX: 0, offY: 0 });
             });
           }
           st.points = samplePts;
+          st.pointsVer += 1;
+          st.staggerKey = "";
           st.forecastPts = [];
           st.emptyReason = "";
           st.winLabel = activeDashWindow || "15m";
           st.winMs = winMs;
           st.isLiveSliding = true;
+          st.followNow = true;
+          st.sampleSimNowMs = nowMs;
+          st.lastPerfTs = performance.now();
           st.baseStartMs = nowMs - winMs;
           st.baseEndMs = nowMs;
           st.zoom = 1;
@@ -8039,31 +8490,71 @@
           st.viewEndMs = st.baseEndMs;
           st.gridDirty = true;
           renderAll(true);
+          if (!dashPulsePaused) {
+            startDashSlidingTimer();
+          }
         }
 
-        function tickLiveClock() {
+        function tickLiveClock(perfTs) {
           if (!st.isLiveSliding || st.dragging) return;
-          const nowMs = Date.now();
-          const prevEnd = st.baseEndMs;
-          const delta = nowMs - prevEnd;
-          if (delta < 36) return;
+          const perfNow = (typeof perfTs === "number" && Number.isFinite(perfTs)) ? perfTs : performance.now();
+          let nowMs;
+
+          if (st.isSampleMode) {
+            // Sample-only continuous preview glide (~18px/sec leftward across any window tab, strictly isolated from Live)
+            const dtReal = Math.min(100, Math.max(0, perfNow - (st.lastPerfTs || perfNow)));
+            st.lastPerfTs = perfNow;
+            if (dtReal <= 0) return;
+            const g = getPlotGeom();
+            const plotW = Math.max(320, g.xDiv - g.xLeft);
+            const curSpan = st.zoom > 1.02 ? Math.max(500, st.viewEndMs - st.viewStartMs) : st.winMs;
+            const previewStepMs = (dtReal / 1000) * (18 / plotW) * curSpan;
+            st.sampleSimNowMs += Math.max(dtReal, previewStepMs);
+            nowMs = st.sampleSimNowMs;
+
+            const recycleBefore = nowMs - st.winMs * 1.03;
+            let wrapped = false;
+            for (let i = 0; i < st.points.length; i += 1) {
+              const pt = st.points[i];
+              if (pt.epochMs < recycleBefore) {
+                pt.epochMs = nowMs - Math.random() * Math.min(800, st.winMs * 0.002);
+                pt.raw.recorded_epoch_ms = pt.epochMs;
+                pt.raw.recorded_at = new Date(pt.epochMs).toISOString();
+                markFreshEvent(pt.itemId);
+                wrapped = true;
+              }
+            }
+            if (wrapped) {
+              st.pointsVer += 1;
+              st.staggerKey = "";
+            }
+          } else {
+            // Live mode: strictly 1:1 monotonic wall-clock synced to server_now_epoch_ms (never accelerated or fabricated)
+            nowMs = currentLiveNowMs(perfNow);
+          }
+
           st.baseEndMs = nowMs;
           st.baseStartMs = nowMs - st.winMs;
           if (st.zoom <= 1.02) {
             st.viewStartMs = st.baseStartMs;
             st.viewEndMs = st.baseEndMs;
+          } else if (st.followNow) {
+            const curSpan = Math.max(500, st.viewEndMs - st.viewStartMs);
+            st.viewEndMs = nowMs;
+            st.viewStartMs = nowMs - curSpan;
           }
-          // Redraw static grid labels at most every 500ms; smoothly slide WebGL particles + HUD every frame
-          const needGrid = (nowMs - st.lastGridTickMs) >= 500 || st.gridDirty;
-          if (needGrid) {
-            st.lastGridTickMs = nowMs;
-            st.gridDirty = false;
-            drawGridLayer();
-          }
+
+          // Smooth 60fps lockstep: sliding time grid + time-invariant particles + HUD
+          drawGridLayer(perfNow);
           computeScreenPoints();
+          if (st.hoverX !== null && st.hoverY !== null) {
+            st.hoveredIdx = hitTest(st.hoverX, st.hoverY);
+          }
           drawWebglParticles();
           drawHudLayer();
-          if (needGrid) {
+
+          if ((perfNow - st.lastMinimapTickMs) >= 250 || st.gridDirty) {
+            st.lastMinimapTickMs = perfNow;
             drawMinimap();
             updateOffscreenJumpPills();
           }
@@ -8082,11 +8573,17 @@
         return {
           setLiveData,
           setSampleData,
+          pushLivePulse,
+          pinArchiveView,
+          resumeLiveNow,
           tickLiveClock,
           markFreshEvent,
           renderAll,
           refreshPalette,
           resetZoom,
+          canSlide() {
+            return Boolean(st.isLiveSliding && !st.userPinnedArchive && !st.dragging);
+          },
           setSelectedId(id) {
             st.selectedId = String(id || "").trim();
             drawWebglParticles();
@@ -8095,10 +8592,16 @@
             return {
               renderer: st.gl ? "webgl" : "canvas2d",
               pointsTotal: st.points.length,
+              dbPointsTotal: st.dbPoints.length,
+              pulsePointsTotal: st.pulsePoints.length,
               visiblePoints: st.screenPts.length,
               zoom: Number(st.zoom.toFixed(2)),
               width: st.width,
               height: st.height,
+              isLiveSliding: st.isLiveSliding,
+              userPinnedArchive: st.userPinnedArchive,
+              isSampleMode: st.isSampleMode,
+              followNow: st.followNow,
             };
           },
         };
@@ -8460,11 +8963,11 @@
 
         renderLiveDashboardSparks(cards, data);
 
-        // Automatically show the latest recorded real events when the current live sliding window has 0 new DB events
+        // Keep Live timeline continuously sliding at NOW by default; only switch to last-recorded when user explicitly pins archive
         if (dashTimelineUserChoice === null) {
-          const hasRecent = Boolean(data.timeline_meta && data.timeline_meta.has_recent_events);
-          const hasRecorded = Array.isArray(data.scatter_points) && data.scatter_points.length > 0;
-          dashTimelineMode = (!hasRecent && hasRecorded) ? "last-recorded" : "live";
+          dashTimelineMode = (typeof ovScatterGl !== "undefined" && ovScatterGl && ovScatterGl.getStats().userPinnedArchive)
+            ? "last-recorded"
+            : "live";
         }
 
         updateDashboardChartSummary();
@@ -11246,6 +11749,11 @@
         liveDashData.scatter_points = nextPts;
         if (dashTimelineMode === "live" || Number(payload.delta_watermark || 0) > 0 || Number(payload.delta_audit || 0) > 0) {
           liveDashData.has_recent_events = true;
+          if (!liveDashData.timeline_meta || typeof liveDashData.timeline_meta !== "object") {
+            liveDashData.timeline_meta = { window: activeDashWindow || "15m" };
+          }
+          liveDashData.timeline_meta.has_recent_events = true;
+          liveDashData.timeline_meta.server_now_epoch_ms = Date.now();
           dashTimelineMode = "live";
         }
         renderLiveDashboardScatter(liveDashData);
@@ -11486,6 +11994,9 @@
         }
 
         syncStreamingContainers(true);
+        if (typeof ovScatterGl !== "undefined" && ovScatterGl && typeof ovScatterGl.pushLivePulse === "function") {
+          ovScatterGl.pushLivePulse(payload);
+        }
         applyLivePulseToDashboard(payload);
 
         const changed = Number(payload.delta_audit || 0) > 0 || Number(payload.delta_watermark || 0) > 0;
@@ -11535,10 +12046,19 @@
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
           stopDashSlidingTimer();
-        } else if (isLiveModeActive() && !dashPulsePaused) {
-          renderLivePulseMeta();
-          if (dashTimelineMode === "live" && resolveActivePanelId() === "dashboard" && liveDashData) {
-            renderLiveDashboardScatter(liveDashData);
+        } else if (!dashPulsePaused) {
+          if (isLiveModeActive()) {
+            renderLivePulseMeta();
+            if (resolveActivePanelId() === "dashboard" && liveDashData) {
+              if (ovScatterGl.canSlide()) {
+                renderLiveDashboardScatter(liveDashData);
+                startDashSlidingTimer();
+              } else {
+                ovScatterGl.renderAll(true);
+              }
+            }
+          } else if (resolveActivePanelId() === "dashboard" && ovScatterGl.canSlide()) {
+            ovScatterGl.renderAll(true);
             startDashSlidingTimer();
           }
         }
@@ -11550,7 +12070,7 @@
         if (ovResizeRaf) return;
         ovResizeRaf = window.requestAnimationFrame(() => {
           ovResizeRaf = 0;
-          if (!isLiveModeActive() || document.hidden) return;
+          if (document.hidden) return;
           if (resolveActivePanelId() === "dashboard") {
             ovScatterGl.renderAll(true);
           }
@@ -11565,9 +12085,12 @@
             syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
             if (dashPulsePaused) {
               stopDashSlidingTimer();
-            } else if (isLiveModeActive() && dashTimelineMode === "live") {
-              startDashSlidingTimer();
+              ovScatterGl.renderAll(true);
+            } else if (isLiveModeActive()) {
+              if (ovScatterGl.canSlide()) startDashSlidingTimer();
               if (liveDashData) renderLiveDashboardScatter(liveDashData);
+            } else if (!isLiveModeActive() && ovScatterGl.canSlide()) {
+              startDashSlidingTimer();
             }
             const streamBadge = document.querySelector('.panel-view[data-panel-id="dashboard"] [data-stream-badge]');
             if (streamBadge && isLiveModeActive()) {
@@ -12538,6 +13061,12 @@
             });
           }
           updateDashboardChartSummary();
+          if (mode === "scatter") {
+            window.requestAnimationFrame(() => {
+              ovScatterGl.renderAll(true);
+              if (!dashPulsePaused && ovScatterGl.canSlide()) startDashSlidingTimer();
+            });
+          }
         });
       });
 
