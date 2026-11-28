@@ -1,3 +1,4 @@
+pub mod aks_outbound_connector;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
@@ -20,21 +21,26 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    fdai_http_runtime::axum::Router::new().route(
-        "/migrated/routes",
-        fdai_http_runtime::axum::routing::get(|| async {
-            let r = build_service_http_router();
-            let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                .routes
-                .iter()
-                .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                .collect();
-            fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                "bindings": r.total_method_bindings(),
-                "routes": routes
-            }))
-        }),
-    )
+    let connector_state = aks_outbound_connector::ConnectorGatewayState::new();
+    fdai_http_runtime::axum::Router::new()
+        .route(
+            "/migrated/routes",
+            fdai_http_runtime::axum::routing::get(|| async {
+                let r = build_service_http_router();
+                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
+                    .routes
+                    .iter()
+                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
+                    .collect();
+                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
+                    "bindings": r.total_method_bindings(),
+                    "routes": routes
+                }))
+            }),
+        )
+        .merge(aks_outbound_connector::build_connector_gateway_routes(
+            connector_state,
+        ))
 }
 
 #[must_use]
