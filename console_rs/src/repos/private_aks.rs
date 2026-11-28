@@ -22,10 +22,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::db::{cell_str, DbHandle};
+use crate::repos::private_aks_executor::{
+    job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec, EXECUTOR_IDENTITY,
+};
 
 const DEFAULT_OBSERVER_IMAGE_DIGEST: &str =
     "acrfdai.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const EXECUTOR_IDENTITY: &str = "fdai-aks-observer-provision-executor";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PrivateAksConfigureRequest {
@@ -42,6 +44,14 @@ pub struct PrivateAksConfigureRequest {
     pub owner_confirmation_reason: Option<String>,
     #[serde(default)]
     pub cluster_power_state: Option<String>,
+    /// When true alongside `immediate_owner_approve`, FDAI runs the 5-step autonomous executor
+    /// asynchronously using the logged-in Azure/Terraform CLI and streams step progress.
+    #[serde(default)]
+    pub execute_now: bool,
+    #[serde(default = "default_true")]
+    pub auto_start_stopped_cluster: bool,
+    #[serde(default = "default_true")]
+    pub apply_changes: bool,
 }
 
 const fn default_true() -> bool {
@@ -523,12 +533,51 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     })
 }
 
+/// Fetch latest job execution state for one cluster (live in-memory registry preferred, then PostgreSQL `state_kv`).
+pub async fn fetch_private_aks_job_status(
+    db: &DbHandle,
+    jobs: &PrivateAksJobRegistry,
+    cluster_ref: &str,
+) -> Value {
+    let safe_ref = sanitize_cluster_ref(cluster_ref);
+    if let Some(live) = jobs.get(&safe_ref) {
+        return json!({
+            "found": true,
+            "source": "live-executor",
+            "job": job_to_value(&live),
+        });
+    }
+    let key = format!("observer-deployment:execution:v1:{safe_ref}");
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
+        key.replace('\'', "''")
+    );
+    if let Ok(res) = db.query_single_readonly(&sql).await {
+        if let Some(row) = res.rows.first() {
+            let parsed = parse_json(&cell_str(row, 0));
+            if !parsed.is_null() {
+                return json!({
+                    "found": true,
+                    "source": "postgres-kv",
+                    "job": parsed,
+                });
+            }
+        }
+    }
+    json!({
+        "found": false,
+        "source": "none",
+        "job": Value::Null,
+    })
+}
+
 /// Configure an operator's runtime selection, optionally park an audited HIL approval ticket,
-/// or execute single-operator Owner immediate approval & verified bundle preparation with
+/// or execute single-operator Owner immediate approval & autonomous 5-step FDAI execution with
 /// distinct human approver vs executor identities and 2-phase audit logging.
 pub async fn configure_and_submit_private_aks_hil(
     db: &DbHandle,
     repo_root: &Path,
+    jobs: &PrivateAksJobRegistry,
     req: &PrivateAksConfigureRequest,
     actor: &str,
 ) -> Result<Value, String> {
@@ -645,20 +694,20 @@ pub async fn configure_and_submit_private_aks_hil(
         let mut preflight_notes: Vec<String> = Vec::new();
         if is_stopped {
             preflight_notes.push(format!(
-                "대상 클러스터('{}')가 현재 중지(Stopped) 상태입니다. Azure에서 클러스터를 시작한 뒤 아래 실행 명령을 적용하세요.",
+                "대상 클러스터('{}')가 현재 중지(Stopped) 상태입니다.",
                 req.topology.target_cluster_name
             ));
         }
         if !plan.pending_binding_fields.is_empty() {
             preflight_notes.push(format!(
-                "사전 바인딩 입력이 필요한 항목 {}개({})를 채운 뒤 적용하세요.",
+                "사전 바인딩 확인 항목 {}개({})",
                 plan.pending_binding_fields.len(),
                 plan.pending_binding_fields.join(", ")
             ));
         }
         if preflight_notes.is_empty() {
             preflight_notes.push(String::from(
-                "사전 점검 통과: 생성된 Terraform 및 Kubernetes 매니페스트 번들을 즉시 적용할 수 있습니다.",
+                "사전 점검 완료: FDAI 실행기가 배포 및 독립 효과 검증을 수행할 수 있습니다.",
             ));
         }
 
@@ -678,23 +727,46 @@ pub async fn configure_and_submit_private_aks_hil(
             "kubectl apply -f {bundle_dir}/observer_manifests.yaml"
         ));
 
-        execution_summary = json!({
-            "approval_id": approval_id,
-            "status": if is_stopped { "bundle_ready_cluster_stopped" } else { "bundle_ready_to_apply" },
-            "approved_by": actor,
-            "executor_id": EXECUTOR_IDENTITY,
-            "approver_executor_separated": actor != EXECUTOR_IDENTITY,
-            "approval_mode": "single_operator_owner_immediate",
-            "approval_reason": owner_reason,
-            "bundle_dir": bundle_dir,
-            "files_written": files_written,
-            "plan_digest": plan.plan_digest,
-            "manifest_digest": plan.observer_bundle.manifest_digest,
-            "ready_for_cluster_apply": plan.ready_for_cluster_apply && !is_stopped,
-            "cluster_power_state": power_state,
-            "preflight_notes": preflight_notes,
-            "next_commands": next_commands,
-        });
+        if req.execute_now {
+            let job_spec = PrivateAksJobSpec {
+                approval_id: approval_id.clone(),
+                approved_by: actor.to_string(),
+                approval_reason: owner_reason.clone(),
+                cluster_ref: plan.cluster_ref.clone(),
+                cluster_name: req.topology.target_cluster_name.clone(),
+                resource_group: req.topology.target_resource_group.clone(),
+                subscription_id: plan.target_subscription_id.clone(),
+                observer_namespace: plan.final_spec.namespace.clone(),
+                observer_name: plan.final_spec.name.clone(),
+                bundle_dir: Path::new(&bundle_dir).to_path_buf(),
+                files_written: files_written.clone(),
+                plan: plan.clone(),
+                auto_start_stopped_cluster: req.auto_start_stopped_cluster,
+                apply_changes: req.apply_changes,
+            };
+            let mut job = jobs.spawn_execution(db.clone(), job_spec)?;
+            job.preflight_notes = preflight_notes;
+            job.next_commands = next_commands;
+            execution_summary = job_to_value(&job);
+        } else {
+            execution_summary = json!({
+                "approval_id": approval_id,
+                "status": if is_stopped { "bundle_ready_cluster_stopped" } else { "bundle_ready_to_apply" },
+                "approved_by": actor,
+                "executor_id": EXECUTOR_IDENTITY,
+                "approver_executor_separated": actor != EXECUTOR_IDENTITY,
+                "approval_mode": "single_operator_owner_immediate",
+                "approval_reason": owner_reason,
+                "bundle_dir": bundle_dir,
+                "files_written": files_written,
+                "plan_digest": plan.plan_digest,
+                "manifest_digest": plan.observer_bundle.manifest_digest,
+                "ready_for_cluster_apply": plan.ready_for_cluster_apply && !is_stopped,
+                "cluster_power_state": power_state,
+                "preflight_notes": preflight_notes,
+                "next_commands": next_commands,
+            });
+        }
     }
 
     if req.submit_hil_approval || req.immediate_owner_approve {

@@ -7,7 +7,7 @@
 #![deny(clippy::all)]
 
 use axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -90,17 +90,49 @@ async fn api_private_aks_configure(
     match private_aks::configure_and_submit_private_aks_hil(
         &state.db,
         &state.workspace_root,
+        &state.private_aks_jobs,
         &req,
         actor,
     )
     .await
     {
         Ok(body) => json_no_store(StatusCode::CREATED, body),
-        Err(msg) => json_no_store(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": msg, "execution_authority": false }),
-        ),
+        Err(msg) => {
+            let status = if msg.contains("이미 실행 중입니다") {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            json_no_store(status, json!({ "error": msg, "execution_authority": false }))
+        }
     }
+}
+
+async fn api_private_aks_job_status(
+    State(state): State<AppState>,
+    Path(cluster_ref): Path<String>,
+) -> Response {
+    let payload = private_aks::fetch_private_aks_job_status(
+        &state.db,
+        &state.private_aks_jobs,
+        &cluster_ref,
+    )
+    .await;
+    json_no_store(StatusCode::OK, payload)
+}
+
+async fn api_private_aks_job_cancel(
+    State(state): State<AppState>,
+    Path(cluster_ref): Path<String>,
+) -> Response {
+    let cancelled = state.private_aks_jobs.cancel(&cluster_ref);
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "cluster_ref": cluster_ref,
+            "cancel_requested": cancelled,
+        }),
+    )
 }
 
 async fn api_private_aks_verify_plan(Json(body): Json<VerifyPlanBody>) -> Response {
@@ -135,6 +167,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/operations/private-aks/verify-plan",
             post(api_private_aks_verify_plan),
+        )
+        .route(
+            "/api/v4/operations/private-aks/jobs/{cluster_ref}",
+            get(api_private_aks_job_status),
+        )
+        .route(
+            "/api/v4/operations/private-aks/jobs/{cluster_ref}/cancel",
+            post(api_private_aks_job_cancel),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
@@ -238,6 +278,9 @@ mod tests {
             immediate_owner_approve: false,
             owner_confirmation_reason: None,
             cluster_power_state: Some(String::from("Stopped")),
+            execute_now: false,
+            auto_start_stopped_cluster: true,
+            apply_changes: true,
         };
         let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
         let req_http = Request::builder()
