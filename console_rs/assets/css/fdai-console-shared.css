@@ -1096,6 +1096,22 @@ svg.kpi-spark line {
 .cs-badge.tone-sec .cs-dot { background: var(--sig-sec); }
 .cs-badge.tone-human { color: var(--sig-human-text); background: color-mix(in srgb, var(--sig-human) 10%, var(--cs-card)); border-color: color-mix(in srgb, var(--sig-human) 32%, var(--cs-hairline)); }
 .cs-badge.tone-human .cs-dot { background: var(--sig-human); }
+.cs-badge.tone-neutral { color: var(--cs-text-soft); background: var(--cs-shade); border-color: var(--cs-hairline); }
+.cs-badge.tone-neutral .cs-dot { background: var(--cs-text-soft); }
+.cs-inline-code {
+  display: inline;
+  padding: 1px 5px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 4px;
+  background: var(--cs-shade);
+  color: var(--cs-text);
+  font-family: var(--cs-font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
 
 /* Surface Cards, Charts, Domain Visuals */
 .surface-card {
@@ -1650,7 +1666,28 @@ svg.kpi-spark line {
   background: var(--cs-card);
   padding: 12px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.insp-card > details.cs-disclosure {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.insp-card > details.cs-disclosure > summary {
+  padding: 2px 0;
+  min-width: 0;
+}
+.insp-card > details.cs-disclosure > .disc-body {
+  padding: 8px 0 0;
+  border-top: 1px solid var(--cs-hairline-soft);
+  margin-top: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 .insp-title { font-size: 12px; font-weight: 700; color: var(--cs-text-soft); letter-spacing: 0.03em; text-transform: uppercase; }
 .insp-kv { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--cs-hairline-soft); }
@@ -2555,7 +2592,11 @@ svg.kpi-spark line {
 .cs-float-drawer-body { padding: 16px 18px; overflow-y: auto; overflow-x: hidden; display: grid; gap: 12px; align-content: start; font-size: 13px; }
 .cs-float-drawer-body *,
 .drawer-body *,
-.lin-insp-body * {
+.lin-insp-body *,
+[data-float-inspector="panel"] *,
+.gov-inspector *,
+.wb-col-inspector *,
+.insp-card * {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -2564,13 +2605,32 @@ svg.kpi-spark line {
 .drawer-body .cell-mono,
 .drawer-tech-row .cell-mono,
 .lin-insp-body .cell-mono,
-.cs-float-drawer-body code,
-.drawer-body code,
-.drawer-tech-row code,
-.lin-insp-body code {
+[data-float-inspector="panel"] .cell-mono,
+.gov-inspector .cell-mono,
+.wb-col-inspector .cell-mono,
+.insp-card .cell-mono,
+.cs-float-drawer-body code:not(.cs-code-pre code),
+.drawer-body code:not(.cs-code-pre code),
+.drawer-tech-row code:not(.cs-code-pre code),
+.lin-insp-body code:not(.cs-code-pre code),
+[data-float-inspector="panel"] code:not(.cs-code-pre code),
+.gov-inspector code:not(.cs-code-pre code),
+.wb-col-inspector code:not(.cs-code-pre code),
+.insp-card code:not(.cs-code-pre code) {
   white-space: normal;
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+[data-float-inspector="panel"] .cs-code-pre,
+[data-float-inspector="panel"] .cs-code-pre code,
+.gov-inspector .cs-code-pre,
+.gov-inspector .cs-code-pre code,
+.insp-card .cs-code-pre,
+.insp-card .cs-code-pre code {
+  max-width: none;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 .cs-float-drawer-body pre,
 .drawer-body pre {

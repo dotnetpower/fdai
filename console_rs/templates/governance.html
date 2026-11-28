@@ -160,10 +160,14 @@
     .gov-guide-grid {
       display: grid;
       gap: 8px;
+      min-width: 0;
+      max-width: 100%;
     }
     .gov-guide-box {
       display: grid;
       gap: 5px;
+      min-width: 0;
+      max-width: 100%;
       padding: 10px 12px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
@@ -171,15 +175,20 @@
     }
     .gov-guide-label {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+      min-width: 0;
+      max-width: 100%;
       font-size: 12px;
       font-weight: 700;
       color: var(--cs-text-soft);
     }
     .gov-guide-text {
-      margin: 0;
+      margin: 0 0 10px;
+      min-width: 0;
+      max-width: 100%;
       font-size: 12.5px;
       line-height: 1.55;
       color: var(--cs-text);
@@ -188,8 +197,14 @@
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
-      font-size: 12.5px;
-      margin-bottom: 10px;
+    }
+    #inspRuleRemediationRef,
+    #inspRuleEvalProps {
+      min-width: 0;
+      max-width: 100%;
+      white-space: normal;
+      word-break: break-word;
+      overflow-wrap: anywhere;
     }
     .gov-facet-search-row {
       grid-column: 1 / -1;
@@ -258,6 +273,8 @@
       overflow-wrap: anywhere;
     }
     #wfYamlPreview { white-space: normal !important; min-width: 0; }
+    .gov-code-host { min-width: 0; max-width: 100%; }
+    .gov-code-host .cs-code-block { margin: 0; }
     .gov-code-box code { font: inherit; }
     .gov-chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
     .gov-chip-btn {
@@ -1704,7 +1721,7 @@
         <details class="cs-disclosure">
           <summary><span id="inspCodeTitle">4. 결정론적 평가 조건 (YAML / Rego)</span></summary>
           <div class="disc-body" style="padding-top:8px">
-            <pre class="gov-code-box ed-hl" id="inspRuleCondition" data-gov-code-lang="auto"></pre>
+            <div class="gov-code-host" id="inspRuleCondition" data-gov-code-host data-gov-code-lang="auto" data-code-title="결정론적 평가 조건"></div>
           </div>
         </details>
       </div>
@@ -2445,7 +2462,7 @@
         </ul>
         <details class="drawer-tech-details" style="margin-top:8px">
           <summary><span>기술 상세 · PR 제출용 JSON 초안</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-          <pre class="gov-code-box ed-hl" id="scopeDraftJson" data-gov-code-lang="json" style="margin-top:8px">{}</pre>
+          <div class="gov-code-host" id="scopeDraftJson" data-gov-code-host data-gov-code-lang="json" data-code-title="PR 제출용 관리 범위 초안" style="margin-top:8px">{}</div>
         </details>
       </div>
     </aside>
@@ -4159,32 +4176,73 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const code = el.querySelector(":scope > .cs-code-block pre code, :scope > code");
       return code ? code.textContent || "" : el.textContent || "";
     }
+    function renderGovCodeHost(target, src, hint, title, maxHeight) {
+      const el = typeof target === "string" ? document.getElementById(target) : target;
+      if (!el) return;
+      const text = String(src ?? "");
+      const rawHint = hint !== undefined
+        ? hint
+        : (el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : ""));
+      const effectiveHint = rawHint === "auto" ? "" : String(rawHint || "");
+      const resolvedTitle = title !== undefined
+        ? title
+        : (el.getAttribute("data-code-title") || (el.hasAttribute("data-yaml-preview") ? "워크플로 YAML 정의" : ""));
+      const resolvedMaxHeight = maxHeight !== undefined
+        ? maxHeight
+        : (el.getAttribute("data-code-max-height") || (el.hasAttribute("data-gov-code-host") ? "340px" : ""));
+      const api = window.fdaiCodeHighlight;
+      if (!api || typeof api.createBlock !== "function") {
+        if (document.readyState !== "loading" && !governanceHighlightUnavailableReported) {
+          console.warn("Governance syntax highlighting is unavailable; showing plain source.");
+          governanceHighlightUnavailableReported = true;
+        }
+        governanceCodeSources.delete(el);
+        el.textContent = text;
+        return;
+      }
+      const signature = `${effectiveHint}\u0000${resolvedTitle}\u0000${resolvedMaxHeight}\u0000${text}`;
+      if (governanceCodeSources.get(el) === signature && el.querySelector(":scope > .cs-code-block pre code")) return;
+      governanceCodeSources.set(el, signature);
+      const opts = { title: resolvedTitle };
+      if (resolvedMaxHeight) opts.maxHeight = resolvedMaxHeight;
+      el.replaceChildren(api.createBlock(text, effectiveHint, opts));
+    }
     function enhanceGovernanceCode(root) {
       const api = window.fdaiCodeHighlight;
-      if (!api) {
+      if (!api || typeof api.createBlock !== "function") {
         if (!governanceHighlightUnavailableReported) {
           console.warn("Governance syntax highlighting is unavailable; showing plain source.");
           governanceHighlightUnavailableReported = true;
         }
         return;
       }
-      const selector = "pre:not(.cs-code-pre), [data-yaml-preview]";
+      const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host]";
       const targets = [];
       if (root instanceof Element && root.matches(selector)) targets.push(root);
       root.querySelectorAll?.(selector).forEach((el) => targets.push(el));
       targets.forEach((el) => {
+        if (el.querySelector(":scope > .cs-code-block pre code")) {
+          const existingSig = governanceCodeSources.get(el);
+          if (existingSig && existingSig.endsWith(`\u0000${getGovernanceCodeSource(el)}`)) return;
+        }
         const src = getGovernanceCodeSource(el);
-        const hint = el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : "");
-        const signature = `${hint}\u0000${src}`;
-        if (governanceCodeSources.get(el) === signature && el.querySelector("code")) return;
-        governanceCodeSources.set(el, signature);
+        const rawHint = el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : "");
+        const effectiveHint = rawHint === "auto" ? "" : rawHint;
+        const title = el.getAttribute("data-code-title") || (el.hasAttribute("data-yaml-preview") ? "워크플로 YAML 정의" : "");
         if (el.tagName === "PRE") {
-          const code = document.createElement("code");
-          el.classList.add("ed-hl");
-          api.paint(code, src, hint === "auto" ? "" : hint);
-          el.replaceChildren(code);
+          const host = document.createElement("div");
+          host.className = "gov-code-host";
+          if (el.id) host.id = el.id;
+          host.setAttribute("data-gov-code-host", "");
+          if (rawHint) host.setAttribute("data-gov-code-lang", rawHint);
+          if (title) host.setAttribute("data-code-title", title);
+          const inlineStyle = el.getAttribute("style");
+          if (inlineStyle) host.setAttribute("style", inlineStyle);
+          el.replaceWith(host);
+          renderGovCodeHost(host, src, effectiveHint, title, "340px");
         } else {
-          el.replaceChildren(api.createBlock(src, hint, { title: "워크플로 YAML 정의" }));
+          const maxHeight = el.getAttribute("data-code-max-height") || (el.hasAttribute("data-gov-code-host") ? "340px" : "");
+          renderGovCodeHost(el, src, effectiveHint, title, maxHeight);
         }
       });
     }
@@ -4192,7 +4250,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       enhanceGovernanceCode(document);
       const pending = new Set();
       let scheduled = false;
-      const selector = "pre:not(.cs-code-pre), [data-yaml-preview]";
+      const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host]";
       const observer = new MutationObserver((records) => {
         records.forEach((record) => {
           const target = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -4843,7 +4901,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (remRef) remRef.hidden = true;
       const evalProps = document.getElementById("inspRuleEvalProps");
       if (evalProps) evalProps.hidden = true;
-      set("inspRuleCondition", "# 선택된 규칙 없음");
+      renderGovCodeHost("inspRuleCondition", "# 선택된 규칙 없음", "auto", "결정론적 평가 조건");
       set("inspActState", "—");
       set("inspActPolicy", "—");
       set("inspActActors", "—");
@@ -5036,6 +5094,16 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (!rule) return;
       selectedRuleId = rule.id;
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      const setRich = (id, text) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const val = String(text ?? "");
+        if (typeof window.fdaiRenderInlineCodeText === "function") {
+          window.fdaiRenderInlineCodeText(el, val);
+        } else {
+          el.textContent = val;
+        }
+      };
       set("inspRuleId", rule.id);
       set("inspRuleTitle", rule.titleKo || rule.title);
       const enEl = document.getElementById("inspRuleTitleEn");
@@ -5054,7 +5122,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         badgesEl.appendChild(mkStatusInline(toneForSev(rule.severity), rule.severity));
         badgesEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${rule.category} · ${rule.source}`));
       }
-      set("inspRuleSummary", rule.descriptionKo || rule.summary);
+      setRich("inspRuleSummary", rule.descriptionKo || rule.summary);
       set("inspRuleObjType", hResourceType(rule.resLabel));
       const resEl = document.getElementById("inspRuleResource");
       if (resEl) {
@@ -5095,32 +5163,35 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const bo = rule.baselineOutcomes || null;
       const baseBadge = document.getElementById("inspRuleBaselineBadge");
       if (baseBadge) {
+        let tone = "neutral";
+        let label = "기준선 미평가";
         if (bo && bo.evaluated) {
           if (bo.violated > 0) {
-            baseBadge.className = "cs-badge tone-sec";
-            baseBadge.textContent = `실DB 위반 ${bo.violated}건 · 준수 ${bo.compliant}건`;
+            tone = "sec";
+            label = `실DB 위반 ${bo.violated}건 · 준수 ${bo.compliant}건`;
           } else if (bo.compliant > 0) {
-            baseBadge.className = "cs-badge tone-live";
-            baseBadge.textContent = `실DB 준수 ${bo.compliant}건 · 위반 0건`;
+            tone = "live";
+            label = `실DB 준수 ${bo.compliant}건 · 위반 0건`;
           } else {
-            baseBadge.className = "cs-badge tone-sre";
-            baseBadge.textContent = `실DB 보류 ${bo.abstained}건`;
+            tone = "sre";
+            label = `실DB 보류 ${bo.abstained}건`;
           }
-        } else {
-          baseBadge.className = "cs-badge tone-neutral";
-          baseBadge.textContent = "기준선 미평가";
         }
+        baseBadge.className = `cs-badge tone-${tone}`;
+        const dot = document.createElement("span");
+        dot.className = "cs-dot";
+        baseBadge.replaceChildren(dot, document.createTextNode(label));
       }
-      set("inspRuleCurrentState", rule.currentStateKo || `${rule.resLabel} 리소스가 '${rule.titleKo || rule.title}' 기준을 충족하지 못할 때 위반으로 탐지됩니다.`);
-      set("inspRuleRecommended", rule.recommendedConfigKo || rule.beforeAfter);
+      setRich("inspRuleCurrentState", rule.currentStateKo || `${rule.resLabel} 리소스가 '${rule.titleKo || rule.title}' 기준을 충족하지 못할 때 위반으로 탐지됩니다.`);
+      setRich("inspRuleRecommended", rule.recommendedConfigKo || rule.beforeAfter);
       const remRefEl = document.getElementById("inspRuleRemediationRef");
       if (remRefEl) {
         const refParts = [rule.remediationAction, rule.remediationTemplateRef].filter(Boolean);
         remRefEl.textContent = refParts.length ? `교정: ${refParts.join(" · ")}` : "";
         remRefEl.hidden = !refParts.length;
       }
-      set("inspRuleBenefit", rule.benefitKo || rule.descriptionKo || rule.summary);
-      set("inspRuleVerify", rule.verifyKo || "다음 인벤토리 스냅샷 재평가에서 준수(Compliant) 전환 여부를 확인합니다.");
+      setRich("inspRuleBenefit", rule.benefitKo || rule.descriptionKo || rule.summary);
+      setRich("inspRuleVerify", rule.verifyKo || "다음 인벤토리 스냅샷 재평가에서 준수(Compliant) 전환 여부를 확인합니다.");
       const evalEl = document.getElementById("inspRuleEvalProps");
       if (evalEl) {
         const ep = [rule.evaluatedProperties ? `속성: ${rule.evaluatedProperties}` : "", rule.triggerSignals ? `신호: ${rule.triggerSignals}` : ""].filter(Boolean).join(" | ");
@@ -5129,7 +5200,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
 
       set("inspCodeTitle", "4. 결정론적 평가 조건 (YAML / Rego)");
-      set("inspRuleCondition", rule.condition);
+      renderGovCodeHost("inspRuleCondition", rule.condition || "# 정의된 평가 조건 없음", "auto", "결정론적 평가 조건");
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = false;
@@ -5272,7 +5343,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (remRefEl) remRefEl.hidden = true;
 
       set("inspCodeTitle", "4. 권장 조치 및 기준 평가 방식");
-      set("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`);
+      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식");
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = true;
@@ -5857,7 +5928,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const cnt = document.getElementById("scopeDraftCount");
       const cp = document.getElementById("scopeDraftCopyBtn");
       const listEl = document.getElementById("scopeDraftPreviewList");
-      if (pre) pre.textContent = payload;
+      if (pre) renderGovCodeHost(pre, payload, "json", "PR 제출용 관리 범위 초안");
       if (cnt) cnt.textContent = String(scopeEntries.length);
       if (cp) cp.setAttribute("data-copy-text", payload);
       if (listEl) {
@@ -7548,7 +7619,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (remBadge) setBadgeEl(remBadge, item.remTone || "live", item.remLabel || "권장 조치", false);
       const condEl = document.getElementById("inspRuleCondition");
       if (condEl) {
-        condEl.textContent = item.summary || "—";
+        renderGovCodeHost(condEl, item.summary || "—", "auto", "보안 통제 요약");
         if (condEl.parentElement) {
           const rows = Array.isArray(item.techRows) && item.techRows.length
             ? item.techRows
@@ -14196,10 +14267,18 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           selectedRuleId = rule.id;
           if (activeRail !== "rules-all") activateRulesRail("rules-all");
           else renderRulesTable();
+          renderInspectorRule(rule);
           const row = document.querySelector(`#govRulesTbody [data-select-rule="${CSS.escape(rule.id)}"]`);
           if (row) {
+            row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => {
+              tr.classList.toggle("is-selected", tr === row);
+              tr.setAttribute("aria-selected", String(tr === row));
+            });
             selFocusEl(row);
-            openStructuredDrawer(row);
+          }
+          const insp = document.getElementById("govRuleInspector");
+          if (insp && typeof window.fdaiOpenInlineInspector === "function") {
+            window.fdaiOpenInlineInspector(insp, row || null);
           }
         } else {
           setGovPanelInlineNotice("rules", "degraded", "Rule deep link has no unique match", "Use a canonical rule ID or a unique catalog name.");

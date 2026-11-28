@@ -1,5 +1,7 @@
 //! Pure-Rust Axum library root for FDAI Console v4 (`fdai-console-v4`).
 
+#![recursion_limit = "256"]
+
 pub mod assets;
 pub mod db;
 pub mod domains;
@@ -911,9 +913,25 @@ mod tests {
             .oneshot(Request::builder().uri("/components").body(Body::empty())?)
             .await?;
         assert_eq!(cmp_resp.status(), StatusCode::OK);
+        let css_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+            .await?;
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        let shared_css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shared_css.contains(".cs-badge.tone-neutral {"));
+        assert!(shared_css.contains(".cs-inline-code {"));
+        assert!(shared_css.contains(r#"[data-float-inspector="panel"] .cell-mono"#));
+        assert!(shared_css.contains(".insp-card > details.cs-disclosure {"));
+
+        assert!(shell_js.contains("window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;"));
+        assert!(shell_js.contains("const head = String(text || \"\").trimStart().slice(0, 4000);"));
+        assert!(shell_js.contains("#\\s*METADATA\\b"));
+
         let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(cmp_html.contains("공용 코드 블록 · 구문 하이라이트"));
         assert!(cmp_html.contains("드로어 2단 풀폭 헤더"));
+        assert!(cmp_html.contains("플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격"));
         Ok(())
     }
 }

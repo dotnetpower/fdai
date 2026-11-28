@@ -194,7 +194,90 @@
     .ops-prov-stage-copy { display: grid; gap: 2px; min-width: 0; }
     .ops-prov-stage-copy strong { font-size: 13px; color: var(--cs-text); font-weight: 600; }
     .ops-prov-stage-copy span { font-size: 12px; color: var(--cs-text-soft); }
-    .wb-col-inspector, #gpuDetailPane, #detDetailPane, #procMetaPane, #schedInspectorPane { min-width: 0; }
+    .ops-inspector,
+    .wb-col-inspector,
+    .insp-card,
+    .cs-disclosure,
+    #gpuDetailPane,
+    #detDetailPane,
+    #procMetaPane,
+    #schedInspectorPane,
+    #provSummaryPane {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .ops-inspector .insp-kv,
+    .wb-col-inspector .insp-kv,
+    .insp-card .insp-kv,
+    .cs-disclosure .insp-kv {
+      flex-wrap: wrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .ops-inspector .cs-prio-pill,
+    .ops-inspector .cs-cvss-chip,
+    .ops-inspector .cs-mini-tag,
+    .ops-inspector .ops-ttl-txt,
+    .ops-inspector .ops-coverage-item,
+    .ops-inspector .ops-tile-tier-txt,
+    .ops-inspector .ops-inline-flex,
+    .wb-col-inspector .cs-prio-pill,
+    .wb-col-inspector .cs-cvss-chip,
+    .wb-col-inspector .cs-mini-tag,
+    .wb-col-inspector .ops-ttl-txt,
+    .wb-col-inspector .ops-coverage-item,
+    .wb-col-inspector .ops-tile-tier-txt,
+    .wb-col-inspector .ops-inline-flex,
+    .insp-card .cs-prio-pill,
+    .insp-card .cs-cvss-chip,
+    .insp-card .cs-mini-tag,
+    .insp-card .ops-ttl-txt,
+    .insp-card .ops-coverage-item,
+    .insp-card .ops-tile-tier-txt,
+    .insp-card .ops-inline-flex,
+    .cs-disclosure .cs-prio-pill,
+    .cs-disclosure .cs-cvss-chip,
+    .cs-disclosure .cs-mini-tag,
+    .cs-disclosure .ops-ttl-txt,
+    .cs-disclosure .ops-coverage-item,
+    .cs-disclosure .ops-tile-tier-txt,
+    .cs-disclosure .ops-inline-flex {
+      white-space: normal;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .ops-inspector .cs-source-head,
+    .wb-col-inspector .cs-source-head,
+    .insp-card .cs-source-head,
+    .cs-disclosure .cs-source-head {
+      flex-wrap: wrap;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .insp-card > .insp-card,
+    .insp-card > .cs-disclosure,
+    .insp-card > details.cs-disclosure,
+    .insp-card > details.drawer-tech-details {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      padding: 0;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .insp-card:has(> .cs-code-block:only-child) {
+      border: 0;
+      padding: 0;
+      background: transparent;
+    }
+    .ops-inspector .cs-code-block,
+    .wb-col-inspector .cs-code-block,
+    .insp-card .cs-code-block,
+    .cs-disclosure .cs-code-block {
+      min-width: 0;
+      max-width: 100%;
+    }
     .ops-coverage-strip.is-live-2row {
       display: grid;
       gap: 6px;
@@ -2730,7 +2813,7 @@
                 <div class="insp-kv"><span>감사 계보 · PIR</span><strong>Saga 불변 원장</strong></div>
                 <div id="chgDryRunResultBox" class="insp-card" hidden>
                   <div class="insp-title">최근 Dry-Run 5대 게이트 판정</div>
-                  <pre id="chgDryRunResultPre" style="font-size:12px;white-space:pre-wrap;margin:6px 0 0;"></pre>
+                  <pre id="chgDryRunResultPre" class="cs-code-pre" data-ops-code-lang="json" style="margin:6px 0 0;"></pre>
                 </div>
                 <div style="display:grid;gap:6px;margin-top:8px;">
                   <a class="insp-action-item" href="/operations/hil-queue"><span>승인 요청 큐 (Var HIL · CAB)</span><span>→</span></a>
@@ -4162,6 +4245,7 @@
       const highlighter = window.fdaiCodeHighlight;
       if (highlighter?.paint) {
         root.querySelectorAll("pre, .cs-source-code, .diff-line-del, .diff-line-add").forEach((node) => {
+          if (node.closest(".cs-code-block") && (node.dataset.hlDone === "1" || node.classList.contains("ed-hl"))) return;
           const source = node.textContent || "";
           if (!source || opsPaintedCode.get(node) === source) return;
           const hint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
@@ -10061,7 +10145,7 @@
         const rowEl = domEl(
           "div",
           { className: "insp-kv", attrs: { "data-src-key": String(s.source_id || s.domain || s.key || "") } },
-          domEl("span", { className: "ops-inline-flex", style: "white-space:nowrap" }, mkIcon(iconForResourceType(s.domain)), `${srcLabel} (${s.owner_agent || "Heimdall"})`),
+          domEl("span", { className: "ops-inline-flex" }, mkIcon(iconForResourceType(s.domain)), `${srcLabel} (${s.owner_agent || "Heimdall"})`),
           mkStatusInline(tone, `${label} · ${dur}`, true)
         );
         frag.appendChild(rowEl);
@@ -13416,6 +13500,40 @@
       }
     }
 
+    function renderChgDryRunResult(text, lang = "json") {
+      const box = document.getElementById("chgDryRunResultBox");
+      const currentPre = document.getElementById("chgDryRunResultPre");
+      if (!box || !currentPre) return;
+      box.hidden = false;
+      const content = String(text ?? "");
+      const host = currentPre.closest(".cs-code-block") || currentPre;
+      if (window.fdaiCodeHighlight?.createBlock) {
+        const block = window.fdaiCodeHighlight.createBlock(content, lang, {
+          title: "Dry-Run 사전 검증 결과",
+          maxHeight: "280px",
+        });
+        const innerPre = block.querySelector("pre");
+        if (innerPre) {
+          innerPre.id = "chgDryRunResultPre";
+          innerPre.setAttribute("data-ops-code-lang", lang);
+          innerPre.dataset.hlDone = "1";
+        }
+        host.replaceWith(block);
+        return;
+      }
+      currentPre.setAttribute("data-ops-code-lang", lang);
+      currentPre.classList.add("cs-code-pre");
+      if (window.fdaiCodeHighlight?.paint) {
+        const code = document.createElement("code");
+        window.fdaiCodeHighlight.paint(code, content, lang);
+        currentPre.replaceChildren(code);
+        currentPre.classList.add("ed-hl");
+        currentPre.dataset.hlDone = "1";
+      } else {
+        currentPre.textContent = content;
+      }
+    }
+
     const dryRunBtn = document.getElementById("chgDryRunBtn");
     if (dryRunBtn) {
       dryRunBtn.textContent = "예시 입력으로 5대 게이트 사전 검증";
@@ -13423,12 +13541,9 @@
       dryRunBtn.setAttribute("data-ut-body", "예시 입력으로 게이트 판정을 확인합니다. 실제 승인·배포·리소스 변경을 수행하지 않으며 운영 승인 근거로 사용하지 않습니다.");
       dryRunBtn.addEventListener("click", async () => {
         if (dryRunBtn.disabled) return;
-        const box = document.getElementById("chgDryRunResultBox");
-        const pre = document.getElementById("chgDryRunResultPre");
         const previousLabel = dryRunBtn.textContent;
         dryRunBtn.disabled = true;
         dryRunBtn.textContent = "예시 사전 검증 중...";
-        if (pre) pre.setAttribute("data-ops-code-lang", "json");
         try {
           const res = await fetch("/api/v4/changes/evaluate", {
             method: "POST",
@@ -13468,10 +13583,9 @@
             }),
           });
           if (!res.ok) throw new Error(`Dry-run evaluation failed: HTTP ${res.status}`);
-          if (box && pre) {
-            const payload = await res.json();
-            box.hidden = false;
-            pre.textContent = JSON.stringify(
+          const payload = await res.json();
+          renderChgDryRunResult(
+            JSON.stringify(
               {
                 outcome: payload.evaluation?.outcome,
                 admitted: payload.evaluation?.admitted,
@@ -13481,13 +13595,11 @@
               },
               null,
               2,
-            );
-          }
+            ),
+            "json",
+          );
         } catch (_err) {
-          if (box && pre) {
-            box.hidden = false;
-            pre.textContent = "Dry-run evaluation unavailable (not_measured)";
-          }
+          renderChgDryRunResult("Dry-run evaluation unavailable (not_measured)", "text");
         } finally {
           dryRunBtn.disabled = false;
           dryRunBtn.textContent = previousLabel;

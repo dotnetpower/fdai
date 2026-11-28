@@ -9980,17 +9980,20 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (h && h !== "code" && h !== "text" && h !== "txt" && h !== "plain") {
       return { key: "plain", label: h.slice(0, 14).toUpperCase() };
     }
-    const head = String(text || "").trimStart().slice(0, 500);
+    const head = String(text || "").trimStart().slice(0, 4000);
+    const body = head.replace(/^(?:\s*(?:#|\/\/)[^\n]*(?:\n|$))+/u, "").trimStart();
+    const probe = body || head;
     if (/^(?:\+\+\+|---|@@\s)/m.test(head)) return { key: "diff", label: "DIFF" };
-    if (/^[{\[]/.test(head) && /"\s*:|^\[\s*[\[{"\d\]]/.test(head)) return { key: "json", label: "JSON" };
-    if (/^\s*package\s+[a-z0-9_.]+/m.test(head) && /\b(?:allow|deny|violation|default)\b/.test(head)) return { key: "rego", label: "REGO" };
-    if (/^\s*(?:resource|param|targetScope)\s+[A-Za-z_][\w]*\s+'/m.test(head)) return { key: "bicep", label: "BICEP" };
-    if (/^\s*(?:resource|data|variable|terraform|provider|module)\s+"[^"]+"/m.test(head)) return { key: "hcl", label: "TERRAFORM" };
-    if (/^(?:select|with|explain)\b/i.test(head)) return { key: "sql", label: "SQL" };
-    if (/(?:^|\n)\s*(?:\$\s+)?(?:az|kubectl|helm|terraform|curl|gh|cargo)\s+/m.test(head)) return { key: "bash", label: "BASH" };
-    if (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(head)) return { key: "iql", label: "IQL" };
-    if (/^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(head) && !/[{};]/.test(head.slice(0, 180))) return { key: "yaml", label: "YAML" };
-    if (/^\s*(?:pub\s+)?(?:fn|struct|enum|impl)\b/m.test(head)) return { key: "rust", label: "RUST" };
+    if (/^[{\[]/.test(probe) && /"\s*:|^\[\s*[\[{"\d\]]/.test(probe)) return { key: "json", label: "JSON" };
+    if (/^\s*#\s*METADATA\b/m.test(head) && (/^\s*package\s+[a-z0-9_.]+/m.test(head) || /^\s*import\s+rego\.v1\b/m.test(head))) return { key: "rego", label: "REGO" };
+    if (/^\s*package\s+[a-z0-9_.]+/m.test(head) && (/\b(?:allow|deny|violation|findings?|default|import\s+rego\.v1|contains|if)\b/.test(head) || /:=/m.test(probe))) return { key: "rego", label: "REGO" };
+    if (/^\s*(?:resource|param|targetScope)\s+[A-Za-z_][\w]*\s+'/m.test(probe)) return { key: "bicep", label: "BICEP" };
+    if (/^\s*(?:resource|data|variable|terraform|provider|module)\s+"[^"]+"/m.test(probe)) return { key: "hcl", label: "TERRAFORM" };
+    if (/^(?:select|with|explain)\b/i.test(probe)) return { key: "sql", label: "SQL" };
+    if (/(?:^|\n)\s*(?:\$\s+)?(?:az|kubectl|helm|terraform|curl|gh|cargo)\s+/m.test(probe)) return { key: "bash", label: "BASH" };
+    if (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(probe)) return { key: "iql", label: "IQL" };
+    if (/^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(probe) && !/[{};]/.test(probe.slice(0, 220))) return { key: "yaml", label: "YAML" };
+    if (/^\s*(?:pub\s+)?(?:fn|struct|enum|impl)\b/m.test(probe)) return { key: "rust", label: "RUST" };
     return { key: "plain", label: "CODE" };
   }
 
@@ -10114,12 +10117,33 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     });
   }
 
+  function fdaiRenderInlineCodeText(targetEl, rawText) {
+    if (!(targetEl instanceof Element)) return;
+    const text = String(rawText ?? "");
+    const frag = document.createDocumentFragment();
+    const re = /`([^`\n]+)`/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const code = document.createElement("code");
+      code.className = "cs-inline-code";
+      code.textContent = m[1];
+      frag.appendChild(code);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    targetEl.replaceChildren(frag);
+  }
+
   window.fdaiCodeHighlight = {
     resolveLang: fdaiResolveCodeLang,
     paint: fdaiPaintHighlight,
     createBlock: fdaiCreateCodeBlock,
     enhanceAll: fdaiEnhanceCodeBlocks,
+    renderInlineCode: fdaiRenderInlineCodeText,
   };
+  window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;
 
   window.fdaiOpenChatWithPrompt = function fdaiOpenChatWithPrompt(promptText) {
     const clean = String(promptText || "").trim();

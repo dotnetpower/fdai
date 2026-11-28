@@ -1668,9 +1668,14 @@ resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
   "measured_latency_ms": 14.2,
   "downtime_class": "restart_required"
 }</pre>
-                  <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego)">package fdai.governance.network
+                  <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego · # METADATA 포함)"># METADATA
+# title: Workload identity must not hold privileged subscription role
+# custom:
+#   rule_id: managed-identity.role-assignment.no-privileged-subscription-scope
+package fdai.governance.network
+import rego.v1
 default allow := false
-deny[msg] if {
+deny contains msg if {
   input.nic.enableAcceleratedNetworking == false
   msg := "WAF PE:07 violation: SR-IOV disabled"
 }</pre>
@@ -1678,7 +1683,23 @@ deny[msg] if {
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-fdai-dev-wus3 --query enableAcceleratedNetworking</pre>
                 </div>
-                <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 언어 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
+                <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 긴 <code class="inline-code"># METADATA</code> 주석 포함 Rego·YAML 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>7. 플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격</span><span class="specimen-src">.cs-badge.tone-neutral · .cs-inline-code · [data-float-inspector="panel"]</span></div>
+                <div class="insp-card" style="max-width:440px;margin-top:8px;">
+                  <details class="cs-disclosure" open>
+                    <summary><span>현재 상태 vs 권장 설정 (단일 테두리 · 줄바꿈 방어)</span></summary>
+                    <div class="disc-body" style="display:grid;gap:6px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span style="font-size:12px;font-weight:600;color:var(--cs-text-soft);">실DB 평가 기준</span>
+                        <span class="cs-badge tone-neutral"><span class="cs-dot"></span>기준선 미평가</span>
+                      </div>
+                      <p style="margin:0;font-size:12.5px;line-height:1.55;">권한 범위 <code class="cs-inline-code">/subscriptions/&lt;id&gt;</code> 대신 <code class="cs-inline-code">remediate.right-size-role</code> 최소 권한으로 축소합니다.</p>
+                      <div class="cell-mono">교정: remediate.right-size-role · remediation/managed_identity/no_privileged_subscription_scope.tftpl</div>
+                    </div>
+                  </details>
+                </div>
               </div>
             </div>
           </section>
