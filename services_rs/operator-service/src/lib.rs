@@ -1,6 +1,7 @@
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
+pub mod subscription_shield_projection;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 
@@ -20,21 +21,29 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    fdai_http_runtime::axum::Router::new().route(
-        "/migrated/routes",
-        fdai_http_runtime::axum::routing::get(|| async {
-            let r = build_service_http_router();
-            let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                .routes
-                .iter()
-                .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                .collect();
-            fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                "bindings": r.total_method_bindings(),
-                "routes": routes
-            }))
-        }),
-    )
+    let shield_projection =
+        subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
+    fdai_http_runtime::axum::Router::new()
+        .route(
+            "/migrated/routes",
+            fdai_http_runtime::axum::routing::get(|| async {
+                let r = build_service_http_router();
+                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
+                    .routes
+                    .iter()
+                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
+                    .collect();
+                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
+                    "bindings": r.total_method_bindings(),
+                    "routes": routes
+                }))
+            }),
+        )
+        .merge(
+            subscription_shield_projection::build_subscription_shield_projection_routes(
+                shield_projection,
+            ),
+        )
 }
 
 #[must_use]

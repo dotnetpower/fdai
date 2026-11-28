@@ -1,0 +1,391 @@
+//! Read-Only Operator Projection Gateway for Subscription-Wide Security Shield (`operator-service`).
+//!
+//! Serves Console (`console-inbox`, Governance Choke Point cards) and ChatOps (`Bragi`)
+//! with strict read-only projection semantics and honest `not-measured` fallback whenever
+//! no subscription assessment has been synced yet. Never claims execution authority.
+#![deny(clippy::all)]
+
+use fdai_contracts::subscription_security::{
+    AttackPathSeverity, ChokePointRecommendation, SecurityAlertNotification,
+    SubscriptionDefenseAssessment,
+};
+use fdai_domain_core::subscription_security_shield::SHADOW_AUTONOMY_MODE;
+use fdai_http_runtime::axum::{
+    extract::{DefaultBodyLimit, Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_http_runtime::hub_security::constant_time_eq_str;
+use fdai_http_runtime::serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+
+pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
+pub const MAX_PROJECTION_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PROJECTED_SUBSCRIPTIONS: usize = 256;
+
+#[derive(Default)]
+struct ProjectionStore {
+    assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
+}
+
+#[derive(Clone, Default)]
+pub struct SubscriptionShieldProjectionState {
+    store: Arc<RwLock<ProjectionStore>>,
+    sync_token: Arc<Option<String>>,
+}
+
+impl SubscriptionShieldProjectionState {
+    #[must_use]
+    pub fn from_env() -> Self {
+        let token = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        Self::new(token)
+    }
+
+    #[must_use]
+    pub fn new(sync_token: Option<String>) -> Self {
+        Self {
+            store: Arc::new(RwLock::new(ProjectionStore::default())),
+            sync_token: Arc::new(sync_token),
+        }
+    }
+
+    fn verify_sync_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
+        let Some(expected) = self.sync_token.as_deref() else {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "projection sync token not configured (fail-closed)",
+            ));
+        };
+        let Some(provided) = headers
+            .get(HEADER_OPERATOR_TOKEN)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return Err((StatusCode::UNAUTHORIZED, "missing sync token"));
+        };
+        if !constant_time_eq_str(provided, expected) {
+            return Err((StatusCode::FORBIDDEN, "invalid sync token"));
+        }
+        Ok(())
+    }
+
+    pub fn upsert_projection(
+        &self,
+        assessment: SubscriptionDefenseAssessment,
+    ) -> Result<(), &'static str> {
+        if !is_valid_sub_id(&assessment.subscription_id) {
+            return Err("invalid subscription_id");
+        }
+        let Ok(mut guard) = self.store.write() else {
+            return Err("projection store lock poisoned");
+        };
+        if guard.assessments.len() >= MAX_PROJECTED_SUBSCRIPTIONS
+            && !guard.assessments.contains_key(&assessment.subscription_id)
+        {
+            if let Some(oldest) = guard.assessments.keys().next().cloned() {
+                guard.assessments.remove(&oldest);
+            }
+        }
+        guard
+            .assessments
+            .insert(assessment.subscription_id.clone(), assessment);
+        Ok(())
+    }
+}
+
+fn is_valid_sub_id(sub_id: &str) -> bool {
+    !sub_id.is_empty()
+        && sub_id.len() <= 128
+        && !sub_id.contains("..")
+        && sub_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn json_no_store(status: StatusCode, payload: Value) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        Json(payload),
+    )
+        .into_response()
+}
+
+async fn handle_sync(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+    Json(assessment): Json<SubscriptionDefenseAssessment>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_sync_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    match state.upsert_projection(assessment) {
+        Ok(()) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "synced",
+                "read_only_projection": true,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE
+            }),
+        ),
+        Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    }
+}
+
+async fn handle_overview(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    if guard.assessments.is_empty() {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "reason": "no subscription security assessments synced yet",
+                "subscriptions": [],
+                "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                "requires_hil_approval": true
+            }),
+        );
+    }
+    let subscriptions: Vec<Value> = guard
+        .assessments
+        .values()
+        .map(|a| {
+            json!({
+                "subscription_id": a.subscription_id,
+                "observed_at_ms": a.observed_at_ms,
+                "evaluated_resources": a.evaluated_resources,
+                "attack_path_count": a.attack_paths.len(),
+                "critical_count": a.attack_paths.iter().filter(|f| f.severity == AttackPathSeverity::Critical).count(),
+                "choke_point_count": a.choke_points.len(),
+                "defense_score_100": a.defense_score_100,
+                "posture_grade": a.posture_grade,
+                "stale_evidence_abstained": a.stale_evidence_abstained
+            })
+        })
+        .collect();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": "measured",
+            "subscription_count": subscriptions.len(),
+            "subscriptions": subscriptions,
+            "autonomy_mode": SHADOW_AUTONOMY_MODE,
+            "requires_hil_approval": true
+        }),
+    )
+}
+
+async fn handle_subscription_detail(
+    State(state): State<SubscriptionShieldProjectionState>,
+    Path(subscription_id): Path<String>,
+) -> Response {
+    if !is_valid_sub_id(&subscription_id) {
+        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    match guard.assessments.get(&subscription_id) {
+        Some(a) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "measured",
+                "assessment": a
+            }),
+        ),
+        None => json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "subscription_id": subscription_id
+            }),
+        ),
+    }
+}
+
+async fn handle_choke_points(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    if guard.assessments.is_empty() {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "choke_points": []
+            }),
+        );
+    }
+    let mut all: Vec<(&str, &ChokePointRecommendation)> = Vec::new();
+    for (sub_id, a) in &guard.assessments {
+        for cp in &a.choke_points {
+            all.push((sub_id.as_str(), cp));
+        }
+    }
+    all.sort_by(|(_, a), (_, b)| {
+        b.critical_paths_severed
+            .cmp(&a.critical_paths_severed)
+            .then_with(|| b.paths_severed.cmp(&a.paths_severed))
+    });
+    let items: Vec<Value> = all
+        .into_iter()
+        .take(50)
+        .map(|(sub_id, cp)| {
+            json!({
+                "subscription_id": sub_id,
+                "choke_point": cp,
+                "requires_hil_approval": true,
+                "autonomy_mode": SHADOW_AUTONOMY_MODE
+            })
+        })
+        .collect();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": "measured",
+            "count": items.len(),
+            "choke_points": items
+        }),
+    )
+}
+
+async fn handle_inbox_alerts(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    if guard.assessments.is_empty() {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "alerts": []
+            }),
+        );
+    }
+    let mut alerts: Vec<(&str, &SecurityAlertNotification)> = Vec::new();
+    for (sub_id, a) in &guard.assessments {
+        for n in &a.notifications {
+            if n.should_deliver_now {
+                alerts.push((sub_id.as_str(), n));
+            }
+        }
+    }
+    alerts.sort_by_key(|(_, a)| a.severity);
+    let items: Vec<Value> = alerts
+        .into_iter()
+        .take(100)
+        .map(|(sub_id, n)| {
+            json!({
+                "subscription_id": sub_id,
+                "alert": n
+            })
+        })
+        .collect();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": "measured",
+            "count": items.len(),
+            "alerts": items
+        }),
+    )
+}
+
+pub fn build_subscription_shield_projection_routes(
+    state: SubscriptionShieldProjectionState,
+) -> Router {
+    Router::new()
+        .route(
+            "/api/v1/operator/security/subscription-shield/overview",
+            get(handle_overview),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/subscriptions/{subscription_id}",
+            get(handle_subscription_detail),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/choke-points",
+            get(handle_choke_points),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/inbox-alerts",
+            get(handle_inbox_alerts),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/sync",
+            post(handle_sync),
+        )
+        .layer(DefaultBodyLimit::max(MAX_PROJECTION_BODY_BYTES))
+        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdai_contracts::subscription_security::{
+        SecurityNode, SecurityNodeKind, SubscriptionSecuritySnapshot,
+    };
+    use fdai_domain_core::subscription_security_shield::evaluate_subscription_defense;
+
+    #[test]
+    fn projection_store_fails_closed_on_sync_auth_and_tracks_choke_points() -> Result<(), String> {
+        let state = SubscriptionShieldProjectionState::new(Some(String::from("sync-secret")));
+        let empty_headers = HeaderMap::new();
+        assert!(matches!(
+            state.verify_sync_token(&empty_headers),
+            Err((StatusCode::UNAUTHORIZED, _))
+        ));
+
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-op-01", 1_750_000_200_000);
+        let mut kv = SecurityNode::hardened_default(
+            "kv-1",
+            SecurityNodeKind::KeyVault,
+            "Microsoft.KeyVault/vaults",
+            "rg-1",
+            "kv-prod-1",
+        );
+        kv.is_crown_jewel = true;
+        kv.public_network_access_enabled = true;
+        kv.purge_protection_enabled = false;
+        snap.nodes.push(kv);
+
+        let assessment = evaluate_subscription_defense(&snap);
+        state
+            .upsert_projection(assessment)
+            .map_err(String::from)?;
+
+        let guard = state
+            .store
+            .read()
+            .map_err(|_| String::from("lock failed"))?;
+        let stored = guard
+            .assessments
+            .get("sub-op-01")
+            .ok_or_else(|| String::from("missing projection"))?;
+        assert!(!stored.choke_points.is_empty());
+        assert!(!stored.notifications.is_empty());
+        Ok(())
+    }
+}

@@ -1,4 +1,5 @@
 pub mod aks_outbound_connector;
+pub mod subscription_shield_gateway;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
@@ -22,6 +23,7 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
+    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
     fdai_http_runtime::axum::Router::new()
         .route(
             "/migrated/routes",
@@ -40,6 +42,9 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
         )
         .merge(aks_outbound_connector::build_connector_gateway_routes(
             connector_state,
+        ))
+        .merge(subscription_shield_gateway::build_subscription_shield_routes(
+            shield_state,
         ))
 }
 

@@ -14,6 +14,7 @@ pub mod operations;
 pub mod overview;
 pub mod private_aks;
 pub mod settings;
+pub mod subscription_shield;
 
 use axum::{
     extract::{OriginalUri, State},
@@ -107,6 +108,7 @@ pub fn router() -> Router<AppState> {
         .merge(advisor::router())
         .merge(changes::router())
         .merge(private_aks::router())
+        .merge(subscription_shield::router())
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())
