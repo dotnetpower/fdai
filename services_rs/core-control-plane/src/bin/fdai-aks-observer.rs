@@ -10,12 +10,13 @@
 
 use fdai_contracts::aks_outbound_connector::{
     is_valid_https_origin, AzureIamBindingObservation, CapacityPreflightRequest,
-    ConfiguredDeploymentPlan, LifecycleEventBatch, LifecycleEventCursor, ObserverInstallationSpec,
-    RuntimeClusterTopologyInput, RuntimeDeploymentSelection,
+    ConfiguredDeploymentPlan, InventorySnapshotSubmission, LifecycleEventBatch,
+    LifecycleEventCursor, ObserverInstallationSpec, RuntimeClusterTopologyInput,
+    RuntimeDeploymentSelection,
 };
 use fdai_core_control_plane::aks_outbound_connector::{
-    is_valid_cluster_ref, HEADER_CLIENT_CERT_SHA256, HEADER_EDGE_ATTESTATION,
-    HEADER_EDGE_TIMESTAMP, HEADER_WORKLOAD_PRINCIPAL,
+    compute_edge_attestation_hex, is_valid_cluster_ref, HEADER_CLIENT_CERT_SHA256,
+    HEADER_EDGE_ATTESTATION, HEADER_EDGE_TIMESTAMP, HEADER_WORKLOAD_PRINCIPAL,
 };
 use fdai_domain_core::aks_outbound_connector::{
     audit_azure_iam_posture, configure_runtime_deployment, evaluate_node_capacity,
@@ -106,22 +107,39 @@ fn auth_header_for_principal(principal: &str) -> Result<(&'static str, &str), St
     }
 }
 
-async fn push_once(
-    gateway_base: &str,
-    cluster_ref: &str,
+fn build_attestation_for_request(
+    timestamp_epoch_s: i64,
+    method: &str,
+    path: &str,
     principal: &str,
-    batch_path: &str,
-) -> Result<String, String> {
+) -> String {
+    if let Ok(key) = std::env::var("FDAI_EDGE_HMAC_KEY") {
+        if key.len() >= 16 {
+            return compute_edge_attestation_hex(
+                key.as_bytes(),
+                timestamp_epoch_s,
+                method,
+                path,
+                principal,
+            );
+        }
+    }
+    std::env::var("FDAI_EDGE_ATTESTATION").unwrap_or_default()
+}
+
+async fn post_gateway_json(
+    gateway_base: &str,
+    path: &str,
+    principal: &str,
+    body_bytes: Vec<u8>,
+) -> Result<(u16, Vec<u8>), String> {
     validate_gateway_base_url(gateway_base)?;
-    if !is_valid_cluster_ref(cluster_ref) {
-        return Err(String::from("invalid cluster_ref"));
-    }
     let (hdr_name, hdr_val) = auth_header_for_principal(principal)?;
-    let attestation = std::env::var("FDAI_EDGE_ATTESTATION").unwrap_or_default();
-    let mut batch: LifecycleEventBatch = read_json_file(batch_path)?;
-    if batch.cluster_ref != cluster_ref {
-        return Err(String::from("batch.cluster_ref does not match CLI cluster-ref"));
-    }
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let ts_str = now_ts.to_string();
+    let attestation = build_attestation_for_request(now_ts, "POST", path, principal);
 
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -135,43 +153,55 @@ async fn push_once(
 
     let base = gateway_base.trim_end_matches('/');
     let req_timeout = Duration::from_secs(HTTP_REQUEST_TIMEOUT_SECONDS);
-    let edge_ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-        .to_string();
-
-    // 1. Acquire durable leased cursor from gateway over verified HTTPS
-    let cursor_body = serde_json::to_vec(&json!({ "cluster_ref": cluster_ref }))
-        .map_err(|e| format!("serialize cursor request failed: {e}"))?;
-    let mut cursor_builder = Request::builder()
+    let mut builder = Request::builder()
         .method("POST")
-        .uri(format!("{base}/v1/connector/events/cursor"))
+        .uri(format!("{base}{path}"))
         .header("content-type", "application/json")
         .header(hdr_name, hdr_val)
-        .header(HEADER_EDGE_TIMESTAMP, edge_ts.as_str());
+        .header(HEADER_EDGE_TIMESTAMP, ts_str.as_str());
     if !attestation.is_empty() {
-        cursor_builder = cursor_builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
+        builder = builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
     }
-    let cursor_req = cursor_builder
-        .body(Body::from(cursor_body))
-        .map_err(|e| format!("build cursor request failed: {e}"))?;
-    let cursor_resp = tokio::time::timeout(req_timeout, client.request(cursor_req))
+    let req = builder
+        .body(Body::from(body_bytes))
+        .map_err(|e| format!("build request to '{path}' failed: {e}"))?;
+    let resp = tokio::time::timeout(req_timeout, client.request(req))
         .await
-        .map_err(|_| String::from("cursor request timed out"))?
-        .map_err(|e| format!("cursor request failed: {e}"))?;
-    let cursor_status = cursor_resp.status();
-    let cursor_bytes = tokio::time::timeout(
+        .map_err(|_| format!("request to '{path}' timed out"))?
+        .map_err(|e| format!("request to '{path}' failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let bytes = tokio::time::timeout(
         req_timeout,
-        Limited::new(cursor_resp.into_body(), MAX_RESPONSE_BYTES).collect(),
+        Limited::new(resp.into_body(), MAX_RESPONSE_BYTES).collect(),
     )
     .await
-    .map_err(|_| String::from("cursor response body read timed out"))?
-    .map_err(|e| format!("read cursor response failed: {e}"))?
+    .map_err(|_| format!("response read from '{path}' timed out"))?
+    .map_err(|e| format!("response read from '{path}' failed: {e}"))?
     .to_bytes();
-    if !cursor_status.is_success() {
+    Ok((status, bytes.to_vec()))
+}
+
+async fn push_once(
+    gateway_base: &str,
+    cluster_ref: &str,
+    principal: &str,
+    batch_path: &str,
+) -> Result<String, String> {
+    if !is_valid_cluster_ref(cluster_ref) {
+        return Err(String::from("invalid cluster_ref"));
+    }
+    let mut batch: LifecycleEventBatch = read_json_file(batch_path)?;
+    if batch.cluster_ref != cluster_ref {
+        return Err(String::from("batch.cluster_ref does not match CLI cluster-ref"));
+    }
+    let cursor_body = serde_json::to_vec(&json!({ "cluster_ref": cluster_ref }))
+        .map_err(|e| format!("serialize cursor request failed: {e}"))?;
+    let (cursor_status, cursor_bytes) =
+        post_gateway_json(gateway_base, "/v1/connector/events/cursor", principal, cursor_body)
+            .await?;
+    if !(200..300).contains(&cursor_status) {
         return Err(format!(
-            "cursor acquisition denied (HTTP {}): {}",
-            cursor_status.as_u16(),
+            "cursor acquisition denied (HTTP {cursor_status}): {}",
             String::from_utf8_lossy(&cursor_bytes)
         ));
     }
@@ -179,42 +209,67 @@ async fn push_once(
         .map_err(|e| format!("decode cursor failed: {e}"))?;
     batch.expected_sequence = cursor.sequence;
 
-    // 2. Push bounded content-safe event batch over verified HTTPS
     let batch_body = serde_json::to_vec(&batch)
         .map_err(|e| format!("serialize batch failed: {e}"))?;
-    let mut batch_builder = Request::builder()
-        .method("POST")
-        .uri(format!("{base}/v1/connector/events"))
-        .header("content-type", "application/json")
-        .header(hdr_name, hdr_val)
-        .header(HEADER_EDGE_TIMESTAMP, edge_ts.as_str());
-    if !attestation.is_empty() {
-        batch_builder = batch_builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
-    }
-    let batch_req = batch_builder
-        .body(Body::from(batch_body))
-        .map_err(|e| format!("build batch request failed: {e}"))?;
-    let batch_resp = tokio::time::timeout(req_timeout, client.request(batch_req))
-        .await
-        .map_err(|_| String::from("event batch push timed out"))?
-        .map_err(|e| format!("event batch push failed: {e}"))?;
-    let batch_status = batch_resp.status();
-    let batch_bytes = tokio::time::timeout(
-        req_timeout,
-        Limited::new(batch_resp.into_body(), MAX_RESPONSE_BYTES).collect(),
-    )
-    .await
-    .map_err(|_| String::from("batch response body read timed out"))?
-    .map_err(|e| format!("read batch response failed: {e}"))?
-    .to_bytes();
-    if !batch_status.is_success() {
+    let (batch_status, batch_bytes) =
+        post_gateway_json(gateway_base, "/v1/connector/events", principal, batch_body).await?;
+    if !(200..300).contains(&batch_status) {
         return Err(format!(
-            "event batch rejected (HTTP {}): {}",
-            batch_status.as_u16(),
+            "event batch rejected (HTTP {batch_status}): {}",
             String::from_utf8_lossy(&batch_bytes)
         ));
     }
     Ok(String::from_utf8_lossy(&batch_bytes).into_owned())
+}
+
+async fn push_snapshot(
+    gateway_base: &str,
+    cluster_ref: &str,
+    principal: &str,
+    snapshot_path: &str,
+) -> Result<String, String> {
+    if !is_valid_cluster_ref(cluster_ref) {
+        return Err(String::from("invalid cluster_ref"));
+    }
+    let submission: InventorySnapshotSubmission = read_json_file(snapshot_path)?;
+    if submission.cluster_ref != cluster_ref {
+        return Err(String::from(
+            "snapshot.cluster_ref does not match CLI cluster-ref",
+        ));
+    }
+    let body = serde_json::to_vec(&submission)
+        .map_err(|e| format!("serialize snapshot failed: {e}"))?;
+    let (status, bytes) =
+        post_gateway_json(gateway_base, "/v1/connector/snapshots", principal, body).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "snapshot rejected (HTTP {status}): {}",
+            String::from_utf8_lossy(&bytes)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn run_probe(
+    gateway_base: &str,
+    cluster_ref: &str,
+    principal: &str,
+    nonce: &str,
+) -> Result<String, String> {
+    if !is_valid_cluster_ref(cluster_ref) {
+        return Err(String::from("invalid cluster_ref"));
+    }
+    let body = serde_json::to_vec(&json!({ "cluster_ref": cluster_ref, "nonce": nonce }))
+        .map_err(|e| format!("serialize probe failed: {e}"))?;
+    let (status, bytes) =
+        post_gateway_json(gateway_base, "/v1/connector/probe", principal, body).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "gateway probe rejected (HTTP {status}): {}",
+            String::from_utf8_lossy(&bytes)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[tokio::main]
@@ -307,6 +362,34 @@ async fn run_cli(args: &[String]) -> Result<String, String> {
                 .get(4)
                 .ok_or_else(|| String::from("missing <batch.json>"))?;
             push_once(gateway_url, cluster_ref, principal, batch_path).await
+        }
+        "push-snapshot" => {
+            let gateway_url = args
+                .get(1)
+                .ok_or_else(|| String::from("missing <https-gateway-url>"))?;
+            let cluster_ref = args
+                .get(2)
+                .ok_or_else(|| String::from("missing <cluster-ref>"))?;
+            let principal = args
+                .get(3)
+                .ok_or_else(|| String::from("missing <principal>"))?;
+            let snap_path = args
+                .get(4)
+                .ok_or_else(|| String::from("missing <snapshot.json>"))?;
+            push_snapshot(gateway_url, cluster_ref, principal, snap_path).await
+        }
+        "probe" => {
+            let gateway_url = args
+                .get(1)
+                .ok_or_else(|| String::from("missing <https-gateway-url>"))?;
+            let cluster_ref = args
+                .get(2)
+                .ok_or_else(|| String::from("missing <cluster-ref>"))?;
+            let principal = args
+                .get(3)
+                .ok_or_else(|| String::from("missing <principal>"))?;
+            let nonce = args.get(4).map_or("preflight", String::as_str);
+            run_probe(gateway_url, cluster_ref, principal, nonce).await
         }
         other => Err(format!("unknown subcommand '{other}'")),
     }

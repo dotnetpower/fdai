@@ -622,6 +622,22 @@ fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) {
         args.push(spec.allowed_namespaces.join(","));
     }
 
+    let mut container_env: Vec<Value> = Vec::new();
+    if let Some(ref wi) = spec.entra_workload_identity {
+        if spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
+            container_env.push(json!({ "name": "AZURE_CLIENT_ID", "value": wi.client_id }));
+            container_env.push(json!({ "name": "AZURE_TENANT_ID", "value": wi.tenant_id }));
+            container_env.push(json!({
+                "name": "AZURE_FEDERATED_TOKEN_FILE",
+                "value": "/var/run/secrets/azure/tokens/azure-identity-token"
+            }));
+            container_env.push(json!({
+                "name": "AZURE_AUTHORITY_HOST",
+                "value": "https://login.microsoftonline.com/"
+            }));
+        }
+    }
+
     pod_spec.insert(
         String::from("containers"),
         json!([{
@@ -629,6 +645,7 @@ fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) {
             "image": spec.image,
             "imagePullPolicy": "IfNotPresent",
             "args": args,
+            "env": container_env,
             "securityContext": container_security,
             "resources": {
                 "requests": {
@@ -717,6 +734,9 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
                 .iter()
                 .map(|f| json!({ "matchName": f }))
                 .collect();
+            if spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
+                dns_rules.push(json!({ "matchName": "login.microsoftonline.com" }));
+            }
             dns_rules.push(json!({ "matchPattern": "*.svc.cluster.local" }));
 
             let mut egress: Vec<Value> = vec![
@@ -727,7 +747,7 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
                         "ports": [{ "port": spec.api_port.to_string(), "protocol": "TCP" }]
                     }]
                 }),
-                // Mandatory Cilium L7 DNS visibility rules so `toFQDNs` caches gateway IPs.
+                // Mandatory Cilium L7 DNS visibility rules so `toFQDNs` caches gateway & Entra IPs.
                 json!({
                     "toEndpoints": [{
                         "matchLabels": {
@@ -746,6 +766,14 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
                     }]
                 }),
             ];
+            if spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
+                egress.push(json!({
+                    "toFQDNs": [{ "matchName": "login.microsoftonline.com" }],
+                    "toPorts": [{
+                        "ports": [{ "port": "443", "protocol": "TCP" }]
+                    }]
+                }));
+            }
             if !spec.gateway_cidrs.is_empty() {
                 egress.push(json!({
                     "toCIDR": spec.gateway_cidrs,
@@ -922,13 +950,7 @@ pub fn render_observer_bundle(
     // 4. Observation RBAC (ClusterWideReadOnly vs NamespaceScopedAllowlist)
     match spec.rbac_profile {
         RbacProfile::ClusterWideReadOnly => {
-            let mut rules = build_read_only_rules(true);
-            rules.push(json!({
-                "apiGroups": [""],
-                "resources": ["namespaces"],
-                "resourceNames": ["kube-system"],
-                "verbs": ["get"]
-            }));
+            let rules = build_read_only_rules(true);
             documents.push(json!({
                 "apiVersion": "rbac.authorization.k8s.io/v1",
                 "kind": "ClusterRole",
@@ -1048,6 +1070,7 @@ pub fn render_observer_bundle(
                 },
                 "spec": {
                     "replicas": 1,
+                    "revisionHistoryLimit": 2,
                     "strategy": { "type": "Recreate" },
                     "selector": { "matchLabels": { "app.kubernetes.io/instance": spec.name } },
                     "template": {
@@ -1071,6 +1094,7 @@ pub fn render_observer_bundle(
                 "spec": {
                     "serviceName": spec.name,
                     "replicas": 1,
+                    "revisionHistoryLimit": 2,
                     "selector": { "matchLabels": { "app.kubernetes.io/instance": spec.name } },
                     "template": {
                         "metadata": { "labels": pod_labels, "annotations": ann },
@@ -2227,6 +2251,13 @@ pub fn recommend_runtime_deployment_options(
         warnings.push(String::from(
             "No Private ACR reported: mirroring the digest-pinned observer image into a Private ACR is included in supporting resources",
         ));
+    } else if let Some(ref acr_host) = input.private_acr_login_server {
+        let prefix = format!("{acr_host}/");
+        if !input.observer_image.starts_with(&prefix) {
+            warnings.push(format!(
+                "observer_image does not originate from Private ACR '{acr_host}'; mirroring into '{acr_host}' is required to avoid ImagePullBackOff on egress-restricted private AKS"
+            ));
+        }
     }
 
     let draft_spec = build_draft_spec(
@@ -2373,6 +2404,10 @@ fn render_supporting_terraform_hcl(
         "# Generated by FDAI Pure-Rust AKS Outbound Connector Planner (execution_authority=false)\n\
          # Boundary: {}\n\n\
          variable \"fdai_subscription_id\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"fdai_resource_group\" {{\n  type = string\n}}\n\n\
+         variable \"fdai_location\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"fdai_pls_nat_subnet_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n\
+         variable \"fdai_vnet_name\" {{\n  type    = string\n  default = \"vnet-fdai\"\n}}\n\n\
          variable \"target_subscription_id\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_resource_group\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_location\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
@@ -2385,6 +2420,7 @@ fn render_supporting_terraform_hcl(
          variable \"fdai_pls_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n",
         input.subscription_boundary.as_str(),
         input.fdai_subscription_id,
+        input.location,
         input.target_subscription_id,
         input.target_resource_group,
         input.location,
@@ -2412,13 +2448,13 @@ fn render_supporting_terraform_hcl(
                     "resource \"azurerm_private_link_service\" \"{lbl}\" {{\n\
                      \x20 provider                       = {provider_alias}\n\
                      \x20 name                           = \"pls-fdai-gw-{cluster_label}\"\n\
-                     \x20 resource_group_name            = var.target_resource_group\n\
-                     \x20 location                       = var.target_location\n\
+                     \x20 resource_group_name            = var.fdai_resource_group\n\
+                     \x20 location                       = var.fdai_location\n\
                      {approval_lines}\
                      \x20 load_balancer_frontend_ip_configuration_ids = [var.fdai_gateway_lb_frontend_ip_id]\n\
                      \x20 nat_ip_configuration {{\n\
                      \x20   name      = \"primary\"\n\
-                     \x20   subnet_id = var.target_subnet_id\n\
+                     \x20   subnet_id = var.fdai_pls_nat_subnet_id\n\
                      \x20   primary   = true\n\
                      \x20 }}\n\
                      \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-connector\" }}\n\
@@ -2454,18 +2490,34 @@ fn render_supporting_terraform_hcl(
                 ));
             }
             "azurerm_virtual_network_peering" => {
+                let (rg_expr, vnet_expr, remote_vnet_id) =
+                    if item.scope == ProvisioningScope::FdaiSubscription {
+                        (
+                            "var.fdai_resource_group",
+                            "var.fdai_vnet_name",
+                            input
+                                .observer_vnet_id
+                                .as_deref()
+                                .unwrap_or(&input.gateway_vnet_id),
+                        )
+                    } else {
+                        (
+                            "var.target_resource_group",
+                            "\"vnet-target\"",
+                            input.gateway_vnet_id.as_str(),
+                        )
+                    };
                 hcl.push_str(&format!(
                     "resource \"azurerm_virtual_network_peering\" \"{lbl}\" {{\n\
                      \x20 provider                  = {provider_alias}\n\
                      \x20 name                      = \"{lbl}\"\n\
-                     \x20 resource_group_name       = var.target_resource_group\n\
-                     \x20 virtual_network_name      = \"vnet-{cluster_label}\"\n\
-                     \x20 remote_virtual_network_id = \"{}\"\n\
+                     \x20 resource_group_name       = {rg_expr}\n\
+                     \x20 virtual_network_name      = {vnet_expr}\n\
+                     \x20 remote_virtual_network_id = \"{remote_vnet_id}\"\n\
                      \x20 allow_virtual_network_access = true\n\
                      \x20 allow_forwarded_traffic      = false\n\
                      \x20 allow_gateway_transit        = false\n\
-                     }}\n\n",
-                    input.gateway_vnet_id
+                     }}\n\n"
                 ));
             }
             "azurerm_user_assigned_identity" => {
@@ -2691,6 +2743,10 @@ pub fn verify_configured_deployment_plan(
     {
         return Err("configured plan target binding does not match observed topology");
     }
+    let (expected_exposure, _) = decide_gateway_exposure_from_topology(topology);
+    if plan.exposure != expected_exposure {
+        return Err("configured plan exposure does not match observed network topology");
+    }
     let expected_digest = compute_configured_plan_digest(plan);
     if plan.plan_digest != expected_digest {
         return Err("configured plan SHA-256 plan_digest mismatch (possible tampering)");
@@ -2711,9 +2767,13 @@ pub fn verify_configured_deployment_plan(
         "runcommand/action",
         "admin_enabled                 = true",
         "admin_enabled = true",
+        "client_secret",
+        "password =",
+        "sas_token",
+        "-----begin",
     ] {
         if hcl_lower.contains(forbidden) {
-            return Err("terraform_hcl_plan contains forbidden over-privileged role or secret-export setting");
+            return Err("terraform_hcl_plan contains forbidden over-privileged role or hardcoded secret marker");
         }
     }
     // Also check exact casing mention for security audits

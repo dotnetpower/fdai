@@ -125,19 +125,34 @@ fn verify_provisioning_auth(
 fn read_regular_json_file<T: fdai_http_runtime::serde::de::DeserializeOwned>(
     path: &str,
 ) -> Result<T, String> {
+    use std::io::Read;
     let p = Path::new(path);
-    let meta = std::fs::symlink_metadata(p)
+    let link_meta = std::fs::symlink_metadata(p)
         .map_err(|e| format!("failed to inspect '{path}': {e}"))?;
-    if !meta.file_type().is_file() {
+    if !link_meta.file_type().is_file() {
         return Err(format!("refusing to read symlink or non-regular file '{path}'"));
     }
-    if meta.len() > MAX_PROVISIONING_INPUT_BYTES {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .open(p)
+        .map_err(|e| format!("failed to open '{path}': {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to stat open handle '{path}': {e}"))?;
+    if !meta.file_type().is_file() || meta.len() > MAX_PROVISIONING_INPUT_BYTES {
         return Err(format!(
-            "input file '{path}' exceeds MAX_PROVISIONING_INPUT_BYTES ({MAX_PROVISIONING_INPUT_BYTES})"
+            "input file '{path}' is non-regular or exceeds MAX_PROVISIONING_INPUT_BYTES ({MAX_PROVISIONING_INPUT_BYTES})"
         ));
     }
-    let raw = std::fs::read_to_string(p)
+    let mut raw = String::new();
+    file.take(MAX_PROVISIONING_INPUT_BYTES + 1)
+        .read_to_string(&mut raw)
         .map_err(|e| format!("failed to read '{path}': {e}"))?;
+    if (raw.len() as u64) > MAX_PROVISIONING_INPUT_BYTES {
+        return Err(format!(
+            "input file '{path}' exceeded MAX_PROVISIONING_INPUT_BYTES during read"
+        ));
+    }
     serde_json::from_str(&raw).map_err(|e| format!("failed to parse JSON from '{path}': {e}"))
 }
 
@@ -178,12 +193,14 @@ fn write_private_regular_file(path: &Path, content: &[u8]) -> Result<(), String>
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true).mode(0o600);
         let mut file = opts
             .open(path)
             .map_err(|e| format!("failed to open '{}' for write: {e}", path.display()))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("failed to enforce 0600 on '{}': {e}", path.display()))?;
         file.write_all(content)
             .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
     }
