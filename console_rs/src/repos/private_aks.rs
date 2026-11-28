@@ -23,7 +23,8 @@ use serde_json::{json, Value};
 
 use crate::db::{cell_str, DbHandle};
 use crate::repos::private_aks_executor::{
-    job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec, EXECUTOR_IDENTITY,
+    is_placeholder_observer_image, job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec,
+    EXECUTOR_IDENTITY,
 };
 
 const DEFAULT_OBSERVER_IMAGE_DIGEST: &str =
@@ -248,6 +249,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     let mut plans_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
     let mut hil_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
     let mut exec_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
+    let mut image_by_acr: BTreeMap<String, String> = BTreeMap::new();
     let mut legacy_proposals: Vec<Value> = Vec::new();
     if let Ok(kr) = kv_res {
         for row in &kr.rows {
@@ -264,6 +266,11 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
                     cref.to_string(),
                     json!({ "key": key, "updated_at": updated_at, "execution": val }),
                 );
+            } else if let Some(login) = key.strip_prefix("observer-deployment:image-digest:v1:") {
+                let img = s_ptr(&val, "/image");
+                if !img.is_empty() && !is_placeholder_observer_image(img) {
+                    image_by_acr.insert(login.to_string(), img.to_string());
+                }
             } else if let Some(cref) = key.strip_prefix("hil_park:aks-observer-") {
                 hil_by_cluster.insert(
                     cref.to_string(),
@@ -403,11 +410,19 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let image = match first_acr_login.as_deref() {
-            Some(acr) => format!(
-                "{acr}/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-            ),
-            None => String::from(DEFAULT_OBSERVER_IMAGE_DIGEST),
+        let env_override_image = std::env::var("FDAI_AKS_OBSERVER_IMAGE")
+            .ok()
+            .filter(|v| !is_placeholder_observer_image(v));
+        let image = if let Some(img) = env_override_image {
+            img
+        } else if let Some(acr) = first_acr_login.as_deref() {
+            image_by_acr.get(acr).cloned().unwrap_or_else(|| {
+                format!(
+                    "{acr}/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                )
+            })
+        } else {
+            String::from(DEFAULT_OBSERVER_IMAGE_DIGEST)
         };
 
         let topology = RuntimeClusterTopologyInput {
@@ -498,6 +513,15 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             "unobserved_needs_selection"
         };
 
+        let effective_power_state = {
+            let live_p = s_ptr(&execution_record, "/execution/live_power_state");
+            if !live_p.is_empty() {
+                live_p.to_string()
+            } else {
+                power_state.to_string()
+            }
+        };
+
         items.push(json!({
             "cluster_id": cluster_id,
             "cluster_ref": cluster_ref,
@@ -505,7 +529,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             "resource_group": rg,
             "location": location,
             "subscription_id": target_sub,
-            "power_state": power_state,
+            "power_state": effective_power_state,
             "observation_status": observation_status,
             "has_user_node_pool": has_user_node_pool,
             "node_pools": pool_summaries,

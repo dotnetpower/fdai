@@ -79,8 +79,8 @@
     "console_rs/src/repos/mod.rs": "50a46279efeb75160a14ecd842274423c8e236ac0038dc5c1e3dcb667744e298",
     "console_rs/src/repos/operations.rs": "cba02d07c802931e572712c2a390d1b3ac4db5d62579f72b017de9f7bea3da76",
     "console_rs/src/repos/overview.rs": "ecc8eeb44d4f73dae95c1c167ca404be7ec290265f91e57bfd5905416e6fab4a",
-    "console_rs/src/repos/private_aks.rs": "288166a1ea5cacfd2a816f75eac5e2b163b964cecc5d614384bf6435baeff873",
-    "console_rs/src/repos/private_aks_executor.rs": "3ec3febe3355f72cad225f9ad82110d63811ec89a928c420f7fd4cab07c3b257",
+    "console_rs/src/repos/private_aks.rs": "37bc9425c5215ce8132ba937cb15b5004c8c2d266054f6440eaac69e12dd035c",
+    "console_rs/src/repos/private_aks_executor.rs": "63bd0b9160eff08cddbcdf0373aaa91f8287e2f08bc86db7a8bb5dd228f360ad",
     "console_rs/src/repos/settings.rs": "0f523bc3861ee5ca88b7c1baaffe52ab9b16033114ad2fcb1a7f8515072b374d",
     "console_rs/src/shell.rs": "905e5f81813a3393a8001f0bdb79206a8e377c3c0adb4cb78cae8e8f2a1db7d9",
     "console_rs/src/stencil.rs": "b68815ea8845ad897ee99800b8e75b2e1846e7cfed9a924b966b228fc4409b6e",
@@ -2354,7 +2354,7 @@
     "services_rs/core-control-plane/assets/fdai/shared/contracts/runbook/schema.json": "ea53854a65696f58a5d99830d5e275bb00e742c5602c5706257dd85d711fbe04",
     "services_rs/core-control-plane/assets/fdai/shared/contracts/slo/schema.json": "c2d951c193898210eaa98d99e2fc4b3758a90666bae51b1271df127f3f8e700e",
     "services_rs/core-control-plane/src/aks_outbound_connector.rs": "48c5e35576b430ca93d7c4ae60b6bee138bdb037b26a49e246c29050ce8bd5e2",
-    "services_rs/core-control-plane/src/bin/fdai-aks-observer.rs": "d7847086c76ad29a90ea0b2b00e2aa3f795670fe6f5829efd8c261a61128dd8f",
+    "services_rs/core-control-plane/src/bin/fdai-aks-observer.rs": "24aed5d9bc0f88b7ac9cb84a16d69d04ab3c862db2113cb3d1e03b6883e56931",
     "services_rs/core-control-plane/src/lib.rs": "2ffb2ad555a09700c0ad8e69fd3e721d393ce42015038e79655b048d260bb3ad",
     "services_rs/core-control-plane/src/main.rs": "ddc89039d7bc9deb247982bdda1358d802693aec91636b6d7935442119a89839",
     "services_rs/core-control-plane/src/migrated/fdai/agents/bragi.rs": "feb0c73aae56ee22793ed2b3dcafd2faaa299c17d9df513e9316c3b2219c2fae",
@@ -4338,7 +4338,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-28T10:50:09Z",
+  "generated_at": "2026-11-28T11:21:43Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

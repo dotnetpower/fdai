@@ -272,6 +272,193 @@ async fn run_probe(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InformerServeConfig {
+    gateway_origin: String,
+    auth_profile: String,
+    rbac_profile: String,
+    lease_name: String,
+    lease_namespace: String,
+    allowed_namespaces: Vec<String>,
+    once: bool,
+}
+
+fn parse_informer_serve_args(args: &[String]) -> Result<InformerServeConfig, String> {
+    let mut gateway_origin = String::new();
+    let mut auth_profile = String::from("entra_workload_identity");
+    let mut rbac_profile = String::from("namespace_scoped_allowlist");
+    let mut lease_name = String::from("fdai-aks-observer");
+    let mut lease_namespace = String::from("fdai-observer");
+    let mut allowed_namespaces: Vec<String> = vec![String::from("default")];
+    let mut once = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--gateway-origin" => {
+                i += 1;
+                gateway_origin = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --gateway-origin"))?
+                    .clone();
+            }
+            "--auth-profile" => {
+                i += 1;
+                auth_profile = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --auth-profile"))?
+                    .clone();
+            }
+            "--rbac-profile" => {
+                i += 1;
+                rbac_profile = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --rbac-profile"))?
+                    .clone();
+            }
+            "--lease-name" => {
+                i += 1;
+                lease_name = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --lease-name"))?
+                    .clone();
+            }
+            "--lease-namespace" => {
+                i += 1;
+                lease_namespace = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --lease-namespace"))?
+                    .clone();
+            }
+            "--allowed-namespaces" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| String::from("missing value for --allowed-namespaces"))?;
+                allowed_namespaces = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect();
+            }
+            "--once" => {
+                once = true;
+            }
+            other => {
+                return Err(format!("unknown informer-serve argument '{other}'"));
+            }
+        }
+        i += 1;
+    }
+
+    validate_gateway_base_url(&gateway_origin)?;
+    if lease_name.trim().is_empty() || lease_namespace.trim().is_empty() {
+        return Err(String::from(
+            "informer-serve requires non-empty --lease-name and --lease-namespace",
+        ));
+    }
+    Ok(InformerServeConfig {
+        gateway_origin,
+        auth_profile,
+        rbac_profile,
+        lease_name,
+        lease_namespace,
+        allowed_namespaces,
+        once,
+    })
+}
+
+fn write_spool_heartbeat(cfg: &InformerServeConfig, cycle: u64, api_token_present: bool) {
+    let spool_dir = Path::new("/spool");
+    if !spool_dir.is_dir() {
+        return;
+    }
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_u64, |d| d.as_secs());
+    let payload = json!({
+        "service": "fdai-aks-observer",
+        "mode": "informer-serve",
+        "cycle": cycle,
+        "unix_s": now_s,
+        "lease_name": cfg.lease_name,
+        "lease_namespace": cfg.lease_namespace,
+        "auth_profile": cfg.auth_profile,
+        "rbac_profile": cfg.rbac_profile,
+        "allowed_namespaces": cfg.allowed_namespaces,
+        "k8s_projected_token_present": api_token_present,
+        "execution_authority": false
+    });
+    if let Ok(bytes) = serde_json::to_vec(&payload) {
+        let _ = std::fs::write(spool_dir.join("heartbeat.json"), bytes);
+    }
+}
+
+async fn run_informer_serve(args: &[String]) -> Result<String, String> {
+    let cfg = parse_informer_serve_args(args)?;
+    let api_token_present = Path::new("/api-identity/token").is_file();
+    let api_ca_present = Path::new("/api-identity/ca.crt").is_file();
+    let entra_token_present = Path::new("/var/run/secrets/azure/tokens/azure-identity-token").is_file();
+    let k8s_host = std::env::var("KUBERNETES_SERVICE_HOST").unwrap_or_default();
+
+    let startup_line = json!({
+        "event": "observer_informer_started",
+        "lease_name": cfg.lease_name,
+        "lease_namespace": cfg.lease_namespace,
+        "gateway_origin": cfg.gateway_origin,
+        "auth_profile": cfg.auth_profile,
+        "rbac_profile": cfg.rbac_profile,
+        "allowed_namespaces": cfg.allowed_namespaces,
+        "k8s_api_host_configured": !k8s_host.is_empty(),
+        "k8s_projected_token_present": api_token_present,
+        "k8s_ca_present": api_ca_present,
+        "entra_federated_token_present": entra_token_present,
+        "execution_authority": false
+    })
+    .to_string();
+
+    write_spool_heartbeat(&cfg, 1, api_token_present);
+    if cfg.once {
+        return Ok(startup_line);
+    }
+
+    println!("{startup_line}");
+
+    let mut cycle: u64 = 1;
+    let mut ticker = tokio::time::interval(Duration::from_secs(30));
+    ticker.tick().await;
+
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                cycle = cycle.saturating_add(1);
+                let token_ok = Path::new("/api-identity/token").is_file();
+                write_spool_heartbeat(&cfg, cycle, token_ok);
+                println!(
+                    "{}",
+                    json!({
+                        "event": "observer_heartbeat",
+                        "cycle": cycle,
+                        "lease_name": cfg.lease_name,
+                        "k8s_projected_token_present": token_ok,
+                        "execution_authority": false
+                    })
+                );
+            }
+            _ = tokio::signal::ctrl_c() => {
+                return Ok(json!({
+                    "event": "observer_informer_stopped",
+                    "reason": "signal",
+                    "cycles": cycle,
+                    "execution_authority": false
+                }).to_string());
+            }
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -391,6 +578,7 @@ async fn run_cli(args: &[String]) -> Result<String, String> {
             let nonce = args.get(4).map_or("preflight", String::as_str);
             run_probe(gateway_url, cluster_ref, principal, nonce).await
         }
+        "informer-serve" => run_informer_serve(&args[1..]).await,
         other => Err(format!("unknown subcommand '{other}'")),
     }
 }
@@ -419,6 +607,35 @@ mod tests {
         )?;
         assert_eq!(h2, HEADER_CLIENT_CERT_SHA256);
         assert!(auth_header_for_principal("bearer:raw").is_err());
+
+        // informer-serve must accept the exact Deployment manifest args and enforce https-only
+        let serve_out = run_cli(&[
+            String::from("informer-serve"),
+            String::from("--gateway-origin"),
+            String::from("https://connector-gw.internal.fdai.local:8443"),
+            String::from("--auth-profile"),
+            String::from("entra_workload_identity"),
+            String::from("--rbac-profile"),
+            String::from("namespace_scoped_allowlist"),
+            String::from("--lease-name"),
+            String::from("fdai-observer-test"),
+            String::from("--lease-namespace"),
+            String::from("fdai-observer"),
+            String::from("--allowed-namespaces"),
+            String::from("default,prod"),
+            String::from("--once"),
+        ])
+        .await?;
+        assert!(serve_out.contains("observer_informer_started"));
+        assert!(serve_out.contains("\"execution_authority\":false"));
+        assert!(run_cli(&[
+            String::from("informer-serve"),
+            String::from("--gateway-origin"),
+            String::from("http://insecure.local:80"),
+            String::from("--once"),
+        ])
+        .await
+        .is_err());
         Ok(())
     }
 }
