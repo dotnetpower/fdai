@@ -13,11 +13,15 @@
 
 use fdai_http_runtime::axum::{
     extract::State,
-    http::StatusCode,
-    response::IntoResponse,
+    http::{header, HeaderValue, StatusCode},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse,
+    },
     routing::{get, post},
     Json, Router,
 };
+use futures_util::stream;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
@@ -28,21 +32,28 @@ use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::RwLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, RwLock};
 
 pub const AZURE_ARM_BASE_URL: &str = "https://management.azure.com";
 pub const AZURE_ARM_RESOURCE_SCOPE: &str = "https://management.azure.com/";
 pub const OBSERVER_SOURCE_IDENTITY: &str = "fdai.delivery.azure_inventory_observer";
 pub const OBSERVER_STATUS_KV_KEY: &str = "inventory-observer:latest-status";
+pub const DEFAULT_FAST_OBSERVE_INTERVAL_SECS: u64 = 5;
+const MIN_FAST_OBSERVE_INTERVAL_SECS: u64 = 3;
+const MAX_FAST_OBSERVE_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_SYNC_INTERVAL_SECS: u64 = 60;
 const MIN_SYNC_INTERVAL_SECS: u64 = 15;
 const MAX_SYNC_INTERVAL_SECS: u64 = 3_600;
 const ARG_PAGE_SIZE: usize = 1_000;
 const ARG_MAX_PAGES: usize = 32;
+const ARM_LIST_MAX_PAGES: usize = 64;
+const TOKEN_CACHE_TTL: Duration = Duration::from_secs(45 * 60);
+const SSE_BROADCAST_CAPACITY: usize = 128;
 const MAX_ARM_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const ARM_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_PROPS_BYTES: usize = 65_536;
@@ -170,7 +181,9 @@ fn parse_resource_types_yaml(yaml: &str) -> HashMap<String, Vec<ResourceTypeRule
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InventoryObserverSnapshot {
     pub enabled: bool,
+    pub fast_interval_secs: u64,
     pub interval_secs: u64,
+    pub last_sync_lane: String,
     pub running: bool,
     pub last_started_at: Option<String>,
     pub last_completed_at: Option<String>,
@@ -191,11 +204,21 @@ pub struct InventoryObserverSnapshot {
     pub db_resource_groups_total: Option<i64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InventoryStreamEvent {
+    pub event_kind: String,
+    pub lane: String,
+    pub emitted_at: String,
+    pub delta_total: usize,
+    pub snapshot: InventoryObserverSnapshot,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverConfig {
     pub enabled: bool,
     pub database_url: Option<String>,
     pub subscription_ids: Vec<String>,
+    pub fast_interval_secs: u64,
     pub interval_secs: u64,
     pub arm_base_url: String,
     pub allow_loopback_test: bool,
@@ -237,6 +260,12 @@ impl ObserverConfig {
             }
         }
 
+        let fast_interval_secs = std::env::var("FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_FAST_OBSERVE_INTERVAL_SECS)
+            .clamp(MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_INTERVAL_SECS);
+
         let interval_secs = std::env::var("FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
@@ -253,6 +282,7 @@ impl ObserverConfig {
             enabled,
             database_url,
             subscription_ids,
+            fast_interval_secs,
             interval_secs,
             arm_base_url,
             allow_loopback_test: false,
@@ -261,10 +291,39 @@ impl ObserverConfig {
 }
 
 #[derive(Clone)]
+struct CachedArmToken {
+    token: String,
+    acquired_at: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncLane {
+    /// Strong-consistency ARM Control Plane direct list (`resourcegroups` + `resources`, ~5s).
+    ArmFast,
+    /// Full Azure Resource Graph scan (`ResourceContainers` + `Resources` + nested subnets + `AuthorizationResources`).
+    ArgDeep,
+}
+
+impl SyncLane {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ArmFast => "arm-fast",
+            Self::ArgDeep => "arg-deep",
+        }
+    }
+}
+
+type SubscriptionsCache = Arc<RwLock<Option<(Instant, Vec<String>)>>>;
+
+#[derive(Clone)]
 pub struct AzureInventoryObserverState {
     pub config: Arc<ObserverConfig>,
     pub snapshot: Arc<RwLock<InventoryObserverSnapshot>>,
     sync_in_flight: Arc<AtomicBool>,
+    token_cache: Arc<RwLock<Option<CachedArmToken>>>,
+    subscriptions_cache: SubscriptionsCache,
+    events_tx: broadcast::Sender<InventoryStreamEvent>,
 }
 
 impl AzureInventoryObserverState {
@@ -277,7 +336,9 @@ impl AzureInventoryObserverState {
     pub fn new(config: ObserverConfig) -> Self {
         let initial = InventoryObserverSnapshot {
             enabled: config.enabled && config.database_url.is_some(),
+            fast_interval_secs: config.fast_interval_secs,
             interval_secs: config.interval_secs,
+            last_sync_lane: String::from("none"),
             last_status: if !config.enabled {
                 String::from("disabled")
             } else if config.database_url.is_none() {
@@ -287,14 +348,67 @@ impl AzureInventoryObserverState {
             },
             ..InventoryObserverSnapshot::default()
         };
+        let (events_tx, _) = broadcast::channel(SSE_BROADCAST_CAPACITY);
         Self {
             config: Arc::new(config),
             snapshot: Arc::new(RwLock::new(initial)),
             sync_in_flight: Arc::new(AtomicBool::new(false)),
+            token_cache: Arc::new(RwLock::new(None)),
+            subscriptions_cache: Arc::new(RwLock::new(None)),
+            events_tx,
         }
     }
 
+    #[must_use]
+    pub fn subscribe(&self) -> broadcast::Receiver<InventoryStreamEvent> {
+        self.events_tx.subscribe()
+    }
+
+    async fn acquire_cached_arm_token(&self, force_refresh: bool) -> Result<String, String> {
+        if !force_refresh {
+            if let Some(cached) = self.token_cache.read().await.as_ref() {
+                if cached.acquired_at.elapsed() < TOKEN_CACHE_TTL {
+                    return Ok(cached.token.clone());
+                }
+            }
+        }
+        let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
+        let imds_override = std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok();
+        let token = adapter
+            .acquire_bearer_token(AZURE_ARM_RESOURCE_SCOPE, imds_override.as_deref())
+            .await?;
+        *self.token_cache.write().await = Some(CachedArmToken {
+            token: token.clone(),
+            acquired_at: Instant::now(),
+        });
+        Ok(token)
+    }
+
+    async fn resolve_subscriptions(&self, arm_base: &str, token: &str) -> Result<Vec<String>, String> {
+        if !self.config.subscription_ids.is_empty() {
+            return Ok(self.config.subscription_ids.clone());
+        }
+        if let Some((ts, subs)) = self.subscriptions_cache.read().await.as_ref() {
+            if ts.elapsed() < Duration::from_secs(300) && !subs.is_empty() {
+                return Ok(subs.clone());
+            }
+        }
+        let subs = discover_enabled_subscriptions(arm_base, token).await?;
+        if !subs.is_empty() {
+            *self.subscriptions_cache.write().await = Some((Instant::now(), subs.clone()));
+        }
+        Ok(subs)
+    }
+
     pub async fn run_sync_once(&self) -> Result<InventoryObserverSnapshot, String> {
+        self.run_sync_lane(SyncLane::ArgDeep).await
+    }
+
+    pub async fn run_fast_sync_once(&self) -> Result<InventoryObserverSnapshot, String> {
+        self.run_sync_lane(SyncLane::ArmFast).await
+    }
+
+    pub async fn run_sync_lane(&self, lane: SyncLane) -> Result<InventoryObserverSnapshot, String> {
         if self
             .sync_in_flight
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -309,46 +423,96 @@ impl AzureInventoryObserverState {
         {
             let mut s = self.snapshot.write().await;
             s.running = true;
+            s.last_sync_lane = String::from(lane.as_str());
             s.last_started_epoch_ms = Some(started_ms);
             s.last_started_at = Some(started_iso);
             s.last_status = String::from("running");
             s.last_error = None;
         }
 
-        let outcome = execute_live_sync_cycle(&self.config).await;
+        let outcome = self.execute_lane_with_retry(lane).await;
         let completed_ms = current_unix_ms();
         let completed_iso = format_utc_rfc3339_now();
 
         match outcome {
             Ok(report) => {
-                let mut s = self.snapshot.write().await;
-                s.running = false;
-                s.last_completed_epoch_ms = Some(completed_ms);
-                s.last_completed_at = Some(completed_iso);
-                s.last_status = String::from("ok");
-                s.last_error = None;
-                s.subscriptions_observed = report.subscriptions_observed;
-                s.observed_resources_count = report.observed_resources_count;
-                s.observed_resource_groups_count = report.observed_resource_groups_count;
-                s.observed_role_assignments_count = report.observed_role_assignments_count;
-                s.inserted_count = report.inserted_count;
-                s.updated_count = report.updated_count;
-                s.deleted_count = report.deleted_count;
-                s.links_upserted_count = report.links_upserted_count;
-                s.journal_entries_written = report.journal_entries_written;
-                s.db_azure_resources_total = Some(report.db_azure_resources_total);
-                s.db_resource_groups_total = Some(report.db_resource_groups_total);
-                Ok(s.clone())
+                let delta_total =
+                    report.inserted_count + report.updated_count + report.deleted_count;
+                let snap = {
+                    let mut s = self.snapshot.write().await;
+                    s.running = false;
+                    s.last_sync_lane = String::from(lane.as_str());
+                    s.last_completed_epoch_ms = Some(completed_ms);
+                    s.last_completed_at = Some(completed_iso.clone());
+                    s.last_status = String::from("ok");
+                    s.last_error = None;
+                    s.subscriptions_observed = report.subscriptions_observed;
+                    s.observed_resources_count = report.observed_resources_count;
+                    s.observed_resource_groups_count = report.observed_resource_groups_count;
+                    if lane == SyncLane::ArgDeep {
+                        s.observed_role_assignments_count = report.observed_role_assignments_count;
+                    }
+                    s.inserted_count = report.inserted_count;
+                    s.updated_count = report.updated_count;
+                    s.deleted_count = report.deleted_count;
+                    s.links_upserted_count = report.links_upserted_count;
+                    s.journal_entries_written = report.journal_entries_written;
+                    s.db_azure_resources_total = Some(report.db_azure_resources_total);
+                    s.db_resource_groups_total = Some(report.db_resource_groups_total);
+                    s.clone()
+                };
+                let event_kind = if delta_total > 0 {
+                    String::from("inventory_delta")
+                } else {
+                    String::from("pulse")
+                };
+                let _ = self.events_tx.send(InventoryStreamEvent {
+                    event_kind,
+                    lane: String::from(lane.as_str()),
+                    emitted_at: completed_iso,
+                    delta_total,
+                    snapshot: snap.clone(),
+                });
+                Ok(snap)
             }
             Err(err) => {
-                let mut s = self.snapshot.write().await;
-                s.running = false;
-                s.last_completed_epoch_ms = Some(completed_ms);
-                s.last_completed_at = Some(completed_iso);
-                s.last_status = String::from("error");
-                s.last_error = Some(err.clone());
+                let snap = {
+                    let mut s = self.snapshot.write().await;
+                    s.running = false;
+                    s.last_sync_lane = String::from(lane.as_str());
+                    s.last_completed_epoch_ms = Some(completed_ms);
+                    s.last_completed_at = Some(completed_iso.clone());
+                    s.last_status = String::from("error");
+                    s.last_error = Some(err.clone());
+                    s.clone()
+                };
+                let _ = self.events_tx.send(InventoryStreamEvent {
+                    event_kind: String::from("error"),
+                    lane: String::from(lane.as_str()),
+                    emitted_at: completed_iso,
+                    delta_total: 0,
+                    snapshot: snap,
+                });
                 Err(err)
             }
+        }
+    }
+
+    async fn execute_lane_with_retry(&self, lane: SyncLane) -> Result<SyncCycleReport, String> {
+        let token = self.acquire_cached_arm_token(false).await?;
+        let first = match lane {
+            SyncLane::ArmFast => self.execute_arm_fast_cycle(&token).await,
+            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&token).await,
+        };
+        match first {
+            Err(err) if err.contains("ARM HTTP 401") => {
+                let refreshed = self.acquire_cached_arm_token(true).await?;
+                match lane {
+                    SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed).await,
+                    SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed).await,
+                }
+            }
+            other => other,
         }
     }
 
@@ -357,28 +521,64 @@ impl AzureInventoryObserverState {
             return;
         }
         let state = self.clone();
-        let interval = Duration::from_secs(self.config.interval_secs);
+        let fast_interval = Duration::from_secs(self.config.fast_interval_secs);
+        let deep_interval = Duration::from_secs(self.config.interval_secs);
         tokio::spawn(async move {
+            let mut last_deep = Instant::now()
+                .checked_sub(deep_interval)
+                .unwrap_or_else(Instant::now);
             loop {
-                match state.run_sync_once().await {
+                // Always run strong-consistency ARM fast lane first so newly created/deleted
+                // resource groups and resources appear immediately without ARG indexing lag.
+                let fast_had_delta = match state.run_sync_lane(SyncLane::ArmFast).await {
                     Ok(snap) => {
-                        eprintln!(
-                            "[azure-inventory-observer] sync ok: subs={} observed={} (rgs={}) +{} ~{} -{} links={} db_total={:?}",
-                            snap.subscriptions_observed,
-                            snap.observed_resources_count,
-                            snap.observed_resource_groups_count,
-                            snap.inserted_count,
-                            snap.updated_count,
-                            snap.deleted_count,
-                            snap.links_upserted_count,
-                            snap.db_azure_resources_total
-                        );
+                        let delta = snap.inserted_count + snap.updated_count + snap.deleted_count;
+                        if delta > 0 {
+                            eprintln!(
+                                "[azure-inventory-observer] arm-fast delta: subs={} rgs={} +{} ~{} -{} db_total={:?}",
+                                snap.subscriptions_observed,
+                                snap.observed_resource_groups_count,
+                                snap.inserted_count,
+                                snap.updated_count,
+                                snap.deleted_count,
+                                snap.db_azure_resources_total
+                            );
+                        }
+                        delta > 0
                     }
                     Err(err) => {
-                        eprintln!("[azure-inventory-observer] sync error: {err}");
+                        eprintln!("[azure-inventory-observer] arm-fast error: {err}");
+                        false
+                    }
+                };
+
+                if last_deep.elapsed() >= deep_interval || fast_had_delta {
+                    match state.run_sync_lane(SyncLane::ArgDeep).await {
+                        Ok(snap) => {
+                            last_deep = Instant::now();
+                            let delta =
+                                snap.inserted_count + snap.updated_count + snap.deleted_count;
+                            if delta > 0 {
+                                eprintln!(
+                                    "[azure-inventory-observer] arg-deep delta: subs={} observed={} (rgs={}) +{} ~{} -{} db_total={:?}",
+                                    snap.subscriptions_observed,
+                                    snap.observed_resources_count,
+                                    snap.observed_resource_groups_count,
+                                    snap.inserted_count,
+                                    snap.updated_count,
+                                    snap.deleted_count,
+                                    snap.db_azure_resources_total
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            last_deep = Instant::now();
+                            eprintln!("[azure-inventory-observer] arg-deep error: {err}");
+                        }
                     }
                 }
-                tokio::time::sleep(interval).await;
+
+                tokio::time::sleep(fast_interval).await;
             }
         });
     }
@@ -395,6 +595,7 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
     Router::new()
         .route("/internal/inventory/observer/status", get(handle_observer_status))
         .route("/internal/inventory/observer/sync", post(handle_observer_sync))
+        .route("/internal/inventory/observer/stream", get(handle_observer_stream))
         .with_state(state)
 }
 
@@ -408,7 +609,7 @@ async fn handle_observer_status(
 async fn handle_observer_sync(
     State(state): State<AzureInventoryObserverState>,
 ) -> impl IntoResponse {
-    match state.run_sync_once().await {
+    match state.run_fast_sync_once().await {
         Ok(snap) => (StatusCode::OK, Json(json!({ "ok": true, "snapshot": snap }))),
         Err(err) => {
             let snap = state.snapshot.read().await.clone();
@@ -418,6 +619,52 @@ async fn handle_observer_sync(
             )
         }
     }
+}
+
+async fn handle_observer_stream(
+    State(state): State<AzureInventoryObserverState>,
+) -> impl IntoResponse {
+    let initial = state.snapshot.read().await.clone();
+    let initial_ev = InventoryStreamEvent {
+        event_kind: String::from("snapshot"),
+        lane: initial.last_sync_lane.clone(),
+        emitted_at: format_utc_rfc3339_now(),
+        delta_total: 0,
+        snapshot: initial,
+    };
+    let rx = state.subscribe();
+    let sse_stream = stream::unfold(
+        (Some(initial_ev), rx),
+        |(mut first, mut rx)| async move {
+            if let Some(ev) = first.take() {
+                let data = serde_json::to_string(&ev).unwrap_or_else(|_| String::from("{}"));
+                let sse_ev = Event::default().event(ev.event_kind).data(data);
+                return Some((Ok::<Event, Infallible>(sse_ev), (None, rx)));
+            }
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        let data =
+                            serde_json::to_string(&ev).unwrap_or_else(|_| String::from("{}"));
+                        let sse_ev = Event::default().event(ev.event_kind).data(data);
+                        return Some((Ok::<Event, Infallible>(sse_ev), (None, rx)));
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        },
+    );
+    (
+        [
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        Sse::new(sse_stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))),
+    )
 }
 
 /// Fail-closed ARM endpoint allowlist (SSRF defense).
@@ -1035,6 +1282,59 @@ async fn query_arg_paginated(
 struct ExistingRowMeta {
     neutral_type: String,
     fingerprint: String,
+    updated_recently: bool,
+}
+
+fn validate_arm_next_link(
+    next_link: &str,
+    allow_loopback_test: bool,
+) -> Result<String, &'static str> {
+    let trimmed = next_link.trim();
+    if trimmed.starts_with("https://management.azure.com/") {
+        return Ok(String::from(trimmed));
+    }
+    if allow_loopback_test
+        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
+    {
+        return Ok(String::from(trimmed));
+    }
+    Err("ARM nextLink rejected: origin is outside https://management.azure.com")
+}
+
+async fn list_arm_paginated(
+    initial_url: &str,
+    token: &str,
+    allow_loopback_test: bool,
+) -> Result<ArgQueryPageResult, String> {
+    let mut url = String::from(initial_url);
+    let mut all_rows = Vec::new();
+    let mut complete = false;
+
+    for _ in 0..ARM_LIST_MAX_PAGES {
+        let resp = send_arm_json(Method::GET, &url, token, None).await?;
+        if let Some(arr) = resp.get("value").and_then(Value::as_array) {
+            all_rows.extend(arr.iter().cloned());
+        }
+        let next = resp
+            .get("nextLink")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match next {
+            None => {
+                complete = true;
+                break;
+            }
+            Some(next_url) => {
+                url = validate_arm_next_link(next_url, allow_loopback_test)?;
+            }
+        }
+    }
+
+    Ok(ArgQueryPageResult {
+        rows: all_rows,
+        complete,
+    })
 }
 
 fn existing_row_fingerprint(row_props: &Value) -> String {
@@ -1068,39 +1368,97 @@ fn existing_row_fingerprint(row_props: &Value) -> String {
     compute_resource_fingerprint(name, ntype, &location, &rg_lower, state, tags, prov)
 }
 
-async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleReport, String> {
-    let dsn = config
-        .database_url
-        .as_deref()
-        .ok_or_else(|| String::from("FDAI_DATABASE_URL is not configured"))?;
-    let pg_cfg = PgConnectionConfig::from_dsn(dsn)?;
-    let arm_base = validate_arm_base_url(&config.arm_base_url, config.allow_loopback_test)?;
+#[derive(Clone, Copy, Debug)]
+struct CompletenessFlags {
+    resource_groups: bool,
+    subscriptions: bool,
+    resources: bool,
+    subnets: bool,
+    role_assignments: bool,
+    /// When true (ARM fast lane), never overwrite existing non-RG rows whose detailed
+    /// properties came from ARG; still insert new rows, update RGs, and tombstone deletions.
+    preserve_existing_resource_properties: bool,
+    /// When true (ARG deep lane), skip tombstoning rows updated within the last 5 minutes
+    /// so eventual ARG indexing lag never flickers rows just inserted by ARM fast lane.
+    skip_recent_tombstones: bool,
+}
 
-    let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
-    let imds_override = std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok();
-    let token = adapter
-        .acquire_bearer_token(AZURE_ARM_RESOURCE_SCOPE, imds_override.as_deref())
-        .await?;
+impl AzureInventoryObserverState {
+    async fn execute_arm_fast_cycle(&self, token: &str) -> Result<SyncCycleReport, String> {
+        let arm_base =
+            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
+        if subscriptions.is_empty() {
+            return Err(String::from(
+                "no enabled Azure subscriptions discovered for current identity",
+            ));
+        }
 
-    let subscriptions = if config.subscription_ids.is_empty() {
-        discover_enabled_subscriptions(&arm_base, &token).await?
-    } else {
-        config.subscription_ids.clone()
-    };
-    if subscriptions.is_empty() {
-        return Err(String::from(
-            "no enabled Azure subscriptions discovered for current identity",
-        ));
+        let mut all_rows: Vec<Value> = Vec::new();
+        let mut rgs_complete = true;
+        let mut res_complete = true;
+
+        for sub_id in &subscriptions {
+            let rg_url = format!(
+                "{arm_base}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
+            );
+            let rg_res =
+                list_arm_paginated(&rg_url, token, self.config.allow_loopback_test).await?;
+            rgs_complete &= rg_res.complete;
+            all_rows.extend(rg_res.rows);
+
+            let res_url =
+                format!("{arm_base}/subscriptions/{sub_id}/resources?api-version=2021-04-01");
+            match list_arm_paginated(&res_url, token, self.config.allow_loopback_test).await {
+                Ok(r) => {
+                    res_complete &= r.complete;
+                    all_rows.extend(r.rows);
+                }
+                Err(_) => {
+                    res_complete = false;
+                }
+            }
+        }
+
+        persist_observed_rows(
+            &self.config,
+            SyncLane::ArmFast,
+            &subscriptions,
+            &all_rows,
+            CompletenessFlags {
+                resource_groups: rgs_complete,
+                subscriptions: false,
+                resources: res_complete,
+                subnets: false,
+                role_assignments: false,
+                preserve_existing_resource_properties: true,
+                skip_recent_tombstones: false,
+            },
+        )
+        .await
     }
 
-    let containers = query_arg_paginated(&arm_base, &token, &subscriptions, RESOURCE_CONTAINERS_KQL)
-        .await?;
-    let resources =
-        query_arg_paginated(&arm_base, &token, &subscriptions, RESOURCES_KQL).await?;
-    // Role assignments require AuthorizationResources; tolerate partial RBAC read failure cleanly.
-    let role_assignments =
-        match query_arg_paginated(&arm_base, &token, &subscriptions, AUTHORIZATION_RESOURCES_KQL)
-            .await
+    async fn execute_arg_deep_cycle(&self, token: &str) -> Result<SyncCycleReport, String> {
+        let arm_base =
+            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
+        if subscriptions.is_empty() {
+            return Err(String::from(
+                "no enabled Azure subscriptions discovered for current identity",
+            ));
+        }
+
+        let containers =
+            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCE_CONTAINERS_KQL).await?;
+        let resources =
+            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCES_KQL).await?;
+        let role_assignments = match query_arg_paginated(
+            &arm_base,
+            token,
+            &subscriptions,
+            AUTHORIZATION_RESOURCES_KQL,
+        )
+        .await
         {
             Ok(res) => res,
             Err(_) => ArgQueryPageResult {
@@ -1109,17 +1467,50 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
             },
         };
 
+        let mut all_rows =
+            Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
+        all_rows.extend(containers.rows);
+        all_rows.extend(resources.rows);
+        all_rows.extend(role_assignments.rows);
+
+        persist_observed_rows(
+            &self.config,
+            SyncLane::ArgDeep,
+            &subscriptions,
+            &all_rows,
+            CompletenessFlags {
+                resource_groups: containers.complete,
+                subscriptions: containers.complete,
+                resources: resources.complete,
+                subnets: resources.complete,
+                role_assignments: role_assignments.complete,
+                preserve_existing_resource_properties: false,
+                skip_recent_tombstones: true,
+            },
+        )
+        .await
+    }
+}
+
+async fn persist_observed_rows(
+    config: &ObserverConfig,
+    lane: SyncLane,
+    subscriptions: &[String],
+    rows: &[Value],
+    flags: CompletenessFlags,
+) -> Result<SyncCycleReport, String> {
+    let dsn = config
+        .database_url
+        .as_deref()
+        .ok_or_else(|| String::from("FDAI_DATABASE_URL is not configured"))?;
+    let pg_cfg = PgConnectionConfig::from_dsn(dsn)?;
+
     let mut projected_by_id: BTreeMap<String, ProjectedResource> = BTreeMap::new();
     let mut links_set: BTreeMap<(String, String, String), ProjectedLink> = BTreeMap::new();
     let mut rg_count = 0_usize;
     let mut role_count = 0_usize;
 
-    for row in containers
-        .rows
-        .iter()
-        .chain(resources.rows.iter())
-        .chain(role_assignments.rows.iter())
-    {
+    for row in rows {
         let (recs, links) = project_arg_row(row);
         for rec in recs {
             if rec.neutral_type == "resource-group" {
@@ -1177,12 +1568,17 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
         let eq_lit = pg_quote_literal(scope);
         let like_lit = pg_quote_literal(&format!("{scope}/%"));
         let sql = format!(
-            "SELECT id, properties::text FROM ontology_resource \
+            "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
+             FROM ontology_resource \
              WHERE object_type = 'Resource' AND (id = {eq_lit} OR id LIKE {like_lit})"
         );
         let res = client.simple_query(&sql).await?;
         for row in res.rows {
             if let (Some(Some(id)), Some(Some(props_raw))) = (row.first(), row.get(1)) {
+                let is_recent = row
+                    .get(2)
+                    .and_then(|v| v.as_deref())
+                    .is_some_and(|s| matches!(s.trim(), "t" | "true" | "TRUE" | "1"));
                 if let Ok(props_val) = serde_json::from_str::<Value>(props_raw) {
                     let ntype = props_val
                         .get("type")
@@ -1195,6 +1591,7 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
                         ExistingRowMeta {
                             neutral_type: ntype,
                             fingerprint: fp,
+                            updated_recently: is_recent,
                         },
                     );
                 }
@@ -1208,6 +1605,11 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
         match existing.get(&rec.neutral_id) {
             None => to_insert.push(rec),
             Some(prev) => {
+                if flags.preserve_existing_resource_properties
+                    && rec.neutral_type != "resource-group"
+                {
+                    continue;
+                }
                 if prev.fingerprint != rec.compare_fingerprint {
                     to_update.push(rec);
                 }
@@ -1215,23 +1617,28 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
         }
     }
 
-    // Strictly bounded tombstone detection: only delete rows whose authoritative table succeeded completely.
+    // Strictly bounded tombstone detection: only delete rows whose authoritative lane succeeded completely.
     let mut to_delete: Vec<(String, String, String)> = Vec::new();
     for (existing_id, meta) in &existing {
         if projected_by_id.contains_key(existing_id) {
             continue;
         }
+        if flags.skip_recent_tombstones && meta.updated_recently {
+            continue;
+        }
         let ntype = meta.neutral_type.as_str();
-        let eligible = if ntype == "resource-group" || ntype == "subscription" {
-            containers.complete
+        let eligible = if ntype == "resource-group" {
+            flags.resource_groups
+        } else if ntype == "subscription" {
+            flags.subscriptions
         } else if ntype == "authorization.role-assignment" {
-            role_assignments.complete
+            flags.role_assignments
         } else if ntype == "network.subnet" {
-            resources.complete
+            flags.subnets
         } else if NON_TOP_LEVEL_RESOURCE_TYPES.contains(&ntype) {
             false
         } else {
-            resources.complete
+            flags.resources
         };
         if eligible {
             let scope_ref = existing_id
@@ -1244,7 +1651,7 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
     }
 
     let now_iso = format_utc_rfc3339_now();
-    let run_rev = format!("azure-arg-sync:{}", current_unix_ms());
+    let run_rev = format!("azure-{}:{}", lane.as_str(), current_unix_ms());
     let mut journal_entries_written = 0_usize;
     let mut links_upserted_count = 0_usize;
 
@@ -1388,6 +1795,7 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
 
     let status_val = json!({
         "source": OBSERVER_SOURCE_IDENTITY,
+        "lane": lane.as_str(),
         "synced_at": now_iso,
         "subscriptions_observed": subscriptions.len(),
         "observed_resources_count": projected_by_id.len(),
@@ -1400,9 +1808,9 @@ async fn execute_live_sync_cycle(config: &ObserverConfig) -> Result<SyncCycleRep
         "journal_entries_written": journal_entries_written,
         "db_azure_resources_total": db_azure_resources_total,
         "db_resource_groups_total": db_resource_groups_total,
-        "containers_complete": containers.complete,
-        "resources_complete": resources.complete,
-        "role_assignments_complete": role_assignments.complete,
+        "resource_groups_complete": flags.resource_groups,
+        "resources_complete": flags.resources,
+        "role_assignments_complete": flags.role_assignments,
     });
     let status_lit = pg_quote_literal(&status_val.to_string());
     let kv_key_lit = pg_quote_literal(OBSERVER_STATUS_KV_KEY);
@@ -1555,6 +1963,14 @@ mod tests {
         assert!(validate_arm_base_url("https://evil.example.com", false).is_err());
         assert!(validate_arm_base_url("http://127.0.0.1:18080", false).is_err());
         assert!(validate_arm_base_url("http://127.0.0.1:18080", true).is_ok());
+
+        assert!(validate_arm_next_link(
+            "https://management.azure.com/subscriptions/abc/resourcegroups?api-version=2021-04-01&$skiptoken=xyz",
+            false
+        ).is_ok());
+        assert!(validate_arm_next_link("https://evil.example.com/next", false).is_err());
+        assert!(validate_arm_next_link("http://127.0.0.1:18080/next", false).is_err());
+        assert!(validate_arm_next_link("http://127.0.0.1:18080/next", true).is_ok());
     }
 
     #[test]
