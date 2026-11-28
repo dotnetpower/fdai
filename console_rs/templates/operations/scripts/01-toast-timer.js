@@ -225,7 +225,7 @@
         "observer.deployment.refreshed": { badge: "관측기 갱신", verb: "관측 에이전트 배포 상태 갱신", tone: "live" },
         "handover.readiness.observed": { badge: "인수인계 점검", verb: "운영 담당자 준비 상태 확인", tone: "live" },
         "startup_readiness.audit_probe": { badge: "기동 점검", verb: "제어 평면 감사 연결 점검", tone: "live" },
-        "audit.record": { badge: "감사 원장 기록", verb: "변경·관측 이력 원장 기록", tone: "live" },
+        "audit.record": { badge: "운영 이력 기록", verb: "변경·관측 이력 원장 기록", tone: "live" },
         "runtime.operational-state-recorded": { badge: "운영 상태 기록", verb: "운영 상태 전이 기록 완료", tone: "live" },
       };
       const reasonMap = {
@@ -306,9 +306,9 @@
         footerLinks: isHilEv && ev.approval_id
           ? [
               { label: "승인 요청에서 바로 검토 →", href: buildPanelItemUrl("hil-queue", ev.approval_id) },
-              { label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", id) },
+              { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) },
             ]
-          : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", id) }],
+          : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) }],
         techFacts: [
           ...(evSum.techRows || []),
           ev.resource_type ? ["원본 리소스 유형", ev.resource_type] : null,
@@ -590,9 +590,9 @@
       "upsert": "리소스 상태 갱신",
       "delete": "리소스 삭제 감지",
       "transition": "운영 상태 전이",
-      "hil.requested": "사람 승인 요청",
-      "hil.approval": "사람 승인 요청",
-      "hil.approved": "사람 승인 완료",
+      "hil.requested": "담당자 승인 요청",
+      "hil.approval": "담당자 승인 요청",
+      "hil.approved": "담당자 승인 완료",
       "hil.rejected": "승인 요청 거절",
       "incident.open": "운영 장애 등록",
       "live-pulse": "실시간 관측 갱신",
@@ -704,7 +704,7 @@
       if (low === "thor") return "격리 실행기 (Thor)";
       if (low === "mimir") return "원인 분석 (Mimir)";
       if (low === "vidar") return "효과 검증기 (Vidar)";
-      if (low === "saga") return "감사 원장 (Saga)";
+      if (low === "saga") return "운영 이력 (Saga)";
       if (low === "odin") return "제어 루프 엔진 (Odin)";
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
         return window.fdaiV4Humanize.actor(s);
@@ -823,8 +823,8 @@
     const OPS_PROBE_KO = {
       "catalog semantic runtime": "시맨틱 카탈로그 런타임",
       "catalog load": "카탈로그 적재 점검",
-      "audit log write": "감사 원장 기록 점검",
-      "audit hash chain": "감사 원장 해시 체인 점검",
+      "audit log write": "운영 이력 기록 점검",
+      "audit hash chain": "운영 이력 해시 체인 점검",
       "postgres connectivity": "PostgreSQL 데이터베이스 연결",
       "database connectivity": "데이터베이스 연결 점검",
       "state store": "상태 저장소 연결 점검",
@@ -992,8 +992,8 @@
       const s = String(raw || "").trim();
       if (!s) return "기동 준비 프로브";
       const low = s.toLowerCase();
-      if (low.includes("audit") && low.includes("chain")) return "감사 원장 해시 체인 점검";
-      if (low.includes("audit") && low.includes("append")) return "감사 원장 기록 점검";
+      if (low.includes("audit") && low.includes("chain")) return "운영 이력 해시 체인 점검";
+      if (low.includes("audit") && low.includes("append")) return "운영 이력 기록 점검";
       if (low.includes("postgres") || low.includes("database") || low.includes("state_store")) return "데이터베이스 연결 점검";
       if (low.includes("event") || low.includes("broker") || low.includes("redpanda")) return "이벤트 버스 연결 점검";
       if (low.includes("scope")) return "모니터링 유효 범위 점검";
@@ -1011,7 +1011,7 @@
       const targetKo = hRes(ev?.target || ev?.resource_type);
       const modeKo = ev?.mode ? hMode(ev.mode) : "";
       return {
-        title: targetKo && targetKo !== "관측 대상" ? `${targetKo} — ${actionKo}` : actionKo,
+        title: targetKo && targetKo !== "관측 대상" ? `${targetKo}: ${actionKo}` : actionKo,
         actorKo,
         actionKo,
         targetKo,

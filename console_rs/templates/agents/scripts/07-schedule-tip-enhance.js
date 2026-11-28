@@ -231,15 +231,36 @@
       const kind = String(actionKind || "").trim().toLowerCase();
       if (low === "fdai.core.control_loop") return "Forseti";
       if (low === "fdai.measurement" || low === "fdai.delivery.observation_campaign") return "Heimdall";
+      if (low === "fdai.delivery.azure_inventory_observer" || low === "fdai.delivery.inventory_delta") return "Huginn";
+      if (low === "fdai.delivery.ontology_projection" || low === "fdai.ontology.writer") return "Muninn";
       if (low === "fdai.core.rca") return "Norns";
       if (low === "fdai.core.hil_resume" || low === "fdai.core.hil_resume.load_control") return "Var";
       if (low === "handover-readiness-observer" || low === "runtime.startup") return "Odin";
+      if (low === "fdai-aks-observer-provision-executor") {
+        if (kind.includes("image.verify") || kind.includes("security")) return "Vidar";
+        return "Thor";
+      }
+      if (low === "local-console-operator") {
+        if (kind.startsWith("hil.")) return "Var";
+        if (kind.includes("plan.")) return "Odin";
+        return "Saga";
+      }
+      if (low === "console-v4-operator") {
+        return kind.startsWith("hil.") ? "Var" : "Saga";
+      }
       if (low === "fdai.system") {
         if (kind.startsWith("mimir.")) return "Mimir";
         if (kind.startsWith("decision-evidence.")) return "Muninn";
         if (kind.startsWith("observer.")) return "Huginn";
         return "Odin";
       }
+      if (kind.startsWith("hil.")) return "Var";
+      if (kind.startsWith("aks_observer.image.verify")) return "Vidar";
+      if (kind.startsWith("aks_observer.bundle.") || kind.startsWith("aks_observer.job.")) return "Thor";
+      if (kind.startsWith("aks_observer.plan.")) return "Odin";
+      if (kind.startsWith("azure.resource_graph.") || kind.startsWith("inventory.")) return "Huginn";
+      if (kind.startsWith("ontology.")) return "Muninn";
+      if (kind.startsWith("settings.")) return "Saga";
       return null;
     }
 
@@ -514,7 +535,7 @@
         stopLiveSyncClock();
         updateLivePulseBanner(
           "not-measured",
-          "실시간 판테온 동기화 대기 · 미측정 (DB/상위 미연결 — 0 대체 금지)",
+          "실시간 판테온 동기화 대기 · 미측정 (DB/상위 미연결: 0 대체 금지)",
           "PostgreSQL 미연결",
           false
         );
@@ -526,7 +547,6 @@
       const rawActor = ev && ev.actor ? String(ev.actor) : "";
       const rawAction = ev && ev.action_kind ? String(ev.action_kind) : "";
       const canonAgent = mapActorToPantheon(rawActor, rawAction);
-      if (canonAgent) liveRecentActiveAgents.add(canonAgent);
       const copy = H.composeIncidentCopy({
         agent: canonAgent || "",
         actor: rawActor,
@@ -545,6 +565,9 @@
         lastObservedAuditSeq = seq;
       }
       const isNewDelta = delta > 0 || seqAdvanced;
+      if (isNewDelta && canonAgent) {
+        liveRecentActiveAgents.add(canonAgent);
+      }
 
       lastLiveSyncMeta = {
         rxAt: Date.now(),
@@ -559,20 +582,19 @@
         undefined,
         isNewDelta
       );
-      pushLiveBriefing(canonAgent || actorShort, copy.headline);
+      if (isNewDelta) {
+        pushLiveBriefing(canonAgent || actorShort, copy.headline);
+      }
       renderLiveSyncClockMeta();
 
       syncConstellationSvgModeAndDots();
-      Shimmer.bg(document.getElementById("agLiveBoundaryBadge"), 900);
-      shimmerActivitySurface(isNewDelta);
+      if (isNewDelta) {
+        Shimmer.bg(document.getElementById("agLiveBoundaryBadge"), 900);
+        shimmerActivitySurface(true);
+      }
 
       if (isNewDelta && canonAgent && ev) {
         pulseAgentSurface(canonAgent, ev);
-      } else if (canonAgent) {
-        const activeCard = document.querySelector(`#agPaneCards [data-ag-card="${CSS.escape(canonAgent)}"]`);
-        const activeRow = document.querySelector(`#agRosterList [data-ag-pick="${CSS.escape(canonAgent)}"]`);
-        if (activeCard) Shimmer.border(activeCard, 900);
-        if (activeRow) Shimmer.bg(activeRow, 900);
       }
       if (isNewDelta) {
         refreshOnAuditDelta();
@@ -714,8 +736,8 @@
             const isNewDelta = delta > 0 || seqAdvanced;
             if (latestRec) {
               const canon = mapActorToPantheon(latestRec.canonical_agent || latestRec.actor, latestRec.action_kind);
-              if (canon) liveRecentActiveAgents.add(canon);
               if (isNewDelta && canon) {
+                liveRecentActiveAgents.add(canon);
                 pulseAgentSurface(canon, latestRec);
               }
               const copy = H.composeIncidentCopy({
@@ -902,6 +924,7 @@
       liveSummaryCache = data;
       const pAct = data.pantheon_activity || {};
       const tzLabel = getLocalTzLabel();
+      const recent24hSet = new Set();
       AGENTS.forEach((a) => {
         const rec = pAct[a.name];
         if (!rec) {
@@ -910,6 +933,8 @@
           a.tone = "neutral";
           a.observed = false;
           a.liveEventCount = null;
+          a.lastSeenEpochMs = 0;
+          a.recent24h = false;
           a.liveModes = [];
           a.liveRecentActions = [];
           a.since = "—";
@@ -923,10 +948,13 @@
         a.tone = meta.tone;
         a.observed = rec.observed !== false;
         a.liveEventCount = Number(rec.event_count || 0);
+        a.recent24h = Boolean(rec.recent_24h);
+        if (a.recent24h) recent24hSet.add(a.name);
         a.liveModes = Array.isArray(rec.modes) ? rec.modes : [];
         a.liveRecentActions = Array.isArray(rec.top_actions) ? rec.top_actions : [];
         if (a.liveEventCount > 0) {
           const tsMs = parseEventEpochMs(rec);
+          a.lastSeenEpochMs = tsMs != null ? tsMs : 0;
           a.since = tsMs != null ? H.timestamp(tsMs) : (rec.last_seen_at ? H.timestamp(rec.last_seen_at) : "—");
           a.rawIncidentKey = rec.latest_action_kind || "";
           const copy = H.composeIncidentCopy({
@@ -949,6 +977,7 @@
             ? `${copy.headline} · 누적 ${a.liveEventCount.toLocaleString()}건 (${modeLabel})`
             : `누적 관측 ${a.liveEventCount.toLocaleString()}건 · ${copy.actionKo} · ${modeLabel}`;
         } else {
+          a.lastSeenEpochMs = 0;
           a.since = "기록 없음";
           a.rawIncidentKey = "";
           a.incidentLabel = "활동 없음 · 대기";
@@ -958,6 +987,19 @@
           a.work = "최근 관측된 활동이 없어 대기 중입니다.";
         }
       });
+      if (recent24hSet.size > 0) {
+        liveRecentActiveAgents.clear();
+        recent24hSet.forEach((nm) => liveRecentActiveAgents.add(nm));
+      }
+      // On initial Live load (before any manual selection or deep-link), focus the most recently active agent
+      if (!agState.userPicked && !new URLSearchParams(window.location.search).get("item")) {
+        const freshest = [...AGENTS]
+          .filter((x) => (x.liveEventCount || 0) > 0)
+          .sort((x, y) => ((y.lastSeenEpochMs || 0) - (x.lastSeenEpochMs || 0)) || ((y.liveEventCount || 0) - (x.liveEventCount || 0)))[0];
+        if (freshest) {
+          agState.selected = freshest.name;
+        }
+      }
       const auditTotal = Number(data.audit_total || 0);
       updateLiveBoundaryBadge(
         "measured",
@@ -967,11 +1009,11 @@
       renderAgentsPanel();
       renderOrgInspector(orgState.selected);
       hydrateAgentNodeTooltips();
-      // Seed hover popover with top active agents on first summary load
+      // Seed hover popover with the most recently active agents on first summary load
       if (liveRecentBriefings.length === 0) {
         const topActive = AGENTS
           .filter((x) => (x.liveEventCount || 0) > 0)
-          .sort((x, y) => (y.liveEventCount || 0) - (x.liveEventCount || 0))
+          .sort((x, y) => ((y.lastSeenEpochMs || 0) - (x.lastSeenEpochMs || 0)) || ((y.liveEventCount || 0) - (x.liveEventCount || 0)))
           .slice(0, 3);
         topActive.reverse().forEach((x) => {
           pushLiveBriefing(x.name, x.incidentLabel || x.work);
@@ -1009,16 +1051,19 @@
       a.liveEventCount = Number(la.event_count || 0);
       a.observed = la.observed !== false;
       const tsMs = parseEventEpochMs(la);
+      if (tsMs != null) a.lastSeenEpochMs = tsMs;
       a.since = tsMs != null ? H.timestamp(tsMs) : (la.last_seen_at ? H.timestamp(la.last_seen_at) : "기록 없음");
       a.liveModes = Array.isArray(la.modes) ? la.modes : [];
       if (Array.isArray(la.items)) {
-        a.liveRecentActions = la.items.slice(0, 5);
+        const recentItems = la.items.slice(0, 5);
+        a.liveRecentItems = recentItems;
+        agentRecentCache.set(agentName, { ts: Date.now(), items: recentItems });
       }
       if (orgState.selected === agentName) {
-        renderOrgInspector(agentName);
+        renderOrgInspector(agentName, { skipFetch: true });
       }
       if (agState.selected === agentName) {
-        renderAgentsInspector(agentName);
+        renderAgentsInspector(agentName, { skipFetch: true });
       }
     }
 

@@ -893,7 +893,7 @@
           renderLiveBridgeBadge();
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
-          badge.setAttribute("data-ut-body", "실시간 운영 감사 원장과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          badge.setAttribute("data-ut-body", "실시간 운영 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
           if (d.data && Array.isArray(d.data.available_scopes)) {
             applyLiveScopesToSelects(d.data.available_scopes, d.data.ontology_resource_count);
           }
@@ -906,7 +906,7 @@
         } else if (!opts.fromPulse) {
           setBadge(badge, "neutral", "실측 대기 · 미측정");
           badge.setAttribute("data-ut-val", "미측정");
-          badge.setAttribute("data-ut-body", (d.reason || "운영자 서비스 오프라인 또는 미인증") + " — 미측정 항목을 0으로 대체하지 않습니다.");
+          badge.setAttribute("data-ut-body", (d.reason || "운영자 서비스 오프라인 또는 미인증") + ": 미측정 항목을 0으로 대체하지 않습니다.");
           syncStreamingIndicators(false);
           renderPanelNotMeasured(targetPanel, d.reason || "실측 원천 미연결 (not-measured)");
         }
@@ -1122,7 +1122,7 @@
         if (rec) {
           return "감사 기록 #" + rec.seq + " (" + rec.title + " · 대상: " + (rec.targetLabel || rec.target || "미지정") + " · 주체: " + rec.actor + " · 상태: " + rec.status + ")의 발생 배경과 후속 확인 사항을 요약해 줘.";
         }
-        return "현재 감사 원장의 최근 운영 이벤트와 무결성 상태를 요약해 줘.";
+        return "현재 운영 이력의 최근 운영 이벤트와 무결성 상태를 요약해 줘.";
       }
       if (panel === "trace") {
         var tr = TRACES[traceState.id] || TRACES[Object.keys(TRACES)[0]];

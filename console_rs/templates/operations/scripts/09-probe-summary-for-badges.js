@@ -934,26 +934,26 @@
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
             const partialMsg = sh.length
-              ? `부분 관측 범위 — 연결 소스 ${okSrc}개 · 지연/미수집 ${unmSrc}개 (미수집 소스는 0으로 대체하지 않습니다).`
-              : "일부 수집기만 연결됨 — 미수집 소스는 0으로 대체하지 않습니다.";
+              ? `부분 관측 범위: 연결 소스 ${okSrc}개 · 지연/미수집 ${unmSrc}개 (미수집 소스는 0으로 대체하지 않습니다).`
+              : "일부 수집기만 연결됨: 미수집 소스는 0으로 대체하지 않습니다.";
             updateLiveMeasurementBar("partial", url, partialMsg, "sre", src, panelId);
           } else {
             hydratedPanels.delete(panelId);
-            clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결 — 미측정 (0 대체 금지)");
-            updateLiveMeasurementBar("not-measured", url, "운영 제어 서비스 및 DB 미연결 — 미측정 항목을 0으로 대체하지 않습니다.", "neutral", src, panelId);
+            clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)");
+            updateLiveMeasurementBar("not-measured", url, "운영 제어 서비스 및 DB 미연결: 미측정 항목을 0으로 대체하지 않습니다.", "neutral", src, panelId);
           }
         } else {
           hydratedPanels.delete(panelId);
           const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
-          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}) — 다시 시도하거나 Sample 모드로 체험하세요.`);
-          updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}) — 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
+          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 Sample 모드로 체험하세요.`);
+          updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
         }
       } catch (err) {
         if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
         console.warn("[fdai-ops] panel probe/hydrate error:", panelId, err);
         hydratedPanels.delete(panelId);
         clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
-        updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류 — 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);
+        updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류: 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);
       } finally {
         if (panelEl) panelEl.removeAttribute("aria-busy");
       }

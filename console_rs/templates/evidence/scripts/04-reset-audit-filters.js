@@ -104,7 +104,7 @@
           fetchLiveAudit({ append: false });
           setTimeout(function () { btn.removeAttribute("aria-busy"); }, 420);
           flashButtonFeedback(btn, "갱신됨 ✓", 1500);
-          showToast("감사 원장과 무결성 상태를 최신화했습니다.");
+          showToast("운영 이력과 무결성 상태를 최신화했습니다.");
         } else {
           renderAuditList();
           flashButtonFeedback(btn, "갱신됨 ✓", 1500);
@@ -276,22 +276,22 @@
         ticks: ["0ms", "1.2s", "2.4s", "3.6s", "4.8s"], defaultSpan: 3,
         lifecycle: [
           { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "통과", current: false },
-          { step: "3. 사람 승인", state: "대기 (HIL-8841)", current: true }, { step: "4. 실행", state: "예정", current: false },
+          { step: "3. 담당자 승인", state: "대기 (HIL-8841)", current: true }, { step: "4. 실행", state: "예정", current: false },
           { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
         ],
         spans: [
           { seq: 86640, name: "1. 관측 수집", actor: "Heimdall", icon: "/agent-icons/heimdall.svg", left: 0, width: 12, color: "var(--sig-live)", offset: "+0ms", dur: "340ms", tier: "T0 · Enforce", status: "완료", lineageKey: "input", body: "Azure Monitor에서 prod-aks-02 CPU P95 94.2%와 pg-orders-kr 활성 커넥션 98/100을 12초 신선도로 수집했습니다.", auditSeq: 86640 },
           { seq: 86640, name: "2. 규칙 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 11, width: 17, color: "var(--sig-live)", offset: "+340ms", dur: "640ms", tier: "T0/T1 · Enforce", status: "매칭 통과", lineageKey: "rule", body: "결정론적 규칙 rule.aks.cpu_saturation.v3(5분간 CPU P95 > 90%)가 LLM 호출 없이 매칭되었습니다.", auditSeq: 86640 },
           { seq: 86640, name: "3. 온톨로지 해석", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 27, width: 21, color: "var(--sig-auto)", offset: "+980ms", dur: "920ms", tier: "T1 · Enforce", status: "관계 해석", lineageKey: "ontology", body: "AKSCluster(prod-aks-02) -> DEPENDS_ON -> Postgres(pg-orders-kr) 및 SERVES -> checkout-api 2-Hop 의존성을 확인했습니다.", auditSeq: 86640 },
-          { seq: 86641, name: "4. 위험 판정", actor: "Var", icon: "/agent-icons/var.svg", left: 47, width: 25, color: "var(--sig-sre)", offset: "+1.9s", dur: "1.2s", tier: "T1 · A3 승인 필요", status: "승인 분기", lineageKey: "decision", body: "노드풀 3->5 증설은 영향 반경 > 3 노드(고위험 A3)에 해당해 사람 승인 필수 판정을 내리고 감사 #86641을 봉인했습니다.", auditSeq: 86641 },
+          { seq: 86641, name: "4. 위험 판정", actor: "Var", icon: "/agent-icons/var.svg", left: 47, width: 25, color: "var(--sig-sre)", offset: "+1.9s", dur: "1.2s", tier: "T1 · A3 승인 필요", status: "승인 분기", lineageKey: "decision", body: "노드풀 3->5 증설은 영향 반경 > 3 노드(고위험 A3)에 해당해 담당자 승인 필수 판정을 내리고 감사 #86641을 봉인했습니다.", auditSeq: 86641 },
           { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "HIL-8841 · Enforce", status: "대기", lineageKey: "audit", body: "승인 요청 HIL-8841이 등록되었습니다. 침묵 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
-          { seq: 86641, name: "6. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 89, width: 11, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정 · 미실행", status: "미실행", lineageKey: "audit", body: "사람 승인과 Thor 실행 완료 후 Vidar가 독립 메트릭으로 정상 회복 여부를 확인합니다.", auditSeq: 86641 }
+          { seq: 86641, name: "6. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 89, width: 11, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정 · 미실행", status: "미실행", lineageKey: "audit", body: "담당자 승인과 Thor 실행 완료 후 Vidar가 독립 메트릭으로 정상 회복 여부를 확인합니다.", auditSeq: 86641 }
         ],
         lineage: [
           { key: "input", stage: "(입력)", title: "Azure Monitor Metric · prod-aks-02 CPU 94.2%", meta: "12초 전 수집 · heimdall-poller" },
           { key: "rule", stage: "(규칙)", title: "rule.aks.cpu_saturation.v3 [결정론적 매칭]", meta: "cpu_p95 > 90% for 5m · T0/T1" },
           { key: "ontology", stage: "(온톨로지)", title: "AKSCluster(prod-aks-02) -> Postgres(pg-orders-kr)", meta: "Muninn 스냅샷 v14 · 관계 6,842 검증" },
-          { key: "decision", stage: "(판정)", title: "Var RiskGate -> 고위험(A3) 사람 승인 필수", meta: "7대 안전장치: 롤백·잠금·사전검증 충족" },
+          { key: "decision", stage: "(판정)", title: "Var RiskGate -> 고위험(A3) 담당자 승인 필수", meta: "7대 안전장치: 롤백·잠금·사전검증 충족" },
           { key: "audit", stage: "(감사)", title: "Saga 원장 #86641 · HIL-8841 봉인", meta: "sha256:9f4a...c10e · 결손 0건" }
         ]
       },
@@ -301,7 +301,7 @@
         ticks: ["0ms", "600ms", "1.2s", "1.8s", "2.4s"], defaultSpan: 1,
         lifecycle: [
           { step: "1. 제안", state: "완료", current: false }, { step: "2. 정책 평가", state: "차단(승인)", current: false },
-          { step: "3. 사람 승인", state: "대기 (HIL-8839)", current: true }, { step: "4. 실행", state: "예정", current: false },
+          { step: "3. 담당자 승인", state: "대기 (HIL-8839)", current: true }, { step: "4. 실행", state: "예정", current: false },
           { step: "5. 독립 관측", state: "예정", current: false }, { step: "6. 종결", state: "예정", current: false }
         ],
         spans: [
@@ -432,7 +432,7 @@
     function renderTrace() {
       if (window.fdaiTip) window.fdaiTip.hide();
       if (isEvidenceLiveMode() && livePanelStatus.trace === "loading") {
-        renderTraceEmpty("실행 추적 불러오는 중...", "워크플로와 감사 원장에서 단계별 실행 흐름을 조회하고 있습니다.", "실측 조회 중");
+        renderTraceEmpty("실행 추적 불러오는 중...", "워크플로와 운영 이력에서 단계별 실행 흐름을 조회하고 있습니다.", "실측 조회 중");
         return;
       }
       if (isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
@@ -443,7 +443,7 @@
       var trKeys = Object.keys(TRACES);
       var tr = TRACES[traceState.id] || TRACES[trKeys[0]];
       if (!tr) {
-        renderTraceEmpty("수집된 실행 추적 기록 없음", "현재 워크플로 및 감사 원장에 조회된 실행 추적 사건이 없습니다.", "수집된 데이터 없음");
+        renderTraceEmpty("수집된 실행 추적 기록 없음", "현재 워크플로 및 운영 이력에 조회된 실행 추적 사건이 없습니다.", "수집된 데이터 없음");
         return;
       }
       if (!TRACES[traceState.id] && trKeys[0]) traceState.id = trKeys[0];
@@ -460,7 +460,7 @@
       setBadge(document.getElementById("evTraceModeBadge"), tr.badgeTone || "live", tr.badge);
       document.getElementById("evTraceTitle").textContent = hzClean(tr.title);
       var activeStatusLead = activeSpan ? (activeSpan.status || "기록됨") : "확인 중";
-      document.getElementById("evTraceSub").textContent = "총 " + tr.spans.length + "단계 · 소요 " + tr.duration + " · 현재 단계 상태: " + activeStatusLead + " — 단계를 누르면 근거가 연동됩니다.";
+      document.getElementById("evTraceSub").textContent = "총 " + tr.spans.length + "단계 · 소요 " + tr.duration + " · 현재 단계 상태: " + activeStatusLead + ": 단계를 누르면 근거가 연동됩니다.";
       document.getElementById("evTraceTarget").textContent = hzClean(hzResourceType(tr.target));
       document.getElementById("evTraceResIcon").src = safeAssetSrc(tr.targetIcon || "/azure-icons/monitor.svg");
       document.getElementById("evTraceTicks").replaceChildren.apply(
@@ -605,7 +605,7 @@
           ];
           if (activeSpan.rawStepId) traceTechRows.push(makeTechRow("원본 단계 ID", activeSpan.rawStepId));
           traceTechRows.push(
-            makeTechRow("연결 감사 원장 번호", activeSpan.auditSeq ? ("#" + activeSpan.auditSeq) : "—"),
+            makeTechRow("연결 운영 이력 번호", activeSpan.auditSeq ? ("#" + activeSpan.auditSeq) : "—"),
             makeTechRow("기록 시각 (로컬)", activeSpan.recordedAt ? hzTimestamp(activeSpan.recordedAt) : "—"),
             makeTechRow("기록 시각 (UTC 원본)", activeSpan.recordedAt || "—")
           );
@@ -653,7 +653,7 @@
           if (targetAuditItem) applyDeepLinkForPanel("audit", targetAuditItem);
         }
       }, [
-        mk("span", { text: "감사 원장에서 상세 확인" }),
+        mk("span", { text: "운영 이력에서 상세 확인" }),
         mk("span", { text: "→" })
       ]);
       var rcaLinkBtn = mk("a", {
@@ -828,7 +828,7 @@
           { id: "ex-2", title: "nightly-backup-job (시간대 겹침 · IO 정상)", reason: "스토리지 IOPS 및 지연 지표가 정상 범위(1.4ms)로 유지되어 원인에서 배제했습니다." }
         ],
         citations: [
-          { label: "1. 배포 Rev#4810 감사 원장 #86605", tab: "audit" },
+          { label: "1. 배포 Rev#4810 운영 이력 #86605", tab: "audit" },
           { label: "2. pg_active_conn 98/100 실행 추적 스팬", tab: "trace" },
           { label: "3. ORDERS -> PG_ORDERS 온톨로지 관계", href: "/governance/ontology" },
           { label: "4. checkout-api 503 관측 스냅샷 #86640", tab: "audit" }
@@ -840,7 +840,7 @@
           { label: "RCA 보고서 프리뷰 열기", tab: "reports" }
         ],
         abstainedTitle: "보류 가설 #2 · 네트워크 패킷 손실 가능성",
-        abstainedBody: "신뢰도: 데이터 없음 (미수집 · 0 대체 금지) — AKS-DB 구간 패킷 손실 원천 지표가 미연결 상태여서 추측하지 않고 명시적으로 보류했습니다."
+        abstainedBody: "신뢰도: 데이터 없음 (미수집 · 0 대체 금지): AKS-DB 구간 패킷 손실 원천 지표가 미연결 상태여서 추측하지 않고 명시적으로 보류했습니다."
       },
       "rca-439": {
         title: "RCA-2026-439 · prod-aks-02 간헐적 응답 지연 (근거 부족으로 보류됨)",
@@ -869,7 +869,7 @@
           { label: "AI 채팅으로 추가 관측 체크리스트 질의", chat: true }
         ],
         abstainedTitle: "주 가설 보류 상태 (Abstained)",
-        abstainedBody: "신뢰도: 데이터 없음 (미수집 · unavailable) — 헌법 제6조(근거 중심 원칙)에 따라 근거가 불충분한 가설은 추측해 확정하지 않습니다."
+        abstainedBody: "신뢰도: 데이터 없음 (미수집 · unavailable): 헌법 제6조(근거 중심 원칙)에 따라 근거가 불충분한 가설은 추측해 확정하지 않습니다."
       }
     };
 

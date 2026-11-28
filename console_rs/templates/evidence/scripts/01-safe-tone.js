@@ -309,7 +309,7 @@
       "fdai.measurement": "관측 수집기 (Heimdall)",
       "fdai.core.hil_resume": "승인 워크플로 (Var)",
       "fdai.core.control_loop": "제어 루프 엔진 (Odin)",
-      "saga": "감사 원장 (Saga)"
+      "saga": "운영 이력 (Saga)"
     };
     var LOCAL_ACTION_KO = {
       "remediate.tag-add": "필수 태그 자동 추가",
@@ -409,7 +409,7 @@
       if (low.indexOf("config_drift control violated") === 0 || low.indexOf(".rego") !== -1) {
         return "구성 기준선 이탈(Config Drift) 정책 위반이 감지되었습니다.";
       }
-      if (low === "hil") return "사람 승인 필요";
+      if (low === "hil") return "담당자 승인 필요";
       if (low === "deny" || low === "block") return "정책 차단";
       if (low === "allow") return "허용";
       if (low === "abstain") return "판단 보류";
@@ -1184,7 +1184,7 @@
       }
       function humanizePdfAgentOwner(owner) {
         var roleMap = {
-          Saga: "Saga · 감사 원장",
+          Saga: "Saga · 운영 이력",
           Odin: "Odin · 자율 통제",
           Var: "Var · 위험 평가",
           Heimdall: "Heimdall · 장애 탐지",

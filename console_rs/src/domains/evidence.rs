@@ -1955,7 +1955,7 @@ mod tests {
         assert_eq!(cat, "approval");
         assert_eq!(
             title,
-            "가상 머신 필수 environment 태그 기준 — 필수 태그 자동 추가 승인 요청"
+            "가상 머신 필수 environment 태그 기준: 필수 태그 자동 추가 승인 요청"
         );
         assert!(summary.contains("fdai-ci-worker-docker-02eab480"));
         assert!(!summary.contains("구독 전체"));
@@ -1986,7 +1986,7 @@ mod tests {
         );
         assert_eq!(
             gate_title,
-            "가상 머신 필수 environment 태그 기준 — 위험 평가 결과 사람 승인 필요"
+            "가상 머신 필수 environment 태그 기준: 위험 평가 결과 담당자 승인 필요"
         );
         assert!(gate_summary.contains("fdai-ci-worker-docker-02eab480"));
         assert!(gate_summary.contains("필수 태그 자동 추가"));
@@ -2010,7 +2010,7 @@ mod tests {
         assert!(html.contains("\"/operations/incidents\""));
         assert!(html.contains("data-ut-title"));
         assert!(html.contains("/api/v4/evidence/audit"));
-        assert!(TEMPLATE.contains("<title>FDAI 운영 콘솔 — 감사 · 이력</title>"));
+        assert!(TEMPLATE.contains("<title>FDAI 운영 콘솔 · 감사 · 이력</title>"));
         assert!(!TEMPLATE.contains("공유 디자인 시스템(fdai-console-shared.css)"));
         assert!(!TEMPLATE.contains("innerHTML"), "evidence.html must not use innerHTML");
         assert!(TEMPLATE.contains("fdaiV4Humanize"), "evidence.html must use fdaiV4Humanize");
@@ -2028,7 +2028,7 @@ mod tests {
         assert!(TEMPLATE.contains("evRepDecisions"), "evidence.html must include executive decisions table");
         assert!(TEMPLATE.contains("evRepCharts"), "evidence.html must include visual analytics charts");
         assert!(TEMPLATE.contains("evRepBlindSpots"), "evidence.html must include honest blind spots section");
-        assert!(TEMPLATE.contains("콘텐츠 무결성 해시 (SHA-256)"));
+        assert!(TEMPLATE.contains("문서 위변조 확인 코드 (SHA-256)"));
         assert!(!TEMPLATE.contains("PDF 서명 다운로드"), "avoid overstating unsigned PDF as signed");
         assert!(!TEMPLATE.contains("created.slice(11, 19)"), "must not slice raw UTC clock strings");
         assert!(!TEMPLATE.contains("created.slice(11, 16)"), "must not slice raw UTC short clock strings");
@@ -2638,7 +2638,7 @@ mod tests {
         // R091-R094: Interactive manual sync badge, reduced-motion shimmer guard, read-only boundary
         assert!(TEMPLATE.contains("triggerManualSync"));
         assert!(TEMPLATE.contains("if (prefersReducedMotion()) return;"));
-        assert!(TEMPLATE.contains("없음 (조회 전용 투영만 렌더링)"));
+        assert!(TEMPLATE.contains("없음 (읽기 전용 조회만 표시)"));
         assert!(TEMPLATE.contains("추가 전용 무결성 원장 기반"));
 
         // Gartner Editorial PDF contract: zero "경영진" in markup, zero rounded boxes in PDF generator, FDAI brand cover

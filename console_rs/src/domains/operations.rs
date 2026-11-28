@@ -3157,7 +3157,7 @@ mod tests {
     #[test]
     fn operations_template_hardening_invariants() {
         assert!(
-            TEMPLATE.contains("<title>FDAI 운영 콘솔 — 운영</title>"),
+            TEMPLATE.contains("<title>FDAI 운영 콘솔 · 운영</title>"),
             "expected unified Korean page title"
         );
         assert!(
@@ -3326,7 +3326,7 @@ mod tests {
         ] {
             assert!(
                 !TEMPLATE.contains(forbidden),
-                "Wave 10 zero-defect invariant violated — forbidden pattern found: {forbidden}"
+                "Wave 10 zero-defect invariant violated: forbidden pattern found: {forbidden}"
             );
         }
     }

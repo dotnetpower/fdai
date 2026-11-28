@@ -91,6 +91,7 @@
 
     let activeProbeController = null;
     let activePanelEpoch = 0;
+    let lastActivatedLabPanel = null;
     let lastLiveSyncMs = 0;
     const lastHydratedAt = {};
     const pendingPanelRender = new Set();
@@ -346,6 +347,7 @@
       if (!target) target = views[0];
       if (!target) return;
       const resolvedId = target.getAttribute("data-panel-id") || "labs";
+      lastActivatedLabPanel = resolvedId;
       activePanelEpoch += 1;
       const title = target.getAttribute("data-panel-title") || "실험실 개요";
       const summary = target.getAttribute("data-panel-summary") || "";
@@ -605,18 +607,28 @@
       panelObserver.observe(el, { attributes: true, attributeFilter: ["hidden"] });
     });
 
-    const syncLabFromUrl = () => {
+    const syncLabFromUrl = (ev) => {
       const scopeRefreshed = syncGlobalSubscriptionScope(true);
-      const pid = typeof window.fdaiResolvePanelFromLocation === "function"
-        ? window.fdaiResolvePanelFromLocation()
-        : (location.pathname.split("/")[2] || "labs");
+      const evPid = ev && ev.detail && typeof ev.detail.panelId === "string" ? ev.detail.panelId : "";
+      const pid = evPid && LAB_IDS.has(evPid)
+        ? evPid
+        : (typeof window.fdaiResolvePanelFromLocation === "function"
+          ? window.fdaiResolvePanelFromLocation()
+          : (location.pathname.split("/")[2] || "labs"));
       if (pid && pid.startsWith("settings-")) {
         window.location.href = Sel.buildUrl(pid, "");
         return;
       }
       const resolved = LAB_IDS.has(pid) ? pid : "labs";
+      const targetSec = document.querySelector(`.panel-view[data-panel-id="${resolved}"]`);
+      const expectedMode = isLabLiveMode() ? "live" : "sample";
+      const currentHydrated = targetSec ? (targetSec.getAttribute("data-live-hydrated") || "") : "";
+      const needsHydration = pendingPanelRender.has(resolved)
+        || (expectedMode === "sample"
+          ? currentHydrated !== "sample"
+          : (!currentHydrated || currentHydrated === "sample"));
       const deepItem = requestedLabItem(resolved);
-      if (resolved === getActivePanelId()) {
+      if (resolved === lastActivatedLabPanel && resolved === getActivePanelId() && !needsHydration) {
         if (deepItem || labUrlParam("q")) {
           if (isLabLiveMode() && !scopeRefreshed) {
             probePanelApi(resolved, buildActiveLabQuery(resolved), { force: true });
@@ -640,7 +652,7 @@
     window.addEventListener("fdai:urlstatechange", syncLabFromUrl);
 
     /* =====================================================================
-       SAMPLE-ONLY DATASETS (Strictly isolated — NEVER rendered in Live mode)
+       SAMPLE-ONLY DATASETS (Strictly isolated: NEVER rendered in Live mode)
        ===================================================================== */
     const SAMPLE_SUMMARY = {
       countBadge: "5개 모듈 준비됨 (Sample)",
@@ -705,7 +717,7 @@
         { run_id: "lab-run-1126-01", display_title: "AKS 주문 서비스 3단계 장애 모의훈련", module_id: "aks-commerce", module_label: "AKS 데모 환경", sandbox_scope: "lab-sandbox", summary: "메모리 초과(OOM) 3단계 훈련 · 자동 복구 19초", side_effects: 0, status_tone: "live", status_label: "통과" },
         { run_id: "lab-run-1126-02", display_title: "AKS 네트워크 정책 완화안 사전 검증", module_id: "assurance-twin", module_label: "사전 검증 시뮬레이션", sandbox_scope: "lab-sandbox", summary: "owner/infra#412 · 신규 탐지 2건 사전 경고 (그림자 검증)", side_effects: 0, status_tone: "sre", status_label: "검토 필요" },
         { run_id: "lab-run-1126-03", display_title: "14일 주기 예측 모델 정확도 집계", module_id: "forecast-learning", module_label: "예측 모델 학습", sandbox_scope: "lab-sandbox", summary: "14일 주기 검증 · 평균 오차 0.031 · 완료율 94.2%", side_effects: 0, status_tone: "live", status_label: "양호" },
-        { run_id: "lab-run-1125-01", display_title: "관계 그래프 베타 참조 비교 (미수집)", module_id: "context-selection-comparisons", module_label: "참조 정보 비교", sandbox_scope: "lab-sandbox", summary: "평가 실행 시간 초과 — 0으로 추정하지 않음", side_effects: 0, status_tone: "neutral", status_label: "미수집" }
+        { run_id: "lab-run-1125-01", display_title: "관계 그래프 베타 참조 비교 (미수집)", module_id: "context-selection-comparisons", module_label: "참조 정보 비교", sandbox_scope: "lab-sandbox", summary: "평가 실행 시간 초과: 0으로 추정하지 않음", side_effects: 0, status_tone: "neutral", status_label: "미수집" }
       ]
     };
 
@@ -979,7 +991,7 @@
         itemId: `tr:${tid}`,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("audit", ""),
-        hrefLabel: "감사 원장에서 보기 →",
+        hrefLabel: "운영 이력에서 보기 →",
         triggerEl
       });
     }
@@ -1161,7 +1173,7 @@
         gapEl.replaceChildren(
           strong,
           code,
-          document.createTextNode(" — 재고 복제 수집기 응답 지연으로 미수집 표기 유지 (0 대체 차단)")
+          document.createTextNode(": 재고 복제 수집기 응답 지연으로 미수집 표기 유지 (0 대체 차단)")
         );
       }
       setBadge(document.getElementById("slAksEffectBadge"), "tone-live", "기준선 정상");

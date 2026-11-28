@@ -106,7 +106,7 @@
           category: "db", sub: "prod-core-kr", rg: "rg-commerce-prod", status: "sre", statusLabel: "SRE 주의",
           tone: "tone-sre", icon: "/azure-icons/postgresql.svg", lineage: "Private Link 1.8ms · 읽기 복제본 검토",
           axes: { resource: "주의 (연결 풀 78%)", operation: "Degraded 주의", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (99.99%)", observation: "최신 (18초 전)" },
-          note: "연결 풀 사용률 78% 접근 — HIL-8841 읽기 복제본 분산 승인 요청 대기 중입니다.",
+          note: "연결 풀 사용률 78% 접근: HIL-8841 읽기 복제본 분산 승인 요청 대기 중입니다.",
           actionHref: "/operations/hil-queue",
         },
         {
@@ -154,7 +154,7 @@
           category: "security", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "sec", statusLabel: "보안 이상",
           tone: "tone-sec", icon: "/azure-icons/key-vault.svg", lineage: "임시 IP 예외 2건 만료 · HIL-8839",
           axes: { resource: "보안 점검 필요", operation: "Non-Compliant", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (11초 전)" },
-          note: "만료된 임시 IP 방화벽 예외 규칙 2건의 회수 승인 요청(HIL-8839)이 대기 중입니다.",
+          note: "만료된 임시 IP 방화벽 예외 규칙 2건의 회수 승인 요청 #8839이 대기 중입니다.",
           actionHref: "/operations/hil-queue",
         },
         {
@@ -170,7 +170,7 @@
           category: "network", sub: "sec-shared-hub", rg: "rg-sec-hub", status: "live", statusLabel: "정상 관측",
           tone: "tone-live", icon: "/azure-icons/bastion.svg", lineage: "JIT 운영 접근 · 감사 기록 연동",
           axes: { resource: "정상", operation: "Healthy", provisioning: "Succeeded", serving: "Serving (정상)", availability: "Available (100%)", observation: "최신 (16초 전)" },
-          note: "운영자 원격 접속 게이트웨이가 정상 작동 중이며 모든 세션이 감사 원장에 기록됩니다.",
+          note: "운영자 원격 접속 게이트웨이가 정상 작동 중이며 모든 세션이 운영 이력에 기록됩니다.",
           actionHref: "/evidence/audit",
         },
       ];
@@ -557,11 +557,16 @@
         const inspNameEl = document.getElementById("ovInspName");
         if (inspNameEl) inspNameEl.title = item.name || item.id || "";
         set("ovInspType", typeKo || "운영 리소스");
-        const shortSub = ovHumanize.shortResource(item.sub || "");
+        const rawResId = String(item.id || "");
+        const parsedRg = (rawResId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "";
+        const parsedSub = (rawResId.match(/^(scope-[^/]+)/i) || [])[1] || (rawResId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "";
+        const resolvedSub = item.subscription_display || item.subscription || item.sub || parsedSub || "";
+        const resolvedRg = item.rg || item.resource_group || parsedRg || "";
+        const shortSub = ovHumanize.shortResource(resolvedSub) || "—";
         set("ovInspSub", item.group_label ? `${item.group_label}: ${shortSub}` : shortSub);
-        set("ovInspScopeSub", ovHumanize.shortSub(item.subscription_display || item.sub || ""));
-        set("ovInspRg", ovHumanize.shortResource(item.rg || ""));
-        set("ovInspLineage", item.lineage);
+        set("ovInspScopeSub", ovHumanize.shortSub(resolvedSub) || "—");
+        set("ovInspRg", ovHumanize.shortResource(resolvedRg) || "—");
+        set("ovInspLineage", item.lineage || "—");
         const axes = item.axes || {};
         set("ovInspAxisResource", humanizeResourceAxis("resource", item));
         set("ovInspAxisOp", axes.operation || "—");
@@ -588,7 +593,7 @@
           const dlHref = item.id ? ovBuildItemUrl(targetPanel, item.id) : "/governance/ontology";
           const noteClean = item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "선택한 리소스의 6축 기록 상태입니다.";
           setDrawerAttrs(drawerBtn, {
-            title: `${item.name || item.id} — ${typeKo || "운영 리소스"}`,
+            title: `${item.name || item.id}: ${typeKo || "운영 리소스"}`,
             badge: item.statusLabel || "관측",
             tone: item.status === "sre" ? "sre" : item.status === "sec" ? "sec" : item.status === "delayed" ? "human" : item.status === "live" ? "live" : "neutral",
             meta: `${item.subscription_display || item.sub || "전체 스코프"} · ${item.rg || "리소스 그룹 미지정"}`,

@@ -75,9 +75,9 @@
             left = Math.min(80, Math.round((sIdx / Math.max(1, stepCount)) * 78) + 2);
             width = Math.max(12, Math.min(30, Math.round(74 / Math.max(1, stepCount))));
           }
-          const lane = ["Huginn", "Heimdall", "Freyr", "Njord"].includes(agName)
+          const lane = ["Huginn", "Heimdall", "Freyr", "Njord", "Muninn"].includes(agName)
             ? "ingest"
-            : ["Forseti", "Var", "Mimir"].includes(agName)
+            : ["Forseti", "Var", "Mimir", "Odin", "Norns"].includes(agName)
               ? "judge"
               : "audit";
           const tone = lane === "judge" ? (agName === "Var" ? "human" : "sre") : "live";
@@ -98,13 +98,23 @@
           const STEP_SHORT_KO = {
             "rca.hypothesis": "원인 가설 수립",
             "risk_gate.unified": "위험 게이트 판정",
-            "hil.requested": "사람 승인 요청",
+            "hil.requested": "담당자 승인 요청",
             "hil.request.dispatch_unavailable": "승인 알림 대기",
+            "hil.aks_observer.owner_immediate_approve": "소유자 즉시 승인",
+            "aks_observer.plan.configure": "관측기 배포 계획",
+            "aks_observer.bundle.prepare_execute": "관측기 배포 실행",
+            "aks_observer.image.verify": "이미지 서명 검증",
+            "aks_observer.job.progress": "배포 작업 진행",
+            "azure.resource_graph.observe": "Azure 인벤토리 관측",
+            "azure.resource_graph.tombstone": "삭제 리소스 반영",
+            "inventory.observer.sync": "인벤토리 고속 동기화",
+            "ontology.resource.projected": "온톨로지 그래프 반영",
+            "settings.general.patch": "콘솔 설정 변경 감사",
             "control_loop.t1_evaluate": "규칙 유사도 평가",
             "control_loop.abstain": "판단 유보",
             "control_loop.compliant": "규칙 준수 확인",
             "measurement.control_loop.v1": "제어 루프 관측",
-            "audit.record": "감사 원장 봉인"
+            "audit.record": "운영 이력 봉인"
           };
           const resultKo = STEP_SHORT_KO[String(rawAction).toLowerCase()] || copy.actionKo || H.stage(rawResultKey);
           const tierRaw = r.tier ? String(r.tier).toUpperCase() : "";
@@ -214,19 +224,13 @@
         });
       }
 
-      // Sort multi-agent collaborative trajectories first, then multi-step, then single records
+      // Sort newest trajectories first so latest real operational activity always leads
       nextTrajs.sort((a, b) => {
-        const bucket = (t) => {
-          const uniqAgents = new Set((t.steps || []).map((s) => s.agent)).size;
-          if (uniqAgents >= 2 && t.steps.length >= 2) return 0;
-          if (t.steps.length > 1) return 1;
-          if (t.steps[0] && t.steps[0].topic !== "audit.record") return 2;
-          return 3;
-        };
-        const ba = bucket(a);
-        const bb = bucket(b);
-        if (ba !== bb) return ba - bb;
-        return (b.endMs || 0) - (a.endMs || 0);
+        const timeDiff = (b.endMs || 0) - (a.endMs || 0);
+        if (Math.abs(timeDiff) > 60000) return timeDiff;
+        const stepDiff = (b.steps ? b.steps.length : 0) - (a.steps ? a.steps.length : 0);
+        if (stepDiff !== 0) return stepDiff;
+        return timeDiff;
       });
 
       actState.returnedRecordCount = items.length;

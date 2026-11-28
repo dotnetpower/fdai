@@ -450,6 +450,7 @@
           aliases: [raw.rule_id, raw.name, ...(Array.isArray(raw.aliases) ? raw.aliases : [])].filter((v) => typeof v === "string"),
           descriptionKo: descKo,
           origin: enabled ? "active" : "collected",
+          catalogOrigin: String(raw.catalog_origin || raw.raw_origin || raw.origin || (enabled ? "active" : "collected")).toLowerCase(),
           enabled,
           mandatoryActive: mandatory,
           lockedMandatory: Boolean(raw.locked_mandatory) || String(raw.activation_policy || "") === "locked_constitutional_floor",
@@ -508,8 +509,17 @@
         ? payload.has_more
         : (RULES.length < rulesLiveFilteredTotal);
       const byOrigin = payload.facets?.by_origin || {};
-      rulesLiveActive = typeof sum.enabled_count === "number" ? sum.enabled_count : (typeof byOrigin.active === "number" ? byOrigin.active : mapped.filter((r) => r.enabled).length);
-      rulesLiveCollected = typeof sum.disabled_count === "number" ? sum.disabled_count : (typeof byOrigin.collected === "number" ? byOrigin.collected : mapped.filter((r) => !r.enabled).length);
+      const byCategory = payload.facets?.by_category || {};
+      if (typeof byOrigin.active === "number") rulesLiveActive = byOrigin.active;
+      else if (typeof sum.enabled_count === "number") rulesLiveActive = sum.enabled_count;
+      else if (rulesLiveActive == null) rulesLiveActive = mapped.filter((r) => r.enabled).length;
+      if (typeof byOrigin.collected === "number") rulesLiveCollected = byOrigin.collected;
+      else if (typeof sum.disabled_count === "number") rulesLiveCollected = sum.disabled_count;
+      else if (rulesLiveCollected == null) rulesLiveCollected = mapped.filter((r) => !r.enabled).length;
+      if (typeof byCategory.security === "number") rulesLiveSecurity = byCategory.security;
+      else if (activeRail === "rules-security" && typeof payload.filtered_total === "number") rulesLiveSecurity = payload.filtered_total;
+      if (typeof sum.subscription_shield_total === "number") rulesLiveSubShield = sum.subscription_shield_total;
+      else if (activeRail === "rules-subscription-shield" && typeof payload.filtered_total === "number") rulesLiveSubShield = payload.filtered_total;
       const linkedRule = findRuleByDeepLink(selGetItem());
       if (linkedRule) selectedRuleId = linkedRule.id;
       else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
@@ -571,6 +581,9 @@
       if (!reset && (rulesInfLoading || !rulesHasMore)) return;
       const nextOffset = reset ? 0 : (rulesLiveOffset + RULES_PAGE_SIZE);
       const q = (opts.search !== undefined ? opts.search : (document.getElementById("govRuleSearch")?.value || "")).trim();
+      const originVal = opts.origin !== undefined
+        ? opts.origin
+        : (activeRail === "rules-active" ? "active" : (activeRail === "rules-collected" ? "collected" : ""));
       const catVal = opts.category !== undefined
         ? opts.category
         : ((activeRail === "rules-security" || activeRail === "rules-subscription-shield") ? "security" : "");
@@ -584,11 +597,13 @@
         view: "summary"
       });
       if (q) qs.set("search", q);
+      if (originVal) qs.set("origin", originVal);
       if (catVal) qs.set("category", catVal);
       if (fwVal) qs.set("framework", fwVal);
       if (actVal === "locked_constitutional_floor") qs.set("activation_state", "locked_constitutional_floor");
 
       const seq = ++rulesReqSeq;
+      const reqRail = activeRail;
       rulesInfLoading = true;
       updateRulesInfiniteBar();
       const res = await live.fetchJson(`/api/v4/governance/rules?${qs.toString()}`);
@@ -598,6 +613,7 @@
         return;
       }
       if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
+        rulesLoadedRail = reqRail;
         hydrateLiveRulesFromApi(res.data.data, !reset);
         if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
       } else {
@@ -798,7 +814,7 @@
       }
 
       const domSel = document.getElementById("govFwDomainFilter");
-      if (domSel && domSel.getAttribute("data-fw-loaded") === fwKey) {
+      if (domSel && (domSel.getAttribute("data-fw-loaded") || "").startsWith(fwKey)) {
         domSel.removeAttribute("data-fw-loaded");
       }
       if (activeRail === fwKey) {

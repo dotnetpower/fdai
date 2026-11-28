@@ -60,7 +60,7 @@
 
       /* ===== SECTION 06: OBSERVATION BLIND SPOTS & PRIORITIZED ACTION ROADMAP ===== */
       if (blindSpots.length > 0) {
-        drawSectionHeading("관측 사각지대 및 미측정 항목 권고", "수집되지 않은 값은 0으로 대체하지 않음 · 단기/중기 보완 로드맵", 120);
+        drawSectionHeading("아직 수집되지 않은 항목 및 보완 안내", "수집되지 않은 값은 0으로 표시하지 않음 · 단기/중기 보완 계획", 120);
         var leftColW = Math.floor(CW * 0.30);
         var rightColX = M + leftColW + 26;
         var rightColW = CW - leftColW - 26;
@@ -110,7 +110,7 @@
       }
 
       /* ===== SECTION 07: DATA PROVENANCE (BALANCED GRID) & DYNAMIC-HEIGHT COLOPHON ===== */
-      drawSectionHeading("데이터 출처 신선도 및 콘텐츠 무결성 명세", "조회 전용 투영 · 추가 전용 원장", Math.ceil(sources.length / 2) * 42 + 124);
+      drawSectionHeading("데이터 수집 출처 및 문서 위변조 확인 정보", "읽기 전용 조회 · 변경 불가 운영 이력", Math.ceil(sources.length / 2) * 42 + 124);
       if (sources.length > 0) {
         var srcGap = 36;
         var srcHalfW = Math.floor((CW - srcGap) / 2);
@@ -152,7 +152,7 @@
       ctx.fillRect(M, y + 4, CW, colophonH - 4);
       ctx.fillStyle = BRAND.ink;
       ctx.font = "700 12.5px " + FONT_SANS;
-      ctx.fillText("콘텐츠 무결성 해시 (SHA-256 · 내보내기 스냅샷 기준)", M + 18, y + 16);
+      ctx.fillText("문서 위변조 확인 코드 (SHA-256 · 내보내기 시점 기준)", M + 18, y + 16);
       ctx.fillStyle = BRAND.steelBlue;
       ctx.font = "500 12px " + FONT_MONO;
       hashLines.forEach(function (ln, idx) {
@@ -161,8 +161,8 @@
       var metaY = y + 42 + hashLines.length * 18;
       ctx.fillStyle = BRAND.muted;
       ctx.font = "500 12.5px " + FONT_SANS;
-      ctx.fillText("근거 성격: " + (rep.provKind || "조회 전용 투영"), M + 18, metaY);
-      ctx.fillText("권한 경계: 상태 변경 권한 없음 (execution_authority=false · 디지털 서명이 아닌 콘텐츠 무결성 해시)", M + 18, metaY + 20);
+      ctx.fillText("데이터 출처 구분: " + (rep.provKind || "읽기 전용 조회"), M + 18, metaY);
+      ctx.fillText("권한 경계: 변경 권한 없음 (읽기 전용 · 공식 전자서명이 아닌 문서 변경 확인용 코드)", M + 18, metaY + 20);
       drawHLine(ctx, M, y + colophonH, W - M, BRAND.ruleMid, 0.9);
       y += colophonH + 12;
 
@@ -237,7 +237,7 @@
         idem: "idem-aks-scale-9918-approve", rollback: "rb-aks-pool-rev4809", recordedPhase: "dispatch",
         summaryNote: "운영 승인자 김운영 님이 HIL-8841 요청을 검토해 승인했습니다. 승인자 식별자와 실제 실행 주체(Thor)가 분리되어 원장에 기록되었으며, 실행 대기열로 안전 전달되었습니다.",
         preLines: [
-          { type: "del", text: "승인 상태: 사람 승인 대기 (HIL-8841)" },
+          { type: "del", text: "승인 상태: 담당자 승인 대기 (HIL-8841)" },
           { type: "del", text: "실행 권한: 잠금 상태 (침묵 시 거부)" }
         ],
         postLines: [
@@ -257,7 +257,7 @@
         tone: "sec", status: "정책 차단", time: "2026-11-26 19:22:09 UTC", shortTime: "19:22:09",
         entryHash: "sha256:e82d31a4b67c9012f054a9d71e883c4b2291a0ef", prevHash: "sha256:b31f70a2c8e14492d90a5b61f2c89e441023bb81", prevSeq: 86645,
         idem: "idem-deny-a4-aks-del-01", rollback: "해당 없음 (실행 전 차단)", recordedPhase: "close",
-        summaryNote: "프로덕션 AKS 클러스터 삭제 시도가 감지되었으나 FDAI 안전 헌법(A4 파괴적 작업 금지)에 따라 실행 전 즉시 차단하고 감사 원장에 봉인했습니다.",
+        summaryNote: "프로덕션 AKS 클러스터 삭제 시도가 감지되었으나 FDAI 안전 헌법(A4 파괴적 작업 금지)에 따라 실행 전 즉시 차단하고 운영 이력에 봉인했습니다.",
         preLines: [
           { type: "del", text: "요청 작업: managedClusters/delete (prod-aks-02)" },
           { type: "del", text: "위험 등급: A4 (서비스 전체 중단 위험)" }
@@ -314,23 +314,23 @@
       },
       {
         seq: 86641, dateGroup: "어제 · 2026-11-25", action: "risk_gate.unified",
-        title: "prod-aks-02 노드풀 증설(3→5) · 사람 승인 요청 생성",
+        title: "prod-aks-02 노드풀 증설(3→5) · 담당자 승인 요청 생성",
         sub: "CPU P95 94.2% 급증 · 고위험(A3) 판정으로 HIL-8841 등록",
         actor: "Var", actorRole: "Var · 위험 평가", actorInitial: "", agentIcon: "/agent-icons/var.svg",
         approver: "승인 요청 (HIL-8841)", risk: "A3 · 고위험",
         target: "prod-aks-02", targetIcon: "/azure-icons/kubernetes-services.svg",
         corr: "corr-8a91f", mode: "승인 후 조치", cat: "approval", window: "7d",
-        tone: "human", status: "사람 승인 대기", time: "2026-11-25 19:41:05 UTC", shortTime: "19:41:05",
+        tone: "human", status: "담당자 승인 대기", time: "2026-11-25 19:41:05 UTC", shortTime: "19:41:05",
         entryHash: "sha256:9f4a82e0b19d771c44ef02a183b6d55e1209c10e", prevHash: "sha256:7c2b10a94f31e882a100c9b72e418a6d330119a4", prevSeq: 86640,
         idem: "idem-aks-scale-9918", rollback: "rb-aks-pool-rev4809", recordedPhase: "intent",
-        summaryNote: "프로덕션 AKS 노드풀 증설(3 → 5 노드)이 영향 반경 기준(A3 고위험)에 해당해 사전 모의 실행(Dry-Run)과 대상 잠금 후 사람 승인(HIL-8841)을 요청했습니다.",
+        summaryNote: "프로덕션 AKS 노드풀 증설(3 → 5 노드)이 영향 반경 기준(A3 고위험)에 해당해 사전 모의 실행(Dry-Run)과 대상 잠금 후 담당자 승인(HIL-8841)을 요청했습니다.",
         preLines: [
           { type: "del", text: "노드풀 수량: 3개 (CPU P95 94.2%)" },
           { type: "del", text: "승인 상태: 미요청" }
         ],
         postLines: [
           { type: "add", text: "제안 수량: 5개 (사전 모의 실행 통과 · 대상 잠금 완료)" },
-          { type: "add", text: "승인 상태: 사람 승인 대기 (HIL-8841)" }
+          { type: "add", text: "승인 상태: 담당자 승인 대기 (HIL-8841)" }
         ],
         raw: { seq: 86641, action_kind: "risk_gate.unified", correlation_id: "corr-8a91f", actor: "fdai.agent.var", authority_mode: "hil_approved", tier: "t1", decision: "hil", risk_class: "A3", target: "prod-aks-02", idempotency_key: "idem-aks-scale-9918", rollback_reference: "rb-aks-pool-rev4809", redaction_applied: true }
       },
@@ -373,7 +373,7 @@
           { type: "del", text: "허용 CIDR: 임시 1건 유지 중" }
         ],
         postLines: [
-          { type: "add", text: "정책 판정: 자동 회수 보류 → 사람 승인(HIL-8839) 분기" },
+          { type: "add", text: "정책 판정: 자동 회수 보류 → 담당자 승인(HIL-8839) 분기" },
           { type: "add", text: "제안 작업: 만료된 임시 CIDR 1건 안전 회수" }
         ],
         raw: { seq: 86639, action_kind: "policy_gate.security_block", correlation_id: "corr-8a90c", actor: "fdai.agent.forseti", authority_mode: "hil_approved", decision: "hil", target: "kv-prod-kr", policy_id: "rego.kv.no_expired_exception" }
@@ -853,7 +853,7 @@
         track.className = "ev-audit-ratio-track cs-track-unmeasured";
         track.replaceChildren();
         legend.replaceChildren(
-          mk("span", { text: isMeasured ? "수집된 감사 기록 0건" : "미측정 — 비율을 0으로 대체하지 않음" }),
+          mk("span", { text: isMeasured ? "수집된 감사 기록 0건" : "미측정: 비율을 0으로 대체하지 않음" }),
           mk("span", { text: "기준: 브라우저 로컬 시각(KST)" })
         );
         return;
@@ -897,15 +897,15 @@
       var countEl = document.getElementById("evAuditCount");
       var tbody = document.getElementById("evAuditTbody");
       if (isEvidenceLiveMode() && livePanelStatus.audit === "loading") {
-        countEl.textContent = "PostgreSQL 감사 원장 불러오는 중...";
+        countEl.textContent = "PostgreSQL 운영 이력 불러오는 중...";
         tbody.replaceChildren(
           mk("tr", null, [
             mk("td", { colspan: "6", style: { padding: "20px" } }, [
-              mk("div", { className: "ev-empty-box" }, [mk("span", { text: "실시간 감사 원장을 불러오는 중입니다..." })])
+              mk("div", { className: "ev-empty-box" }, [mk("span", { text: "실시간 운영 이력을 불러오는 중입니다..." })])
             ])
           ])
         );
-        clearAuditDetail("감사 기록 불러오는 중...", "PostgreSQL 감사 원장에서 실측 데이터를 조회하고 있습니다.");
+        clearAuditDetail("감사 기록 불러오는 중...", "PostgreSQL 운영 이력에서 실측 데이터를 조회하고 있습니다.");
         return;
       }
       if (isEvidenceLiveMode() && livePanelStatus.audit === "not-measured") {
@@ -915,7 +915,7 @@
           mk("tr", null, [
             mk("td", { colspan: "6", style: { padding: "18px" } }, [
               makeEmptyStateCard({
-                title: "실시간 감사 원장에 연결할 수 없습니다",
+                title: "실시간 운영 이력에 연결할 수 없습니다",
                 badge: "미측정",
                 badgeTone: "neutral",
                 desc: "현재 백엔드 또는 데이터베이스 응답을 확인할 수 없어 값을 0으로 대체하지 않고 미측정 상태로 유지합니다. (" + reasonTxt + ")",
@@ -927,7 +927,7 @@
             ])
           ])
         );
-        clearAuditDetail("감사 원장 미측정", reasonTxt);
+        clearAuditDetail("운영 이력 미측정", reasonTxt);
         return;
       }
       countEl.textContent = "표시 " + list.length + " / 로드 " + AUDIT_RECORDS.length + "건 · 행 클릭 시 상세 근거";

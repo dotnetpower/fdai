@@ -40,7 +40,7 @@
         const rev = data.posture.revision || "미측정";
         const resCnt = data.posture.ontology_resource_count;
         setTxt("slTwinRevisionPill", `실측 기준선 · ${rev}${typeof resCnt === "number" ? ` · 리소스 ${resCnt}개` : ""}`);
-        setTxt("slTwinBeforeTitle", `BEFORE · 운영 온톨로지 기준선 (${rev})`);
+        setTxt("slTwinBeforeTitle", `적용 전 · 운영 온톨로지 기준선 (${rev})`);
         setPlainBadge(
           document.getElementById("slTwinBeforeBadge"),
           typeof data.posture.compliant_count === "number" ? "tone-live" : "tone-neutral",
@@ -48,7 +48,7 @@
         );
       } else {
         setTxt("slTwinRevisionPill", "온톨로지 기준선: 미측정");
-        setTxt("slTwinBeforeTitle", "BEFORE · 현재 운영 포스처");
+        setTxt("slTwinBeforeTitle", "적용 전 · 현재 보안·정책 상태");
         setPlainBadge(document.getElementById("slTwinBeforeBadge"), "tone-neutral", "미측정");
       }
 
@@ -564,7 +564,7 @@
             if (b) b.hidden = !on;
           });
           activeForecastItemId = clean;
-          setTxt("slForecastSummary", `${row.getAttribute("data-ut-title") || key}: ${row.getAttribute("data-ut-val") || ""} — ${row.getAttribute("data-ut-body") || ""}`);
+          setTxt("slForecastSummary", `${row.getAttribute("data-ut-title") || key}: ${row.getAttribute("data-ut-val") || ""}: ${row.getAttribute("data-ut-body") || ""}`);
           setTxt("slForecastTechKey", key);
           syncForecastInspectorFocus("관측 결과 선택", "tone-neutral");
           if (doFocus) Sel.focus(row);
@@ -614,6 +614,7 @@
       syncLiveBoundaryBarVisibility();
 
       const activePid = getActivePanelId();
+      lastActivatedLabPanel = activePid;
       if (mode === "sample") {
         stopChaosTimer("대기 (300초 상한)");
         syncStreamingIndicators(false);
@@ -697,6 +698,7 @@
       let target = document.querySelector(`.panel-view[data-panel-id="${targetId}"]`);
       if (!target) target = views[0];
       if (target) {
+        lastActivatedLabPanel = target.getAttribute("data-panel-id") || "labs";
         const title = target.getAttribute("data-panel-title") || "실험실 개요";
         const summary = target.getAttribute("data-panel-summary") || "";
         views.forEach((v) => { v.hidden = v !== target; });

@@ -15,7 +15,7 @@
           } else {
             renderAuditList();
           }
-          showToast("해당 원인 분석 사건의 연관 감사 원장을 필터링했습니다.");
+          showToast("해당 원인 분석 사건의 연관 운영 이력을 필터링했습니다.");
         }
         jumpToTab("audit");
       }
@@ -279,7 +279,7 @@
           "웹 수집 기록 미측정",
           "현재 실시간 웹 수집 보관소에 연결할 수 없어 값을 표시하지 않습니다 (" + rTxt + ").",
           "미측정",
-          "미측정 — 실시간 웹 수집 원천에 연결되지 않았습니다 (" + rTxt + ").",
+          "미측정: 실시간 웹 수집 원천에 연결되지 않았습니다 (" + rTxt + ").",
           false,
           false
         );
@@ -521,7 +521,7 @@
           { role: "operator", author: "운영자", time: "19:22:00", text: "만료된 임시 IP 예외를 회수하면 checkout-api 커넥션이나 비밀 조회에 영향이 없는지 확인하고 승인 요청 올려 줘." },
           { role: "assistant", author: "Bragi", icon: "/agent-icons/bragi.svg", time: "19:22:07", text: "Muninn 온톨로지 조회 결과 checkout-api와 billing-worker는 모두 사설 엔드포인트(Private Endpoint)로 통신 중이어서 공용 IP 예외 회수 시 서비스 영향이 없습니다. Forseti 보안 정책에 따라 자동 실행은 차단하고 승인 요청 HIL-8839를 생성했습니다." }
         ],
-        after: [{ role: "assistant", author: "Var", icon: "/agent-icons/var.svg", time: "19:22:09", text: "감사 원장 #86639에 사전 의도 봉인을 완료했습니다." }]
+        after: [{ role: "assistant", author: "Var", icon: "/agent-icons/var.svg", time: "19:22:09", text: "운영 이력 #86639에 사전 의도 봉인을 완료했습니다." }]
       },
       {
         id: "conv-9081", title: "conv-9081 · kr-central-redis 메모리 회수 결과", channel: "web (운영 콘솔)",
@@ -856,7 +856,7 @@
           href: buildPanelItemUrl("audit", ""),
           onClick: function (ev) { ev.preventDefault(); jumpToTab("audit"); }
         }, [
-          mk("span", { text: "관련 감사 원장 보기" }),
+          mk("span", { text: "관련 운영 이력 보기" }),
           mk("span", { text: "→" })
         ])
       );
@@ -930,24 +930,24 @@
     /* 6. REPORTS */
     var SAMPLE_REPORTS = [
       {
-        id: "weekly-operations-2026-w48", category: "종합 운영 요약", title: "주간 자율 운영 현황 보고서 (Sample)", version: "v2.1",
-        tone: "sre", status: "부분 근거", availLabel: "부분 근거 · FOCUS 비용 출처 미수집",
-        provKind: "시뮬레이션 표본 근거 + 미수집 1건 분리 표기", hashBase: "sha256:sample",
-        scopeQualifier: "Sample 시연 표본 · 3개 가상 구독 범위 기준",
+        id: "weekly-operations-2026-w48", category: "종합 운영 요약", title: "주간 자율 운영 현황 보고서 (예시)", version: "v2.1",
+        tone: "sre", status: "일부 미수집", availLabel: "일부 항목 미수집 · 클라우드 청구서 데이터 연동 전",
+        provKind: "시연용 예시 데이터 (미수집 1건 분리 표기)", hashBase: "sha256:sample",
+        scopeQualifier: "시연용 예시 · 3개 가상 구독 범위 기준",
         executiveHighlights: [
-          "결정론적 자동 처리율 99.1%를 유지하며 42건의 조치에 대해 독립 효과 검증(Vidar)을 100% 통과했습니다.",
-          "사람 승인 요청 1건(HIL-8841 · 노드풀 증설 A3)이 승인 대기 중이며, 파괴적 변경 정책 위반·우회는 0건입니다.",
-          "FOCUS 외부 비용 원천은 미수집 상태이므로 비용 절감 수치를 0원으로 대체하지 않고 별도 사각지대로 분리했습니다."
+          "규칙 기반 자동 처리율 99.1%를 유지하며 42건의 조치에 대해 결과 검증을 100% 통과했습니다.",
+          "담당자 승인 요청 1건(승인 요청 #8841 · 고위험 노드풀 증설)이 대기 중이며, 파괴적 변경 정책 위반·우회는 0건입니다.",
+          "외부 청구서 데이터는 아직 연동 전이므로 비용 절감 수치를 0원으로 표시하지 않고 미수집 항목으로 분리했습니다."
         ],
         scorecards: [
-          { area: "회복탄력성 (Resilience)", headline: "독립 검증 42 / 42 통과", detail: "RCA 근거 확정 13건 · 근거 부족 보류 1건", scopeLabel: "최근 7일 · Sample", tone: "live" },
-          { area: "변경 안전 · 자율 통제", headline: "정책 위반 0건", detail: "결정론적 처리 99.1% · 감사 원장 결손 0건", scopeLabel: "최근 7일 · Sample", tone: "live" },
-          { area: "보안 · 기준선 리스크", headline: "승인 대기 1건 (A3)", detail: "prod-aks-02 노드풀 증설 승인 요청(HIL-8841)", scopeLabel: "최근 7일 · Sample", tone: "human" },
-          { area: "자산 · 비용 거버넌스", headline: "비용 원천 미수집", detail: "FOCUS 과금 원천 연동 대기 (0 대체 금지)", scopeLabel: "3개 구독 · Sample", tone: "neutral" }
+          { area: "서비스 안정성", headline: "결과 검증 42 / 42 통과", detail: "원인 분석 확인 13건 · 판단 보류 1건", scopeLabel: "최근 7일 · 예시", tone: "live" },
+          { area: "변경 안전 · 자동화 통제", headline: "정책 위반 0건", detail: "규칙 기반 처리 99.1% · 운영 이력 누락 0건", scopeLabel: "최근 7일 · 예시", tone: "live" },
+          { area: "보안 · 설정 준수 위험", headline: "승인 대기 1건 (고위험)", detail: "prod-aks-02 노드풀 증설 승인 요청 #8841", scopeLabel: "최근 7일 · 예시", tone: "human" },
+          { area: "자산 · 비용 관리", headline: "청구서 데이터 미수집", detail: "클라우드 청구서 연동 대기 (0 표시 금지)", scopeLabel: "3개 구독 · 예시", tone: "neutral" }
         ],
         decisions: [
-          { kind: "승인 대기", tone: "human", title: "prod-aks-02 노드풀 증설(3→5) 최종 승인 (HIL-8841)", reason: "고위험(A3) 변경 · 승인자·실행자 분리 필수", impact: "prod-core-kr 주문 워크로드", owner: "운영 승인자 (김운영)", dueAt: "2026-11-26 20:00 UTC" },
-          { kind: "검토 권고", tone: "sre", title: "FOCUS 외부 과금 원천 연동 일정 확정", reason: "비용 거버넌스 지표 미수집 상태 해소", impact: "전체 3개 구독 비용 가시성", owner: "지정 필요 (FinOps 담당)", dueAt: "차주 정기 점검 전" }
+          { kind: "승인 대기", tone: "human", title: "prod-aks-02 노드풀 증설(3→5) 최종 승인 (요청 #8841)", reason: "고위험 변경 · 승인자와 실행자 분리 필수", impact: "prod-core-kr 주문 워크로드", owner: "운영 승인자 (김운영)", dueAt: "2026-11-26 20:00 UTC" },
+          { kind: "검토 권고", tone: "sre", title: "외부 청구서 데이터 연동 일정 확정", reason: "비용 관리 지표 미수집 상태 해소", impact: "전체 3개 구독 비용 가시성", owner: "담당자 미배정 (비용 담당)", dueAt: "차주 정기 점검 전" }
         ],
         charts: {
           scope_distribution: [
@@ -956,46 +956,46 @@
             { label: "sec-shared-hub", value: 64, unit: "개" }
           ],
           autonomy_breakdown: [
-            { label: "감시 전용 (Shadow)", value: 840, tone: "auto", unit: "건" },
-            { label: "승인 후 조치 (Enforce)", value: 182, tone: "human", unit: "건" },
-            { label: "자동 조치 (Auto)", value: 62, tone: "live", unit: "건" }
+            { label: "모니터링 전용", value: 840, tone: "auto", unit: "건" },
+            { label: "승인 후 실행", value: 182, tone: "human", unit: "건" },
+            { label: "자동 실행", value: 62, tone: "live", unit: "건" }
           ],
           risk_breakdown: [
-            { label: "사람 승인 대기 (HIL)", value: 1, tone: "human", unit: "건" },
-            { label: "RCA 근거 부족 보류", value: 1, tone: "sre", unit: "건" },
+            { label: "담당자 승인 대기", value: 1, tone: "human", unit: "건" },
+            { label: "원인 분석 보류", value: 1, tone: "sre", unit: "건" },
             { label: "정책 위반 · 우회", value: 0, tone: "live", unit: "건" }
           ]
         },
         blindSpots: [
-          { area: "FOCUS 비용 원천 집계", status: "미수집 (연동 대기)", reason: "외부 청구서 원천 미연동으로 0원으로 대체하지 않았습니다.", recommendation: "Azure Cost Export 스토리지 연동을 완료하세요." }
+          { area: "클라우드 청구서 데이터 집계", status: "미수집 (연동 대기)", reason: "외부 청구서 데이터 미연동으로 0원으로 표시하지 않았습니다.", recommendation: "Azure 비용 내보내기 저장소 연동을 완료하세요." }
         ],
         metricsByWin: {
           "7d": [
-            { k: "결정론적 자동 처리율", v: "99.1%", note: "T0/T1 규칙 기반 실측", unavail: false },
-            { k: "정책 위반 · 우회", v: "0건", note: "불변식 100% 유지", unavail: false },
-            { k: "FOCUS 비용 원천 집계", v: "데이터 없음 (미수집)", note: "0원으로 대체하지 않음", unavail: true }
+            { k: "규칙 기반 자동 처리율", v: "99.1%", note: "사전 정의 규칙 기준", unavail: false },
+            { k: "정책 위반 · 우회", v: "0건", note: "안전 기준 100% 유지", unavail: false },
+            { k: "클라우드 청구서 집계", v: "미수집", note: "0원으로 표시하지 않음", unavail: true }
           ],
           "30d": [
-            { k: "결정론적 자동 처리율", v: "98.8%", note: "최근 30일 누적 실측", unavail: false },
-            { k: "정책 위반 · 우회", v: "0건", note: "불변식 100% 유지", unavail: false },
-            { k: "FOCUS 비용 원천 집계", v: "데이터 없음 (미수집)", note: "연결 대기 중 (0 대체 금지)", unavail: true }
+            { k: "규칙 기반 자동 처리율", v: "98.8%", note: "최근 30일 누적 기준", unavail: false },
+            { k: "정책 위반 · 우회", v: "0건", note: "안전 기준 100% 유지", unavail: false },
+            { k: "클라우드 청구서 집계", v: "미수집", note: "연결 대기 중", unavail: true }
           ],
           "90d": [
-            { k: "결정론적 자동 처리율", v: "98.4%", note: "분기 누적 실측", unavail: false },
-            { k: "정책 위반 · 우회", v: "0건", note: "불변식 100% 유지", unavail: false },
-            { k: "FOCUS 비용 원천 집계", v: "데이터 없음 (미수집)", note: "연결 대기 중 (0 대체 금지)", unavail: true }
+            { k: "규칙 기반 자동 처리율", v: "98.4%", note: "분기 누적 기준", unavail: false },
+            { k: "정책 위반 · 우회", v: "0건", note: "안전 기준 100% 유지", unavail: false },
+            { k: "클라우드 청구서 집계", v: "미수집", note: "연결 대기 중", unavail: true }
           ]
         },
         rows: [
-          { item: "독립 효과 검증", owner: "Vidar", result: "42 / 42 통과", asOf: "2026-11-25 19:38 UTC" },
-          { item: "감사 해시 사슬 무결성", owner: "Saga", result: "86,641건 · 결손 0건", asOf: "2026-11-25 19:41 UTC" },
-          { item: "비용 FOCUS 원천 연동", owner: "Njord", result: "데이터 없음 (미수집)", asOf: "미기록" }
+          { item: "결과 검증", owner: "결과 검증", result: "42 / 42 통과", asOf: "2026-11-25 19:38 UTC" },
+          { item: "기록 위변조 검증", owner: "기록 관리", result: "86,641건 · 누락 0건", asOf: "2026-11-25 19:41 UTC" },
+          { item: "클라우드 청구서 연동", owner: "비용 관리", result: "미수집", asOf: "미기록" }
         ],
         sources: [
-          { name: "audit (Saga 원장)", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:41 UTC" },
-          { name: "trace (실행 추적)", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:41 UTC" },
-          { name: "effect (Vidar 관측)", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:38 UTC" },
-          { name: "billing-focus (Njord)", state: "미수집 (unavailable)", tone: "neutral", asOf: "연결 대기" }
+          { name: "운영 이력 (기록 관리)", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:41 UTC" },
+          { name: "실행 추적", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:41 UTC" },
+          { name: "결과 검증 관측", state: "사용 가능", tone: "live", asOf: "2026-11-25 19:38 UTC" },
+          { name: "클라우드 청구서 데이터", state: "미수집", tone: "neutral", asOf: "연결 대기" }
         ]
       },
       {
@@ -1065,7 +1065,7 @@
       {
         id: "monthly-compliance-cost-2026-11", category: "거버넌스 · 비용", title: "월간 감사 · 비용 거버넌스 보고서", version: "v3.0",
         tone: "human", status: "검토 대기", availLabel: "부분 근거 · 외부 과금 내보내기 대기",
-        provKind: "실측 감사 원장 + 유휴 자원 후보 집계", hashBase: "sha256:7e14c903a2b86d415f0c9e7218ab4d60c992",
+        provKind: "실측 운영 이력 + 유휴 자원 후보 집계", hashBase: "sha256:7e14c903a2b86d415f0c9e7218ab4d60c992",
         metricsByWin: {
           "7d": [
             { k: "식별된 월 절감 후보", v: "$4,820 / 월", note: "유휴 노드 · 미연결 디스크 실측", unavail: false },

@@ -478,7 +478,7 @@
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
             ? `${displayName}에 ${slHumanize.role(role)}(${role}) 역할이 감사 기록과 함께 저장되었습니다.`
-            : `안전 규칙 검증 통과 (읽기 전용 보호 모드 — DB 저장을 원하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요).`;
+            : `안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요).`;
         }
         if (res.data?.persisted) {
           if (subEl) subEl.value = "";
@@ -544,7 +544,7 @@
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
             ? `${agent} 에이전트의 ${duty} 담당자가 ${assigneeName}로 저장되었습니다.`
-            : `안전 규칙 검증 통과 (읽기 전용 보호 모드 — DB 영속 저장 비활성).`;
+            : `안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 영속 저장 비활성).`;
         }
         if (res.data?.persisted) {
           if (idEl) idEl.value = "";
@@ -650,7 +650,7 @@
             fb.classList.remove("sl-hint-err");
             fb.textContent = res.data.persisted
               ? "권한 그룹 초안이 감사 이력과 함께 저장되었습니다 (Azure 직접 변경 없음)."
-              : "안전 규칙 검증 통과 (읽기 전용 모드 — Azure 직접 변경 없음).";
+              : "안전 규칙 검증 통과 (읽기 전용 모드: Azure 직접 변경 없음).";
           }
           toast(res.data.persisted ? "Azure 권한 그룹 초안을 저장했습니다." : "안전 규칙 검사를 통과했습니다 (읽기 전용 초안).");
         } else {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FDAI 운영 콘솔 — 운영</title>
+  <title>FDAI 운영 콘솔 · 운영</title>
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
 /* @include: operations/style.css */
@@ -112,10 +112,10 @@
           <!-- ==================== 2. GPU (GPU 현황) ==================== -->
 <!-- @include: operations/panels/gpu.html -->
 
-          <!-- ==================== 3. INCIDENTS (장애 대응 — 3단 인박스) ==================== -->
+          <!-- ==================== 3. INCIDENTS (장애 대응: 3단 인박스) ==================== -->
 <!-- @include: operations/panels/incidents.html -->
 
-          <!-- ==================== 4. CODE-SECURITY (코드 보안 — 패싯 + Diff) ==================== -->
+          <!-- ==================== 4. CODE-SECURITY (코드 보안: 패싯 + Diff) ==================== -->
 <!-- @include: operations/panels/code-security.html -->
 
           <!-- ==================== 4B. VULNERABILITY-RISK (취약점 · 위험 예측 통합) ==================== -->
@@ -124,7 +124,7 @@
           <!-- ==================== 5. CONFIGURATION-BASELINES (설정 기준 관리) ==================== -->
 <!-- @include: operations/panels/configuration-baselines.html -->
 
-          <!-- ==================== 6. HIL-QUEUE (승인 요청 — 3단 인박스) ==================== -->
+          <!-- ==================== 6. HIL-QUEUE (승인 요청: 3단 인박스) ==================== -->
 <!-- @include: operations/panels/hil-queue.html -->
 
           <!-- ==================== 7. ALERT-QUALITY (알림 품질) ==================== -->
@@ -136,7 +136,7 @@
           <!-- ==================== 9. CONVERSATION-DELIVERY (알림 전송 이력) ==================== -->
 <!-- @include: operations/panels/conversation-delivery.html -->
 
-          <!-- ==================== 10. WORKFLOW-APPS (자동화 실행 — 칸반 ↔ 스케줄) ==================== -->
+          <!-- ==================== 10. WORKFLOW-APPS (자동화 실행: 칸반 ↔ 스케줄) ==================== -->
 <!-- @include: operations/panels/workflow-apps.html -->
 
           <!-- ==================== 11. AUTOMATION-BLUEPRINTS (자동화 템플릿 카탈로그) ==================== -->
@@ -161,7 +161,7 @@
             <div class="ops-card-grid-3" id="bpCardGrid"></div>
           </section>
 
-          <!-- ==================== 12. PROCESSES (실행 중인 작업 — 실행 DAG + 조사·계획실) ==================== -->
+          <!-- ==================== 12. PROCESSES (실행 중인 작업: 실행 DAG + 조사·계획실) ==================== -->
           <section class="panel-view" data-panel-id="processes" data-hub-root="workflow-apps" data-panel-title="실행 중인 작업" data-panel-summary="장기 운영 프로세스 인스턴스의 5단계 실행 흐름(DAG), 조사실 예산 및 계획실 후보 비교" hidden>
             <section class="split-2to1" aria-label="실행 중인 작업 목록 및 실행 DAG">
               <div class="surface-card">
@@ -184,7 +184,7 @@
             </section>
           </section>
 
-          <!-- ==================== 13. SCHEDULER-RUNS (정기 작업 이력 — 타임라인) ==================== -->
+          <!-- ==================== 13. SCHEDULER-RUNS (정기 작업 이력: 타임라인) ==================== -->
           <section class="panel-view" data-panel-id="scheduler-runs" data-hub-root="workflow-apps" data-panel-title="정기 작업 이력" data-panel-summary="영구 스케줄러 원장 기반 정기 작업 실행 타임라인과 시도별 지연 상세" hidden>
             <div class="ops-inline-bar">
               <select class="cs-select" id="schedTaskFilter" aria-label="정기 작업 선택">
@@ -236,7 +236,7 @@
             </div>
           </section>
 
-          <!-- ==================== 16. PROVISION (배포 관리 — 3대 배포 경로 + 2:1 위자드) ==================== -->
+          <!-- ==================== 16. PROVISION (배포 관리: 3대 배포 경로 + 2:1 위자드) ==================== -->
 <!-- @include: operations/panels/provision.html -->
 
           <!-- ==================== 16b. CHANGE REQUESTS (변경 요청 관리) ==================== -->
@@ -245,7 +245,7 @@
           <!-- ==================== 16c. CHANGE CALENDAR & FREEZE (변경 캘린더 · 프리즈) ==================== -->
 <!-- @include: operations/panels/change-calendar.html -->
 
-          <!-- ==================== 17. ONBOARDING (초기 설정 — 2:1 체크리스트 토글 + 진행률) ==================== -->
+          <!-- ==================== 17. ONBOARDING (초기 설정: 2:1 체크리스트 토글 + 진행률) ==================== -->
 <!-- @include: operations/panels/onboarding.html -->
 
           <footer class="footer-note" role="note">

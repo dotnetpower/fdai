@@ -126,7 +126,7 @@
         setTxt("slSigErr", eff.signals.err);
         setBadge(document.getElementById("slAksEffectBadge"), "tone-sre", "독립 관측 대기 중");
         setTxt("slAksActionName", eff.action);
-        setTxt("slAksEffectText", "제안됨 — 즉시 복구 후 독립 관측으로 정상 확인 필요");
+        setTxt("slAksEffectText", "제안됨: 즉시 복구 후 독립 관측으로 정상 확인 필요");
         if (step3) step3.disabled = false;
         setChaosStepProgress(2);
         startChaosTimer();
@@ -685,7 +685,7 @@
       const cIdx = cell.getAttribute("data-hm-col") || "0";
       if (hmOut) hmOut.textContent = `활성 슬롯: ${slotLabel} (${cellVal})`;
       if (syncUrl) {
-        setTxt("slForecastSummary", `${slotLabel} (KST) — ${cellBody}`);
+        setTxt("slForecastSummary", `${slotLabel} (KST): ${cellBody}`);
         const cellKey = `cell:${rIdx}-${cIdx}`;
         setTxt("slForecastTechKey", cellKey);
         activeForecastItemId = cellKey;
@@ -783,13 +783,13 @@
               cellBody = "예측 선행 구간 (예측 +1~2h · Freyr 예정 슬롯)";
             } else if (lvl === 6 || !rawCell.total) {
               cellVal = "미수집";
-              cellBody = "데이터 없음 (미수집 · 해당 시간대 커버리지 0건 — 0% 대체 금지)";
+              cellBody = "데이터 없음 (미수집 · 해당 시간대 커버리지 0건: 0% 대체 금지)";
             } else {
               cellVal = `${rawCell.total}건`;
               cellBody = `관측 커버리지 실측 ${rawCell.total}건 (스냅샷 구간 한정 ${rawCell.incomplete || 0}건)`;
             }
           }
-          const msg = `${slotLabel} — ${cellBody}`;
+          const msg = `${slotLabel}: ${cellBody}`;
           cell.setAttribute("aria-label", msg);
           cell.setAttribute("data-hm-label", msg);
           cell.setAttribute("data-hm-slot", slotLabel);
@@ -887,7 +887,7 @@
           activeTag.hidden = false;
           const itemId = `out:${outKey}`;
           activeForecastItemId = itemId;
-          setTxt("slForecastSummary", `${it.label || outKey}: ${it.count ?? 0}건 (${it.pct ?? 0}%) — ${it.utBody || it.note || "실측 분류"}`);
+          setTxt("slForecastSummary", `${it.label || outKey}: ${it.count ?? 0}건 (${it.pct ?? 0}%): ${it.utBody || it.note || "실측 분류"}`);
           setTxt("slForecastTechKey", outKey);
           syncForecastInspectorFocus("결과 분포 선택", it.tone === "sec" ? "tone-sec" : (it.tone === "sre" ? "tone-sre" : "tone-live"));
           updateLabChatContext("예측 모델 학습", it.label || outKey, `${it.count ?? 0}건 (${it.pct ?? 0}%)`);

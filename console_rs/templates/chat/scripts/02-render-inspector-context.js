@@ -141,7 +141,7 @@
             el(
               "div",
               "cs-empty-state cd-empty-compact is-left",
-              measured ? "최근 감사 활동이 없습니다." : "실측 감사 원장이 아직 연결되지 않았습니다.",
+              measured ? "최근 감사 활동이 없습니다." : "실측 운영 이력이 아직 연결되지 않았습니다.",
             ),
           );
         } else {
@@ -162,14 +162,14 @@
               openDetailDrawer({
                 title: title,
                 meta: formatKstTime(a.created_at || a.timestamp),
-                summary: a.detail || a.summary || "감사 원장에 기록된 운영 활동입니다.",
+                summary: a.detail || a.summary || "운영 이력에 기록된 운영 활동입니다.",
                 kv: [
                   ["기록 시각 (KST)", formatKstTime(a.created_at || a.timestamp)],
                   ["대상 리소스", a.target_resource || "활성 범위"],
                 ],
                 techDetails: a,
                 actionHref: buildCrossUrl("audit", a.id || a.seq || "", "/evidence/audit"),
-                actionLabel: "감사 원장에서 보기 →",
+                actionLabel: "운영 이력에서 보기 →",
               });
             });
             frag.appendChild(btn);

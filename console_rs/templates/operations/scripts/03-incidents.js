@@ -10,7 +10,7 @@
         blastRadius: "주문 결제 API · 3개 서비스", confidence: "검증됨 (verified)", authorityMode: "A3 승인 필수 · Shadow 통과",
         vertical: "복원력(SRE)", agents: ["Heimdall", "Mimir", "Forseti", "Vidar", "Var"],
         linkedHil: "HIL-8841",
-        headline: "결제 트래픽 1.9배 급증으로 PgBouncer 풀(150) 포화 — 240 증설 승인(HIL-8841) 대기",
+        headline: "결제 트래픽 1.9배 급증으로 PgBouncer 풀(150) 포화: 240 증설 승인(HIL-8841) 대기",
         summary: "연결 풀 92.4% 포화, API p95 지연 1,840ms 및 대기열 48건이 누적되었습니다.",
         hypothesis: "프로모션 결제 트래픽이 평시 대비 1.9배 급증해 트랜잭션 풀 상한(150)에 도달했습니다 (락·배포 회귀 배제).",
         recommendedAction: "연결 풀 150 → 240 증설 적용 (Vidar Dry-Run 통과 · 18초 롤백 검증 완료).",
@@ -34,7 +34,7 @@
           { n: "1. 조사", st: "done", badge: "완료 · 54초", tone: "live", who: "Heimdall · Mimir" },
           { n: "2. 승인", st: "current", badge: "대기 · 12분 전", tone: "human", who: "Var · HIL-8841" },
           { n: "3. 대응", st: "wait", badge: "준비됨", tone: "neutral", who: "Thor 격리 실행" },
-          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 감사 원장" },
+          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
         ],
         timeline: [
           {
@@ -87,7 +87,7 @@
         blastRadius: "결제 비동기 정산 워커 · 4개 파드", confidence: "교차확인 (corroborated)", authorityMode: "A3 롤백 초안 준비 중",
         vertical: "복원력(SRE)", agents: ["Huginn", "Mimir", "Vidar"],
         linkedHil: null,
-        headline: "v2.14.3 배포 직후 payment-worker 힙 누수(+48MiB/m) — v2.14.2 롤백 초안 준비",
+        headline: "v2.14.3 배포 직후 payment-worker 힙 누수(+48MiB/m): v2.14.2 롤백 초안 준비",
         summary: "prod-aks-02 payment-worker 파드 4개가 10분 내 ExitCode 137(OOMKill)로 반복 재시작되었습니다.",
         hypothesis: "v2.14.3 배포 이후 HTTP 커넥션 버퍼 캐시가 해제되지 않아 힙이 분당 48MiB씩 선형 증가하고 있습니다.",
         recommendedAction: "이전 안정 리비전 v2.14.2 롤링 롤백 (Dry-Run 통과 · 예상 복구 45초).",
@@ -104,7 +104,7 @@
           { done: true, label: "ExitCode 137 파드 이벤트 및 힙 추이 수집", owner: "Huginn" },
           { done: true, label: "v2.14.3 배포 커밋 상관 관계 대조", owner: "Mimir" },
           { done: true, label: "v2.14.2 리비전 롤백 Dry-Run 검증 통과", owner: "Vidar" },
-          { done: false, label: "롤백 승인 요청(HIL) 초안 등록 및 검토", owner: "Var" },
+          { done: false, label: "롤백 승인 요청 초안 등록 및 검토", owner: "Var" },
         ],
         aiSummary: "배포 v2.14.3 이후 힙 사용량이 분당 48MiB씩 상승하는 선형 패턴이 확인되었습니다. Vidar가 이전 리비전 롤백 모의 검증(Dry-Run)을 통과했습니다.",
         phases: [
@@ -156,7 +156,7 @@
         blastRadius: "운영 비밀 저장소 ACL · 2개 IP 규칙", confidence: "입증됨 (proven)", authorityMode: "A3 보안 회수 · HIL-8839",
         vertical: "보안·변경 안전", agents: ["Forseti", "Var", "Thor"],
         linkedHil: "HIL-8839",
-        headline: "kv-prod-kr 만료 임시 IP 예외 2건 45분 잔존 — HIL-8839 즉시 회수 대기",
+        headline: "kv-prod-kr 만료 임시 IP 예외 2건 45분 잔존: HIL-8839 즉시 회수 대기",
         summary: "점검용 임시 IP 예외 2건이 만료 시각을 45분 경과해 보안 기준선(v2026.11.24)에서 이탈했습니다.",
         hypothesis: "점검 종료 후 자동 회수 타이머가 유지보수 창 연장 플래그와 충돌해 예외 규칙이 남았습니다.",
         recommendedAction: "만료 IP 2건 즉시 회수 및 기준선 복원 (최근 1h 접근 0건 · 서비스 영향 없음).",
@@ -217,31 +217,31 @@
         blastRadius: "세션 캐시 클러스터 · 단일 인스턴스", confidence: "입증됨 (proven)", authorityMode: "A2 정책 자동 처리 완료",
         vertical: "복원력(SRE)", agents: ["Odin", "Heimdall", "Thor", "Vidar", "Saga"],
         linkedHil: null,
-        headline: "Redis 지연 142ms → 18ms 정상 복구 — A2 자동 정리 및 감사 봉인(#86638) 완료",
+        headline: "Redis 지연 142ms → 18ms 정상 복구: A2 자동 정리 및 감사 봉인(#86638) 완료",
         summary: "세션 캐시 클러스터 지연이 142ms까지 상승했으나 A2 정책 범위 자동 정리 후 18ms로 회복되었습니다.",
         hypothesis: "세션 키 만료 스파이크로 인한 백그라운드 회수 작업이 일시적으로 CPU 88%를 점유했습니다.",
         recommendedAction: "후속 점검(15분 주기) 3회 연속 정상 확인 완료 · volatile-lru 정책 적용 완료.",
-        limitation: "추가 재발 징후 없음 (감사 원장 #86638 해시 봉인 종결).",
+        limitation: "추가 재발 징후 없음 (운영 이력 #86638 해시 봉인 종결).",
         hops: ["web-gateway", "kr-central-redis", "session-store"],
         focusHops: [1],
         metrics: [
           { label: "최대 지연 → 현재", val: "142 → 18ms", th: "정상 < 25ms", tone: "live", tip: "87% 지연 회복" },
           { label: "CPU 점유율", val: "24%", th: "피크 88% 해소", tone: "live", tip: "정상 범위 복귀" },
           { label: "캐시 히트율", val: "98.4%", th: "목표 > 95%", tone: "live", tip: "정상 유지" },
-          { label: "감사 원장", val: "#86638", th: "SHA-256 봉인", tone: "live", tip: "재현 검증 완료" },
+          { label: "운영 이력", val: "#86638", th: "SHA-256 봉인", tone: "live", tip: "재현 검증 완료" },
         ],
         checklist: [
           { done: true, label: "Redis 지연 142ms 및 만료 키 스파이크 탐지", owner: "Heimdall" },
           { done: true, label: "A2 정책 범위 내 안전 캐시 정리 실행", owner: "Odin · Thor" },
           { done: true, label: "18ms 회복 독립 관측 및 후속 점검 예약", owner: "Vidar" },
-          { done: true, label: "2단계 감사 원장(#86638) 해시 봉인", owner: "Saga" },
+          { done: true, label: "2단계 운영 이력(#86638) 해시 봉인", owner: "Saga" },
         ],
         aiSummary: "추가 재발 징후는 없으며 예약된 후속 점검(15분 주기)이 정상 상태를 3회 연속 확인했습니다.",
         phases: [
           { n: "1. 조사", st: "done", badge: "완료 · 1분", tone: "live", who: "Heimdall" },
           { n: "2. 승인", st: "done", badge: "A2 자동", tone: "live", who: "Odin 정책 통과" },
           { n: "3. 대응", st: "done", badge: "완료 · 2분", tone: "live", who: "Thor 실행" },
-          { n: "4. 검증", st: "done", badge: "검증됨", tone: "live", who: "효과 검증기 · 감사 원장" },
+          { n: "4. 검증", st: "done", badge: "검증됨", tone: "live", who: "효과 검증기 · 운영 이력" },
         ],
         timeline: [
           {
@@ -453,7 +453,7 @@
                 <a class="ops-inc-quick-link" href="${escapeHtml(incOntologyUrl)}">온톨로지 영향 →</a>
                 <a class="ops-inc-quick-link" href="${escapeHtml(incTraceQuickUrl)}">실행 추적 →</a>
                 <a class="ops-inc-quick-link" href="${escapeHtml(incRcaQuickUrl)}">원인 분석 →</a>
-                <a class="ops-inc-quick-link" href="${escapeHtml(incAuditQuickUrl)}">감사 원장 →</a>
+                <a class="ops-inc-quick-link" href="${escapeHtml(incAuditQuickUrl)}">운영 이력 →</a>
               </div>
               <button type="button" class="ops-inc-quick-link" id="incQuickCopyLink" data-no-float-open="true">링크 복사</button>
             </div>
@@ -792,7 +792,7 @@
         domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", cur.rawResource || cur.id) }, domEl("span", { text: "온톨로지 영향 보기" }), domEl("span", { text: "→" })),
         domEl("a", { className: "insp-action-item", href: incTraceUrl }, domEl("span", { text: "실행 추적 (Trace) 열기" }), domEl("span", { text: "→" })),
         domEl("a", { className: "insp-action-item", href: incRcaUrl }, domEl("span", { text: "원인 분석 (RCA) 열기" }), domEl("span", { text: "→" })),
-        domEl("a", { className: "insp-action-item", href: incAuditUrl }, domEl("span", { text: "감사 원장 (Audit) 열기" }), domEl("span", { text: "→" }))
+        domEl("a", { className: "insp-action-item", href: incAuditUrl }, domEl("span", { text: "운영 이력 (Audit) 열기" }), domEl("span", { text: "→" }))
       );
 
       replaceInspectorBody(
@@ -899,7 +899,7 @@
         vertical: vert.label,
         agents: vert.agents,
         linkedHil: null,
-        headline: `${data.resource} ${sev.code}(${sev.label}) 수동 인시던트 등록 — 조회 전용 초기 조사 대기`,
+        headline: `${data.resource} ${sev.code}(${sev.label}) 수동 인시던트 등록: 조회 전용 초기 조사 대기`,
         summary: data.summary,
         hypothesis: "운영자 수동 제보를 기반으로 관측 에이전트가 메트릭·로그·최근 변경분을 수집하는 초기 조사 단계입니다.",
         recommendedAction: "조회 전용 초기 근거 수집 완료 후 원인 확정 및 완화안 사전 모의 검증(Dry-Run) 진행.",
@@ -918,14 +918,14 @@
           { done: true, label: "운영자 초기 상황·대상 리소스 등록 완료", owner: "운영자" },
           { done: false, label: "최근 1시간 메트릭·로그·배포 변경분 자동 상관 수집", owner: vert.agents[0] },
           { done: false, label: "근본원인 가설 수립 및 영향 반경 확정", owner: vert.agents[1] || "Mimir" },
-          { done: false, label: "완화안 모의 검증 및 필요 시 승인(HIL) 요청", owner: "Vidar · Var" },
+          { done: false, label: "완화안 모의 검증 및 필요 시 승인 요청", owner: "Vidar · Var" },
         ],
         aiSummary: `운영자가 ${data.resource} 대상으로 ${sev.code}(${sev.label}) 인시던트를 직접 등록했습니다. ${vert.agents.join(", ")} 에이전트가 조회 전용 초기 근거 수집을 준비 중입니다.`,
         phases: [
           { n: "1. 조사", st: "current", badge: "방금 시작", tone: "sre", who: vert.agents.slice(0, 2).join(" · ") },
           { n: "2. 승인", st: "wait", badge: "예정", tone: "neutral", who: "필요 시 Var" },
           { n: "3. 대응", st: "wait", badge: "예정", tone: "neutral", who: "Thor 대기" },
-          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 감사 원장" },
+          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
         ],
         timeline: [
           {

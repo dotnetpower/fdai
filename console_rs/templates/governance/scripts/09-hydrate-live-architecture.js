@@ -430,7 +430,7 @@
       setField("[data-ginsp-name]", targetName);
       setField("[data-ginsp-type]", `${rc} · ${targetTypeKo}`);
       setField("[data-ginsp-lineage]", `총 ${total.toLocaleString("ko-KR")}개 연결 리소스 실측`);
-      setField("[data-ginsp-note]", `${targetName}(${targetTypeKo}) 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사)와 사람 승인 대기열 검증이 필수입니다.`);
+      setField("[data-ginsp-note]", `${targetName}(${targetTypeKo}) 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사)와 담당자 승인 대기열 검증이 필수입니다.`);
       const blastNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
       renderInspectorTechDetails(blastNoteCard, [
         ["원본 대상 ID", payload.target_id || targetName],
@@ -541,7 +541,7 @@
           if (!rows.length) {
             verdictBar.hidden = true;
           } else if (readyCnt > 0) {
-            verdictBar.appendChild(mkStatusInline("live", `✓ 승격 가능 ${readyCnt}건 · 정책 위반 ${escCnt}건 — 검토 PR 제출 가능`));
+            verdictBar.appendChild(mkStatusInline("live", `✓ 승격 가능 ${readyCnt}건 · 정책 위반 ${escCnt}건: 검토 PR 제출 가능`));
             verdictBar.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `기준 ${syncKst}`));
             verdictBar.hidden = false;
           } else {
@@ -747,7 +747,7 @@
           n3: "운영자 승인 필수",
           n4: `${steps.length ? hAction(steps[steps.length - 1]) : "격리 실행"}`,
           yaml: yamlText,
-          msg: hCleanParens(`실DB 워크플로 · ${wfTitleKo} · ${steps.length}단계 · ${modeShort} 로드 완료 · 3단계 사람 승인 관문 필수`)
+          msg: hCleanParens(`실DB 워크플로 · ${wfTitleKo} · ${steps.length}단계 · ${modeShort} 로드 완료 · 3단계 담당자 승인 관문 필수`)
         };
         sel.appendChild(mkEl("option", { value: key }, hCleanParens(`${wfTitleKo} · ${modeShort} · ${steps.length}단계`)));
       });
@@ -923,7 +923,7 @@
       if (ghEmptyEl) ghEmptyEl.hidden = ghCount > 0;
       if (ghWbEl) ghWbEl.hidden = ghCount === 0;
       if (ghStatEl) ghStatEl.hidden = ghCount === 0;
-      if (ps.github !== "measured") {
+      if (ps.github !== "measured" || ghCount === 0) {
         setPanelStatPillMeta("github", 0, "미연결", "도메인: governance · GitHub 소스 미등록", "항목|연결 상태;현재 값|미연결;원천|document_knowledge_source (0건)", "PostgreSQL document_knowledge_source에 등록된 GitHub 저장소가 없습니다.");
         setPanelStatPillMeta("github", 1, "—", "도메인: governance · 미수집 (0 대체 금지)", "항목|색인 파일;현재 값|— (미수집);규칙|미연결 시 0 대체 금지", "미연결 상태에서는 임의로 0으로 표기하지 않고 데이터 없음(—)으로 표시합니다.");
         setPanelStatPillMeta("github", 2, "—", "도메인: governance · 이력 없음", "항목|런북 인용;현재 값|— (이력 없음)", "GitHub 저장소 연동 후 런북 인용 이력이 기록됩니다.");

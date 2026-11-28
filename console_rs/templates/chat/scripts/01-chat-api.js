@@ -460,7 +460,7 @@
           answer: [
             "### 클러스터 CPU 포화 및 승인 대기 분석 (Sample)",
             "",
-            "온톨로지 2-Hop 계통 분석 [1]과 최근 감사 원장 대조 [2] 결과, 주문 API 배포 직후 연결 풀 대기가 누적되며 클러스터 CPU 점유율이 **91%**까지 상승할 것으로 예측되었습니다.",
+            "온톨로지 2-Hop 계통 분석 [1]과 최근 운영 이력 대조 [2] 결과, 주문 API 배포 직후 연결 풀 대기가 누적되며 클러스터 CPU 점유율이 **91%**까지 상승할 것으로 예측되었습니다.",
             "",
             "| 구분 | 대상 리소스 | 관측 지표 | 위험 등급 · 조치 |",
             "| --- | --- | --- | --- |",
@@ -473,7 +473,7 @@
           citations: [
             { title: "온톨로지 2-Hop 의존성 그래프", tag: "Sample · 온톨로지", href: "/governance/ontology", panel_id: "ontology" },
             { title: "승인 대기열 · 노드 풀 확장 요청", tag: "Sample · A3 승인", href: "/operations/hil-queue", panel_id: "hil-queue" },
-            { title: "감사 원장 타임라인", tag: "Sample · 감사", href: "/evidence/audit", panel_id: "audit" },
+            { title: "운영 이력 타임라인", tag: "Sample · 감사", href: "/evidence/audit", panel_id: "audit" },
           ],
           proposal_draft: {
             title: "노드 풀 확장 승인 요청 검토 (Sample)",
@@ -482,7 +482,7 @@
             safeguards: ["중지 조건", "롤백 18초", "영향 반경 제한", "사전 모의 통과", "대상 잠금", "멱등키 고정", "2단계 감사"],
             primary_label: "승인 대기열 열기 →",
             primary_href: "/operations/hil-queue",
-            secondary_label: "감사 원장 보기 →",
+            secondary_label: "운영 이력 보기 →",
             secondary_href: "/evidence/audit",
           },
           followups: [
@@ -659,7 +659,7 @@
         return { text: "규칙 · 정책", symbol: "§" };
       }
       if (pid === "audit" || pid === "trace" || href.includes("/audit") || href.includes("/trace") || label.includes("감사")) {
-        return { text: "감사 원장", symbol: "≡" };
+        return { text: "운영 이력", symbol: "≡" };
       }
       if (pid === "incidents" || href.includes("/incidents") || label.includes("인시던트")) {
         return { text: "인시던트", symbol: "△" };
@@ -705,7 +705,7 @@
       if (!Array.isArray(steps) || !steps.length) {
         const preview = [
           { title: "질문 의도 · 조회 범위 확인", summary: "질문 목적과 대상 리소스 범위를 판별합니다." },
-          { title: "온톨로지 IQL · 원장 조회", summary: "온톨로지 IQL과 인시던트 · 감사 원장에서 자료를 수집합니다." },
+          { title: "온톨로지 IQL · 원장 조회", summary: "온톨로지 IQL과 인시던트 · 운영 이력에서 자료를 수집합니다." },
           { title: "운영 규칙 · 안전 경계 대조", summary: "발동된 정책 규칙과 조회 전용 경계를 확인합니다." },
           { title: "자료 정리 · 답변 생성", summary: "확인된 출처 번호와 함께 답변을 실시간 스트리밍합니다." },
         ];

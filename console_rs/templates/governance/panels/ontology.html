@@ -10,7 +10,7 @@
       <div class="seg-group" role="tablist" aria-label="온톨로지 뷰 전환">
         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-graph-view-btn="instance" data-ut-tip="선택한 리소스와 직접 연결된 유입·유출 대상을 확인합니다">온톨로지 인스턴스</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="knowledge" data-ut-tip="89개 운영 개념을 6대 도메인 클러스터로 조망합니다">지식 그래프</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="lineage" data-ut-tip="데이터가 수집부터 감사 원장까지 흐르는 계통을 추적합니다">데이터 계통</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="lineage" data-ut-tip="데이터가 수집부터 운영 이력까지 흐르는 계통을 추적합니다">데이터 계통</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="schema" data-ut-tip="선택한 운영 개념과 1단계로 직접 연결된 허용 관계를 탐색합니다">직접 관계 (1-Hop)</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="semantic" data-ut-tip="4계층 의미 구조와 주어-관계-목적어 트리플을 검색합니다">시맨틱 맵</button>
       </div>
@@ -146,11 +146,11 @@
             <button type="button" role="tab" class="lin-tab-btn is-active" aria-selected="true" data-lin-tab="transform">가공·스키마</button>
             <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="history">상태 이력</button>
             <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="events">이벤트</button>
-            <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="audit">감사 원장</button>
+            <button type="button" role="tab" class="lin-tab-btn" aria-selected="false" data-lin-tab="audit">운영 이력</button>
           </div>
           <div class="lin-insp-body" id="linInspBody"></div>
           <div class="lin-insp-foot">
-            <a class="cs-btn cs-btn-sm" id="linJumpAudit" href="/evidence/audit">감사 원장 전체 보기 →</a>
+            <a class="cs-btn cs-btn-sm" id="linJumpAudit" href="/evidence/audit">운영 이력 전체 보기 →</a>
             <button type="button" class="cs-btn cs-btn-sm" id="linJumpInstance">관계 그래프에서 보기 →</button>
           </div>
         </aside>

@@ -23,7 +23,7 @@
         const frag = document.createDocumentFragment();
         if (hoState.target === "Loki" || (targetAgent && targetAgent.isAutonomousOnly)) {
           frag.appendChild(createEl("strong", { text: "Loki 자율 운영 예외 (카오스 검증)" }));
-          frag.appendChild(createEl("span", { text: "카오스 실험 제안은 항상 명시적 사람 승인(HIL)을 거치며 상시 도메인 백업 미지정 경고에서 제외됩니다." }));
+          frag.appendChild(createEl("span", { text: "카오스 실험 제안은 항상 명시적 담당자 승인을 거치며 상시 도메인 백업 미지정 경고에서 제외됩니다." }));
         } else if (!measured) {
           frag.appendChild(createEl("strong", { text: `${hoState.target} 담당자 현황 확인 대기` }));
           frag.appendChild(createEl("span", { text: humanizeErrorReason(panelLastError.handover) }));
@@ -36,8 +36,8 @@
           }
         } else if (agFindings.length > 0 || (targetAgent && !targetAgent.backup)) {
           const FINDING_KO = {
-            backup_missing: "백업 담당자 미지정 — 1명 부재 시 대응 공백 위험",
-            bus_factor_one: "단독 담당 위험(1인 집중) — 최소 2인 담당 체계 권장",
+            backup_missing: "백업 담당자 미지정: 1명 부재 시 대응 공백 위험",
+            bus_factor_one: "단독 담당 위험(1인 집중): 최소 2인 담당 체계 권장",
             duty_derived: "버전 1 순서 기준으로 주·백업 책임이 자동 유도되었습니다"
           };
           frag.appendChild(createEl("strong", { text: `${hoState.target} 담당 체계 보완 권장 (${Math.max(1, agFindings.length)}건)` }));
@@ -284,7 +284,7 @@
       }
       renderHandoverChecklist();
       flashButtonFeedback(ev.currentTarget, "저장됨 ✓", 1800);
-      showLocalToast(`${hoState.target} 교대 확인을 이 브라우저에 저장했습니다. 서버 감사 원장과 실행 권한은 변경하지 않았습니다.`);
+      showLocalToast(`${hoState.target} 교대 확인을 이 브라우저에 저장했습니다. 서버 운영 이력과 실행 권한은 변경하지 않았습니다.`);
     });
 
     /* =======================================================================
@@ -326,7 +326,7 @@
           {
             id: "s4", agent: "Forseti", lane: "judge", left: 46, width: 22, time: "19:40:58.730", offset: "+620ms", dur: "410ms",
             topic: "fdai.verdict.issued", tier: "T1", result: "고위험(A3) · HIL", tone: "sre", target: "prod-aks-02",
-            summary: "영향 반경 1개 초과로 자동 실행 차단, 사람 승인(HIL) 판정 발행",
+            summary: "영향 반경 1개 초과로 자동 실행 차단, 담당자 승인 판정 발행",
             hash: "sha256:9f4a7c2e10b8551cc10e",
             payload: { verdict: "hil", risk_class: "A3", rule_id: "rule-aks-scale-01", mode: "shadow", bypass_count: 0 }
           },
@@ -374,7 +374,7 @@
           {
             id: "k3", agent: "Forseti", lane: "judge", left: 45, width: 24, time: "19:39:18.360", offset: "+320ms", dur: "380ms",
             topic: "fdai.verdict.issued", tier: "T1", result: "회수 승인 요청", tone: "sre", target: "kv-prod-kr",
-            summary: "만료 예외 제거를 위한 사람 승인 판정(A3) 발행",
+            summary: "만료 예외 제거를 위한 담당자 승인 판정(A3) 발행",
             hash: "sha256:77ce1901b3d9f120ab44",
             payload: { verdict: "hil", risk_class: "A3", action: "revoke_temp_ip" }
           },
@@ -561,7 +561,7 @@
         className: "insp-action-item",
         href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id)
       },
-        createEl("span", { text: "감사 원장(Audit)에서 열기" }),
+        createEl("span", { text: "운영 이력(Audit)에서 열기" }),
         createEl("span", { text: "→" })
       );
       const hilLink = (step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval"))
@@ -593,7 +593,7 @@
       no_rule_denied: "차단 정책 위반 없음 (준수 확인)",
       dispatch_unavailable: "외부 승인 알림 채널 미구성 (콘솔 대기열 유지)",
       abstain: "증거 보수 판단 (실행 유보)",
-      hil_required: "고위험 또는 변경 수반 작업으로 사람 승인 필요",
+      hil_required: "고위험 또는 변경 수반 작업으로 담당자 승인 필요",
       policy_denied: "보안·거버넌스 정책에 의해 차단됨",
       shadow_only: "관찰 전용 모드 (실제 변경 미실행)"
     };

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FDAI 운영 콘솔 — 컴포넌트 카탈로그</title>
+  <title>FDAI 운영 콘솔 · 컴포넌트 카탈로그</title>
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg" />
   <style>
     /* =====================================================================
-       FDAI Console Component Catalog — Enterprise Precision Edition
+       FDAI Console Component Catalog: Enterprise Precision Edition
        Neutral Canvas Surface Depth + #19 Deep Amethyst & Teal
        Web-Standard Typography Floor: >= 12px everywhere, 14px base body
        ===================================================================== */
@@ -1093,7 +1093,7 @@
           <section class="cat-section" data-section="chat_deck">
             <div class="sec-head">
               <div>
-                <h3>채팅 UI — Command Deck</h3>
+                <h3>채팅 UI: Command Deck</h3>
                 <p><code class="inline-code">console/src/deck/</code>(41개 모듈)의 운영자 대화 워크스페이스입니다. 통합 컴포저, 슬래시 명령, 근거 추적 타임라인, 진행 중 턴 제어를 직접 테스트해 보세요.</p>
               </div>
               <span class="sec-src">command-deck-view.tsx · busy-input-controls.tsx · retrieval-trace.tsx</span>
@@ -1147,7 +1147,7 @@
                   </div>
                   <div class="chat-msg">
                     <div class="chat-bubble">
-                      <strong>검증된 근거 요약</strong> — 최근 10분간 연결 풀 대기율이 +42% 상승했고, 14일 동일 시간대 주기 대비 임계치 도달까지 약 18분이 남아 있습니다.
+                      <strong>검증된 근거 요약</strong>: 최근 10분간 연결 풀 대기율이 +42% 상승했고, 14일 동일 시간대 주기 대비 임계치 도달까지 약 18분이 남아 있습니다.
                       <div class="pill-row" style="margin-top:10px;">
                         <span class="status-pill pill-sre">metrics/prod-orders-api</span>
                         <span class="status-pill pill-live">감사 해시 Verified</span>
@@ -1179,7 +1179,7 @@
                   <ul class="slash-palette" id="deckSlashPalette" aria-label="슬래시 명령 목록">
                     <li class="slash-item" data-slash="/status "><strong>/status</strong><span style="color:var(--cs-text-soft)">현재 화면 기준 운영 상태 요약</span></li>
                     <li class="slash-item" data-slash="/incidents "><strong>/incidents</strong><span style="color:var(--cs-text-soft)">활성 SRE 인시던트 근거 조회</span></li>
-                    <li class="slash-item" data-slash="/approvals "><strong>/approvals</strong><span style="color:var(--cs-text-soft)">사람 승인 대기 항목 검토</span></li>
+                    <li class="slash-item" data-slash="/approvals "><strong>/approvals</strong><span style="color:var(--cs-text-soft)">담당자 승인 대기 항목 검토</span></li>
                     <li class="slash-item" data-slash="/rules "><strong>/rules</strong><span style="color:var(--cs-text-soft)">연관 거버넌스 규칙 및 정책 확인</span></li>
                   </ul>
                   <div class="composer-frame">
@@ -1351,7 +1351,7 @@
                   <span class="status-pill pill-live">정상 · Verified</span>
                   <span class="status-pill pill-sre">SRE 이상 · 예측</span>
                   <span class="status-pill pill-sec">보안 취약점 · 높음</span>
-                  <span class="status-pill pill-human">사람 승인 필요</span>
+                  <span class="status-pill pill-human">담당자 승인 필요</span>
                   <span class="status-pill pill-neutral">미측정 (not-measured)</span>
                   <span class="status-pill pill-neutral">표본 부족 (insufficient-sample)</span>
                   <span class="status-pill pill-neutral">미연결 (not-connected)</span>
@@ -1403,7 +1403,7 @@
               <span class="cs-skeleton cs-skel-chart" style="height:84px;" aria-label="차트 스켈레톤 프리뷰"></span>
             </div>
             <details class="trace-details">
-              <summary>접이식 상세 영역 (&lt;details&gt; — 콘솔 내 139곳 사용)</summary>
+              <summary>접이식 상세 영역 (&lt;details&gt;: 콘솔 내 139곳 사용)</summary>
               <p class="cs-help" style="margin-top:8px;">세부 감사 메타데이터, 원본 다이제스트, 규칙 평가 근거처럼 1차 요약 뒤에 두는 정보를 기본 접힘 상태로 정리합니다.</p>
             </details>
           </section>
@@ -1806,7 +1806,7 @@ az network nic show --name nic-prod-vm-01 \
               </div>
               <div style="display:grid;gap:8px;padding:12px 14px;border:1px solid var(--cs-hairline);border-radius:10px;background:var(--cs-card);">
                 <div class="chat-turn-user" style="margin:0;">
-                  <div class="chat-bubble-user">사용자 질문 — 은은한 중립 배경 채움 (.chat-bubble-user)</div>
+                  <div class="chat-bubble-user">사용자 질문: 은은한 중립 배경 채움 (.chat-bubble-user)</div>
                 </div>
                 <div class="chat-turn-agent" style="margin:0;">
                   <div class="agent-prose" style="background:transparent;"><p>에이전트 답변 — 배경색·박스 없는 완전 투명 에디토리얼 프로즈 (.agent-prose) + 슬림 승인 초안(.chat-proposal-compact) + 고스트 액션 바(.chat-action-bar)</p></div>
@@ -2091,7 +2091,7 @@ az network nic show --name nic-prod-vm-01 \
         aDiv.className = "chat-msg";
         aDiv.innerHTML = `
           <div class="chat-bubble">
-            <strong>근거 기반 응답</strong> — ${replyText}
+            <strong>근거 기반 응답</strong>: ${replyText}
             <div class="pill-row" style="margin-top:10px;">
               <span class="status-pill pill-live">감사 Verified</span>
               <span class="status-pill pill-neutral">${tier}</span>
@@ -2383,7 +2383,7 @@ az network nic show --name nic-prod-vm-01 \
             ["자동 처리 #3", "위험도 27 · 정상", "auto"],
             ["SRE 주의", "위험도 47 · 임계 접근", "sre"],
             ["보안 탐지", "위험도 57 · 정책 검증", "sec"],
-            ["사람 확인 (HIL)", "위험도 77 · 승인 대기", "human"],
+            ["사람 확인", "위험도 77 · 승인 대기", "human"],
             ["SRE 예측 반경 (+5분)", "EWMA 포화 신뢰 구간", "sre"]
           ];
           scatSvg.querySelectorAll("circle").forEach((c, idx) => {
@@ -2402,7 +2402,7 @@ az network nic show --name nic-prod-vm-01 \
           }
         }
         document.querySelectorAll(".dist-bar > span").forEach((sp, i) => {
-          const names = [["자동 처리", "auto"], ["SRE 주의", "sre"], ["보안 통제", "sec"], ["사람 승인", "human"]][i] || ["항목", "live"];
+          const names = [["자동 처리", "auto"], ["SRE 주의", "sre"], ["보안 통제", "sec"], ["담당자 승인", "human"]][i] || ["항목", "live"];
           sp.setAttribute("data-ut-title", names[0]);
           sp.setAttribute("data-ut-val", sp.style.width || "");
           sp.setAttribute("data-ut-tone", names[1]);

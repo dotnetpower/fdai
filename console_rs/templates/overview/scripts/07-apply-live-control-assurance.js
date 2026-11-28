@@ -144,7 +144,7 @@
             body: `${g.title || "안전 가드"} 평가 결과입니다. ${g.detail || ""} (${g.threshold || ""})`,
             itemId: `guard:${g.code || idx}`,
             href: ovBuildItemUrl("audit", `guard:${g.code || idx}`),
-            hrefLabel: "감사 원장에서 근거 확인 →",
+            hrefLabel: "운영 이력에서 근거 확인 →",
           });
         });
 
@@ -177,13 +177,13 @@
               ["미귀속 건수", `${fmtNum(unattrCnt)}건`],
               ["안전 정책 위반", `${esc}건`],
               ["누적 감사 이벤트", `${fmtNum(mat.total_events)}건`],
-              ["담당 에이전트", "감사 원장 (Saga)"],
+              ["담당 에이전트", "운영 이력 (Saga)"],
             ]),
             tech: ovFormatKv([
               ["가드 코드", "unattributed_effect_guard"],
               ["항목 식별자", "signal:unattributed"],
             ]),
-            body: "감사 원장과 온톨로지 기준선 평가에서 소유 영역 귀속 정보를 대조한 결과입니다. 미귀속 항목은 다른 영역에 임의로 합산하지 않습니다.",
+            body: "운영 이력과 온톨로지 기준선 평가에서 소유 영역 귀속 정보를 대조한 결과입니다. 미귀속 항목은 다른 영역에 임의로 합산하지 않습니다.",
             itemId: "signal:unattributed",
             href: ovBuildItemUrl("audit", "signal:unattributed"),
             hrefLabel: "감사 로그에서 추적 →",
@@ -571,20 +571,35 @@
             : `분석 실행 ${fmtNum(sum.total_runs)}회 · ${statusKo}`
         );
 
+        const rgTotal = groups.reduce((a, g) => a + Number(g.resource_count || 0), 0);
+        const llmRef = data.llm_cross_reference || {};
+        const finLabels = sec.querySelectorAll('[data-cost-pane="overview"] .ov-fin-metrics .ov-fin-metric > span');
+        if (!collectorUp && finLabels.length >= 4) {
+          finLabels[0].textContent = "청구 관측 지출 (FOCUS)";
+          finLabels[1].textContent = "관측 리소스 스코프 (실측)";
+          finLabels[2].textContent = "AI 모델 누적 비용 (실측)";
+          finLabels[3].textContent = "비용 분석 실행 (실측)";
+        } else if (collectorUp && finLabels.length >= 4) {
+          finLabels[0].textContent = "실측 비용 관측";
+          finLabels[1].textContent = "연결된 예산 수";
+          finLabels[2].textContent = "절감 권고 후보";
+          finLabels[3].textContent = "완료된 분석 실행";
+        }
+
         set("ovCostTrendTitle", collectorUp
           ? `실측 비용 분석 실행 ${fmtNum(sum.total_runs)}회`
-          : `비용 분석 실행 이력 (${fmtNum(sum.total_runs)}회)`);
+          : `관측 리소스 그룹 분포 (${groups.length}개 스코프 · ${fmtNum(rgTotal)}개 리소스)`);
         set("ovCostObserved", collectorUp ? `${fmtNum(sum.observation_count)}건` : "미수집");
-        set("ovCostForecast", collectorUp ? `${fmtNum(sum.budget_count)}개 예산` : "미수집");
-        set("ovCostCandidate", collectorUp ? `${fmtNum(sum.recommendation_count)}건` : "미수집");
-        set("ovCostVerified", collectorUp ? `${fmtNum(sum.completed_runs)}건` : "미수집");
+        set("ovCostForecast", collectorUp ? `${fmtNum(sum.budget_count)}개 예산` : `${fmtNum(rgTotal)}개 (${groups.length}그룹)`);
+        set("ovCostCandidate", collectorUp ? `${fmtNum(sum.recommendation_count)}건` : `${fmtUsd(llmRef.cost_usd)} (${fmtNum(llmRef.invocations)}회)`);
+        set("ovCostVerified", collectorUp ? `${fmtNum(sum.completed_runs)}건` : `${fmtNum(sum.total_runs)}회 (${statusKo})`);
         const spendHeadLabel = sec.querySelector('[data-cost-pane="overview"] .ov-dist-head > span:first-child');
         if (spendHeadLabel) {
           spendHeadLabel.textContent = "관측 리소스 그룹별 분포 (실측)";
         }
-        set("ovSpendTotal", `${fmtNum(groups.reduce((a, g) => a + Number(g.resource_count || 0), 0))}개 관측 리소스`);
+        set("ovSpendTotal", `${fmtNum(rgTotal)}개 관측 리소스`);
 
-        // Rebuild #ovCostTrendSvg from real PostgreSQL daily analytics run counts (zero fake $ budget curve)
+        // Rebuild #ovCostTrendSvg from real PostgreSQL data (inventory groups when FOCUS collector is disabled, daily runs when active)
         const costSvg = document.getElementById("ovCostTrendSvg");
         if (costSvg) {
           setSvgViewBox(costSvg, 680, 205);
@@ -592,32 +607,43 @@
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 168, x2: 652, y2: 168, stroke: "var(--cs-hairline)" }));
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 100, x2: 652, y2: 100, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 36, x2: 652, y2: 36, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
+          const useGroupChart = !collectorUp && groups.length >= 2;
+          const chartRows = useGroupChart
+            ? groups.slice(0, 6).map((g) => ({
+                label: (g.group && g.group !== "unscoped") ? String(g.group) : "구독·전역 스코프",
+                val: Number(g.resource_count || 0),
+                unit: "개",
+                meta: `관측 리소스 스코프 · FOCUS 수집기 ${statusKo}`,
+              }))
+            : dailyRuns.map((d) => ({
+                label: String(d.label || ""),
+                val: Number(d.runs || 0),
+                unit: "회",
+                meta: `비활성 ${d.disabled_runs || 0}회 · 관측 ${d.observations || 0}건`,
+              }));
           const cap = createSvgEl("text", { x: 648, y: 24, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 });
-          cap.textContent = collectorUp
-            ? "일별 비용 분석 실행 및 관측 건수"
-            : "일별 비용 분석 실행 이력 (금액 미수집)";
+          cap.textContent = useGroupChart
+            ? "리소스 그룹별 관측 규모 (실측 · 과금 금액 미수집)"
+            : (collectorUp ? "일별 비용 분석 실행 및 관측 건수" : "일별 비용 분석 실행 이력 (금액 미수집)");
           frag.appendChild(cap);
-          if (dailyRuns.length) {
-            const maxRuns = Math.max(...dailyRuns.map((d) => Number(d.runs || 0)), 4) * 1.2;
-            const nRuns = dailyRuns.length;
-            const barW = Math.min(56, Math.max(24, Math.floor(420 / Math.max(nRuns, 1))));
-            const gap = nRuns <= 2 ? 48 : Math.max(16, Math.floor((540 - barW * nRuns) / Math.max(nRuns, 1)));
-            const totalW = nRuns * barW + Math.max(0, nRuns - 1) * gap;
-            // R070: Balance 1-2 bars centered inside plot area instead of hugging left edge
-            const startX = nRuns <= 2 ? Math.max(68, 48 + (604 - totalW) / 2) : 68;
+          if (chartRows.length) {
+            const maxVal = Math.max(...chartRows.map((d) => d.val), 4) * 1.18;
+            const nRows = chartRows.length;
+            const barW = Math.min(58, Math.max(28, Math.floor(420 / Math.max(nRows, 1))));
+            const gap = nRows <= 2 ? 48 : Math.max(18, Math.floor((540 - barW * nRows) / Math.max(nRows, 1)));
+            const totalW = nRows * barW + Math.max(0, nRows - 1) * gap;
+            const startX = Math.max(58, 48 + (604 - totalW) / 2);
             let peakIdx = -1;
             let peakVal = 0;
-            dailyRuns.forEach((d, i) => {
-              const r = Number(d.runs || 0);
-              if (r > peakVal) { peakVal = r; peakIdx = i; }
+            chartRows.forEach((d, i) => {
+              if (d.val > peakVal) { peakVal = d.val; peakIdx = i; }
             });
-            dailyRuns.forEach((d, idx) => {
-              const runs = Number(d.runs || 0);
-              const h = Math.max(8, (runs / maxRuns) * 124);
+            chartRows.forEach((d, idx) => {
+              const h = Math.max(8, (d.val / maxVal) * 124);
               const x = startX + idx * (barW + gap);
               const y = 168 - h;
               const isPeak = idx === peakIdx && peakVal > 0;
-              const isLast = idx === nRuns - 1;
+              const shortLbl = d.label.length > 13 ? `${d.label.slice(0, 12)}…` : d.label;
               frag.appendChild(createSvgEl("rect", {
                 class: "cs-ut-chart-bar",
                 x: x.toFixed(1),
@@ -625,25 +651,25 @@
                 width: barW,
                 height: h.toFixed(1),
                 rx: 3,
-                fill: collectorUp ? "var(--sig-live)" : "var(--sig-auto)",
-                "fill-opacity": isPeak ? "1" : "0.82",
-                "data-ut-title": `${d.label} · 비용 분석 실행`,
-                "data-ut-val": `${runs}회`,
-                "data-ut-meta": `비활성 ${d.disabled_runs || 0}회 · 관측 ${d.observations || 0}건`,
-                "data-ut-tone": collectorUp ? "live" : "auto",
+                fill: isPeak ? "var(--sig-live)" : "var(--sig-auto)",
+                "fill-opacity": isPeak ? "0.92" : "0.78",
+                "data-ut-title": useGroupChart ? `${d.label} · 관측 리소스` : `${d.label} · 비용 분석 실행`,
+                "data-ut-val": `${d.val.toLocaleString()}${d.unit}`,
+                "data-ut-meta": d.meta,
+                "data-ut-tone": isPeak ? "live" : "auto",
               }));
               const vTxt = createSvgEl("text", {
                 x: (x + barW / 2).toFixed(1), y: (y - 5).toFixed(1), "text-anchor": "middle",
                 fill: "var(--cs-text)", "font-size": 12,
                 ...(isPeak ? { "font-weight": "600" } : {}),
               });
-              vTxt.textContent = isPeak && nRuns > 1 ? `최고 ${runs}회` : `${runs}회`;
+              vTxt.textContent = `${d.val.toLocaleString()}${d.unit}`;
               const lTxt = createSvgEl("text", {
                 x: (x + barW / 2).toFixed(1), y: 188, "text-anchor": "middle",
-                fill: isLast ? "var(--cs-text)" : "var(--cs-text-soft)", "font-size": 12,
-                ...(isLast ? { "font-weight": "600" } : {}),
+                fill: isPeak ? "var(--cs-text)" : "var(--cs-text-soft)", "font-size": 12,
+                ...(isPeak ? { "font-weight": "600" } : {}),
               });
-              lTxt.textContent = String(d.label || "");
+              lTxt.textContent = shortLbl;
               frag.append(vTxt, lTxt);
             });
             costSvg.replaceChildren(frag);
@@ -718,7 +744,7 @@
             frag.appendChild(btn);
           });
           groups.slice(0, 2).forEach((g) => {
-            const grpName = g.group || "unscoped";
+            const grpName = (g.group && g.group !== "unscoped") ? g.group : "구독·전역 스코프";
             const grpItemId = `cost-scope:${grpName}`;
             const btn = createEl("button", "kanban-card");
             btn.type = "button";
@@ -748,7 +774,7 @@
             ico.src = "/azure-icons/resource-groups.svg";
             ico.alt = "";
             ico.setAttribute("aria-hidden", "true");
-            left.append(ico, createEl("span", "", g.group || "unscoped"));
+            left.append(ico, createEl("span", "", grpName));
             const cntEl = createEl("span", "cs-status-inline");
             setInlineStatus(cntEl, "live", `${fmtNum(g.resource_count)}개`);
             top.append(left, cntEl);
@@ -773,8 +799,9 @@
             groups.forEach((g, idx) => {
               const cnt = Number(g.resource_count || 0);
               const pct = Math.max(6, Math.round((cnt / maxCnt) * 100));
+              const grpLabel = (g.group && g.group !== "unscoped") ? g.group : "구독·전역 스코프";
               const row = createEl("div", "ov-spend-row");
-              row.appendChild(createEl("span", "", g.group || "unscoped"));
+              row.appendChild(createEl("span", "", grpLabel));
               const rail = createEl("div", "ov-bar-rail");
               const fill = createEl("div", "ov-bar-fill");
               fill.style.width = `${pct}%`;
@@ -802,11 +829,10 @@
           njordLabels[4].textContent = "AI 모델 비용 연동";
         }
         if (njordKvs.length >= 5) {
-          njordKvs[0].textContent = `${fmtNum(sum.total_runs)}회 (${avail.latest_status || "disabled"})`;
+          njordKvs[0].textContent = `${fmtNum(sum.total_runs)}회 (${statusKo})`;
           njordKvs[1].textContent = collectorUp ? `${fmtNum(sum.observation_count)}건` : "미수집 (비활성)";
           njordKvs[2].textContent = collectorUp ? `${fmtNum(sum.recommendation_count)}건` : "미수집";
           njordKvs[3].textContent = `${fmtNum(avail.distinct_scopes)}개 스코프`;
-          const llmRef = data.llm_cross_reference || {};
           njordKvs[4].textContent = `AI ${fmtNum(llmRef.invocations)}회 · ${fmtUsd(llmRef.cost_usd)}`;
         }
 
@@ -815,7 +841,7 @@
           const fBdg = focusCard.querySelector(".cs-badge");
           if (fBdg) {
             fBdg.className = collectorUp ? "cs-badge tone-live" : "cs-badge";
-            fBdg.textContent = collectorUp ? "수집 중" : `미수집 (${avail.latest_status || "disabled"})`;
+            fBdg.textContent = collectorUp ? "수집 중" : `미수집 (${statusKo})`;
           }
         }
 
@@ -1164,7 +1190,7 @@
             ]),
             tech: ovFormatKv([
               ["항목 식별자", "llm:T0:deterministic-rules"],
-              ["출처 원장", "감사 원장 (T0 결정론 규칙)"],
+              ["출처 원장", "운영 이력 (T0 결정론 규칙)"],
             ]),
             body: "반복 운영 이벤트를 LLM 호출 없이 결정론적 규칙으로 즉시 해결한 실측 건수입니다.",
             itemId: "llm:T0:deterministic-rules",
@@ -1203,7 +1229,7 @@
 
             const tdAct = document.createElement("td");
             tdAct.appendChild(makeDrawerButton("사용 내역", {
-              title: `${m.model_key} — ${tierLabel}`,
+              title: `${m.model_key}: ${tierLabel}`,
               badge: isT2 ? "T2 심층" : "T1 경량",
               tone: isT2 ? "human" : "live",
               meta: `AI 모델 비용 · ${activeLlmRange} 실측 집계`,

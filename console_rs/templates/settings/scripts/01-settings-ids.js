@@ -387,8 +387,8 @@
       staging: "스테이징 환경"
     };
     const SL_PROBE_LABELS = {
-      "audit.append": ["감사 로그 기록 점검", "감사 원장에 새 이벤트를 정상 기록할 수 있는지 검증합니다."],
-      "audit.chain": ["감사 원장 해시 무결성 점검", "감사 원장 해시 체인에 결손이나 변조가 없는지 확인합니다."],
+      "audit.append": ["감사 로그 기록 점검", "운영 이력에 새 이벤트를 정상 기록할 수 있는지 검증합니다."],
+      "audit.chain": ["운영 이력 해시 무결성 점검", "운영 이력 해시 체인에 결손이나 변조가 없는지 확인합니다."],
       "catalog-semantic.runtime": ["의미론 카탈로그 런타임 점검", "대화·운영 개념 해석 카탈로그가 정상 적재되었는지 점검합니다."],
       "catalog.load": ["규칙·온톨로지 카탈로그 로드", "규칙 카탈로그와 온톨로지 스키마가 정상 로드되었는지 확인합니다."],
       "identity.token": ["인증 신원 토큰 발급 점검", "제어 플레인 신원 토큰 획득 경로가 정상인지 확인합니다."],
@@ -424,7 +424,7 @@
       "fdai.core.hil_resume.load_control": "승인 부하 제어기 (Var)",
       "fdai.delivery.observation_campaign": "관측 캠페인 수집기",
       "fdai.core.rca": "원인 분석 엔진 (Mimir RCA)",
-      "saga": "감사 원장 (Saga)",
+      "saga": "운영 이력 (Saga)",
       "bragi": "대화 내레이터 (Bragi)",
       "runtime.startup": "런타임 기동 점검",
       "fdai.system": "FDAI 시스템",
@@ -568,7 +568,7 @@
           "cold-archive": "콜드 아카이브",
           oi16_synthetic_full_observation: "개발 합성 관측 스냅샷",
           "oi16-dev-synthetic-certification": "개발 합성 인증 점검",
-          audit_log: "감사 원장 기록",
+          audit_log: "운영 이력 기록",
           operator_memory: "운영 참조 메모",
           incident_evidence: "장애 대응 근거"
         };
@@ -643,7 +643,7 @@
         return [{ href: buildCrossPanelUrl("ontology", null), label: "온톨로지 · 범위 탐색기 →" }];
       }
       if (panelId === "settings-iam") {
-        return [{ href: buildCrossPanelUrl("audit", null), label: "감사 원장 기록 보기 →" }];
+        return [{ href: buildCrossPanelUrl("audit", null), label: "운영 이력 기록 보기 →" }];
       }
       if (panelId === "settings-runtime") {
         return [{ href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 보기 →" }];
@@ -926,7 +926,7 @@
       if (itemId === "infra:postgres" && lastLivePulsePayload && isLiveMode()) {
         const p = lastLivePulsePayload;
         const extraTech = drawerOpts.techFacts.slice();
-        if (p.audit_latest_seq != null) extraTech.push(["최신 감사 원장 시퀀스", `#${Number(p.audit_latest_seq).toLocaleString()}`]);
+        if (p.audit_latest_seq != null) extraTech.push(["최신 운영 이력 시퀀스", `#${Number(p.audit_latest_seq).toLocaleString()}`]);
         if (p.journal_watermark != null) extraTech.push(["온톨로지 계통 워터마크", `#${Number(p.journal_watermark).toLocaleString()}`]);
         if (p.latest_event && window.fdaiV4Humanize?.eventSummary) {
           const evSum = window.fdaiV4Humanize.eventSummary(p.latest_event);

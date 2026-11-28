@@ -408,7 +408,7 @@
 
     const FRAMEWORKS = {
       "fw-mcsb": {
-        title: "보안 벤치마크 (MCSB — Microsoft Cloud Security Benchmark)",
+        title: "보안 벤치마크 (MCSB: Microsoft Cloud Security Benchmark)",
         desc: "네트워크 보안, 신원 관리, 데이터 보호, 취약점 관리 도메인별 기준 충족 여부와 연결된 탐지 규칙을 평가합니다.",
         summary: "자동 점검 <strong>4</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong>",
         items: [
@@ -422,7 +422,7 @@
         ]
       },
       "fw-caf": {
-        title: "클라우드 도입 기준 (CAF — Cloud Adoption Framework)",
+        title: "클라우드 도입 기준 (CAF: Cloud Adoption Framework)",
         desc: "랜딩 존 거버넌스, 운영 자동화, 비용 관리 및 AI 워크로드 도입 준비도를 기준별로 점검합니다.",
         summary: "자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong>",
         items: [
@@ -434,7 +434,7 @@
         ]
       },
       "fw-wara": {
-        title: "신뢰성 평가 기준 (WARA — Well-Architected Reliability Assessment)",
+        title: "신뢰성 평가 기준 (WARA: Well-Architected Reliability Assessment)",
         desc: "Azure 핵심 서비스(AKS, PostgreSQL, Redis, Service Bus)의 고가용성·장애 복구 권고 사항을 추적합니다.",
         summary: "자동 점검 <strong>4</strong> · 미충족/주의 <strong>1</strong>",
         items: [
@@ -446,7 +446,7 @@
         ]
       },
       "fw-msrc": {
-        title: "보안 권고 (MSRC CSAF — 취약점 권고 매핑)",
+        title: "보안 권고 (MSRC CSAF: 취약점 권고 매핑)",
         desc: "Microsoft Security Response Center CSAF 피드와 실제 운영 리소스 버전을 대조해 긴급 패치 대상을 추적합니다.",
         summary: "긴급 CVE 매핑 <strong>2</strong> · 영향 리소스 <strong>1</strong> · 패치 완료 <strong>1</strong>",
         items: [
@@ -460,7 +460,7 @@
         summary: "자동 점검 <strong>4</strong> · 모의 검증 <strong>2</strong>",
         items: [
           { id: "WAF-RE-07", title: "예측형 오토스케일링으로 트래픽 급증 흡수", domain: "신뢰성 (RE)", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-SRE-014"], guidance: "Freyr 예측 지표와 HPA를 연계해 과부하를 사전에 흡수합니다." },
-          { id: "WAF-PE-04", title: "데이터베이스 연결 풀 병목 해소 및 지연 관리", domain: "성능 효율 (PE)", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SRE-022"], guidance: "pg-orders-kr 연결 풀 증설 승인 요청(HIL-8841) 검토가 필요합니다." },
+          { id: "WAF-PE-04", title: "데이터베이스 연결 풀 병목 해소 및 지연 관리", domain: "성능 효율 (PE)", cov: "자동 점검", status: "주의 (1건)", tone: "sre", citing: ["RULE-SRE-022"], guidance: "pg-orders-kr 연결 풀 증설 승인 요청 #8841 검토가 필요합니다." },
           { id: "WAF-CO-05", title: "비피크 시간대 유휴 컴퓨팅 자동 축소", domain: "비용 최적화 (CO)", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-COST-011"], guidance: "월 $1,420 절감 효과를 Shadow 모드에서 검증 중입니다." },
           { id: "WAF-CO-09", title: "미연결 디스크 · 고아 리소스 정기 정리", domain: "비용 최적화 (CO)", cov: "자동 점검", status: "모의 검증", tone: "human", citing: ["RULE-COST-018"], guidance: "14일 이상 미연결 디스크 7건에 대한 스냅샷 후 정리 초안을 생성합니다." },
           { id: "WAF-OE-08", title: "모든 운영 변경의 7대 안전장치 사전 검증", domain: "운영 우수성 (OE)", cov: "자동 점검", status: "충족", tone: "live", citing: ["RULE-CHG-004"], guidance: "중지 조건·롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사를 강제합니다." }
@@ -475,6 +475,9 @@
     let rulesLiveTotal = null;
     let rulesLiveActive = null;
     let rulesLiveCollected = null;
+    let rulesLiveSecurity = null;
+    let rulesLiveSubShield = null;
+    let rulesLoadedRail = "rules-all";
     let rulesSourceMode = "sample";
     let rulesLiveStatusText = "";
 
@@ -581,6 +584,7 @@
       const railAll = document.getElementById("govRailCountAll");
       const railAct = document.getElementById("govRailCountActive");
       const railCol = document.getElementById("govRailCountCollected");
+      const railSec = document.getElementById("govRailCountSecurity");
       const railSubShield = document.getElementById("govRailCountSubShield");
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesSourceMode === "live" && rulesLiveTotal == null) {
@@ -588,6 +592,7 @@
         if (railAll) railAll.textContent = "—";
         if (railAct) railAct.textContent = "—";
         if (railCol) railCol.textContent = "—";
+        if (railSec) railSec.textContent = "—";
         if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "35";
         return;
       }
@@ -601,11 +606,13 @@
         if (railAll) railAll.textContent = Number(rulesLiveTotal).toLocaleString("ko-KR");
         if (railAct) railAct.textContent = Number(rulesLiveActive != null ? rulesLiveActive : enabledCnt).toLocaleString("ko-KR");
         if (railCol) railCol.textContent = Number(rulesLiveCollected != null ? rulesLiveCollected : disabledCnt).toLocaleString("ko-KR");
-        if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
+        if (railSec && rulesLiveSecurity != null) railSec.textContent = Number(rulesLiveSecurity).toLocaleString("ko-KR");
+        if (railSubShield) railSubShield.textContent = String(rulesLiveSubShield != null ? rulesLiveSubShield : (subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35));
       } else {
         if (railAll) railAll.textContent = String(RULES.length);
         if (railAct) railAct.textContent = String(enabledCnt);
         if (railCol) railCol.textContent = String(disabledCnt);
+        if (railSec) railSec.textContent = String(RULES.filter((r) => r.category === "보안").length);
         if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       }
     }
@@ -1009,8 +1016,10 @@
       const actState = document.getElementById("govRuleActState")?.value || "all";
 
       const filtered = RULES.filter((r) => {
-        if (activeRail === "rules-active" && !r.enabled) return false;
-        if (activeRail === "rules-collected" && r.enabled) return false;
+        if (rulesSourceMode !== "live" || rulesLoadedRail !== activeRail) {
+          if (activeRail === "rules-active" && !r.enabled) return false;
+          if (activeRail === "rules-collected" && r.enabled) return false;
+        }
         if (activeRail === "rules-subscription-shield" && r.source !== "Subscription Shield" && !String(r.id || "").startsWith("sub-shield.")) return false;
         if (cat !== "all" && r.category !== cat) return false;
         if (sev !== "all" && r.severity !== sev) return false;
@@ -1027,17 +1036,35 @@
       const totalDisplay = rulesSourceMode === "live"
         ? (rulesLiveTotal != null ? rulesLiveTotal : RULES.length)
         : RULES.length;
+      const scopeTotalDisplay = rulesSourceMode === "live" && activeRail !== "rules-all" && typeof rulesLiveFilteredTotal === "number"
+        ? rulesLiveFilteredTotal
+        : totalDisplay;
+      const activeRailCount = rulesSourceMode === "live"
+        ? (activeRail === "rules-active" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveActive != null ? rulesLiveActive : filtered.length))
+        : RULES.filter((r) => r.enabled).length;
+      const collectedRailCount = rulesSourceMode === "live"
+        ? (activeRail === "rules-collected" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveCollected != null ? rulesLiveCollected : filtered.length))
+        : RULES.filter((r) => !r.enabled).length;
+      const securityRailCount = rulesSourceMode === "live"
+        ? (activeRail === "rules-security" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveSecurity != null ? rulesLiveSecurity : filtered.length))
+        : filtered.length;
+      const subShieldRailCount = rulesSourceMode === "live"
+        ? (rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length)
+        : filtered.length;
       const titleMap = {
         "rules-all": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 전체 규칙 (미측정)"
           : `탐지 규칙 카탈로그 · 전체 규칙 (${Number(totalDisplay).toLocaleString("ko-KR")}건)`,
-        "rules-active": rulesSourceMode === "live" && rulesLiveActive == null
+        "rules-active": rulesSourceMode === "live" && rulesLiveActive == null && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 활성 카탈로그 (미측정)"
-          : `탐지 규칙 카탈로그 · 활성 카탈로그 (${Number(rulesSourceMode === "live" && rulesLiveActive != null ? rulesLiveActive : RULES.filter((r) => r.enabled).length).toLocaleString("ko-KR")}건)`,
-        "rules-collected": rulesSourceMode === "live" && rulesLiveCollected == null
-          ? "탐지 규칙 카탈로그 · 비활성 / 수집 대기 (미측정)"
-          : `탐지 규칙 카탈로그 · 비활성 / 수집 대기 (${Number(rulesSourceMode === "live" && rulesLiveCollected != null ? rulesLiveCollected : RULES.filter((r) => !r.enabled).length).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 철통방어 (${filtered.length}건 · 절대 잠금 16종)`
+          : `탐지 규칙 카탈로그 · 활성 카탈로그 (${Number(activeRailCount).toLocaleString("ko-KR")}건)`,
+        "rules-collected": rulesSourceMode === "live" && rulesLiveCollected == null && rulesLiveTotal == null
+          ? "탐지 규칙 카탈로그 · 수집 코퍼스 (미측정)"
+          : `탐지 규칙 카탈로그 · 수집 코퍼스 (${Number(collectedRailCount).toLocaleString("ko-KR")}건)`,
+        "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
+          ? "탐지 규칙 카탈로그 · 보안 규칙 전용 (미측정)"
+          : `탐지 규칙 카탈로그 · 보안 규칙 전용 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 철통방어 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 16종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -1046,8 +1073,8 @@
         if (rulesSourceMode === "live" && rulesLiveTotal == null) {
           countEl.textContent = rulesLiveStatusText || "미측정 (실측 대기)";
         } else {
-          const srcTag = rulesSourceMode === "live" ? "실측 전체" : "표본 전체";
-          countEl.textContent = `표시 ${filtered.length} / ${srcTag} ${Number(totalDisplay).toLocaleString("ko-KR")}건`;
+          const srcTag = rulesSourceMode === "live" ? (activeRail === "rules-all" ? "실측 전체" : "선택 분류") : "표본 전체";
+          countEl.textContent = `표시 ${filtered.length} / ${srcTag} ${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건`;
         }
       }
 

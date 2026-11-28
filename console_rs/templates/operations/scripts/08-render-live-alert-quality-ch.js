@@ -340,7 +340,7 @@
                       ],
                       footerLinks: [
                         { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", r.rule) },
-                        { label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", r.rule) },
+                        { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", r.rule) },
                       ],
                     }
                   );
@@ -982,7 +982,7 @@
         {
           id: "stage-4-db-migration",
           label: "4단계 · PostgreSQL 원장 스키마 · 기동 프로브",
-          detail: "데이터베이스 스키마·감사 원장·시맨틱 카탈로그 기동 준비 확인",
+          detail: "데이터베이스 스키마·운영 이력·시맨틱 카탈로그 기동 준비 확인",
           mono: false,
           tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : "sre",
           badge: totalProbes > 0 ? `프로브 ${passedProbes} / ${totalProbes} 통과` : "미측정",
@@ -1005,7 +1005,7 @@
         },
         {
           id: "stage-7-effect-verify",
-          label: "7단계 · 독립 효과 검증 · 감사 원장 봉인",
+          label: "7단계 · 독립 효과 검증 · 운영 이력 봉인",
           detail: "2단계 해시 체인 무결성 및 조회 전용 재생 근거 기록",
           mono: false,
           tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : "neutral",
@@ -1128,7 +1128,7 @@
           id: "onb-db-6",
           done: totalProbes > 0 && passedProbes === totalProbes,
           title: `기동 준비 프로브 통과 (${passedProbes} / ${totalProbes})`,
-          detail: "감사 원장 기록·해시 체인 및 런타임 준비 상태 실측",
+          detail: "운영 이력 기록·해시 체인 및 런타임 준비 상태 실측",
           link: "provision",
         },
       ];

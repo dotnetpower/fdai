@@ -366,7 +366,7 @@
         card.setAttribute("data-ut-body", `${note} · 예제 데이터로 대체하지 않습니다.`);
         card.setAttribute("data-ut-tone", "neutral");
       });
-      renderSummaryRunsTable([], `${note} — 수집된 격리 실험 실행 기록이 없습니다.`);
+      renderSummaryRunsTable([], `${note}: 수집된 격리 실험 실행 기록이 없습니다.`);
     };
 
     LIVE_EMPTY_RENDERERS["aks-commerce"] = (reason) => {
@@ -411,7 +411,7 @@
       setTxt("slAksRollbackStat", "미측정");
       setPlainBadge(document.getElementById("slAksSignalBadge"), "tone-neutral", "미측정");
       renderAksSignalsTable([]);
-      renderAksTransitionsTable([], `${note} — 수집된 상태 전환 기록이 없습니다.`);
+      renderAksTransitionsTable([], `${note}: 수집된 상태 전환 기록이 없습니다.`);
       setTopoLiveRings(false);
       const gapEl = document.getElementById("slAksGapNote");
       if (gapEl) {
@@ -431,7 +431,7 @@
       const reloadBtn = document.getElementById("slTwinReloadBtn");
       if (reloadBtn) reloadBtn.disabled = true;
       setTxt("slTwinRevisionPill", "온톨로지 기준선: 미측정");
-      setTxt("slTwinBeforeTitle", "BEFORE · 현재 운영 포스처");
+      setTxt("slTwinBeforeTitle", "적용 전 · 현재 보안·정책 상태");
       setPlainBadge(document.getElementById("slTwinBeforeBadge"), "tone-neutral", "미측정");
       setBadge(document.getElementById("slTwinVerdict"), "tone-neutral", "미측정");
       setPlainBadge(document.getElementById("slTwinAfterCount"), "tone-neutral", "미측정");
@@ -957,7 +957,7 @@
     };
 
     /* =====================================================================
-       XSS-SAFE LIVE HYDRATORS (All 6 Panels — Zero fallback to Sample data)
+       XSS-SAFE LIVE HYDRATORS (All 6 Panels: Zero fallback to Sample data)
        ===================================================================== */
     LAB_HYDRATORS["labs"] = (data) => {
       if (typeof data.transition_batch_count === "number") {

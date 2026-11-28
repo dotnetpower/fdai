@@ -207,7 +207,7 @@
     const EXTRA_MODE_KO = {
       "abstain": "근거 부족 보류",
       "compliant": "규칙 준수",
-      "hil": "사람 승인 요청",
+      "hil": "담당자 승인 요청",
       "observed": "관측됨",
       "upsert": "상태 갱신",
       "delete": "삭제 감지",

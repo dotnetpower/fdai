@@ -403,7 +403,7 @@
         id: "cap.resilience.aks_scale", name: "AKS 노드풀 확장 제안", category: "resilience",
         effect: "mutating", effectLabel: "변경 수반", requiredRole: "Approver", defaultMode: "shadow",
         promotionStage: "Shadow → 심사 대기 (Enforce 미승격)",
-        summary: "포화 예측된 AKS 노드풀의 안전한 증설 계획을 생성하고 사람 승인 후 격리 실행 경로로 전달합니다.",
+        summary: "포화 예측된 AKS 노드풀의 안전한 증설 계획을 생성하고 담당자 승인 후 격리 실행 경로로 전달합니다.",
         agents: ["Freyr", "Forseti", "Var", "Thor", "Vidar"],
         states: {
           declared: { label: "선언됨", tone: "live" },

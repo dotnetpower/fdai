@@ -251,7 +251,7 @@
             const n = linGraphState.nodes[hit];
             const tLbl = linGraphState.types[n.typeIdx] || "";
             const hint = n.lod === 1 ? "클릭 시 L2 유형으로 확대" : (n.lod === 2 ? "클릭 시 L3 개별 리소스로 확대" : "클릭 시 상·하류 계통 추적");
-            tip.textContent = `${n.label}${n.count > 1 ? ` (${Number(n.count).toLocaleString("ko-KR")}건)` : ""} · ${tLbl} — ${hint}`;
+            tip.textContent = `${n.label}${n.count > 1 ? ` (${Number(n.count).toLocaleString("ko-KR")}건)` : ""} · ${tLbl}: ${hint}`;
             tip.style.left = `${Math.min(rect.width - 280, Math.max(8, sx + 12))}px`;
             tip.style.top = `${Math.min(rect.height - 52, Math.max(8, sy + 12))}px`;
             tip.hidden = false;
@@ -603,7 +603,7 @@
                 if (rgInput) rgInput.value = rgName;
                 const builderAside = panel.querySelector("aside.wb-col-inspector");
                 shimmerBorder(builderAside, 900);
-                setScopeFeedback(`'${rgName}' 선택됨 — 우측 범위 초안 빌더에 리소스 그룹이 자동 입력되었습니다.`, false);
+                setScopeFeedback(`'${rgName}' 선택됨: 우측 범위 초안 빌더에 리소스 그룹이 자동 입력되었습니다.`, false);
               };
               govRowActionMap.set(tr, syncDraftFromRow);
               frag.appendChild(tr);

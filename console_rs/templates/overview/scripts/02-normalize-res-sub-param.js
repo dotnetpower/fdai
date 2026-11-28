@@ -389,8 +389,8 @@
 
       /* 3. Operating Outcomes: Detection & Core-Alert-First (1d / 7d / 30d / 90d) */
       const OUTCOME_AUTH_META = {
-        observe: { label: "감시 전용", tone: "neutral", tip: "변경 권한 없음 — 문제 탐지·기록·핵심 알림만 수행 (Shadow)" },
-        approval: { label: "승인 후 조치", tone: "human", tip: "운영자의 명시적 승인 이후에만 조치 실행 (HIL)" },
+        observe: { label: "감시 전용", tone: "neutral", tip: "변경 권한 없음: 문제 탐지·기록·핵심 알림만 수행 (Shadow)" },
+        approval: { label: "승인 후 조치", tone: "human", tip: "운영자의 명시적 승인 이후에만 조치 실행" },
         auto: { label: "자동 조치", tone: "live", tip: "7대 안전장치 검증 통과 범위에서 자동 복구·조치 (Enforce)" },
       };
       const OUTCOME_DOMAIN_META = {
@@ -504,7 +504,7 @@
             const auth = OUTCOME_AUTH_META[r.auth];
             const dom = OUTCOME_DOMAIN_META[r.domain];
             const autoCell = c.autoN === null
-              ? `<span class="cell-muted" data-tip="감시 전용 규칙 — 변경 권한 없음">-</span>`
+              ? `<span class="cell-muted" data-tip="감시 전용 규칙: 변경 권한 없음">-</span>`
               : `<span class="cell-strong cell-mono">${c.autoN}건</span>`;
             const facts = `규칙명|${r.name};규칙 ID|${r.id};조치 권한|${auth.label};대표 리소스|${r.resource};${p.label} 탐지|${c.det}건;사람 핵심 알림|${c.alt}건 (노이즈 ${c.suppress}% 억제);자동 조치|${c.autoN === null ? "미실행 (감시 전용)" : `${c.autoN}건`}`;
             return `<tr data-rule-id="${escapeHtml(r.id)}" tabindex="0">
@@ -623,6 +623,8 @@
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-pressed", String(on));
           });
+          saveOvViewPrefs({ outDomain });
+          updateOutcomeFilterChrome();
           if (isLiveModeActive()) {
             if (liveOutData) {
               applyLiveOutcomes(liveOutData);
@@ -765,7 +767,7 @@
         }
         if (note && fromUserClick) {
           const firstMetric = Array.isArray(d.metrics) && d.metrics[0] ? `${d.metrics[0][0]} ${d.metrics[0][1]}` : "";
-          note.textContent = `선택된 영역: ${shortLabel}${firstMetric ? " · " + firstMetric : ""} — 하단 세부 지표 및 비교표 행이 강조되었습니다.`;
+          note.textContent = `선택된 영역: ${shortLabel}${firstMetric ? " · " + firstMetric : ""}: 하단 세부 지표 및 비교표 행이 강조되었습니다.`;
         }
         if (strip) {
           const frag = document.createDocumentFragment();

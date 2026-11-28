@@ -1,6 +1,6 @@
 <section class="panel-view" data-panel-id="workflow-builder" data-hub-root="workflow-builder" data-panel-title="자동화 편집기" data-panel-summary="5단계 순차 안전 관문 DAG 편집기 · 템플릿 선택 · YAML/드라이런 검증 · 모의 검증(Shadow) 잠금 및 검토 PR 안내" hidden>
   <div class="gov-note-bar" style="margin-bottom:10px">
-    <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span><strong>관찰 전용 (Shadow) 잠금</strong><span class="cell-muted">· 모든 초안은 3단계 사람 승인과 승격 심사 통과 전까지 실제 리소스를 변경하지 않습니다</span></span>
+    <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span><strong>관찰 전용 (Shadow) 잠금</strong><span class="cell-muted">· 모든 초안은 3단계 담당자 승인과 승격 심사 통과 전까지 실제 리소스를 변경하지 않습니다</span></span>
   </div>
   <section class="graph-wb" data-graph-wb aria-label="자동화 편집기 3단 비주얼 워크플로 편집기">
     <div class="graph-toolbar">
@@ -29,7 +29,7 @@
     </div>
     <div id="wfValidationStatus" role="status" aria-live="polite" style="padding:8px 16px;border-bottom:1px solid var(--cs-hairline-soft);background:var(--cs-bg);font-size:12.5px;color:var(--sig-live-text)" hidden></div>
     <div data-yaml-preview hidden id="wfYamlPreview" style="padding:12px 16px;border-bottom:1px solid var(--cs-hairline);background:var(--cs-bg);font-family:var(--cs-font-mono);font-size:12px;white-space:pre;overflow-x:auto">name: draft-pg-pool-advisory
-mode: shadow # 모의 검증(Shadow) 잠금 — 자동화 적용 심사 통과 전 실제 변경 차단
+mode: shadow # 모의 검증(Shadow) 잠금: 자동화 적용 심사 통과 전 실제 변경 차단
 trigger: pg_pool_utilization >= 90% for 5m
 guard: Forseti.evaluate_policy(risk_class=A3, max_policy_escapes=0)
 approval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=15m)
@@ -41,7 +41,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         <button type="button" class="tree-node-btn" data-gnode-name="1. 트리거: 메트릭 임계" data-gnode-type="Trigger Node" data-gnode-status="pg_pool >= 90% (5m)" data-gnode-lineage="Heimdall 관측 스트림 입력" data-gnode-note="결정론적 T0 조건이 충족될 때만 워크플로를 시작합니다."><span>메트릭 임계 트리거</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
         <div class="tree-group-lbl">2. 판단 · 안전 가드</div>
         <button type="button" class="tree-node-btn is-active" data-gnode-name="2. Forseti 위험 가드" data-gnode-type="Policy Guard Node" data-gnode-status="A3 승인 필수" data-gnode-lineage="Rego 정책 + 영향 반경 검증" data-gnode-note="고위험 A3 변경이므로 자동 실행을 차단하고 Var 승인 요청으로 분기합니다."><span>Forseti 위험 가드</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
-        <button type="button" class="tree-node-btn" data-gnode-name="3. Var 승인 필수 (관문)" data-gnode-type="사람 승인 관문" data-gnode-status="만료 15분 · 침묵 거부" data-gnode-lineage="운영자 명시적 승인 필수" data-gnode-note="승인자≠실행자 분리를 강제합니다. 승인 없이는 4단계로 진입할 수 없습니다."><span>Var 승인 요청</span><span class="cs-dot" style="background:var(--sig-human)"></span></button>
+        <button type="button" class="tree-node-btn" data-gnode-name="3. Var 승인 필수 (관문)" data-gnode-type="담당자 승인 관문" data-gnode-status="만료 15분 · 침묵 거부" data-gnode-lineage="운영자 명시적 승인 필수" data-gnode-note="승인자≠실행자 분리를 강제합니다. 승인 없이는 4단계로 진입할 수 없습니다."><span>Var 승인 요청</span><span class="cs-dot" style="background:var(--sig-human)"></span></button>
         <div class="tree-group-lbl">3. 실행 · 독립 검증</div>
         <button type="button" class="tree-node-btn" data-gnode-name="4. Thor 격리 실행" data-gnode-type="Action Node (Shadow 잠금)" data-gnode-status="자동화 적용 심사 전 잠금" data-gnode-lineage="롤백 18초 + 멱등키 바인딩" data-gnode-note="PR 검토 및 자동화 적용 심사 통과 전까지 Shadow 모드로 유지됩니다."><span>Thor 격리 실행</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
         <button type="button" class="tree-node-btn" data-gnode-name="5. Vidar · Saga 검증" data-gnode-type="Verification + Audit" data-gnode-status="독립 관측 · SHA-256 봉인" data-gnode-lineage="실행 후 독립 지표 확인" data-gnode-note="API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 감사 봉인합니다."><span>Vidar 검증 · Saga</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
@@ -70,7 +70,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
               <title>2. Forseti 위험 가드</title>
               <rect class="node-hit-area" x="178" y="84" width="142" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="178" y="84" width="142" height="68" rx="5" fill="var(--cs-card)" stroke="var(--sig-live)" stroke-width="1.5"/><circle cx="308" cy="96" r="3.2" fill="var(--sig-sre)"/><text x="190" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">2. Forseti 가드</text><text id="wfNode2Sub" x="190" y="134" font-size="12" fill="var(--sig-sre-text)">고위험(A3) 판정</text>
             </g>
-            <g class="graph-node" tabindex="0" data-wf-stage="2" data-ut-tip="3단계 사람 승인 관문: 운영자 명시적 승인 없이는 4단계 실행이 차단됩니다" data-gnode-name="3. Var 승인 요청 (필수 관문)" data-gnode-type="사람 승인 관문" data-gnode-status="승인 전 실행 불가" data-gnode-lineage="명시적 승인 후 → Thor" data-gnode-note="운영자의 명시적 승인 없이는 다음 단계(Thor)로 절대 진행하지 않습니다.">
+            <g class="graph-node" tabindex="0" data-wf-stage="2" data-ut-tip="3단계 담당자 승인 관문: 운영자 명시적 승인 없이는 4단계 실행이 차단됩니다" data-gnode-name="3. Var 승인 요청 (필수 관문)" data-gnode-type="담당자 승인 관문" data-gnode-status="승인 전 실행 불가" data-gnode-lineage="명시적 승인 후 → Thor" data-gnode-note="운영자의 명시적 승인 없이는 다음 단계(Thor)로 절대 진행하지 않습니다.">
               <title>3. Var 승인 필수</title>
               <rect class="node-hit-area" x="350" y="84" width="142" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="350" y="84" width="142" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="480" cy="96" r="3.2" fill="var(--sig-human)"/><text x="362" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">3. Var 승인 필수</text><text id="wfNode3Sub" x="362" y="134" font-size="12" fill="var(--sig-human-text)">침묵 시 자동 거부</text>
             </g>
@@ -99,8 +99,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         <div class="insp-card">
           <div class="insp-title">연관 이동 · 공유</div>
           <a class="insp-action-item" href="/governance/promotion-gates"><span>자동화 적용 심사 열기</span><span>→</span></a>
-          <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기열(HIL) 확인</span><span>→</span></a>
-          <a class="insp-action-item" href="/evidence/audit"><span>감사 원장 증적 보기</span><span>→</span></a>
+          <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기열 확인</span><span>→</span></a>
+          <a class="insp-action-item" href="/evidence/audit"><span>운영 이력 증적 보기</span><span>→</span></a>
           <button type="button" class="insp-action-item" data-gov-copy-deeplink><span>현재 워크플로 링크 복사</span><span>↗</span></button>
           <button type="button" class="insp-action-item" data-open-chat-context><span>이 단계 AI 채팅에 묻기</span><span>→</span></button>
         </div>

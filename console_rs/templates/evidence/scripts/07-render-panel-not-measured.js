@@ -27,8 +27,8 @@
         AUDIT_RECORDS = [];
         auditState.selectedSeq = null;
         setAuditDrawerOpen(false);
-        applyAuditKpiCard("evAuditKpiAll", "미측정", rTxt, "전체 감사 기록 (미측정)", "not-measured", "실시간 감사 원장에 연결할 수 없어 미측정으로 표시합니다. (0 대체 금지)");
-        applyAuditKpiCard("evAuditKpiApproval", "미측정", "미측정 (0 대체 금지)", "사람 승인 · 정책 차단 (미측정)", "not-measured", rTxt);
+        applyAuditKpiCard("evAuditKpiAll", "미측정", rTxt, "전체 감사 기록 (미측정)", "not-measured", "실시간 운영 이력에 연결할 수 없어 미측정으로 표시합니다. (0 대체 금지)");
+        applyAuditKpiCard("evAuditKpiApproval", "미측정", "미측정 (0 대체 금지)", "담당자 승인 · 정책 차단 (미측정)", "not-measured", rTxt);
         applyAuditKpiCard("evAuditKpiAction", "미측정", "미측정 (0 대체 금지)", "실행 완료 · 롤백 복구 (미측정)", "not-measured", rTxt);
         applyAuditKpiCard("evAuditKpiIntegrity", "미측정", "원장 무결성 확인 불가", "원장 무결성 (미측정)", "not-measured", rTxt);
         renderAuditRatioBar(null, false);
@@ -64,7 +64,7 @@
           if (el) el.textContent = "미측정";
           setPillDrawerAttrs(id, "미측정 (not-measured)", "상태|미측정;사유|" + rTxt);
         });
-        setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "백엔드 응답 불가 — 미측정 항목은 0으로 대체하지 않습니다.");
+        setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "백엔드 응답 불가: 미측정 항목은 0으로 대체하지 않습니다.");
         renderBrowserEvidence();
       } else if (panelId === "conversation-search") {
         CONVERSATIONS = [];
@@ -116,7 +116,7 @@
       );
       applyAuditKpiCard(
         "evAuditKpiApproval", "481건", "승인자·실행자 분리 100% 준수",
-        "사람 승인 · 정책 차단 (Sample)", "481건",
+        "담당자 승인 · 정책 차단 (Sample)", "481건",
         "승인자 식별자와 실행자 식별자를 100% 분리 기록하며 고위험 정책 위반은 자동 차단합니다."
       );
       applyAuditKpiCard(
@@ -125,9 +125,9 @@
         "실행 후 독립 관측으로 실제 효과를 확인했으며 회귀 감지 시 12/12건 안전 복구했습니다."
       );
       applyAuditKpiCard(
-        "evAuditKpiIntegrity", "검증됨 · 위변조 0건", "추가 전용 원장 · 민감정보 자동 마스킹",
+        "evAuditKpiIntegrity", "검증됨 · 위변조 0건", "변경 불가 운영 이력 · 민감정보 자동 마스킹",
         "원장 무결성 자동 검증 (Sample)", "결손 0건",
-        "수정·삭제가 불가능한 추가 전용 원장으로 위변조 여부를 자동 검증합니다."
+        "수정·삭제가 불가능한 변경 불가 운영 이력으로 위변조 여부를 자동 검증합니다."
       );
       renderAuditRatioBar({ total: 14210, approval: 481, action: 312, observe: 13417 }, true);
       setSelectOptions(document.getElementById("evAuditAgent"), SAMPLE_AUDIT_AGENT_OPTIONS, "all");
@@ -253,7 +253,7 @@
       var rawTitle = item.title_ko || item.human_summary || "";
       var subj = ruleLabel || (targetLabel !== "대상 미지정" ? targetLabel : "운영 정책 이벤트");
       var title = hzClean((!rawTitle || looksLikeMachineKey(rawTitle))
-        ? (subj + " — " + (remediationLabel || actionLabel))
+        ? (subj + ": " + (remediationLabel || actionLabel))
         : rawTitle);
       var rawSummary = item.summary_ko || "";
       var summaryNote = hzClean((!rawSummary || looksLikeMachineKey(rawSummary))
@@ -335,15 +335,15 @@
         winLabel + " 실 DB " + AUDIT_RECORDS.length + "건 로드 · 클릭하여 전체 보기",
         "전체 감사 기록 (" + winLabel + " 실측 원장)",
         fmtNum(total) + "건",
-        "PostgreSQL 감사 원장 실측 집계 (" + winLabel + " " + fmtNum(total) + "건). 클릭하면 전체 보기로 전환합니다."
+        "PostgreSQL 운영 이력 실측 집계 (" + winLabel + " " + fmtNum(total) + "건). 클릭하면 전체 보기로 전환합니다."
       );
       applyAuditKpiCard(
         "evAuditKpiApproval",
         fmtNum(approval) + "건",
         "승인 요청 · 위험 게이트 실측 집계",
-        "사람 승인 · 정책 차단 (실측)",
+        "담당자 승인 · 정책 차단 (실측)",
         fmtNum(approval) + "건",
-        "PostgreSQL 감사 원장에서 집계된 사람 승인 요청 및 위험 정책 평가 기록입니다."
+        "PostgreSQL 운영 이력에서 집계된 담당자 승인 요청 및 위험 정책 평가 기록입니다."
       );
       applyAuditKpiCard(
         "evAuditKpiAction",
@@ -365,7 +365,7 @@
         intSub,
         "원장 무결성 자동 검증 (실측)",
         intLabel,
-        "추가 전용 감사 원장의 위변조 방지 연결 검증 결과입니다."
+        "변경 불가 운영 이력의 위변조 방지 연결 검증 결과입니다."
       );
       var observeCnt = typeof kpis.observe === "number" ? kpis.observe : Math.max(0, total - approval - action);
       renderAuditRatioBar({ total: total, approval: approval, action: action, observe: observeCnt }, true);
@@ -433,7 +433,7 @@
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
           if (moreBtn) moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
           if (!opts.append && !opts.fromPulse) {
-            renderPanelNotMeasured("audit", (res && res.data && res.data.reason) || "감사 원장 API 응답 없음");
+            renderPanelNotMeasured("audit", (res && res.data && res.data.reason) || "운영 이력 API 응답 없음");
           }
           return;
         }
@@ -511,7 +511,7 @@
       var moreBtn = document.getElementById("evAuditLoadMore");
       if (moreBar && moreInfo && moreBtn) {
         moreBar.hidden = false;
-        moreInfo.textContent = "실시간 감사 원장 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 전체 " + fmtNum(auditLiveMeta.totalCount) + "건";
+        moreInfo.textContent = "실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 전체 " + fmtNum(auditLiveMeta.totalCount) + "건";
         moreBtn.hidden = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
         moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
       }
@@ -601,7 +601,7 @@
         var toneColor = sp.source_table === "process_event" ? "var(--sig-auto)" : (String(sp.kind || "").indexOf("hil") !== -1 ? "var(--sig-human)" : "var(--sig-live)");
         var kindKo = sp.kind_ko || hzAction(sp.kind || "event");
         var actorKo = sp.actor ? hzActor(sp.actor) : "FDAI 시스템";
-        var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "감사 원장 기록";
+        var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "운영 이력 기록";
         var stepLabelKo = sp.step_label_ko || "";
         var spTime = pickEventTimestamp(sp);
         var rawSum = sp.summary || "";
@@ -702,7 +702,7 @@
         lifecycle: [
           { step: "1. 관측·시작", state: hasCreated || spans.length > 0 ? "기록됨" : "대기", current: false },
           { step: "2. 정책 평가", state: hasPolicy ? "평가 완료" : "확인", current: false },
-          { step: "3. 사람 승인", state: hasWait ? "승인 대기" : "해당 없음", current: hasWait && !hasDone },
+          { step: "3. 담당자 승인", state: hasWait ? "승인 대기" : "해당 없음", current: hasWait && !hasDone },
           { step: "4. 실행", state: hasDone ? "완료" : "감시 모드", current: false },
           { step: "5. 독립 관측", state: spans.length > 0 ? "연결됨" : "대기", current: false },
           { step: "6. 종결", state: hasDone ? "봉인 완료" : "진행 중", current: hasDone }
@@ -711,13 +711,13 @@
         lineage: [
           { key: "input", stage: "1단계 관측", title: "사건 감지 · 실행 시작", meta: "실시간 관측에서 첫 단계가 기록된 시점입니다." },
           { key: "decision", stage: "2단계 판정", title: "규칙 · 승인 평가 경로", meta: "총 " + spans.length + "개 단계가 순서대로 기록되었습니다." },
-          { key: "audit", stage: "3단계 감사 기록", title: "추가 전용 원장 봉인", meta: "원장 무결성: " + ((d.audit_integrity && d.audit_integrity.status === "verified") ? "정상 검증됨" : "점검 필요") }
+          { key: "audit", stage: "3단계 감사 기록", title: "변경 불가 운영 이력 봉인", meta: "원장 무결성: " + ((d.audit_integrity && d.audit_integrity.status === "verified") ? "정상 검증됨" : "점검 필요") }
         ]
       };
 
       var cntEl = document.getElementById("evTraceStatCount");
       if (cntEl) cntEl.textContent = fmtNum(avail.length) + "개 사건 (" + fmtNum(spans.length) + "단계)";
-      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + fmtNum(avail.length) + "개;현재 선택 단계|" + fmtNum(spans.length) + "개", "조회 원천|워크플로·감사 원장");
+      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + fmtNum(avail.length) + "개;현재 선택 단계|" + fmtNum(spans.length) + "개", "조회 원천|워크플로·운영 이력");
       setPillDrawerAttrs("evTraceStatDuration", "실시간 실행 추적 집계", "총 소요 시간|" + durLabel + ";단계 수|" + fmtNum(spans.length) + "개", "사건 추적 번호|" + cid);
       setPillDrawerAttrs("evTraceStatComplete", "실시간 실행 추적 집계", "무결성 상태|" + TRACES[cid].complete + ";권한 상태|조회 전용", "조회 원천|실시간 운영 DB");
 
@@ -759,7 +759,7 @@
       setPillDrawerAttrs("evRcaStatRate", "실측 집계 (헌법 제3조 상관≠인과)", "근거 충족률|" + rateLabel + ";관측 상태 전이|" + fmtNum(transCount) + "건;미측정 신뢰도|0 대체 금지", "원천 투영|상태 전이 기록");
 
       if (timeEl) timeEl.textContent = "미측정";
-      setPillDrawerAttrs("evRcaStatTime", "실측 집계 (분석 소요 시간 미계측)", "평균 분석 시간|미측정 (계측값 없음);최근 원인 분석 가설|" + fmtNum(hypCount) + "건", "원천 투영|감사 원장 가설 기록");
+      setPillDrawerAttrs("evRcaStatTime", "실측 집계 (분석 소요 시간 미계측)", "평균 분석 시간|미측정 (계측값 없음);최근 원인 분석 가설|" + fmtNum(hypCount) + "건", "원천 투영|운영 이력 가설 기록");
 
       liveHydrationFlags.rca = true;
       livePanelStatus.rca = "measured";
@@ -845,7 +845,7 @@
             { label: "2. 단계별 실행 흐름 보기", tab: "trace" },
             h0 ? { label: "3. 최근 원인 분석 가설 기록 보기", tab: "audit", auditSeq: h0.seq } : { label: "3. 영향 리소스 관계도 보기", href: buildPanelItemUrl("ontology", "") }
           ],
-          actionNote: "실측 관측 기반 읽기 전용 원인 분석입니다. 상태 변경은 반드시 사람 승인 요청 흐름을 거칩니다.",
+          actionNote: "실측 관측 기반 읽기 전용 원인 분석입니다. 상태 변경은 반드시 담당자 승인 요청 흐름을 거칩니다.",
           actions: [
             { label: "관련 감사 기록 필터링해 보기", tab: "audit" },
             { label: "장애 대응 화면 열기", href: buildPanelItemUrl("incidents", c.canonical_incident_id || key) }
@@ -1047,13 +1047,13 @@
         }) : [];
         return {
           id: r.id || "report-live",
-          title: r.title || "운영 보고서 (Live)",
+          title: r.title || "운영 보고서 (실시간)",
           version: r.version || "v4-live",
           category: r.category || "감사 · 운영",
-          status: r.status || "실측 완료",
+          status: r.status || "수집 완료",
           tone: safeTone(r.tone || "live"),
-          availLabel: r.avail_label || "실측 투영 완료",
-          provKind: r.prov_kind || "실시간 운영 데이터베이스 읽기 전용 투영",
+          availLabel: r.avail_label || "실제 운영 데이터 수집 완료",
+          provKind: r.prov_kind || "실제 운영 데이터 (읽기 전용)",
           generatedAt: r.generated_at || data.generated_at || "미측정",
           scopeQualifier: r.scope_qualifier || "",
           integritySummary: r.integrity_summary || "",

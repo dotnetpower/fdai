@@ -202,7 +202,7 @@
               <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn" data-ut-title="Bragi AI 채팅으로 분석 요청" data-ut-body="실제 리소스를 변경하지 않고 채팅창을 열어 비용·신뢰성 트레이드오프 분석을 요청합니다.">Bragi에게 질문</button>
               <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn" data-ut-title="알림 규칙 생성 화면으로 이동" data-ut-body="이 규칙과 필러가 사전 입력된 경보 품질 알림 규칙 생성 화면으로 이동합니다.">알림 규칙 만들기</button>
             </div>
-            <span class="adv-pill" data-ut-title="읽기 전용 안전 경계" data-ut-body="콘솔에서 버튼 클릭만으로 Azure 리소스가 즉시 변경되지 않습니다. 모든 변경은 사전 검증(Dry-Run)과 사람 승인(Var HIL) 또는 IaC Fix PR 병합을 거칩니다.">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
+            <span class="adv-pill" data-ut-title="읽기 전용 안전 경계" data-ut-body="콘솔에서 버튼 클릭만으로 Azure 리소스가 즉시 변경되지 않습니다. 모든 변경은 사전 검증과 담당자 승인(승인 관리) 또는 코드 변경 요청(PR) 병합을 거칩니다.">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
           </div>
         </header>
         <div class="adv-drawer-body" id="advSharedDrawerBody"></div>
@@ -294,7 +294,7 @@
             <div class="adv-step-row">
               <span class="adv-step-num">${s.step}</span>
               <strong>${esc(s.agent)}</strong>
-              <span>${esc(s.role)} — <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
+              <span>${esc(s.role)}: <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
               <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(s.status)}</span>
             </div>
           `).join("")}
@@ -373,7 +373,7 @@
       ${(r.cluster_hints || []).length ? `
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>온톨로지 동일 패턴 클러스터링</strong><span class="adv-pill is-human">상위 템플릿 1곳 수정 권고</span></div>
-          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개) — ${esc(h.suggestion)}</div>`).join("")}
+          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개): ${esc(h.suggestion)}</div>`).join("")}
         </div>
       ` : ""}
 
@@ -636,7 +636,7 @@
         "data-ut-body",
         data.measured
           ? `종합 ${data.overall_score_pct}% · 활성 권장 ${s.active_recommendations}/${s.total_rules_evaluated} · 서비스 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
-          : "PostgreSQL 실측 인벤토리 미연결 — 미측정(not-measured) 유지"
+          : "PostgreSQL 실제 자산 목록 미연결 (미측정 유지)"
       );
     }
 

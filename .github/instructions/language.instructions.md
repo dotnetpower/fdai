@@ -178,6 +178,26 @@ machine records and never rewrites serialized values. Human-facing approval labe
 rather than bare `HIL` unless explaining the raw verdict. Load the
 [i18n-catalog skill](../skills/i18n-catalog/SKILL.md) for catalog changes.
 
+### Plain Korean Operator Vocabulary (Console, Reports, and Product UI)
+
+All operator-facing Korean product surfaces (all Console domains, shared shell/chat/advisor
+assets, reports, PDF exports, and backend humanizers) MUST use plain Korean instead of raw
+internal jargon or em-dash (`U+2014`) punctuation while keeping machine keys and authority
+boundaries intact:
+
+- Replace bare `HIL` / `(HIL)` / `사람 승인` with `담당자 승인` or `승인 대기함`.
+- Replace `감사 원장` / `추가 전용 감사 원장` with `운영 이력` (or `변경 불가 운영 이력` when
+  the append-only guarantee is the subject).
+- Replace `조회 전용 투영` / `실측 투영` with `조회 전용` / `실제 운영 데이터`.
+- Avoid generic `근거` in headers and metadata; use `사유 및 영향`, `확인 시각`, `데이터 출처 구분`,
+  `관련 화면`, or `확인 결과` according to context.
+- Replace `관측 사각지대` with `아직 수집되지 않은 항목`, `아티팩트` with `수집 자료`,
+  `상태 전이` with `상태 변경 이력`, and `결정론적` with `규칙 기반` in primary UI copy.
+- Never use em-dash (`U+2014`) in titles, labels, prose, or empty table cells; use `:`, `·`,
+  parentheses, or `없음` / `-` instead.
+- Share this normalization centrally in code (`console_rs/src/shell.rs` and
+  `console_rs/assets/js/fdai-console-live.js`) rather than patching one domain in isolation.
+
 Treat contract vocabulary and display vocabulary as separate layers. Keep canonical tokens such as
 `verdict`, `hil`, and `stewardship` in identifiers, serialized records, schemas, and API examples.
 In user-facing prose and labels, lead with plain English or Korean such as `Decision` / `결정`,

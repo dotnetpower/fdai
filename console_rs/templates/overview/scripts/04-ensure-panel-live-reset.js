@@ -200,13 +200,13 @@
 
         let title = "";
         if (ruleKo && remedyKo) {
-          title = `${ruleKo} — ${remedyKo} ${statusKo}`;
+          title = `${ruleKo}: ${remedyKo} ${statusKo}`;
         } else if (ruleKo) {
-          title = `${ruleKo} — ${statusKo}`;
+          title = `${ruleKo}: ${statusKo}`;
         } else if (remedyKo) {
-          title = `${resTypeKo || resName || "운영 리소스"} — ${remedyKo}`;
+          title = `${resTypeKo || resName || "운영 리소스"}: ${remedyKo}`;
         } else {
-          title = `${resTypeKo || resName || "운영 리소스"} — ${actionKo}`;
+          title = `${resTypeKo || resName || "운영 리소스"}: ${actionKo}`;
         }
 
         const causeLine = ruleKo || pt.reason || actionKo;

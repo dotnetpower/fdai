@@ -304,7 +304,7 @@ async fn api_advisor_overview(
     let service_health_status = json!({
         "state": "not-measured",
         "reason": "azure_service_health_collector_not_bound",
-        "message": "Azure Service Health 실시간 수집기 미연결 — 미수집 상태에서는 장애 이벤트를 합성 표시하지 않습니다."
+        "message": "Azure Service Health 실시간 수집기 미연결: 미수집 상태에서는 장애 이벤트를 합성 표시하지 않습니다."
     });
 
     json_no_store(

@@ -613,7 +613,7 @@
         } else if (isStale) {
           /* R079: Honest freshness warning when sync is stale >= 90s */
           const mins = Math.max(1, Math.floor(ageSec / 60));
-          nextText = `마지막 동기화 ${ovHumanize.localClock(refTs)} (KST) · ${mins}분 경과 — 새로고침 권장`;
+          nextText = `마지막 동기화 ${ovHumanize.localClock(refTs)} (KST) · ${mins}분 경과: 새로고침 권장`;
           if (!ovStaleWarnActive) {
             ovStaleWarnActive = true;
             setBadgeWithDot(stateBadge, "cs-badge tone-sre", "동기화 지연 (Stale)");
@@ -758,7 +758,7 @@
                   : "tone-live";
             setBadgeWithDot(tBadge, `cs-badge ${badgeTone}`, dAudit > 0 ? "새 기록 감지" : "최근 기록");
             if (tText) {
-              tText.textContent = `${actorClean} — ${evSum.title}`;
+              tText.textContent = `${actorClean}: ${evSum.title}`;
             }
             if (dAudit > 0) {
               ovTickerEngine.pushRealtimeEvent(evSum, latestEv.seq || payload.audit_latest_seq);

@@ -336,7 +336,7 @@
                 ["저장 키", String(u.key || "settings:iam:user")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", subId), label: "감사 원장 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 이력 보기 →" }
               ]
             });
           });
@@ -376,9 +376,9 @@
               itemId,
               title: actorKo,
               subtitle: `사용자 · 권한 (IAM) · ${roleKo}`,
-              badgeText: "감사 원장 관측됨",
+              badgeText: "운영 이력 관측됨",
               badgeTone: "live",
-              body: `${actorKo} 주체는 감사 원장에서 총 ${a.events ?? 0}건의 운영 이벤트로 관측되었습니다. 승인자 신원과 격리 실행기 신원은 항상 분리되어 자가 승인이 차단됩니다.`,
+              body: `${actorKo} 주체는 운영 이력에서 총 ${a.events ?? 0}건의 운영 이벤트로 관측되었습니다. 승인자 신원과 격리 실행기 신원은 항상 분리되어 자가 승인이 차단됩니다.`,
               facts: [
                 ["권한 역할", roleKo],
                 ["관측 감사 이벤트", `${a.events ?? 0}건`],
@@ -391,7 +391,7 @@
                 ["최근 관측 ISO", String(a.last_seen || "—")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", rawActor), label: "감사 원장 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 이력 보기 →" }
               ]
             });
           });
@@ -617,7 +617,7 @@
               subtitle: "사용자 · 권한 (IAM) · 실측 결정 이력",
               badgeText: dec.decision === "approve" ? "승인 제안됨" : "반려됨",
               badgeTone: dec.decision === "approve" ? "live" : "sec",
-              body: String(dec.reason || "감사 원장에 기록된 권한 결정 이력입니다."),
+              body: String(dec.reason || "운영 이력에 기록된 권한 결정 이력입니다."),
               facts: [
                 ["검토자", slHumanize.actor(dec.actor_subject_id)],
                 ["결정 결과", dec.decision === "approve" ? "승인 제안" : "반려"],
@@ -1177,7 +1177,7 @@
             line.appendChild(ts);
             line.appendChild(document.createTextNode(" · "));
             line.appendChild(scopeStrong);
-            line.appendChild(document.createTextNode(` — ${c.category || "운영 메모"} (${c.state || "기록됨"})`));
+            line.appendChild(document.createTextNode(`: ${c.category || "운영 메모"} (${c.state || "기록됨"})`));
             frag.appendChild(line);
           });
         }

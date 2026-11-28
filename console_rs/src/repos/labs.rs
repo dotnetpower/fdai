@@ -73,6 +73,18 @@ fn humanize_mechanism_ko(raw: &str) -> String {
         "kubernetes_dependency_evaluation_provider" => {
             String::from("쿠버네티스 의존성 평가")
         }
+        "kubernetes_pod_security_restricted_mismatch_candidate" => {
+            String::from("쿠버네티스 Pod 보안 제한 불일치 점검")
+        }
+        "kubernetes_admission_event_classification" => {
+            String::from("쿠버네티스 어드미션 이벤트 분류")
+        }
+        "kubernetes_missing_webhook_exact_namespace_scope" => {
+            String::from("웹훅 네임스페이스 범위 누락 점검")
+        }
+        "kubernetes_custom_owner_evidence" => {
+            String::from("쿠버네티스 커스텀 소유자 근거 검증")
+        }
         "reasoning_model_completion_compatibility" => {
             String::from("추론 모델 호환성 검증")
         }
@@ -2047,7 +2059,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             let total_call_tok = p_tok + c_tok;
             cases.push(json!({
                 "case_id": format!("llm_{inv_id}"),
-                "display_label": format!("{cap_ko} · {scope_ko} ({total_call_tok} 토큰)"),
+                "display_label": format!("{cap_ko} #{inv_id} · {scope_ko} ({total_call_tok} 토큰)"),
                 "agent": agent_name,
                 "agent_icon": agent_ico,
                 "score_text": format!("{total_call_tok} 토큰"),
@@ -2466,9 +2478,9 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
                 "cand_pct": "0%",
                 "cand_lat": "규칙 게이트",
                 "cand_miss": "미측정 보류 준수",
-                "overlap": format!("감사 원장 제어루프 보류 {abstain_7d}건"),
+                "overlap": format!("운영 이력 제어루프 보류 {abstain_7d}건"),
                 "omissions": "근거가 부족한 구간은 추정하지 않고 정직 보류",
-                "saved_src": "감사 원장 제어루프 정직 보류·준수 실측 집계"
+                "saved_src": "운영 이력 제어루프 정직 보류·준수 실측 집계"
             }));
         }
     }

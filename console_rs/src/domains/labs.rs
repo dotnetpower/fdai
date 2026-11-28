@@ -347,19 +347,52 @@ async fn page_labs(State(state): State<AppState>) -> Response {
     html_response(html)
 }
 
+fn merge_db_enrichment(payload: &mut Value, db_val: &Value) {
+    if let (Some(dst), Some(src)) = (payload.as_object_mut(), db_val.as_object()) {
+        for (k, v) in src {
+            if k != "source" && !dst.contains_key(k) {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
 async fn api_labs_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    proxy_lab_endpoint_with_db(
-        &state,
-        &headers,
-        "labs",
-        "/system/data-sources",
-        vec![
-            ("panel_count", json!(PANELS.len())),
-            ("modules", lab_modules_catalog()),
-        ],
-        || labs_repo::fetch_labs_summary(&state.db),
-    )
-    .await
+    let auth = extract_auth(&headers);
+    let extra = vec![
+        ("panel_count", json!(PANELS.len())),
+        ("modules", lab_modules_catalog()),
+    ];
+    let up = state.upstream.get_json("/system/data-sources", auth).await;
+    if up.reachable && up.status == 200 {
+        if let Some(mut payload) = up.payload {
+            let needs_db_enrichment = state.db.is_configured()
+                && payload
+                    .get("module_metrics")
+                    .and_then(Value::as_object)
+                    .is_none();
+            if needs_db_enrichment {
+                let db_val = labs_repo::fetch_labs_summary(&state.db).await;
+                if is_db_measured(&db_val) {
+                    merge_db_enrichment(&mut payload, &db_val);
+                }
+            }
+            return build_measured_response("labs", "/system/data-sources", payload, extra);
+        }
+    }
+    if state.db.is_configured() {
+        let db_val = labs_repo::fetch_labs_summary(&state.db).await;
+        if is_db_measured(&db_val) {
+            return build_measured_response_with_source(
+                "postgres-direct",
+                "labs",
+                "/system/data-sources",
+                db_val,
+                extra,
+            );
+        }
+    }
+    build_not_measured_response(&state, "labs", "/system/data-sources", &up, extra)
 }
 
 async fn api_labs_aks_commerce(
@@ -717,8 +750,8 @@ mod tests {
                 "/labs template must not mount settings-general as first panel"
             );
             assert!(
-                html.contains("<title>FDAI 운영 콘솔 — 실험실</title>"),
-                "/labs page title must be standardized to FDAI 운영 콘솔 — 실험실"
+                html.contains("<title>FDAI 운영 콘솔 · 실험실</title>"),
+                "/labs page title must be standardized to FDAI 운영 콘솔: 실험실"
             );
             let ssr_markup = TEMPLATE.split("<script").next().unwrap_or("");
             for leaked in [
@@ -1046,6 +1079,32 @@ mod tests {
                 Some("none")
             );
         }
+    }
+
+    #[test]
+    fn labs_summary_db_enrichment_preserves_upstream_sources_and_fills_module_metrics() {
+        let mut upstream = json!({
+            "surface": "read-data-sources",
+            "sources": [{ "key": "incidents", "availability": "available" }]
+        });
+        let db_val = json!({
+            "source": "postgres-direct",
+            "measurement_status": "measured",
+            "ontology_resource_count": 2221,
+            "transition_batch_count": 885,
+            "rule_count": 52,
+            "module_metrics": {
+                "aks-commerce": { "badge": "전환 35건", "badge_tone": "tone-live" }
+            },
+            "recent_runs": [{ "run_id": "twin-rev-60" }]
+        });
+        merge_db_enrichment(&mut upstream, &db_val);
+        assert_eq!(upstream["surface"], "read-data-sources");
+        assert!(upstream["sources"].is_array());
+        assert_eq!(upstream["ontology_resource_count"], 2221);
+        assert_eq!(upstream["transition_batch_count"], 885);
+        assert_eq!(upstream["module_metrics"]["aks-commerce"]["badge"], "전환 35건");
+        assert!(upstream.get("source").is_none());
     }
 
     #[test]

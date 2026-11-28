@@ -1,9 +1,26 @@
     /* Labs domain-scoped styles — shared CSS tokens only, >= 12px, 0 colored left/top bars */
-    body[data-domain="settings_labs"] .page-head,
+    body[data-domain="settings_labs"] .content-wrap > .sl-form-hint {
+      order: 2;
+      margin: 0;
+      padding: 6px 20px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-bg);
+      flex-shrink: 0;
+    }
+    body[data-domain="settings_labs"] .content-wrap > .sl-error-banner {
+      order: 3;
+      margin: 8px 20px 0;
+    }
+    body[data-domain="settings_labs"] .page-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
     body[data-domain="settings_labs"] .panel-view .card-head:not(.cs-float-inline-head),
     body[data-domain="settings_labs"] [data-float-inspector="panel"] .card-head:not(.cs-float-inline-head),
     body[data-domain="settings_labs"] .cs-float-inline-head,
-    body[data-domain="settings_labs"] .sl-panel-toolbar,
     body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-head {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -35,8 +52,11 @@
       max-width: none;
     }
     body[data-domain="settings_labs"] .content-wrap > .page-head .page-head-copy {
-      display: grid;
-      gap: 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 260px;
+      min-width: 0;
     }
     body[data-domain="settings_labs"] .cs-float-inline-title {
       white-space: normal;
@@ -258,11 +278,21 @@
       display: grid;
       gap: 8px;
       align-content: start;
+      min-width: 0;
+      overflow: hidden;
       cursor: pointer;
       text-align: left;
       font-family: var(--cs-font);
       color: var(--cs-text);
       transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .sl-topo-node [data-node-metric] {
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+      font-size: 12px;
+      line-height: 1.4;
     }
     .sl-topo-node:hover { border-color: var(--sig-live); }
     .sl-topo-node.is-warn { border-color: var(--sig-sre); background: color-mix(in srgb, var(--sig-sre) 7%, var(--cs-card)); }
@@ -537,9 +567,9 @@
       max-width: 100%;
     }
     #fdaiMain .search-wrap {
-      flex: 1 1 190px;
-      min-width: 160px;
-      max-width: 280px;
+      flex: 1 1 220px;
+      min-width: 210px;
+      max-width: 340px;
     }
     #slTwinPrSelect {
       max-width: min(360px, 100%);

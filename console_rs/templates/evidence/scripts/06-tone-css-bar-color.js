@@ -107,7 +107,7 @@
           "aria-label": rawLabel + " " + valTxt,
           "data-ut-title": rawLabel,
           "data-ut-val": valTxt,
-          "data-ut-body": isNull ? (title + " — 원천 미측정 (0으로 대체하지 않음)") : (title + " · " + subtitle),
+          "data-ut-body": isNull ? (title + ": 원천 미측정 (0으로 대체하지 않음)") : (title + " · " + subtitle),
           "data-ut-meta": isScopeBar ? "클릭하여 해당 리소스 그룹으로 보고서 범위 필터링" : "클릭하여 하단 세부 근거 항목 강조",
           "data-ut-tone": isNull ? "neutral" : barTone,
           onClick: function () { handleReportChartBarActivate(rawLabel, !!isScopeBar); },
@@ -358,7 +358,7 @@
       document.getElementById("evRepSub").textContent = winKoLabel + " · " + scopeKoLabel + " · 기준 " + genTimeStr;
       var printMeta = document.getElementById("evRepPrintBannerMeta");
       if (printMeta) {
-        printMeta.textContent = (isEvidenceLiveMode() ? "실시간 실측 투영" : "샘플 시연 표본") + " · " + winKoLabel + " · 기준 " + genTimeStr;
+        printMeta.textContent = (isEvidenceLiveMode() ? "실제 운영 데이터 기준" : "시연용 예시 데이터") + " · " + winKoLabel + " · 기준 " + genTimeStr;
       }
       setBadge(document.getElementById("evRepAvailBadge"), rep.tone, rep.availLabel);
       setBadge(document.getElementById("evRepAvailBadgeFallback"), rep.tone, rep.availLabel);
@@ -494,13 +494,13 @@
           lastReportChartsSig = repChartsSig;
           var chartFrag = document.createDocumentFragment();
           if (scopeDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (Top 6)", "단위: 개 · 기준 " + genTimeStr + " (KST)", scopeDist, "auto", true));
+            chartFrag.appendChild(buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (상위 6개)", "단위: 개 · 기준 " + genTimeStr + " (KST)", scopeDist, "auto", true));
           }
           if (riskDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("보안 · 승인 · 장애 리스크 현황", "단위: 건 · 미측정 0 대체 금지", riskDist, "sec", false));
+            chartFrag.appendChild(buildHorizontalBarChartCard("보안 · 승인 · 장애 리스크 현황", "단위: 건 · 미수집 항목 0 표시 금지", riskDist, "sec", false));
           }
           if (autoDist.length > 0) {
-            chartFrag.appendChild(buildStackedBarChartCard("자율 운영 통제 모드 구성 (" + windowLabelKo(repState.win) + ")", "실측 감사 원장", autoDist));
+            chartFrag.appendChild(buildStackedBarChartCard("자동화 통제 모드 구성 (" + windowLabelKo(repState.win) + ")", "실제 운영 이력 기준", autoDist));
           }
           chartHost.replaceChildren(chartFrag);
         }
@@ -518,7 +518,7 @@
             className: "ev-report-kpi" + (m.unavail ? " is-unavailable" : ""),
             "data-ut-title": m.k,
             "data-ut-val": m.v,
-            "data-ut-body": m.unavail ? (m.note + " — 미측정 항목은 절대 0으로 대체하지 않습니다.") : m.note,
+            "data-ut-body": m.unavail ? (m.note + " (수집되지 않은 항목은 0으로 표시하지 않습니다)") : m.note,
             "data-ut-tone": m.unavail ? "neutral" : "live"
           }, [
             mk("span", { text: m.k }),
@@ -591,7 +591,7 @@
               sources_count: Array.isArray(rep.sources) ? rep.sources.length : 0
             }, null, 2),
             "json",
-            { title: "보고서 투영 무결성 메타 (JSON)", maxHeight: "180px" }
+            { title: "보고서 위변조 확인 정보 (JSON)", maxHeight: "180px" }
           );
         }
       });
@@ -725,7 +725,7 @@
           lines.push("");
         }
         if (rep.decisions && rep.decisions.length) {
-          lines.push("## 의사결정 · 검토 요청", "", "| 구분 | 사항 | 근거 및 영향 | 담당 · 기한 |", "|---|---|---|---|");
+          lines.push("## 의사결정 · 검토 요청", "", "| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |", "|---|---|---|---|");
           rep.decisions.forEach(function (d) {
             lines.push("| " + (d.kind || "-") + " | " + (d.title || "-") + " | " + (d.reason || "-") + " | " + (d.owner || "지정 필요") + " |");
           });
@@ -871,7 +871,7 @@
       if (liveBridgeState.integrityAlert) {
         setBadge(badge, "sec", "감사 무결성 경고");
         badge.setAttribute("data-ut-val", "무결성 점검 필요");
-        badge.setAttribute("data-ut-body", "위변조 방지 연결 결손 또는 변조 경고가 탐지되었습니다. 즉시 감사 원장을 확인하세요.");
+        badge.setAttribute("data-ut-body", "위변조 방지 연결 결손 또는 변조 경고가 탐지되었습니다. 즉시 운영 이력을 확인하세요.");
         return;
       }
       var intKo = integrity === "verified" ? "무결성 검증됨" : (integrity === "not-measured" ? "무결성 미측정" : (integrity || ""));
@@ -1102,10 +1102,10 @@
 
       auditState.selectedSeq = null;
       setAuditDrawerOpen(false);
-      applyAuditKpiCard("evAuditKpiAll", "—", "실시간 감사 원장 불러오는 중...", "전체 감사 기록 (PostgreSQL 실측)", "조회 중", "PostgreSQL 감사 원장에서 실측 기록을 조회합니다.");
-      applyAuditKpiCard("evAuditKpiApproval", "—", "승인 · 정책 차단 실측 조회 중...", "사람 승인 · 정책 차단", "조회 중", "승인자·실행자 분리 기록 및 정책 차단 실측 건수를 표시합니다.");
+      applyAuditKpiCard("evAuditKpiAll", "—", "실시간 운영 이력 불러오는 중...", "전체 감사 기록 (PostgreSQL 실측)", "조회 중", "PostgreSQL 운영 이력에서 실측 기록을 조회합니다.");
+      applyAuditKpiCard("evAuditKpiApproval", "—", "승인 · 정책 차단 실측 조회 중...", "담당자 승인 · 정책 차단", "조회 중", "승인자·실행자 분리 기록 및 정책 차단 실측 건수를 표시합니다.");
       applyAuditKpiCard("evAuditKpiAction", "—", "실행 · 롤백 실측 조회 중...", "실행 완료 · 롤백 복구", "조회 중", "실측 원장에 기록된 실행 및 롤백 건수를 표시합니다.");
-      applyAuditKpiCard("evAuditKpiIntegrity", "확인 중", "추가 전용 원장 무결성 확인 중", "원장 무결성 자동 검증", "확인 중", "추가 전용 감사 원장의 위변조 방지 연결을 검증합니다.");
+      applyAuditKpiCard("evAuditKpiIntegrity", "확인 중", "변경 불가 운영 이력 무결성 확인 중", "원장 무결성 자동 검증", "확인 중", "변경 불가 운영 이력의 위변조 방지 연결을 검증합니다.");
       renderAuditRatioBar(null, false);
       setSelectOptions(document.getElementById("evAuditAgent"), [{ value: "all", label: "주체: 전체" }], "all");
       auditState.agent = "all";

@@ -123,7 +123,7 @@
             return window.fdaiV4Humanize.tableName(raw);
           }
           const map = {
-            audit_log: "감사 원장",
+            audit_log: "운영 이력",
             ontology_resource: "온톨로지 리소스 원장",
             operator_incident_projection: "인시던트 운영 원장",
             inventory_observation_journal: "인벤토리 관측 저널",
@@ -185,7 +185,7 @@
           const actionKo = this.action(ev && (ev.action_kind || ev.action));
           const targetKo = this.resourceType(ev && (ev.target || ev.resource_type));
           const modeKo = ev && (ev.mode || ev.status) ? this.mode(ev.mode || ev.status) : "";
-          const title = targetKo !== "관측 대상" ? `${targetKo} — ${actionKo}` : actionKo;
+          const title = targetKo !== "관측 대상" ? `${targetKo}: ${actionKo}` : actionKo;
           const description = `${actorKo}에서 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다.${modeKo ? ` 현재 실행 모드는 ${modeKo}입니다.` : ""}`;
           return { title, actorKo, actionKo, targetKo, modeKo, description, techRows: [] };
         },
@@ -1047,7 +1047,7 @@
           set("ovOutKpiAuto", stateLabel);
           set("ovOutKpiAutoMeta", "실측 수집 대기");
           set("ovOutRuleCountBadge", `실측 규칙 ${stateLabel}`);
-          set("ovOutcomeTrendTitle", `규칙 평가 추이 vs 사람 승인 요청 (${stateLabel})`);
+          set("ovOutcomeTrendTitle", `규칙 평가 추이 vs 담당자 승인 요청 (${stateLabel})`);
           set("ovOutAlertSub", msg);
           set("ovOutTopAlertCount", "—");
           set("ovOutChChat", stateLabel);
