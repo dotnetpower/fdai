@@ -12,14 +12,14 @@
 
 use fdai_contracts::aks_outbound_connector::{
     AuthProfile, AzureIamBindingObservation, CapacityPreflightRequest, ConfiguredDeploymentPlan,
-    ConnectorEnrollment, EventAckReceipt, LifecycleCoverageSegment, LifecycleEventBatch,
-    LifecycleEventCursor, ObserverInstallationSpec, RuntimeClusterTopologyInput,
-    RuntimeDeploymentSelection, MAX_PLANS_STORED,
+    ConnectorEnrollment, EventAckReceipt, InventorySnapshotSubmission, LifecycleCoverageSegment,
+    LifecycleEventBatch, LifecycleEventCursor, ObserverInstallationSpec,
+    RuntimeClusterTopologyInput, RuntimeDeploymentSelection, SnapshotAckReceipt, MAX_PLANS_STORED,
 };
 use fdai_domain_core::aks_outbound_connector::{
-    admit_event_batch, audit_azure_iam_posture, configure_runtime_deployment,
-    evaluate_node_capacity, recommend_runtime_deployment_options, render_observer_bundle,
-    verify_configured_deployment_plan,
+    admit_event_batch, admit_inventory_snapshot, audit_azure_iam_posture,
+    configure_runtime_deployment, evaluate_node_capacity, recommend_runtime_deployment_options,
+    render_observer_bundle, verify_configured_deployment_plan,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -38,7 +38,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const HEADER_WORKLOAD_PRINCIPAL: &str = "x-fdai-workload-principal";
 pub const HEADER_CLIENT_CERT_SHA256: &str = "x-fdai-client-cert-sha256";
 pub const HEADER_EDGE_ATTESTATION: &str = "x-fdai-edge-attestation";
+pub const HEADER_EDGE_TIMESTAMP: &str = "x-fdai-edge-timestamp";
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
+pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: i64 = 60;
 pub const DEFAULT_LEASE_DURATION_SECONDS: i64 = 60;
 pub const MAX_CONNECTOR_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ENROLLMENTS: usize = 1_024;
@@ -50,6 +52,7 @@ struct GatewayLedger {
     cursors: BTreeMap<String, LifecycleEventCursor>,
     coverage_gaps: BTreeMap<String, VecDeque<LifecycleCoverageSegment>>,
     accepted_observations: BTreeMap<String, usize>,
+    snapshot_generations: BTreeMap<String, (u64, String)>,
     configured_plans: BTreeMap<String, ConfiguredDeploymentPlan>,
 }
 
@@ -100,11 +103,16 @@ fn is_valid_entra_principal(value: &str) -> bool {
         && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// Compute lowercase hex HMAC-SHA256 edge attestation tag binding `(transport_auth, principal_ref)`.
+/// Compute lowercase hex HMAC-SHA256 edge attestation tag binding `(timestamp_epoch_s, principal_ref)`.
 #[must_use]
-pub fn compute_edge_attestation_hex(key: &[u8], principal_ref: &str) -> String {
+pub fn compute_edge_attestation_hex(
+    key: &[u8],
+    timestamp_epoch_s: i64,
+    principal_ref: &str,
+) -> String {
     let signing_key = hmac::Key::new(hmac::HMAC_SHA256, key);
-    let tag = hmac::sign(&signing_key, principal_ref.as_bytes());
+    let payload = format!("{timestamp_epoch_s}:{principal_ref}");
+    let tag = hmac::sign(&signing_key, payload.as_bytes());
     let mut out = String::with_capacity(64);
     for b in tag.as_ref() {
         use std::fmt::Write;
@@ -113,10 +121,11 @@ pub fn compute_edge_attestation_hex(key: &[u8], principal_ref: &str) -> String {
     out
 }
 
-/// Extract authenticated connector principal and verify HMAC-SHA256 edge attestation in constant time.
+/// Extract authenticated connector principal and verify timestamped HMAC-SHA256 edge attestation.
 pub fn extract_authenticated_principal(
     headers: &HeaderMap,
     edge_key: Option<&[u8]>,
+    now_epoch_s: i64,
 ) -> Result<AuthenticatedConnectorPrincipal, (StatusCode, &'static str)> {
     let Some(key) = edge_key.filter(|k| k.len() >= 16) else {
         return Err((
@@ -124,6 +133,24 @@ pub fn extract_authenticated_principal(
             "connector gateway edge attestation key not configured (fail-closed)",
         ));
     };
+
+    let ts_raw = headers
+        .get(HEADER_EDGE_TIMESTAMP)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let Ok(timestamp_epoch_s) = ts_raw.parse::<i64>() else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "missing or invalid x-fdai-edge-timestamp header",
+        ));
+    };
+    if (now_epoch_s - timestamp_epoch_s).abs() > EDGE_ATTESTATION_MAX_SKEW_SECONDS {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "edge attestation timestamp outside +-60s replay window",
+        ));
+    }
 
     let wi_hdr = headers
         .get(HEADER_WORKLOAD_PRINCIPAL)
@@ -180,7 +207,8 @@ pub fn extract_authenticated_principal(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .unwrap_or("");
-    let expected_tag = compute_edge_attestation_hex(key, &principal.principal_ref);
+    let expected_tag =
+        compute_edge_attestation_hex(key, timestamp_epoch_s, &principal.principal_ref);
     if !constant_time_eq_str(provided_tag, &expected_tag) {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -508,6 +536,67 @@ impl ConnectorGatewayState {
             .and_then(|g| g.configured_plans.get(cluster_ref).cloned())
     }
 
+    pub fn submit_inventory_snapshot(
+        &self,
+        principal: &AuthenticatedConnectorPrincipal,
+        submission: &InventorySnapshotSubmission,
+        now_epoch_s: i64,
+    ) -> Result<SnapshotAckReceipt, (StatusCode, &'static str)> {
+        if !is_valid_cluster_ref(&submission.cluster_ref) {
+            return Err((StatusCode::BAD_REQUEST, "invalid cluster_ref"));
+        }
+        let mut guard = self
+            .ledger
+            .write()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
+        let enrollment = guard
+            .enrollments
+            .get(&principal.principal_ref)
+            .ok_or((StatusCode::FORBIDDEN, "connector enrollment unavailable"))?
+            .clone();
+        if !auth_profile_matches_transport(enrollment.auth_profile, principal.transport_auth) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "transport authentication profile does not match enrollment",
+            ));
+        }
+        let (last_gen, last_digest) = guard
+            .snapshot_generations
+            .get(&submission.cluster_ref)
+            .map_or((0_u64, None), |(g, d)| (*g, Some(d.as_str())));
+
+        let (new_gen, new_digest, receipt) = admit_inventory_snapshot(
+            &enrollment,
+            &principal.principal_ref,
+            last_gen,
+            last_digest,
+            submission,
+            now_epoch_s,
+        )
+        .map_err(|msg| {
+            let code = if msg.contains("revoked")
+                || msg.contains("expired")
+                || msg.contains("mismatch")
+                || msg.contains("capability")
+                || msg.contains("allowlist")
+            {
+                StatusCode::FORBIDDEN
+            } else if msg.contains("replay") || msg.contains("stale") {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            (code, msg)
+        })?;
+
+        if !receipt.idempotent_duplicate {
+            guard
+                .snapshot_generations
+                .insert(submission.cluster_ref.clone(), (new_gen, new_digest));
+        }
+        Ok(receipt)
+    }
+
     #[must_use]
     pub fn cluster_status(&self, cluster_ref: &str) -> Value {
         let Ok(guard) = self.ledger.read() else {
@@ -520,13 +609,16 @@ impl ConnectorGatewayState {
         let cursor = guard.cursors.get(cluster_ref);
         let accepted = guard.accepted_observations.get(cluster_ref).copied().unwrap_or(0);
         let gap_count = guard.coverage_gaps.get(cluster_ref).map_or(0, VecDeque::len);
+        let snap = guard.snapshot_generations.get(cluster_ref);
         json!({
-            "status": if cursor.is_some() { "observing" } else { "unobserved" },
+            "status": if cursor.is_some() || snap.is_some() { "observing" } else { "unobserved" },
             "cluster_ref": cluster_ref,
             "sequence": cursor.map_or(0, |c| c.sequence),
             "resume_token": cursor.and_then(|c| c.resume_token.clone()),
             "accepted_observations": accepted,
             "coverage_gap_count": gap_count,
+            "snapshot_generation": snap.map_or(0, |(g, _)| *g),
+            "snapshot_digest": snap.map(|(_, d)| d.clone()),
             "execution_authority": false
         })
     }
@@ -589,8 +681,10 @@ async fn handle_acquire_cursor(
     headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> impl IntoResponse {
+    let now = current_unix_epoch_s();
     let principal =
-        match extract_authenticated_principal(&headers, state.edge_attestation_key.as_deref()) {
+        match extract_authenticated_principal(&headers, state.edge_attestation_key.as_deref(), now)
+        {
             Ok(p) => p,
             Err((code, msg)) => {
                 return (
@@ -605,7 +699,7 @@ async fn handle_acquire_cursor(
             Json(json!({ "error": "cluster_ref is required", "execution_authority": false })),
         );
     };
-    match state.acquire_cursor(&principal, cluster_ref, current_unix_epoch_s()) {
+    match state.acquire_cursor(&principal, cluster_ref, now) {
         Ok(cursor) => (StatusCode::OK, Json(json!(cursor))),
         Err((code, msg)) => (
             code,
@@ -619,8 +713,10 @@ async fn handle_submit_events(
     headers: HeaderMap,
     Json(batch): Json<LifecycleEventBatch>,
 ) -> impl IntoResponse {
+    let now = current_unix_epoch_s();
     let principal =
-        match extract_authenticated_principal(&headers, state.edge_attestation_key.as_deref()) {
+        match extract_authenticated_principal(&headers, state.edge_attestation_key.as_deref(), now)
+        {
             Ok(p) => p,
             Err((code, msg)) => {
                 return (
@@ -629,7 +725,40 @@ async fn handle_submit_events(
                 );
             }
         };
-    match state.submit_event_batch(&principal, &batch, current_unix_epoch_s()) {
+    match state.submit_event_batch(&principal, &batch, now) {
+        Ok(receipt) => {
+            let status = if receipt.idempotent_duplicate {
+                StatusCode::OK
+            } else {
+                StatusCode::CREATED
+            };
+            (status, Json(json!(receipt)))
+        }
+        Err((code, msg)) => (
+            code,
+            Json(json!({ "error": msg, "execution_authority": false })),
+        ),
+    }
+}
+
+async fn handle_submit_snapshot(
+    State(state): State<ConnectorGatewayState>,
+    headers: HeaderMap,
+    Json(submission): Json<InventorySnapshotSubmission>,
+) -> impl IntoResponse {
+    let now = current_unix_epoch_s();
+    let principal =
+        match extract_authenticated_principal(&headers, state.edge_attestation_key.as_deref(), now)
+        {
+            Ok(p) => p,
+            Err((code, msg)) => {
+                return (
+                    code,
+                    Json(json!({ "error": msg, "execution_authority": false })),
+                );
+            }
+        };
+    match state.submit_inventory_snapshot(&principal, &submission, now) {
         Ok(receipt) => {
             let status = if receipt.idempotent_duplicate {
                 StatusCode::OK
@@ -828,6 +957,7 @@ pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
         .route("/v1/connector/runtime/plans/{cluster_ref}", get(handle_get_runtime_plan))
         .route("/v1/connector/events/cursor", post(handle_acquire_cursor))
         .route("/v1/connector/events", post(handle_submit_events))
+        .route("/v1/connector/snapshots", post(handle_submit_snapshot))
         .route("/v1/connector/status/{cluster_ref}", get(handle_cluster_status))
         .layer(DefaultBodyLimit::max(MAX_CONNECTOR_BODY_BYTES))
         .with_state(state)
@@ -854,7 +984,10 @@ mod tests {
             principal_ref: String::from("entra:tenant-001:client-002"),
             auth_profile: AuthProfile::EntraWorkloadIdentity,
             cluster_ref: String::from("aks-private-01"),
-            capabilities: vec![String::from("lifecycle.events")],
+            capabilities: vec![
+                String::from("lifecycle.events"),
+                String::from("inventory.snapshot"),
+            ],
             allowed_namespaces: vec![String::from("payments")],
             revoked: false,
             issued_at_epoch_s: 100,
@@ -884,14 +1017,28 @@ mod tests {
             HEADER_WORKLOAD_PRINCIPAL,
             HeaderValue::from_static("entra:tenant-001:client-002"),
         );
-        assert!(extract_authenticated_principal(&spoofed_headers, Some(TEST_EDGE_KEY)).is_err());
+        assert!(extract_authenticated_principal(&spoofed_headers, Some(TEST_EDGE_KEY), 1_000).is_err());
 
-        // Valid HMAC-attested header succeeds
-        let tag = compute_edge_attestation_hex(TEST_EDGE_KEY, "entra:tenant-001:client-002");
+        // Expired timestamped HMAC (>60s skew) MUST be rejected (RT-37)
+        let stale_ts = 900_i64;
+        let stale_tag =
+            compute_edge_attestation_hex(TEST_EDGE_KEY, stale_ts, "entra:tenant-001:client-002");
+        let mut stale_headers = spoofed_headers.clone();
+        stale_headers.insert(HEADER_EDGE_TIMESTAMP, HeaderValue::from_static("900"));
+        stale_headers.insert(
+            HEADER_EDGE_ATTESTATION,
+            HeaderValue::from_str(&stale_tag).map_err(|e| e.to_string())?,
+        );
+        assert!(extract_authenticated_principal(&stale_headers, Some(TEST_EDGE_KEY), 1_000).is_err());
+
+        // Valid timestamped HMAC-attested header succeeds
+        let tag = compute_edge_attestation_hex(TEST_EDGE_KEY, 1_000, "entra:tenant-001:client-002");
         let tag_hv = HeaderValue::from_str(&tag).map_err(|e| e.to_string())?;
+        spoofed_headers.insert(HEADER_EDGE_TIMESTAMP, HeaderValue::from_static("1000"));
         spoofed_headers.insert(HEADER_EDGE_ATTESTATION, tag_hv);
-        let principal = extract_authenticated_principal(&spoofed_headers, Some(TEST_EDGE_KEY))
-            .map_err(|(_, m)| String::from(m))?;
+        let principal =
+            extract_authenticated_principal(&spoofed_headers, Some(TEST_EDGE_KEY), 1_000)
+                .map_err(|(_, m)| String::from(m))?;
 
         let batch = LifecycleEventBatch {
             cluster_ref: String::from("aks-private-01"),
@@ -1065,18 +1212,58 @@ mod tests {
         let spoof_resp = client.request(spoof_req).await.map_err(|e| e.to_string())?;
         assert_eq!(spoof_resp.status(), StatusCode::UNAUTHORIZED);
 
-        // 4. HMAC-attested /v1/connector/events/cursor returns 200
-        let tag = compute_edge_attestation_hex(TEST_EDGE_KEY, "entra:tenant-001:client-002");
+        // 4. Timestamped HMAC-attested /v1/connector/events/cursor returns 200
+        let now_ts = current_unix_epoch_s();
+        let now_ts_str = now_ts.to_string();
+        let tag =
+            compute_edge_attestation_hex(TEST_EDGE_KEY, now_ts, "entra:tenant-001:client-002");
         let auth_req = Request::builder()
             .method("POST")
             .uri(format!("http://{addr}/v1/connector/events/cursor"))
             .header("content-type", "application/json")
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
-            .header(HEADER_EDGE_ATTESTATION, tag)
+            .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
+            .header(HEADER_EDGE_ATTESTATION, tag.as_str())
             .body(axum::body::Body::from(r#"{"cluster_ref":"aks-private-01"}"#))
             .map_err(|e| e.to_string())?;
         let auth_resp = client.request(auth_req).await.map_err(|e| e.to_string())?;
         assert_eq!(auth_resp.status(), StatusCode::OK);
+
+        // 4b. Complete Inventory Snapshot submission (/v1/connector/snapshots) (RT-39)
+        let snap_resources = vec![
+            fdai_contracts::aks_outbound_connector::InventorySnapshotResource {
+                resource_uid: String::from("uid-pod-1"),
+                api_version: String::from("v1"),
+                kind: String::from("Pod"),
+                namespace: String::from("payments"),
+                name: String::from("checkout-0"),
+                resource_version: String::from("12345"),
+            },
+        ];
+        let snap_digest = fdai_contracts::aks_outbound_connector::sha256_hex(
+            &serde_json::to_vec(&snap_resources).map_err(|e| e.to_string())?,
+        );
+        let snap_sub = InventorySnapshotSubmission {
+            cluster_ref: String::from("aks-private-01"),
+            generation_sequence: 1,
+            observed_at_epoch_s: now_ts,
+            producer_revision: String::from("sha256:rev1"),
+            resources: snap_resources,
+            content_digest: snap_digest,
+        };
+        let snap_req = Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/v1/connector/snapshots"))
+            .header("content-type", "application/json")
+            .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+            .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
+            .header(HEADER_EDGE_ATTESTATION, tag.as_str())
+            .body(axum::body::Body::from(
+                serde_json::to_vec(&snap_sub).map_err(|e| e.to_string())?,
+            ))
+            .map_err(|e| e.to_string())?;
+        let snap_resp = client.request(snap_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(snap_resp.status(), StatusCode::CREATED);
 
         // 5. Runtime recommend -> configure -> plan readback over authenticated HTTP
         let topo = RuntimeClusterTopologyInput {

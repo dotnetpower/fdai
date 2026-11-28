@@ -15,7 +15,7 @@ use fdai_contracts::aks_outbound_connector::{
 };
 use fdai_core_control_plane::aks_outbound_connector::{
     is_valid_cluster_ref, HEADER_CLIENT_CERT_SHA256, HEADER_EDGE_ATTESTATION,
-    HEADER_WORKLOAD_PRINCIPAL,
+    HEADER_EDGE_TIMESTAMP, HEADER_WORKLOAD_PRINCIPAL,
 };
 use fdai_domain_core::aks_outbound_connector::{
     audit_azure_iam_posture, configure_runtime_deployment, evaluate_node_capacity,
@@ -27,8 +27,10 @@ use fdai_http_runtime::http_body_util::{BodyExt, Limited};
 use fdai_http_runtime::hyper::Request;
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::serde_json::{self, json};
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MAX_INPUT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -38,18 +40,32 @@ fn read_json_file<T: fdai_http_runtime::serde::de::DeserializeOwned>(
     path: &str,
 ) -> Result<T, String> {
     let p = Path::new(path);
-    let meta = std::fs::symlink_metadata(p)
+    let link_meta = std::fs::symlink_metadata(p)
         .map_err(|e| format!("failed to inspect '{path}': {e}"))?;
-    if !meta.file_type().is_file() {
+    if !link_meta.file_type().is_file() {
         return Err(format!("refusing to read non-regular file or symlink '{path}'"));
     }
-    if meta.len() > MAX_INPUT_FILE_BYTES {
+    let file = OpenOptions::new()
+        .read(true)
+        .open(p)
+        .map_err(|e| format!("failed to open '{path}': {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to stat open handle '{path}': {e}"))?;
+    if !meta.file_type().is_file() || meta.len() > MAX_INPUT_FILE_BYTES {
         return Err(format!(
-            "input file '{path}' exceeds MAX_INPUT_FILE_BYTES ({MAX_INPUT_FILE_BYTES})"
+            "input file '{path}' is non-regular or exceeds MAX_INPUT_FILE_BYTES ({MAX_INPUT_FILE_BYTES})"
         ));
     }
-    let raw = std::fs::read_to_string(p)
+    let mut raw = String::new();
+    file.take(MAX_INPUT_FILE_BYTES + 1)
+        .read_to_string(&mut raw)
         .map_err(|e| format!("failed to read '{path}': {e}"))?;
+    if (raw.len() as u64) > MAX_INPUT_FILE_BYTES {
+        return Err(format!(
+            "input file '{path}' exceeded MAX_INPUT_FILE_BYTES during read"
+        ));
+    }
     serde_json::from_str(&raw).map_err(|e| format!("failed to parse JSON from '{path}': {e}"))
 }
 
@@ -119,6 +135,10 @@ async fn push_once(
 
     let base = gateway_base.trim_end_matches('/');
     let req_timeout = Duration::from_secs(HTTP_REQUEST_TIMEOUT_SECONDS);
+    let edge_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+        .to_string();
 
     // 1. Acquire durable leased cursor from gateway over verified HTTPS
     let cursor_body = serde_json::to_vec(&json!({ "cluster_ref": cluster_ref }))
@@ -127,7 +147,8 @@ async fn push_once(
         .method("POST")
         .uri(format!("{base}/v1/connector/events/cursor"))
         .header("content-type", "application/json")
-        .header(hdr_name, hdr_val);
+        .header(hdr_name, hdr_val)
+        .header(HEADER_EDGE_TIMESTAMP, edge_ts.as_str());
     if !attestation.is_empty() {
         cursor_builder = cursor_builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
     }
@@ -165,7 +186,8 @@ async fn push_once(
         .method("POST")
         .uri(format!("{base}/v1/connector/events"))
         .header("content-type", "application/json")
-        .header(hdr_name, hdr_val);
+        .header(hdr_name, hdr_val)
+        .header(HEADER_EDGE_TIMESTAMP, edge_ts.as_str());
     if !attestation.is_empty() {
         batch_builder = batch_builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
     }

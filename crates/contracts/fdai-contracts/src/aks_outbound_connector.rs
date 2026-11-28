@@ -25,6 +25,7 @@ pub const MAX_NODES_PREFLIGHT: usize = 2_048;
 pub const MAX_PODS_PREFLIGHT: usize = 20_000;
 pub const MAX_TOLERATIONS_PREFLIGHT: usize = 32;
 pub const MAX_PLANS_STORED: usize = 1_024;
+pub const MAX_SNAPSHOT_RESOURCES: usize = 50_000;
 
 pub const FORBIDDEN_OBSERVER_RESOURCES: [&str; 9] = [
     "secrets",
@@ -552,9 +553,25 @@ pub fn validate_topology_input(input: &RuntimeClusterTopologyInput) -> Result<()
         input.target_cluster_name.as_str(),
         input.location.as_str(),
         input.cni_data_plane.as_str(),
+        input.gateway_vnet_id.as_str(),
     ] {
         if !is_safe_hcl_identifier(id) {
             return Err("topology identifier contains invalid or unsafe characters");
+        }
+    }
+    if let Some(ref obs_vnet) = input.observer_vnet_id {
+        if !is_safe_hcl_identifier(obs_vnet) {
+            return Err("observer_vnet_id contains invalid or unsafe characters");
+        }
+    }
+    for cidr in &input.gateway_vnet_cidrs {
+        if !is_valid_bounded_ipv4_cidr(cidr, 8) {
+            return Err("gateway_vnet_cidrs contains an invalid IPv4 CIDR");
+        }
+    }
+    for cidr in &input.observer_vnet_cidrs {
+        if !is_valid_bounded_ipv4_cidr(cidr, 8) {
+            return Err("observer_vnet_cidrs contains an invalid IPv4 CIDR");
         }
     }
     if let Some(ref tool) = input.gitops_tool {
@@ -865,10 +882,75 @@ pub struct AzureIamBindingObservation {
     pub scope: String,
     #[serde(default)]
     pub actions: Vec<String>,
+    #[serde(default)]
+    pub data_actions: Vec<String>,
+    #[serde(default)]
+    pub not_actions: Vec<String>,
     pub standing: bool,
     pub environment: String,
     pub outbound_connector_only: bool,
     pub explicit_run_command_pin: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventorySnapshotResource {
+    pub resource_uid: String,
+    pub api_version: String,
+    pub kind: String,
+    pub namespace: String,
+    pub name: String,
+    pub resource_version: String,
+}
+
+impl InventorySnapshotResource {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.resource_uid.trim().is_empty()
+            || self.api_version.trim().is_empty()
+            || self.kind.trim().is_empty()
+            || self.name.trim().is_empty()
+            || self.resource_version.trim().is_empty()
+        {
+            return Err("inventory snapshot resource identity fields must be non-empty");
+        }
+        let lower_kind = self.kind.to_ascii_lowercase();
+        if FORBIDDEN_EVENT_OBJECT_KINDS.contains(&lower_kind.as_str()) {
+            return Err("Secret, ConfigMap, TokenRequest, and CSR resources are excluded from snapshots");
+        }
+        for field in [
+            self.resource_uid.as_str(),
+            self.api_version.as_str(),
+            self.kind.as_str(),
+            self.namespace.as_str(),
+            self.name.as_str(),
+            self.resource_version.as_str(),
+        ] {
+            if contains_secret_or_control_chars(field) {
+                return Err("inventory snapshot resource contains forbidden control or secret markers");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventorySnapshotSubmission {
+    pub cluster_ref: String,
+    pub generation_sequence: u64,
+    pub observed_at_epoch_s: i64,
+    pub producer_revision: String,
+    pub resources: Vec<InventorySnapshotResource>,
+    pub content_digest: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotAckReceipt {
+    pub status: String,
+    pub cluster_ref: String,
+    pub generation_sequence: u64,
+    pub accepted_resources: usize,
+    pub content_digest: String,
+    pub idempotent_duplicate: bool,
+    pub execution_authority: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1068,8 +1150,8 @@ impl ObserverInstallationSpec {
         if !is_valid_https_origin(&self.gateway_origin) {
             return Err("gateway_origin must be a valid https:// origin without credentials, path, query, or IMDS IP");
         }
-        if self.gateway_port == 0 || self.api_port == 0 {
-            return Err("gateway_port and api_port must be in 1..=65535");
+        if self.gateway_port == 0 || self.gateway_port == 80 || self.api_port == 0 {
+            return Err("gateway_port (non-80 HTTPS) and api_port must be in 1..=65535");
         }
         if self.cpu_request_millicores == 0
             || self.memory_request_mib == 0

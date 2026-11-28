@@ -19,15 +19,16 @@ use fdai_contracts::aks_outbound_connector::{
     AzureIamBindingObservation, CapacityPreflightRequest, CapacityPreflightVerdict,
     ConfiguredDeploymentPlan, ConnectorEnrollment, DeploymentChannel,
     DeploymentOptionRecommendation, EntraWorkloadIdentityConfig, EventAckReceipt,
-    GatewayExposureKind, IamFindingSeverity, LifecycleEventBatch, LifecycleEventCursor,
-    NetworkPolicyMode, NodeTaint, ObserverInstallationSpec, PlacementProfile, PodToleration,
-    ProvisioningResourceItem, ProvisioningScope, RbacProfile, RenderedManifestBundle,
-    RuntimeClusterTopologyInput, RuntimeDeploymentSelection, RuntimeRecommendationResponse,
-    SubscriptionBoundary, WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
-    CRITICAL_ADDONS_TAINT_KEY, EVENT_API_GROUPS, EXECUTION_AUTHORITY_ANNOTATION,
-    FORBIDDEN_OBSERVER_RESOURCES, FORBIDDEN_OBSERVER_WRITE_VERBS, FORBIDDEN_SYSTEM_PRIORITIES,
-    MANAGED_BY_LABEL, MAX_ALLOWED_NAMESPACES, MAX_EVENT_OBSERVATIONS_PER_BATCH,
-    MAX_NODES_PREFLIGHT, MAX_PODS_PREFLIGHT, MAX_TOLERATIONS_PREFLIGHT,
+    GatewayExposureKind, IamFindingSeverity, InventorySnapshotSubmission, LifecycleEventBatch,
+    LifecycleEventCursor, NetworkPolicyMode, NodeTaint, ObserverInstallationSpec,
+    PlacementProfile, PodToleration, ProvisioningResourceItem, ProvisioningScope, RbacProfile,
+    RenderedManifestBundle, RuntimeClusterTopologyInput, RuntimeDeploymentSelection,
+    RuntimeRecommendationResponse, SnapshotAckReceipt, SubscriptionBoundary, WorkloadShape,
+    AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES, CRITICAL_ADDONS_TAINT_KEY,
+    EVENT_API_GROUPS, EXECUTION_AUTHORITY_ANNOTATION, FORBIDDEN_OBSERVER_RESOURCES,
+    FORBIDDEN_OBSERVER_WRITE_VERBS, FORBIDDEN_SYSTEM_PRIORITIES, MANAGED_BY_LABEL,
+    MAX_ALLOWED_NAMESPACES, MAX_EVENT_OBSERVATIONS_PER_BATCH, MAX_NODES_PREFLIGHT,
+    MAX_PODS_PREFLIGHT, MAX_SNAPSHOT_RESOURCES, MAX_TOLERATIONS_PREFLIGHT,
     NAMESPACED_INVENTORY_RESOURCES, OBSERVER_FIELD_MANAGER,
 };
 use serde_json::{json, Value};
@@ -128,6 +129,11 @@ pub fn evaluate_node_capacity(
     if req.placement_profile == PlacementProfile::DedicatedOpsPool && req.node_selector.is_empty() {
         return Err("dedicated_ops_pool preflight requires an explicit non-empty node_selector");
     }
+    for (k, v) in &req.node_selector {
+        if k.trim().is_empty() || v.trim().is_empty() {
+            return Err("node_selector key/value must be non-empty");
+        }
+    }
     if req.placement_profile == PlacementProfile::ExplicitSystemFallback
         && !req.system_fallback_approved
     {
@@ -186,6 +192,13 @@ pub fn evaluate_node_capacity(
                 return Err("malformed node taint in capacity preflight snapshot");
             }
         }
+        if node.ready
+            && (node.allocatable_cpu_millicores == 0
+                || node.allocatable_memory_bytes == 0
+                || node.allocatable_pods == 0)
+        {
+            return Err("ready node reported zero allocatable cpu/memory/pods (corrupted snapshot)");
+        }
         let is_user_pool = node.pool_mode.eq_ignore_ascii_case("user")
             || node
                 .labels
@@ -232,8 +245,12 @@ pub fn evaluate_node_capacity(
     }
 
     let mut consumed: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
+    let mut seen_pods: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut unassigned_pending_pods = 0_usize;
     for pod in &req.pods {
+        if !seen_pods.insert((pod.namespace.as_str(), pod.name.as_str())) {
+            return Err("duplicate Pod (namespace, name) in capacity preflight snapshot");
+        }
         if pod.phase == "Succeeded" || pod.phase == "Failed" {
             continue;
         }
@@ -624,14 +641,14 @@ fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) {
                 }
             },
             "livenessProbe": {
-                "exec": { "command": ["fdai-aks-observer", "--self-test"] },
+                "exec": { "command": ["/usr/local/bin/fdai-aks-observer", "--self-test"] },
                 "initialDelaySeconds": 15,
                 "periodSeconds": 30,
                 "timeoutSeconds": 5,
                 "failureThreshold": 3
             },
             "readinessProbe": {
-                "exec": { "command": ["fdai-aks-observer", "--self-test"] },
+                "exec": { "command": ["/usr/local/bin/fdai-aks-observer", "--self-test"] },
                 "initialDelaySeconds": 5,
                 "periodSeconds": 15,
                 "timeoutSeconds": 5,
@@ -695,6 +712,13 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
             })
         }
         NetworkPolicyMode::CiliumNetworkPolicy => {
+            let mut dns_rules: Vec<Value> = spec
+                .gateway_fqdns
+                .iter()
+                .map(|f| json!({ "matchName": f }))
+                .collect();
+            dns_rules.push(json!({ "matchPattern": "*.svc.cluster.local" }));
+
             let mut egress: Vec<Value> = vec![
                 // Resilient to Private Endpoint IP drift & API Server VNet Integration DNAT.
                 json!({
@@ -703,6 +727,7 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
                         "ports": [{ "port": spec.api_port.to_string(), "protocol": "TCP" }]
                     }]
                 }),
+                // Mandatory Cilium L7 DNS visibility rules so `toFQDNs` caches gateway IPs.
                 json!({
                     "toEndpoints": [{
                         "matchLabels": {
@@ -714,7 +739,10 @@ fn build_network_policy_document(spec: &ObserverInstallationSpec, labels: &Value
                         "ports": [
                             { "port": "53", "protocol": "UDP" },
                             { "port": "53", "protocol": "TCP" }
-                        ]
+                        ],
+                        "rules": {
+                            "dns": dns_rules
+                        }
                     }]
                 }),
             ];
@@ -1198,6 +1226,42 @@ pub fn verify_rendered_bundle(
             }
         }
 
+        if kind == "ServiceAccount" {
+            if meta.get("name").and_then(Value::as_str) != Some(spec.name.as_str()) {
+                return Err("ServiceAccount name does not match spec.name");
+            }
+            if doc
+                .get("automountServiceAccountToken")
+                .and_then(Value::as_bool)
+                != Some(false)
+            {
+                return Err("ServiceAccount must disable automountServiceAccountToken");
+            }
+            let sa_client_id = meta
+                .get("annotations")
+                .and_then(Value::as_object)
+                .and_then(|a| a.get("azure.workload.identity/client-id"))
+                .and_then(Value::as_str);
+            match spec.auth_profile {
+                AuthProfile::EntraWorkloadIdentity => {
+                    let expected_cid = spec
+                        .entra_workload_identity
+                        .as_ref()
+                        .map(|c| c.client_id.as_str());
+                    if sa_client_id != expected_cid {
+                        return Err("ServiceAccount azure.workload.identity/client-id mismatch");
+                    }
+                }
+                _ => {
+                    if sa_client_id.is_some() {
+                        return Err(
+                            "unexpected azure.workload.identity/client-id on non-Entra ServiceAccount",
+                        );
+                    }
+                }
+            }
+        }
+
         if kind == "RoleBinding" || kind == "ClusterRoleBinding" {
             let role_ref = doc
                 .get("roleRef")
@@ -1350,10 +1414,25 @@ pub fn verify_rendered_bundle(
             {
                 return Err("observer network policy forbids wildcard egress (0.0.0.0/0, ::/0, world, all)");
             }
+            if kind == "CiliumNetworkPolicy"
+                && egress_text.contains("\"toFQDNs\"")
+                && !(egress_text.contains("\"rules\"") && egress_text.contains("\"dns\""))
+            {
+                return Err(
+                    "CiliumNetworkPolicy with toFQDNs requires L7 rules.dns visibility on port 53",
+                );
+            }
         }
 
         if kind == "Deployment" || kind == "StatefulSet" {
             workload_count += 1;
+            let replicas = doc
+                .get("spec")
+                .and_then(|s| s.get("replicas"))
+                .and_then(Value::as_u64);
+            if replicas != Some(1) {
+                return Err("observer Deployment/StatefulSet must pin spec.replicas == 1");
+            }
             let pod_spec = doc
                 .get("spec")
                 .and_then(|s| s.get("template"))
@@ -1497,6 +1576,48 @@ pub fn audit_azure_iam_posture(bindings: &[AzureIamBindingObservation]) -> Azure
                     "Use GitOps PR (Flux/ArgoCD) for observer installation or time-bounded Entra PIM for break-glass bootstrap",
                 ),
             });
+        }
+
+        if b.standing
+            && (role_lower.contains("key vault secrets")
+                || role_lower == "key vault administrator")
+        {
+            findings.push(AzureIamAuditFinding {
+                code: String::from("IAM-KEYVAULT-SECRET-ROLE"),
+                severity: IamFindingSeverity::Critical,
+                principal_label: b.principal_label.clone(),
+                role_name: b.role_name.clone(),
+                scope: b.scope.clone(),
+                message: format!(
+                    "Standing '{}' grants direct Key Vault secret data-plane access",
+                    b.role_name
+                ),
+                remediation: String::from(
+                    "Remove standing Key Vault secret roles from observer/reader principals",
+                ),
+            });
+        }
+
+        for data_act in &b.data_actions {
+            let da_lower = data_act.to_ascii_lowercase();
+            if da_lower == "*"
+                || da_lower.contains("microsoft.keyvault/vaults/secrets/getsecret/action")
+                || da_lower.contains("microsoft.keyvault/vaults/secrets/setsecret/action")
+                || da_lower.contains("microsoft.keyvault/vaults/secrets/delete/action")
+                || da_lower.contains("microsoft.keyvault/vaults/secrets/*")
+            {
+                findings.push(AzureIamAuditFinding {
+                    code: String::from("IAM-KEYVAULT-SECRET-DATA-ACTION"),
+                    severity: IamFindingSeverity::Critical,
+                    principal_label: b.principal_label.clone(),
+                    role_name: b.role_name.clone(),
+                    scope: b.scope.clone(),
+                    message: format!("Forbidden secret data_action '{}' granted", data_act),
+                    remediation: String::from(
+                        "Remove Key Vault secret data_actions; observer/reader never reads secret values",
+                    ),
+                });
+            }
         }
 
         for action in &b.actions {
@@ -2251,33 +2372,49 @@ fn render_supporting_terraform_hcl(
     let mut hcl = format!(
         "# Generated by FDAI Pure-Rust AKS Outbound Connector Planner (execution_authority=false)\n\
          # Boundary: {}\n\n\
+         variable \"fdai_subscription_id\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_subscription_id\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_resource_group\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_location\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"target_subnet_id\" {{\n  type = string\n}}\n\n\
+         variable \"private_dns_zone_name\" {{\n  type    = string\n  default = \"internal.fdai.local\"\n}}\n\n\
          variable \"aks_cluster_id\" {{\n  type = string\n}}\n\n\
          variable \"aks_oidc_issuer_url\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
          variable \"aks_kubelet_object_id\" {{\n  type = string\n}}\n\n\
          variable \"fdai_gateway_lb_frontend_ip_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n\
          variable \"fdai_pls_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n",
         input.subscription_boundary.as_str(),
+        input.fdai_subscription_id,
         input.target_subscription_id,
         input.target_resource_group,
         input.location,
         input.oidc_issuer_url.as_deref().unwrap_or(""),
     );
 
+    let is_cross_tenant = input.subscription_boundary == SubscriptionBoundary::CrossTenant;
+
     for item in resources {
         let lbl = sanitize_hcl_label(&item.resource_id);
+        let provider_alias = match item.scope {
+            ProvisioningScope::FdaiSubscription => "azurerm.fdai",
+            ProvisioningScope::TargetSubscription | ProvisioningScope::TargetCluster => {
+                "azurerm.target"
+            }
+        };
         match item.terraform_type.as_str() {
             "azurerm_private_link_service" => {
+                let approval_lines = if is_cross_tenant {
+                    "  # CrossTenant: auto_approval_subscription_ids omitted; approve PE manually in FDAI tenant\n"
+                } else {
+                    "  auto_approval_subscription_ids = [var.target_subscription_id]\n  visibility_subscription_ids    = [var.target_subscription_id]\n"
+                };
                 hcl.push_str(&format!(
                     "resource \"azurerm_private_link_service\" \"{lbl}\" {{\n\
+                     \x20 provider                       = {provider_alias}\n\
                      \x20 name                           = \"pls-fdai-gw-{cluster_label}\"\n\
                      \x20 resource_group_name            = var.target_resource_group\n\
                      \x20 location                       = var.target_location\n\
-                     \x20 auto_approval_subscription_ids = [var.target_subscription_id]\n\
-                     \x20 visibility_subscription_ids    = [var.target_subscription_id]\n\
+                     {approval_lines}\
                      \x20 load_balancer_frontend_ip_configuration_ids = [var.fdai_gateway_lb_frontend_ip_id]\n\
                      \x20 nat_ip_configuration {{\n\
                      \x20   name      = \"primary\"\n\
@@ -2292,6 +2429,7 @@ fn render_supporting_terraform_hcl(
             "azurerm_private_endpoint" => {
                 hcl.push_str(&format!(
                     "resource \"azurerm_private_endpoint\" \"{lbl}\" {{\n\
+                     \x20 provider            = {provider_alias}\n\
                      \x20 name                = \"pe-fdai-gw-{cluster_label}\"\n\
                      \x20 resource_group_name = var.target_resource_group\n\
                      \x20 location            = var.target_location\n\
@@ -2304,12 +2442,21 @@ fn render_supporting_terraform_hcl(
                      \x20 }}\n\
                      \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-connector\" }}\n\
                      }}\n\n\
+                     resource \"azurerm_private_dns_a_record\" \"{lbl}_dns\" {{\n\
+                     \x20 provider            = {provider_alias}\n\
+                     \x20 name                = \"connector-gw\"\n\
+                     \x20 zone_name           = var.private_dns_zone_name\n\
+                     \x20 resource_group_name = var.target_resource_group\n\
+                     \x20 ttl                 = 300\n\
+                     \x20 records             = [azurerm_private_endpoint.{lbl}.private_service_connection[0].private_ip_address]\n\
+                     }}\n\n\
                      output \"{lbl}_private_ip\" {{\n  value = azurerm_private_endpoint.{lbl}.private_service_connection[0].private_ip_address\n}}\n\n"
                 ));
             }
             "azurerm_virtual_network_peering" => {
                 hcl.push_str(&format!(
                     "resource \"azurerm_virtual_network_peering\" \"{lbl}\" {{\n\
+                     \x20 provider                  = {provider_alias}\n\
                      \x20 name                      = \"{lbl}\"\n\
                      \x20 resource_group_name       = var.target_resource_group\n\
                      \x20 virtual_network_name      = \"vnet-{cluster_label}\"\n\
@@ -2324,12 +2471,14 @@ fn render_supporting_terraform_hcl(
             "azurerm_user_assigned_identity" => {
                 hcl.push_str(&format!(
                     "resource \"azurerm_user_assigned_identity\" \"{lbl}\" {{\n\
+                     \x20 provider            = {provider_alias}\n\
                      \x20 name                = \"id-fdai-obs-{cluster_label}\"\n\
                      \x20 resource_group_name = var.target_resource_group\n\
                      \x20 location            = var.target_location\n\
                      \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
                      }}\n\n\
                      resource \"azurerm_federated_identity_credential\" \"{lbl}_fic\" {{\n\
+                     \x20 provider            = {provider_alias}\n\
                      \x20 name                = \"fic-fdai-obs-{cluster_label}\"\n\
                      \x20 resource_group_name = var.target_resource_group\n\
                      \x20 parent_id           = azurerm_user_assigned_identity.{lbl}.id\n\
@@ -2348,6 +2497,7 @@ fn render_supporting_terraform_hcl(
                 );
                 hcl.push_str(&format!(
                     "resource \"azurerm_container_registry\" \"{lbl}\" {{\n\
+                     \x20 provider                      = {provider_alias}\n\
                      \x20 name                          = \"{acr_name}\"\n\
                      \x20 resource_group_name           = var.target_resource_group\n\
                      \x20 location                      = var.target_location\n\
@@ -2357,6 +2507,7 @@ fn render_supporting_terraform_hcl(
                      \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
                      }}\n\n\
                      resource \"azurerm_role_assignment\" \"{lbl}_acrpull\" {{\n\
+                     \x20 provider             = {provider_alias}\n\
                      \x20 scope                = azurerm_container_registry.{lbl}.id\n\
                      \x20 role_definition_name = \"AcrPull\"\n\
                      \x20 principal_id         = var.aks_kubelet_object_id\n\
@@ -2365,25 +2516,34 @@ fn render_supporting_terraform_hcl(
                 ));
             }
             "azurerm_kubernetes_cluster_node_pool" => {
-                hcl.push_str(&format!(
-                    "resource \"azurerm_kubernetes_cluster_node_pool\" \"{lbl}\" {{\n\
-                     \x20 name                  = \"fdaiops\"\n\
-                     \x20 kubernetes_cluster_id = var.aks_cluster_id\n\
-                     \x20 vm_size               = \"Standard_D2ds_v5\"\n\
-                     \x20 mode                  = \"User\"\n\
-                     \x20 auto_scaling_enabled  = true\n\
-                     \x20 min_count             = 1\n\
-                     \x20 max_count             = 2\n\
-                     \x20 os_sku                = \"AzureLinux\"\n\
-                     \x20 vnet_subnet_id        = var.target_subnet_id\n\
-                     \x20 node_labels           = {{ \"fdai.io/pool\" = \"ops\" }}\n\
-                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
-                     }}\n\n"
-                ));
+                if item.resource_id.starts_with("nodepool-mincount-") {
+                    hcl.push_str(&format!(
+                        "# Existing user pool scale-to-zero floor update ({lbl}):\n\
+                         # Set min_count = 1 on the existing user node pool instead of creating a duplicate pool.\n\n"
+                    ));
+                } else {
+                    hcl.push_str(&format!(
+                        "resource \"azurerm_kubernetes_cluster_node_pool\" \"{lbl}\" {{\n\
+                         \x20 provider              = {provider_alias}\n\
+                         \x20 name                  = \"fdaiops\"\n\
+                         \x20 kubernetes_cluster_id = var.aks_cluster_id\n\
+                         \x20 vm_size               = \"Standard_D2ds_v5\"\n\
+                         \x20 mode                  = \"User\"\n\
+                         \x20 auto_scaling_enabled  = true\n\
+                         \x20 min_count             = 1\n\
+                         \x20 max_count             = 2\n\
+                         \x20 os_sku                = \"AzureLinux\"\n\
+                         \x20 vnet_subnet_id        = var.target_subnet_id\n\
+                         \x20 node_labels           = {{ \"fdai.io/pool\" = \"ops\" }}\n\
+                         \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
+                         }}\n\n"
+                    ));
+                }
             }
             "azurerm_container_group" => {
                 hcl.push_str(&format!(
                     "resource \"azurerm_container_group\" \"{lbl}\" {{\n\
+                     \x20 provider            = {provider_alias}\n\
                      \x20 name                = \"aci-fdai-deploy-{cluster_label}\"\n\
                      \x20 resource_group_name = var.target_resource_group\n\
                      \x20 location            = var.target_location\n\
@@ -2404,12 +2564,97 @@ fn render_supporting_terraform_hcl(
             }
             other => {
                 hcl.push_str(&format!(
-                    "resource \"{other}\" \"{lbl}\" {{\n  # Scoped resource managed under approved plan.\n}}\n\n"
+                    "resource \"{other}\" \"{lbl}\" {{\n  provider = {provider_alias}\n}}\n\n"
                 ));
             }
         }
     }
     hcl
+}
+
+/// Deterministic admission of a complete content-safe Kubernetes inventory snapshot.
+pub fn admit_inventory_snapshot(
+    enrollment: &ConnectorEnrollment,
+    principal_ref: &str,
+    last_generation: u64,
+    last_digest: Option<&str>,
+    submission: &InventorySnapshotSubmission,
+    now_epoch_s: i64,
+) -> Result<(u64, String, SnapshotAckReceipt), &'static str> {
+    enrollment.admit(
+        principal_ref,
+        &submission.cluster_ref,
+        "inventory.snapshot",
+        now_epoch_s,
+    )?;
+    if submission.resources.len() > MAX_SNAPSHOT_RESOURCES {
+        return Err("inventory snapshot exceeds MAX_SNAPSHOT_RESOURCES");
+    }
+    if submission.observed_at_epoch_s > now_epoch_s + 60 {
+        return Err("future inventory snapshot timestamp rejected");
+    }
+    if submission.producer_revision.trim().is_empty() {
+        return Err("producer_revision must be non-empty");
+    }
+
+    let mut seen_uids: BTreeSet<&str> = BTreeSet::new();
+    for res in &submission.resources {
+        res.validate()?;
+        if !seen_uids.insert(res.resource_uid.as_str()) {
+            return Err("duplicate resource_uid within inventory snapshot");
+        }
+        if !enrollment.allowed_namespaces.is_empty()
+            && !res.namespace.is_empty()
+            && !enrollment
+                .allowed_namespaces
+                .iter()
+                .any(|ns| ns == &res.namespace)
+        {
+            return Err("snapshot resource namespace outside enrollment allowlist");
+        }
+    }
+
+    let computed_digest = sha256_hex(&serde_json::to_vec(&submission.resources).unwrap_or_default());
+    if submission.content_digest != computed_digest {
+        return Err("inventory snapshot SHA-256 content_digest mismatch");
+    }
+
+    if submission.generation_sequence == last_generation && last_generation > 0 {
+        if last_digest == Some(computed_digest.as_str()) {
+            return Ok((
+                last_generation,
+                computed_digest.clone(),
+                SnapshotAckReceipt {
+                    status: String::from("duplicate_acknowledged"),
+                    cluster_ref: submission.cluster_ref.clone(),
+                    generation_sequence: last_generation,
+                    accepted_resources: 0,
+                    content_digest: computed_digest,
+                    idempotent_duplicate: true,
+                    execution_authority: false,
+                },
+            ));
+        }
+        return Err("same-generation different-content snapshot replay rejected");
+    }
+
+    if submission.generation_sequence <= last_generation {
+        return Err("stale inventory snapshot generation_sequence rejected");
+    }
+
+    Ok((
+        submission.generation_sequence,
+        computed_digest.clone(),
+        SnapshotAckReceipt {
+            status: String::from("accepted"),
+            cluster_ref: submission.cluster_ref.clone(),
+            generation_sequence: submission.generation_sequence,
+            accepted_resources: submission.resources.len(),
+            content_digest: computed_digest,
+            idempotent_duplicate: false,
+            execution_authority: false,
+        },
+    ))
 }
 
 fn compute_configured_plan_digest(plan: &ConfiguredDeploymentPlan) -> String {
@@ -2922,6 +3167,8 @@ mod tests {
                 role_name: String::from("Azure Kubernetes Service RBAC Cluster Admin"),
                 scope: String::from("/subscriptions/sub-1/resourceGroups/rg-prod/providers/Microsoft.ContainerService/managedClusters/aks-1"),
                 actions: vec![],
+                data_actions: vec![],
+                not_actions: vec![],
                 standing: true,
                 environment: String::from("production"),
                 outbound_connector_only: true,
@@ -2936,6 +3183,10 @@ mod tests {
                     String::from("Microsoft.ContainerService/managedClusters/listClusterUserCredential/action"),
                     String::from("Microsoft.ContainerService/managedClusters/runCommand/action"),
                 ],
+                data_actions: vec![String::from(
+                    "Microsoft.KeyVault/vaults/secrets/getSecret/action",
+                )],
+                not_actions: vec![],
                 standing: true,
                 environment: String::from("production"),
                 outbound_connector_only: true,
@@ -2944,7 +3195,7 @@ mod tests {
         ];
         let report = audit_azure_iam_posture(&bindings);
         assert!(!report.compliant);
-        assert_eq!(report.critical_count, 2);
+        assert_eq!(report.critical_count, 3);
         assert_eq!(report.high_count, 1);
         assert!(!report.execution_authority);
     }
@@ -3107,6 +3358,8 @@ mod tests {
                     "Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action",
                 ),
             ],
+            data_actions: vec![],
+            not_actions: vec![],
             standing: true,
             environment: String::from("dev"),
             outbound_connector_only: true,
@@ -3114,6 +3367,35 @@ mod tests {
         }]);
         assert!(!iam_report.compliant);
         assert_eq!(iam_report.critical_count, 3);
+
+        // RT-38: Tampering ServiceAccount client-id or Deployment replicas MUST be rejected
+        let mut bad_sa = clean.clone();
+        for doc in &mut bad_sa.documents {
+            if doc.get("kind").and_then(Value::as_str) == Some("ServiceAccount") {
+                if let Some(ann) = doc
+                    .pointer_mut("/metadata/annotations")
+                    .and_then(Value::as_object_mut)
+                {
+                    ann.insert(
+                        String::from("azure.workload.identity/client-id"),
+                        json!("hijacked-privileged-mi-id"),
+                    );
+                }
+            }
+        }
+        bad_sa.manifest_digest = compute_manifest_digest(&bad_sa.documents);
+        assert!(verify_rendered_bundle(&bad_sa, &spec).is_err());
+
+        let mut bad_rep = clean;
+        for doc in &mut bad_rep.documents {
+            if doc.get("kind").and_then(Value::as_str) == Some("Deployment") {
+                if let Some(sp) = doc.get_mut("spec").and_then(Value::as_object_mut) {
+                    sp.insert(String::from("replicas"), json!(25));
+                }
+            }
+        }
+        bad_rep.manifest_digest = compute_manifest_digest(&bad_rep.documents);
+        assert!(verify_rendered_bundle(&bad_rep, &spec).is_err());
         Ok(())
     }
 

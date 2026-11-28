@@ -141,6 +141,60 @@ fn read_regular_json_file<T: fdai_http_runtime::serde::de::DeserializeOwned>(
     serde_json::from_str(&raw).map_err(|e| format!("failed to parse JSON from '{path}': {e}"))
 }
 
+fn ensure_private_directory(dir: &Path) -> Result<(), String> {
+    if dir.exists() {
+        let meta = std::fs::symlink_metadata(dir)
+            .map_err(|e| format!("failed to inspect dir '{}': {e}", dir.display()))?;
+        if !meta.file_type().is_dir() {
+            return Err(format!(
+                "refusing to use symlink or non-directory '{}'",
+                dir.display()
+            ));
+        }
+    } else {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create dir '{}': {e}", dir.display()))?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to set 0700 on '{}': {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+fn write_private_regular_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    if path.exists() {
+        let meta = std::fs::symlink_metadata(path)
+            .map_err(|e| format!("failed to inspect '{}': {e}", path.display()))?;
+        if !meta.file_type().is_file() {
+            return Err(format!(
+                "refusing to overwrite symlink or non-regular file '{}'",
+                path.display()
+            ));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true).mode(0o600);
+        let mut file = opts
+            .open(path)
+            .map_err(|e| format!("failed to open '{}' for write: {e}", path.display()))?;
+        file.write_all(content)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, content)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Export verified Kubernetes manifests and supporting Terraform HCL to a safe non-symlink directory.
 pub fn export_verified_bundle(
     plan: &ConfiguredDeploymentPlan,
@@ -152,32 +206,23 @@ pub fn export_verified_bundle(
         return Err(String::from("output directory must not contain '..'"));
     }
     let root = Path::new(out_dir);
-    if root.exists() {
-        let meta = std::fs::symlink_metadata(root)
-            .map_err(|e| format!("failed to inspect output dir '{out_dir}': {e}"))?;
-        if !meta.file_type().is_dir() {
-            return Err(format!("refusing to export into symlink or non-directory '{out_dir}'"));
-        }
-    } else {
-        std::fs::create_dir_all(root)
-            .map_err(|e| format!("failed to create output dir '{out_dir}': {e}"))?;
-    }
+    ensure_private_directory(root)?;
     let k8s_dir = root.join("k8s");
     let tf_dir = root.join("terraform");
-    std::fs::create_dir_all(&k8s_dir).map_err(|e| format!("create k8s dir failed: {e}"))?;
-    std::fs::create_dir_all(&tf_dir).map_err(|e| format!("create terraform dir failed: {e}"))?;
+    ensure_private_directory(&k8s_dir)?;
+    ensure_private_directory(&tf_dir)?;
 
     let manifests_json = serde_json::to_string_pretty(&plan.observer_bundle.documents)
         .map_err(|e| format!("serialize manifests failed: {e}"))?;
     let plan_json = serde_json::to_string_pretty(plan)
         .map_err(|e| format!("serialize plan failed: {e}"))?;
 
-    std::fs::write(k8s_dir.join("observer-manifests.json"), manifests_json)
-        .map_err(|e| format!("write manifests failed: {e}"))?;
-    std::fs::write(tf_dir.join("supporting-resources.tf"), &plan.terraform_hcl_plan)
-        .map_err(|e| format!("write terraform HCL failed: {e}"))?;
-    std::fs::write(root.join("deployment-plan.json"), plan_json)
-        .map_err(|e| format!("write deployment-plan.json failed: {e}"))?;
+    write_private_regular_file(&k8s_dir.join("observer-manifests.json"), manifests_json.as_bytes())?;
+    write_private_regular_file(
+        &tf_dir.join("supporting-resources.tf"),
+        plan.terraform_hcl_plan.as_bytes(),
+    )?;
+    write_private_regular_file(&root.join("deployment-plan.json"), plan_json.as_bytes())?;
 
     serde_json::to_string_pretty(&json!({
         "exported": true,
