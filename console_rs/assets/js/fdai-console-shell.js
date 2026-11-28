@@ -1777,12 +1777,12 @@
   const FULLWIDE_PANELS = new Set([
     "dashboard-v2", "trace", "rca", "agent-activity",
     "code-security", "vulnerability-risk", "configuration-baselines",
-    "skills", "capabilities", "documents"
+    "skills", "capabilities", "documents", "provision"
   ]);
   const READABLE_PANELS = new Set([
     "settings-general", "settings-environment", "settings-models", "settings-runtime",
     "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory",
-    "provision", "onboarding"
+    "onboarding"
   ]);
 
   function ensureCompactPageHelp(summaryText) {

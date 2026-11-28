@@ -2654,7 +2654,7 @@
                     </div>
                     <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
                       <span class="cs-badge tone-neutral" id="privAksStatusBadge"><span class="cs-dot"></span>확인 중</span>
-                      <button type="button" class="seg-btn" id="privAksRefreshBtn">새로고침</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="privAksRefreshBtn">새로고침</button>
                     </div>
                   </div>
                   <div id="privAksClusterList" style="display:grid;gap:12px;margin-top:8px"></div>
@@ -13245,6 +13245,8 @@
           chanWrap.appendChild(chanSel);
           item.appendChild(chanWrap);
 
+          const subGrid = el("div", "priv-aks-2col");
+
           const placeWrap = el("label");
           placeWrap.style.display = "grid";
           placeWrap.style.gap = "4px";
@@ -13263,7 +13265,7 @@
             placeSel.appendChild(o);
           });
           placeWrap.appendChild(placeSel);
-          item.appendChild(placeWrap);
+          subGrid.appendChild(placeWrap);
 
           const rbacWrap = el("label");
           rbacWrap.style.display = "grid";
@@ -13282,7 +13284,8 @@
             rbacSel.appendChild(o);
           });
           rbacWrap.appendChild(rbacSel);
-          item.appendChild(rbacWrap);
+          subGrid.appendChild(rbacWrap);
+          item.appendChild(subGrid);
 
           const approveRow = el("label");
           approveRow.style.display = "flex";
