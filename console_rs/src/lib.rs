@@ -746,4 +746,50 @@ mod tests {
         assert_eq!(meta["stencil"]["active"], true);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let css_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+            .await?;
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        let css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(css.contains(".fdai-heartbeat-indicator"));
+        assert!(css.contains(".fdai-heartbeat-svg"));
+        assert!(css.contains("@keyframes fdaiHeartbeatSweep"));
+        assert!(css.contains(".cs-sr-only"));
+
+        let live_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(live_resp.status(), StatusCode::OK);
+        let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(live_js.contains("createHeartbeatSvg"));
+        assert!(live_js.contains("fdai-heartbeat-indicator"));
+        assert!(live_js.contains("cs-sr-only"));
+        assert!(live_js.contains("에 갱신되었습니다"));
+        assert!(live_js.contains("window.fdaiTip.refresh"));
+
+        let shell_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(shell_resp.status(), StatusCode::OK);
+        let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shell_js.contains("refresh: refreshTipForElement"));
+
+        let cmp_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/components").body(Body::empty())?)
+            .await?;
+        assert_eq!(cmp_resp.status(), StatusCode::OK);
+        let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(cmp_html.contains("실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)"));
+        Ok(())
+    }
 }

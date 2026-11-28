@@ -627,6 +627,52 @@
     .pill-neutral { background: var(--cs-shade); color: var(--cs-text-soft); border-color: var(--cs-hairline); }
     .pill-neutral::before { opacity: 0.45; }
 
+    /* Real-Time Heartbeat Graph Indicator (.fdai-heartbeat-indicator) */
+    .cs-sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    @keyframes fdaiHeartbeatSweep {
+      0% { stroke-dashoffset: 100; }
+      100% { stroke-dashoffset: 0; }
+    }
+    .hb-specimen-item {
+      display: inline-flex; flex-direction: column; align-items: center; gap: 6px;
+    }
+    .hb-specimen-cap {
+      font-size: 12px; color: var(--cs-text-soft); font-weight: 500;
+    }
+    .fdai-heartbeat-indicator {
+      appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 74px; height: 32px; padding: 0 7px;
+      border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm);
+      background: var(--cs-card); color: var(--cs-text); cursor: pointer;
+      transition: background 120ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .fdai-heartbeat-indicator:hover { background: var(--cs-shade); border-color: var(--cs-hairline-strong); }
+    .fdai-heartbeat-indicator:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+    .fdai-heartbeat-svg { width: 58px; height: 22px; display: block; overflow: visible; pointer-events: none; }
+    .fdai-heartbeat-baseline { stroke: var(--cs-hairline); stroke-width: 1; }
+    .fdai-heartbeat-trace-bg {
+      fill: none; stroke: var(--sig-live); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.22;
+    }
+    .fdai-heartbeat-trace {
+      fill: none; stroke: var(--sig-live); stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 34 66; stroke-dashoffset: 100; animation: fdaiHeartbeatSweep 2.4s linear infinite;
+    }
+    .fdai-heartbeat-glyph { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.24; stroke-dasharray: 3 3; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: 22 78; opacity: 0.72; animation-duration: 2.8s; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.28; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.62; animation: none; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-glyph-pause { stroke: var(--cs-text-soft); opacity: 0.92; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace-bg { stroke: var(--sig-sre); opacity: 0.24; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace { stroke: var(--sig-sre); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.88; animation: none; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-glyph-offline { stroke: var(--sig-sre); opacity: 0.96; }
+    @media (prefers-reduced-motion: reduce) {
+      .fdai-heartbeat-trace { animation: none !important; stroke-dasharray: none !important; stroke-dashoffset: 0 !important; }
+    }
+
     /* Segmented State Switcher */
     .seg-group {
       display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px;
@@ -1166,6 +1212,58 @@
                 </div>
                 <p class="cs-help">상위 도메인 클릭 시 좌측 탐색기를 열고, Sample 모드는 명시적 전환 시에만 GET 전용 픽스처를 표시합니다.</p>
               </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)</span><span class="specimen-src">fdai-console-shared.css · fdai-console-live.js</span></div>
+                <div class="pill-row" style="gap:18px;align-items:flex-start;">
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 3초 전에 갱신되었습니다" data-ut-title="실시간 연결됨" data-ut-val="3초 전 갱신" data-ut-body="3초 전에 갱신되었습니다 · 관측 리소스 2,213개 · 승인 대기 18건" data-ut-meta="원장 #86641 · DB 응답 61ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 60 22" width="58" height="22" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="12" x2="60" y2="12"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 0 12 L 10 12 L 13 10.2 L 16 12 L 20 12 L 22.5 14.5 L 26 3.5 L 29.5 18.5 L 32.5 12 L 36 12 L 39 9.2 L 42.5 12 L 60 12"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 0 12 L 10 12 L 13 10.2 L 16 12 L 20 12 L 22.5 14.5 L 26 3.5 L 29.5 18.5 L 32.5 12 L 36 12 L 39 9.2 L 42.5 12 L 60 12"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결됨 · 3초 전에 갱신되었습니다</span>
+                    </button>
+                    <span class="hb-specimen-cap">실시간 연결됨</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-connecting" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 60 22" width="58" height="22" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="12" x2="60" y2="12"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 0 12 Q 15 9.5 30 12 T 60 12"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 0 12 Q 15 9.5 30 12 T 60 12"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 연결 확인 중</span>
+                    </button>
+                    <span class="hb-specimen-cap">연결 확인 중</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-paused" aria-pressed="true" aria-label="실시간 동기화 일시정지 · 14초 전 마지막 갱신" data-ut-title="실시간 동기화 일시정지" data-ut-val="14초 전 마지막 갱신" data-ut-body="실시간 감지가 일시정지되었습니다. 다시 클릭하면 실시간 동기화를 재개합니다." data-ut-meta="클릭 시 실시간 동기화 재개" data-ut-tone="neutral">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 60 22" width="58" height="22" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="12" x2="60" y2="12"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 0 12 L 23 12 M 37 12 L 60 12"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 0 12 L 23 12 M 37 12 L 60 12"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-pause" d="M 27.5 8 L 27.5 16 M 32.5 8 L 32.5 16"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 동기화 일시정지</span>
+                    </button>
+                    <span class="hb-specimen-cap">일시정지</span>
+                  </div>
+                  <div class="hb-specimen-item">
+                    <button type="button" class="fdai-heartbeat-indicator is-offline" aria-label="실시간 미연결 · 42초 전 확인" data-ut-title="실시간 미연결" data-ut-val="42초 전 확인" data-ut-body="실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요." data-ut-meta="클릭 시 일시정지/재개" data-ut-tone="sre">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 60 22" width="58" height="22" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="12" x2="60" y2="12"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 0 12 L 23 12 M 37 12 L 60 12"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 0 12 L 23 12 M 37 12 L 60 12"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-offline" d="M 27 9 L 33 15 M 33 9 L 27 15"></path>
+                      </svg>
+                      <span class="cs-sr-only">실시간 미연결</span>
+                    </button>
+                    <span class="hb-specimen-cap">미연결</span>
+                  </div>
+                </div>
+                <p class="cs-help">상단바 실시간 연결 상태를 고정 폭 ECG 심박 파형(실시간·대기·일시정지·미연결)으로 표시하며, 마우스 오버 또는 키보드 포커스 시 몇 초 전에 갱신되었는지 통합 툴팁으로 실시간 안내합니다. <code class="inline-code">prefers-reduced-motion</code>에서는 정적 완전 파형으로 표시됩니다.</p>
+              </div>
             </div>
           </section>
 
@@ -1519,6 +1617,65 @@
           </section>
 
           <!-- 9. Live-Scanned Full Console Component Inventory -->
+          <section class="cat-section" data-section="premium-primitives">
+            <div class="sec-head">
+              <div>
+                <h3>Calm Slate 공통 프리미티브 &amp; 채팅 컴포넌트</h3>
+                <p>전 도메인(8개 도메인 · 65개 패널)이 공통으로 재사용하는 빈/미측정 콜아웃, 페이지네이션, 서브탭, 스텝퍼, 오버플로 메뉴, 그리고 Command Deck 채팅 프리미티브 5종입니다. 좌측·상단 컬러 액센트 레일을 사용하지 않습니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css · fdai-chat-engine.js</span>
+            </div>
+            <div style="display:grid;gap:14px;">
+              <div class="cs-empty-state">
+                <div class="cs-empty-state-head">
+                  <h4 class="cs-empty-state-title">미측정 · 빈 상태 통합 콜아웃 (.cs-empty-state / .cs-unmeasured-callout)</h4>
+                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미수집 · 0 대체 금지</span>
+                </div>
+                <p class="cs-empty-state-desc">수집기가 비활성 상태이거나 결과가 0건일 때 빈 껍데기 카드 대신 사유와 다음 행동 CTA 1~2개를 조용하게 안내합니다.</p>
+                <div class="cs-empty-state-actions">
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">연결 설정 열기 →</button>
+                  <button type="button" class="cs-btn cs-btn-sm">필터 초기화</button>
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+                <div class="cs-subtabs" role="tablist" aria-label="공통 서브탭 예시">
+                  <button type="button" class="cs-subtab is-active" aria-selected="true">전체 요약</button>
+                  <button type="button" class="cs-subtab" aria-selected="false">세부 정책</button>
+                  <button type="button" class="cs-subtab" aria-selected="false">변경 이력</button>
+                </div>
+                <div class="cs-stepper" aria-label="컴팩트 단계 스텝퍼">
+                  <span class="cs-step is-done">① 관측</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step is-done">② 분석</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step">③ 검증</span><span class="cs-step-sep">→</span>
+                  <span class="cs-step">④ 승인</span>
+                </div>
+              </div>
+              <div style="display:grid;gap:8px;padding:12px 14px;border:1px solid var(--cs-hairline);border-radius:10px;background:var(--cs-card);">
+                <div class="chat-turn-user" style="margin:0;">
+                  <div class="chat-bubble-user">사용자 질문 — 은은한 중립 배경 채움 (.chat-bubble-user)</div>
+                </div>
+                <div class="chat-turn-agent" style="margin:0;">
+                  <div class="agent-prose" style="background:transparent;"><p>에이전트 답변 — 배경색·박스 없는 완전 투명 에디토리얼 프로즈 (.agent-prose) + 슬림 승인 초안(.chat-proposal-compact) + 고스트 액션 바(.chat-action-bar)</p></div>
+                  <div class="chat-action-bar">
+                    <button type="button" class="chat-ghost-action">복사</button>
+                    <button type="button" class="chat-ghost-action">도움됨</button>
+                    <button type="button" class="chat-ghost-action">보완 필요</button>
+                    <button type="button" class="chat-ghost-action">다시 질문</button>
+                    <button type="button" class="chat-ghost-action">기술 상세 ⌄</button>
+                  </div>
+                </div>
+              </div>
+              <div class="cs-table-pager" style="border:1px solid var(--cs-hairline);border-radius:8px;">
+                <span>표시 1–25 / 271건 (.cs-table-pager)</span>
+                <div class="cs-table-pager-controls">
+                  <button type="button" class="cs-btn cs-btn-sm" disabled>이전</button>
+                  <span>1 / 11</span>
+                  <button type="button" class="cs-btn cs-btn-sm">다음</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section class="cat-section" data-section="inventory">
             <div class="sec-head">
               <div>

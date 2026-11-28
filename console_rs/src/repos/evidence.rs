@@ -536,7 +536,7 @@ pub async fn fetch_audit_chain(
 }
 
 pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>) -> Value {
-    let lim = clamp_limit(f.limit, 50, 100);
+    let lim = clamp_limit(f.limit, 25, 100);
     let mut clauses: Vec<String> = Vec::new();
     let mut has_non_seq_filter = false;
 
@@ -647,7 +647,28 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
         let pat = quote_like_contains(ag);
-        clauses.push(format!("actor ILIKE {pat} ESCAPE '\\'"));
+        let mut agent_ors = vec![format!("actor ILIKE {pat} ESCAPE '\\'")];
+        let low = ag.to_ascii_lowercase();
+        let aliases: &[(&[&str], &str)] = &[
+            (&["odin", "제어 루프", "오케스트"], "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'"),
+            (&["heimdall", "관측", "측정"], "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'"),
+            (&["mimir", "원인 분석", "rca"], "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'"),
+            (&["saga", "감사 원장"], "actor ILIKE '%saga%' OR actor ILIKE '%audit%'"),
+            (&["var", "위험 평가", "승인 절차", "hil"], "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'"),
+            (&["thor", "안전 실행", "실행"], "actor ILIKE '%thor%' OR actor ILIKE '%executor%'"),
+            (&["vidar", "효과 검증"], "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'"),
+            (&["forseti", "정책", "규칙"], "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'"),
+            (&["bragi", "대화"], "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%'"),
+            (&["njord", "비용"], "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'"),
+            (&["loki", "카오스"], "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'"),
+            (&["human", "운영자", "승인자"], "actor ILIKE '%human%' OR actor ILIKE '%operator%'"),
+        ];
+        for (keys, cond) in aliases {
+            if keys.iter().any(|k| low.contains(*k) || ag.contains(*k)) {
+                agent_ors.push((*cond).to_string());
+            }
+        }
+        clauses.push(format!("({})", agent_ors.join(" OR ")));
         has_non_seq_filter = true;
     }
     if let Some(w) = f
@@ -712,19 +733,25 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
         COALESCE(value->>'severity', ''), \
-        COALESCE(value->>'approval_id', ''), \
-        COALESCE(value->>'category', '') \
-        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 200";
+        COALESCE(value->>'approval_id', '') \
+        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 80";
     let incident_sql = "SELECT \
         correlation_id, \
         COALESCE(canonical_incident_number, canonical_incident_id, ''), \
         COALESCE(projected_severity, ''), \
         COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
-        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 100";
+        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
 
-    let (rows_res, kpi_res, hil_res, inc_res) = tokio::join!(
+    let skip_kpi = f.before_seq.is_some();
+    let (rows_res, kpi_opt, hil_res, inc_res) = tokio::join!(
         db.query_single_readonly(&sql),
-        db.query_single_readonly(kpi_sql),
+        async {
+            if skip_kpi {
+                None
+            } else {
+                Some(db.query_single_readonly(kpi_sql).await)
+            }
+        },
         db.query_single_readonly(hil_park_sql),
         db.query_single_readonly(incident_sql),
     );
@@ -1012,8 +1039,8 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         (link_gaps, items.len())
     };
 
-    let (total_count, approval_count, action_count, shadow_count) = match kpi_res {
-        Ok(kr) => {
+    let (total_count, approval_count, action_count, shadow_count) = match kpi_opt {
+        Some(Ok(kr)) => {
             if let Some(row) = kr.rows.first() {
                 (
                     cell_i64(row, 0).unwrap_or(0),
@@ -1025,7 +1052,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
                 (items.len() as i64, 0, 0, 0)
             }
         }
-        Err(_) => (items.len() as i64, 0, 0, 0),
+        _ => (items.len() as i64, 0, 0, 0),
     };
 
     let next_before_seq = if has_more {
@@ -1077,6 +1104,41 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
     })
 }
 
+pub(crate) fn short_scope_label_ko(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+        return String::from("전체 연결 범위");
+    }
+    if let Some(rest) = trimmed.strip_prefix("scope-") {
+        let head: String = rest.chars().take(6).collect();
+        let tail: String = rest
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        if rest.len() > 12 {
+            return format!("구독 {head}…{tail}");
+        }
+        return format!("구독 {rest}");
+    }
+    if trimmed.len() > 28 {
+        let head: String = trimmed.chars().take(18).collect();
+        let tail: String = trimmed
+            .chars()
+            .rev()
+            .take(6)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        return format!("{head}…{tail}");
+    }
+    trimmed.to_string()
+}
+
 async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
     let sub_sql = "SELECT split_part(id, '/', 1) AS scope_id, count(*) \
         FROM ontology_resource \
@@ -1100,10 +1162,11 @@ async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
                 continue;
             }
             total_resources = total_resources.saturating_add(cnt);
+            let short_sid = short_scope_label_ko(&sid);
             scopes.push(json!({
                 "id": sid,
                 "kind": "subscription_scope",
-                "label": format!("구독 범위: {sid} ({cnt} 리소스)"),
+                "label": format!("{short_sid} ({cnt}개 리소스)"),
                 "resource_count": cnt
             }));
         }
@@ -1118,7 +1181,7 @@ async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
             scopes.push(json!({
                 "id": rg,
                 "kind": "resource_group",
-                "label": format!("리소스 그룹: {rg} ({cnt})"),
+                "label": format!("리소스 그룹: {rg} ({cnt}개)"),
                 "resource_count": cnt
             }));
         }
@@ -1156,22 +1219,43 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     let browser_artifacts = cell_i64(row, 5).unwrap_or(0);
     let conversations = cell_i64(row, 6).unwrap_or(0);
 
-    let (gaps, checked_window, latest_seq) = head_res.unwrap_or((0, 0, None));
-    let integrity_verified = gaps == 0;
-    let integrity_status = if integrity_verified { "verified" } else { "tampered" };
+    let (integrity_status, integrity_verified, integrity_alert, gaps_json, checked_window, latest_seq, reason_json) =
+        match head_res {
+            Some((gaps, cw, lseq)) => {
+                let verified = gaps == 0;
+                (
+                    if verified { "verified" } else { "tampered" },
+                    verified,
+                    !verified,
+                    json!(gaps),
+                    cw,
+                    lseq,
+                    if verified { Value::Null } else { json!("hash_chain_gap_detected") },
+                )
+            }
+            None => (
+                "not-measured",
+                false,
+                false,
+                Value::Null,
+                0,
+                None,
+                json!("integrity_check_not_measured"),
+            ),
+        };
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "audit_integrity": {
             "status": integrity_status,
-            "reason": if integrity_verified { Value::Null } else { json!("hash_chain_gap_detected") },
+            "reason": reason_json,
             "current_record_count": audit_total,
-            "current_link_gap_count": gaps,
+            "current_link_gap_count": gaps_json,
             "checked_window": checked_window
         },
         "integrity_verified": integrity_verified,
-        "integrity_alert": !integrity_verified,
+        "integrity_alert": integrity_alert,
         "latest_audit_seq": latest_seq,
         "ontology_resource_count": ontology_resources,
         "available_scopes": available_scopes,
@@ -1188,16 +1272,87 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     })
 }
 
+pub(crate) fn humanize_trace_corr_ko(corr: &str) -> String {
+    let trimmed = corr.trim();
+    if trimmed.is_empty() {
+        return String::from("운영 실행 흐름");
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let suffix = trimmed
+        .rsplit('-')
+        .next()
+        .filter(|s| !s.is_empty() && s.len() <= 6 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|s| format!(" (#{s})"))
+        .unwrap_or_default();
+    if low.contains("arch-review") || low.contains("architecture-review") {
+        return format!("아키텍처 검토 흐름{suffix}");
+    }
+    if low.contains("deploy") || low.contains("release") {
+        return format!("배포 승인 실행 흐름{suffix}");
+    }
+    if low.contains("rollback") {
+        return format!("안전 롤백 복구 흐름{suffix}");
+    }
+    if low.contains("campaign-") || low.contains("observation") {
+        return format!("정기 관측 캠페인{suffix}");
+    }
+    if low.contains("hil") || low.contains("approval") {
+        return format!("사람 승인 요청 흐름{suffix}");
+    }
+    if low.contains("rca") || low.contains("incident") {
+        return format!("장애 원인 분석 흐름{suffix}");
+    }
+    let short = short_resource_name(trimmed);
+    if short.len() > 22 {
+        format!("운영 실행 흐름 · {}", &short[..18])
+    } else {
+        format!("운영 실행 흐름 ({short})")
+    }
+}
+
+pub(crate) fn humanize_step_id_ko(step: &str) -> String {
+    let trimmed = step.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.contains("production") && (low.contains("approv") || low.contains("gate") || low.contains("deploy")) {
+        return String::from("운영 배포 승인");
+    }
+    if low.contains("arch") && low.contains("review") {
+        return String::from("아키텍처 검토");
+    }
+    if low.contains("risk_gate") || low.contains("policy") {
+        return String::from("정책 · 위험 평가");
+    }
+    if low.contains("rollback") {
+        return String::from("안전 롤백");
+    }
+    if low.contains("verify") || low.contains("observ") {
+        return String::from("독립 효과 검증");
+    }
+    if low.contains("approv") || low.contains("hil") {
+        return String::from("사람 승인 확인");
+    }
+    if low.contains("remediat") || low.contains("exec") {
+        return String::from("안전 조치 실행");
+    }
+    let rule_ko = humanize_rule_id_ko(trimmed);
+    if !rule_ko.is_empty() && rule_ko != trimmed {
+        return rule_ko;
+    }
+    trimmed.replace(['_', '-'], " ")
+}
+
 pub async fn fetch_trace(
     db: &DbHandle,
     correlation_id: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    let lim = clamp_limit(limit, 50, 100);
+    let lim = clamp_limit(limit, 40, 100);
     let proc_list_sql = "SELECT correlation_id, count(*), \
         to_char(min(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        max(process_id) \
+        to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
         FROM process_event \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
         GROUP BY correlation_id \
@@ -1206,7 +1361,7 @@ pub async fn fetch_trace(
         to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
         max(action_kind) \
-        FROM (SELECT correlation_id, created_at, action_kind, seq FROM audit_log ORDER BY seq DESC LIMIT 500) recent \
+        FROM (SELECT correlation_id, created_at, action_kind, seq FROM audit_log ORDER BY seq DESC LIMIT 200) recent \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
         GROUP BY correlation_id \
         ORDER BY count(*) DESC, max(seq) DESC LIMIT 12";
@@ -1214,7 +1369,7 @@ pub async fn fetch_trace(
     let hil_map_sql = "SELECT COALESCE(value->>'correlation_id', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->>'rule_id', '') \
-        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 200";
+        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 80";
 
     let (proc_list_res, audit_list_res, head_integrity, hil_map_res) = tokio::join!(
         db.query_single_readonly(proc_list_sql),
@@ -1226,16 +1381,21 @@ pub async fn fetch_trace(
         return db.not_measured("evidence", "/api/v4/evidence/trace", "postgres_unreachable");
     };
 
-    let mut hil_target_by_corr: HashMap<String, (String, String)> = HashMap::new();
+    let mut hil_target_by_corr: HashMap<String, (String, String, String)> = HashMap::new();
     if let Ok(hr) = hil_map_res {
         for r in &hr.rows {
             let cid = cell_str(r, 0);
             if cid.is_empty() {
                 continue;
             }
-            hil_target_by_corr
-                .entry(cid)
-                .or_insert_with(|| (short_resource_name(&cell_str(r, 1)), humanize_rule_id_ko(&cell_str(r, 2))));
+            let raw_ref = cell_str(r, 1);
+            hil_target_by_corr.entry(cid).or_insert_with(|| {
+                (
+                    short_resource_name(&raw_ref),
+                    humanize_rule_id_ko(&cell_str(r, 2)),
+                    raw_ref,
+                )
+            });
         }
     }
 
@@ -1248,12 +1408,30 @@ pub async fn fetch_trace(
             continue;
         }
         seen_ids.push(cid.clone());
+        let cnt = cell_i64(r, 1).unwrap_or(0);
+        let corr_ko = humanize_trace_corr_ko(&cid);
+        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid) {
+            let t_ko = if !res_name.is_empty() {
+                humanize_target_ko(res_name)
+            } else {
+                corr_ko.clone()
+            };
+            let lbl = if !rule_ko.is_empty() && !res_name.is_empty() {
+                format!("{rule_ko} · {t_ko} ({cnt}단계)")
+            } else {
+                format!("{t_ko} · 워크플로 ({cnt}단계)")
+            };
+            (t_ko, lbl)
+        } else {
+            (corr_ko.clone(), format!("{corr_ko} ({cnt}단계)"))
+        };
         available.push(json!({
             "correlation_id": cid,
-            "span_count": cell_i64(r, 1).unwrap_or(0),
+            "span_count": cnt,
             "started_at": cell_str(r, 2),
             "ended_at": cell_str(r, 3),
-            "label": format!("{} · 워크플로 ({}단계)", cid, cell_i64(r, 1).unwrap_or(0)),
+            "target_label_ko": target_ko,
+            "label": label,
             "origin": "process_event"
         }));
     }
@@ -1263,25 +1441,32 @@ pub async fn fetch_trace(
             continue;
         }
         seen_ids.push(cid.clone());
-        let short_cid = short_resource_name(&cid);
+        let corr_ko = humanize_trace_corr_ko(&cid);
         let act_label = humanize_action_ko(&cell_str(r, 4));
         let cnt = cell_i64(r, 1).unwrap_or(0);
-        let label = if let Some((res_name, rule_ko)) = hil_target_by_corr.get(&cid) {
-            if !res_name.is_empty() && !rule_ko.is_empty() {
-                format!("{rule_ko} · {res_name} ({cnt}단계)")
-            } else if !res_name.is_empty() {
-                format!("{act_label} · {res_name} ({cnt}단계)")
+        let (target_ko, label) = if let Some((res_name, rule_ko, _)) = hil_target_by_corr.get(&cid) {
+            let t_ko = if !res_name.is_empty() {
+                humanize_target_ko(res_name)
             } else {
-                format!("{act_label} · {short_cid} ({cnt}단계)")
-            }
+                String::new()
+            };
+            let lbl = if !t_ko.is_empty() && !rule_ko.is_empty() {
+                format!("{rule_ko} · {t_ko} ({cnt}단계)")
+            } else if !t_ko.is_empty() {
+                format!("{act_label} · {t_ko} ({cnt}단계)")
+            } else {
+                format!("{act_label} · {corr_ko} ({cnt}단계)")
+            };
+            (t_ko, lbl)
         } else {
-            format!("{act_label} · {short_cid} ({cnt}단계)")
+            (String::new(), format!("{act_label} · {corr_ko} ({cnt}단계)"))
         };
         available.push(json!({
             "correlation_id": cid,
             "span_count": cnt,
             "started_at": cell_str(r, 2),
             "ended_at": cell_str(r, 3),
+            "target_label_ko": if target_ko.is_empty() { Value::Null } else { json!(target_ko) },
             "label": label,
             "origin": "audit_log"
         }));
@@ -1294,13 +1479,21 @@ pub async fn fetch_trace(
         .or_else(|| seen_ids.first().cloned());
 
     let mut spans: Vec<Value> = Vec::new();
+    let mut trace_target_ref = String::new();
+    let mut trace_resource_type = String::new();
     if let Some(ref cid) = selected_cid {
+        if let Some((_, _, raw_ref)) = hil_target_by_corr.get(cid) {
+            if !raw_ref.is_empty() {
+                trace_target_ref = raw_ref.clone();
+            }
+        }
         let q_cid = pg_quote_literal(cid);
         let p_sql = format!(
             "SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
              to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
              COALESCE(payload->>'reason', payload->>'step_kind', payload->>'workflow_ref', ''), \
-             EXTRACT(EPOCH FROM recorded_at)::bigint \
+             EXTRACT(EPOCH FROM recorded_at)::bigint, \
+             COALESCE(payload->>'target_resource_ref', payload->>'resource_id', '') \
              FROM process_event WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
         );
         let a_sql = format!(
@@ -1308,7 +1501,9 @@ pub async fn fetch_trace(
              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
              COALESCE(entry->>'rule_id', entry->>'stage', ''), \
              COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
-             EXTRACT(EPOCH FROM created_at)::bigint \
+             EXTRACT(EPOCH FROM created_at)::bigint, \
+             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), \
+             COALESCE(entry->>'resource_type', '') \
              FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
         );
         let (p_res, a_res) = tokio::join!(
@@ -1325,6 +1520,10 @@ pub async fn fetch_trace(
                 let recorded_at = cell_str(r, 6);
                 let detail = cell_str(r, 7);
                 let epoch = cell_i64(r, 8).unwrap_or(0);
+                let p_target = cell_str(r, 9);
+                if trace_target_ref.is_empty() && !p_target.is_empty() {
+                    trace_target_ref = p_target;
+                }
                 let status = if kind.contains("completed") {
                     "완료"
                 } else if kind.contains("waiting") {
@@ -1333,6 +1532,7 @@ pub async fn fetch_trace(
                     "진행됨"
                 };
                 let kind_ko = humanize_action_ko(&kind);
+                let step_ko = humanize_step_id_ko(&step);
                 let detail_ko = match detail.trim().to_ascii_lowercase().as_str() {
                     "architecture-review" => "아키텍처 검토",
                     "approval" => "승인 단계",
@@ -1350,14 +1550,19 @@ pub async fn fetch_trace(
                         "kind": kind,
                         "kind_ko": kind_ko,
                         "step_id": step,
-                        "actor": "제어 루프 엔진 (Odin)",
+                        "step_label_ko": step_ko,
+                        "actor": "Odin · 제어 루프",
                         "agent_icon": "/agent-icons/odin.svg",
                         "mode_label_ko": "감시 전용",
                         "status": status,
                         "recorded_at": recorded_at,
                         "epoch_s": epoch,
                         "summary": if detail_ko.is_empty() {
-                            format!("{kind_ko} 단계가 워크플로에 기록되었습니다.")
+                            if step_ko.is_empty() {
+                                format!("{kind_ko} 단계가 워크플로에 기록되었습니다.")
+                            } else {
+                                format!("{kind_ko} ({step_ko}) 단계가 워크플로에 기록되었습니다.")
+                            }
                         } else {
                             format!("{kind_ko} · {detail_ko}")
                         }
@@ -1375,6 +1580,14 @@ pub async fn fetch_trace(
                 let stage = cell_str(r, 6);
                 let reason = cell_str(r, 7);
                 let epoch = cell_i64(r, 8).unwrap_or(0);
+                let a_target = cell_str(r, 9);
+                let a_rtype = cell_str(r, 10);
+                if trace_target_ref.is_empty() && !a_target.is_empty() {
+                    trace_target_ref = a_target;
+                }
+                if trace_resource_type.is_empty() && !a_rtype.is_empty() {
+                    trace_resource_type = a_rtype;
+                }
                 let (actor_label, actor_role, agent_icon) = human_actor_meta(&actor);
                 let mode_ko = mode_label_ko(&mode);
                 let kind_ko = humanize_action_ko(&action_kind);
@@ -1426,30 +1639,141 @@ pub async fn fetch_trace(
         spans = merged.into_iter().map(|(_, _, v)| v).collect();
     }
 
-    let (gaps, checked_window, _) = head_integrity.unwrap_or((0, 0, None));
-    let integrity_verified = gaps == 0;
-    let integrity_status = if integrity_verified { "verified" } else { "tampered" };
+    let target_short = short_resource_name(&trace_target_ref);
+    let target_label_ko = if !target_short.is_empty() {
+        humanize_target_ko(&target_short)
+    } else if !trace_resource_type.is_empty() {
+        humanize_target_ko(&trace_resource_type)
+    } else if let Some(ref cid) = selected_cid {
+        humanize_trace_corr_ko(cid)
+    } else {
+        String::from("대상 리소스 미지정")
+    };
+    let target_icon = target_icon_for(&trace_target_ref, &trace_resource_type);
+
+    let (integrity_status, integrity_verified, integrity_alert, gaps_json, checked_window) =
+        match head_integrity {
+            Some((gaps, cw, _)) => {
+                let verified = gaps == 0;
+                (
+                    if verified { "verified" } else { "tampered" },
+                    verified,
+                    !verified,
+                    json!(gaps),
+                    cw,
+                )
+            }
+            None => ("not-measured", false, false, Value::Null, 0),
+        };
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "correlation_id": selected_cid,
+        "target_resource_ref": trace_target_ref,
+        "target_label_ko": target_label_ko,
+        "target_icon": target_icon,
         "available_correlations": available,
         "span_count": spans.len(),
         "spans": spans,
         "integrity": {
             "status": integrity_status,
-            "current_link_gap_count": gaps,
+            "current_link_gap_count": gaps_json,
             "checked_window": checked_window
         },
         "audit_integrity": {
             "status": integrity_status,
-            "current_link_gap_count": gaps,
+            "current_link_gap_count": gaps_json,
             "checked_window": checked_window
         },
         "integrity_verified": integrity_verified,
-        "integrity_alert": !integrity_verified
+        "integrity_alert": integrity_alert
     })
+}
+
+pub(crate) fn humanize_incident_text_ko(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let extract_res_suffix = |s: &str| -> String {
+        if let Some(pos) = s.find("resource:") {
+            let tail = s[pos + "resource:".len()..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(|c: char| c == '.' || c == ',' || c == ')' || c == ';');
+            let short = short_resource_name(tail);
+            if !short.is_empty() {
+                return humanize_target_ko(&short);
+            }
+        }
+        String::new()
+    };
+    let res_label = extract_res_suffix(trimmed);
+
+    if low.contains("elevated container restart") || low.contains("container restart rate") {
+        return if res_label.is_empty() {
+            String::from("컨테이너 재시작 비율 급증 감지")
+        } else {
+            format!("{res_label} 컨테이너 재시작 비율 급증 감지")
+        };
+    }
+    if low.contains("configuration baseline drift") || low.contains("baseline drift reconciled") {
+        return if res_label.is_empty() {
+            String::from("구성 기준선 편차(Drift) 감지 및 정합성 확인")
+        } else {
+            format!("{res_label} 구성 기준선 편차(Drift) 확인")
+        };
+    }
+    if low.contains("connection pool") && (low.contains("exhaust") || low.contains("saturat") || low.contains("spike")) {
+        return if res_label.is_empty() {
+            String::from("데이터베이스 커넥션 풀 포화 감지")
+        } else {
+            format!("{res_label} 커넥션 풀 포화 감지")
+        };
+    }
+    if low.contains("cpu") && (low.contains("high") || low.contains("saturat") || low.contains("spike") || low.contains("elevated")) {
+        return if res_label.is_empty() {
+            String::from("CPU 사용률 임계치 초과 감지")
+        } else {
+            format!("{res_label} CPU 사용률 임계치 초과")
+        };
+    }
+    if low.contains("memory") && (low.contains("high") || low.contains("saturat") || low.contains("pressure") || low.contains("oom")) {
+        return if res_label.is_empty() {
+            String::from("메모리 사용률 급증 및 압박 감지")
+        } else {
+            format!("{res_label} 메모리 압박 감지")
+        };
+    }
+    if low.contains("latency") || low.contains("timeout") || low.contains("503") {
+        return if res_label.is_empty() {
+            String::from("응답 지연 및 시간 초과 급증 감지")
+        } else {
+            format!("{res_label} 응답 지연 · 시간 초과 감지")
+        };
+    }
+    if low.starts_with("resource:") {
+        let short = short_resource_name(trimmed.trim_start_matches("resource:"));
+        return format!("{} 운영 상태 이상 감지", humanize_target_ko(&short));
+    }
+    if !res_label.is_empty() && trimmed.contains("resource:") {
+        let cleaned = trimmed
+            .split("resource:")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches(|c: char| c == ' ' || c == '-' || c == ':' || c == '(')
+            .trim_end_matches(" on")
+            .trim();
+        if cleaned.is_empty() {
+            return format!("{res_label} 운영 이상 감지");
+        }
+        return format!("{res_label} — {cleaned}");
+    }
+    trimmed.to_string()
 }
 
 pub async fn fetch_rca(
@@ -1480,7 +1804,7 @@ pub async fn fetch_rca(
          COALESCE(history->0->'entry'->>'summary', ''), \
          COALESCE(history->0->>'actor', 'Heimdall') \
          FROM operator_incident_projection {inc_where} \
-         ORDER BY last_seq DESC, correlation_id ASC LIMIT 25"
+         ORDER BY last_seq DESC, correlation_id ASC LIMIT 15"
     );
     let trans_sql = "SELECT transition_id, subject_ref, subject_type, state_type, \
         from_state, to_state, lane, authority, \
@@ -1489,7 +1813,7 @@ pub async fn fetch_rca(
         COALESCE(array_to_string(correlation_refs, ','), ''), \
         COALESCE(array_to_string(evidence_refs, ','), '') \
         FROM operational_state_transition \
-        ORDER BY effective_at DESC LIMIT 35";
+        ORDER BY effective_at DESC LIMIT 20";
     let hyp_sql = "SELECT seq, COALESCE(correlation_id, ''), \
         COALESCE(entry->>'rule_id', ''), COALESCE(entry->>'rca_cause', ''), \
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -1576,19 +1900,59 @@ pub async fn fetch_rca(
             "abstained"
         };
 
+        let case_id_str = if inc_num.is_empty() {
+            corr.clone()
+        } else {
+            inc_num.clone()
+        };
+        let raw_title = if title.is_empty() {
+            format!("{case_id_str} 운영 사건 분석")
+        } else {
+            title.clone()
+        };
+        let title_ko = {
+            let h = humanize_incident_text_ko(&raw_title);
+            if h.is_empty() {
+                format!("{case_id_str} 운영 사건 분석")
+            } else {
+                h
+            }
+        };
+        let summary_ko = {
+            let h = humanize_incident_text_ko(&summary);
+            if h.is_empty() {
+                format!("{title_ko}에 대한 시간 선행성 및 토폴로지 근거를 대조 중입니다.")
+            } else {
+                h
+            }
+        };
+        let severity_label_ko = humanize_severity_ko(&severity);
+        let state_label_ko = match state.trim().to_ascii_lowercase().as_str() {
+            "open" | "active" => "대응 중",
+            "resolved" | "closed" => "해결됨",
+            "mitigated" => "완화됨",
+            "abstained" => "근거 보류",
+            "investigating" => "조사 중",
+            _ => "관측 중",
+        };
+
         cases.push(json!({
-            "case_id": if inc_num.is_empty() { corr.clone() } else { inc_num.clone() },
+            "case_id": case_id_str,
             "canonical_incident_id": inc_id,
             "canonical_incident_number": inc_num,
             "correlation_id": corr,
             "projected_state": state,
+            "state_label_ko": state_label_ko,
             "projected_vertical": vertical,
             "projected_severity": severity,
+            "severity_label_ko": severity_label_ko,
             "opened_at": opened_at,
             "history_count": history_count,
             "actor": actor,
-            "title": if title.is_empty() { format!("{corr} 운영 사건 분석") } else { title },
+            "title": raw_title,
+            "title_ko": title_ko,
             "summary": summary,
+            "summary_ko": summary_ko,
             "status": status_code,
             "correlation_is_not_causation": true,
             "matched_transitions": matched_transitions,
@@ -1631,7 +1995,7 @@ pub async fn fetch_browser_evidence_filtered(
     search: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    let lim = clamp_limit(limit, 50, 100);
+    let lim = clamp_limit(limit, 25, 100);
     let mut clauses: Vec<String> = Vec::new();
     if let Some(ret) = retention
         .map(str::trim)
@@ -1747,7 +2111,7 @@ pub async fn fetch_conversations(
     channel: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    let lim = clamp_limit(limit, 50, 100);
+    let lim = clamp_limit(limit, 25, 100);
     let mut clauses: Vec<String> = Vec::new();
     if let Some(ch) = channel
         .map(str::trim)
@@ -2093,6 +2457,7 @@ pub async fn fetch_reports(
             let opened = cell_str(r, 4);
             if st != "resolved" && st != "closed" {
                 let sev_ko = humanize_severity_ko(&sev);
+                let title_ko = humanize_incident_text_ko(&title);
                 decisions.push(json!({
                     "kind": "검토 권고",
                     "tone": "sec",
@@ -2100,7 +2465,7 @@ pub async fn fetch_reports(
                     "reason": format!(
                         "심각도 {} · {}",
                         if sev_ko.is_empty() { "미지정" } else { sev_ko },
-                        if title.is_empty() { "운영 이상 대응 진행 중" } else { &title }
+                        if title_ko.is_empty() { "운영 이상 대응 진행 중" } else { &title_ko }
                     ),
                     "impact": "서비스 회복탄력성 (전체 범위 기준)",
                     "owner": "지정 필요 (장애 대응 책임자)",
@@ -2142,15 +2507,16 @@ pub async fn fetch_reports(
         .filter(|p| p.get("deletion_method").and_then(Value::as_str) == Some("retain"))
         .count();
 
+    let short_sc = short_scope_label_ko(sc);
     let scope_display = if is_all_scope {
-        format!("전체 연결 범위 ({ontology_total} 리소스)")
+        format!("전체 연결 범위 ({ontology_total}개 리소스)")
     } else {
-        format!("{sc} ({scoped_resources} / 전체 {ontology_total} 리소스)")
+        format!("{short_sc} ({scoped_resources} / 전체 {ontology_total}개 리소스)")
     };
     let scope_qualifier = if is_all_scope {
         String::from("전체 연결 범위")
     } else {
-        format!("선택 범위({sc})는 리소스 분포에만 적용 · 운영 이벤트는 전체 범위 집계")
+        format!("선택 범위({short_sc})는 리소스 분포에만 적용 · 운영 이벤트는 전체 범위 집계")
     };
 
     // Deterministic, fact-only executive highlights (zero fabricated scores or trends).
@@ -2161,11 +2527,11 @@ pub async fn fetch_reports(
     };
     let exec_highlights = vec![
         format!(
-            "자산 · 통제: 현재 {}개 연결 자산(의존성 {}건)이 관측 중이며, {} 감사 기록 {}건 중 감시 전용(Shadow) 비중은 {}입니다. ({})",
+            "자산 · 통제: 현재 {}개 연결 자산(연결 관계 {}건)을 관측 중이며, {} 감사 기록 {}건 중 감시 전용 비중은 {}입니다. ({})",
             scoped_resources, link_count, win_ko, audit_in_window, shadow_pct, integrity_summary_ko
         ),
         format!(
-            "즉시 주목 리스크: 진행 중 장애 {}건(전체 {}건), 사람 승인 대기 {}건, 코드 보안 중요·높음 {}건(전체 {}건)이 식별되어 경영진·운영자 검토가 필요합니다.",
+            "즉시 주목 리스크: 진행 중 장애 {}건(전체 {}건), 사람 승인 대기 {}건, 코드 보안 중요·높음 {}건(전체 {}건)이 식별되어 담당자 검토 및 승인이 필요합니다.",
             inc_open,
             inc_total,
             hil_pending_total,
@@ -2173,7 +2539,7 @@ pub async fn fetch_reports(
             if cs_measured { cs_total.to_string() } else { String::from("미측정") }
         ),
         format!(
-            "관측 사각지대: 외부 과금·청구서 원천은 미연동(미측정) 상태이며, 탐지 커버리지 완료 레코드는 {} / {}건, 웹 수집 아티팩트는 {}건입니다.",
+            "관측 사각지대: 외부 과금·청구서 원천은 미연동 상태이며, 탐지 완료 확인은 {} / {}건, 웹 수집 아티팩트는 {}건입니다.",
             cov_complete, cov_total, browser_total
         ),
     ];
@@ -2192,14 +2558,14 @@ pub async fn fetch_reports(
         .collect();
 
     let autonomy_bars = vec![
-        json!({ "label": "감시 전용 (Shadow)", "value": shadow_in_window, "tone": "auto", "unit": "건" }),
-        json!({ "label": "승인 후 조치 (Enforce)", "value": enforce_in_window, "tone": "human", "unit": "건" }),
-        json!({ "label": "자동 조치 (Auto)", "value": auto_in_window, "tone": "live", "unit": "건" }),
+        json!({ "label": "감시 전용", "value": shadow_in_window, "tone": "auto", "unit": "건" }),
+        json!({ "label": "승인 후 조치", "value": enforce_in_window, "tone": "human", "unit": "건" }),
+        json!({ "label": "자동 조치", "value": auto_in_window, "tone": "live", "unit": "건" }),
     ];
 
     let risk_bars = vec![
         json!({ "label": "코드 보안 중요·높음", "value": if cs_measured { json!(cs_crit_high) } else { Value::Null }, "tone": "sec", "unit": "건", "note": if cs_measured { format!("전체 {cs_total}건 중") } else { String::from("미측정") } }),
-        json!({ "label": "사람 승인 대기 (HIL)", "value": hil_pending_total, "tone": "human", "unit": "건", "note": "명시적 승인 필요" }),
+        json!({ "label": "사람 승인 대기", "value": hil_pending_total, "tone": "human", "unit": "건", "note": "명시적 승인 필요" }),
         json!({ "label": "진행 중 장애", "value": inc_open, "tone": "sec", "unit": "건", "note": format!("전체 {inc_total}건 중") }),
         json!({ "label": "활성 분석 발견", "value": active_findings, "tone": "sre", "unit": "건", "note": "운영 분석기 감지" }),
     ];
@@ -2207,27 +2573,27 @@ pub async fn fetch_reports(
     let blind_spots = vec![
         json!({
             "area": "클라우드 비용 · 청구서 대조",
-            "status": "미측정 (원천 미연동)",
-            "reason": "외부 Azure Cost Export / 과금 원천이 연결되지 않았습니다. (0으로 대체하지 않음)",
-            "recommendation": "구독별 Cost Export 스토리지 연동 후 비용 거버넌스 지표를 활성화하세요."
+            "status": "미측정",
+            "reason": "외부 클라우드 비용 내보내기 원천이 연결되지 않아 0원으로 대체하지 않았습니다.",
+            "recommendation": "구독별 비용 내보내기 스토리지를 연결해 비용 거버넌스 지표를 활성화하세요."
         }),
         json!({
             "area": "탐지 커버리지 완료도",
             "status": format!("완료 {cov_complete} / 전체 {cov_total}건"),
-            "reason": "커버리지 레코드 수는 관측 대상 등록 수이며, 완료 판정(complete=true)과 구분됩니다.",
+            "reason": "등록된 관측 대상 수와 실제 상태 전이 검증 완료 수를 구분해 집계합니다.",
             "recommendation": "핵심 운영 리소스 그룹부터 상태 전이 수집 파이프라인의 완전성 검증을 우선 완료하세요."
         }),
         json!({
             "area": "격리 브라우저 웹 수집 증거",
-            "status": format!("보관 아티팩트 {browser_total}건 · 보류 집계 미측정"),
+            "status": format!("보관 {browser_total}건 · 보류 미측정"),
             "reason": "현재 저장된 웹 수집 아티팩트가 없으며 보류 스냅샷 집계 원천이 연결되지 않았습니다.",
-            "recommendation": "외부 웹 근거 수집 정책 활성화 시 3종 지문(DOM·텍스트·스크린샷)을 함께 기록하세요."
+            "recommendation": "외부 웹 근거 수집 정책 활성화 시 3종 지문(화면 구조·텍스트·스크린샷)을 함께 기록하세요."
         }),
     ];
 
     let exec_scorecards = vec![
         json!({
-            "area": "회복탄력성 (Resilience)",
+            "area": "회복탄력성",
             "headline": format!("진행 중 장애 {inc_open}건"),
             "detail": format!("전체 장애 {inc_total}건 · 상태 전이 {trans_total}건 · 워크플로 {proc_total}건"),
             "scope_label": "전체 범위 누적",
@@ -2250,8 +2616,8 @@ pub async fn fetch_reports(
         json!({
             "area": "자산 · 비용 거버넌스",
             "headline": format!("{scoped_resources}개 자산 관측"),
-            "detail": format!("의존성 링크 {link_count}건 · 보존 정책 {}건(안전 보존 {retain_count}건) · 비용: 미측정", retention_policies.len()),
-            "scope_label": if is_all_scope { String::from("전체 연결 범위") } else { format!("선택 범위: {sc}") },
+            "detail": format!("연결 관계 {link_count}건 · 보존 정책 {}건(안전 보존 {retain_count}건) · 비용: 미측정", retention_policies.len()),
+            "scope_label": if is_all_scope { String::from("전체 연결 범위") } else { format!("선택 범위: {short_sc}") },
             "tone": "auto"
         }),
     ];
@@ -2259,9 +2625,9 @@ pub async fn fetch_reports(
     let all_reports = vec![
         json!({
             "id": "executive-brief-live",
-            "title": "경영진 운영 현황 브리프 (Executive Brief)",
+            "title": "FDAI 자율 운영 현황 보고서",
             "version": "v4-live",
-            "category": "경영진 요약",
+            "category": "종합 운영 요약",
             "status": if integrity_alert { "무결성 경고" } else if inc_open > 0 || cs_crit_high > 0 || hil_pending_total > 0 { "검토 필요" } else { "안정 운영" },
             "tone": if integrity_alert || cs_crit_high > 0 { "sec" } else if inc_open > 0 || hil_pending_total > 0 { "human" } else { "live" },
             "avail_label": format!("실측 완료 · {} · {}", win_ko, scope_display),
@@ -2296,7 +2662,7 @@ pub async fn fetch_reports(
                 { "name": "온톨로지 자산 인벤토리", "state": format!("실측 · {scoped_resources} / 전체 {ontology_total}개"), "tone": "live", "as_of": generated_at },
                 { "name": "사람 승인 대기열 (HIL)", "state": format!("실측 · 대기 {hil_pending_total}건 (전체 범위)"), "tone": if hil_pending_total > 0 { "human" } else { "live" }, "as_of": generated_at },
                 { "name": "코드 보안 스캔 저장소", "state": if cs_measured { format!("실측 · 중요·높음 {cs_crit_high} / {cs_total}건") } else { String::from("미측정") }, "tone": if cs_crit_high > 0 { "sec" } else if cs_measured { "live" } else { "neutral" }, "as_of": generated_at },
-                { "name": "외부 클라우드 과금 원천", "state": "미수집 (not-measured)", "tone": "neutral", "as_of": "미연동" }
+                { "name": "외부 클라우드 과금 원천", "state": "미수집", "tone": "neutral", "as_of": "미연동" }
             ]
         }),
         json!({

@@ -1,0 +1,256 @@
+//! Private AKS Outbound Connector Console v4 REST API (`/api/v4/operations/private-aks/*`).
+//!
+//! Integrated inline under the existing `Operations` domain (zero 9th rail menu).
+//! Surfaces live `private_cluster_enabled = true` AKS clusters from PostgreSQL, lets
+//! operators pick deployment channels/options and supporting Azure resource provisioning,
+//! and submits verified SHA-256-sealed HIL approval tickets into `/operations/hil-queue`.
+#![deny(clippy::all)]
+
+use axum::{
+    extract::{DefaultBodyLimit, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use fdai_contracts::aks_outbound_connector::{
+    ConfiguredDeploymentPlan, RuntimeClusterTopologyInput,
+};
+use fdai_domain_core::aks_outbound_connector::verify_configured_deployment_plan;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    repos::private_aks::{self, PrivateAksConfigureRequest},
+    AppState,
+};
+
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_AUTH_HEADER_BYTES: usize = 4096;
+
+fn json_no_store(status: StatusCode, payload: Value) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            ),
+            (header::VARY, HeaderValue::from_static("Authorization")),
+        ],
+        Json(payload),
+    )
+        .into_response()
+}
+
+fn validated_actor(headers: &HeaderMap) -> Result<&'static str, &'static str> {
+    if let Some(val) = headers.get(header::AUTHORIZATION) {
+        let bytes = val.as_bytes();
+        if bytes.len() > MAX_AUTH_HEADER_BYTES {
+            return Err("authorization header exceeds maximum length");
+        }
+        if bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+            return Err("authorization header contains forbidden control characters");
+        }
+        return Ok("authenticated-operator");
+    }
+    Ok("local-console-operator")
+}
+
+#[derive(Debug, Deserialize)]
+struct VerifyPlanBody {
+    topology: RuntimeClusterTopologyInput,
+    plan: ConfiguredDeploymentPlan,
+}
+
+async fn api_private_aks_proposals(State(state): State<AppState>) -> Response {
+    let payload = private_aks::fetch_private_aks_proposals(&state.db).await;
+    json_no_store(StatusCode::OK, payload)
+}
+
+async fn api_private_aks_configure(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<PrivateAksConfigureRequest>,
+) -> Response {
+    let actor = match validated_actor(&headers) {
+        Ok(a) => a,
+        Err(msg) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": msg, "execution_authority": false }),
+            );
+        }
+    };
+    match private_aks::configure_and_submit_private_aks_hil(&state.db, &req, actor).await {
+        Ok(body) => json_no_store(StatusCode::CREATED, body),
+        Err(msg) => json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": msg, "execution_authority": false }),
+        ),
+    }
+}
+
+async fn api_private_aks_verify_plan(Json(body): Json<VerifyPlanBody>) -> Response {
+    match verify_configured_deployment_plan(&body.plan, &body.topology) {
+        Ok(()) => json_no_store(
+            StatusCode::OK,
+            json!({
+                "verified": true,
+                "plan_digest": body.plan.plan_digest,
+                "ready_for_cluster_apply": body.plan.ready_for_cluster_apply,
+                "pending_binding_fields": body.plan.pending_binding_fields,
+                "execution_authority": false,
+            }),
+        ),
+        Err(msg) => json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "verified": false, "error": msg, "execution_authority": false }),
+        ),
+    }
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v4/operations/private-aks/proposals",
+            get(api_private_aks_proposals),
+        )
+        .route(
+            "/api/v4/operations/private-aks/configure",
+            post(api_private_aks_configure),
+        )
+        .route(
+            "/api/v4/operations/private-aks/verify-plan",
+            post(api_private_aks_verify_plan),
+        )
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::DbHandle;
+    use axum::{body::Body, http::Request};
+    use fdai_contracts::aks_outbound_connector::RuntimeDeploymentSelection;
+    use http_body_util::BodyExt;
+    use std::path::PathBuf;
+    use tower::ServiceExt;
+
+    fn offline_state() -> AppState {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut state = AppState::from_repo_root(root, String::from("http://127.0.0.1:1"));
+        state.db = DbHandle::from_dsn_opt(None, false);
+        state
+    }
+
+    #[tokio::test]
+    async fn private_aks_proposals_preserves_not_measured_when_offline() -> Result<(), String> {
+        let app = router().with_state(offline_state());
+        let req = Request::builder()
+            .uri("/api/v4/operations/private-aks/proposals")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let val: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(
+            val.get("measurement_status").and_then(Value::as_str),
+            Some("not-measured")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn private_aks_configure_generates_sealed_plan_and_hil_ticket() -> Result<(), String> {
+        let app = router().with_state(offline_state());
+        let topo = RuntimeClusterTopologyInput {
+            cluster_ref: String::from("aks-fdai-obstest-wus3"),
+            target_ref: String::from("scope-1/resource-group/rg-test/providers/microsoft.containerservice/managedclusters/aks-fdai-obstest-wus3"),
+            fdai_subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            target_subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            target_tenant_id: String::from("00000000-0000-0000-0000-000000000002"),
+            target_resource_group: String::from("rg-test"),
+            target_cluster_name: String::from("aks-fdai-obstest-wus3"),
+            location: String::from("westus3"),
+            subscription_boundary: fdai_contracts::aks_outbound_connector::SubscriptionBoundary::SameSubscription,
+            gateway_vnet_id: String::from("/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-fdai/providers/Microsoft.Network/virtualNetworks/vnet-fdai"),
+            gateway_vnet_cidrs: vec![String::from("10.42.0.0/16")],
+            observer_vnet_id: Some(String::from("/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-test/providers/Microsoft.Network/virtualNetworks/vnet-test")),
+            observer_vnet_cidrs: vec![String::from("10.224.0.0/16")],
+            vnets_peered: false,
+            gitops_available: false,
+            gitops_tool: None,
+            existing_vnet_runner_available: false,
+            run_command_policy_allowed: true,
+            private_acr_available: false,
+            private_acr_login_server: None,
+            cni_data_plane: String::from("cilium"),
+            oidc_workload_identity_enabled: false,
+            observer_uami_client_id: None,
+            oidc_issuer_url: None,
+            has_user_node_pool: false,
+            user_node_pool_scaled_to_zero: false,
+            system_node_pool_tainted: false,
+            observer_namespace: String::from("fdai-observer"),
+            observer_name: String::from("fdai-observer-obstest"),
+            observer_image: String::from("acrfdai.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+            gateway_origin: String::from("https://connector-gw.internal.fdai.local:8443"),
+            gateway_port: 8443,
+            gateway_cidrs: vec![String::from("10.42.10.0/24")],
+            gateway_fqdns: vec![String::from("connector-gw.internal.fdai.local")],
+            api_port: 443,
+            api_cidrs: vec![],
+            dns_cidrs: vec![String::from("10.43.0.10/32")],
+            default_allowed_namespaces: vec![String::from("default")],
+        };
+        let req = PrivateAksConfigureRequest {
+            topology: topo.clone(),
+            selection: RuntimeDeploymentSelection {
+                cluster_ref: topo.cluster_ref.clone(),
+                selected_option_id: String::from("opt-managed-deployment-host"),
+                approve_supporting_provisioning: true,
+                approved_target_subscription_id: topo.target_subscription_id.clone(),
+                ..RuntimeDeploymentSelection::default()
+            },
+            submit_hil_approval: true,
+        };
+        let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+        let req_http = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/private-aks/configure")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req_http).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let val: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(val.get("configured").and_then(Value::as_bool), Some(true));
+        assert_eq!(val.get("hil_persisted").and_then(Value::as_bool), Some(false));
+        assert!(val
+            .pointer("/plan/plan_digest")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.starts_with("sha256:")));
+        Ok(())
+    }
+}

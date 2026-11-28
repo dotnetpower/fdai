@@ -1085,4 +1085,494 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn labs_template_round2_ux_polish_and_shared_primitives_contract() {
+        let ssr_markup = TEMPLATE.split("<script").next().unwrap_or("");
+        let style_block = ssr_markup
+            .split("<style>")
+            .nth(1)
+            .and_then(|s| s.split("</style>").next())
+            .unwrap_or("");
+        let body_markup = ssr_markup.split("<body").nth(1).unwrap_or("");
+
+        assert!(
+            !ssr_markup.contains("sl-iso-bar"),
+            "redundant per-panel .sl-iso-bar must be removed from labs template"
+        );
+        for required_id in [
+            "slIsoSummaryCard",
+            "slRunsFilterGroup",
+            "slChaosLiveCard",
+            "slChaosSwitchSampleBtn",
+            "slChaosSampleControls",
+            "slSlo1Primary",
+            "slSlo2Primary",
+            "slTwinSearch",
+            "slTwinFilterGroup",
+            "slCalCrosshair",
+            "slRubricLabel1",
+            "slRubricLabel2",
+            "slRubricLabel3",
+            "slRubricLabel4",
+            "slDisputeDetails",
+            "slAbDeltaStrip",
+            "slAbKpiAcc",
+            "slAbKpiTok",
+            "slAbKpiMiss",
+            "slAbBaseTrack",
+            "slAbCandTrack",
+        ] {
+            assert!(
+                body_markup.contains(&format!("id=\"{required_id}\"")),
+                "labs template must include #{required_id}"
+            );
+        }
+        for shared_cls in [
+            "cs-sticky-aside",
+            "cs-diff-line-neutral",
+            "cs-track-unmeasured",
+            "cs-flow-arrow",
+            "cs-subpanel",
+        ] {
+            assert!(
+                TEMPLATE.contains(shared_cls),
+                "labs template must use shared CSS primitive .{shared_cls}"
+            );
+        }
+        assert!(
+            !body_markup.contains("<details class=\"cs-disclosure\" id=\"slConvAgentDisclosure\" open"),
+            "conversation-assurance model summary disclosure must be collapsed by default"
+        );
+        assert!(
+            !style_block.contains("border-left:"),
+            "labs scoped CSS must never add left accent borders"
+        );
+        for line in style_block.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("border-top:") {
+                assert!(
+                    trimmed.contains("var(--cs-hairline"),
+                    "labs scoped CSS border-top must be a neutral hairline only, found: {trimmed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn labs_template_wave1_zero_overlap_typography_and_alignment_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let style_block = ssr
+            .split("<style>")
+            .nth(1)
+            .and_then(|s| s.split("</style>").next())
+            .unwrap_or("");
+
+        // R001: collapsed <details> bodies must be display:none and hidden by default to avoid
+        // Chromium content-visibility bounding-box overlap with following sections.
+        assert!(
+            style_block.contains("details:not([open]) > :not(summary)"),
+            "collapsed details selector must explicitly hide non-summary children"
+        );
+        assert!(
+            style_block.contains("display: none !important;"),
+            "collapsed details rule must use display: none !important"
+        );
+        assert!(
+            ssr.contains("<div class=\"disc-body\" hidden>"),
+            "conversation-assurance model disclosure body must start hidden"
+        );
+        assert!(
+            TEMPLATE.contains("function syncDisclosureBodies("),
+            "labs script must sync hidden state on details toggle"
+        );
+        assert!(
+            !TEMPLATE.contains("\"티어\""),
+            "conversation-assurance Live header must consistently use 단계 instead of 티어"
+        );
+
+        // R002/R003/R006/R007: width caps, expanded SVG viewBox, tabular-nums, keep-all.
+        for required in [
+            "viewBox=\"0 0 580 248\"",
+            "#slTwinPrSelect {",
+            "max-width: min(360px, 100%);",
+            "font-variant-numeric: tabular-nums;",
+            "word-break: keep-all;",
+            "class=\"sl-table-num\"",
+            "function syncTableColumnAlignment(",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 1 hardening contract: {required}"
+            );
+        }
+
+        // R010: no font-size strictly below 12px anywhere in SSR markup or scoped CSS.
+        for line in ssr.lines() {
+            let mut rest = line;
+            while let Some(idx) = rest.find("font-size:") {
+                let after = rest[idx + "font-size:".len()..].trim_start();
+                let num_str: String = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let (Ok(px), true) = (num_str.parse::<f64>(), after[num_str.len()..].starts_with("px")) {
+                    assert!(
+                        px >= 12.0,
+                        "labs template font-size must be >= 12px, found {px}px in: {line}"
+                    );
+                }
+                rest = &rest[idx + "font-size:".len()..];
+            }
+        }
+    }
+
+    #[test]
+    fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
+
+        // R011: Badge diet — use low-noise .cs-status-inline for tables, legends, and cards.
+        let ssr_badge_count = body_markup.matches("cs-badge").count();
+        assert!(
+            ssr_badge_count <= 12,
+            "SSR cs-badge count should be drastically trimmed (<=12), found {ssr_badge_count}"
+        );
+        assert!(
+            body_markup.matches("cs-status-inline").count() >= 20,
+            "labs SSR must adopt low-noise .cs-status-inline across cards, legends, and summaries"
+        );
+        assert!(
+            TEMPLATE.contains("function makeInlineStatusSpan("),
+            "table status cells must use makeInlineStatusSpan"
+        );
+
+        // R012: 84-cell forecast heatmap uses delegated role="gridcell" (.sl-hm-cell), never 84 <button>s.
+        assert!(
+            !TEMPLATE.contains("sl-hm-btn"),
+            "forecast heatmap must not use per-cell .sl-hm-btn buttons"
+        );
+        assert!(
+            TEMPLATE.contains("cell.setAttribute(\"role\", \"gridcell\")")
+                && TEMPLATE.contains("hmGrid.dataset.slDelegated"),
+            "forecast heatmap must use role=gridcell with delegated container listeners"
+        );
+
+        // R014: Cap repeated lab-sandbox mentions in SSR chrome.
+        let sandbox_mentions = body_markup.matches("lab-sandbox").count();
+        assert!(
+            (1..=5).contains(&sandbox_mentions),
+            "SSR lab-sandbox mentions should be concise (1..=5), found {sandbox_mentions}"
+        );
+
+        // R016/R017/R019/R020: progressive table row cap, no dashed SLO border, collapsible AKS tech details, beginner-friendly labels.
+        for required in [
+            "function applyTableRowCap(",
+            "id=\"slRunsMoreBar\"",
+            "id=\"slTwinMoreBar\"",
+            "id=\"slConvMoreBar\"",
+            "id=\"slAbMoreBar\"",
+            "id=\"slAksTechDetails\"",
+            "예측 +1~2h",
+            "변경 사전 검증 · 적용 전/후 정책 비교",
+            "기준 정책 (A)",
+            "후보 정책 (B)",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 2 contract item: {required}"
+            );
+        }
+        assert!(
+            !ssr.contains(".sl-slo-box.is-unmeasured { border-style: dashed; }"),
+            "unmeasured SLO card should avoid noisy dashed border"
+        );
+    }
+
+    #[test]
+    fn labs_template_wave3_human_centered_korean_and_zero_jargon_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
+
+        // R021-R024: Humanization & redaction helpers wired into display output.
+        for fn_name in [
+            "function cleanParens(",
+            "function redactMachineIds(",
+            "function humanizeSlugLabel(",
+            "function humanizeDisplayText(",
+        ] {
+            assert!(
+                TEMPLATE.contains(fn_name),
+                "labs template must wire Wave 3 helper: {fn_name}"
+            );
+        }
+
+        // R022/R025/R030: Zero raw ML/DB jargon or English token abbreviations in SSR visible markup.
+        for forbidden in [
+            "Calibration",
+            "(Outbox)",
+            "시맨틱 턴",
+            "포스처",
+            "불변식",
+            "평균 입력 tok",
+            "평균 출력 tok",
+            "Live: 미측정 (not-measured)",
+        ] {
+            assert!(
+                !body_markup.contains(forbidden),
+                "labs SSR body must not expose jargon or raw abbreviation: {forbidden}"
+            );
+        }
+
+        // R027/R030: Operator-friendly, action-oriented labels consistently used across all 6 panels.
+        for required in [
+            "3단계 안전 장애 모의훈련",
+            "Sample 모드에서 장애 모의훈련 체험하기",
+            "예측 정확도 검증 곡선",
+            "참조 정보 선택 정책 비교 (A/B)",
+            "평가 결과 검토 의견 남기기",
+            "검토 의견 등록",
+            "평균 입력 토큰",
+            "평균 출력 토큰",
+            "로컬 영구 저장소",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 3 human-centered Korean term: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn labs_template_wave4_perf_debounce_abort_lazy_and_delegation_contract() {
+        for required in [
+            "function debounce(",
+            "debouncedFilterTwin = debounce(",
+            "filterConv();",
+            "filterAbRows();",
+            "function delegateTableRows(",
+            "delegateTableRows(\"slRecentRunsTable\"",
+            "delegateTableRows(\"slAksSignalTable\"",
+            "delegateTableRows(\"slAksTransTable\"",
+            "delegateTableRows(\"slTwinPrTable\"",
+            "delegateTableRows(\"slConvTable\"",
+            "delegateTableRows(\"slAbTable\"",
+            "new AbortController()",
+            "lastLabPulseSig",
+            "pendingPulseWhileHidden",
+            "visibilitychange",
+            "pendingPanelRender",
+            "cachedCalRect",
+            "window.requestAnimationFrame(",
+            "{ passive: true }",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 4 performance contract: {required}"
+            );
+        }
+        assert!(
+            !TEMPLATE.contains("bindRowKeyActivation(tr,"),
+            "dynamic table rows must use delegated tbody listeners instead of per-row listeners"
+        );
+    }
+
+    #[test]
+    fn labs_template_wave5_interaction_sort_csv_keyboard_and_race_guard_contract() {
+        for required in [
+            "data-sortable=\"text\"",
+            "data-sortable=\"num\"",
+            "aria-sort=\"none\"",
+            "function initSortableTables(",
+            "function exportTableToCsv(",
+            "function csvCellSafe(",
+            "id=\"slRunsCsvBtn\"",
+            "id=\"slTwinCsvBtn\"",
+            "id=\"slConvCsvBtn\"",
+            "id=\"slAbCsvBtn\"",
+            "id=\"slRunsActiveFilterBtn\"",
+            "id=\"slTwinActiveFilterBtn\"",
+            "id=\"slConvActiveFilterBtn\"",
+            "id=\"slAbActiveFilterBtn\"",
+            "id=\"slTwinCopyHashBtn\"",
+            "id=\"slDisputeSubmitBtn\"",
+            "id=\"slDisputeValidationHint\"",
+            "function flashButtonMicroFeedback(",
+            "복사됨 ✓",
+            "disputeSubmitLocked",
+            "chaosStepBusy",
+            "LAB_FILTER_STORAGE_KEY",
+            "activePanelEpoch",
+            "ev.key !== \"Escape\"",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 5 interaction contract: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn labs_template_wave6_drawer_deeplink_journey_and_scope_sync_contract() {
+        for required in [
+            "data-no-float-open=\"true\"",
+            "overscroll-behavior: contain;",
+            "id=\"slAksInspector\"",
+            "id=\"slAksCopyLinkBtn\"",
+            "id=\"slAksOntLink\"",
+            "id=\"slTwinRulesLink\"",
+            "id=\"slForecastOntLink\"",
+            "id=\"slConvModelsLink\"",
+            "id=\"slAbModelsLink\"",
+            "href=\"/governance/ontology\"",
+            "href=\"/governance/rules\"",
+            "href=\"/evidence/audit\"",
+            "href=\"/settings/settings-models\"",
+            "function updateLabChatContext(",
+            "function getGlobalSubscriptionFilter(",
+            "function syncGlobalSubscriptionScope(",
+            "fdai:urlstatechange",
+            "Sel.clear(",
+            "window.addEventListener(\"popstate\", syncLabFromUrl);",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 6 drawer/deeplink/journey contract: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
+        for required in [
+            "preserveAspectRatio=\"xMidYMid meet\"",
+            "shape-rendering: geometricPrecision;",
+            "id=\"slCalCrosshairDot\"",
+            "이상적 기준선",
+            "id=\"slForecastActiveSource\"",
+            "function syncForecastInspectorFocus(",
+            "class=\"sl-topo-step-num\"",
+            ".sl-hm-cell.hm-0",
+            ".sl-hm-cell.hm-fc",
+            "corner.textContent = \"KST\";",
+            "function formatColorblindDelta(",
+            ".sl-token-track.is-deterministic",
+            "규칙 처리 (0 토큰)",
+            "✓ 규칙 처리 · 0 토큰 (모델 미호출)",
+            "— 미수집 (0으로 추정하지 않음)",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 7 visualization contract: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn labs_template_wave8_empty_loading_error_stale_and_isolation_contract() {
+        for required in [
+            "class=\"cs-empty-state\"",
+            "id=\"slConvZeroStateCard\"",
+            "id=\"slConvSwitchSampleBtn\"",
+            "id=\"slApiErrorBanner\"",
+            "id=\"slApiRetryBtn\"",
+            "id=\"slApiSampleBtn\"",
+            "다시 시도",
+            "aria-busy",
+            "function switchToSampleMode(",
+            "function setApiErrorBanner(",
+            "function syncLiveFreshnessStale(",
+            "동기화 지연 (Stale)",
+            "postgres_unreachable",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 8 resilience/empty/stale contract: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn labs_template_wave9_responsive_dark_a11y_motion_and_print_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let style_block = ssr
+            .split("<style>")
+            .nth(1)
+            .and_then(|s| s.split("</style>").next())
+            .unwrap_or("");
+        for required in [
+            "@media (max-width: 1280px)",
+            "@media (max-width: 1024px)",
+            ":root[data-theme=\"dark\"]",
+            "@media (prefers-reduced-motion: reduce)",
+            "data-reduced-motion=\"true\"",
+            "@media print",
+            "break-inside: avoid;",
+            "th[data-sortable]:focus-visible",
+            "aria-label=\"1단계 에지 로드밸런서 계층 상세 보기\"",
+            "aria-label=\"요일 및 시간대별 관측 히트맵 스크롤 영역\"",
+            "attributeFilter: [\"data-theme\", \"data-reduced-motion\"]",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 9 responsive/dark/a11y/print contract: {required}"
+            );
+        }
+        assert!(
+            !style_block.contains("#fff") && !style_block.contains("#000") && !style_block.contains("rgba("),
+            "labs scoped CSS must rely on theme CSS variables without hardcoded hex/rgba colors"
+        );
+    }
+
+    #[test]
+    fn labs_template_wave10_zero_defect_security_shimmer_and_final_lock_contract() {
+        let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
+        let style_block = ssr
+            .split("<style>")
+            .nth(1)
+            .and_then(|s| s.split("</style>").next())
+            .unwrap_or("");
+        let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
+
+        // R093/R095/R096: Zero XSS sinks, zero broken links, zero secrets.
+        for forbidden in [
+            ".innerHTML",
+            ".outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "javascript:",
+            "href=\"#\"",
+            "new Function(",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "labs template must never contain unsafe or broken construct: {forbidden}"
+            );
+        }
+
+        // R091/R092/R094/R097: Localized Shimmer, offline/online & stale sync recovery, transparent agent reply, isolation clarity.
+        for required in [
+            "id=\"slLiveSyncNowBtn\"",
+            "function isReducedMotionActive(",
+            "window.addEventListener(\"offline\"",
+            "window.addEventListener(\"online\"",
+            "#fdaiMain .agent-prose",
+            "background: transparent;",
+            "lab-sandbox",
+            "운영 변이 0건",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "labs template missing Wave 10 zero-defect contract: {required}"
+            );
+        }
+        assert!(
+            body_markup.contains("class=\"chat-bubble-user\"") && body_markup.contains("class=\"agent-prose\""),
+            "conversation-assurance must preserve user neutral bubble + transparent agent reply contract"
+        );
+        assert!(
+            !style_block.contains("border-left:"),
+            "labs template must never introduce left colored accent rails"
+        );
+    }
 }

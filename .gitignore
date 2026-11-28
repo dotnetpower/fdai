@@ -241,6 +241,10 @@ __marimo__/
 
 # Local design mockups and throwaway experiments (not shipped)
 examples/
+!/examples/
+/examples/*
+!/examples/fdai-chat-sidebar-rich-fable.html
+!/examples/fdai-chat-fullscreen-rich-fable.html
 
 .tokprof/
 

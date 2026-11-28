@@ -290,16 +290,171 @@ fn opt_nonempty(s: &str) -> Value {
     }
 }
 
-async fn fetch_correlation_enrichment(db: &DbHandle) -> BTreeMap<String, EventContext> {
+fn is_sensitive_entry_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("secret")
+        || k.contains("token")
+        || k.contains("password")
+        || k.contains("passwd")
+        || k.contains("credential")
+        || k.contains("authorization")
+        || k.contains("cookie")
+        || k.contains("private_key")
+        || k.contains("connection_string")
+        || k.contains("dsn")
+}
+
+fn format_compact_json_val(v: &Value) -> String {
+    let raw = match v {
+        Value::Null => return String::new(),
+        Value::String(s) => s.trim().to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                return String::new();
+            }
+            let parts: Vec<String> = arr
+                .iter()
+                .take(6)
+                .map(|x| match x {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => serde_json::to_string(x).unwrap_or_default(),
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            let mut joined = parts.join(", ");
+            if arr.len() > 6 {
+                joined.push_str(&format!(" (+{})", arr.len() - 6));
+            }
+            joined
+        }
+        Value::Object(_) => serde_json::to_string(v).unwrap_or_default(),
+    };
+    if raw.chars().count() > 220 {
+        let truncated: String = raw.chars().take(217).collect();
+        format!("{truncated}...")
+    } else {
+        raw
+    }
+}
+
+fn extract_kv_pairs(obj: Option<&Value>, max_items: usize, skip_keys: &[&str]) -> Vec<Value> {
+    let Some(map) = obj.and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, v) in map {
+        if out.len() >= max_items {
+            break;
+        }
+        if is_sensitive_entry_key(k) || skip_keys.iter().any(|s| s.eq_ignore_ascii_case(k)) {
+            continue;
+        }
+        let val_str = format_compact_json_val(v);
+        if val_str.is_empty() {
+            continue;
+        }
+        out.push(json!([k, val_str]));
+    }
+    out
+}
+
+fn first_json_i64(val: &Value, keys: &[&str]) -> Option<i64> {
+    let map = val.as_object()?;
+    for key in keys {
+        if let Some(v) = map.get(*key) {
+            if let Some(n) = v.as_i64() {
+                return Some(n);
+            }
+            if let Some(f) = v.as_f64() {
+                if f.is_finite() && f >= 0.0 {
+                    return Some(f.round() as i64);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_conversation_turns(entry: &Value) -> Vec<Value> {
+    let arr = entry
+        .get("conversation")
+        .or_else(|| entry.get("messages"))
+        .or_else(|| entry.get("turns"))
+        .and_then(Value::as_array);
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .take(8)
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let text = obj
+                .get("text")
+                .or_else(|| obj.get("message"))
+                .or_else(|| obj.get("content"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let from = obj
+                .get("from")
+                .or_else(|| obj.get("sender"))
+                .or_else(|| obj.get("agent"))
+                .and_then(Value::as_str)
+                .unwrap_or("System");
+            let to = obj
+                .get("to")
+                .or_else(|| obj.get("recipient"))
+                .and_then(Value::as_str)
+                .unwrap_or("EventBus");
+            Some(json!({ "from": from, "to": to, "text": text }))
+        })
+        .collect()
+}
+
+async fn fetch_correlation_enrichment_for(
+    db: &DbHandle,
+    corr_ids: &BTreeSet<String>,
+) -> BTreeMap<String, EventContext> {
     let mut by_corr: BTreeMap<String, EventContext> = BTreeMap::new();
+    if corr_ids.is_empty() {
+        return by_corr;
+    }
+
+    let in_list = corr_ids
+        .iter()
+        .take(40)
+        .map(|cid| pg_quote_literal(cid))
+        .collect::<Vec<_>>()
+        .join(", ");
+
     let hil_sql = "SELECT value::text FROM state_kv WHERE key LIKE 'hil_park:%' \
-                   ORDER BY updated_at DESC LIMIT 60";
-    if let Ok(hil_res) = db.query_single_readonly(hil_sql).await {
+                   ORDER BY updated_at DESC LIMIT 40";
+    let inc_sql = format!(
+        "SELECT COALESCE(correlation_id, ''), \
+         COALESCE(canonical_incident_number, canonical_incident_id, ''), \
+         COALESCE(projected_severity, ''), \
+         COALESCE(projected_state, '') \
+         FROM operator_incident_projection \
+         WHERE correlation_id IN ({in_list}) \
+         ORDER BY last_seq DESC LIMIT 40"
+    );
+
+    let (hil_opt, inc_opt) = tokio::join!(
+        db.query_single_readonly(hil_sql),
+        db.query_single_readonly(&inc_sql),
+    );
+
+    if let Ok(hil_res) = hil_opt {
         for row in &hil_res.rows {
             let raw = cell_str(row, 0);
             if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
                 let cid = first_json_str(&parsed, &[&["correlation_id"]]);
-                if cid.is_empty() {
+                if cid.is_empty() || !corr_ids.contains(&cid) {
                     continue;
                 }
                 let ctx = extract_entry_event_context(&parsed);
@@ -309,13 +464,7 @@ async fn fetch_correlation_enrichment(db: &DbHandle) -> BTreeMap<String, EventCo
         }
     }
 
-    let inc_sql = "SELECT COALESCE(correlation_id, ''), \
-                   COALESCE(canonical_incident_number, canonical_incident_id, ''), \
-                   COALESCE(projected_severity, ''), \
-                   COALESCE(projected_state, '') \
-                   FROM operator_incident_projection \
-                   ORDER BY last_seq DESC LIMIT 40";
-    if let Ok(inc_res) = db.query_single_readonly(inc_sql).await {
+    if let Ok(inc_res) = inc_opt {
         for row in &inc_res.rows {
             let cid = cell_str(row, 0);
             if cid.is_empty() {
@@ -371,10 +520,17 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                       ORDER BY count(*) DESC \
                       LIMIT 80";
 
-    let (Ok(totals_res), Ok(actors_res)) = (
-        db.query_single_readonly(totals_sql).await,
-        db.query_single_readonly(actors_sql).await,
-    ) else {
+    let latest_events_sql = "SELECT COALESCE(correlation_id, ''), actor, action_kind, \
+                             COALESCE(entry::text, '{}') \
+                             FROM audit_log \
+                             ORDER BY seq DESC LIMIT 40";
+
+    let (totals_q, actors_q, latest_q) = tokio::join!(
+        db.query_single_readonly(totals_sql),
+        db.query_single_readonly(actors_sql),
+        db.query_single_readonly(latest_events_sql),
+    );
+    let (Ok(totals_res), Ok(actors_res)) = (totals_q, actors_q) else {
         return db.not_measured("agents", "/api/v4/agents/summary", "postgres_unreachable");
     };
 
@@ -455,12 +611,14 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         cb.cmp(&ca)
     });
 
-    let latest_events_sql = "SELECT COALESCE(correlation_id, ''), actor, action_kind, \
-                             COALESCE(entry::text, '{}') \
-                             FROM audit_log \
-                             ORDER BY seq DESC LIMIT 40";
-    let corr_enrichment = fetch_correlation_enrichment(db).await;
-    if let Ok(latest_res) = db.query_single_readonly(latest_events_sql).await {
+    if let Ok(latest_res) = latest_q {
+        let cids: BTreeSet<String> = latest_res
+            .rows
+            .iter()
+            .map(|r| cell_str(r, 0))
+            .filter(|cid| !cid.is_empty())
+            .collect();
+        let corr_enrichment = fetch_correlation_enrichment_for(db, &cids).await;
         for row in &latest_res.rows {
             let cid = cell_str(row, 0);
             let actor = cell_str(row, 1);
@@ -598,13 +756,20 @@ pub async fn fetch_agent_detail(
          ORDER BY seq DESC LIMIT {lim}"
     );
 
-    let (Ok(cnt_res), Ok(list_res)) = (
-        db.query_single_readonly(&count_sql).await,
-        db.query_single_readonly(&list_sql).await,
-    ) else {
+    let (cnt_q, list_q) = tokio::join!(
+        db.query_single_readonly(&count_sql),
+        db.query_single_readonly(&list_sql),
+    );
+    let (Ok(cnt_res), Ok(list_res)) = (cnt_q, list_q) else {
         return db.not_measured("agents", "/api/v4/agents/pantheon", "postgres_unreachable");
     };
-    let corr_enrichment = fetch_correlation_enrichment(db).await;
+    let detail_cids: BTreeSet<String> = list_res
+        .rows
+        .iter()
+        .map(|r| cell_str(r, 1))
+        .filter(|cid| !cid.is_empty())
+        .collect();
+    let corr_enrichment = fetch_correlation_enrichment_for(db, &detail_cids).await;
 
     let cr = cnt_res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
     let event_count = cell_i64(cr, 0).unwrap_or(0);
@@ -761,7 +926,7 @@ pub async fn fetch_activity(
     correlation_id: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    let lim = clamp_limit(limit, 50, 200);
+    let lim = clamp_limit(limit, 120, 250);
     let mut clauses: Vec<String> = Vec::new();
     if let Some(ag) = agent.map(str::trim).filter(|s| !s.is_empty()) {
         clauses.push(build_agent_where_clause(ag));
@@ -799,12 +964,20 @@ pub async fn fetch_activity(
                     GROUP BY correlation_id \
                     ORDER BY max(seq) DESC \
                     LIMIT 16";
+    let heatmap_where = if clauses.is_empty() {
+        String::from("WHERE created_at >= now() - interval '7 days'")
+    } else {
+        format!(
+            "WHERE created_at >= now() - interval '7 days' AND {}",
+            clauses.join(" AND ")
+        )
+    };
     let heatmap_sql = format!(
         "SELECT EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC')::int AS dow, \
          (EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC')::int / 2) AS slot, \
          count(*) \
          FROM audit_log \
-         {where_sql} \
+         {heatmap_where} \
          GROUP BY 1, 2 \
          ORDER BY 1, 2"
     );
@@ -812,16 +985,20 @@ pub async fn fetch_activity(
         "SELECT to_char(date_trunc('hour', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') AS bucket_utc, \
          count(*) \
          FROM audit_log \
-         {where_sql} \
+         {heatmap_where} \
          GROUP BY 1 \
          ORDER BY 1 ASC \
-         LIMIT 500"
+         LIMIT 168"
     );
 
-    let (Ok(list_res), Ok(total_res)) = (
-        db.query_single_readonly(&list_sql).await,
-        db.query_single_readonly(&total_sql).await,
-    ) else {
+    let (list_q, total_q, corr_q, hm_q, hm_buckets_q) = tokio::join!(
+        db.query_single_readonly(&list_sql),
+        db.query_single_readonly(&total_sql),
+        db.query_single_readonly(corr_sql),
+        db.query_single_readonly(&heatmap_sql),
+        db.query_single_readonly(&heatmap_buckets_sql),
+    );
+    let (Ok(list_res), Ok(total_res)) = (list_q, total_q) else {
         return db.not_measured("agents", "/api/v4/agents/activity", "postgres_unreachable");
     };
 
@@ -831,13 +1008,23 @@ pub async fn fetch_activity(
         .and_then(|r| cell_i64(r, 0))
         .unwrap_or(0);
 
-    let corr_enrichment = fetch_correlation_enrichment(db).await;
+    let activity_cids: BTreeSet<String> = list_res
+        .rows
+        .iter()
+        .map(|r| cell_str(r, 1))
+        .filter(|cid| !cid.is_empty())
+        .collect();
+    let corr_enrichment = fetch_correlation_enrichment_for(db, &activity_cids).await;
 
+    let mut uncorrelated_count: usize = 0;
     let items: Vec<Value> = list_res
         .rows
         .iter()
         .map(|row| {
             let cid = cell_str(row, 1);
+            if cid.is_empty() {
+                uncorrelated_count += 1;
+            }
             let actor = cell_str(row, 2);
             let action_kind = cell_str(row, 3);
             let attributed_agent = attribute_pantheon_agent(&actor, &action_kind);
@@ -857,6 +1044,67 @@ pub async fn fetch_activity(
             if ctx.target_resource_ref.is_empty() && !target_col.is_empty() {
                 ctx.target_resource_ref = target_col.clone();
             }
+            let decision = first_json_str(
+                &parsed,
+                &[
+                    &["decision"],
+                    &["verdict", "decision"],
+                    &["verdict", "outcome"],
+                    &["outcome"],
+                    &["t1_outcome"],
+                ],
+            );
+            let summary = first_json_str(
+                &parsed,
+                &[
+                    &["summary"],
+                    &["message"],
+                    &["rationale"],
+                    &["explanation"],
+                    &["detail"],
+                ],
+            );
+            let resource_type = first_json_str(
+                &parsed,
+                &[
+                    &["resource_type"],
+                    &["target_resource_type"],
+                    &["object_type"],
+                ],
+            );
+            let event_type = first_json_str(
+                &parsed,
+                &[&["event_type"], &["signal_type"], &["trigger_type"]],
+            );
+            let event_id = first_json_str(&parsed, &[&["event_id"], &["id"]]);
+            let duration_ms = first_json_i64(&parsed, &["duration_ms", "latency_ms", "elapsed_ms"]);
+            let inputs = extract_kv_pairs(
+                parsed.get("inputs").or_else(|| parsed.get("input")),
+                10,
+                &[],
+            );
+            let outputs = extract_kv_pairs(
+                parsed.get("outputs").or_else(|| parsed.get("output")),
+                10,
+                &[],
+            );
+            let conversation = extract_conversation_turns(&parsed);
+            let entry_fields = extract_kv_pairs(
+                Some(&parsed),
+                16,
+                &[
+                    "inputs",
+                    "input",
+                    "outputs",
+                    "output",
+                    "conversation",
+                    "messages",
+                    "turns",
+                    "correlation_id",
+                    "entry_hash",
+                    "previous_hash",
+                ],
+            );
             json!({
                 "seq": cell_i64(row, 0),
                 "correlation_id": cid,
@@ -871,6 +1119,16 @@ pub async fn fetch_activity(
                 "source": cell_str(row, 8),
                 "tier": cell_str(row, 9),
                 "outcome": cell_str(row, 10),
+                "decision": opt_nonempty(&decision),
+                "summary": opt_nonempty(&summary),
+                "duration_ms": duration_ms,
+                "resource_type": opt_nonempty(&resource_type),
+                "event_type": opt_nonempty(&event_type),
+                "event_id": opt_nonempty(&event_id),
+                "inputs": inputs,
+                "outputs": outputs,
+                "conversation": conversation,
+                "entry_fields": entry_fields,
                 "target": target_col,
                 "target_resource_name": opt_nonempty(&ctx.target_resource_name),
                 "target_resource_ref": opt_nonempty(&ctx.target_resource_ref),
@@ -885,9 +1143,7 @@ pub async fn fetch_activity(
         })
         .collect();
 
-    let correlations: Vec<Value> = db
-        .query_single_readonly(corr_sql)
-        .await
+    let correlations: Vec<Value> = corr_q
         .map(|res| {
             res.rows
                 .iter()
@@ -904,7 +1160,7 @@ pub async fn fetch_activity(
         .unwrap_or_default();
 
     let mut grid: [[i64; 12]; 7] = [[0; 12]; 7];
-    if let Ok(hm_res) = db.query_single_readonly(&heatmap_sql).await {
+    if let Ok(hm_res) = hm_q {
         for row in &hm_res.rows {
             let dow = cell_i64(row, 0).unwrap_or(0);
             let slot = cell_i64(row, 1).unwrap_or(-1);
@@ -916,9 +1172,7 @@ pub async fn fetch_activity(
             }
         }
     }
-    let heatmap_buckets: Vec<Value> = db
-        .query_single_readonly(&heatmap_buckets_sql)
-        .await
+    let heatmap_buckets: Vec<Value> = hm_buckets_q
         .map(|res| {
             res.rows
                 .iter()
@@ -946,6 +1200,7 @@ pub async fn fetch_activity(
         "source": "postgres-direct",
         "window_days": 7,
         "total_matching": total_matching,
+        "uncorrelated_count": uncorrelated_count,
         "activity_label": activity_label_7d(total_matching),
         "returned": items.len(),
         "items": items,
@@ -972,10 +1227,11 @@ pub async fn fetch_skills(db: &DbHandle) -> Value {
                   ORDER BY workflow_name ASC \
                   LIMIT 100";
 
-    let (Ok(at_res), Ok(wf_res)) = (
-        db.query_single_readonly(&at_sql).await,
-        db.query_single_readonly(wf_sql).await,
-    ) else {
+    let (at_q, wf_q) = tokio::join!(
+        db.query_single_readonly(&at_sql),
+        db.query_single_readonly(wf_sql),
+    );
+    let (Ok(at_res), Ok(wf_res)) = (at_q, wf_q) else {
         return db.not_measured("agents", "/api/v4/agents/skills", "postgres_unreachable");
     };
 
@@ -1128,14 +1384,21 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
                       COALESCE(entry::text, '{}') \
                       FROM audit_log ORDER BY seq DESC LIMIT 16";
 
-    let (Ok(sum_res), Ok(rec_res)) = (
-        db.query_single_readonly(summary_sql).await,
-        db.query_single_readonly(recent_sql).await,
-    ) else {
+    let (sum_q, rec_q) = tokio::join!(
+        db.query_single_readonly(summary_sql),
+        db.query_single_readonly(recent_sql),
+    );
+    let (Ok(sum_res), Ok(rec_res)) = (sum_q, rec_q) else {
         return db.not_measured("agents", "/api/v4/agents/stream", "postgres_unreachable");
     };
+    let stream_cids: BTreeSet<String> = rec_res
+        .rows
+        .iter()
+        .map(|r| cell_str(r, 1))
+        .filter(|cid| !cid.is_empty())
+        .collect();
+    let corr_enrichment = fetch_correlation_enrichment_for(db, &stream_cids).await;
     let db_latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let corr_enrichment = fetch_correlation_enrichment(db).await;
 
     let sr = sum_res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
     let total_events = cell_i64(sr, 0).unwrap_or(0);

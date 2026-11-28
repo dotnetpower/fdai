@@ -132,7 +132,10 @@ pub fn router() -> Router<AppState> {
             get(api_settings_general_get).patch(api_settings_general_patch),
         )
         .route("/api/v4/settings/environment", get(api_settings_environment))
-        .route("/api/v4/settings/models", get(api_settings_models))
+        .route(
+            "/api/v4/settings/models",
+            get(api_settings_models).patch(api_settings_models_patch),
+        )
         .route(
             "/api/v4/settings/models/validate-t2",
             post(api_settings_models_validate_t2),
@@ -145,6 +148,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/settings/iam/azure-groups",
             get(api_settings_iam_azure_groups_get).patch(api_settings_iam_azure_groups_patch),
+        )
+        .route(
+            "/api/v4/settings/iam/users",
+            post(api_settings_iam_user_assign),
+        )
+        .route(
+            "/api/v4/settings/iam/requests",
+            post(api_settings_iam_request_create),
+        )
+        .route(
+            "/api/v4/settings/iam/assignments",
+            post(api_settings_iam_assignment_upsert),
         )
         .route(
             "/api/v4/settings/iam/decisions",
@@ -1085,6 +1100,132 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
         obj.insert("invariants".to_string(), invariants);
     }
     settings_json_response(StatusCode::OK, env)
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelsPatchRequest {
+    narrator_deployment: Option<String>,
+    deterministic_first: Option<bool>,
+    t2_primary: Option<String>,
+    t2_secondary: Option<String>,
+}
+
+async fn api_settings_models_patch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ModelsPatchRequest>,
+) -> Response {
+    let mut changes = Map::new();
+
+    if let Some(ref nar) = req.narrator_deployment {
+        let trimmed = nar.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_ID_LEN || has_control_chars(trimmed) {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_narrator_deployment",
+                    "message": "narrator_deployment must be a non-empty identifier without control characters"
+                }),
+            );
+        }
+        changes.insert("narrator_deployment".to_string(), json!(trimmed));
+    }
+
+    if let Some(det) = req.deterministic_first {
+        changes.insert("deterministic_first".to_string(), json!(det));
+    }
+
+    if req.t2_primary.is_some() || req.t2_secondary.is_some() {
+        let primary = req.t2_primary.as_deref().map(str::trim).unwrap_or("");
+        let secondary = req.t2_secondary.as_deref().map(str::trim).unwrap_or("");
+        if primary.is_empty()
+            || secondary.is_empty()
+            || primary.len() > MAX_ID_LEN
+            || secondary.len() > MAX_ID_LEN
+            || has_control_chars(primary)
+            || has_control_chars(secondary)
+        {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_t2_model_spec",
+                    "message": "Both t2_primary and t2_secondary must be non-empty provider:model specs without control characters"
+                }),
+            );
+        }
+        if !has_distinct_t2_publishers(primary, secondary) {
+            return settings_json_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "t2_same_publisher_blocked",
+                    "message": "T2 primary and verifier models must belong to distinct publishers",
+                    "distinct_publisher": false,
+                    "execution_authority": false
+                }),
+            );
+        }
+        changes.insert("t2_primary".to_string(), json!(primary));
+        changes.insert("t2_secondary".to_string(), json!(secondary));
+    }
+
+    if changes.is_empty() {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "empty_models_patch",
+                "message": "At least one model preference field must be provided"
+            }),
+        );
+    }
+
+    let payload = Value::Object(changes);
+    if state.db.mutations_allowed() {
+        let idem = extract_idempotency_key(&headers, "settings-models-prefs");
+        if let Ok(receipt) = state
+            .db
+            .execute_audited_kv_mutation(
+                "settings:models:prefs:v1",
+                &payload.to_string(),
+                "console-v4-operator",
+                "settings.models.patch",
+                &idem,
+            )
+            .await
+        {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-models",
+                    "measurement_status": "measured",
+                    "measurement_state": "measured",
+                    "validated": true,
+                    "persisted": true,
+                    "execution_authority": false,
+                    "console_direct_activation_blocked": true,
+                    "db_receipt": receipt,
+                    "changes": payload
+                }),
+            );
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-models",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "execution_authority": false,
+            "console_direct_activation_blocked": true,
+            "changes": payload
+        }),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -2042,6 +2183,549 @@ async fn api_settings_iam_decision(
             "self_approval_blocked": true,
             "provider_mutation_required": true,
             "persisted": false
+        }),
+    )
+}
+
+const ASSIGNABLE_IAM_ROLES: [&str; 4] = ["Reader", "Contributor", "Approver", "Owner"];
+const PANTHEON_AGENT_NAMES: [&str; 15] = [
+    "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga", "Mimir",
+    "Norns", "Muninn", "Njord", "Freyr", "Loki",
+];
+
+fn normalize_assignable_role(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    ASSIGNABLE_IAM_ROLES
+        .iter()
+        .copied()
+        .find(|r| r.eq_ignore_ascii_case(trimmed))
+}
+
+fn normalize_pantheon_agent(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    PANTHEON_AGENT_NAMES
+        .iter()
+        .copied()
+        .find(|a| a.eq_ignore_ascii_case(trimmed))
+}
+
+#[derive(Debug, Deserialize)]
+struct IamUserAssignRequest {
+    subject_id: String,
+    display_name: Option<String>,
+    principal_kind: Option<String>,
+    role: String,
+    scope: Option<String>,
+    justification: String,
+    actor_subject_id: Option<String>,
+}
+
+async fn api_settings_iam_user_assign(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamUserAssignRequest>,
+) -> Response {
+    let subject_id = req.subject_id.trim();
+    if subject_id.is_empty() || subject_id.len() > MAX_ID_LEN || has_control_chars(subject_id) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_subject_id",
+                "message": "사용자 또는 그룹 식별자(이메일·오브젝트 ID)를 올바르게 입력하세요."
+            }),
+        );
+    }
+    if req.role.trim().eq_ignore_ascii_case("breakglass")
+        || req.role.trim().eq_ignore_ascii_case("break-glass")
+    {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "break_glass_assignment_forbidden",
+                "message": "비상 계정(Break-Glass) 역할은 콘솔에서 할당할 수 없습니다."
+            }),
+        );
+    }
+    let Some(role) = normalize_assignable_role(&req.role) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_iam_role",
+                "message": "역할은 Reader, Contributor, Approver, Owner 중 하나여야 합니다."
+            }),
+        );
+    };
+    let kind = match req
+        .principal_kind
+        .as_deref()
+        .unwrap_or("user")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "user" | "person" => "user",
+        "group" => "group",
+        _ => {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_principal_kind",
+                    "message": "주체 유형은 'user' 또는 'group'이어야 합니다."
+                }),
+            );
+        }
+    };
+    let display_name = req
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(subject_id);
+    if display_name.len() > MAX_ID_LEN || has_control_chars(display_name) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_display_name",
+                "message": "표시 이름에 제어 문자가 포함되거나 길이를 초과했습니다."
+            }),
+        );
+    }
+    let scope = req
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("subscription");
+    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_scope",
+                "message": "대상 범위 값이 올바르지 않습니다."
+            }),
+        );
+    }
+    let justification = req.justification.trim();
+    if has_control_chars(justification) || justification.chars().count() < 10 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "justification_too_short",
+                "message": "역할 할당 사유는 최소 10자 이상 입력해야 합니다."
+            }),
+        );
+    }
+    if justification.chars().count() > 500 {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "justification_too_long",
+                "message": "역할 할당 사유는 500자를 초과할 수 없습니다."
+            }),
+        );
+    }
+
+    let auth = extract_auth(&headers);
+    let self_up = state.upstream.get_json("/iam/self", auth).await;
+    let verified_actor = self_up
+        .payload
+        .as_ref()
+        .and_then(|p| p.pointer("/principal/subject_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let effective_actor = verified_actor
+        .as_deref()
+        .or(req.actor_subject_id.as_deref())
+        .map(str::trim)
+        .unwrap_or("");
+    if !effective_actor.is_empty()
+        && effective_actor.eq_ignore_ascii_case(subject_id)
+        && role == "Owner"
+    {
+        return settings_json_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "self_escalation_blocked",
+                "message": "본인 계정에 소유자(Owner) 역할을 직접 부여할 수 없습니다. 권한 요청을 제출해 다른 소유자의 승인을 받으세요."
+            }),
+        );
+    }
+
+    let assigned_by = if effective_actor.is_empty() {
+        "console-v4-operator"
+    } else {
+        effective_actor
+    };
+    let record = json!({
+        "subject_id": subject_id,
+        "display_name": display_name,
+        "principal_kind": kind,
+        "role": role,
+        "scope": scope,
+        "justification": justification,
+        "assigned_by": assigned_by,
+        "authority": "console_iam_assignment",
+        "execution_authority": false,
+        "direct_infra_mutation_blocked": true
+    });
+
+    if state.db.mutations_allowed() {
+        let key_seg = sanitize_kv_segment(subject_id);
+        let kv_key = format!("settings:iam:user:{key_seg}");
+        let idem = extract_idempotency_key(&headers, "settings-iam-user-assign");
+        if let Ok(receipt) = state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                assigned_by,
+                "settings.iam.user_assign",
+                &idem,
+            )
+            .await
+        {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-iam",
+                    "measurement_status": "measured",
+                    "validated": true,
+                    "persisted": true,
+                    "user": record,
+                    "db_receipt": receipt
+                }),
+            );
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.mutations_allowed(),
+            "user": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct IamAccessRequestCreate {
+    requester_subject_id: String,
+    target_subject_id: Option<String>,
+    requested_role: String,
+    scope: Option<String>,
+    reason: String,
+}
+
+async fn api_settings_iam_request_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamAccessRequestCreate>,
+) -> Response {
+    let requester = req.requester_subject_id.trim();
+    if requester.is_empty() || requester.len() > MAX_ID_LEN || has_control_chars(requester) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_requester_subject_id",
+                "message": "요청자 식별자(이메일 또는 계정 ID)를 입력하세요."
+            }),
+        );
+    }
+    let target = req
+        .target_subject_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(requester);
+    if target.len() > MAX_ID_LEN || has_control_chars(target) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_target_subject_id",
+                "message": "대상 주체 식별자가 올바르지 않습니다."
+            }),
+        );
+    }
+    if req.requested_role.trim().eq_ignore_ascii_case("breakglass")
+        || req.requested_role.trim().eq_ignore_ascii_case("break-glass")
+    {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "break_glass_request_forbidden",
+                "message": "비상 계정(Break-Glass) 역할은 콘솔 권한 요청 대상이 아닙니다."
+            }),
+        );
+    }
+    let Some(requested_role) = normalize_assignable_role(&req.requested_role) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_iam_role",
+                "message": "요청 역할은 Reader, Contributor, Approver, Owner 중 하나여야 합니다."
+            }),
+        );
+    };
+    let scope = req
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("subscription");
+    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_scope",
+                "message": "대상 범위 값이 올바르지 않습니다."
+            }),
+        );
+    }
+    let reason = req.reason.trim();
+    if has_control_chars(reason) || reason.chars().count() < 20 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "review_reason_too_short",
+                "message": "권한 요청 사유는 최소 20자 이상 구체적으로 작성해야 합니다."
+            }),
+        );
+    }
+    if reason.chars().count() > 500 {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "review_reason_too_long",
+                "message": "권한 요청 사유는 500자를 초과할 수 없습니다."
+            }),
+        );
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let request_id = format!("req-iam-{}", now_ms % 100_000_000);
+    let record = json!({
+        "request_id": request_id,
+        "requester_subject_id": requester,
+        "target_subject_id": target,
+        "requested_role": requested_role,
+        "scope": scope,
+        "reason": reason,
+        "status": "pending",
+        "self_approval_blocked": true,
+        "execution_authority": false
+    });
+
+    if state.db.mutations_allowed() {
+        let key_seg = sanitize_kv_segment(&request_id);
+        let kv_key = format!("settings:iam:request:{key_seg}");
+        let idem = extract_idempotency_key(&headers, "settings-iam-request-create");
+        if let Ok(receipt) = state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                requester,
+                "settings.iam.request_create",
+                &idem,
+            )
+            .await
+        {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-iam",
+                    "measurement_status": "measured",
+                    "validated": true,
+                    "persisted": true,
+                    "request": record,
+                    "db_receipt": receipt
+                }),
+            );
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.mutations_allowed(),
+            "request": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct IamAssignmentUpsertRequest {
+    agent: String,
+    duty: String,
+    assignee_id: String,
+    assignee_name: Option<String>,
+    role: Option<String>,
+    justification: String,
+    actor_subject_id: Option<String>,
+}
+
+async fn api_settings_iam_assignment_upsert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IamAssignmentUpsertRequest>,
+) -> Response {
+    let Some(agent) = normalize_pantheon_agent(&req.agent) else {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_pantheon_agent",
+                "message": "15개 공식 판테온 에이전트 중 하나를 선택해야 합니다."
+            }),
+        );
+    };
+    let duty = match req.duty.trim().to_ascii_lowercase().as_str() {
+        "primary" => "primary",
+        "backup" => "backup",
+        "escalation" => "escalation",
+        _ => {
+            return settings_json_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "invalid_assignment_duty",
+                    "message": "담당 직무는 primary(주 담당), backup(예비), escalation(에스컬레이션) 중 하나여야 합니다."
+                }),
+            );
+        }
+    };
+    let assignee_id = req.assignee_id.trim();
+    if assignee_id.is_empty() || assignee_id.len() > MAX_ID_LEN || has_control_chars(assignee_id) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_assignee_id",
+                "message": "담당자 식별자(이메일 또는 계정 ID)를 입력하세요."
+            }),
+        );
+    }
+    let assignee_name = req
+        .assignee_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(assignee_id);
+    if assignee_name.len() > MAX_ID_LEN || has_control_chars(assignee_name) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_assignee_name",
+                "message": "담당자 표시 이름이 올바르지 않습니다."
+            }),
+        );
+    }
+    let role = match req.role.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match normalize_assignable_role(raw) {
+            Some(r) => r,
+            None => {
+                return settings_json_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({
+                        "error": "invalid_iam_role",
+                        "message": "역할은 Reader, Contributor, Approver, Owner 중 하나여야 합니다."
+                    }),
+                );
+            }
+        },
+        _ => "Approver",
+    };
+    let justification = req.justification.trim();
+    if has_control_chars(justification) || justification.chars().count() < 10 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "justification_too_short",
+                "message": "담당자 배정 사유는 최소 10자 이상 입력해야 합니다."
+            }),
+        );
+    }
+
+    let actor_label = req
+        .actor_subject_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !has_control_chars(s))
+        .unwrap_or("console-v4-operator");
+
+    let record = json!({
+        "agent": agent,
+        "duty": duty,
+        "assignee_id": assignee_id,
+        "assignee_name": assignee_name,
+        "role": role,
+        "justification": justification,
+        "assigned_by": actor_label,
+        "authority": "stewardship_assignment_only",
+        "execution_authority": false
+    });
+
+    if state.db.mutations_allowed() {
+        let kv_key = format!(
+            "settings:iam:assignment:{}:{}",
+            agent.to_ascii_lowercase(),
+            duty
+        );
+        let idem = extract_idempotency_key(&headers, "settings-iam-assignment");
+        if let Ok(receipt) = state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                actor_label,
+                "settings.iam.assignment_upsert",
+                &idem,
+            )
+            .await
+        {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "domain": "settings",
+                    "panel": "settings-iam",
+                    "measurement_status": "measured",
+                    "validated": true,
+                    "persisted": true,
+                    "assignment": record,
+                    "db_receipt": receipt
+                }),
+            );
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "db_writes_allowed": state.db.mutations_allowed(),
+            "assignment": record
         }),
     )
 }
@@ -3729,5 +4413,356 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn settings_round2_models_patch_and_template_ux_contracts() {
+        let app = build_router(offline_state());
+
+        // 1. Empty models PATCH fails closed (400)
+        let empty = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/models")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"));
+        assert!(empty.is_ok());
+        if let Ok(req) = empty {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // 2. T1 narrator + deterministic_first can be saved independently even when T2 verifier is unset
+        let t1_only = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/models")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "narrator_deployment": "narrator-gpt-5-4-mini",
+                    "deterministic_first": true
+                })
+                .to_string(),
+            ));
+        assert!(t1_only.is_ok());
+        if let Ok(req) = t1_only {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("validated")).and_then(Value::as_bool),
+                Some(true)
+            );
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.get("execution_authority"))
+                    .and_then(Value::as_bool),
+                Some(false)
+            );
+        }
+
+        // 3. Same-publisher T2 pair in PATCH is still blocked (422)
+        let bad_t2 = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/models")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "t2_primary": "openai:gpt-5.4",
+                    "t2_secondary": "openai:o3-mini"
+                })
+                .to_string(),
+            ));
+        assert!(bad_t2.is_ok());
+        if let Ok(req) = bad_t2 {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+
+        // 4. Template UX/A11y/Component-first & Wave 1-9 contracts
+        for marker in [
+            "id=\"slDeterministicFirstSwitch\"",
+            "id=\"slTzPresets\"",
+            "class=\"cs-subtabs\"",
+            "fdaiV4Prefs",
+            "sl-body-wide",
+            "cs-sticky-aside",
+            "cs-empty-state",
+            "sl-env-stack",
+            "sl-env-lifecycle-grid",
+            "font-variant-numeric: tabular-nums",
+            "word-break: keep-all",
+            "padding-bottom: 84px",
+            "cs-status-inline",
+            "cs-subpanel",
+            "sl-nav-ro",
+            "id=\"slRuntimeJsonDisclosure\"",
+            "id=\"slIamTfDisclosure\"",
+            "id=\"slCollectorMoreBtn\"",
+            "cleanParens(",
+            "읽기 전용 모드 · 저장 비활성화됨",
+            "AbortController",
+            "debounce(",
+            "document.hidden",
+            "content-visibility: hidden",
+            "PANEL_FRESH_TTL_MS",
+            "passive: true",
+            "data-sortable",
+            "aria-sort=\"none\"",
+            "id=\"slIamUserSearch\"",
+            "id=\"slGeneralDefaultsConfirm\"",
+            "IAM_SUBTAB_STORAGE_KEY",
+            "diagProbeSeq",
+            "defaultCrossJourneyLinks(",
+            "syncSettingsChatContext(",
+            "ensureFloatDrawerCloseObserver(",
+            "closeOpenFloatDrawerSilently(",
+            "model-policy:deterministic-first",
+            "iam-policy:approver-executor-split",
+            "cs-stepper sl-tier-stepper",
+            "cs-track-unmeasured",
+            "sl-legend-row",
+            "sl-a11y-glyph",
+            "sl-mini-track",
+            "sl-recovery-banner",
+            "showPanelRecoveryError(",
+            "id=\"slBoundaryRetryBtn\"",
+            "data-sl-memory-reset",
+            "FDAI_CONSOLE_ALLOW_MUTATIONS=1",
+            "@media print",
+            ":root[data-theme=\"dark\"]",
+            "prefers-reduced-motion: reduce",
+            "aria-describedby=",
+            "class=\"sl-fieldset\"",
+            "max-width: 1280px",
+            "max-width: 1024px",
+        ] {
+            assert!(
+                TEMPLATE.contains(marker),
+                "settings.html missing UX/layout/perf/interaction/drawer/viz/resilience/a11y contract marker: {marker}"
+            );
+        }
+        assert!(
+            !TEMPLATE.contains("font-size: 11.5px"),
+            "settings.html must maintain >= 12px minimum font floor"
+        );
+        assert!(
+            !TEMPLATE.contains("border-style: dashed") && !TEMPLATE.contains("1px dashed"),
+            "settings.html must use clean solid hairlines without dashed borders"
+        );
+        assert!(
+            !TEMPLATE.contains("데이터 없음 (미수집) ("),
+            "settings.html must not contain double-parenthesis status labels"
+        );
+        assert!(
+            !TEMPLATE.contains("Mixed-Model Invariant"),
+            "settings.html must use human-friendly Korean labels instead of raw English jargon"
+        );
+        assert!(
+            !TEMPLATE.contains("innerHTML"),
+            "settings.html must remain 100% XSS-safe without innerHTML"
+        );
+    }
+
+    #[test]
+    fn settings_wave1_to_10_zero_defect_hardening_contracts() {
+        // 1. All 8 settings panels exist with canonical panel IDs
+        for panel_id in [
+            "settings-general",
+            "settings-environment",
+            "settings-models",
+            "settings-runtime",
+            "settings-iam",
+            "settings-integrations",
+            "settings-diagnostics",
+            "settings-memory",
+        ] {
+            assert!(
+                TEMPLATE.contains(&format!("data-panel-id=\"{panel_id}\"")),
+                "settings.html missing canonical panel: {panel_id}"
+            );
+        }
+
+        // 2. Zero XSS sinks, zero dead placeholder hrefs, zero dead legacy hydration fan-out
+        for forbidden in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write(",
+            "eval(",
+            "href=\"#\"",
+            "href='#'",
+            "javascript:",
+            "function hydrateAllLivePanels",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "settings.html violates zero-defect guard (forbidden token found): {forbidden}"
+            );
+        }
+
+        // 3. Zero colored left/top accent border rails on cards/banners/rows
+        for line in TEMPLATE.lines() {
+            let trimmed = line.trim();
+            if (trimmed.contains("border-left:") || trimmed.contains("border-top:"))
+                && trimmed.contains("--sig-")
+            {
+                panic!("settings.html must not use colored left/top accent rail: {trimmed}");
+            }
+        }
+
+        // 4. Wave 10 final hardening markers (reduced-motion shimmer guard + auto-remask)
+        for marker in [
+            "function isReducedMotionActive()",
+            "function scheduleWebhookAutoRemask()",
+            "if (isReducedMotionActive()) return;",
+            "data-iam-subtab=\"iam-assignments\"",
+            "data-iam-subtab=\"iam-requests\"",
+            "id=\"slIamAssignUserBtn\"",
+            "id=\"slIamAssignStewardBtn\"",
+            "id=\"slIamReqSubmitBtn\"",
+            "id=\"slIamStewardTable\"",
+        ] {
+            assert!(
+                TEMPLATE.contains(marker),
+                "settings.html missing Wave 10 / IAM B-option contract marker: {marker}"
+            );
+        }
+        assert!(
+            !TEMPLATE.contains("data-sl-nav=\"settings-iam\"><span>사용자 · 권한</span><span class=\"sl-nav-ro\">조회</span>"),
+            "settings-iam nav item must not be marked read-only now that user/role/steward management is live"
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
+        let app = build_router(offline_state());
+
+        // 1. Break-Glass console role assignment must be rejected (422)
+        let bg_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/users")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "subject_id": "ops@company.com",
+                    "role": "BreakGlass",
+                    "justification": "Attempting forbidden break-glass role assignment via console"
+                })
+                .to_string(),
+            ))
+            .expect("build breakglass req");
+        let resp = app.clone().oneshot(bg_req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // 2. Self-escalation to Owner must be blocked (403)
+        let self_esc = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/users")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "subject_id": "alice@company.com",
+                    "actor_subject_id": "alice@company.com",
+                    "role": "Owner",
+                    "justification": "Self escalating my own account to owner role"
+                })
+                .to_string(),
+            ))
+            .expect("build self-esc req");
+        let resp = app.clone().oneshot(self_esc).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // 3. Valid user/group role assignment succeeds (200)
+        let ok_user = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/users")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "subject_id": "sre.lead@company.com",
+                    "display_name": "김운영",
+                    "principal_kind": "user",
+                    "role": "Approver",
+                    "scope": "subscription",
+                    "justification": "프로덕션 온콜 교대 승인자 권한 부여 및 감사 기록",
+                    "actor_subject_id": "owner@company.com"
+                })
+                .to_string(),
+            ))
+            .expect("build ok user req");
+        let resp = app.clone().oneshot(ok_user).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 4. Access request with <20 char reason is rejected (422), valid >=20 char succeeds (200)
+        let short_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/requests")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "requester_subject_id": "park@company.com",
+                    "requested_role": "Approver",
+                    "reason": "너무 짧음"
+                })
+                .to_string(),
+            ))
+            .expect("build short req");
+        let resp = app.clone().oneshot(short_req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/requests")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "requester_subject_id": "park@company.com",
+                    "target_subject_id": "oncall@company.com",
+                    "requested_role": "Approver",
+                    "scope": "rg-prod-kr",
+                    "reason": "주말 온콜 교대 기간 동안 AKS 복구 조치 승인자 권한이 필요합니다."
+                })
+                .to_string(),
+            ))
+            .expect("build ok access req");
+        let resp = app.clone().oneshot(ok_req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 5. Invalid pantheon agent rejected (422); valid 15-pantheon steward assignment succeeds (200)
+        let bad_agent = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/assignments")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "agent": "UnknownAgent",
+                    "duty": "primary",
+                    "assignee_id": "sre@company.com",
+                    "justification": "Testing pantheon whitelist guard"
+                })
+                .to_string(),
+            ))
+            .expect("build bad agent req");
+        let resp = app.clone().oneshot(bad_agent).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok_assign = Request::builder()
+            .method("POST")
+            .uri("/api/v4/settings/iam/assignments")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "agent": "Thor",
+                    "duty": "backup",
+                    "assignee_id": "backup.sre@company.com",
+                    "assignee_name": "이예비",
+                    "role": "Approver",
+                    "justification": "Thor 격리 실행기 단일 담당 해소를 위한 예비 담당자 배정"
+                })
+                .to_string(),
+            ))
+            .expect("build ok assign req");
+        let resp = app.clone().oneshot(ok_assign).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

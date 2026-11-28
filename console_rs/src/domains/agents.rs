@@ -1742,5 +1742,239 @@ mod tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(offline_state());
+        let req = Request::builder().uri("/agents").body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let html = String::from_utf8_lossy(&bytes);
+
+        let (static_markup, script_part) = html
+            .split_once("<script>")
+            .ok_or("missing inline script in /agents HTML")?;
+
+        // 1) Calm Slate SVG invariant: 0 colored borders on Constellation & Pantheon Org Tree nodes
+        assert!(
+            !static_markup.contains("stroke=\"var(--sig-"),
+            "SVG nodes in /agents and /agents/pantheon must use neutral hairline stroke, not colored borders"
+        );
+
+        // 2) Required Round 2 structural primitives & interactive hooks across all 6 panels
+        for needle in [
+            "orgResourceSearch",
+            "orgCanvasSummaryCard",
+            "hoDirtyBar",
+            "hoAgentFindingsBox",
+            "checksByAgent",
+            "data-no-float-open",
+            "data-act-step-mode",
+            "actOpenStepDetailBtn",
+            "actHeatmapFilterChip",
+            "skillFacetEligibleCnt",
+            "skillKindWfCnt",
+            "skillCategoryFilter",
+            "visibleLimit",
+            "data-cap-effect-tab",
+            "cs-stepper",
+            "cs-subtabs",
+            "cs-dr-section",
+            "ag-cap-mini-dots",
+        ] {
+            assert!(
+                html.contains(needle),
+                "missing Round 2 UI/UX upgrade hook `{needle}` in /agents HTML"
+            );
+        }
+        assert!(!script_part.contains("innerHTML"));
+        assert!(!script_part.contains("outerHTML"));
+
+        // 3) Wave 1 invariants: closed popover display:none, >=12px font floor, 0 colored rails, bounded pagination/lazy views
+        assert!(
+            static_markup.contains(".ag-live-popover {\n") && static_markup.contains("display: none;"),
+            "closed .ag-live-popover must use display:none to prevent bounding-box text overlap"
+        );
+        for bad_font in [
+            "font-size: 9px",
+            "font-size: 10px",
+            "font-size: 11px",
+            "font-size: 11.5px",
+            "font-size:9px",
+            "font-size:10px",
+            "font-size:11px",
+            "font-size:11.5px",
+            "font-size=\"9.5\"",
+            "font-size=\"10\"",
+            "font-size=\"11\"",
+            "font-size=\"11.5\"",
+            "\"font-size\", \"9.5\"",
+        ] {
+            assert!(
+                !html.contains(bad_font),
+                "sub-12px font token `{bad_font}` violates Wave 1 R010 >=12px floor"
+            );
+        }
+        for wave1_hook in [
+            "capLoadMoreBtn",
+            "actTrajLoadMoreBtn",
+            "actLogLoadMoreBtn",
+            "logVisibleLimit",
+            "ag-roster-table",
+            "ag-log-table",
+            "word-break: keep-all;",
+            "cs-status-inline",
+            "cs-subpanel",
+            "agLeadSummary",
+            "ag-agent-tag",
+            "createStatusInlineEl",
+            "WORKFLOW_KO",
+            "ACTION_TYPE_KO",
+            "CAPABILITY_KO",
+            "OBJECT_TYPE_KO",
+            "cleanParens",
+            "formatDurationKo",
+            "shortRefId",
+            "debounce(",
+            "rafThrottle(",
+            "AbortController",
+            "visibilitychange",
+            "pagehide",
+            "lastAgentsSseSig",
+            "lastConstellationSig",
+            "PANEL_FRESH_TTL_MS",
+            "content-visibility: auto",
+            "data-sortable",
+            "exportCsvSafe",
+            "flashButtonFeedback",
+            "hoExportCsvBtn",
+            "actExportCsvBtn",
+            "hoEditError",
+            "hoMemoStatus",
+            "data-armed",
+            "syncAllFilterResetChips",
+            "pantheonAbortCtrl",
+            "agentDetailAbortCtrl",
+            "fdaiSetInlineInspectorContent",
+            "data-float-scrim=\"none\"",
+            "closeSafeAgentDrawer",
+            "buildAgentChatPrompt",
+            "syncGlobalSubscriptionScope",
+            "fdai:urlstatechange",
+            "overscroll-behavior: contain",
+            "agArrowActive",
+            "is-unmeasured",
+            "ag-swim-step-idx",
+            "is-single-point",
+            "actSwimExpandBtn",
+            "shape-rendering: geometricPrecision",
+            "setPanelBusy",
+            "createEmptyStateEl",
+            "humanizeErrorReason",
+            "agManualRefreshBtn",
+            "actManualRefreshBtn",
+            "is-stale",
+            "data-retry-panel",
+            "aria-busy",
+            "data-reduced-motion=\"true\"",
+            "@media print",
+            "@media (max-width: 1024px)",
+            "ag-tile-title-btn",
+            "prefersReducedMotion",
+            "themeObserver",
+        ] {
+            assert!(
+                html.contains(wave1_hook),
+                "missing Wave 1-9 layout/diet/humanize/perf/ux/journey/viz/resilience/a11y hook `{wave1_hook}`"
+            );
+        }
+        // 4) Wave 3 jargon-free static HTML checks
+        for bad_jargon in ["Bus-Factor", "3-Branch", "ActionType", "상관 ID"] {
+            assert!(
+                !static_markup.contains(bad_jargon),
+                "static visible HTML in /agents must avoid unexplained internal jargon `{bad_jargon}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn agents_wave10_final_zero_defect_hardening_lock(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(offline_state());
+        let req = Request::builder().uri("/agents").body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let html = String::from_utf8_lossy(&bytes);
+        let (static_markup, script_part) = html
+            .split_once("<script>")
+            .ok_or("missing inline script in /agents HTML")?;
+
+        // R093: Zero XSS sinks across entire inline script
+        for xss_sink in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "javascript:",
+        ] {
+            assert!(
+                !script_part.contains(xss_sink),
+                "XSS sink `{xss_sink}` must never appear in /agents inline script"
+            );
+        }
+
+        // R096: Zero broken href="#" links
+        assert!(
+            !html.contains("href=\"#\""),
+            "broken placeholder link href=\"#\" must not exist in /agents HTML"
+        );
+
+        // R094: Core 15-Pantheon governance invariants clearly surfaced
+        for invariant_cue in [
+            "승인(Var) ≠ 실행(Thor)",
+            "Loki",
+            "5단계 준비 · 권한 분리",
+        ] {
+            assert!(
+                html.contains(invariant_cue),
+                "missing 15-Pantheon governance invariant cue `{invariant_cue}`"
+            );
+        }
+
+        // R091/R092/R099: Honest SSE reconnect/pause/stopped state & hoisted zero-TDZ state
+        for lock_token in [
+            "let agentsSseState = \"idle\";",
+            "const PANEL_FRESH_TTL_MS = 6000;",
+            "const panelAbortCtrls = new Map();",
+            "const panelLastFetchedAt = new Map();",
+            "let themeObserver = null;",
+            "일시정지됨 · 클릭하여 재개",
+            "재연결 중단 · 클릭하여 복구",
+            "ag-tj-route",
+            "ag-tj-metrics",
+            "ag-tj-phases",
+            "ag-tj-links",
+            "ag-tj-steps",
+            "groupTrajectoriesForDisplay",
+            "computeTrajectoryMetrics",
+            "actStepsExpandAllBtn",
+        ] {
+            assert!(
+                script_part.contains(lock_token) || html.contains(lock_token),
+                "missing Wave 10 / Trajectory hardening lock `{lock_token}`"
+            );
+        }
+
+        // R097: Zero colored SVG node borders & zero colored left/top accent rails
+        assert!(!static_markup.contains("stroke=\"var(--sig-"));
+        assert!(!static_markup.contains("border-left: 3px solid var(--sig-"));
+        assert!(!static_markup.contains("border-top: 3px solid var(--sig-"));
+        Ok(())
+    }
 }
 

@@ -12,6 +12,7 @@ pub mod governance;
 pub mod labs;
 pub mod operations;
 pub mod overview;
+pub mod private_aks;
 pub mod settings;
 
 use axum::{
@@ -105,6 +106,7 @@ pub fn router() -> Router<AppState> {
         .merge(overview::router())
         .merge(advisor::router())
         .merge(changes::router())
+        .merge(private_aks::router())
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())

@@ -155,13 +155,17 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                      to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 16";
     let hm_sql = "WITH unified_ops AS ( \
-                    SELECT created_at AS ts, mode, action_kind FROM (SELECT created_at, mode, action_kind FROM audit_log ORDER BY seq DESC LIMIT 4000) a \
+                    SELECT created_at AS ts, mode, action_kind FROM (SELECT created_at, mode, action_kind FROM audit_log WHERE created_at >= NOW() - INTERVAL '7 days' ORDER BY seq DESC LIMIT 4000) a \
                     UNION ALL \
-                    SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM (SELECT observed_at, change_kind FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1000) r \
+                    SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM (SELECT observed_at, change_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 1000) r \
                     UNION ALL \
-                    SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM (SELECT recorded_at, lane, state_type FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 2000) t \
+                    SELECT recorded_at AS ts, 'observed' AS mode, 'journal.observation' AS action_kind FROM (SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '7 days' ORDER BY recorded_at DESC LIMIT 4000) j \
                     UNION ALL \
-                    SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM (SELECT created_at, state, channel_kind FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 500) d \
+                    SELECT occurred_at AS ts, 't2' AS mode, 'llm.invocation' AS action_kind FROM (SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '7 days' ORDER BY occurred_at DESC LIMIT 1000) l \
+                    UNION ALL \
+                    SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM (SELECT recorded_at, lane, state_type FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '7 days' ORDER BY recorded_at DESC LIMIT 2000) t \
+                    UNION ALL \
+                    SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM (SELECT created_at, state, channel_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '7 days' ORDER BY created_at DESC LIMIT 500) d \
                   ) \
                   SELECT EXTRACT(ISODOW FROM ts AT TIME ZONE 'UTC')::int AS dow, \
                          EXTRACT(HOUR FROM ts AT TIME ZONE 'UTC')::int AS utc_hour, \
@@ -175,24 +179,59 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                   WHERE ts IS NOT NULL \
                   GROUP BY 1, 2, 3 ORDER BY 3 DESC, 1, 2";
     let hm_day_sql = "WITH unified_ops AS ( \
-                        SELECT created_at AS ts, mode, action_kind FROM (SELECT created_at, mode, action_kind FROM audit_log ORDER BY seq DESC LIMIT 4000) a \
+                        SELECT created_at AS ts, mode, action_kind FROM (SELECT created_at, mode, action_kind FROM audit_log WHERE created_at >= NOW() - INTERVAL '24 hours' ORDER BY seq DESC LIMIT 2000) a \
                         UNION ALL \
-                        SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM (SELECT observed_at, change_kind FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1000) r \
+                        SELECT observed_at AS ts, 'observed' AS mode, 'inventory.' || change_kind AS action_kind FROM (SELECT observed_at, change_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '24 hours' ORDER BY observed_at DESC LIMIT 500) r \
                         UNION ALL \
-                        SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM (SELECT recorded_at, lane, state_type FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 2000) t \
+                        SELECT recorded_at AS ts, 'observed' AS mode, 'journal.observation' AS action_kind FROM (SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '24 hours' ORDER BY recorded_at DESC LIMIT 2000) j \
                         UNION ALL \
-                        SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM (SELECT created_at, state, channel_kind FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 500) d \
-                      ), anchor AS (SELECT MAX(ts) AS max_ts FROM unified_ops) \
-                      SELECT to_char(date_trunc('hour', u.ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:') || \
-                             LPAD((FLOOR(EXTRACT(MINUTE FROM u.ts AT TIME ZONE 'UTC') / 5)::int * 5)::text, 2, '0') || ':00Z' AS slot_utc, \
+                        SELECT occurred_at AS ts, 't2' AS mode, 'llm.invocation' AS action_kind FROM (SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '24 hours' ORDER BY occurred_at DESC LIMIT 500) l \
+                        UNION ALL \
+                        SELECT recorded_at AS ts, lane AS mode, 'transition.' || state_type AS action_kind FROM (SELECT recorded_at, lane, state_type FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '24 hours' ORDER BY recorded_at DESC LIMIT 1000) t \
+                        UNION ALL \
+                        SELECT created_at AS ts, state AS mode, 'delivery.' || channel_kind AS action_kind FROM (SELECT created_at, state, channel_kind FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '24 hours' ORDER BY created_at DESC LIMIT 500) d \
+                      ) \
+                      SELECT to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:') || \
+                             LPAD((FLOOR(EXTRACT(MINUTE FROM ts AT TIME ZONE 'UTC') / 5)::int * 5)::text, 2, '0') || ':00Z' AS slot_utc, \
                              count(*)::bigint AS total, \
-                             SUM(CASE WHEN u.mode = 'shadow' THEN 1 ELSE 0 END)::bigint AS shadow_cnt, \
-                             SUM(CASE WHEN u.action_kind LIKE '%hil%' OR u.action_kind LIKE '%approval%' THEN 1 ELSE 0 END)::bigint AS hil_cnt, \
-                             SUM(CASE WHEN u.action_kind LIKE '%deny%' OR u.action_kind LIKE '%block%' THEN 1 ELSE 0 END)::bigint AS deny_cnt \
-                      FROM unified_ops u, anchor \
-                      WHERE anchor.max_ts IS NOT NULL \
-                        AND u.ts >= anchor.max_ts - INTERVAL '24 hours' \
+                             SUM(CASE WHEN mode = 'shadow' THEN 1 ELSE 0 END)::bigint AS shadow_cnt, \
+                             SUM(CASE WHEN action_kind LIKE '%hil%' OR action_kind LIKE '%approval%' THEN 1 ELSE 0 END)::bigint AS hil_cnt, \
+                             SUM(CASE WHEN action_kind LIKE '%deny%' OR action_kind LIKE '%block%' THEN 1 ELSE 0 END)::bigint AS deny_cnt \
+                      FROM unified_ops \
+                      WHERE ts IS NOT NULL \
                       GROUP BY 1 ORDER BY 1";
+    let freshness_sql = "WITH latest_each AS ( \
+                           SELECT MAX(created_at) AS ts FROM (SELECT created_at FROM audit_log ORDER BY seq DESC LIMIT 1) a \
+                           UNION ALL SELECT MAX(observed_at) FROM (SELECT observed_at FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1) r \
+                           UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM inventory_observation_journal ORDER BY recorded_at DESC LIMIT 1) j \
+                           UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
+                           UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 1) t \
+                           UNION ALL SELECT MAX(created_at) FROM (SELECT created_at FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 1) d \
+                         ), recent_7d AS ( \
+                           SELECT created_at AS ts FROM audit_log WHERE created_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT recorded_at FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '7 days' \
+                           UNION ALL SELECT created_at FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '7 days' \
+                         ) \
+                         SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                                COALESCE(to_char((SELECT MAX(ts) FROM latest_each) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                                COUNT(*) FILTER (WHERE ts >= NOW() - INTERVAL '1 hour')::bigint, \
+                                COUNT(*) FILTER (WHERE ts >= NOW() - INTERVAL '24 hours')::bigint, \
+                                COUNT(*)::bigint \
+                         FROM recent_7d";
+    let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
+                     COALESCE(mode, ''), \
+                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', ''), \
+                     COALESCE(entry->>'resource_type', ''), \
+                     COALESCE(entry->>'rule_id', ''), \
+                     COALESCE(entry->>'action_type', ''), \
+                     COALESCE(entry->>'severity', ''), \
+                     COALESCE(entry->>'approval_id', ''), \
+                     COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'rca_cause', entry->>'event_type', '') \
+                     FROM audit_log ORDER BY seq DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let onto_sql = "SELECT count(*) FROM ontology_resource";
 
@@ -207,6 +246,8 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         Ok(trans),
         Ok(hm),
         hm_day_res,
+        fresh_res,
+        audit_res,
         scope_res,
         onto_res,
     ) = tokio::join!(
@@ -220,6 +261,8 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         db.query_single_readonly(trans_sql),
         db.query_single_readonly(hm_sql),
         db.query_single_readonly(hm_day_sql),
+        db.query_single_readonly(freshness_sql),
+        db.query_single_readonly(audit_sql),
         db.query_single_readonly(scope_sql),
         db.query_single_readonly(onto_sql),
     ) else {
@@ -279,6 +322,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
             let v = parse_json_cell(r, 1);
             json!({
                 "approval_id": str_field(&v, &["approval_id"]),
+                "correlation_id": str_field(&v, &["correlation_id"]),
                 "rule_id": str_field(&v, &["rule_id"]),
                 "action_type": str_field(&v, &["action_type"]),
                 "severity": str_field(&v, &["severity"]),
@@ -313,15 +357,11 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         .collect();
     let mut heatmap_day_total_events: i64 = 0;
     let mut heatmap_day_buckets: Vec<Value> = Vec::new();
-    let mut heatmap_anchor_at = String::new();
     if let Ok(hm_day) = hm_day_res {
         for r in &hm_day.rows {
             let slot_utc = cell_str(r, 0);
             let tot = cell_i64(r, 1).unwrap_or(0);
             heatmap_day_total_events += tot;
-            if !slot_utc.is_empty() {
-                heatmap_anchor_at = slot_utc.clone();
-            }
             heatmap_day_buckets.push(json!({
                 "slot_utc": slot_utc,
                 "total": tot,
@@ -331,21 +371,110 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
             }));
         }
     }
-    if heatmap_anchor_at.is_empty() {
-        heatmap_anchor_at = hm
-            .rows
-            .first()
-            .map(|r| cell_str(r, 2))
-            .unwrap_or_default();
+
+    let (server_now_utc, latest_event_at, events_last_1h, events_last_24h, events_last_7d) =
+        fresh_res
+            .ok()
+            .and_then(|res| {
+                res.rows.first().map(|r| {
+                    (
+                        cell_str(r, 0),
+                        cell_str(r, 1),
+                        cell_i64(r, 2).unwrap_or(0),
+                        cell_i64(r, 3).unwrap_or(0),
+                        cell_i64(r, 4).unwrap_or(0),
+                    )
+                })
+            })
+            .unwrap_or_else(|| (String::new(), String::new(), 0, 0, 0));
+
+    let heatmap_anchor_at = if !server_now_utc.is_empty() {
+        server_now_utc.clone()
+    } else {
+        latest_event_at.clone()
+    };
+
+    let mut hil_by_corr_init: BTreeMap<String, Value> = BTreeMap::new();
+    let mut hil_by_appr_init: BTreeMap<String, Value> = BTreeMap::new();
+    for h in &hil_preview {
+        let aid = str_field(h, &["approval_id"]);
+        if !aid.is_empty() {
+            hil_by_appr_init.insert(aid, h.clone());
+        }
+        let cid = str_field(h, &["correlation_id"]);
+        if !cid.is_empty() {
+            hil_by_corr_init.insert(cid, h.clone());
+        }
+    }
+    let mut latest_audit_events: Vec<Value> = Vec::new();
+    if let Ok(aud) = audit_res {
+        for r in &aud.rows {
+            let corr_id = cell_str(r, 1);
+            let mut target = cell_str(r, 6);
+            let resource_type = cell_str(r, 7);
+            let mut rule_id = cell_str(r, 8);
+            let mut action_type = cell_str(r, 9);
+            let mut severity = cell_str(r, 10);
+            let mut approval_id = cell_str(r, 11);
+            let reason = cell_str(r, 12);
+            if let Some(h) = hil_by_appr_init
+                .get(&approval_id)
+                .or_else(|| hil_by_corr_init.get(&corr_id))
+            {
+                if target.is_empty() {
+                    target = str_field(h, &["target"]);
+                }
+                if rule_id.is_empty() {
+                    rule_id = str_field(h, &["rule_id"]);
+                }
+                if action_type.is_empty() {
+                    action_type = str_field(h, &["action_type"]);
+                }
+                if severity.is_empty() {
+                    severity = str_field(h, &["severity"]);
+                }
+                if approval_id.is_empty() {
+                    approval_id = str_field(h, &["approval_id"]);
+                }
+            }
+            let resource_name = target
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_string();
+            latest_audit_events.push(json!({
+                "seq": cell_i64(r, 0),
+                "correlation_id": corr_id,
+                "action_kind": cell_str(r, 2),
+                "actor": cell_str(r, 3),
+                "mode": cell_str(r, 4),
+                "created_at": cell_str(r, 5),
+                "target": target,
+                "resource_name": resource_name,
+                "resource_type": resource_type,
+                "rule_id": rule_id,
+                "action_type": action_type,
+                "severity": severity,
+                "approval_id": approval_id,
+                "reason": reason
+            }));
+        }
     }
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "server_now_utc": server_now_utc,
+        "latest_event_at": latest_event_at,
+        "events_last_1h": events_last_1h,
+        "events_last_24h": events_last_24h,
+        "events_last_7d": events_last_7d,
         "active_snapshot": active_snapshot,
         "effective_scope": effective_scope,
         "ontology_resource_count": ontology_resource_count,
         "hil_pending_count": hil_total,
+        "latest_audit_events": latest_audit_events,
         "realtime_resources": rt.rows.iter().map(|r| json!({
             "resource_id": cell_str(r, 0),
             "change_kind": cell_str(r, 1),
@@ -401,27 +530,64 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let hil_cnt_sql = "SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'";
     let hil_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 40";
+                   FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 16";
     let snap_sql = "SELECT COALESCE(resource_count, 0), COALESCE(link_count, 0), status \
                     FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
                      COALESCE(mode, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'resource_type', ''), \
+                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', ''), \
+                     COALESCE(entry->>'resource_type', ''), \
                      COALESCE(entry->>'rule_id', ''), \
                      COALESCE(entry->>'action_type', ''), \
                      COALESCE(entry->>'severity', ''), \
                      COALESCE(entry->>'approval_id', ''), \
-                     COALESCE(entry->>'reason', entry->>'rca_cause', '') \
+                     COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'rca_cause', entry->>'event_type', '') \
                      FROM audit_log ORDER BY seq DESC LIMIT 8";
+    let fresh_sql = "WITH latest_each AS ( \
+                       SELECT MAX(created_at) AS ts FROM (SELECT created_at FROM audit_log ORDER BY seq DESC LIMIT 1) a \
+                       UNION ALL SELECT MAX(observed_at) FROM (SELECT observed_at FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1) r \
+                       UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM inventory_observation_journal ORDER BY recorded_at DESC LIMIT 1) j \
+                       UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
+                     ), recent_24h AS ( \
+                       SELECT created_at AS ts FROM audit_log WHERE created_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
+                       UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '24 hours' \
+                     ) \
+                     SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                            COALESCE(to_char((SELECT MAX(ts) FROM latest_each) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                            COUNT(*) FILTER (WHERE ts >= NOW() - INTERVAL '1 hour')::bigint, \
+                            COUNT(*)::bigint \
+                     FROM recent_24h";
+    let recent_5m_sql = "WITH recent_u AS ( \
+                           SELECT created_at AS ts, mode, action_kind FROM audit_log WHERE created_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT observed_at, 'observed', 'inventory.' || change_kind FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT recorded_at, 'observed', 'journal.observation' FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '2 hours' \
+                           UNION ALL SELECT occurred_at, 't2', 'llm.invocation' FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '2 hours' \
+                         ) \
+                         SELECT to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:') || \
+                                LPAD((FLOOR(EXTRACT(MINUTE FROM ts AT TIME ZONE 'UTC') / 5)::int * 5)::text, 2, '0') || ':00Z' AS slot_utc, \
+                                count(*)::bigint AS total, \
+                                SUM(CASE WHEN mode = 'shadow' THEN 1 ELSE 0 END)::bigint AS shadow_cnt, \
+                                SUM(CASE WHEN action_kind LIKE '%hil%' OR action_kind LIKE '%approval%' THEN 1 ELSE 0 END)::bigint AS hil_cnt, \
+                                SUM(CASE WHEN action_kind LIKE '%deny%' OR action_kind LIKE '%block%' THEN 1 ELSE 0 END)::bigint AS deny_cnt \
+                         FROM recent_u GROUP BY 1 ORDER BY 1";
 
-    let (Ok(rt), Ok(inc), Ok(hil_cnt), Ok(hil), Ok(snap), audit_res) = tokio::join!(
+    let src_sql = "SELECT key, value::text, \
+                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                   FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 16";
+
+    let (Ok(rt), Ok(inc), Ok(hil_cnt), Ok(hil), Ok(snap), audit_res, fresh_res, recent_5m_res, src_res) = tokio::join!(
         db.query_single_readonly(rt_sql),
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(hil_cnt_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(audit_sql),
+        db.query_single_readonly(fresh_sql),
+        db.query_single_readonly(recent_5m_sql),
+        db.query_single_readonly(src_sql),
     ) else {
         return db.not_measured(
             "operations",
@@ -477,11 +643,12 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
         for r in &aud.rows {
             let corr_id = cell_str(r, 1);
             let mut target = cell_str(r, 6);
-            let mut rule_id = cell_str(r, 7);
-            let mut action_type = cell_str(r, 8);
-            let mut severity = cell_str(r, 9);
-            let mut approval_id = cell_str(r, 10);
-            let reason = cell_str(r, 11);
+            let resource_type = cell_str(r, 7);
+            let mut rule_id = cell_str(r, 8);
+            let mut action_type = cell_str(r, 9);
+            let mut severity = cell_str(r, 10);
+            let mut approval_id = cell_str(r, 11);
+            let reason = cell_str(r, 12);
 
             let linked_hil = hil_by_approval
                 .get(&approval_id)
@@ -518,6 +685,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                 "created_at": cell_str(r, 5),
                 "target": target,
                 "resource_name": resource_name,
+                "resource_type": resource_type,
                 "rule_id": rule_id,
                 "action_type": action_type,
                 "severity": severity,
@@ -526,22 +694,86 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
             }));
         }
     }
-    let observed_at = latest_audit_events
-        .first()
-        .and_then(|e| e.get("created_at").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .or_else(|| {
-            rt.rows
-                .first()
-                .map(|r| cell_str(r, 3))
-                .filter(|s| !s.is_empty())
+    let (server_now_utc, latest_event_at, events_last_1h, events_last_24h) = fresh_res
+        .ok()
+        .and_then(|res| {
+            res.rows.first().map(|r| {
+                (
+                    cell_str(r, 0),
+                    cell_str(r, 1),
+                    cell_i64(r, 2).unwrap_or(0),
+                    cell_i64(r, 3).unwrap_or(0),
+                )
+            })
+        })
+        .unwrap_or_else(|| (String::new(), String::new(), 0, 0));
+    let recent_5m_buckets: Vec<Value> = recent_5m_res
+        .ok()
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "slot_utc": cell_str(r, 0),
+                        "total": cell_i64(r, 1).unwrap_or(0),
+                        "shadow": cell_i64(r, 2).unwrap_or(0),
+                        "hil": cell_i64(r, 3).unwrap_or(0),
+                        "deny": cell_i64(r, 4).unwrap_or(0)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let observed_at = if !latest_event_at.is_empty() {
+        latest_event_at.clone()
+    } else {
+        latest_audit_events
+            .first()
+            .and_then(|e| e.get("created_at").and_then(Value::as_str))
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .or_else(|| {
+                rt.rows
+                    .first()
+                    .map(|r| cell_str(r, 3))
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default()
+    };
+
+    let source_health: Vec<Value> = src_res
+        .ok()
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    let v = parse_json_cell(r, 1);
+                    json!({
+                        "key": cell_str(r, 0),
+                        "source_id": str_field(&v, &["source_id"]),
+                        "domain": str_field(&v, &["domain"]),
+                        "status": str_field(&v, &["status"]),
+                        "coverage": str_field(&v, &["coverage"]),
+                        "freshness": str_field(&v, &["freshness"]),
+                        "owner_agent": str_field(&v, &["owner_agent"]),
+                        "duration_ms": num_field(&v, &["duration_ms"]),
+                        "reason_codes": v.get("reason_codes").cloned().unwrap_or_else(|| json!([])),
+                        "updated_at": cell_str(r, 2)
+                    })
+                })
+                .collect()
         })
         .unwrap_or_default();
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "server_now_utc": server_now_utc,
+        "latest_event_at": latest_event_at,
+        "events_last_1h": events_last_1h,
+        "events_last_24h": events_last_24h,
+        "recent_5m_buckets": recent_5m_buckets,
+        "source_health": source_health,
         "db_latency_ms": db_latency_ms,
         "observed_at": observed_at,
         "latest_audit_seq": latest_audit_seq,
@@ -921,12 +1153,15 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         })
         .collect();
 
+    let private_aks = crate::repos::private_aks::fetch_private_aks_proposals(db).await;
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "total_count": total_count,
         "count": items.len(),
-        "items": items
+        "items": items,
+        "private_aks_proposals": private_aks,
     })
 }
 
@@ -1093,7 +1328,39 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
             "lines": []
         });
     }
-    ctx.clone()
+    let hi_start = ctx.get("highlight_start").and_then(Value::as_i64);
+    let compact_lines: Vec<Value> = ctx
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|ln| match (hi_start, ln.get("number").and_then(Value::as_i64)) {
+                    (Some(hs), Some(num)) => (num - hs).abs() <= 3,
+                    _ => true,
+                })
+                .take(7)
+                .map(|ln| {
+                    let num = ln.get("number").cloned().unwrap_or(Value::Null);
+                    let raw_txt = ln.get("text").and_then(Value::as_str).unwrap_or("");
+                    let trimmed: String = if raw_txt.chars().count() > 140 {
+                        let mut s: String = raw_txt.chars().take(139).collect();
+                        s.push('…');
+                        s
+                    } else {
+                        raw_txt.to_string()
+                    };
+                    json!({ "number": num, "text": trimmed })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "start_line": ctx.get("start_line").cloned().unwrap_or(Value::Null),
+        "highlight_start": ctx.get("highlight_start").cloned().unwrap_or(Value::Null),
+        "highlight_end": ctx.get("highlight_end").cloned().unwrap_or(Value::Null),
+        "redacted": redacted,
+        "lines": compact_lines
+    })
 }
 
 pub async fn fetch_security(db: &DbHandle) -> Value {

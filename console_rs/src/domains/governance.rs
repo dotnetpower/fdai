@@ -2730,6 +2730,26 @@ mod tests {
             gov_repo::resource_type_label_ko("compute.vm-scale-set"),
             "가상 머신 확장 집합 (VMSS)"
         );
+        assert_eq!(
+            gov_repo::humanize_trust_domain_ko("interface"),
+            "네트워크 인터페이스 (NIC)"
+        );
+        assert_eq!(
+            gov_repo::collection_label_ko("sre-runbooks"),
+            "SRE 운영 런북"
+        );
+        assert_eq!(
+            gov_repo::collection_label_ko("arch-guides"),
+            "아키텍처 기준서"
+        );
+        assert_eq!(
+            gov_repo::humanize_governance_doc_title_ko(
+                "Require zone-redundant cache",
+                "cache.zone-redundant",
+                "cache"
+            ),
+            "캐시 서비스 (Redis) 가용 영역 중복 구성 필수"
+        );
     }
 
     #[tokio::test]
@@ -2781,6 +2801,95 @@ mod tests {
         assert!(html.contains("window.fdaiV4Shimmer"));
         assert!(html.contains("data-resource-id"));
         assert!(html.contains("node-hit-area"));
+        // Round 2 UI/UX & XSS-hardening invariants
+        assert!(!html.contains("renderLineageStageSvg"), "dead renderLineageStageSvg must be removed");
+        assert!(!html.contains("\"font-size\": \"11.5\""), "sub-12px SVG font-size must be 0");
+        assert!(!html.contains("font-size: 11.5px"), "sub-12px CSS font-size must be 0");
+        assert!(!html.contains(".innerHTML ="), "dynamic innerHTML assignments must be 0");
+        assert!(html.contains("cs-connector-empty"), "external connectors must use shared .cs-connector-empty");
+        assert!(html.contains("data-float-scrim=\"none\""), "graph panels must enable non-blocking floating inspector");
+        assert!(html.contains("cs-status-inline"), "tables must use low-noise .cs-status-inline");
+        assert!(html.contains("cs-active-filters"), "filtered tables must provide .cs-active-filters bar");
+        assert!(html.contains("data-sortable"), "key tables must enable click-to-sort");
+        // Wave 1 (R001-R010) anti-overlap, tooltip, typography & alignment invariants
+        assert!(html.contains("data-onto-hide-tree"), "ontology schema/semantic tabs must collapse left tree track cleanly");
+        assert!(html.contains("details.lin-acc-group:not([open]) > .lin-acc-body"), "closed lineage accordions must hide body cleanly");
+        assert!(html.contains("placedEdgeBoxes"), "architecture SVG must guard edge labels against overlaps");
+        assert!(html.contains("resolveLabelY"), "ontology 3-zone SVG must separate edge labels vertically");
+        assert!(html.contains("VNet 피어링"), "peered_with links must be humanized to Korean");
+        assert!(html.contains("font-variant-numeric: tabular-nums"), "numeric cells must enforce tabular-nums");
+        assert!(html.contains("word-break: keep-all"), "Korean headings/descriptions must use word-break: keep-all");
+        // Wave 2 (R011-R020) cognitive load diet, grouped filters, flattening & 3-second verdict invariants
+        assert!(html.contains("gov-filter-popover"), "secondary graph/workflow filters must be grouped in popovers");
+        assert!(html.contains("govPromoVerdictBar"), "promotion-gates must provide a 3-second verdict strip");
+        assert!(html.contains("govFwPager"), "framework controls matrix must paginate large lists");
+        assert!(html.contains("scopeTablePager"), "scope table must paginate large resource group lists");
+        assert!(html.contains("RULES_PAGE_SIZE = 20"), "rules default page size must stay concise at 20");
+        assert!(html.contains("cs-disclosure cs-subpanel"), "rules rail glossary must be flattened into collapsible subpanel");
+        // Wave 3 (R021-R030) P0 popover overlap fix & human-centered Korean terminology invariants
+        assert!(html.contains("details.gov-filter-popover:not([open]) > .gov-filter-popover-menu"), "closed filter popovers must hide menu cleanly to prevent overlap");
+        assert!(html.contains("권한 실행 역량"), "AuthorizationCapability must be humanized to Korean");
+        assert!(html.contains("아키텍처 제약 조건"), "ArchitectureConstraint must be humanized to Korean");
+        assert!(html.contains("관측 허용 (읽기)"), "scope monitoring column must use plain Korean");
+        assert!(html.contains("조치 허용 (변경)"), "scope action column must use plain Korean");
+        assert!(html.contains("function hShortSub"), "long subscription/UUID IDs must use hShortSub formatter");
+        assert!(html.contains("지식 검색 원칙"), "Retrieval Contract must be humanized to Korean");
+        // Wave 4 (R031-R040) performance: debounce, AbortController, delegation, lazy ontology tabs, passive/rAF, hidden pause
+        assert!(html.contains("function govDebounce"), "search inputs must share unified 220ms govDebounce");
+        assert!(html.contains("function govFetchAbortable"), "panel & explore fetches must cancel superseded requests via AbortController");
+        assert!(html.contains("function bindDelegatedTableRowClicks"), "table rows must use delegated event listeners");
+        assert!(html.contains("async function ensureOntologyTabHydrated"), "inactive ontology tabs must hydrate lazily");
+        assert!(html.contains("lastOnto3ZoneSig"), "ontology 3-zone SVG must cache render signature");
+        assert!(html.contains("lastOntoKgSig"), "ontology KG SVG must cache render signature");
+        assert!(html.contains("document.hidden"), "SSE pulse & WebGL render must pause in background tabs");
+        assert!(html.contains("passive: true"), "non-zoom canvas pointer listeners must be passive");
+        // Wave 5 (R041-R050) interaction completeness: CSV export, copy feedback, undo, 2-step recall, keyboard nav, seq guards
+        assert!(html.contains("data-gov-export-table"), "key governance tables must provide CSV export buttons");
+        assert!(html.contains("inFlightRuleToggles"), "rule toggle must guard against concurrent double clicks");
+        assert!(html.contains("promoRecallArmKey"), "promotion recall must require 2-step safety confirmation");
+        assert!(html.contains("ontoExploreSeq"), "ontology explore must guard against async race conditions");
+        assert!(html.contains("govPanelProbeSeq"), "panel probe must guard against async race conditions");
+        assert!(html.contains("wireWave5GovernanceInteractions"), "Wave 5 keyboard/CSV/copy/popover controller must be present");
+        // Wave 6 (R051-R060) inspector safety, 5-block links, deep-link copy, chat context, sub sync, sticky & popstate
+        assert!(html.contains("function setGovInspectorContentSafe"), "safe inline inspector wrapper must delegate to fdaiSetInlineInspectorContent");
+        assert!(html.contains("function syncGovernanceChatContext"), "AI chat buttons must receive selected governance item context");
+        assert!(html.contains("data-gov-copy-deeplink"), "inspectors must provide 1-click deep-link copy buttons");
+        assert!(html.contains("wireWave6GovernanceJourneys"), "Wave 6 cross-journey & focus return controller must be wired");
+        assert!(html.contains("position: sticky"), "2-column split inspectors must track scroll cleanly");
+        // Wave 7 (R061-R070) visualization polish: unmeasured tracks, KG arrows/dimming, empty-zone cards, 3-way sync, preserveAspectRatio
+        assert!(html.contains("cs-track-unmeasured"), "0-event ratio/progress bars must use .cs-track-unmeasured");
+        assert!(html.contains("kg-arr-live"), "knowledge graph highlighted edges must render directional arrowheads");
+        assert!(html.contains("onto-empty-zone"), "0-link ontology zones must render calm rounded placeholder cards");
+        assert!(html.contains("preserveAspectRatio"), "key SVG canvases must preserve crisp aspect ratio");
+        assert!(html.contains("data-wf-stage"), "workflow DAG nodes must synchronize 3-way with left tree & inspector");
+        // Wave 8 (R071-R080) empty states, unmeasured honesty, aria-busy loading, error/stale recovery & Live/Sample volatile reset
+        assert!(html.contains("gov-inline-notice"), "API errors/degraded/stale states must render calm inline recovery banner");
+        assert!(html.contains("function mkFilterEmptyTd"), "0-match filtered tables must provide 1-click filter reset CTA");
+        assert!(html.contains("function resetGovernanceVolatileState"), "Live/Sample transitions must wipe 5-tab caches & center stacks");
+        assert!(html.contains("function checkGovSnapshotFreshness"), "stale snapshots must warn with manual refresh CTA");
+        assert!(html.contains("data-gov-retry-panel"), "disconnected connectors must offer 1-click re-check CTA");
+        // Wave 9 (R081-R090) responsive 1440/1280/993, dark theme token sync, WCAG focus/aria, reduced motion & print
+        assert!(html.contains(":root[data-theme=\"dark\"]"), "governance template must style dark theme tokens explicitly");
+        assert!(html.contains("function getGovCanvasThemePalette"), "canvas cards must read live CSS tokens for light/dark sync");
+        assert!(html.contains("function govPrefersReducedMotion"), "WebGL/canvas animations must respect reduced motion");
+        assert!(html.contains("@media (prefers-reduced-motion: reduce)"), "CSS must honor prefers-reduced-motion");
+        assert!(html.contains("@media print"), "governance report views must provide clean print styles");
+        // Wave 10 (R091-R100) zero-defect lock: XSS sinks, broken links, authority boundary, SSE watchdog & reduced-motion shimmer
+        assert!(!html.contains(".outerHTML ="), "governance template must never assign outerHTML");
+        assert!(!html.contains("insertAdjacentHTML("), "governance template must never invoke insertAdjacentHTML");
+        assert!(!html.contains("document.write("), "governance template must never invoke document.write");
+        assert!(!html.contains("href=\"javascript:"), "governance template must never emit javascript: hrefs");
+        assert!(!html.contains("href=\"#\""), "governance template must never leave broken href=\"#\" placeholders");
+        assert!(!html.contains("console.log("), "governance template must not ship debug console.log calls");
+        assert!(html.contains("실행 권한을 부여하지 않습니다"), "ontology meaning-only authority boundary notice must stay intact");
+        assert!(html.contains("mandatory_active"), "Critical/High mandatory rule lock must stay intact");
+        assert!(html.contains("function startGovSseWatchdog"), "SSE delay watchdog must be wired for honest sync staleness");
+        assert!(html.contains("govPulseReceivedAt"), "SSE pulse receipt timestamp must track staleness cleanly");
+        assert!(html.contains("getLineageStableCardSet"), "lineage cards must use pan-invariant world-space stable layout across L1/L2/L3");
+        assert!(html.contains("linCardDims"), "lineage L1/L2/L3 nodes must share unified ontology card geometry");
+        assert!(html.contains("function isGovEnglishLocale"), "governance frameworks must respect ko/en user locale preference");
+        assert!(html.contains("rationale_ko"), "governance frameworks must consume Korean rationale_ko in Korean locale");
+        assert!(html.contains("purpose_ko"), "security analysis components must consume Korean purpose_ko in Korean locale");
         Ok(())
     }
 

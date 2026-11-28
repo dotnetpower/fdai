@@ -1999,6 +1999,168 @@ mod tests {
         assert!(!rep_serialized.contains("prod-data-platform"));
         assert!(!rep_serialized.contains("sec-shared-hub"));
 
+        // 8. Audit server-side agent filter (Korean alias + raw actor)
+        let (st_ag, b_ag) =
+            fetch_body(&app, "/api/v4/evidence/audit?limit=10&agent=Odin").await?;
+        assert_eq!(st_ag, StatusCode::OK);
+        let aud_ag: Value = serde_json::from_slice(&b_ag)?;
+        assert_eq!(aud_ag.get("measurement_status"), Some(&json!("measured")));
+
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
+        // 1. RCA incident text humanization converts raw English/resource prefixes cleanly
+        let ko_restart = crate::repos::evidence::humanize_incident_text_ko(
+            "Elevated container restart rate on resource:compute/vm/prod-worker-01",
+        );
+        assert!(ko_restart.contains("컨테이너 재시작"), "got: {ko_restart}");
+        assert!(!ko_restart.contains("resource:"), "raw prefix leaked: {ko_restart}");
+
+        let ko_drift = crate::repos::evidence::humanize_incident_text_ko(
+            "Configuration baseline drift reconciled on resource:compute/vm/vm-02",
+        );
+        assert!(ko_drift.contains("기준선 편차"), "got: {ko_drift}");
+        assert!(!ko_drift.contains("resource:"), "raw prefix leaked: {ko_drift}");
+
+        // 2. Template uses shared Calm Slate primitives & zero innerHTML / zero colored rails
+        assert!(!TEMPLATE.contains(".innerHTML"), "innerHTML must remain 0");
+        assert!(TEMPLATE.contains("aud-table-wrap cs-table-sticky"), "audit sticky table class missing");
+        assert!(TEMPLATE.contains("id=\"evAuditBackdrop\""), "audit drawer backdrop missing");
+        assert!(TEMPLATE.contains("id=\"evAuditDiffSection\""), "audit conditional diff section missing");
+        assert!(TEMPLATE.contains("ev-lifecycle-bar cs-stepper"), "trace shared cs-stepper missing");
+        assert!(TEMPLATE.contains("id=\"evTraceLookupReset\""), "trace lookup reset button missing");
+        assert!(TEMPLATE.contains("viewBox: \"0 0 760 204\""), "RCA expanded 760x204 non-overlapping SVG viewBox missing");
+        assert!(TEMPLATE.contains("details.drawer-tech-details:not([open]) > :not(summary)"), "closed details overlap guard missing");
+        assert!(TEMPLATE.contains("ev-wf-label-copy"), "trace 2-line non-clipping waterfall label missing");
+        assert!(TEMPLATE.contains("cs-status-inline"), "audit badge-diet shared .cs-status-inline missing");
+        assert!(TEMPLATE.contains("cs-subpanel"), "flattened shared .cs-subpanel missing");
+        assert!(TEMPLATE.contains("limit=25"), "audit 25-row initial DOM diet limit missing");
+        assert!(TEMPLATE.contains("id=\"evAuditExportMenu\""), "audit grouped export action menu missing");
+        assert!(TEMPLATE.contains("id=\"evTraceShareMenu\""), "trace grouped share action menu missing");
+        assert!(TEMPLATE.contains("id=\"evAuditLeadSummary\""), "audit 3-second lead summary missing");
+        assert!(TEMPLATE.contains(".aud-table-wrap.cs-table-sticky"), "audit pager non-overlap override missing");
+        assert!(TEMPLATE.contains("function hzClean("), "cleanParens helper missing");
+        assert!(TEMPLATE.contains("function hzShortSub("), "shortSubscription helper missing");
+        assert!(TEMPLATE.contains("function hzShortResId("), "shortResourceId helper missing");
+        assert!(TEMPLATE.contains("new AbortController()"), "Wave 4 AbortController fetch cancellation missing");
+        assert!(TEMPLATE.contains("bindAuditTableDelegation"), "Wave 4 audit table event delegation missing");
+        assert!(TEMPLATE.contains("document.hidden"), "Wave 4 background tab power-save guard missing");
+        assert!(TEMPLATE.contains("visibilitychange"), "Wave 4 visibilitychange resume listener missing");
+        assert!(TEMPLATE.contains("function debounce("), "Wave 4 unified 250ms debounce helper missing");
+        assert!(TEMPLATE.contains("{ passive: true }"), "Wave 4 passive resize listener missing");
+        assert!(TEMPLATE.contains("id=\"evAuditSeverity\""), "Wave 5 audit severity composite filter missing");
+        assert!(TEMPLATE.contains("data-sort-key=\"time\""), "Wave 5 audit sortable table header missing");
+        assert!(TEMPLATE.contains("id=\"evRepTableEl\""), "Wave 5 reports sortable table missing");
+        assert!(TEMPLATE.contains("id=\"evTraceLookupHint\""), "Wave 5 trace inline validation hint missing");
+        assert!(TEMPLATE.contains("function flashButtonFeedback("), "Wave 5 copy/export micro-feedback missing");
+        assert!(TEMPLATE.contains("function saveEvidenceUiPrefs("), "Wave 5 sessionStorage preference persistence missing");
+        assert!(TEMPLATE.contains("panelReqGen"), "Wave 5 per-panel monotonic race guard missing");
+        assert!(TEMPLATE.contains("cs-dr-section"), "Wave 6 5-block drawer structure missing");
+        assert!(TEMPLATE.contains("id=\"evAuditOpenHil\""), "Wave 6 audit->hil-queue cross journey missing");
+        assert!(TEMPLATE.contains("id=\"evAuditOpenIncident\""), "Wave 6 audit->incidents cross journey missing");
+        assert!(TEMPLATE.contains("id=\"evRepCrossLinks\""), "Wave 6 reports cross journey links missing");
+        assert!(TEMPLATE.contains("buildEvidenceChatContextPrompt"), "Wave 6 AI chat context injection missing");
+        assert!(TEMPLATE.contains("closeAuditDrawerAndClearUrl"), "Wave 6 unified drawer close + URL cleanup missing");
+        assert!(TEMPLATE.contains("ev-wf-legend"), "Wave 7 waterfall legend missing");
+        assert!(TEMPLATE.contains("id=\"evAuditRatioBar\""), "Wave 7 audit ratio visualization bar missing");
+        assert!(TEMPLATE.contains("cs-track-unmeasured"), "Wave 7 unmeasured track visualization missing");
+        assert!(TEMPLATE.contains("evUnmeasuredHatch"), "Wave 7 SVG unmeasured hatch pattern missing");
+        assert!(TEMPLATE.contains("handleReportChartBarActivate"), "Wave 7 report chart click linkage missing");
+        assert!(TEMPLATE.contains("shape-rendering: geometricPrecision"), "Wave 7 crisp SVG rendering missing");
+        assert!(TEMPLATE.contains("id=\"evAuditRefreshBtn\""), "Wave 8 manual audit refresh button missing");
+        assert!(TEMPLATE.contains("function makeEmptyStateCard("), "Wave 8 unified .cs-empty-state builder missing");
+        assert!(TEMPLATE.contains("function setPanelBusy("), "Wave 8 aria-busy loading feedback helper missing");
+        assert!(TEMPLATE.contains("function switchToSamplePreview("), "Wave 8 1-click sample preview helper missing");
+        assert!(TEMPLATE.contains("function resetAllEvidenceFiltersForModeSwitch("), "Wave 8 Live/Sample mode isolation reset missing");
+        assert!(TEMPLATE.contains(":root[data-theme=\"dark\"] .ev-toast"), "Wave 9 dark mode polish missing");
+        assert!(TEMPLATE.contains(":root[data-reduced-motion=\"true\"]"), "Wave 9 data-reduced-motion support missing");
+        assert!(TEMPLATE.contains("prefers-reduced-motion: reduce"), "Wave 9 OS reduced-motion media query missing");
+        assert!(TEMPLATE.contains("@media (max-width: 1320px)"), "Wave 9 1280px laptop responsive rules missing");
+        assert!(TEMPLATE.contains("display: table-header-group"), "Wave 9 reports print table header repeat missing");
+        assert!(TEMPLATE.contains("function prefersReducedMotion("), "Wave 9 JS reduced-motion helper missing");
+        assert!(TEMPLATE.contains("id=\"evBeEmptyUnified\""), "browser-evidence unified .cs-empty-state missing");
+
+        // 2c. Subscription UUID scope shortening removes raw scope UUIDs from primary labels
+        let short_sub = crate::repos::evidence::short_scope_label_ko("scope-660b8681-4f3b-4d02-a1b2-998877665544");
+        assert!(short_sub.starts_with("구독 660b86"), "got: {short_sub}");
+        assert!(!short_sub.contains("scope-"), "raw scope- prefix leaked: {short_sub}");
+        assert!(TEMPLATE.contains("id=\"evBeReset\""), "browser-evidence always-available reset button missing");
+        assert!(TEMPLATE.contains("id=\"evConvIncidentTitle\""), "conversation-search honest incident/delivery title missing");
+        assert!(TEMPLATE.contains("class=\"cs-action-menu\" id=\"evRepExportMenu\""), "reports shared .cs-action-menu missing");
+        assert!(TEMPLATE.contains("id=\"evRepMetricsCard\""), "reports duplicate-suppression metrics card id missing");
+        assert!(TEMPLATE.contains("id=\"evRepSearchClear\""), "reports search clear button missing");
+
+        // 2b. Trace correlation/step humanization removes raw IDs/machine step names
+        let corr_ko = crate::repos::evidence::humanize_trace_corr_ko("corr-arch-review-002");
+        assert!(corr_ko.contains("아키텍처 검토"), "got: {corr_ko}");
+        assert!(!corr_ko.contains("corr-"), "raw corr- prefix leaked: {corr_ko}");
+        let step_ko = crate::repos::evidence::humanize_step_id_ko("production_deploy_approval");
+        assert_eq!(step_ko, "운영 배포 승인");
+
+        // 3. Audit ?agent= API query validation passes through cleanly
+        let app = build_router(test_state("http://127.0.0.1:1".to_string()));
+        let (st, bytes) = fetch_body(&app, "/api/v4/evidence/audit?agent=Heimdall&limit=10").await?;
+        assert_eq!(st, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body.get("domain"), Some(&json!("evidence")));
+        Ok(())
+    }
+
+    #[test]
+    fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
+        // R093: Zero XSS sinks anywhere in evidence.html
+        for forbidden_xss in [
+            ".innerHTML",
+            ".outerHTML",
+            "insertAdjacentHTML",
+            "document.write(",
+            "eval(",
+            "new Function(",
+            "javascript:",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden_xss),
+                "forbidden XSS sink found in evidence.html: {forbidden_xss}"
+            );
+        }
+
+        // R096 & R099: Zero broken href="#", zero 404 icons, zero dead code
+        for forbidden_dead in [
+            "href=\"#\"",
+            "network-interfaces.svg",
+            "ev-status-inline",
+            "beSearchTimer",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden_dead),
+                "broken link/icon or dead code found in evidence.html: {forbidden_dead}"
+            );
+        }
+
+        // R097: Zero sub-12px screen font sizes
+        for forbidden_small_font in ["font-size: 10.5px", "font-size: 11px", "font-size: 11.5px"] {
+            assert!(
+                !TEMPLATE.contains(forbidden_small_font),
+                "sub-12px typography found in evidence.html: {forbidden_small_font}"
+            );
+        }
+
+        // R091-R094: Interactive manual sync badge, reduced-motion shimmer guard, read-only boundary
+        assert!(TEMPLATE.contains("triggerManualSync"));
+        assert!(TEMPLATE.contains("if (prefersReducedMotion()) return;"));
+        assert!(TEMPLATE.contains("없음 (조회 전용 투영만 렌더링)"));
+        assert!(TEMPLATE.contains("추가 전용 무결성 원장 기반"));
+
+        // Gartner Editorial PDF contract: zero "경영진" in markup, zero rounded boxes in PDF generator, FDAI brand cover
+        let markup_only = TEMPLATE.split("<script>").next().unwrap_or("");
+        assert!(!markup_only.contains("경영진"), "evidence.html markup must not contain '경영진'");
+        assert!(!TEMPLATE.contains("경영진 핵심 결론"), "PDF must not use '경영진 핵심 결론'");
+        assert!(!TEMPLATE.contains("경영진 의사결정"), "PDF must not use '경영진 의사결정'");
+        assert!(!TEMPLATE.contains("경영진 보고서"), "PDF footer must not use '경영진 보고서'");
+        assert!(!TEMPLATE.contains("drawRoundRect"), "editorial PDF must not draw rounded boxes");
+        assert!(TEMPLATE.contains("renderEditorialCoverPage"), "FDAI brand full-bleed cover page missing");
+        assert!(TEMPLATE.contains("/brand/fdai-logo.png"), "FDAI brand logo loader missing");
     }
 }

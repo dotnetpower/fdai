@@ -105,14 +105,44 @@
     tbody.replaceChildren(frag);
   }
 
+  const inflightGetMap = new Map();
+  const shortGetCache = new Map();
+  const SHORT_GET_TTL_MS = 1500;
+
   async function fetchJsonSafe(url, opts) {
-    try {
-      const resp = await fetch(url, Object.assign({ headers: { Accept: "application/json" } }, opts || {}));
-      const data = await resp.json().catch(() => null);
-      return { ok: resp.ok, status: resp.status, data };
-    } catch (_err) {
-      return { ok: false, status: 0, data: null };
+    const o = opts || {};
+    const method = String(o.method || "GET").toUpperCase();
+    const cacheable = method === "GET" && !o.fresh && !o.signal;
+    if (cacheable) {
+      const hit = shortGetCache.get(url);
+      if (hit && (Date.now() - hit.ts) < SHORT_GET_TTL_MS) {
+        return hit.res;
+      }
+      if (inflightGetMap.has(url)) {
+        return inflightGetMap.get(url);
+      }
     }
+    const runner = (async () => {
+      try {
+        const resp = await fetch(url, Object.assign({ headers: { Accept: "application/json" } }, o));
+        const data = await resp.json().catch(() => null);
+        const res = { ok: resp.ok, status: resp.status, data };
+        if (cacheable && res.ok) {
+          shortGetCache.set(url, { ts: Date.now(), res });
+          if (shortGetCache.size > 64) {
+            const firstKey = shortGetCache.keys().next().value;
+            if (firstKey) shortGetCache.delete(firstKey);
+          }
+        }
+        return res;
+      } catch (_err) {
+        return { ok: false, status: 0, data: null };
+      } finally {
+        if (cacheable) inflightGetMap.delete(url);
+      }
+    })();
+    if (cacheable) inflightGetMap.set(url, runner);
+    return runner;
   }
 
   async function hydratePanel(panelId, queryParams) {
@@ -293,12 +323,74 @@
   let globalAgeTimer = null;
   const pulseListeners = new Set();
 
+  const HEARTBEAT_SVG_NS = "http://www.w3.org/2000/svg";
+  const HEARTBEAT_PATHS = {
+    live: "M 0 12 L 10 12 L 13 10.2 L 16 12 L 20 12 L 22.5 14.5 L 26 3.5 L 29.5 18.5 L 32.5 12 L 36 12 L 39 9.2 L 42.5 12 L 60 12",
+    connecting: "M 0 12 Q 15 9.5 30 12 T 60 12",
+    paused: "M 0 12 L 23 12 M 37 12 L 60 12",
+    offline: "M 0 12 L 23 12 M 37 12 L 60 12",
+  };
+
   function formatAgeKo(rxMs) {
     if (!rxMs) return "연결 중";
     const sec = Math.max(0, Math.floor((Date.now() - rxMs) / 1000));
-    if (sec <= 2) return "방금 전";
     if (sec < 60) return sec + "초 전";
-    return Math.floor(sec / 60) + "분 전";
+    const min = Math.floor(sec / 60);
+    const rem = sec % 60;
+    if (min < 60) return rem > 0 ? (min + "분 " + rem + "초 전") : (min + "분 전");
+    return Math.floor(min / 60) + "시간 전";
+  }
+
+  function createHeartbeatSvg() {
+    const svg = document.createElementNS(HEARTBEAT_SVG_NS, "svg");
+    svg.setAttribute("class", "fdai-heartbeat-svg");
+    svg.setAttribute("viewBox", "0 0 60 22");
+    svg.setAttribute("width", "58");
+    svg.setAttribute("height", "22");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+
+    const base = document.createElementNS(HEARTBEAT_SVG_NS, "line");
+    base.setAttribute("class", "fdai-heartbeat-baseline");
+    base.setAttribute("x1", "0");
+    base.setAttribute("y1", "12");
+    base.setAttribute("x2", "60");
+    base.setAttribute("y2", "12");
+
+    const traceBg = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    traceBg.setAttribute("class", "fdai-heartbeat-trace-bg");
+    traceBg.setAttribute("pathLength", "100");
+    traceBg.setAttribute("d", HEARTBEAT_PATHS.connecting);
+
+    const trace = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    trace.setAttribute("class", "fdai-heartbeat-trace");
+    trace.setAttribute("pathLength", "100");
+    trace.setAttribute("d", HEARTBEAT_PATHS.connecting);
+
+    const pauseGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    pauseGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-pause");
+    pauseGlyph.setAttribute("d", "M 27.5 8 L 27.5 16 M 32.5 8 L 32.5 16");
+
+    const offlineGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    offlineGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-offline");
+    offlineGlyph.setAttribute("d", "M 27 9 L 33 15 M 33 9 L 27 15");
+
+    svg.append(base, traceBg, trace, pauseGlyph, offlineGlyph);
+    return svg;
+  }
+
+  function setHeartbeatWaveState(pill, state) {
+    if (!pill) return;
+    pill.classList.toggle("is-connecting", state === "connecting");
+    pill.classList.toggle("is-paused", state === "paused");
+    pill.classList.toggle("is-offline", state === "offline");
+    if (pill.dataset.hbState === state) return;
+    pill.dataset.hbState = state;
+    const d = HEARTBEAT_PATHS[state] || HEARTBEAT_PATHS.live;
+    const traceBg = pill.querySelector(".fdai-heartbeat-trace-bg");
+    const trace = pill.querySelector(".fdai-heartbeat-trace");
+    if (traceBg) traceBg.setAttribute("d", d);
+    if (trace) trace.setAttribute("d", d);
   }
 
   function ensureGlobalPulsePill() {
@@ -309,17 +401,27 @@
     pill = document.createElement("button");
     pill.type = "button";
     pill.id = "fdaiGlobalLivePulse";
-    pill.className = "fdai-live-pulse-pill";
+    pill.className = "fdai-live-pulse-pill fdai-heartbeat-indicator is-connecting";
     pill.setAttribute("aria-live", "polite");
-    pill.setAttribute("data-ut-title", "실시간 PostgreSQL 감지 펄스 (/api/v4/live/pulse)");
-    pill.setAttribute("data-ut-body", "4초 간격으로 감사 원장, 온톨로지 계통 워터마크, 인시던트, 승인 대기열의 변화를 실시간 감지합니다. 클릭 시 일시정지/재개.");
-    pill.setAttribute("data-ut-tone", "live");
-    const dot = document.createElement("span");
-    dot.className = "fdai-live-pulse-dot";
+    pill.setAttribute("aria-pressed", "false");
+    pill.setAttribute("aria-label", "실시간 연결 확인 중");
+    pill.setAttribute("data-ut-title", "실시간 연결 확인 중");
+    pill.setAttribute("data-ut-val", "대기 중");
+    pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.");
+    pill.setAttribute("data-ut-meta", "4초 간격 자동 갱신 · 클릭 시 일시정지");
+    pill.setAttribute("data-ut-tone", "neutral");
+    const svg = createHeartbeatSvg();
+    const deltaDot = document.createElement("span");
+    deltaDot.id = "fdaiGlobalLivePulseDelta";
+    deltaDot.className = "fdai-heartbeat-delta-dot";
+    deltaDot.hidden = true;
     const lbl = document.createElement("span");
     lbl.id = "fdaiGlobalLivePulseLabel";
-    lbl.textContent = "실시간 감지 연결 중";
-    pill.append(dot, lbl);
+    lbl.className = "cs-sr-only";
+    lbl.textContent = "실시간 연결 확인 중";
+    pill.append(svg, deltaDot, lbl);
+    pill.addEventListener("pointerenter", () => renderGlobalPulsePill());
+    pill.addEventListener("focus", () => renderGlobalPulsePill());
     pill.addEventListener("click", () => {
       globalPulsePaused = !globalPulsePaused;
       if (globalPulsePaused) {
@@ -601,6 +703,167 @@
     return raw ? String(raw) : "미측정";
   }
 
+  function humanizeCron(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "일정 미설정";
+    const parts = s.split(/\s+/);
+    if (parts.length !== 5) return s;
+    const [min, hour, dom, mon, dow] = parts;
+    if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") return "매분 실행";
+    if (/^\*\/(\d+)$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      return `매 ${RegExp.$1}분마다`;
+    }
+    if (/^\d+$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      return min === "0" ? "매시간 정각" : `매시간 ${min}분`;
+    }
+    if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
+      const hh = String(Number(hour)).padStart(2, "0");
+      const mm = String(Number(min)).padStart(2, "0");
+      if (dow === "*") return `매일 ${hh}:${mm} (UTC)`;
+      if (dow === "1-5") return `평일 ${hh}:${mm} (UTC)`;
+      const dowMap = { "0": "일", "1": "월", "2": "화", "3": "수", "4": "목", "5": "금", "6": "토", "7": "일" };
+      if (dowMap[dow]) return `매주 ${dowMap[dow]}요일 ${hh}:${mm} (UTC)`;
+    }
+    return s;
+  }
+
+  function humanizeShortSubscription(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "구독 미지정";
+    const m = s.match(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    if (m) return `구독 ${m[1]}…`;
+    if (s.length > 18) return `${s.slice(0, 12)}…`;
+    return s;
+  }
+
+  function cleanParens(raw) {
+    let s = String(raw || "");
+    // Collapse redundant outer parens wrapping inner parens: "(가상 머신 (VM))" -> "가상 머신 (VM)"
+    s = s.replace(/\(([^()]*\([^()]+\)[^()]*)\)/g, "$1");
+    // Ensure consistent spacing before parenthetical English tags: "모의 실행(Shadow)" -> "모의 실행 (Shadow)"
+    s = s.replace(/([가-힣])\(([A-Za-z])/g, "$1 ($2");
+    return s.replace(/\s{2,}/g, " ").trim();
+  }
+
+  function shortResourceId(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    // Collapse long 24+ hex hash chunks in Azure disk/worker names
+    const collapsed = s.replace(/([a-z0-9-]+?)[-_]([0-9a-f]{16,})([_-][a-z0-9-]+)?/gi, (_m, pre, _h, post) => {
+      return `${pre}…${post ? post.replace(/^[_-]/, "") : ""}`;
+    });
+    return collapsed.length > 42 ? `${collapsed.slice(0, 26)}…${collapsed.slice(-10)}` : collapsed;
+  }
+
+  const BROWSER_PREFS_KEY = "fdai-console-browser-prefs";
+  function readBrowserPrefs() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_e) {
+      return {};
+    }
+  }
+  function applyBrowserPrefs(prefs) {
+    const p = prefs || readBrowserPrefs();
+    const root = document.documentElement;
+    if (typeof p.reducedMotion === "boolean") {
+      if (p.reducedMotion) root.setAttribute("data-reduced-motion", "true");
+      else root.removeAttribute("data-reduced-motion");
+    }
+    if (typeof p.lang === "string" && (p.lang === "ko" || p.lang === "en")) {
+      root.lang = p.lang;
+    }
+  }
+  function writeBrowserPrefs(patch) {
+    const next = Object.assign({}, readBrowserPrefs(), patch || {});
+    try { localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(next)); } catch (_e) {}
+    applyBrowserPrefs(next);
+    window.dispatchEvent(new CustomEvent("fdai:browser-prefs-change", { detail: next }));
+    return next;
+  }
+  applyBrowserPrefs();
+  window.fdaiV4Prefs = {
+    key: BROWSER_PREFS_KEY,
+    get: readBrowserPrefs,
+    set: writeBrowserPrefs,
+    apply: applyBrowserPrefs,
+  };
+
+  function humanizeObjectType(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "객체";
+    const map = {
+      Resource: "클라우드 리소스",
+      Workload: "워크로드",
+      Subscription: "구독",
+      ResourceGroup: "리소스 그룹",
+      Incident: "장애 인시던트",
+      Alert: "운영 알림",
+      Rule: "운영 규칙",
+      Policy: "거버넌스 정책",
+      Approval: "승인 요청",
+      Authorization: "권한 부여",
+      AuthorizationObject: "권한 부여 객체",
+      AccessGrant: "접근 권한 부여",
+      ConfigurationBaseline: "설정 기준선",
+      ConfigurationDrift: "설정 이탈",
+      AuditEntry: "감사 기록",
+      Workflow: "자동화 워크플로",
+      ActionType: "작업 유형",
+      KnowledgeDocument: "운영 지식 문서",
+      Evidence: "증거 아티팩트",
+    };
+    if (map[s]) return map[s];
+    const clean = s.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ");
+    return map[clean.replace(/\s+/g, "")] || clean;
+  }
+
+  function humanizeLinkType(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "연결";
+    const key = s.toLowerCase().replace(/[\s-]+/g, "_");
+    const map = {
+      belongs_to: "소속됨",
+      contains: "포함",
+      depends_on: "의존",
+      connects_to: "연결됨",
+      routes_to: "트래픽 전달",
+      attached_to: "연결 부착",
+      attests_grant: "권한 검증",
+      based_on: "근거 기반",
+      evaluates: "규칙 평가",
+      governs: "정책 적용",
+      targets: "대상 지정",
+      triggers: "트리거",
+      mitigates: "완화 조치",
+      protected_by: "보안 보호",
+      monitors: "모니터링",
+      ontology_link: "온톨로지 연결",
+    };
+    return map[key] || s.replace(/[_-]+/g, " ");
+  }
+
+  function humanizeWorkflowName(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "자동화 작업";
+    const key = s.toLowerCase().replace(/\.v\d[\w.-]*\.ya?ml$/i, "").replace(/\.ya?ml$/i, "");
+    const map = {
+      "blast-radius-gated-service-restart": "영향 반경 제한 서비스 재시작",
+      "change-risk-gated-scale-in": "변경 위험 심사 축소",
+      "alert-routing-change": "알림 라우팅 변경",
+      "alert-evaluation-change": "알림 평가 기준 변경",
+      "architecture-review": "아키텍처 검토",
+      "chaos-detection-validation": "카오스 탐지 검증",
+      "inventory-snapshot": "인벤토리 스냅샷 수집",
+      "cost-governance-analytics": "비용 거버넌스 분석",
+      "configuration-remediation": "설정 이탈 시정",
+      "certificate-rotation": "인증서 교체",
+      "rollback-rehearsal": "롤백 사전 리허설",
+    };
+    return map[key] || s.replace(/[-_]+/g, " ");
+  }
+
   window.fdaiV4Humanize = {
     resourceType: humanizeResourceType,
     action: humanizeAction,
@@ -613,12 +876,25 @@
     timestamp: humanizeTimestamp,
     localClock: humanizeLocalClock,
     eventSummary: humanizeEventSummary,
+    cron: humanizeCron,
+    shortSubscription: humanizeShortSubscription,
+    cleanParens,
+    shortResourceId,
+    objectType: humanizeObjectType,
+    linkType: humanizeLinkType,
+    workflowName: humanizeWorkflowName,
   };
 
   function renderGlobalPulsePill() {
     const pill = ensureGlobalPulsePill();
     if (!pill) return;
     const lbl = document.getElementById("fdaiGlobalLivePulseLabel");
+    const deltaDot = document.getElementById("fdaiGlobalLivePulseDelta");
+    const refreshTip = () => {
+      if (window.fdaiTip && typeof window.fdaiTip.refresh === "function") {
+        window.fdaiTip.refresh(pill);
+      }
+    };
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
@@ -628,37 +904,83 @@
       return;
     }
     pill.hidden = false;
-    pill.classList.toggle("is-paused", globalPulsePaused);
+    pill.setAttribute("aria-pressed", String(globalPulsePaused));
     if (globalPulsePaused) {
-      if (lbl) lbl.textContent = "실시간 동기화 일시정지";
+      setHeartbeatWaveState(pill, "paused");
+      if (deltaDot) deltaDot.hidden = true;
+      const pausedAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 마지막 갱신") : "일시정지";
+      const sr = "실시간 동기화 일시정지 · " + pausedAge;
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 동기화 일시정지");
+      pill.setAttribute("data-ut-val", pausedAge);
+      pill.setAttribute(
+        "data-ut-body",
+        globalLastPulseRxAt
+          ? (formatAgeKo(globalLastPulseRxAt) + "에 마지막으로 갱신되었습니다. 클릭하면 실시간 동기화를 재개합니다.")
+          : "실시간 감지가 일시정지되었습니다. 클릭하면 실시간 동기화를 재개합니다."
+      );
+      pill.setAttribute("data-ut-meta", "클릭 시 실시간 동기화 재개");
+      pill.setAttribute("data-ut-tone", "neutral");
+      refreshTip();
       return;
     }
     if (!globalLastPulse) {
-      pill.classList.remove("is-offline");
-      if (lbl) lbl.textContent = "실시간 연결 확인 중";
+      setHeartbeatWaveState(pill, "connecting");
+      if (deltaDot) deltaDot.hidden = true;
+      const sr = "실시간 연결 확인 중";
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 연결 확인 중");
+      pill.setAttribute("data-ut-val", "대기 중");
+      pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.");
+      pill.setAttribute("data-ut-meta", "4초 간격 자동 갱신 · 클릭 시 일시정지");
+      pill.setAttribute("data-ut-tone", "neutral");
+      refreshTip();
       return;
     }
     const measured = globalLastPulse.measurement_status === "measured";
-    pill.classList.toggle("is-offline", !measured);
     if (!measured) {
-      if (lbl) lbl.textContent = "실시간 미연결";
+      setHeartbeatWaveState(pill, "offline");
+      if (deltaDot) deltaDot.hidden = true;
+      const offAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 확인") : "미연결";
+      const sr = "실시간 미연결 · " + offAge;
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 미연결");
+      pill.setAttribute("data-ut-val", offAge);
+      pill.setAttribute(
+        "data-ut-body",
+        "실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요."
+      );
+      pill.setAttribute("data-ut-meta", "클릭 시 일시정지/재개");
+      pill.setAttribute("data-ut-tone", "sre");
+      refreshTip();
       return;
     }
+    setHeartbeatWaveState(pill, "live");
     const seq = globalLastPulse.audit_latest_seq || 0;
     const age = formatAgeKo(globalLastPulseRxAt);
     const delta = globalLastPulse.delta_audit || 0;
+    if (deltaDot) deltaDot.hidden = !(delta > 0);
     const deltaTxt = delta > 0 ? (" · 새 기록 +" + delta + "건") : "";
-    if (lbl) lbl.textContent = "실시간 연결됨" + deltaTxt + " · " + age;
+    const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt;
+    if (lbl) lbl.textContent = sr;
+    pill.setAttribute("aria-label", sr);
     const lat = globalLastPulse.db_latency_ms != null ? (globalLastPulse.db_latency_ms + "ms") : "—";
     const resTotal = globalLastPulse.ontology_resources_total != null ? Number(globalLastPulse.ontology_resources_total).toLocaleString() : "—";
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";
-    pill.setAttribute("data-ut-title", "실시간 운영 원장 동기화 상태");
+    pill.setAttribute("data-ut-title", "실시간 연결됨");
+    pill.setAttribute("data-ut-val", age + " 갱신");
     pill.setAttribute(
       "data-ut-body",
-      "관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo + " (기술 정보: 원장 #" + seq + ", DB 응답 " + lat + " · 클릭 시 일시정지/재개)"
+      age + "에 갱신되었습니다" + deltaTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
     );
+    pill.setAttribute("data-ut-meta", "원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개");
+    pill.setAttribute("data-ut-tone", "live");
+    refreshTip();
   }
 
   function stopGlobalLivePulse() {

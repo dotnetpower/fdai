@@ -531,11 +531,12 @@ pub struct ConfiguredDeploymentPlan {
 }
 
 /// Safe identifier check blocking HCL/shell/log injection (`\n`, `"`, `{`, `}`, `$`, whitespace, control chars).
+/// Allows up to 512 bytes to accommodate full Azure ARM resource IDs.
 #[must_use]
 pub fn is_safe_hcl_identifier(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty()
-        && bytes.len() <= 128
+        && bytes.len() <= 512
         && !value.contains("..")
         && bytes.iter().all(|b| {
             b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b':' | b'/')

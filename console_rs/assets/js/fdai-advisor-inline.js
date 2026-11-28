@@ -604,55 +604,152 @@
       wireGovCardDrawerBridge(govCard);
     }
 
-    // 1b. Attach full-width compact inline disclosure below the existing dashboard grid (zero disruption to 2-column chart layout)
+    // 1b. Mount Well-Architected advisor summary inside dashboard right rail (#ovDashAdvisorSlot) when available, else fallback below dashboard grid
+    const railSlot = panel.querySelector("#ovDashAdvisorSlot");
     let box = panel.querySelector("#advDashInlineMount");
     if (!box) {
       box = document.createElement("details");
       box.id = "advDashInlineMount";
       box.className = "adv-inline-disclosure";
-      box.style.gridColumn = "1 / -1";
-      panel.appendChild(box);
+      if (railSlot) {
+        box.open = true;
+        railSlot.appendChild(box);
+      } else {
+        box.style.gridColumn = "1 / -1";
+        panel.appendChild(box);
+      }
+    } else if (railSlot && box.parentElement !== railSlot) {
+      box.style.gridColumn = "";
+      box.open = true;
+      railSlot.appendChild(box);
     }
     const s = data.summary || {};
     const pills = (data.pillars || [])
-      .map((p) => `<a class="adv-pill" href="/governance/rules?adv_pillar=${encodeURIComponent(p.pillar)}" onclick="event.stopPropagation();">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
+      .map((p) => `<a class="adv-pill" href="/governance/rules?adv_pillar=${encodeURIComponent(p.pillar)}" onclick="event.stopPropagation();"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
       .join(" ");
-    const qw = data.quick_wins || [];
+    const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
     const shNote = data.service_health_status?.state === "not-measured"
-      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(data.service_health_status.message || "")}">Service Health: 미측정</span>`
+      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(data.service_health_status.message || "")}"><span>Service Health</span><strong>미측정</strong></span>`
       : "";
-    box.innerHTML = `
-      <summary>
-        <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
-        <span class="adv-inline-bar">${pills} ${shNote}</span>
-      </summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-bar" style="justify-content:space-between;">
-          <span style="font-size:12.5px;color:var(--cs-text-soft);">Odin·Njord·Freyr 선별 우선 개선 항목(클릭 시 4-상태·근거·15-에이전트 Review+Fix 드로어)</span>
-          <div class="adv-inline-bar">
+    if (railSlot) {
+      const shortPillarLabel = (p) => {
+        const key = String(p.pillar || "").toLowerCase();
+        if (key === "cost") return "비용";
+        if (key === "security") return "보안";
+        if (key === "reliability") return "신뢰성";
+        if (key === "operational_excellence") return "운영";
+        if (key === "performance") return "성능";
+        return String(p.label_ko || key).slice(0, 4);
+      };
+      const CIRC = 2 * Math.PI * 16; // ~100.53
+      const buildRingItem = ({ href, shortLbl, fullTitle, scorePct, measured, activeCnt, evalCnt, bodyText, tone, metaText }) => {
+        const pct = measured && typeof scorePct === "number" ? Math.max(0, Math.min(100, scorePct)) : 0;
+        const dashOffset = (CIRC * (1 - pct / 100)).toFixed(2);
+        const strokeColor = !measured
+          ? "var(--cs-hairline)"
+          : pct >= 70
+            ? "var(--sig-live)"
+            : pct >= 40
+              ? "var(--sig-auto)"
+              : "var(--sig-sre)";
+        const centerTxt = measured ? `${Math.round(pct)}%` : "—";
+        const valText = measured ? `${scorePct}%` : "미측정";
+        const defaultBody = measured
+          ? `${fullTitle} 실측 포스처 점수 ${scorePct}%${typeof activeCnt === "number" ? ` · 개선 권장 ${activeCnt}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${evalCnt}건)` : ""}`
+          : (bodyText || "연결된 실측 수집기가 없어 미측정 상태로 표시합니다 (0 대체 금지).");
+        const tag = href ? "a" : "div";
+        const hrefAttr = href ? ` href="${href}" onclick="event.stopPropagation();"` : ` tabindex="0" role="note"`;
+        return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
+          <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
+            <circle cx="22" cy="22" r="16" fill="none" stroke="var(--cs-hairline-soft)" stroke-width="3.6"${measured ? "" : ' stroke-dasharray="3 3"'} />
+            ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
+            <text x="22" y="22.5" text-anchor="middle" dominant-baseline="central" class="adv-ring-val">${esc(centerTxt)}</text>
+          </svg>
+          <span class="adv-ring-lbl">${esc(shortLbl)}</span>
+        </${tag}>`;
+      };
+      const pillarRings = (data.pillars || []).map((p) => buildRingItem({
+        href: `/governance/rules?adv_pillar=${encodeURIComponent(p.pillar)}`,
+        shortLbl: shortPillarLabel(p),
+        fullTitle: `Well-Architected · ${p.label_ko}`,
+        scorePct: p.score_pct,
+        measured: Boolean(p.measured),
+        activeCnt: p.active_recommendations,
+        evalCnt: p.evaluated_count,
+      }));
+      if (data.service_health_status?.state === "not-measured") {
+        pillarRings.push(buildRingItem({
+          href: "",
+          shortLbl: "Health",
+          fullTitle: "Azure Service Health",
+          scorePct: null,
+          measured: false,
+          bodyText: data.service_health_status.message || "Service Health 상태가 미수집되어 0이나 정상으로 대체하지 않고 미측정으로 분리 표시합니다.",
+          tone: "auto",
+          metaText: "미측정 · 0 대체 금지",
+        }));
+      }
+      box.innerHTML = `
+        <summary>
+          <span>Well-Architected 개선 권장</span>
+          <span class="disc-meta">${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
+        </summary>
+        <div class="adv-inline-body">
+          <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
+          <div class="adv-rail-qw-list">
+            ${qw.length ? qw.map((r) => `
+              <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}">
+                <span class="adv-rail-qw-title">${esc(r.title_ko)}</span>
+                <span class="adv-rail-qw-meta">
+                  <span>${esc(r.pillar_label_ko)} · ${r.active_count}/${r.total_evaluated}</span>
+                  <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+                </span>
+              </button>
+            `).join("") : `<div style="font-size:12px;color:var(--cs-text-soft);padding:6px 2px;">활성 Quick-Win 없음 또는 미측정 상태</div>`}
+          </div>
+          <div class="adv-inline-bar" style="justify-content:space-between;padding-top:2px;">
             <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-            <a class="cs-btn cs-btn-sm" href="/governance/rules">전체 32규칙 · 은퇴 →</a>
-            <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            <div class="adv-inline-bar">
+              <a class="cs-btn cs-btn-sm" href="/governance/rules">전체 32규칙 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            </div>
           </div>
         </div>
-        <div class="adv-inline-table-wrap">
-          <table class="adv-inline-table">
-            <thead><tr><th>권장사항 (Quick-Win Top 4)</th><th>필러 · 담당</th><th>활성 리소스</th><th>점수 상승</th><th>비용 파급 / 추정 절감</th></tr></thead>
-            <tbody>
-              ${qw.length ? qw.map((r) => `
-                <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                  <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-                  <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
-                  <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
-                  <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
-                  <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
-                </tr>
-              `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
-            </tbody>
-          </table>
+      `;
+    } else {
+      box.innerHTML = `
+        <summary>
+          <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
+          <span class="adv-inline-bar">${pills} ${shNote}</span>
+        </summary>
+        <div class="adv-inline-body">
+          <div class="adv-inline-bar" style="justify-content:space-between;">
+            <span style="font-size:12.5px;color:var(--cs-text-soft);">Odin·Njord·Freyr 선별 우선 개선 항목(클릭 시 4-상태·근거·15-에이전트 Review+Fix 드로어)</span>
+            <div class="adv-inline-bar">
+              <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
+              <a class="cs-btn cs-btn-sm" href="/governance/rules">전체 32규칙 · 은퇴 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            </div>
+          </div>
+          <div class="adv-inline-table-wrap">
+            <table class="adv-inline-table">
+              <thead><tr><th>권장사항 (Quick-Win Top 4)</th><th>필러 · 담당</th><th>활성 리소스</th><th>점수 상승</th><th>비용 파급 / 추정 절감</th></tr></thead>
+              <tbody>
+                ${qw.length ? qw.map((r) => `
+                  <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
+                    <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
+                    <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
+                    <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
+                    <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
+                    <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
+                  </tr>
+                `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    }
     bindOpenTriggers(box);
   }
 

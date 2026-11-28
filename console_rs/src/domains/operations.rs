@@ -635,6 +635,12 @@ async fn build_live_stream_payload(
                 "execution_authority": false,
                 "zero_substitution_forbidden": true,
                 "observed_unix_ms": now_unix_ms(),
+                "server_now_utc": db_snap.get("server_now_utc").cloned().unwrap_or_else(|| json!("")),
+                "latest_event_at": db_snap.get("latest_event_at").cloned().unwrap_or_else(|| json!("")),
+                "events_last_1h": db_snap.get("events_last_1h").cloned().unwrap_or_else(|| json!(0)),
+                "events_last_24h": db_snap.get("events_last_24h").cloned().unwrap_or_else(|| json!(0)),
+                "recent_5m_buckets": db_snap.get("recent_5m_buckets").cloned().unwrap_or_else(|| json!([])),
+                "source_health": db_snap.get("source_health").cloned().unwrap_or_else(|| json!([])),
                 "observed_at": db_snap.get("observed_at").cloned().unwrap_or_else(|| json!("")),
                 "db_latency_ms": db_snap.get("db_latency_ms").cloned().unwrap_or(Value::Null),
                 "latest_audit_seq": db_snap.get("latest_audit_seq").cloned().unwrap_or(Value::Null),
@@ -2853,6 +2859,11 @@ mod tests {
             "hil_park:",
             "operational_state_transition_coverage",
             "ProcessStepsWidget",
+            "change_request",
+            "change_window",
+            ">not_measured<",
+            "모의 실행(Shadow)",
+            "실제 적용(Enforce)",
         ] {
             assert!(
                 !TEMPLATE.contains(raw_db_term),
@@ -2863,16 +2874,88 @@ mod tests {
             !TEMPLATE.contains("s.match(/T(\\d{2}:\\d{2}:\\d{2})/)"),
             "shortClock must convert to local timezone instead of slicing raw UTC string"
         );
+        assert!(
+            !TEMPLATE.contains("id=\"liveTickerCard\""),
+            "bottom live ticker card was explicitly removed"
+        );
+        assert!(
+            !TEMPLATE.contains("inspEl.innerHTML"),
+            "workbench inspectors must use fdaiSetInlineInspectorContent/replaceInspectorBody to preserve .cs-float-inline-head"
+        );
+        assert!(
+            !TEMPLATE.contains("font-size: 10px;")
+                && !TEMPLATE.contains("font-size: 10.5px;")
+                && !TEMPLATE.contains("font-size: 11px;")
+                && !TEMPLATE.contains("font-size: 11.5px;")
+                && !TEMPLATE.contains("font-size:11.5px"),
+            "Wave 1 R010 invariant: operations template must enforce minimum font-size >= 12px"
+        );
+        assert!(
+            !TEMPLATE.contains("border: 1px dashed") && !TEMPLATE.contains("border-style: dashed"),
+            "Wave 2 R017 invariant: dashed borders replaced with calm neutral hairlines"
+        );
         for required_hook in [
             "fdaiV4Humanize.localClock",
             "fdaiV4Humanize.ruleId",
             "fdaiV4Humanize.remediationAction",
             "fdaiV4Humanize.severity",
+            "fdaiSetInlineInspectorContent",
+            "mkStatusInline",
+            "cs-status-inline",
+            "LIVE_TILE_INITIAL_LIMIT",
+            "HIL_INITIAL_LIMIT",
+            "BL_PAGE_SIZE",
+            "dr-failover-drill",
+            "planned-vm-start-change",
+            "sgTipMap",
+            "opsDebounce",
+            "opsActiveAbortCtrl",
+            "registerPanelRenderer",
+            "ensurePanelRendered",
+            "lastAqChartSig",
+            "lastProcDagSig",
+            "lastSchedSig",
+            "lastLiveSseFrameSig",
+            "flashBtnFeedback",
+            "saveOpsViewPref",
+            "loadOpsViewPref",
+            "csExportCsvBtn",
+            "vrExportCsvBtn",
+            "blExportCsvBtn",
+            "csResetFiltersBtn",
+            "hilDecisionPreview",
+            "data-sortable",
+            "buildActiveOpsChatContextPrompt",
+            "opsDrawerDismissedAt",
+            "cs-sticky-inspector",
+            "data-no-float-open",
+            "ops-sg-progress-bar",
+            "ops-prov-progress",
+            "cs-track-unmeasured",
+            "ops-responsive-svg",
+            "ops-aq-bar",
+            "cs-empty-state",
+            "opsLiveRetryBtn",
+            "opsTrySampleBtn",
+            "liveRefreshNowBtn",
+            "fdai:data-mode-change",
+            "aria-busy",
+            "@media (max-width: 1024px)",
+            ":root[data-theme=\"dark\"]",
+            "@media (prefers-reduced-motion: reduce)",
+            ":root[data-reduced-motion=\"true\"]",
+            "@media print",
+            "ops-panel-toolbar",
+            "ops-prov-stage-row",
+            "ops-tile-tier-txt",
+            "word-break: keep-all",
             "localTzLabel",
             "fdaiV4Shimmer",
             "markStreaming",
-            "upsertLiveTickerEntries",
             "applyLiveStreamFrameToTiles",
+            "buildLiveTilesFromPayload",
+            "renderLiveSourceHealth",
+            "liveTileSyncNotice",
             "applyDeepLinkSelection",
             "showDeepLinkNotFound",
             "clearAllPanelsForLive",
@@ -2885,10 +2968,54 @@ mod tests {
             "normalizeCsPriority",
             "data-cs-sev=\"undetermined\"",
             "cs-source-viewer",
+            "cs-table-pager",
+            "buildTablePager",
+            "ops-wf-adaptive-grid",
+            "humanizeWorkflowSlug",
+            "humanizeProbeName",
+            "humanizeIncidentText",
+            "cs-subpanel",
+            "ops-sched-axis",
+            "blKpiChips",
+            "liveDataFreshnessBadge",
+            "humanizeAuditAction",
+            "humanizeAuditEventForTicker",
+            "data-hm-now",
+            "is-now-lbl",
+            "isOpsReducedMotion",
+            "liveSseDroppedCount",
+            "PROV_TAB_DEFAULTS",
+            "7대 안전장치",
+            "승인자 ≠ 실행자",
+            "모의 실행 (Shadow)",
+            "실제 적용 (Enforce)",
+            "ops-inc-quickbar",
+            "incQuickInterveneToggle",
+            "incOpenInspectorBtn",
+            "ops-inc-intervene-bar",
         ] {
             assert!(
                 TEMPLATE.contains(required_hook),
                 "missing required hardening hook: {required_hook}"
+            );
+        }
+        for forbidden in [
+            "href=\"#\"",
+            "javascript:",
+            "liveShimmerCursor",
+            "liveTickerCard",
+            "listEl.innerHTML =",
+            "el.innerHTML = PROV_TABS",
+            "detail.replaceChildren(",
+            "pane.replaceChildren(",
+            "meta.replaceChildren(",
+            "insp.replaceChildren(",
+            "모의 실행(Shadow)",
+            "실제 적용(Enforce)",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "Wave 10 zero-defect invariant violated — forbidden pattern found: {forbidden}"
             );
         }
     }

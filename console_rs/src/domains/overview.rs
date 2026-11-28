@@ -144,6 +144,7 @@ fn auth_header(headers: &HeaderMap) -> Option<&str> {
 
 fn sanitize_window(raw: Option<&str>) -> &'static str {
     match raw.map(str::trim) {
+        Some("1m") => "1m",
         Some("1h") => "1h",
         Some("24h") => "24h",
         _ => "15m",
@@ -1850,6 +1851,7 @@ mod tests {
 
     #[test]
     fn overview_query_sanitizers_enforce_allowlists() {
+        assert_eq!(sanitize_window(Some("1m")), "1m");
         assert_eq!(sanitize_window(Some("1h")), "1h");
         assert_eq!(sanitize_window(Some("../etc")), "15m");
         assert_eq!(sanitize_period(Some("90d")), "90d");
@@ -2491,6 +2493,169 @@ mod tests {
         assert_eq!(
             overview_repo::infer_resource_type_from_ref(&extracted, "compute.vm.environment-tag.required"),
             "compute.vm"
+        );
+    }
+
+    #[test]
+    fn overview_repo_humanized_collector_and_source_labels_cover_known_codes() {
+        assert_eq!(overview_repo::collector_status_label_ko("disabled"), "비활성");
+        assert_eq!(overview_repo::collector_status_label_ko("enabled"), "정상 활성");
+        assert_eq!(overview_repo::collector_status_label_ko("completed"), "정상 활성");
+        assert_eq!(overview_repo::collector_status_label_ko("degraded"), "부분 수집");
+        assert_eq!(overview_repo::collector_status_label_ko("unconfigured"), "미설정");
+        assert_eq!(overview_repo::collector_status_label_ko("failed"), "오류");
+        assert_eq!(overview_repo::collector_status_label_ko("unknown_xyz"), "확인 필요");
+
+        assert_eq!(
+            overview_repo::source_label_ko("focus-cost-export"),
+            "Azure 비용 수집기"
+        );
+        assert_eq!(
+            overview_repo::source_label_ko("postgres-llm-invocation"),
+            "AI 호출 기록"
+        );
+        assert_eq!(
+            overview_repo::source_label_ko("postgres-direct"),
+            "실시간 운영 기록"
+        );
+        assert_eq!(overview_repo::source_label_ko("cost-observation"), "비용 관측 기록");
+        assert_eq!(overview_repo::source_label_ko("audit_log"), "감사 기록");
+        assert_eq!(overview_repo::resource_type_label_ko("subscription"), "Azure 구독");
+        assert_eq!(overview_repo::resource_type_label_ko("log workspace"), "로그 분석 작업 영역");
+        assert_eq!(overview_repo::resource_type_label_ko("action group"), "알림 작업 그룹");
+        assert_eq!(overview_repo::resource_type_label_ko("object storage"), "스토리지 계정");
+
+        let (p1, i1, h1) = overview_repo::resolve_audit_deep_link(
+            42,
+            Some("hil-req-77"),
+            "corr-1",
+            "human",
+            "hil.requested",
+        );
+        assert_eq!(p1, "hil-queue");
+        assert_eq!(i1, "hil-req-77");
+        assert_eq!(h1, "/operations/hil-queue?item=hil-req-77");
+
+        let (p2, i2, h2) = overview_repo::resolve_audit_deep_link(
+            43,
+            None,
+            "corr-inc-09",
+            "sre",
+            "incident.detected",
+        );
+        assert_eq!(p2, "incidents");
+        assert_eq!(i2, "corr-inc-09");
+        assert_eq!(h2, "/operations/incidents?item=corr-inc-09");
+
+        let (p3, i3, h3) = overview_repo::resolve_audit_deep_link(
+            44,
+            None,
+            "corr-wf-12",
+            "auto",
+            "workflow.executed",
+        );
+        assert_eq!(p3, "trace");
+        assert_eq!(i3, "corr-wf-12");
+        assert_eq!(h3, "/evidence/trace?item=corr-wf-12");
+
+        let (p4, i4, h4) = overview_repo::resolve_audit_deep_link(
+            45,
+            None,
+            "",
+            "auto",
+            "measurement.control_loop.v1",
+        );
+        assert_eq!(p4, "audit");
+        assert_eq!(i4, "audit:45");
+        assert_eq!(h4, "/evidence/audit?item=audit%3A45");
+    }
+
+    #[test]
+    fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
+        // Wave 1: Closed <details> overlap guard & atomic SVG viewBox reflow helper
+        assert!(TEMPLATE.contains(".ov-res-band:not([open]) > .ov-res-band-body"));
+        assert!(TEMPLATE.contains("function setSvgViewBox("));
+
+        // Wave 2: Cognitive-load diet primitives (inline status, action menu, flat subpanel)
+        assert!(TEMPLATE.contains("cs-status-inline"));
+        assert!(TEMPLATE.contains("cs-action-menu"));
+        assert!(TEMPLATE.contains("cs-subpanel"));
+
+        // Wave 3: Human-centered localization & zero broken unprefixed domain links
+        assert!(TEMPLATE.contains("OV_RES_TYPE_KO"));
+        assert!(!TEMPLATE.contains("href=\"/rules\""));
+        assert!(!TEMPLATE.contains("href=\"/hil-queue\""));
+        assert!(!TEMPLATE.contains("href=\"/promotion-gates\""));
+
+        // Wave 4: Performance guards (debounce, SVG memoization, lazy panel reset, hidden-tab pause)
+        assert!(TEMPLATE.contains("function ovDebounce("));
+        assert!(TEMPLATE.contains("function shouldRedrawSvg("));
+        assert!(TEMPLATE.contains("function ensurePanelLiveReset("));
+        assert!(TEMPLATE.contains("visibilitychange"));
+
+        // Wave 5: Interaction completeness (micro-feedback, filter count/undo, session prefs, paging lock)
+        assert!(TEMPLATE.contains("function flashBtnFeedback("));
+        assert!(TEMPLATE.contains("function loadOvViewPrefs("));
+        assert!(TEMPLATE.contains("id=\"ovResActiveFilterChip\""));
+        assert!(TEMPLATE.contains("id=\"ovResUndoResetBtn\""));
+        assert!(TEMPLATE.contains("resPagingBusy"));
+
+        // Wave 6: Floating inspector scrim safety, 5-block drawer, chat context & popstate/selectionchange
+        assert!(TEMPLATE.contains("id=\"ovResInspector\" data-float-scrim=\"none\""));
+        assert!(TEMPLATE.contains("data-no-float-open"));
+        assert!(TEMPLATE.contains("fdaiSetInlineInspectorContent"));
+        assert!(TEMPLATE.contains("function buildOverviewChatContextPrompt("));
+        assert!(TEMPLATE.contains("fdai:selectionchange"));
+        assert!(TEMPLATE.contains("ov-sticky-aside"));
+
+        // Wave 7: Visualization polish (KST dedupe, crosshair, colorblind shapes, unmeasured hatch, aspect ratio)
+        assert!(TEMPLATE.contains("function dedupeAxisTicks("));
+        assert!(TEMPLATE.contains("function attachSvgCrosshair("));
+        assert!(TEMPLATE.contains("function createScatterShapeEl("));
+        assert!(TEMPLATE.contains("function highlightDashboardItem("));
+        assert!(TEMPLATE.contains("cs-track-unmeasured"));
+        assert!(TEMPLATE.contains("preserveAspectRatio=\"xMidYMid meet\""));
+
+        // Wave 8: Empty state, 12s timeout recovery, Live<->Sample isolation, Stale warning & graceful catch
+        assert!(TEMPLATE.contains("function buildOvEmptyStateCard("));
+        assert!(TEMPLATE.contains("id=\"ovLiveErrorCallout\""));
+        assert!(TEMPLATE.contains("id=\"ovLiveRetryBtn\""));
+        assert!(TEMPLATE.contains("fdai:data-mode-change"));
+        assert!(TEMPLATE.contains("aria-busy"));
+        assert!(TEMPLATE.contains("동기화 지연 (Stale)"));
+
+        // Wave 9: Responsive 1040px stack, dark theme tokens, focus-visible, reduced-motion & print
+        assert!(TEMPLATE.contains("@media (max-width: 1040px)"));
+        assert!(TEMPLATE.contains(":root[data-theme=\"dark\"] .ov-res-chip"));
+        assert!(TEMPLATE.contains("@media (prefers-reduced-motion: reduce)"));
+        assert!(TEMPLATE.contains(":root[data-reduced-motion=\"true\"]"));
+        assert!(TEMPLATE.contains("@media print"));
+        assert!(TEMPLATE.contains("break-inside: avoid;"));
+
+        // Wave 10: SSE reconnect/drop resilience, throttled shimmer, zero Live XSS & zero href="#"
+        assert!(TEMPLATE.contains("ovDroppedPulseCount"));
+        assert!(TEMPLATE.contains("SSE 재연결 중"));
+        assert!(TEMPLATE.contains("lastShimmerAt"));
+        assert!(TEMPLATE.contains("ov-svg-crosshair-host"));
+        assert!(TEMPLATE.contains("function formatAxisTick("));
+        assert!(TEMPLATE.contains("id=\"ovScatterWebglCanvas\""));
+        assert!(TEMPLATE.contains("id=\"ovGlLoadingOverlay\""));
+        assert!(TEMPLATE.contains("data-chart-win=\"1m\""));
+        assert!(TEMPLATE.contains("const ovScatterGl ="));
+        assert!(!TEMPLATE.contains("id=\"ovScatterSvg\" class=\"main-chart-svg cs-ut-interactive-svg\""));
+        assert!(!TEMPLATE.contains("class=\"main-chart-svg cs-ut-interactive-svg\" id=\"ovScatterSvg\""));
+        assert!(!TEMPLATE.contains("href=\"#\""));
+
+        let live_idx = TEMPLATE
+            .find("/* 7. Pure-Rust Live Hydration")
+            .expect("live hydration section marker must exist");
+        let live_slice = &TEMPLATE[live_idx..];
+        assert!(
+            !live_slice.contains("innerHTML")
+                && !live_slice.contains("outerHTML")
+                && !live_slice.contains("insertAdjacentHTML")
+                && !live_slice.contains("eval("),
+            "Live overview hydration/drawer/ticker code must never use innerHTML or eval"
         );
     }
 }

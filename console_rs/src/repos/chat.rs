@@ -113,6 +113,120 @@ fn short_resource_label(id_or_name: &str) -> String {
     trimmed.to_string()
 }
 
+#[must_use]
+pub fn human_object_type_ko(raw: &str) -> &'static str {
+    match raw.trim() {
+        "Resource" => "클라우드 리소스",
+        "ResourceType" => "리소스 유형",
+        "ResourceClass" => "리소스 분류",
+        "PolicyArtifact" => "정책 규칙",
+        "FrameworkControl" => "보안 통제 항목",
+        "ControlObjective" => "통제 목표",
+        "ActionType" => "조치 유형",
+        "Rule" => "운영 규칙",
+        "DiagnosticMechanism" => "진단 절차",
+        "BenchmarkValidation" => "벤치마크 검증",
+        "Incident" => "인시던트",
+        "Subscription" => "구독",
+        "ResourceGroup" => "리소스 그룹",
+        _ => "운영 리소스",
+    }
+}
+
+#[must_use]
+pub fn human_location_ko(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::from("리전 미지정");
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "westus3" => String::from("미국 서부 3"),
+        "westus2" => String::from("미국 서부 2"),
+        "westus" => String::from("미국 서부"),
+        "eastus" => String::from("미국 동부"),
+        "eastus2" => String::from("미국 동부 2"),
+        "centralus" => String::from("미국 중부"),
+        "koreacentral" => String::from("한국 중부"),
+        "koreasouth" => String::from("한국 남부"),
+        "japaneast" => String::from("일본 동부"),
+        "southeastasia" => String::from("동남아시아"),
+        "westeurope" => String::from("서유럽"),
+        "northeurope" => String::from("북유럽"),
+        "global" => String::from("글로벌"),
+        _ => trimmed.to_string(),
+    }
+}
+
+/// Collapse nested/empty parentheses and stray whitespace in Korean operator prose.
+#[must_use]
+pub fn clean_parens(raw: &str) -> String {
+    let mut s = raw.replace("((", "(").replace("))", ")");
+    while s.contains("()") {
+        s = s.replace("()", "");
+    }
+    s.replace("  ", " ").trim().to_string()
+}
+
+/// Shorten long hexadecimal hash suffixes and UUIDs in resource identifiers for human-facing text,
+/// preserving normal short names (e.g. `aks-fdai-dev-wus3`, `vm-prod-01`) verbatim.
+#[must_use]
+pub fn short_resource_id(raw: &str) -> String {
+    let s = raw.trim();
+    if s.len() <= 28 {
+        return s.to_string();
+    }
+    // 36-char standard UUID (8-4-4-4-12)
+    let bytes = s.as_bytes();
+    if s.len() == 36
+        && bytes[8] == b'-'
+        && bytes[13] == b'-'
+        && bytes[18] == b'-'
+        && bytes[23] == b'-'
+        && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return format!("{}…", &s[..8]);
+    }
+    // Detect >= 12 consecutive hex characters (Azure generated disk/VM hash suffixes)
+    let mut run_start: Option<usize> = None;
+    let mut run_len = 0usize;
+    let mut first_hex_span: Option<(usize, usize)> = None;
+    for (i, ch) in s.char_indices() {
+        if ch.is_ascii_hexdigit() {
+            if run_start.is_none() {
+                run_start = Some(i);
+                run_len = 0;
+            }
+            run_len += 1;
+            if run_len >= 12 && first_hex_span.is_none() {
+                first_hex_span = Some((run_start.unwrap_or(i), i + ch.len_utf8()));
+            }
+        } else {
+            run_start = None;
+            run_len = 0;
+        }
+    }
+    if let Some((start_idx, _)) = first_hex_span {
+        let prefix = s[..start_idx].trim_end_matches(['-', '_', '.']);
+        let tail_label = if let Some(pos) = s.to_ascii_lowercase().find("disk") {
+            let suffix: String = s[pos..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            if !suffix.is_empty() && suffix.len() <= 8 {
+                suffix
+            } else {
+                s.chars().rev().take(4).collect::<String>().chars().rev().collect()
+            }
+        } else {
+            s.chars().rev().take(4).collect::<String>().chars().rev().collect()
+        };
+        if !prefix.is_empty() {
+            let short_prefix: String = prefix.chars().take(22).collect();
+            return format!("{short_prefix}…{tail_label}");
+        }
+        let head: String = s.chars().take(12).collect();
+        return format!("{head}…{tail_label}");
+    }
+    s.to_string()
+}
+
 /// Produce a clean, human-readable display name even for ontology entities whose
 /// `properties->>'name'` is NULL (e.g., `FrameworkControl`, `PolicyArtifact`,
 /// `BenchmarkValidation`, `DiagnosticMechanism`, `ActionType`, `Rule`, `ResourceClass`).
@@ -283,32 +397,21 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
 }
 
 pub async fn fetch_chat_health(db: &DbHandle) -> Value {
-    let (res_q, link_q, audit_q, inc_q, deliv_q, llm_q) = tokio::join!(
-        db.query_single_readonly(
-            "SELECT count(*), \
-             max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-             FROM ontology_resource"
-        ),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link"),
-        db.query_single_readonly(
-            "SELECT count(*), max(seq), \
-             max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-             FROM audit_log"
-        ),
-        db.query_single_readonly("SELECT count(*) FROM operator_incident_projection"),
-        db.query_single_readonly("SELECT count(*) FROM conversation_outbound_delivery"),
-        db.query_single_readonly("SELECT count(*) FROM llm_invocation"),
-    );
+    // Single consolidated read-only aggregate query (6 PostgreSQL round-trips -> 1)
+    let consolidated_sql = "SELECT \
+        (SELECT count(*) FROM ontology_resource), \
+        (SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource), \
+        (SELECT count(*) FROM ontology_link), \
+        (SELECT count(*) FROM audit_log), \
+        (SELECT max(seq) FROM audit_log), \
+        (SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), \
+        (SELECT count(*) FROM operator_incident_projection), \
+        (SELECT count(*) FROM conversation_outbound_delivery), \
+        (SELECT count(*) FROM llm_invocation)";
 
-    match (res_q, link_q, audit_q, inc_q, deliv_q, llm_q) {
-        (Ok(r), Ok(l), Ok(a), Ok(i), Ok(d), Ok(m)) => {
-            let rr = r.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            let lr = l.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            let ar = a.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            let ir = i.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            let dr = d.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-            let mr = m.rows.first().map(Vec::as_slice).unwrap_or(&[]);
-
+    match db.query_single_readonly(consolidated_sql).await {
+        Ok(res) => {
+            let row = res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
             json!({
                 "measurement_status": "measured",
                 "measurement_state": "measured",
@@ -320,19 +423,19 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                 "unmeasured_never_zero": true,
                 "sse_endpoint": "/api/v4/chat/stream",
                 "counts": {
-                    "ontology_resources": cell_i64(rr, 0),
-                    "ontology_links": cell_i64(lr, 0),
-                    "audit_log": cell_i64(ar, 0),
-                    "incident_projections": cell_i64(ir, 0),
-                    "outbound_deliveries": cell_i64(dr, 0),
-                    "llm_invocations": cell_i64(mr, 0)
+                    "ontology_resources": cell_i64(row, 0),
+                    "ontology_links": cell_i64(row, 2),
+                    "audit_log": cell_i64(row, 3),
+                    "incident_projections": cell_i64(row, 6),
+                    "outbound_deliveries": cell_i64(row, 7),
+                    "llm_invocations": cell_i64(row, 8)
                 },
-                "latest_audit_seq": cell_i64(ar, 1),
-                "latest_audit_at": cell_str(ar, 2),
-                "latest_resource_at": cell_str(rr, 1)
+                "latest_audit_seq": cell_i64(row, 4),
+                "latest_audit_at": cell_str(row, 5),
+                "latest_resource_at": cell_str(row, 1)
             })
         }
-        _ => db.not_measured("chat", "/api/v4/chat/health", "postgres_unreachable"),
+        Err(_) => db.not_measured("chat", "/api/v4/chat/health", "postgres_unreachable"),
     }
 }
 
@@ -646,7 +749,7 @@ pub async fn fetch_chat_sessions_filtered(
     let deliv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
                      COALESCE(response->>'summary', ''), COALESCE(scope_ref, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                     FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 50";
+                     FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 24";
     let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
@@ -741,10 +844,25 @@ pub async fn fetch_chat_sessions_filtered(
         };
         let channel_ko = human_channel_ko(&channel_kind);
         let state_ko = human_state_ko(&state);
+        let kst_full = format_iso_utc_to_kst(&created_at);
+        let kst_short = kst_full
+            .strip_suffix(" KST")
+            .unwrap_or(&kst_full)
+            .rsplit_once(':')
+            .map(|(head, _sec)| head.to_string())
+            .unwrap_or_else(|| kst_full.clone());
         let title = if summary.is_empty() {
-            format!("{channel_ko} 대화 알림 ({state_ko})")
+            if kst_short != "미측정" {
+                format!("{channel_ko} 대화 알림 ({kst_short})")
+            } else {
+                format!("{channel_ko} 대화 알림 ({state_ko})")
+            }
         } else if summary.eq_ignore_ascii_case("Operational posture notification delivered") {
-            format!("{channel_ko} · 운영 상태 안내 전달 완료")
+            if kst_short != "미측정" {
+                format!("{channel_ko} · 운영 안내 ({kst_short})")
+            } else {
+                format!("{channel_ko} · 운영 상태 안내 전달 완료")
+            }
         } else {
             format!("{channel_ko} · {summary}")
         };
@@ -1671,20 +1789,19 @@ pub async fn query_chat_evidence(
 pub fn build_db_lineage_value(ev: &ChatDbEvidence, selected_node: &str) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
     for (idx, r) in ev.matched_resources.iter().take(4).enumerate() {
-        let short = display_name_for_entity(&r.id, &r.object_type, &r.name);
+        let short = short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name));
+        let type_ko = human_object_type_ko(&r.object_type);
+        let loc_ko = human_location_ko(&r.location);
         let role = if idx == 0 {
-            format!("대상 엔티티 · {} (Rev #{})", r.object_type, r.revision)
+            format!("핵심 대상 · {type_ko} · 갱신 {}회", r.revision)
         } else {
-            format!("연관 엔티티 · {} (Rev #{})", r.object_type, r.revision)
+            format!("연관 리소스 · {type_ko} · 갱신 {}회", r.revision)
         };
-        let detail = if r.location.is_empty() {
-            format!("PostgreSQL 실측 · {}", r.id)
-        } else {
-            format!("PostgreSQL 실측 · {} · {}", r.location, r.id)
-        };
+        let detail = format!("실측 관측 · {loc_ko} · {type_ko}");
         nodes.push(json!({
             "name": short,
             "id": r.id,
+            "type": type_ko,
             "role": role,
             "icon": icon_for_resource(&r.id),
             "detail": detail

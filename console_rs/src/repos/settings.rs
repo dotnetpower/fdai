@@ -189,7 +189,7 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
                    FROM licensing_entitlement_state LIMIT 1";
     let mcp_sql = "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM mcp_catalog_state LIMIT 1";
-    let actor_sql = "SELECT actor, count(*) FROM audit_log GROUP BY actor ORDER BY count(*) DESC LIMIT 1";
+    let actor_sql = "SELECT actor, count(*) FROM (SELECT actor FROM audit_log ORDER BY seq DESC LIMIT 20000) recent_audit GROUP BY actor ORDER BY count(*) DESC LIMIT 1";
 
     let (Ok(rt), Ok(lic), Ok(mcp), Ok(actor)) = tokio::join!(
         rt_kv,
@@ -449,8 +449,8 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
     Some(json!({
         "venue": venue,
         "state_store": match durable {
-            Some(true) => "PostgreSQL :5432 (Durable)",
-            Some(false) => "PostgreSQL :5432 (Non-Durable)",
+            Some(true) => "PostgreSQL :5432 (영속 저장)",
+            Some(false) => "PostgreSQL :5432 (임시 저장)",
             None => "PostgreSQL :5432"
         },
         "db_size": db_meta.rows.first().map(|r| cell_str(r, 0)).unwrap_or_default(),
@@ -499,9 +499,10 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
                      ORDER BY calls DESC LIMIT 20";
     let total_sql = "SELECT count(*), coalesce(round(sum(cost)::numeric, 6)::text, '0') FROM llm_invocation";
 
-    let (Ok(model_kv), Ok(draft_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
+    let (Ok(model_kv), Ok(draft_kv), Ok(prefs_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "settings:models:t2-draft:v1"),
+        fetch_kv_exact(db, "settings:models:prefs:v1"),
         db.query_single_readonly(usage_sql),
         db.query_single_readonly(total_sql),
     ) else {
@@ -550,6 +551,7 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
         "discovery": model_val.get("discovery").cloned().unwrap_or(Value::Null),
         "provisioning": model_val.get("provisioning").cloned().unwrap_or(Value::Null),
         "t2_saved_draft": draft_kv.map(|(v, ts)| json!({ "draft": v, "updated_at": ts })).unwrap_or(Value::Null),
+        "saved_preferences": prefs_kv.map(|(v, ts)| json!({ "values": v, "updated_at": ts })).unwrap_or(Value::Null),
         "llm_usage": llm_usage,
         "total_invocations": total_invocations,
         "total_cost_usd": total_cost_usd,
@@ -659,16 +661,32 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
 pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     let actors_sql = "SELECT actor, count(*) AS events, \
                       to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_seen \
-                      FROM audit_log \
+                      FROM (SELECT actor, created_at FROM audit_log ORDER BY seq DESC LIMIT 20000) recent_audit \
                       GROUP BY actor \
                       ORDER BY events DESC LIMIT 20";
     let audit_total_sql = "SELECT count(*) FROM audit_log";
     let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
 
-    let (Ok(rt_kv), Ok(decisions_kv), Ok(actors_res), Ok(total_res), Ok(lic_res)) = tokio::join!(
+    let (
+        Ok(rt_kv),
+        Ok(decisions_kv),
+        Ok(users_kv),
+        Ok(requests_kv),
+        Ok(assignments_kv),
+        Ok(stewardship_kv),
+        Ok(readiness_kv),
+        Ok(actors_res),
+        Ok(total_res),
+        Ok(lic_res),
+    ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
-        fetch_kv_prefix_list(db, "settings:iam:decision:", 20),
+        fetch_kv_prefix_list(db, "settings:iam:decision:", 50),
+        fetch_kv_prefix_list(db, "settings:iam:user:", 100),
+        fetch_kv_prefix_list(db, "settings:iam:request:", 100),
+        fetch_kv_prefix_list(db, "settings:iam:assignment:", 100),
+        fetch_kv_exact(db, "operator-projection:operations:stewardship.coverage"),
+        fetch_kv_exact(db, "human_assignment:readiness:current"),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(audit_total_sql),
         db.query_single_readonly(lic_sql),
@@ -718,9 +736,27 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         })
         .collect();
 
+    // Map latest recorded decision per request_id so decided requests move out of pending.
+    let mut decision_by_req: std::collections::HashMap<String, (String, String, String)> =
+        std::collections::HashMap::new();
     let recorded_decisions: Vec<Value> = decisions_kv
         .into_iter()
         .map(|(k, v, ts)| {
+            if let Some(req_id) = v.get("request_id").and_then(Value::as_str) {
+                let dec = v
+                    .get("decision")
+                    .and_then(Value::as_str)
+                    .unwrap_or("decided")
+                    .to_string();
+                let actor = v
+                    .get("actor_subject_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                decision_by_req
+                    .entry(req_id.to_string())
+                    .or_insert((dec, actor, ts.clone()));
+            }
             json!({
                 "key": k,
                 "decision": v,
@@ -729,14 +765,229 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         })
         .collect();
 
+    let managed_users: Vec<Value> = users_kv
+        .into_iter()
+        .map(|(k, v, ts)| {
+            let subject_id = v
+                .get("subject_id")
+                .and_then(Value::as_str)
+                .unwrap_or(k.strip_prefix("settings:iam:user:").unwrap_or(&k));
+            let display_name = v
+                .get("display_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(subject_id);
+            let principal_kind = v
+                .get("principal_kind")
+                .and_then(Value::as_str)
+                .unwrap_or("user");
+            let role = v
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("Reader");
+            let scope = v
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("subscription");
+            let justification = v
+                .get("justification")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let assigned_by = v
+                .get("assigned_by")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            json!({
+                "key": k,
+                "subject_id": subject_id,
+                "display_name": display_name,
+                "principal_kind": principal_kind,
+                "role": role,
+                "scope": scope,
+                "justification": justification,
+                "assigned_by": assigned_by,
+                "updated_at": ts
+            })
+        })
+        .collect();
+
+    let mut pending_requests: Vec<Value> = Vec::new();
+    let mut all_requests: Vec<Value> = Vec::new();
+    for (k, v, ts) in requests_kv {
+        let req_id = v
+            .get("request_id")
+            .and_then(Value::as_str)
+            .unwrap_or(k.strip_prefix("settings:iam:request:").unwrap_or(&k))
+            .to_string();
+        let (status, decided_by, decided_at) = match decision_by_req.get(&req_id) {
+            Some((dec, actor, dts)) => (
+                if dec == "approve" {
+                    "approved"
+                } else {
+                    "rejected"
+                },
+                actor.clone(),
+                dts.clone(),
+            ),
+            None => ("pending", String::new(), String::new()),
+        };
+        let item = json!({
+            "request_id": req_id,
+            "requester_subject_id": v.get("requester_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "target_subject_id": v.get("target_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
+            "scope": v.get("scope").and_then(Value::as_str).unwrap_or("subscription"),
+            "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+            "status": status,
+            "decided_by": decided_by,
+            "decided_at": decided_at,
+            "created_at": ts
+        });
+        if status == "pending" {
+            pending_requests.push(item.clone());
+        }
+        all_requests.push(item);
+    }
+
+    // Build 15-pantheon stewardship assignments by merging live stewardship coverage with console overrides.
+    let mut override_map: std::collections::HashMap<(String, String), Value> =
+        std::collections::HashMap::new();
+    let stewardship_overrides: Vec<Value> = assignments_kv
+        .into_iter()
+        .map(|(k, v, ts)| {
+            let agent = v
+                .get("agent")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duty = v
+                .get("duty")
+                .and_then(Value::as_str)
+                .unwrap_or("primary")
+                .to_string();
+            let entry = json!({
+                "key": k,
+                "agent": agent,
+                "duty": duty,
+                "assignee_id": v.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
+                "assignee_name": v.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
+                "role": v.get("role").and_then(Value::as_str).unwrap_or("Operator"),
+                "justification": v.get("justification").and_then(Value::as_str).unwrap_or(""),
+                "updated_at": ts
+            });
+            if !agent.is_empty() {
+                override_map
+                    .entry((agent.to_ascii_lowercase(), duty.to_ascii_lowercase()))
+                    .or_insert_with(|| entry.clone());
+            }
+            entry
+        })
+        .collect();
+
+    const PANTHEON_AGENTS: [&str; 15] = [
+        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga",
+        "Mimir", "Norns", "Muninn", "Njord", "Freyr", "Loki",
+    ];
+    let live_agents = stewardship_kv
+        .as_ref()
+        .and_then(|(v, _)| v.pointer("/map/agents"))
+        .and_then(Value::as_array);
+    let pantheon_stewards: Vec<Value> = PANTHEON_AGENTS
+        .iter()
+        .map(|agent_name| {
+            let live_entry = live_agents.and_then(|arr| {
+                arr.iter().find(|a| {
+                    a.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.eq_ignore_ascii_case(agent_name))
+                })
+            });
+            let resolve_duty = |duty_key: &str| -> Value {
+                if let Some(ov) =
+                    override_map.get(&(agent_name.to_ascii_lowercase(), duty_key.to_string()))
+                {
+                    return json!({
+                        "assignee_id": ov.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
+                        "assignee_name": ov.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
+                        "role": ov.get("role").and_then(Value::as_str).unwrap_or("Operator"),
+                        "source": "console-assignment",
+                        "updated_at": ov.get("updated_at").and_then(Value::as_str).unwrap_or("")
+                    });
+                }
+                if let Some(st) = live_entry
+                    .and_then(|e| e.get("stewards"))
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter().find(|s| {
+                            s.get("duty")
+                                .and_then(Value::as_str)
+                                .is_some_and(|d| d.eq_ignore_ascii_case(duty_key))
+                        })
+                    })
+                {
+                    let raw_id = st.get("id").and_then(Value::as_str).unwrap_or("");
+                    let is_placeholder =
+                        raw_id.is_empty() || raw_id == "00000000-0000-0000-0000-000000000000";
+                    if !is_placeholder {
+                        return json!({
+                            "assignee_id": raw_id,
+                            "assignee_name": st.get("display_name").and_then(Value::as_str).unwrap_or(raw_id),
+                            "role": st.get("responsibility").and_then(Value::as_str).unwrap_or("accountable"),
+                            "source": "stewardship-projection",
+                            "updated_at": stewardship_kv.as_ref().map(|(_, ts)| ts.as_str()).unwrap_or("")
+                        });
+                    }
+                }
+                Value::Null
+            };
+            let primary = resolve_duty("primary");
+            let backup = resolve_duty("backup");
+            let escalation = resolve_duty("escalation");
+            let assigned_count = [&primary, &backup, &escalation]
+                .iter()
+                .filter(|v| !v.is_null())
+                .count();
+            json!({
+                "agent": agent_name,
+                "primary": primary,
+                "backup": backup,
+                "escalation": escalation,
+                "assigned_duties": assigned_count,
+                "coverage_status": if !primary.is_null() && !backup.is_null() {
+                    "covered"
+                } else if !primary.is_null() {
+                    "single-point"
+                } else {
+                    "unassigned"
+                }
+            })
+        })
+        .collect();
+
+    let assignment_readiness = readiness_kv.as_ref().map(|(v, ts)| {
+        json!({
+            "mode": v.get("mode").and_then(Value::as_str).unwrap_or("shadow"),
+            "enabled": v.get("enabled").and_then(Value::as_bool),
+            "revision": v.get("revision").and_then(Value::as_i64),
+            "cases_total": v.get("cases_total").and_then(Value::as_i64).unwrap_or(0),
+            "observed_at": v.get("observed_at").and_then(Value::as_str).unwrap_or(ts.as_str())
+        })
+    });
+
     Some(json!({
         "human_access_enabled": human_access_enabled,
         "reconciliation_interval_seconds": reconciliation_interval_sec,
         "audit_log_total": total_res.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0),
         "observed_actors_count": observed_actors.len(),
         "observed_actors": observed_actors,
-        "pending_requests": [],
+        "managed_users_count": managed_users.len(),
+        "managed_users": managed_users,
+        "pending_requests": pending_requests,
+        "access_requests": all_requests,
         "recorded_decisions": recorded_decisions,
+        "stewardship_overrides": stewardship_overrides,
+        "pantheon_stewards": pantheon_stewards,
+        "assignment_readiness": assignment_readiness,
         "licensing_notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
         "updated_at": rt_kv.as_ref().map(|(_, ts)| ts.clone()).unwrap_or_default()
     }))

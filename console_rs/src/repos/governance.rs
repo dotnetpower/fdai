@@ -335,24 +335,26 @@ pub async fn fetch_rule_severity(db: &DbHandle, rule_id: &str) -> Option<String>
 }
 
 pub async fn fetch_ontology_summary(db: &DbHandle) -> Value {
-    let (ot, lt, res, lnk, rel) = tokio::join!(
-        db.query_single_readonly("SELECT count(*) FROM ontology_object_type"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link_type"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_resource"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_release"),
-    );
-    match (ot, lt, res, lnk, rel) {
-        (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e)) => json!({
-            "measurement_status": "measured",
-            "source": "postgres-direct",
-            "object_type_count": a.rows.first().and_then(|r| cell_i64(r, 0)),
-            "link_type_count": b.rows.first().and_then(|r| cell_i64(r, 0)),
-            "instance_count": c.rows.first().and_then(|r| cell_i64(r, 0)),
-            "link_count": d.rows.first().and_then(|r| cell_i64(r, 0)),
-            "release_count": e.rows.first().and_then(|r| cell_i64(r, 0))
-        }),
-        _ => db.not_measured(
+    let sql = "SELECT \
+        (SELECT count(*) FROM ontology_object_type), \
+        (SELECT count(*) FROM ontology_link_type), \
+        (SELECT count(*) FROM ontology_resource), \
+        (SELECT count(*) FROM ontology_link), \
+        (SELECT count(*) FROM ontology_release)";
+    match db.query_single_readonly(sql).await {
+        Ok(q) => {
+            let row = q.rows.first();
+            json!({
+                "measurement_status": "measured",
+                "source": "postgres-direct",
+                "object_type_count": row.and_then(|r| cell_i64(r, 0)),
+                "link_type_count": row.and_then(|r| cell_i64(r, 1)),
+                "instance_count": row.and_then(|r| cell_i64(r, 2)),
+                "link_count": row.and_then(|r| cell_i64(r, 3)),
+                "release_count": row.and_then(|r| cell_i64(r, 4))
+            })
+        }
+        Err(_) => db.not_measured(
             "governance",
             "/api/v4/governance/summary",
             "postgres_unreachable",
@@ -384,8 +386,8 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
                   FROM ontology_object_type ORDER BY name ASC LIMIT 120";
     let lt_sql = "SELECT name, from_type, to_type, cardinality, is_causal, is_transitive, COALESCE(description, '') \
                   FROM ontology_link_type ORDER BY name ASC LIMIT 160";
-    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1";
-    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1";
+    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 160";
+    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 200";
 
     let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
@@ -535,7 +537,7 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
 pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     let by_type_sql = "SELECT object_type, count(*) \
                        FROM ontology_resource \
-                       GROUP BY 1 ORDER BY 2 DESC";
+                       GROUP BY 1 ORDER BY 2 DESC LIMIT 120";
     let totals_sql = "SELECT \
         (SELECT count(*) FROM ontology_object_type), \
         (SELECT count(*) FROM ontology_link_type), \
@@ -813,7 +815,18 @@ pub async fn fetch_ontology_instances_explore(
                 COALESCE(r.properties->>'name', d.node_id), \
                 COALESCE(r.properties->>'type', r.object_type, 'Unknown'), \
                 COALESCE(r.properties->>'location', ''), \
-                COALESCE(r.properties::text, '{{}}') \
+                jsonb_build_object( \
+                    'name', r.properties->>'name', \
+                    'type', r.properties->>'type', \
+                    'resource_type', r.properties->>'resource_type', \
+                    'provider_type', r.properties->>'provider_type', \
+                    'resource_group', r.properties->>'resource_group', \
+                    'subscription', r.properties->>'subscription', \
+                    'location', r.properties->>'location', \
+                    'operational_state', r.properties->>'operational_state', \
+                    'updated_at', r.properties->>'updated_at', \
+                    'revision', r.properties->>'revision' \
+                )::text \
          FROM dedup d \
          LEFT JOIN ontology_resource r ON r.id = d.node_id \
          ORDER BY d.hop ASC, d.node_id ASC"
@@ -1056,6 +1069,170 @@ pub async fn fetch_lineage(db: &DbHandle, resource_id: Option<&str>) -> Value {
     })
 }
 
+pub(crate) fn collection_label_ko(collection: &str) -> &'static str {
+    match collection {
+        "sre-runbooks" => "SRE 운영 런북",
+        "arch-guides" => "아키텍처 기준서",
+        "handover" => "인수인계 문서",
+        _ => "운영 기준 문서",
+    }
+}
+
+fn humanize_doc_resource_ko(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "compute.vm-scale-set" | "vmss" | "virtual machine scale set" => "가상 머신 확장 집합 (VMSS)".into(),
+        "compute.vm" | "virtual machine" => "가상 머신 (VM)".into(),
+        "compute.container-app" | "container app" => "컨테이너 앱".into(),
+        "compute.container-app-job" | "container app job" => "컨테이너 앱 작업".into(),
+        "kubernetes-cluster" | "aks" => "쿠버네티스 클러스터 (AKS)".into(),
+        "cache" | "redis" | "redis-cache" => "캐시 서비스 (Redis)".into(),
+        "object-storage" | "storage-account" | "storage account" => "스토리지 계정".into(),
+        "secret-store" | "key-vault" | "key vault" => "키 자격 증명 모음 (Key Vault)".into(),
+        "postgresql-server" | "postgresql" => "PostgreSQL 서버".into(),
+        "api-gateway" | "apim" => "API 게이트웨이".into(),
+        "network.vnet" | "vnet" => "가상 네트워크 (VNet)".into(),
+        "network.subnet" | "subnet" => "서브넷".into(),
+        "network.nsg" | "nsg" => "네트워크 보안 그룹 (NSG)".into(),
+        "network.interface" | "interface" | "nic" => "네트워크 인터페이스 (NIC)".into(),
+        "network.load-balancer" | "load balancer" => "부하 분산 장치".into(),
+        "network.public-ip" | "public ip" => "공용 IP 주소".into(),
+        "network.private-endpoint" | "private endpoint" => "프라이빗 엔드포인트".into(),
+        "managed-identity" | "managed identity" => "관리 ID".into(),
+        "authorization.role-assignment" | "role assignment" => "RBAC 역할 할당".into(),
+        "resource-group" => "리소스 그룹".into(),
+        _ => {
+            if low.contains("vm-scale-set") || low.contains("vmss") {
+                "가상 머신 확장 집합 (VMSS)".into()
+            } else if low.contains("cache") || low.contains("redis") {
+                "캐시 서비스".into()
+            } else if low.contains("keyvault") || low.contains("secret") {
+                "키 자격 증명 모음".into()
+            } else if low.contains("storage") {
+                "스토리지 계정".into()
+            } else if low.contains("postgres") || low.contains("sql") || low.contains("database") {
+                "데이터베이스".into()
+            } else if low.contains("kubernetes") || low.contains("aks") {
+                "쿠버네티스 클러스터".into()
+            } else if low.contains("network") || low.contains("vnet") || low.contains("interface") {
+                "네트워크 리소스".into()
+            } else if low.contains("container") {
+                "컨테이너 워크로드".into()
+            } else {
+                "클라우드 리소스".into()
+            }
+        }
+    }
+}
+
+pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
+    let trimmed = raw_title.trim();
+    if trimmed.is_empty() {
+        return format!("{} 운영 기준", humanize_doc_resource_ko(resource_type));
+    }
+    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let low = trimmed.to_ascii_lowercase();
+    if has_ko
+        && !low.starts_with("require ")
+        && !low.starts_with("enable ")
+        && !low.starts_with("enforce ")
+        && !low.starts_with("disable ")
+        && !low.starts_with("ensure ")
+        && !low.starts_with("use ")
+        && !low.starts_with("configure ")
+    {
+        return trimmed.to_string();
+    }
+    let res_ko = humanize_doc_resource_ko(resource_type);
+    if low.contains("zone-redundant") || low.contains("zone redundancy") {
+        return format!("{res_ko} 가용 영역 중복 구성 필수");
+    }
+    if low.contains("geo-redundant") || low.contains("geo redundancy") {
+        return format!("{res_ko} 지역 중복 백업 구성 필수");
+    }
+    if low.contains("private endpoint") || low.contains("public network access") || low.contains("public access") {
+        return format!("{res_ko} 프라이빗 네트워크 접근 통제");
+    }
+    if low.contains("https") || low.contains("tls") {
+        return format!("{res_ko} TLS/HTTPS 암호화 전송 강제");
+    }
+    if low.contains("managed identity") || low.contains("rbac") || low.contains("privileged") {
+        return format!("{res_ko} 최소 권한 · 관리 ID 접근 통제");
+    }
+    if low.contains("diagnostic") || low.contains("logging") || low.contains("audit log") || low.contains("monitor") {
+        return format!("{res_ko} 진단 로그 · 관측성 활성화");
+    }
+    if low.contains("backup") || low.contains("soft delete") || low.contains("purge protection") {
+        return format!("{res_ko} 백업 · 삭제 보호 정책 적용");
+    }
+    if low.contains("encrypt") || low.contains("cmk") || low.contains("customer-managed") {
+        return format!("{res_ko} 저장 데이터 암호화 기준");
+    }
+    if low.contains("autoscale") || low.contains("capacity") || low.contains("replica") {
+        return format!("{res_ko} 탄력적 확장 · 가용성 기준");
+    }
+    if low.contains("firewall") || low.contains("waf") || low.contains("nsg") || low.contains("ddos") {
+        return format!("{res_ko} 경계 보안 · 방화벽 통제 기준");
+    }
+    if low.contains("secret") || low.contains("key rotation") || low.contains("expir") {
+        return format!("{res_ko} 자격 증명 수명·순환 정책");
+    }
+    if low.contains("tag") || low.contains("naming") || low.contains("lock") {
+        return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 기준");
+    }
+    let action_ko = if low.starts_with("require ") || low.starts_with("enforce ") || low.starts_with("ensure ") {
+        "필수 준수 기준"
+    } else if low.starts_with("enable ") || low.starts_with("configure ") || low.starts_with("use ") {
+        "권장 구성 기준"
+    } else if low.starts_with("disable ") || low.starts_with("restrict ") || low.starts_with("deny ") {
+        "위험 구성 차단 기준"
+    } else if low.starts_with("audit ") || low.starts_with("detect ") {
+        "감사 · 탐지 기준"
+    } else {
+        "운영 거버넌스 기준"
+    };
+    let short_rule = rule_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(rule_id)
+        .replace('-', " ");
+    if short_rule.is_empty() {
+        format!("{res_ko} {action_ko}")
+    } else {
+        format!("{res_ko} {action_ko} · {short_rule}")
+    }
+}
+
+pub(crate) fn humanize_trust_domain_ko(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "interface" | "network.interface" | "nic" => "네트워크 인터페이스 (NIC)".into(),
+        "network.vnet" | "vnet" => "가상 네트워크 (VNet)".into(),
+        "network.subnet" | "subnet" => "서브넷".into(),
+        "network.nsg" | "nsg" => "네트워크 보안 그룹 (NSG)".into(),
+        "network.load-balancer" | "load-balancer" => "부하 분산 장치".into(),
+        "network.public-ip" | "public-ip" => "공용 IP 주소".into(),
+        "compute.container-app-job" | "container-app-job" => "컨테이너 앱 작업".into(),
+        "compute.container-app" | "container-app" => "컨테이너 앱".into(),
+        "compute.vm" | "vm" => "가상 머신 (VM)".into(),
+        "compute.vm-scale-set" | "vm-scale-set" => "가상 머신 확장 집합 (VMSS)".into(),
+        "object-storage" | "storage-account" => "스토리지 계정".into(),
+        "secret-store" | "key-vault" => "키 자격 증명 모음".into(),
+        "kubernetes-cluster" => "쿠버네티스 클러스터 (AKS)".into(),
+        "api-gateway" => "API 게이트웨이".into(),
+        "resource-group" => "리소스 그룹".into(),
+        "authorization.role-assignment" | "role-assignment" => "RBAC 역할 할당".into(),
+        "managed-identity" => "관리 ID".into(),
+        _ => {
+            if low.contains("measurement.control_loop") {
+                "제어 루프 관측".into()
+            } else {
+                raw.trim().to_string()
+            }
+        }
+    }
+}
+
 pub async fn fetch_catalog_documents(db: &DbHandle) -> Value {
     fetch_catalog_documents_filtered(db, None, None, Some(100)).await
 }
@@ -1135,13 +1312,26 @@ pub async fn fetch_catalog_documents_filtered(
             "security" | "governance" | "config_drift" => "arch-guides",
             _ => "handover",
         };
+        let stable_id = if !rule_id.trim().is_empty() {
+            format!("doc:{}", rule_id.trim())
+        } else {
+            let short_hash: String = content_hash.trim().chars().take(12).collect();
+            if !short_hash.is_empty() {
+                format!("doc:{short_hash}")
+            } else {
+                format!("doc-{}", ordinal.unwrap_or(0))
+            }
+        };
+        let title_ko = humanize_governance_doc_title_ko(title, &rule_id, resource_type);
         docs.push(json!({
-            "id": format!("doc-{}", ordinal.unwrap_or(0)),
+            "id": stable_id,
             "generation_id": generation_id,
             "rule_id": rule_id,
-            "title": title,
+            "title": title_ko,
+            "raw_title": title,
             "document_kind": document_kind,
             "collection": collection_name,
+            "collection_label": collection_label_ko(collection_name),
             "category": category,
             "severity": severity,
             "resource_type": resource_type,
@@ -2187,16 +2377,31 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
         .map(|r| {
             r.rows
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(idx, row)| {
+                    let tier_up = cell_str(row, 3).to_ascii_uppercase();
+                    let rtype = cell_str(row, 6);
+                    let rtype_slug: String = rtype
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                        .collect();
+                    let event_key = format!(
+                        "route-{}-{}-{}",
+                        tier_up.to_ascii_lowercase(),
+                        if rtype_slug.is_empty() { "event" } else { rtype_slug.as_str() },
+                        idx + 1
+                    );
                     json!({
+                        "event_key": event_key,
                         "seq": cell_i64(row, 0),
                         "time": cell_str(row, 1),
                         "created_at": cell_str(row, 8),
                         "action_kind": cell_str(row, 2),
-                        "tier": cell_str(row, 3).to_ascii_uppercase(),
+                        "tier": tier_up,
                         "gate_route": cell_str(row, 4),
                         "source": cell_str(row, 5),
-                        "resource_type": cell_str(row, 6),
+                        "resource_type": rtype,
+                        "resource_label": humanize_trust_domain_ko(&rtype),
                         "reason": cell_str(row, 7)
                     })
                 })
@@ -2233,6 +2438,7 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
             let d = if tot > 0 { tot as f64 } else { 1.0 };
             json!({
                 "domain": dom,
+                "domain_label": humanize_trust_domain_ko(&dom),
                 "total": tot,
                 "t0_count": c0,
                 "t1_count": c1,
@@ -3424,14 +3630,34 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
                     let cat = lines.get(2).copied().unwrap_or("general");
                     let sev = lines.get(3).copied().unwrap_or("medium");
                     let title = lines.get(4).copied().unwrap_or(&rule_id);
+                    let excerpt = if lines.len() > 5 {
+                        lines[5..].join("\n")
+                    } else {
+                        text.clone()
+                    };
+                    let collection_name = match cat {
+                        "reliability" | "resilience" | "operations" => "sre-runbooks",
+                        "security" | "governance" | "config_drift" => "arch-guides",
+                        _ => "handover",
+                    };
+                    let stable_id = if !rule_id.trim().is_empty() {
+                        format!("doc:{}", rule_id.trim())
+                    } else {
+                        format!("doc-{}", ord.unwrap_or(0))
+                    };
                     json!({
+                        "id": stable_id,
                         "rule_id": rule_id,
                         "document_kind": kind,
                         "ordinal": ord,
-                        "title": title,
+                        "title": humanize_governance_doc_title_ko(title, &rule_id, rtype),
+                        "raw_title": title,
+                        "collection": collection_name,
+                        "collection_label": collection_label_ko(collection_name),
                         "resource_type": rtype,
                         "category": cat,
-                        "severity": sev
+                        "severity": sev,
+                        "excerpt": excerpt
                     })
                 })
                 .collect()
@@ -3841,7 +4067,18 @@ pub async fn fetch_frameworks(
                 }
             }
             let area_ko = framework_domain_label_ko(&area);
-            let title_ko = format!("[{area_ko}] {title}");
+            let title_ko = crate::repos::framework_i18n::framework_control_title_ko(
+                target_fw,
+                &control_id,
+                &title,
+            );
+            let rationale_ko = crate::repos::framework_i18n::framework_control_rationale_ko(
+                target_fw,
+                &control_id,
+                &title_ko,
+                &area_ko,
+                &rationale,
+            );
             controls.push(json!({
                 "control_id": control_id,
                 "id": raw_id,
@@ -3852,6 +4089,7 @@ pub async fn fetch_frameworks(
                 "area_ko": area_ko,
                 "severity": severity,
                 "rationale": utf8_truncate(&rationale, 500),
+                "rationale_ko": utf8_truncate(&rationale_ko, 500),
                 "source_url": source_url,
                 "owner_slot": owner_slot,
                 "satisfaction": satisfaction,
@@ -5958,10 +6196,15 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
             } else {
                 "연구·비교 전용"
             };
+            let purpose_ko = crate::repos::framework_i18n::humanize_analysis_component_purpose_ko(
+                &c.id,
+                &c.purpose,
+            );
             json!({
                 "id": c.id,
                 "version": c.version,
                 "purpose": c.purpose,
+                "purpose_ko": purpose_ko,
                 "status": c.status,
                 "status_ko": status_ko,
                 "license": c.license,
@@ -6187,42 +6430,201 @@ fn intern_dict(dict: &mut Vec<String>, map: &mut HashMap<String, usize>, label: 
     idx
 }
 
-fn lineage_audit_action_label_ko(action: &str) -> String {
-    match action.trim() {
-        "measurement.control_loop.v1" => "제어 루프 계측".to_string(),
-        "control_loop.compliant" => "정책 준수 판정".to_string(),
-        "control_loop.abstain" => "근거 부족 보류".to_string(),
-        "hil.requested" => "사람 승인(HIL) 요청".to_string(),
-        "hil.approved" => "사람 승인 완료".to_string(),
-        "hil.rejected" => "사람 승인 거절".to_string(),
-        "governance.rule.activation.updated" => "규칙 활성화 변경".to_string(),
-        "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화".to_string(),
-        other if other.starts_with("inventory.") => format!("인벤토리 동기화 ({other})"),
-        other if other.starts_with("remediate.") => format!("자동 교정 ({other})"),
-        other if other.is_empty() => "감사 이벤트".to_string(),
-        other => other.to_string(),
+fn lineage_source_label_ko(sid: &str) -> String {
+    match sid.trim() {
+        "inventory.reconciliation" => "인벤토리 정합성 동기화".to_string(),
+        "fdai.delivery.azure.arg_resource_changes" => "Azure Resource Graph 변경 수집".to_string(),
+        "fdai.delivery.inventory_delta" => "인벤토리 델타 수집기".to_string(),
+        other if other.contains("arg_resource") => "Azure Resource Graph 수집기".to_string(),
+        other if other.contains("delta") => "인벤토리 델타 수집기".to_string(),
+        other if other.contains("reconciliation") => "인벤토리 정합성 동기화".to_string(),
+        other if other.is_empty() => "클라우드 인벤토리 수집기".to_string(),
+        other => format!("수집기 ({other})"),
     }
 }
 
-pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
-    let norm_mode = if mode.eq_ignore_ascii_case("full") {
-        "full"
+fn lineage_audit_action_label_ko(action: &str) -> &'static str {
+    match action.trim() {
+        "measurement.control_loop.v1" => "자율 제어 루프 계측",
+        "control_loop.t1_evaluate" => "T1 정책·온톨로지 평가",
+        "control_loop.compliant" => "정책 준수 판정",
+        "control_loop.abstain" => "근거 부족 보류 (Abstain)",
+        "hil.requested" => "사람 승인(HIL) 요청",
+        "hil.approved" => "사람 승인 완료",
+        "hil.rejected" => "사람 승인 거절",
+        "hil.timeout" => "승인 대기 만료",
+        "hil.request.dispatch_unavailable" => "승인 채널 미연결 보류",
+        "risk_gate.unified" => "통합 위험 게이트 판정",
+        "rca.hypothesis" => "원인 분석(RCA) 가설 도출",
+        "semantic.graph_evidence_refresh" => "온톨로지 근거 그래프 갱신",
+        "observation-campaign.source-transition" => "관측 수집 원천 전환",
+        "observer.deployment.refreshed" => "관측기 배포 상태 갱신",
+        "runtime.operational-state-recorded" => "런타임 운영 상태 기록",
+        "audit.record" => "감사 원장 레코드 기록",
+        "startup_readiness.audit_probe" => "기동 준비도 감사 점검",
+        "handover.readiness.observed" => "에이전트 인수인계 점검",
+        "governance.rule.activation.updated" => "운영 규칙 활성화 변경",
+        "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화",
+        _ => "감사 원장 이벤트",
+    }
+}
+
+fn lineage_audit_concept_group(action: &str) -> (&'static str, &'static str) {
+    let a = action.trim();
+    if a.starts_with("control_loop.") || a.starts_with("measurement.") {
+        ("audit-control", "자율 제어 · 정책 판정")
+    } else if a.starts_with("hil.") || a.starts_with("risk_gate.") {
+        ("audit-hil", "사람 승인(HIL) · 위험 게이트")
+    } else if a.starts_with("rca.") || a.starts_with("semantic.") {
+        ("audit-rca", "원인 분석(RCA) · 근거 갱신")
+    } else if a.starts_with("observation-") || a.starts_with("observer.") || a.starts_with("runtime.") {
+        ("audit-observe", "관측 · 런타임 상태 동기화")
     } else {
+        ("audit-ledger", "감사 원장 · 운영 준비도")
+    }
+}
+
+fn classify_lineage_resource_type_and_domain(
+    rid: &str,
+    obj_type: &str,
+    raw_type: &str,
+) -> (&'static str, &'static str, String) {
+    let known = resource_type_label_ko(raw_type);
+    let low_id = rid.to_ascii_lowercase();
+    let low_raw = raw_type.to_ascii_lowercase();
+    let low_obj = obj_type.to_ascii_lowercase();
+
+    // 1. Resolve clean non-empty Korean type name (ZERO empty strings allowed!)
+    let type_ko: String = if !known.is_empty() {
+        known.to_string()
+    } else if low_obj == "actiontype" || low_id.starts_with("governance.") || low_id.starts_with("ops.") || low_id.starts_with("remediate.") {
+        if low_id.starts_with("governance.") {
+            "거버넌스 조치 유형".to_string()
+        } else if low_id.starts_with("ops.") {
+            "운영 실행 조치 유형".to_string()
+        } else if low_id.starts_with("remediate.") {
+            "자동 교정 조치 유형".to_string()
+        } else {
+            "등록 조치 유형".to_string()
+        }
+    } else if low_obj == "frameworkcontrol" {
+        "프레임워크 통제 기준".to_string()
+    } else if low_obj == "benchmarkvalidation" {
+        "벤치마크 검증 기준".to_string()
+    } else if low_obj == "resourcetype" {
+        "온톨로지 리소스 유형 정의".to_string()
+    } else if low_obj == "diagnosticmechanism" {
+        "진단 메커니즘 정의".to_string()
+    } else if low_raw.contains("actiongroup") || low_id.contains("/actiongroups/") {
+        "알림 작업 그룹 (Action Group)".to_string()
+    } else if low_raw.contains("alert") || low_id.contains("alerts/") {
+        "모니터링 알림 규칙".to_string()
+    } else if low_raw.contains("insights") || low_raw.contains("log") || low_raw.contains("workspace") || low_id.contains("microsoft.operationalinsights") {
+        "로그 · 관측 워크스페이스".to_string()
+    } else if low_raw.contains("storage") || low_id.contains("microsoft.storage") {
+        "스토리지 계정".to_string()
+    } else if low_raw.contains("keyvault") || low_raw.contains("vault") || low_id.contains("microsoft.keyvault") {
+        "키 자격 증명 모음 (Key Vault)".to_string()
+    } else if low_raw.contains("postgres") || low_raw.contains("sql") || low_raw.contains("cosmos") || low_raw.contains("redis") || low_raw.contains("cache") {
+        "관리형 데이터베이스 · 캐시".to_string()
+    } else if low_raw.contains("virtualnetwork") || low_raw.contains("vnet") || low_raw.contains("subnet") || low_raw.contains("dns") || low_raw.contains("route") || low_raw.contains("firewall") || low_raw.contains("network") {
+        "가상 네트워크 · 라우팅".to_string()
+    } else if low_raw.contains("containerregistry") || low_raw.contains("registry") {
+        "컨테이너 레지스트리 (ACR)".to_string()
+    } else if low_raw.contains("kubernetes") || low_raw.contains("container") || low_raw.contains("site") || low_raw.contains("web") || low_raw.contains("compute") {
+        "클라우드 컴퓨팅 워크로드".to_string()
+    } else if low_raw.contains("authorization") || low_raw.contains("identity") || low_raw.contains("role") {
+        "ID · 접근 권한 리소스".to_string()
+    } else if low_obj == "resource" {
+        "Azure 관리 리소스".to_string()
+    } else {
+        ontology_type_label_ko(obj_type).to_string()
+    };
+
+    // 2. Map into one of 6 clean L1 Conceptual Domains
+    let (dom_key, dom_label) = if matches!(
+        type_ko.as_str(),
+        "AKS 쿠버네티스 클러스터"
+            | "AKS 노드 풀"
+            | "컨테이너 앱"
+            | "컨테이너 앱 작업"
+            | "가상 머신 (VM)"
+            | "가상 머신 확장 집합 (VMSS)"
+            | "클라우드 컴퓨팅 워크로드"
+            | "AI 모델 엔드포인트"
+            | "컨테이너 레지스트리 (ACR)"
+    ) {
+        ("dom-compute", "컴퓨팅 · 컨테이너 · AI")
+    } else if matches!(
+        type_ko.as_str(),
+        "네트워크 보안 그룹 (NSG)"
+            | "비공개 엔드포인트 (PE)"
+            | "공용 IP 주소"
+            | "로드 밸런서"
+            | "API 게이트웨이"
+            | "가상 네트워크 · 라우팅"
+    ) {
+        ("dom-network", "네트워크 · 경계 보안")
+    } else if matches!(
+        type_ko.as_str(),
+        "관리 디스크"
+            | "스토리지 계정"
+            | "키 자격 증명 모음 (Key Vault)"
+            | "관리형 데이터베이스 · 캐시"
+    ) {
+        ("dom-data", "데이터 · 스토리지 · 비밀관리")
+    } else if matches!(
+        type_ko.as_str(),
+        "RBAC 역할 할당" | "관리 ID" | "ID · 접근 권한 리소스"
+    ) {
+        ("dom-iam", "ID · 접근 권한 (IAM)")
+    } else if matches!(
+        type_ko.as_str(),
+        "이상 탐지 알림 규칙"
+            | "알림 작업 그룹 (Action Group)"
+            | "모니터링 알림 규칙"
+            | "로그 · 관측 워크스페이스"
+    ) {
+        ("dom-observe", "관측 · 알림 · 모니터링")
+    } else if matches!(
+        type_ko.as_str(),
+        "거버넌스 조치 유형"
+            | "운영 실행 조치 유형"
+            | "자동 교정 조치 유형"
+            | "등록 조치 유형"
+            | "프레임워크 통제 기준"
+            | "벤치마크 검증 기준"
+            | "온톨로지 리소스 유형 정의"
+            | "진단 메커니즘 정의"
+            | "리소스 유형"
+    ) {
+        ("dom-catalog", "거버넌스 · 조치 · 정책 메타")
+    } else {
+        ("dom-infra", "클라우드 구독 · 리소스 그룹")
+    };
+
+    (dom_key, dom_label, type_ko)
+}
+
+pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
+    let norm_mode = if mode.eq_ignore_ascii_case("clustered") {
         "clustered"
+    } else {
+        "full"
     };
 
     let src_sql = "SELECT COALESCE(NULLIF(source_identity, ''), 'azure.inventory'), count(*) \
         FROM inventory_observation_journal \
-        GROUP BY 1 ORDER BY 2 DESC LIMIT 24";
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 16";
     let snap_sql = "SELECT id, COALESCE(status, 'active'), COALESCE(source, 'inventory'), \
         COALESCE(resource_count, 0), COALESCE(link_count, 0) \
-        FROM inventory_snapshot ORDER BY started_at DESC LIMIT 8";
+        FROM inventory_snapshot ORDER BY started_at DESC LIMIT 6";
     let res_sql = "SELECT id, object_type, \
         COALESCE(NULLIF(properties->>'name', ''), id), \
         COALESCE(NULLIF(properties->>'type', ''), object_type), \
         COALESCE(properties->>'resource_group', '') \
         FROM ontology_resource \
-        ORDER BY COALESCE(NULLIF(properties->>'type', ''), object_type) ASC, id ASC \
+        ORDER BY object_type ASC, id ASC \
         LIMIT 5000";
     let link_sql = "SELECT from_id, to_id, COALESCE(NULLIF(link_type, ''), 'related_to') \
         FROM ontology_link LIMIT 15000";
@@ -6250,17 +6652,18 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let mut edge_dict: Vec<String> = Vec::new();
     let mut edge_map: HashMap<String, usize> = HashMap::new();
 
-    // Columnar node row: [idx, id, label, type_idx, stage(0..4), count, x, y, rg]
-    let mut nodes: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 2_400 } else { 180 });
-    // Columnar edge row: [src_idx, dst_idx, kind_idx]
-    let mut edges: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 6_500 } else { 400 });
+    // Columnar node row: [idx, id, label, type_idx, stage(0..4), count, x, y, rg, lod(1..3), parent_idx]
+    let mut nodes: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 2_400 } else { 120 });
+    // Columnar edge row: [src_idx, dst_idx, kind_idx, lod(1..3), weight]
+    let mut edges: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 6_500 } else { 300 });
 
     let e_collect = intern_dict(&mut edge_dict, &mut edge_map, "관측 수집");
-    let e_normalize = intern_dict(&mut edge_dict, &mut edge_map, "온톨로지 정규화");
-    let e_member = intern_dict(&mut edge_dict, &mut edge_map, "유형 소속");
-    let e_audit = intern_dict(&mut edge_dict, &mut edge_map, "감사 기록");
+    let e_domain = intern_dict(&mut edge_dict, &mut edge_map, "도메인 분류");
+    let e_type_split = intern_dict(&mut edge_dict, &mut edge_map, "유형 세분화");
+    let e_member = intern_dict(&mut edge_dict, &mut edge_map, "인스턴스 소속");
+    let e_audit = intern_dict(&mut edge_dict, &mut edge_map, "감사 · 제어 계통");
 
-    // Stage 0: Source collectors
+    // Stage 0 (LOD 1): Source collectors (x = 0.08)
     let mut src_rows: Vec<(String, i64)> = src_res
         .ok()
         .map(|q| {
@@ -6271,24 +6674,20 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         })
         .unwrap_or_default();
     if src_rows.is_empty() {
-        src_rows.push(("azure.inventory.collector".to_string(), rq.rows.len() as i64));
+        src_rows.push(("inventory.reconciliation".to_string(), rq.rows.len() as i64));
     }
     let t_source = intern_dict(&mut type_dict, &mut type_map, "원천 수집기");
     let mut src_indices: Vec<usize> = Vec::new();
     let src_total = src_rows.len().max(1) as u64;
     for (i, (sid, cnt)) in src_rows.iter().enumerate() {
         let idx = nodes.len();
-        let y = 0.12 + 0.76 * lineage_stage_ratio(i as u64 + 1, src_total + 1);
-        let disp = if sid.contains("inventory") {
-            format!("인벤토리 수집기 ({sid})")
-        } else {
-            sid.clone()
-        };
-        nodes.push(json!([idx, format!("src:{sid}"), disp, t_source, 0, *cnt, 0.05, (y * 10000.0).round() / 10000.0, ""]));
+        let y = 0.22 + 0.56 * lineage_stage_ratio(i as u64 + 1, src_total + 1);
+        let disp = lineage_source_label_ko(sid);
+        nodes.push(json!([idx, format!("src:{sid}"), disp, t_source, 0, *cnt, 0.118, (y * 10000.0).round() / 10000.0, "", 1, -1]));
         src_indices.push(idx);
     }
 
-    // Stage 1: Inventory Snapshots
+    // Stage 1 (LOD 1): Inventory Snapshots (x = 0.295)
     let mut snap_rows: Vec<(String, String, i64)> = snap_res
         .ok()
         .map(|q| {
@@ -6312,160 +6711,218 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let snap_total = snap_rows.len().max(1) as u64;
     for (i, (snap_id, status, cnt)) in snap_rows.iter().enumerate() {
         let idx = nodes.len();
-        let y = 0.14 + 0.72 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
-        let short_id = if snap_id.len() > 14 {
-            &snap_id[..14]
-        } else {
-            snap_id.as_str()
-        };
-        let lbl = format!("스냅샷 {short_id} ({status})");
-        nodes.push(json!([idx, format!("snap:{snap_id}"), lbl, t_snap, 1, *cnt, 0.19, (y * 10000.0).round() / 10000.0, ""]));
+        let y = 0.25 + 0.50 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
+        let st_ko = if status == "active" { "활성" } else { status.as_str() };
+        let lbl = format!("인벤토리 스냅샷 ({st_ko})");
+        nodes.push(json!([idx, format!("snap:{snap_id}"), lbl, t_snap, 1, *cnt, 0.295, (y * 10000.0).round() / 10000.0, "", 1, -1]));
         snap_indices.push(idx);
-        for &s_idx in &src_indices {
-            edges.push(json!([s_idx, idx, e_collect]));
+        for (si, &s_idx) in src_indices.iter().enumerate() {
+            let w = src_rows.get(si).map(|(_, c)| *c).unwrap_or(1).max(1);
+            edges.push(json!([s_idx, idx, e_collect, 1, w]));
         }
     }
     let primary_snap_idx = snap_indices[0];
 
-    // Group ALL resources by canonical resource_type
+    // Classify ALL resources into 2-tier hierarchy: L1 Conceptual Domain -> L2 Resource Type -> L3 Individual Resource
     struct RawResRow {
         id: String,
         label: String,
-        type_ko: String,
         rg: String,
     }
-    let mut by_type: BTreeMap<String, Vec<RawResRow>> = BTreeMap::new();
+    let mut domain_labels: HashMap<&'static str, &'static str> = HashMap::new();
+    let mut by_domain: BTreeMap<&'static str, BTreeMap<String, Vec<RawResRow>>> = BTreeMap::new();
     for row in &rq.rows {
         let rid = cell_str(row, 0);
         let obj_type = cell_str(row, 1);
         let raw_name = cell_str(row, 2);
         let raw_type = cell_str(row, 3);
         let rg = cell_str(row, 4);
-        let type_ko = resource_type_label_ko(&raw_type).to_string();
+        let (dom_key, dom_label, type_ko) =
+            classify_lineage_resource_type_and_domain(&rid, &obj_type, &raw_type);
+        domain_labels.insert(dom_key, dom_label);
         let label = resolve_ontology_display_name(
             &rid,
             &obj_type,
             &json!({ "name": raw_name, "type": raw_type }),
         );
-        by_type.entry(type_ko.clone()).or_default().push(RawResRow {
-            id: rid,
-            label,
-            type_ko,
-            rg,
-        });
+        by_domain
+            .entry(dom_key)
+            .or_default()
+            .entry(type_ko)
+            .or_default()
+            .push(RawResRow {
+                id: rid,
+                label,
+                rg,
+            });
     }
 
     let total_resources = rq.rows.len();
-    let mut sorted_clusters: Vec<(String, Vec<RawResRow>)> = by_type.into_iter().collect();
-    sorted_clusters.sort_by_key(|(tko, list)| (std::cmp::Reverse(list.len()), tko.clone()));
-    let cluster_count = sorted_clusters.len();
+    let domain_order: [&str; 7] = [
+        "dom-compute",
+        "dom-network",
+        "dom-data",
+        "dom-iam",
+        "dom-observe",
+        "dom-infra",
+        "dom-catalog",
+    ];
+    let active_domains: Vec<&'static str> = domain_order
+        .iter()
+        .copied()
+        .filter(|dk| by_domain.contains_key(dk))
+        .collect();
+    let dom_count = active_domains.len().max(1);
+    let t_domain = intern_dict(&mut type_dict, &mut type_map, "개념 도메인");
 
-    // Stage 2: Resource-Type Cluster Supernodes
-    let mut cluster_node_by_type: HashMap<String, usize> = HashMap::new();
-    let mut res_id_to_cluster_node: HashMap<String, usize> = HashMap::with_capacity(total_resources);
-    let mut res_id_to_node_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut domain_node_idx: HashMap<&'static str, usize> = HashMap::new();
+    let mut res_id_to_l2_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut res_id_to_l3_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut res_id_to_dom_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut l2_cluster_count = 0usize;
 
-    let cl_total = cluster_count.max(1) as u64;
-    let total_res_f = (total_resources.max(1)) as f64;
-    let mut y_cursor: f64 = 0.04;
+    let golden_angle: f64 = 2.399_963_229_728_653;
 
-    for (ci, (tko, members)) in sorted_clusters.iter().enumerate() {
-        let c_idx = nodes.len();
-        let t_idx = intern_dict(&mut type_dict, &mut type_map, tko);
-        let band_h = ((members.len() as f64 / total_res_f) * 0.90).clamp(0.014, 0.24);
-        let cy = if norm_mode == "full" {
-            (y_cursor + band_h * 0.5).clamp(0.04, 0.96)
-        } else {
-            0.05 + 0.90 * lineage_stage_ratio(ci as u64 + 1, cl_total + 1)
+    for (di, &dom_key) in active_domains.iter().enumerate() {
+        let Some(type_groups) = by_domain.get(dom_key) else {
+            continue;
         };
-        let cl_x = if norm_mode == "full" { 0.34 } else { 0.44 };
-        let cl_label = format!("{tko} ({}개)", members.len());
+        let dom_total_res: usize = type_groups.values().map(Vec::len).sum();
+        let dom_label = domain_labels.get(dom_key).copied().unwrap_or("클라우드 도메인");
+
+        // Stage 2 (LOD 1): L1 Conceptual Domain Supernode (x = 0.51)
+        let d_idx = nodes.len();
+        let dy = 0.11 + 0.78 * lineage_stage_ratio(di as u64 + 1, dom_count as u64 + 1);
         nodes.push(json!([
-            c_idx,
-            format!("cluster:{tko}"),
-            cl_label,
-            t_idx,
+            d_idx,
+            format!("domain:{dom_key}"),
+            dom_label,
+            t_domain,
             2,
-            members.len(),
-            cl_x,
-            (cy * 10000.0).round() / 10000.0,
-            ""
+            dom_total_res,
+            0.51,
+            (dy * 10000.0).round() / 10000.0,
+            "",
+            1,
+            primary_snap_idx
         ]));
-        cluster_node_by_type.insert(tko.clone(), c_idx);
-        edges.push(json!([primary_snap_idx, c_idx, e_normalize]));
+        domain_node_idx.insert(dom_key, d_idx);
+        edges.push(json!([primary_snap_idx, d_idx, e_domain, 1, dom_total_res.max(1)]));
 
-        for m in members {
-            res_id_to_cluster_node.insert(m.id.clone(), c_idx);
-        }
+        // Sort L2 resource types inside this domain
+        let mut sorted_types: Vec<(&String, &Vec<RawResRow>)> = type_groups.iter().collect();
+        sorted_types.sort_by_key(|(tko, list)| (std::cmp::Reverse(list.len()), (*tko).clone()));
+        let n_types = sorted_types.len();
+        l2_cluster_count += n_types;
 
-        // Stage 3 (Full Mode): ALL individual resources laid out cleanly inside their cluster band (zero overlaps!)
-        if norm_mode == "full" {
-            let n_mem = members.len();
-            let cols = if n_mem <= 4 {
-                1usize
-            } else if n_mem <= 24 {
-                4usize
-            } else if n_mem <= 90 {
-                9usize
+        // Place L2 resource-type clusters cleanly around parent L1 domain (x = 0.56..0.67, local y band)
+        let band_span = (0.76 / dom_count as f64).clamp(0.08, 0.16);
+        for (ti, (tko, members)) in sorted_types.iter().enumerate() {
+            let l2_idx = nodes.len();
+            let t_idx = intern_dict(&mut type_dict, &mut type_map, tko);
+            let frac = if n_types <= 1 {
+                0.5
             } else {
-                18usize
+                (ti as f64) / ((n_types - 1) as f64)
             };
-            let rows_in_band = n_mem.div_ceil(cols).max(1);
-            for (mi, m) in members.iter().enumerate() {
-                let r_idx = nodes.len();
-                let col_i = mi % cols;
-                let row_i = mi / cols;
-                let rx = 0.48 + 0.34 * ((col_i as f64 + 0.5) / cols as f64);
-                let ry = (y_cursor + band_h * ((row_i as f64 + 0.5) / rows_in_band as f64)).clamp(0.025, 0.975);
-                let rt_idx = intern_dict(&mut type_dict, &mut type_map, &m.type_ko);
-                nodes.push(json!([
-                    r_idx,
-                    m.id,
-                    m.label,
-                    rt_idx,
-                    3,
-                    1,
-                    (rx * 10000.0).round() / 10000.0,
-                    (ry * 10000.0).round() / 10000.0,
-                    m.rg
-                ]));
-                res_id_to_node_idx.insert(m.id.clone(), r_idx);
-                edges.push(json!([c_idx, r_idx, e_member]));
+            let l2_x = 0.54 + 0.06 * ((ti % 2) as f64);
+            let l2_y = (dy - band_span * 0.44 + band_span * 0.88 * frac).clamp(0.05, 0.95);
+            nodes.push(json!([
+                l2_idx,
+                format!("type:{dom_key}:{tko}"),
+                tko,
+                t_idx,
+                2,
+                members.len(),
+                (l2_x * 10000.0).round() / 10000.0,
+                (l2_y * 10000.0).round() / 10000.0,
+                "",
+                2,
+                d_idx
+            ]));
+            edges.push(json!([d_idx, l2_idx, e_type_split, 2, members.len().max(1)]));
+
+            for m in *members {
+                res_id_to_l2_idx.insert(m.id.clone(), l2_idx);
+                res_id_to_dom_idx.insert(m.id.clone(), d_idx);
             }
-            y_cursor = (y_cursor + band_h + 0.004).min(0.95);
+
+            // Stage 3 (LOD 3): Individual resources arranged in organic Phyllotaxis spiral constellation cleanly separated from parent L2 card!
+            if norm_mode == "full" {
+                let n_mem = members.len().max(1);
+                let max_rx = 0.048_f64.min(0.016 + (n_mem as f64).sqrt() * 0.0024);
+                let max_ry = (band_span * 0.44).min(0.012 + (n_mem as f64).sqrt() * 0.0020);
+                for (mi, m) in members.iter().enumerate() {
+                    let l3_idx = nodes.len();
+                    let r_norm = ((mi as f64 + 0.5) / n_mem as f64).sqrt();
+                    let theta = mi as f64 * golden_angle;
+                    let rx = (l2_x + 0.068 + max_rx * r_norm * theta.cos()).clamp(0.46, 0.83);
+                    let ry = (l2_y + max_ry * r_norm * theta.sin()).clamp(0.03, 0.97);
+                    nodes.push(json!([
+                        l3_idx,
+                        m.id,
+                        m.label,
+                        t_idx,
+                        3,
+                        1,
+                        (rx * 10000.0).round() / 10000.0,
+                        (ry * 10000.0).round() / 10000.0,
+                        m.rg,
+                        3,
+                        l2_idx
+                    ]));
+                    res_id_to_l3_idx.insert(m.id.clone(), l3_idx);
+                    edges.push(json!([l2_idx, l3_idx, e_member, 3, 1]));
+                }
+            }
         }
     }
 
-    // Add real ontology_link edges (resource-to-resource in full mode, cluster-to-cluster aggregated in clustered mode)
+    // Attach real ontology_link edges across LOD 1 (domain-to-domain), LOD 2 (type-to-type), and LOD 3 (resource-to-resource)
     let mut linked_resources: HashSet<usize> = HashSet::new();
-    let mut seen_cluster_edges: HashSet<(usize, usize, usize)> = HashSet::new();
+    let mut l1_link_counts: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut l2_link_counts: HashMap<(usize, usize, usize), usize> = HashMap::new();
     let mut ontology_links_attached = 0usize;
+
     for row in &lq.rows {
         let from_id = cell_str(row, 0);
         let to_id = cell_str(row, 1);
         let ltype = cell_str(row, 2);
         let ek = intern_dict(&mut edge_dict, &mut edge_map, &ltype);
+
+        if let (Some(&fd), Some(&td)) = (res_id_to_dom_idx.get(&from_id), res_id_to_dom_idx.get(&to_id)) {
+            if fd != td {
+                *l1_link_counts.entry((fd, td)).or_insert(0) += 1;
+            }
+        }
+        if let (Some(&fc), Some(&tc)) = (res_id_to_l2_idx.get(&from_id), res_id_to_l2_idx.get(&to_id)) {
+            if fc != tc {
+                *l2_link_counts.entry((fc, tc, ek)).or_insert(0) += 1;
+            }
+        }
         if norm_mode == "full" {
-            if let (Some(&fi), Some(&ti)) = (res_id_to_node_idx.get(&from_id), res_id_to_node_idx.get(&to_id)) {
+            if let (Some(&fi), Some(&ti)) = (res_id_to_l3_idx.get(&from_id), res_id_to_l3_idx.get(&to_id)) {
                 if fi != ti {
-                    edges.push(json!([fi, ti, ek]));
+                    edges.push(json!([fi, ti, ek, 3, 1]));
                     linked_resources.insert(fi);
                     linked_resources.insert(ti);
                     ontology_links_attached += 1;
                 }
             }
-        } else if let (Some(&fc), Some(&tc)) = (
-            res_id_to_cluster_node.get(&from_id),
-            res_id_to_cluster_node.get(&to_id),
-        ) {
-            if fc != tc && seen_cluster_edges.insert((fc, tc, ek)) {
-                edges.push(json!([fc, tc, ek]));
-                ontology_links_attached += 1;
-            }
+        }
+    }
+    let e_rel = intern_dict(&mut edge_dict, &mut edge_map, "도메인 연계");
+    for ((fd, td), cnt) in l1_link_counts {
+        edges.push(json!([fd, td, e_rel, 1, cnt]));
+    }
+    for ((fc, tc, ek), cnt) in l2_link_counts {
+        edges.push(json!([fc, tc, ek, 2, cnt]));
+        if norm_mode != "full" {
+            ontology_links_attached += cnt;
         }
     }
 
-    // Stage 4: Audit Log Sinks
+    // Stage 4: Audit Log Sinks grouped into 5 clean L1 Korean Concept Sinks + L2 detailed Korean audit actions
     let mut aud_rows: Vec<(String, i64)> = aud_res
         .ok()
         .map(|q| {
@@ -6478,36 +6935,90 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     if aud_rows.is_empty() {
         aud_rows.push(("measurement.control_loop.v1".to_string(), 0));
     }
-    let t_audit = intern_dict(&mut type_dict, &mut type_map, "감사 원장");
-    let aud_total = aud_rows.len().max(1) as u64;
-    let top_cluster_indices: Vec<usize> = sorted_clusters
+
+    let mut aud_by_group: BTreeMap<&'static str, (&'static str, Vec<(String, i64)>)> = BTreeMap::new();
+    for (ak, cnt) in &aud_rows {
+        let (gk, glbl) = lineage_audit_concept_group(ak);
+        aud_by_group
+            .entry(gk)
+            .or_insert_with(|| (glbl, Vec::new()))
+            .1
+            .push((ak.clone(), *cnt));
+    }
+    let t_audit = intern_dict(&mut type_dict, &mut type_map, "감사 · 제어 원장");
+    let aud_group_order: [&str; 5] = [
+        "audit-control",
+        "audit-hil",
+        "audit-rca",
+        "audit-observe",
+        "audit-ledger",
+    ];
+    let active_aud_groups: Vec<&'static str> = aud_group_order
         .iter()
-        .take(8)
-        .filter_map(|(tko, _)| cluster_node_by_type.get(tko).copied())
+        .copied()
+        .filter(|gk| aud_by_group.contains_key(gk))
         .collect();
-    for (i, (ak, cnt)) in aud_rows.iter().enumerate() {
-        let a_idx = nodes.len();
-        let y = 0.08 + 0.84 * lineage_stage_ratio(i as u64 + 1, aud_total + 1);
-        let lbl = format!("{} ({cnt}건)", lineage_audit_action_label_ko(ak));
+    let ag_count = active_aud_groups.len().max(1);
+    let active_dom_indices: Vec<usize> = active_domains
+        .iter()
+        .filter_map(|dk| domain_node_idx.get(dk).copied())
+        .collect();
+
+    for (gi, &gk) in active_aud_groups.iter().enumerate() {
+        let Some((glbl, items)) = aud_by_group.get(gk) else {
+            continue;
+        };
+        let g_total: i64 = items.iter().map(|(_, c)| *c).sum();
+        let ag_idx = nodes.len();
+        let ay = 0.14 + 0.72 * lineage_stage_ratio(gi as u64 + 1, ag_count as u64 + 1);
         nodes.push(json!([
-            a_idx,
-            format!("audit:{ak}"),
-            lbl,
+            ag_idx,
+            format!("audit-group:{gk}"),
+            *glbl,
             t_audit,
             4,
-            *cnt,
-            0.94,
-            (y * 10000.0).round() / 10000.0,
-            ""
+            g_total,
+            0.88,
+            (ay * 10000.0).round() / 10000.0,
+            "",
+            1,
+            -1
         ]));
-        if !top_cluster_indices.is_empty() {
-            let src_cl = top_cluster_indices[i % top_cluster_indices.len()];
-            edges.push(json!([src_cl, a_idx, e_audit]));
+        for &d_idx in &active_dom_indices {
+            edges.push(json!([d_idx, ag_idx, e_audit, 1, g_total.max(1)]));
+        }
+
+        // L2 detailed Korean audit actions nested under each L1 audit concept
+        let n_items = items.len();
+        let a_span = 0.12_f64;
+        for (ii, (ak, cnt)) in items.iter().enumerate() {
+            let a_idx = nodes.len();
+            let frac = if n_items <= 1 {
+                0.5
+            } else {
+                ii as f64 / (n_items - 1) as f64
+            };
+            let iy = (ay - a_span * 0.45 + a_span * 0.90 * frac).clamp(0.05, 0.95);
+            let lbl_ko = lineage_audit_action_label_ko(ak);
+            nodes.push(json!([
+                a_idx,
+                format!("audit:{ak}"),
+                lbl_ko,
+                t_audit,
+                4,
+                *cnt,
+                0.95,
+                (iy * 10000.0).round() / 10000.0,
+                "",
+                2,
+                ag_idx
+            ]));
+            edges.push(json!([ag_idx, a_idx, e_audit, 2, (*cnt).max(1)]));
         }
     }
 
     let mapped_count = if norm_mode == "full" {
-        res_id_to_node_idx.len() as u64
+        res_id_to_l3_idx.len() as u64
     } else {
         total_resources as u64
     };
@@ -6516,7 +7027,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         total_nodes: nodes.len() as u64,
         total_edges: edges.len() as u64,
         total_resources: total_resources as u64,
-        cluster_count: cluster_count as u64,
+        cluster_count: l2_cluster_count as u64,
         coverage_wilson_lb95: (cov_lb95 * 1000.0).round() / 1000.0,
     };
 
@@ -6529,14 +7040,15 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         "nodes": nodes,
         "edges": edges,
         "metrics": metrics,
+        "concept_domain_count": active_domains.len(),
         "ontology_links_attached": ontology_links_attached,
         "linked_resource_nodes": linked_resources.len(),
         "stages": [
             { "stage": 0, "key": "source", "label_ko": "① 원천 소스", "count": src_indices.len() },
             { "stage": 1, "key": "snapshot", "label_ko": "② 수집 스냅샷", "count": snap_indices.len() },
-            { "stage": 2, "key": "cluster", "label_ko": "③ 리소스 유형 클러스터", "count": cluster_count },
-            { "stage": 3, "key": "resource", "label_ko": "④ 온톨로지 인스턴스", "count": if norm_mode == "full" { res_id_to_node_idx.len() } else { total_resources } },
-            { "stage": 4, "key": "audit", "label_ko": "⑤ 규칙 · 이벤트 · 감사", "count": aud_rows.len() }
+            { "stage": 2, "key": "domain", "label_ko": "③ 개념 도메인 · 유형", "count": active_domains.len() },
+            { "stage": 3, "key": "resource", "label_ko": "④ 온톨로지 인스턴스", "count": total_resources },
+            { "stage": 4, "key": "audit", "label_ko": "⑤ 규칙 · 이벤트 · 감사", "count": active_aud_groups.len() }
         ]
     })
 }
