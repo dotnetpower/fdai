@@ -3089,4 +3089,102 @@ mod tests {
         );
         Ok(())
     }
+
+    #[tokio::test]
+    async fn subscription_security_35_operational_rules_integrate_with_governance_workbench_and_locked_floor(
+    ) -> Result<(), String> {
+        let rules = gov_repo::load_subscription_security_operational_rules();
+        assert_eq!(rules.len(), 35, "expected 35 subscription security operational rules");
+
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or_else(|| String::from("missing repo root"))?
+            .to_path_buf();
+        let rule_set_yaml = std::fs::read_to_string(
+            repo_root.join("rule-catalog/rule-sets/subscription-security-ironclad.yaml"),
+        )
+        .map_err(|e| e.to_string())?;
+        for r in rules {
+            assert!(
+                rule_set_yaml.contains(&format!("rule_id: {}", r.id)),
+                "rule {} missing from subscription-security-ironclad.yaml",
+                r.id
+            );
+            let act_path = repo_root.join(format!("rule-catalog/action-types/{}.yaml", r.remediates));
+            assert!(
+                act_path.is_file(),
+                "action type `{}` for rule `{}` not found",
+                r.remediates,
+                r.id
+            );
+        }
+
+        // Verify detail lookup, filtered query, and non-overridable locked floor even with spoofed severity="low"
+        let db = crate::db::DbHandle::from_dsn_opt(None, false);
+        let detail = gov_repo::fetch_rule_detail(&db, "sub-shield.ap-13").await;
+        assert_eq!(
+            detail.pointer("/rule/locked_mandatory"),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            detail.pointer("/rule/exemption_allowed"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            detail.pointer("/rule/can_deactivate"),
+            Some(&Value::Bool(false))
+        );
+
+        let filtered = gov_repo::fetch_rules_filtered(
+            &db,
+            Some("mandatory"),
+            None,
+            None,
+            Some("security"),
+            None,
+            Some("subscription-shield"),
+            Some(50),
+            Some(0),
+        )
+        .await;
+        assert_eq!(
+            filtered.get("filtered_total").and_then(Value::as_u64),
+            Some(35)
+        );
+        assert_eq!(
+            filtered
+                .get("rules")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(35)
+        );
+
+        let deny = gov_repo::update_rule_activation(
+            &db,
+            "sub-shield.ap-13",
+            false,
+            "low",
+            "spoofed-actor",
+            "attempt bypass",
+            "idem-lock-test-1",
+        )
+        .await;
+        let Err((status, body)) = deny else {
+            return Err(String::from("expected 409 rejection for locked_mandatory rule"));
+        };
+        assert_eq!(status, 409);
+        assert_eq!(
+            body.get("code").and_then(Value::as_str),
+            Some("locked_constitutional_floor")
+        );
+
+        let posture = gov_repo::fetch_security_governance_posture(&db).await;
+        assert_eq!(
+            posture
+                .pointer("/security_rules/subscription_shield_rules/total")
+                .and_then(Value::as_u64),
+            Some(35)
+        );
+        Ok(())
+    }
 }

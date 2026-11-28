@@ -58,7 +58,7 @@
     "console_rs/src/domains/chat.rs": "ed2df1f5e8786138e70662b003dab5034f5dee972d0e72e969253eb42cddb982",
     "console_rs/src/domains/components.rs": "88047ce6616d69a11f11b0b8beb248bb0fb96ef5eeb8ee54fb39ac2079800691",
     "console_rs/src/domains/evidence.rs": "dacba3f695253fe8ed5706a9ff98c83c7e75d3de3a5870c421874fbbbb734e5a",
-    "console_rs/src/domains/governance.rs": "68cbc782276a6aa0386edc2ad04f6ad27197171889acc804545763558d89a050",
+    "console_rs/src/domains/governance.rs": "ef533cd7158cdf65912fbf7fc678448d1da99fcbe9a90f539af94b808edd0d5f",
     "console_rs/src/domains/labs.rs": "0bb435bf540fb86d529847ea785d2c9e2c2ea9d1142dc42f7981e63a05dff9ab",
     "console_rs/src/domains/mod.rs": "1d983ab1fcc932a35cc39f26d8fce41c8adff616d2e0ad53f9f81d110964fa32",
     "console_rs/src/domains/operations.rs": "0e93b728b5a5bc4019d23b3e5cdfe23d324cf77a47dbfd576af81ae0afea0f1d",
@@ -76,7 +76,7 @@
     "console_rs/src/repos/chat.rs": "1c9b0403f0b35943c228428f83829221530c0f29077c33ac1c6e3c13ba7ec303",
     "console_rs/src/repos/evidence.rs": "b957c9d3e9f9eeeb2ac280da37c16aba4ce4225b4ae8ae09ff64b1006a353867",
     "console_rs/src/repos/framework_i18n.rs": "d0503e271df4b905462540673e190ee12841da28cd11a0055afd4e001111a067",
-    "console_rs/src/repos/governance.rs": "fce0848442b1b26f5fdae9082903f0a8046a5d6ea97df4bdd3fb13035c4190e5",
+    "console_rs/src/repos/governance.rs": "dbf23f70618ec8dab4821ae0955a74dc62754e0957e613cff657f9848252abc9",
     "console_rs/src/repos/labs.rs": "dbfd29bb695cbfe0a4c727ca36dc344191f3b76e8be35598014877430b4f7ae3",
     "console_rs/src/repos/mod.rs": "50a46279efeb75160a14ecd842274423c8e236ac0038dc5c1e3dcb667744e298",
     "console_rs/src/repos/operations.rs": "cba02d07c802931e572712c2a390d1b3ac4db5d62579f72b017de9f7bea3da76",
@@ -4350,7 +4350,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-28T15:13:57Z",
+  "generated_at": "2026-11-28T15:34:46Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

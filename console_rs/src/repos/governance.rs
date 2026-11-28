@@ -499,19 +499,25 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         COALESCE(jsonb_array_length(value->'edges'), 0) \
         FROM state_kv WHERE key = 'operator-projection:operations:ontology.graph' LIMIT 1";
     let ot_sql = "SELECT name, version, key_field, COALESCE(description, '') \
-                  FROM ontology_object_type ORDER BY name ASC LIMIT 120";
+                  FROM ontology_object_type ORDER BY name ASC LIMIT 500";
     let lt_sql = "SELECT name, from_type, to_type, cardinality, is_causal, is_transitive, COALESCE(description, '') \
-                  FROM ontology_link_type ORDER BY name ASC LIMIT 160";
-    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 160";
-    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 200";
+                  FROM ontology_link_type ORDER BY name ASC LIMIT 500";
+    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let rel_sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
 
-    let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res) = tokio::join!(
+    let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res, rel_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
         db.query_single_readonly(ot_sql),
         db.query_single_readonly(lt_sql),
         db.query_single_readonly(ot_inst_sql),
         db.query_single_readonly(lt_inst_sql),
+        db.query_single_readonly(rel_sql),
     );
+    let latest_rel_digest = rel_res
+        .ok()
+        .and_then(|r| r.rows.first().map(|row| cell_str(row, 0)))
+        .filter(|s| !s.is_empty());
 
     let (
         kv_ot,
@@ -620,6 +626,17 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         }
     }
 
+    let resolved_release_digest = latest_rel_digest.unwrap_or(release_digest);
+    let total_ot = summary
+        .get("object_type_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(nodes.len() as i64);
+    let total_lt = summary
+        .get("link_type_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(edges.len() as i64);
+    let truncated = (nodes.len() as i64) < total_ot || (edges.len() as i64) < total_lt;
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -635,7 +652,8 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         "function_type_count": function_types,
         "node_count": nodes.len(),
         "edge_count": edges.len(),
-        "ontology_release_digest": release_digest,
+        "truncated": truncated,
+        "ontology_release_digest": resolved_release_digest,
         "nodes": nodes,
         "edges": edges,
         "object_types": object_types,
@@ -760,6 +778,7 @@ pub async fn fetch_ontology_instances(
     let link_cnt_sql = "SELECT count(*) FROM ontology_link";
     let ot_cnt_sql = "SELECT count(*) FROM ontology_object_type";
     let lt_cnt_sql = "SELECT count(*) FROM ontology_link_type";
+    let rel_sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
     let list_sql = format!(
         "SELECT id, object_type, COALESCE(properties->>'name', id), \
          COALESCE(properties->>'type', object_type), revision, \
@@ -771,13 +790,14 @@ pub async fn fetch_ontology_instances(
          ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC \
          LIMIT {lim} OFFSET {off}"
     );
-    let (cnt_res, rows_res, all_res, lnk_res, ot_res, lt_res) = tokio::join!(
+    let (cnt_res, rows_res, all_res, lnk_res, ot_res, lt_res, rel_res) = tokio::join!(
         db.query_single_readonly(&count_sql),
         db.query_single_readonly(&list_sql),
         db.query_single_readonly(total_all_sql),
         db.query_single_readonly(link_cnt_sql),
         db.query_single_readonly(ot_cnt_sql),
         db.query_single_readonly(lt_cnt_sql),
+        db.query_single_readonly(rel_sql),
     );
     let (Ok(cnt), Ok(rows)) = (cnt_res, rows_res) else {
         return db.not_measured(
@@ -834,10 +854,15 @@ pub async fn fetch_ontology_instances(
     let link_type_count = lt_res
         .ok()
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
+    let ontology_release_digest = rel_res
+        .ok()
+        .and_then(|r| r.rows.first().map(|row| cell_str(row, 0)))
+        .filter(|s| !s.is_empty());
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "ontology_release_digest": ontology_release_digest,
         "total": total,
         "total_count": fleet_total,
         "link_count": link_count,
@@ -1690,6 +1715,258 @@ async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, BaselineRuleOu
     map
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct SubscriptionShieldOperationalRule {
+    pub id: String,
+    pub signature_id: String,
+    pub family: String,
+    pub category: String,
+    pub severity: String,
+    pub origin: String,
+    pub source: String,
+    pub resource_type: String,
+    pub check_logic_kind: String,
+    pub check_logic_ref: String,
+    pub remediates: String,
+    pub locked_mandatory: bool,
+    pub exemption_allowed: bool,
+    pub disable_allowed: bool,
+    #[serde(default)]
+    pub mitre_techniques: Vec<String>,
+    #[serde(default)]
+    pub hacking_cases: Vec<String>,
+    pub title_ko: String,
+    pub title_en: String,
+    pub description_ko: String,
+    pub description_en: String,
+    pub current_state_ko: String,
+    pub recommended_config_ko: String,
+    pub benefit_ko: String,
+    pub verify_ko: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct SubscriptionShieldRulePack {
+    #[serde(default)]
+    rules: Vec<SubscriptionShieldOperationalRule>,
+}
+
+const EMBEDDED_SUB_SHIELD_RULES_JSON: &str =
+    include_str!("../../../rule-catalog/subscription-security/rules.json");
+
+static SUB_SHIELD_RULES_CACHE: OnceLock<Vec<SubscriptionShieldOperationalRule>> = OnceLock::new();
+
+pub fn load_subscription_security_operational_rules() -> &'static [SubscriptionShieldOperationalRule]
+{
+    SUB_SHIELD_RULES_CACHE
+        .get_or_init(|| {
+            serde_json::from_str::<SubscriptionShieldRulePack>(EMBEDDED_SUB_SHIELD_RULES_JSON)
+                .map(|p| p.rules)
+                .unwrap_or_default()
+        })
+        .as_slice()
+}
+
+pub fn find_subscription_shield_rule(
+    rule_id: &str,
+) -> Option<&'static SubscriptionShieldOperationalRule> {
+    load_subscription_security_operational_rules()
+        .iter()
+        .find(|r| r.id.eq_ignore_ascii_case(rule_id) || r.signature_id.eq_ignore_ascii_case(rule_id))
+}
+
+pub fn is_subscription_shield_locked_rule(rule_id: &str) -> bool {
+    find_subscription_shield_rule(rule_id).is_some_and(|r| r.locked_mandatory)
+}
+
+fn matches_sub_shield_filters(
+    r: &SubscriptionShieldOperationalRule,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    category_filter: Option<&str>,
+    origin_filter: Option<&str>,
+    framework_filter: Option<&str>,
+) -> bool {
+    if let Some(q) = clean_opt(search) {
+        let ql = q.to_ascii_lowercase();
+        let hay = format!(
+            "{} {} {} {} {} {} {} {} {} {}",
+            r.id,
+            r.signature_id,
+            r.family,
+            r.title_ko,
+            r.title_en,
+            r.description_ko,
+            r.resource_type,
+            r.category,
+            r.source,
+            r.hacking_cases.join(" "),
+        )
+        .to_ascii_lowercase();
+        if !hay.contains(&ql) {
+            return false;
+        }
+    }
+    if let Some(sev) = clean_opt(severity_filter) {
+        let low = sev.to_ascii_lowercase();
+        let mapped = match low.as_str() {
+            "긴급" => "critical",
+            "높음" => "high",
+            "보통" => "medium",
+            "낮음" => "low",
+            other => other,
+        };
+        if !r.severity.eq_ignore_ascii_case(mapped) {
+            return false;
+        }
+    }
+    if let Some(cat) = clean_opt(category_filter) {
+        if !r
+            .category
+            .to_ascii_lowercase()
+            .contains(&cat.to_ascii_lowercase())
+        {
+            return false;
+        }
+    }
+    if let Some(orig) = clean_opt(origin_filter) {
+        if !r.origin.eq_ignore_ascii_case(orig) {
+            return false;
+        }
+    }
+    if let Some(fw) = clean_opt(framework_filter) {
+        let fwl = fw.to_ascii_lowercase();
+        let src_hay = format!("{} subscription-security.ironclad {}", r.source, r.family)
+            .to_ascii_lowercase();
+        if !src_hay.contains(&fwl) {
+            return false;
+        }
+    }
+    if let Some(st) = clean_opt(activation_state) {
+        match st.to_ascii_lowercase().as_str() {
+            "disabled" => return false,
+            "mandatory" | "enabled" => {}
+            _ => {}
+        }
+    }
+    true
+}
+
+fn render_subscription_shield_rule_json(
+    r: &SubscriptionShieldOperationalRule,
+    summary_only: bool,
+) -> Value {
+    let activation_policy = if r.locked_mandatory {
+        "locked_constitutional_floor"
+    } else {
+        "mandatory_critical_high"
+    };
+    let activation_reason = if r.locked_mandatory {
+        "헌법적 보안 안전 바닥(절대 잠금 · 비활성화 및 예외 불가)"
+    } else {
+        "구독 철통방어 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)"
+    };
+    let condition_display = format!(
+        "kind: {}\nreference: {}\nresource_type: {}\nseverity: {}\nlocked_mandatory: {}\nexemption_allowed: {}\nmitre: {}",
+        r.check_logic_kind,
+        r.check_logic_ref,
+        r.resource_type,
+        r.severity,
+        r.locked_mandatory,
+        r.exemption_allowed,
+        r.mitre_techniques.join(", ")
+    );
+    if summary_only {
+        json!({
+            "id": r.id,
+            "rule_id": r.id,
+            "signature_id": r.signature_id,
+            "family": r.family,
+            "title": r.title_ko,
+            "title_ko": r.title_ko,
+            "title_en": r.title_en,
+            "summary": utf8_truncate(&r.description_ko, 180),
+            "category": r.category,
+            "severity": r.severity,
+            "origin": "active",
+            "source": r.source,
+            "resource_type": r.resource_type,
+            "remediation_action": r.remediates,
+            "findings_24h": 0,
+            "mode": "Enforce",
+            "enabled": true,
+            "mandatory_active": true,
+            "locked_mandatory": r.locked_mandatory,
+            "exemption_allowed": r.exemption_allowed,
+            "can_deactivate": false,
+            "activation_policy": activation_policy,
+            "detail_loaded": false
+        })
+    } else {
+        json!({
+            "id": r.id,
+            "rule_id": r.id,
+            "signature_id": r.signature_id,
+            "family": r.family,
+            "title": r.title_ko,
+            "title_ko": r.title_ko,
+            "title_en": r.title_en,
+            "description_ko": r.description_ko,
+            "description_en": r.description_en,
+            "summary": r.description_ko,
+            "category": r.category,
+            "severity": r.severity,
+            "origin": "active",
+            "raw_origin": r.origin,
+            "source": r.source,
+            "resource_type": r.resource_type,
+            "remediates": r.remediates,
+            "remediation_action": r.remediates,
+            "remediation_template_ref": "",
+            "evaluated_properties": format!("subscription-shield::{}", r.signature_id),
+            "trigger_signals": r.hacking_cases.join(", "),
+            "mitre_techniques": r.mitre_techniques,
+            "hacking_cases": r.hacking_cases,
+            "check_logic_kind": r.check_logic_kind,
+            "check_logic_ref": r.check_logic_ref,
+            "check_logic_body": condition_display,
+            "condition": condition_display,
+            "parameters": json!({
+                "rule_set_id": "subscription-security.ironclad",
+                "locked_mandatory": r.locked_mandatory,
+                "exemption_allowed": r.exemption_allowed,
+                "autonomy_mode": "shadow",
+                "requires_hil_approval": true
+            }),
+            "source_url": "rule-catalog/subscription-security/rules.json",
+            "current_state_ko": r.current_state_ko,
+            "recommended_config_ko": r.recommended_config_ko,
+            "benefit_ko": r.benefit_ko,
+            "verify_ko": r.verify_ko,
+            "baseline_outcomes": {
+                "evaluated": false,
+                "violated": 0,
+                "compliant": 0,
+                "abstained": 0,
+                "total_evaluated": 0,
+                "sample_violated_resources": []
+            },
+            "findings_24h": 0,
+            "mode": "Enforce",
+            "enabled": true,
+            "mandatory_active": true,
+            "locked_mandatory": r.locked_mandatory,
+            "exemption_allowed": r.exemption_allowed,
+            "can_deactivate": false,
+            "activation_updated_by": "subscription-security-policy",
+            "activation_reason": activation_reason,
+            "activation_policy": activation_policy,
+            "detail_loaded": true
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_rules_filtered(
     db: &DbHandle,
@@ -1861,7 +2138,82 @@ pub async fn fetch_rules_filtered_view(
         load_baseline_outcomes(db),
     );
 
+    let sub_shield_all = load_subscription_security_operational_rules();
+    let sub_shield_total = sub_shield_all.len() as u64;
+    let sub_shield_critical = sub_shield_all
+        .iter()
+        .filter(|r| r.severity.eq_ignore_ascii_case("critical"))
+        .count() as u64;
+    let sub_shield_high = sub_shield_all
+        .iter()
+        .filter(|r| r.severity.eq_ignore_ascii_case("high"))
+        .count() as u64;
+    let sub_shield_locked = sub_shield_all
+        .iter()
+        .filter(|r| r.locked_mandatory)
+        .count() as u64;
+    let sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
+        .iter()
+        .filter(|r| {
+            matches_sub_shield_filters(
+                r,
+                activation_state,
+                search,
+                severity_filter,
+                category_filter,
+                origin_filter,
+                framework_filter,
+            )
+        })
+        .collect();
+    let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
+
     let (Ok(sum_q), Ok(page_q)) = (sum_res, page_res) else {
+        // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
+        // when explicitly queried by framework/source or `sub-shield.` search.
+        let explicit_shield_query = clean_opt(framework_filter)
+            .is_some_and(|fw| fw.to_ascii_lowercase().contains("subscription-shield"))
+            || clean_opt(search)
+                .is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
+        if explicit_shield_query {
+            let paged_rules: Vec<Value> = sub_shield_matched
+                .iter()
+                .skip(off)
+                .take(lim)
+                .map(|r| render_subscription_shield_rule_json(r, summary_only))
+                .collect();
+            let has_more = off.saturating_add(paged_rules.len()) < sub_shield_matched.len();
+            let mut payload = json!({
+                "measurement_status": "measured",
+                "source": "subscription-security-catalog",
+                "view": if summary_only { "summary" } else { "full" },
+                "mandatory_severities": ["critical", "high"],
+                "total": sub_shield_total,
+                "filtered_total": sub_shield_matched_cnt,
+                "limit": lim,
+                "offset": off,
+                "has_more": has_more,
+                "facets": {
+                    "by_origin": { "active": sub_shield_total, "collected": 0, "raw_active": sub_shield_total, "raw_collected": 0 },
+                    "by_severity": { "critical": sub_shield_critical, "high": sub_shield_high, "medium": 0, "low": 0 }
+                },
+                "summary": {
+                    "total": sub_shield_total,
+                    "mandatory_count": sub_shield_total,
+                    "locked_mandatory_count": sub_shield_locked,
+                    "enabled_count": sub_shield_total,
+                    "disabled_count": 0
+                },
+                "rules": paged_rules
+            });
+            if !summary_only {
+                if let Some(obj) = payload.as_object_mut() {
+                    let items_clone = obj.get("rules").cloned().unwrap_or_else(|| json!([]));
+                    obj.insert("items".to_string(), items_clone);
+                }
+            }
+            return payload;
+        }
         return db.not_measured(
             "governance",
             "/api/v4/governance/rules",
@@ -1870,26 +2222,37 @@ pub async fn fetch_rules_filtered_view(
     };
 
     let sum_row = sum_q.rows.first();
-    let total_all = sum_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as u64;
-    let mandatory_total = sum_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as u64;
+    let total_all = sum_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as u64 + sub_shield_total;
+    let mandatory_total =
+        sum_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as u64 + sub_shield_total;
     let non_mandatory_active = sum_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as u64;
-    let origin_active_raw = sum_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0) as u64;
+    let origin_active_raw =
+        sum_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0) as u64 + sub_shield_total;
     let origin_collected_raw = sum_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0).max(0) as u64;
-    let critical_count = sum_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0) as u64;
-    let high_count = sum_row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0) as u64;
+    let critical_count =
+        sum_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0) as u64 + sub_shield_critical;
+    let high_count =
+        sum_row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0) as u64 + sub_shield_high;
     let medium_count = sum_row.and_then(|r| cell_i64(r, 7)).unwrap_or(0).max(0) as u64;
     let low_count = sum_row.and_then(|r| cell_i64(r, 8)).unwrap_or(0).max(0) as u64;
 
     let enabled_total = (mandatory_total + non_mandatory_active).min(total_all);
     let disabled_total = total_all.saturating_sub(enabled_total);
-    let filtered_total = fcnt_res
+    let db_filtered_total = fcnt_res
         .ok()
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
         .unwrap_or(page_q.rows.len() as i64)
         .max(0) as u64;
+    let filtered_total = db_filtered_total.saturating_add(sub_shield_matched_cnt);
 
-    let mut rules = Vec::with_capacity(page_q.rows.len());
-    for row in &page_q.rows {
+    let mut rules = Vec::with_capacity(lim);
+    if off < sub_shield_matched.len() {
+        for r in sub_shield_matched.iter().skip(off).take(lim) {
+            rules.push(render_subscription_shield_rule_json(r, summary_only));
+        }
+    }
+    let remaining_slots = lim.saturating_sub(rules.len());
+    for row in page_q.rows.iter().take(remaining_slots) {
         let rule_id = cell_str(row, 0);
         if rule_id.is_empty() {
             continue;
@@ -2106,6 +2469,8 @@ pub async fn fetch_rules_filtered_view(
         "summary": {
             "total": total_all,
             "mandatory_count": mandatory_total,
+            "locked_mandatory_count": sub_shield_locked,
+            "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
             "disabled_count": disabled_total
         },
@@ -2121,6 +2486,13 @@ pub async fn fetch_rules_filtered_view(
 }
 
 pub async fn fetch_rule_detail(db: &DbHandle, rule_id: &str) -> Value {
+    if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
+        return json!({
+            "measurement_status": "measured",
+            "source": "subscription-security-catalog",
+            "rule": render_subscription_shield_rule_json(shield_rule, false)
+        });
+    }
     let res = fetch_rules_filtered_view(
         db,
         None,
@@ -2237,6 +2609,36 @@ pub async fn update_rule_activation(
     reason: &str,
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
+    // Non-overridable Subscription Shield rule lock (enforced before DB even if caller spoofs severity)
+    if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
+        if !enabled {
+            let (err_code, msg) = if shield_rule.locked_mandatory {
+                (
+                    "locked_constitutional_floor",
+                    "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.",
+                )
+            } else {
+                (
+                    "mandatory_severity_locked",
+                    "심각도가 Critical 또는 High인 구독 철통방어 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).",
+                )
+            };
+            return Err((
+                409,
+                json!({
+                    "error": "mandatory_severity_cannot_be_disabled",
+                    "code": err_code,
+                    "message": msg,
+                    "rule_id": shield_rule.id,
+                    "severity": shield_rule.severity,
+                    "mandatory_active": true,
+                    "locked_mandatory": shield_rule.locked_mandatory,
+                    "exemption_allowed": shield_rule.exemption_allowed,
+                    "can_deactivate": false
+                }),
+            ));
+        }
+    }
     let db_severity = if db.is_configured() {
         fetch_rule_severity(db, rule_id).await
     } else {
@@ -6505,7 +6907,13 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "security_rules_collected": if rules_db_ok { json!((sec_rules - active_sec_rules).max(0)) } else { Value::Null },
             "kube_bench_rules": if rules_db_ok { json!(kube_bench_cnt) } else { Value::Null },
             "azure_policy_rules": if rules_db_ok { json!(azure_policy_cnt) } else { Value::Null },
-            "mcsb_linked_rules": if rules_db_ok { json!(mcsb_rules_cnt) } else { Value::Null }
+            "mcsb_linked_rules": if rules_db_ok { json!(mcsb_rules_cnt) } else { Value::Null },
+            "subscription_shield_rules": {
+                "rule_set_id": "subscription-security.ironclad",
+                "total": load_subscription_security_operational_rules().len(),
+                "locked_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| r.locked_mandatory).count(),
+                "exemptable_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| !r.locked_mandatory).count()
+            }
         },
         "msrc_csaf": {
             "source_revision": msrc.source_revision,
