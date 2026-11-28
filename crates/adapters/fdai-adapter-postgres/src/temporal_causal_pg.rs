@@ -299,6 +299,34 @@ pub fn build_insert_bitemporal_topology_edge_sql(
     ))
 }
 
+/// Build an injection-safe SQL update closing open bitemporal topology edges touching a deleted
+/// resource by stamping `valid_to = valid_to_iso` (eliminating ghost edges).
+pub fn build_close_bitemporal_topology_edges_sql(
+    subscription_id: &str,
+    resource_ref: &str,
+    valid_to_iso: &str,
+) -> Result<String, &'static str> {
+    if subscription_id.trim().is_empty() || subscription_id.len() > 128 {
+        return Err("invalid subscription_id");
+    }
+    if resource_ref.trim().is_empty() || resource_ref.len() > 512 {
+        return Err("invalid resource_ref");
+    }
+    if !is_valid_iso_ts(valid_to_iso) {
+        return Err("invalid valid_to_iso");
+    }
+    let sub_q = pg_quote_literal(subscription_id.trim());
+    let res_q = pg_quote_literal(resource_ref.trim());
+    let vt_q = pg_quote_literal(valid_to_iso.trim());
+    Ok(format!(
+        "UPDATE ontology_topology_bitemporal \
+         SET valid_to = GREATEST({vt_q}::timestamptz, valid_from + INTERVAL '1 millisecond') \
+         WHERE subscription_id = {sub_q} \
+           AND (source_ref = {res_q} OR target_ref = {res_q}) \
+           AND valid_to IS NULL"
+    ))
+}
+
 /// Build an injection-safe SQL query fetching persisted `causal_edge_evidence` grades for a scope.
 pub fn build_fetch_causal_edge_evidence_sql(
     subscription_id: &str,

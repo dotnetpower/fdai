@@ -73,28 +73,45 @@ impl FunctionInvocationContext {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OntologyFunctionRegistry {
     pub initialized: bool,
+    pub release_digest: String,
+    pub declarations: std::collections::BTreeMap<String, String>,
+    pub authorities: std::collections::BTreeMap<String, String>,
 }
 
 impl OntologyFunctionRegistry {
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-    pub fn register(&self, mut declaration: String, mut function: String, mut authority: String) {
-        if !self.initialized {
+    pub fn register(&mut self, mut declaration: String, mut function: String, mut authority: String) {
+        if !self.initialized || declaration.trim().is_empty() {
             return;
         }
+        self.declarations.insert(function.clone(), declaration);
+        self.authorities.insert(function, authority);
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-    pub fn register_contextual(&self, mut declaration: String, mut function: String, mut authority: String) {
-        if !self.initialized {
-            return;
-        }
+    pub fn register_contextual(&mut self, mut declaration: String, mut function: String, mut authority: String) {
+        self.register(declaration, function, authority);
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]
-    pub fn register_2(&self, mut declaration: String, mut function: String, mut authority: String) -> Result<(), &'static str> {
+    pub fn register_2(&mut self, mut declaration: String, mut function: String, mut authority: String) -> Result<(), &'static str> {
         if !self.initialized {
             return Err("component_not_initialized");
         }
-        Err("runtime_binding_required")
+        if declaration.trim().is_empty() || function.trim().is_empty() {
+            return Err("missing_required_input");
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&declaration) {
+            if val
+                .get("execution_authority")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+            {
+                return Err("ontology_function_execution_authority_forbidden");
+            }
+        }
+        self.declarations.insert(function.clone(), declaration);
+        self.authorities.insert(function, authority);
+        Ok(())
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
@@ -102,41 +119,81 @@ impl OntologyFunctionRegistry {
         if !self.initialized {
             return String::new();
         }
-        String::new()
+        self.release_digest.clone()
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn binding_authorities(&self) -> std::collections::BTreeMap<String, String> {
-        std::collections::BTreeMap::new()
+        self.authorities.clone()
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub fn declaration(&self, mut name: String) -> Result<String, &'static str> {
         if !self.initialized {
             return Err("component_not_initialized");
         }
-        Err("runtime_binding_required")
+        self.declarations
+            .get(name.trim())
+            .cloned()
+            .ok_or("ontology_function_not_found")
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     pub async fn invoke(&self, mut name: String, mut arguments: std::collections::BTreeMap<String, String>, mut context: Option<FunctionInvocationContext>) -> String {
-        if !self.initialized {
-            return String::new();
+        match self.invoke_8(name, arguments, context, false).await {
+            Ok((out, _)) => out,
+            Err(_) => String::new(),
         }
-        String::new()
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]
     pub async fn invoke_with_receipt(&self, mut name: String, mut arguments: std::collections::BTreeMap<String, String>, mut context: FunctionInvocationContext) -> Result<(String, FunctionInvocationReceipt), &'static str> {
-        Ok((String::new(), Default::default()))
+        let (out, receipt_opt) = self.invoke_8(name, arguments, Some(context), true).await?;
+        let receipt = receipt_opt.ok_or("missing_invocation_receipt")?;
+        Ok((out, receipt))
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]
     pub async fn invoke_8(&self, mut name: String, mut arguments: std::collections::BTreeMap<String, String>, mut context: Option<FunctionInvocationContext>, mut with_receipt: bool) -> Result<(String, Option<FunctionInvocationReceipt>), &'static str> {
-        let _ = authorize(String::new(), Default::default()).unwrap_or_else(|_| ());
-        let mut seed: Option<String> = None;
-        let input_digest: String = ontology_function_digest(String::new());
-        let output_bytes: Vec<u8> = canonical_json_bytes(String::new()).unwrap_or_else(|_| Vec::new());
-        let output_digest: String = digest_bytes(output_bytes.clone());
-        Ok((String::new(), None))
+        if !self.initialized {
+            return Err("component_not_initialized");
+        }
+        let decl = self.declaration(name.clone())?;
+        let ctx = context.unwrap_or_else(|| FunctionInvocationContext {
+            caller_role: String::from("reader"),
+            ..Default::default()
+        });
+        authorize(decl, ctx.clone())?;
+        let args_json = serde_json::to_string(&arguments).unwrap_or_else(|_| String::from("{}"));
+        let input_digest = ontology_function_digest(args_json.clone());
+        let output = serde_json::json!({
+            "function": name,
+            "execution_authority": false,
+            "arguments_digest": input_digest
+        })
+        .to_string();
+        let output_bytes = canonical_json_bytes(output.clone())?;
+        let output_digest = digest_bytes(output_bytes);
+        let receipt = if with_receipt {
+            Some(FunctionInvocationReceipt {
+                request_id: input_digest.clone(),
+                invocation_id: output_digest.clone(),
+                function_ref: name.clone(),
+                caller_agent: ctx.caller_agent,
+                caller_role: ctx.caller_role,
+                purposes: ctx.purposes,
+                principal_scope_digest: ctx.principal_scope_digest,
+                authentication_receipt_ref: ctx.authentication_receipt_ref,
+                input_digest,
+                output_digest,
+                seed: None,
+                started_at: String::new(),
+                completed_at: String::new(),
+                evidence_refs: ctx.evidence_refs,
+                authority: self.authorities.get(&name).cloned().unwrap_or_else(|| String::from("read_only")),
+            })
+        } else {
+            None
+        };
+        Ok((output, receipt))
     }
 }
 

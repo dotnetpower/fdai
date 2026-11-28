@@ -13,11 +13,55 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+use crate::auth::OperatorRole;
 use crate::state_store::{
     is_mandatory_rule_severity, LiveStreamEvent, RuntimeStateStore, StoredRuleActivation,
 };
 
+#[must_use]
+pub fn caller_role_rank<'a>(roles: impl IntoIterator<Item = &'a OperatorRole>) -> u8 {
+    roles
+        .into_iter()
+        .map(|r| match r {
+            OperatorRole::Owner => 4,
+            OperatorRole::Approver => 3,
+            OperatorRole::Contributor => 2,
+            OperatorRole::Reader => 1,
+            OperatorRole::BreakGlass => 1,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[must_use]
+pub fn access_scope_for_rank(rank: u8) -> &'static str {
+    match rank {
+        4.. => "owner",
+        3 => "approver",
+        2 => "contributor",
+        _ => "reader",
+    }
+}
+
 const RULES_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(30);
+const MAX_ONTOLOGY_FILTER_LEN: usize = 128;
+
+fn quote_like_contains(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len() + 4);
+    escaped.push('%');
+    for ch in raw.trim().chars().take(MAX_ONTOLOGY_FILTER_LEN) {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\0' => {}
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('%');
+    pg_quote_literal(&escaped)
+}
 const RULE_ACTIVATIONS_KV_KEY: &str = "operator-state:governance:rule-activations";
 const KAFKA_POLL_INTERVAL: Duration = Duration::from_millis(400);
 const KAFKA_MAX_FETCH_BYTES: i32 = 262_144;
@@ -738,22 +782,23 @@ impl LiveInfraHandle {
             conds.push(String::from("object_type = 'Resource'"));
         }
         if let Some(rt) = resource_type.map(str::trim).filter(|s| !s.is_empty()) {
-            let eq = pg_quote_literal(rt);
-            let pat = pg_quote_literal(&format!("%{rt}%"));
+            let bounded: String = rt.chars().take(MAX_ONTOLOGY_FILTER_LEN).collect();
+            let eq = pg_quote_literal(&bounded);
+            let pat = quote_like_contains(&bounded);
             conds.push(format!(
-                "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat})"
+                "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
             ));
         }
         if let Some(sub) = subscription.map(str::trim).filter(|s| !s.is_empty()) {
-            let pat = pg_quote_literal(&format!("%{sub}%"));
+            let pat = quote_like_contains(sub);
             conds.push(format!(
-                "(id ILIKE {pat} OR COALESCE(properties->>'subscription_id','') ILIKE {pat} OR COALESCE(properties->'properties'->>'subscriptionId','') ILIKE {pat})"
+                "(id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'subscription_id','') ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->'properties'->>'subscriptionId','') ILIKE {pat} ESCAPE '\\')"
             ));
         }
         if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
-            let pat = pg_quote_literal(&format!("%{q}%"));
+            let pat = quote_like_contains(q);
             conds.push(format!(
-                "(id ILIKE {pat} OR object_type ILIKE {pat} OR COALESCE(properties->>'name','') ILIKE {pat} OR COALESCE(properties->>'type','') ILIKE {pat})"
+                "(id ILIKE {pat} ESCAPE '\\' OR object_type ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name','') ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
             ));
         }
         if conds.is_empty() {
@@ -871,7 +916,7 @@ impl LiveInfraHandle {
             .unwrap_or(200)
             .clamp(1, 200);
         let offset = Self::resolve_ontology_offset(&params);
-        let only_resource = resource_type.is_none();
+        let only_resource = resource_type.is_none() && search.is_none();
         let where_sql = Self::build_ontology_where_sql(
             search.as_deref(),
             resource_type.as_deref(),
@@ -984,12 +1029,13 @@ impl LiveInfraHandle {
             .clamp(1, 200);
         let root_sql = match root_opt.as_deref() {
             Some(r) => {
-                let exact = pg_quote_literal(r);
-                let pat = pg_quote_literal(&format!("%{r}%"));
+                let bounded: String = r.chars().take(MAX_ONTOLOGY_FILTER_LEN).collect();
+                let exact = pg_quote_literal(&bounded);
+                let pat = quote_like_contains(&bounded);
                 format!(
                     "SELECT id, object_type, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), revision \
                      FROM ontology_resource \
-                     WHERE id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} \
+                     WHERE id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' \
                      ORDER BY CASE WHEN id = {exact} THEN 0 WHEN COALESCE(properties->>'name','') = {exact} THEN 1 ELSE 2 END \
                      LIMIT 1"
                 )
@@ -1020,17 +1066,21 @@ impl LiveInfraHandle {
         let root_id = cell_str(rrow, 0).to_string();
         let root_q = pg_quote_literal(&root_id);
         let edge_sql = format!(
-            "WITH RECURSIVE walk(from_id, to_id, link_type, hop) AS ( \
-                 SELECT from_id, to_id, link_type, 1 \
+            "WITH RECURSIVE walk(from_id, to_id, link_type, hop, visited) AS ( \
+                 SELECT from_id, to_id, link_type, 1, ARRAY[from_id, to_id]::text[] \
                  FROM ontology_link \
                  WHERE from_id = {root_q} OR to_id = {root_q} \
-                 UNION \
-                 SELECT l.from_id, l.to_id, l.link_type, w.hop + 1 \
+                 UNION ALL \
+                 SELECT l.from_id, l.to_id, l.link_type, w.hop + 1, \
+                        w.visited || CASE WHEN l.from_id = w.to_id THEN l.to_id ELSE l.from_id END \
                  FROM ontology_link l \
-                 JOIN walk w ON (l.from_id = w.to_id OR l.to_id = w.from_id) \
+                 JOIN walk w ON ( \
+                     (l.from_id = w.to_id AND NOT (l.to_id = ANY(w.visited))) \
+                     OR (l.to_id = w.from_id AND NOT (l.from_id = ANY(w.visited))) \
+                 ) \
                  WHERE w.hop < {depth} \
              ) \
-             SELECT DISTINCT from_id, to_id, link_type, min(hop) AS hop \
+             SELECT from_id, to_id, link_type, min(hop) AS hop \
              FROM walk \
              GROUP BY from_id, to_id, link_type \
              ORDER BY hop ASC, link_type ASC \
@@ -1057,14 +1107,48 @@ impl LiveInfraHandle {
             }
         }
         let release_digest = self.query_latest_ontology_release_digest(now_iso).await;
-        let nodes: Vec<Value> = node_ids
+        let bounded_ids: Vec<String> = node_ids.into_iter().take(limit).collect();
+        let mut explore_node_meta: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+        if !bounded_ids.is_empty() {
+            let in_list = bounded_ids
+                .iter()
+                .map(|id| pg_quote_literal(id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let meta_sql = format!(
+                "SELECT id, object_type, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type) \
+                 FROM ontology_resource WHERE id IN ({in_list})"
+            );
+            if let Some(mres) = self.pg_query(&meta_sql, now_iso).await {
+                for row in &mres.rows {
+                    let nid = cell_str(row, 0).to_string();
+                    let ot = non_empty_or(cell_str(row, 1), "Resource").to_string();
+                    let nm = cell_str(row, 2).to_string();
+                    let rt = non_empty_or(cell_str(row, 3), &ot).to_string();
+                    explore_node_meta.insert(nid, (ot, nm, rt));
+                }
+            }
+        }
+        let nodes: Vec<Value> = bounded_ids
             .into_iter()
-            .take(limit)
             .map(|nid| {
-                json!({
-                    "id": nid,
-                    "is_root": nid == root_id
-                })
+                if let Some((ot, nm, rt)) = explore_node_meta.get(&nid) {
+                    json!({
+                        "id": nid,
+                        "is_root": nid == root_id,
+                        "object_type": ot,
+                        "name": nm,
+                        "resource_type": rt
+                    })
+                } else {
+                    json!({
+                        "id": nid,
+                        "is_root": nid == root_id,
+                        "object_type": "Unknown",
+                        "name": nid,
+                        "resource_type": "unknown"
+                    })
+                }
             })
             .collect();
         let truncated = edges.len() >= limit;
@@ -1171,6 +1255,39 @@ impl LiveInfraHandle {
                     .collect::<Vec<Value>>()
             })
             .unwrap_or_default();
+        let include_audit = params
+            .get("include_audit")
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let audit_events: Vec<Value> = if include_audit {
+            let pat = quote_like_contains(&rid);
+            let audit_sql = format!(
+                "SELECT seq, event_id::text, actor, action_kind, mode, \
+                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                 FROM audit_log \
+                 WHERE entry::text ILIKE {pat} ESCAPE '\\' \
+                 ORDER BY seq DESC LIMIT 25"
+            );
+            self.pg_query(&audit_sql, now_iso)
+                .await
+                .map(|q| {
+                    q.rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "seq": cell_u64(r, 0),
+                                "event_id": cell_str(r, 1),
+                                "actor": cell_str(r, 2),
+                                "action_kind": cell_str(r, 3),
+                                "mode": cell_str(r, 4),
+                                "created_at": cell_rfc3339(r, 5, now_iso)
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let complete = up_rows.len() < limit && down_rows.len() < limit;
         Some(json!({
             "schema_version": "1.0.0",
@@ -1180,6 +1297,8 @@ impl LiveInfraHandle {
             "resource": resource,
             "upstream": up_rows,
             "downstream": down_rows,
+            "include_audit": include_audit,
+            "audit_events": audit_events,
             "complete": complete,
             "truncation_reason": if complete { None } else { Some("lineage_limit") }
         }))

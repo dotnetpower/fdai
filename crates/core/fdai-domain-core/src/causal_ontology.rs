@@ -112,7 +112,12 @@ pub fn evaluate_unless_inhibition(
 
 impl CausalGraph {
     pub fn add_edge(&mut self, from: &str, to: &str, weight: f64, unless_inhibitors: &[&str]) {
-        if !weight.is_finite() || from.is_empty() || to.is_empty() {
+        if !weight.is_finite()
+            || !(-10.0..=10.0).contains(&weight)
+            || from.is_empty()
+            || to.is_empty()
+            || from == to
+        {
             return;
         }
         self.nodes.insert(from.to_string());
@@ -256,6 +261,14 @@ impl CausalGraph {
         if !do_value.is_finite() || exogenous.values().any(|v| !v.is_finite()) {
             return Err("non-finite intervention or exogenous value rejected");
         }
+        if !self.nodes.contains(target) {
+            return Err("target node not present in causal graph");
+        }
+        if let Some(y) = outcome_hint {
+            if !self.nodes.contains(y) {
+                return Err("outcome node not present in causal graph");
+            }
+        }
         let (mutilated, severed) = self.graph_surgery(target);
         let order = mutilated.topological_order()?;
         let backdoor = outcome_hint
@@ -312,6 +325,12 @@ impl CausalGraph {
     ) -> Result<CounterfactualReceipt, &'static str> {
         if !do_value.is_finite() || observed.values().any(|v| !v.is_finite()) {
             return Err("non-finite observed or intervention value rejected");
+        }
+        if !self.nodes.contains(treatment) {
+            return Err("target node not present in causal graph");
+        }
+        if !self.nodes.contains(outcome) {
+            return Err("outcome node not present in causal graph");
         }
         let order = self.topological_order()?;
         let mut abducted: BTreeMap<String, f64> = BTreeMap::new();
@@ -372,6 +391,12 @@ mod tests {
         assert_eq!(rec.inhibited_edges, 0);
         assert_eq!(rec.uncertain_edges, 1);
         assert!(g.do_intervention("cpu_saturation", f64::NAN, None, &BTreeMap::new(), &BTreeMap::new()).is_err());
+        // Red-team ONT-RT-07/13: unknown node abstains; self-loop and out-of-range weight rejected
+        assert!(g.do_intervention("unknown_node", 1.0, None, &BTreeMap::new(), &BTreeMap::new()).is_err());
+        let before = g.edges.len();
+        g.add_edge("cpu_saturation", "cpu_saturation", 1.0, &[]);
+        g.add_edge("cpu_saturation", "latency_ms", 99.0, &[]);
+        assert_eq!(g.edges.len(), before);
         Ok(())
     }
 

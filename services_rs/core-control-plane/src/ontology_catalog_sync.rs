@@ -13,7 +13,7 @@ use fdai_domain_core::ontology_catalog::{
     OntologyCatalog, OntologyRelease, PropertyDecl,
 };
 use fdai_http_runtime::axum::{
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
@@ -24,8 +24,12 @@ use fdai_http_runtime::pg_adapter::ontology_catalog_pg::{
 };
 use fdai_http_runtime::pg_adapter::PgConnectionConfig;
 use fdai_http_runtime::serde_json::{json, Map, Value};
+use fdai_http_runtime::{AuthError, OperatorAuthenticator, OperatorRole};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+const MAX_YAML_FILE_BYTES: u64 = 512 * 1024;
+const MAX_YAML_FILES_PER_DIR: usize = 1024;
 
 fn resolve_catalog_root() -> PathBuf {
     if let Ok(raw) = std::env::var("FDAI_RULE_CATALOG_DIR") {
@@ -140,6 +144,7 @@ fn parse_top_level_fields(content: &str) -> ParsedTopLevelFields {
 
     let mut active_key: Option<String> = None;
     let mut in_provenance = false;
+    let mut in_block_scalar = false;
 
     for raw_line in content.lines() {
         let cleaned = strip_comment(raw_line);
@@ -150,6 +155,7 @@ fn parse_top_level_fields(content: &str) -> ParsedTopLevelFields {
         let indent = leading_spaces(cleaned);
         if indent == 0 {
             in_provenance = false;
+            in_block_scalar = false;
             if let Some((k, v)) = trimmed.split_once(':') {
                 let key = unquote_scalar(k);
                 let val = v.trim();
@@ -159,7 +165,10 @@ fn parse_top_level_fields(content: &str) -> ParsedTopLevelFields {
                 } else if val.starts_with('[') && val.ends_with(']') {
                     lists.insert(key.clone(), parse_flow_list(val));
                     active_key = None;
-                } else if val.is_empty() || val == "|" || val == ">" {
+                } else if val == "|" || val == ">" || val == "|-" || val == ">-" {
+                    in_block_scalar = true;
+                    active_key = Some(key);
+                } else if val.is_empty() {
                     active_key = Some(key);
                 } else {
                     scalars.insert(key.clone(), unquote_scalar(val));
@@ -180,7 +189,13 @@ fn parse_top_level_fields(content: &str) -> ParsedTopLevelFields {
             continue;
         }
         if let Some(ref key) = active_key {
-            if let Some(item) = trimmed.strip_prefix("- ") {
+            if in_block_scalar {
+                let entry = scalars.entry(key.clone()).or_default();
+                if !entry.is_empty() {
+                    entry.push(' ');
+                }
+                entry.push_str(trimmed);
+            } else if let Some(item) = trimmed.strip_prefix("- ") {
                 lists.entry(key.clone()).or_default().push(unquote_scalar(item));
             } else if key == "description" && !trimmed.contains(':') {
                 let entry = scalars.entry(key.clone()).or_default();
@@ -308,9 +323,23 @@ fn read_yaml_files(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         .filter_map(|e| e.ok().map(|ent| ent.path()))
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
         .collect();
+    if paths.len() > MAX_YAML_FILES_PER_DIR {
+        return Err(format!(
+            "directory {} exceeds max YAML file cap ({MAX_YAML_FILES_PER_DIR})",
+            dir.display()
+        ));
+    }
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
+        let meta = std::fs::metadata(&p)
+            .map_err(|e| format!("failed to stat {}: {e}", p.display()))?;
+        if meta.len() > MAX_YAML_FILE_BYTES {
+            return Err(format!(
+                "file {} exceeds max YAML byte cap ({MAX_YAML_FILE_BYTES})",
+                p.display()
+            ));
+        }
         let content = std::fs::read_to_string(&p)
             .map_err(|e| format!("failed to read {}: {e}", p.display()))?;
         out.push((p, content));
@@ -489,7 +518,9 @@ pub fn build_sync_bundle(
                 "id": ot.name,
                 "label": ot.name,
                 "version": ot.version,
-                "key_field": ot.key_field
+                "key_field": ot.key_field,
+                "description": ot.description,
+                "property_count": ot.properties.len()
             })
         })
         .collect();
@@ -503,7 +534,10 @@ pub fn build_sync_bundle(
                 "to": lt.to_type,
                 "cardinality": lt.cardinality,
                 "is_causal": lt.is_causal,
-                "is_transitive": lt.is_transitive
+                "is_transitive": lt.is_transitive,
+                "forward_role": lt.forward_role,
+                "reverse_role": lt.reverse_role,
+                "semantic_traits": lt.semantic_traits
             })
         })
         .collect();
@@ -551,7 +585,52 @@ pub async fn sync_catalog_to_postgres_from_env() -> Result<OntologyCatalogSyncRe
     sync_ontology_catalog(&cfg, &bundle).await
 }
 
-async fn handle_validate_catalog() -> impl IntoResponse {
+async fn authenticate_request(
+    headers: &HeaderMap,
+    required_roles: &[OperatorRole],
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "status": "auth_unavailable",
+                "execution_authority": false,
+                "error": err
+            })),
+        )
+    })?;
+    let auth_header = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    auth.require_any(auth_header, required_roles)
+        .await
+        .map(|_| ())
+        .map_err(|err| {
+            let status = match err {
+                AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+                AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+            };
+            (
+                status,
+                Json(json!({
+                    "status": "denied",
+                    "execution_authority": false,
+                    "error": err.message()
+                })),
+            )
+        })
+}
+
+async fn handle_validate_catalog(headers: HeaderMap) -> impl IntoResponse {
+    const VALIDATE_ROLES: &[OperatorRole] = &[
+        OperatorRole::Reader,
+        OperatorRole::Contributor,
+        OperatorRole::Approver,
+        OperatorRole::Owner,
+    ];
+    if let Err(resp) = authenticate_request(&headers, VALIDATE_ROLES).await {
+        return resp;
+    }
     match validate_catalog_on_disk() {
         Ok((summary, release)) => (
             StatusCode::OK,
@@ -579,7 +658,11 @@ async fn handle_validate_catalog() -> impl IntoResponse {
     }
 }
 
-async fn handle_sync_catalog() -> impl IntoResponse {
+async fn handle_sync_catalog(headers: HeaderMap) -> impl IntoResponse {
+    const SYNC_ROLES: &[OperatorRole] = &[OperatorRole::Approver, OperatorRole::Owner];
+    if let Err(resp) = authenticate_request(&headers, SYNC_ROLES).await {
+        return resp;
+    }
     match sync_catalog_to_postgres_from_env().await {
         Ok(receipt) => (
             StatusCode::OK,

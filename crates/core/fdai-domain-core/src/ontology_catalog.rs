@@ -448,6 +448,11 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
         }
         if ot.key_field.trim().is_empty() {
             errors.push(format!("ObjectType {} missing key_field", ot.name));
+        } else if !ot.properties.contains_key(ot.key_field.as_str()) {
+            errors.push(format!(
+                "ObjectType {} missing key_field property {}",
+                ot.name, ot.key_field
+            ));
         }
         if ot.properties.is_empty() {
             errors.push(format!("ObjectType {} must declare at least one property", ot.name));
@@ -468,10 +473,10 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 ));
             }
         }
-        if let Some(ref h) = ot.provenance_hash {
-            if !is_sha256_digest(h) {
-                errors.push(format!("ObjectType {} invalid provenance content_hash", ot.name));
-            }
+        match ot.provenance_hash.as_deref() {
+            Some(h) if is_sha256_digest(h) => {}
+            Some(_) => errors.push(format!("ObjectType {} invalid provenance content_hash", ot.name)),
+            None => errors.push(format!("ObjectType {} missing provenance content_hash", ot.name)),
         }
     }
 
@@ -515,21 +520,40 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 errors.push(format!("LinkType {} invalid reverse_role: {}", lt.name, rr));
             }
         }
-        if lt.temporal_order && lt.order_by_property.as_deref().unwrap_or("").trim().is_empty() {
-            errors.push(format!(
-                "LinkType {} has temporal_order=true without order_by_property",
-                lt.name
-            ));
+        if lt.temporal_order {
+            let ord_prop = lt.order_by_property.as_deref().unwrap_or("").trim();
+            if ord_prop.is_empty() {
+                errors.push(format!(
+                    "LinkType {} has temporal_order=true without order_by_property",
+                    lt.name
+                ));
+            } else if let Some(target_ot) = ot_map.get(lt.to_type.as_str()) {
+                match target_ot.properties.get(ord_prop) {
+                    Some(prop)
+                        if matches!(
+                            prop.prop_type.as_str(),
+                            "datetime" | "integer" | "number" | "string"
+                        ) => {}
+                    Some(prop) => errors.push(format!(
+                        "LinkType {} order_by_property {} has non-ordered type {}",
+                        lt.name, ord_prop, prop.prop_type
+                    )),
+                    None => errors.push(format!(
+                        "LinkType {} order_by_property not found on to_type {}",
+                        lt.name, lt.to_type
+                    )),
+                }
+            }
         }
         for tr in &lt.semantic_traits {
             if !ALLOWED_SEMANTIC_TRAITS.contains(&tr.as_str()) {
                 errors.push(format!("LinkType {} invalid semantic_trait: {}", lt.name, tr));
             }
         }
-        if let Some(ref h) = lt.provenance_hash {
-            if !is_sha256_digest(h) {
-                errors.push(format!("LinkType {} invalid provenance content_hash", lt.name));
-            }
+        match lt.provenance_hash.as_deref() {
+            Some(h) if is_sha256_digest(h) => {}
+            Some(_) => errors.push(format!("LinkType {} invalid provenance content_hash", lt.name)),
+            None => errors.push(format!("LinkType {} missing provenance content_hash", lt.name)),
         }
     }
 
@@ -558,6 +582,17 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 at.name, at.default_mode
             ));
         }
+        if at.irreversible && at.default_mode == "enforce" {
+            errors.push(format!(
+                "ActionType {}: irreversible ActionType MUST NOT default to enforce",
+                at.name
+            ));
+        }
+        match at.provenance_hash.as_deref() {
+            Some(h) if is_sha256_digest(h) => {}
+            Some(_) => errors.push(format!("ActionType {} invalid provenance content_hash", at.name)),
+            None => errors.push(format!("ActionType {} missing provenance content_hash", at.name)),
+        }
     }
 
     for it in &catalog.interface_types {
@@ -580,11 +615,31 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 errors.push(format!("InterfaceType {} unknown supported_action: {}", it.name, ac));
             }
         }
+        match it.provenance_hash.as_deref() {
+            Some(h) if is_sha256_digest(h) => {}
+            Some(_) => errors.push(format!("InterfaceType {} invalid provenance content_hash", it.name)),
+            None => errors.push(format!("InterfaceType {} missing provenance content_hash", it.name)),
+        }
     }
     for it in &catalog.interface_types {
         for parent in &it.extends {
             if !it_map.contains_key(parent.as_str()) {
                 errors.push(format!("InterfaceType {} extends unknown interface: {}", it.name, parent));
+            }
+        }
+        let mut stack: Vec<&str> = it.extends.iter().map(String::as_str).collect();
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        while let Some(cur) = stack.pop() {
+            if cur == it.name.as_str() {
+                errors.push(format!("cyclic InterfaceType extends detected at {}", it.name));
+                break;
+            }
+            if visited.insert(cur) {
+                if let Some(parent_it) = it_map.get(cur) {
+                    for gp in &parent_it.extends {
+                        stack.push(gp.as_str());
+                    }
+                }
             }
         }
     }
@@ -594,6 +649,22 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
             errors.push(format!("InterfaceImplementation references unknown interface: {}", imp.interface));
             continue;
         };
+        let mut all_req_props: BTreeSet<&str> = BTreeSet::new();
+        let mut iface_stack: Vec<&InterfaceTypeDecl> = vec![*iface];
+        let mut seen_ifaces: BTreeSet<&str> = BTreeSet::new();
+        while let Some(cur_it) = iface_stack.pop() {
+            if !seen_ifaces.insert(cur_it.name.as_str()) {
+                continue;
+            }
+            for rp in &cur_it.required_properties {
+                all_req_props.insert(rp.as_str());
+            }
+            for p_name in &cur_it.extends {
+                if let Some(p_it) = it_map.get(p_name.as_str()) {
+                    iface_stack.push(*p_it);
+                }
+            }
+        }
         for ot_name in &imp.object_types {
             let Some(ot) = ot_map.get(ot_name.as_str()) else {
                 errors.push(format!(
@@ -602,8 +673,8 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 ));
                 continue;
             };
-            for req_prop in &iface.required_properties {
-                if !ot.properties.contains_key(req_prop) {
+            for req_prop in &all_req_props {
+                if !ot.properties.contains_key(*req_prop) {
                     errors.push(format!(
                         "ObjectType {} implementing {} is missing required property {}",
                         ot_name, imp.interface, req_prop
@@ -640,6 +711,25 @@ pub fn validate_catalog(catalog: &OntologyCatalog) -> Result<CatalogValidationSu
                 "FunctionType {} timeout_seconds {} out of 1..=300 bounds",
                 ft.name, ft.timeout_seconds
             ));
+        }
+        if ft.max_output_bytes == 0 || ft.max_output_bytes > 5_000_000 {
+            errors.push(format!(
+                "FunctionType {} max_output_bytes {} out of 1..=5000000 bounds",
+                ft.name, ft.max_output_bytes
+            ));
+        }
+        if !ft.required_role.is_empty()
+            && !ALLOWED_ACCESS_SCOPES.contains(&ft.required_role.as_str())
+        {
+            errors.push(format!(
+                "FunctionType {} invalid required_role: {}",
+                ft.name, ft.required_role
+            ));
+        }
+        match ft.provenance_hash.as_deref() {
+            Some(h) if is_sha256_digest(h) => {}
+            Some(_) => errors.push(format!("FunctionType {} invalid provenance content_hash", ft.name)),
+            None => errors.push(format!("FunctionType {} missing provenance content_hash", ft.name)),
         }
     }
 
@@ -777,6 +867,22 @@ pub fn build_ontology_release(catalog: &OntologyCatalog) -> OntologyRelease {
             kind: String::from("function_type"),
             name: ft.name.clone(),
             version: ft.version.clone(),
+            declaration_digest: canonical_json_digest(&payload),
+        });
+    }
+
+    for imp in &catalog.interface_implementations {
+        let mut sorted_ots = imp.object_types.clone();
+        sorted_ots.sort();
+        let payload = json!({
+            "kind": "interface_implementation",
+            "interface": imp.interface,
+            "object_types": sorted_ots,
+        });
+        declarations.push(OntologyDeclarationRef {
+            kind: String::from("interface_implementation"),
+            name: imp.interface.clone(),
+            version: String::from("1.0.0"),
             declaration_digest: canonical_json_digest(&payload),
         });
     }
@@ -1016,6 +1122,7 @@ mod tests {
                     key_field: String::from("id"),
                     description: String::from("Cloud resource"),
                     properties: r_props,
+                    provenance_hash: Some(sha256_prefixed(b"Resource")),
                     ..Default::default()
                 },
                 ObjectTypeDecl {
@@ -1024,6 +1131,7 @@ mod tests {
                     key_field: String::from("id"),
                     description: String::from("Operational incident"),
                     properties: i_props,
+                    provenance_hash: Some(sha256_prefixed(b"Incident")),
                     ..Default::default()
                 },
             ],
@@ -1041,12 +1149,13 @@ mod tests {
                 reverse_role: Some(String::from("affected_by_incident")),
                 semantic_traits: vec![String::from("dependency")],
                 description: String::from("Incident affects resource"),
-                provenance_hash: None,
+                provenance_hash: Some(sha256_prefixed(b"incident_affects_resource")),
             }],
             interface_types: vec![InterfaceTypeDecl {
                 name: String::from("Identifiable"),
                 version: String::from("1.0.0"),
                 required_properties: vec![String::from("id")],
+                provenance_hash: Some(sha256_prefixed(b"Identifiable")),
                 ..Default::default()
             }],
             interface_implementations: vec![InterfaceImplDecl {
@@ -1065,7 +1174,7 @@ mod tests {
                 network_allowed: false,
                 credentials_allowed: false,
                 required_role: String::from("reader"),
-                provenance_hash: None,
+                provenance_hash: Some(sha256_prefixed(b"query.manifest")),
             }],
             action_types: vec![ActionTypeDecl {
                 name: String::from("ops.restart-service"),
@@ -1074,7 +1183,7 @@ mod tests {
                 rollback_contract: String::from("state_forward_only"),
                 irreversible: false,
                 default_mode: String::from("shadow"),
-                provenance_hash: None,
+                provenance_hash: Some(sha256_prefixed(b"ops.restart-service")),
             }],
         }
     }
@@ -1109,6 +1218,22 @@ mod tests {
         let mut bad = cat.clone();
         bad.function_types[0].execution_authority = true;
         assert!(validate_catalog(&bad).is_err());
+
+        // Red-team ONT-RT-10/11: missing provenance, cyclic extends, irreversible enforce must fail closed
+        let mut no_prov = cat.clone();
+        no_prov.object_types[0].provenance_hash = None;
+        assert!(validate_catalog(&no_prov).is_err());
+
+        let mut irrev_enf = cat.clone();
+        irrev_enf.action_types[0].irreversible = true;
+        irrev_enf.action_types[0].default_mode = String::from("enforce");
+        assert!(validate_catalog(&irrev_enf).is_err());
+
+        // Red-team ONT-RT-12: interface_implementations change must change release digest
+        let mut changed_impl = cat.clone();
+        changed_impl.interface_implementations[0].object_types.pop();
+        let rel_changed = build_ontology_release(&changed_impl);
+        assert_ne!(rel1.digest, rel_changed.digest);
     }
 
     #[test]

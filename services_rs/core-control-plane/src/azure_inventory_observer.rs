@@ -27,7 +27,8 @@ use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
-    build_insert_bitemporal_topology_edge_sql, BitemporalTopologyEdgeRecord,
+    build_close_bitemporal_topology_edges_sql, build_insert_bitemporal_topology_edge_sql,
+    BitemporalTopologyEdgeRecord,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::ring::digest::{digest, SHA256};
@@ -1757,7 +1758,11 @@ async fn persist_observed_rows(
                             valid_from_iso: now_iso.clone(),
                         },
                     ) {
-                        let _ = client.simple_query(&bitemp_sql).await;
+                        client.simple_query("SAVEPOINT bitemp_edge").await?;
+                        if client.simple_query(&bitemp_sql).await.is_err() {
+                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                        }
+                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                     }
                 }
             }
@@ -1768,6 +1773,15 @@ async fn persist_observed_rows(
                     "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
                 );
                 client.simple_query(&del_sql).await?;
+                if let Ok(close_sql) =
+                    build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
+                {
+                    client.simple_query("SAVEPOINT bitemp_edge").await?;
+                    if client.simple_query(&close_sql).await.is_err() {
+                        client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                    }
+                    client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
+                }
                 pending_journal_sqls.push(build_journal_delete_sql(
                     del_id,
                     del_type,

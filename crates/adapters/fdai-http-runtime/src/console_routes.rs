@@ -415,13 +415,21 @@ pub async fn build_console_get_projection(
             }))
         }
         "/ontology/instances/states" => {
-            if let Some(live) = infra.query_ontology_instances_states(query_str, now_iso).await {
+            let role_rank = crate::live_infra::caller_role_rank(&identity.principal.roles);
+            let scope_label = crate::live_infra::access_scope_for_rank(role_rank);
+            if let Some(mut live) = infra.query_ontology_instances_states(query_str, now_iso).await {
+                if let Some(obj) = live.as_object_mut() {
+                    obj.insert(String::from("access_scope_enforced"), json!(true));
+                    obj.insert(String::from("caller_access_scope"), json!(scope_label));
+                }
                 return Some(live);
             }
             Some(json!({
                 "schema_version": "1.0.0",
                 "execution_authority": false,
                 "mutation_authority": false,
+                "access_scope_enforced": true,
+                "caller_access_scope": scope_label,
                 "source_kind": "inventory_snapshot_resource",
                 "source_generation": "rust-axum-unbacked",
                 "ontology_generation": "rust-axum-unbacked",
@@ -437,7 +445,13 @@ pub async fn build_console_get_projection(
             }))
         }
         "/ontology/instances" => {
-            if let Some(live) = infra.query_ontology_instances(query_str, now_iso).await {
+            let role_rank = crate::live_infra::caller_role_rank(&identity.principal.roles);
+            let scope_label = crate::live_infra::access_scope_for_rank(role_rank);
+            if let Some(mut live) = infra.query_ontology_instances(query_str, now_iso).await {
+                if let Some(obj) = live.as_object_mut() {
+                    obj.insert(String::from("access_scope_enforced"), json!(true));
+                    obj.insert(String::from("caller_access_scope"), json!(scope_label));
+                }
                 return Some(live);
             }
             Some(json!({
@@ -450,6 +464,8 @@ pub async fn build_console_get_projection(
                 "next_cursor": null,
                 "complete": false,
                 "truncation_reason": "store_unavailable",
+                "access_scope_enforced": true,
+                "caller_access_scope": scope_label,
                 "execution_authority": false,
                 "mutation_authority": false
             }))

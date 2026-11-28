@@ -216,6 +216,25 @@ fn locate_default_spa_dist(service_id: &str) -> Option<PathBuf> {
     None
 }
 
+fn canonical_causal_graph_digest(g: &crate::causal_ontology::CausalGraph) -> String {
+    let mut edges: Vec<serde_json::Value> = g
+        .edges
+        .iter()
+        .map(|e| {
+            let mut inh = e.unless_inhibitors.clone();
+            inh.sort();
+            serde_json::json!({
+                "from": e.from,
+                "to": e.to,
+                "weight": format!("{:.6}", e.weight),
+                "unless": inh
+            })
+        })
+        .collect();
+    edges.sort_by_key(std::string::ToString::to_string);
+    fdai_domain_core::ontology_catalog::canonical_json_digest(&serde_json::Value::Array(edges))
+}
+
 #[derive(Clone)]
 struct AppState {
     cfg: ServerRuntimeConfig,
@@ -814,11 +833,30 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                         .query_bitemporal_causal_topology(sub_id, as_of, effective, &now_iso)
                         .await
                     {
+                        if db_edges.is_empty() {
+                            let err = serde_json::json!({
+                                "error": {
+                                    "status": 422,
+                                    "code": "empty_bitemporal_topology",
+                                    "message": "no bitemporal ontology topology edges found for subscription at cutoff"
+                                }
+                            });
+                            return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
+                        }
                         topology_source = "postgres_bitemporal_topology";
                         for (from, to, weight, inh) in db_edges.into_iter().take(512) {
                             let inh_refs: Vec<&str> = inh.iter().map(String::as_str).collect();
                             g.add_edge(&from, &to, weight, &inh_refs);
                         }
+                    } else {
+                        let err = serde_json::json!({
+                            "error": {
+                                "status": 422,
+                                "code": "empty_bitemporal_topology",
+                                "message": "bitemporal ontology topology store unavailable for subscription"
+                            }
+                        });
+                        return json_api_response(StatusCode::UNPROCESSABLE_ENTITY, &err, entitlement, &[], false);
                     }
                 }
             }
@@ -866,18 +904,34 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             }
             state.causal_inferences_total.fetch_add(1, Ordering::Relaxed);
             if norm_path.ends_with("/counterfactual") {
+                let wants_persist = parsed
+                    .get("persist_evidence")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if wants_persist {
+                    let can_persist_evidence = identity
+                        .principal
+                        .roles
+                        .contains(&OperatorRole::Contributor)
+                        || identity.principal.roles.contains(&OperatorRole::Approver)
+                        || identity.principal.roles.contains(&OperatorRole::Owner);
+                    if !can_persist_evidence {
+                        let err = serde_json::json!({
+                            "error": {
+                                "status": 403,
+                                "code": "persist_evidence_forbidden",
+                                "message": "persist_evidence requires Contributor, Approver, or Owner role"
+                            }
+                        });
+                        return json_api_response(StatusCode::FORBIDDEN, &err, entitlement, &[], false);
+                    }
+                }
                 match g.evaluate_counterfactual(&obs, target, do_val, outcome, &inhibitors) {
                     Ok(cf) => {
                         let mut persisted = false;
-                        if parsed
-                            .get("persist_evidence")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false)
-                        {
+                        if wants_persist {
                             if let Some(sub_id) = subscription_id {
-                                let graph_digest = fdai_domain_core::ontology_catalog::sha256_prefixed(
-                                    format!("{topology_source}:{}:{}:{}", g.nodes.len(), g.edges.len(), target).as_bytes(),
-                                );
+                                let graph_digest = canonical_causal_graph_digest(&g);
                                 let rec = fdai_adapter_postgres::temporal_causal_pg::CausalEdgeEvidenceRecord {
                                     subscription_id: sub_id.to_string(),
                                     cause_concept: cf.treatment.clone(),

@@ -6,6 +6,8 @@
 
 use crate::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 
+pub const CATALOG_SYNC_ADVISORY_LOCK: i64 = 8_419_450_002;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OntologyObjectTypeRow {
     pub name: String,
@@ -204,6 +206,12 @@ pub async fn sync_ontology_catalog(
 
     let mut client = PgWireClient::connect(cfg).await?;
     client.simple_query("BEGIN").await?;
+    let lock_sql = format!("SELECT pg_advisory_xact_lock({CATALOG_SYNC_ADVISORY_LOCK})");
+    if let Err(err) = client.simple_query(&lock_sql).await {
+        let _ = client.simple_query("ROLLBACK").await;
+        let _ = client.terminate().await;
+        return Err(err);
+    }
     let exec_res: Result<(), String> = async {
         for sql in &statements {
             client.simple_query(sql).await?;
