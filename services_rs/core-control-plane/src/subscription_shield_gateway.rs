@@ -793,6 +793,41 @@ async fn handle_summary(
     )
 }
 
+async fn handle_collect_live(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Path(subscription_id): Path<String>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    if !is_valid_subscription_id(&subscription_id) {
+        return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
+    }
+    match crate::subscription_shield_collector::collect_subscription_telemetry_live(
+        &subscription_id,
+        None,
+        false,
+    )
+    .await
+    {
+        Ok(bundle) => {
+            let snap = project_azure_inventory_to_snapshot(&bundle);
+            match evaluate_and_record(&state, snap, None) {
+                Ok(resp) => json_no_store(StatusCode::OK, json!(resp)),
+                Err(msg) => json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+            }
+        }
+        Err(err) => json_no_store(
+            StatusCode::BAD_GATEWAY,
+            json!({
+                "measurement_status": "not-measured",
+                "error": err,
+            }),
+        ),
+    }
+}
+
 pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -> Router {
     Router::new()
         .route("/api/v1/security/subscription-shield/catalog", get(handle_catalog))
@@ -800,6 +835,10 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
         .route(
             "/api/v1/security/subscription-shield/project-azure",
             post(handle_project_azure),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/collect-live/{subscription_id}",
+            post(handle_collect_live),
         )
         .route(
             "/api/v1/security/subscription-shield/assessments/{subscription_id}",
