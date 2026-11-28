@@ -6,10 +6,14 @@
 //! with `on_all_fail = hil_escalate`, and enforces fail-closed constant-time operator auth.
 #![deny(clippy::all)]
 
+use crate::ai_mcp_and_rule_evolution::{
+    register_candidate_for_governance_workbench, synthesize_unknown_vuln_rule_candidate,
+    GovernanceCandidateRecord,
+};
 use fdai_contracts::subscription_security::{
     AttackPathSeverity, SecurityActivitySignal, SecurityAlertNotification, SecurityEdge,
-    SecurityNode, SecurityNodeKind, SecurityRelation, SubscriptionDefenseAssessment,
-    SubscriptionSecuritySnapshot,
+    SecurityExemption, SecurityNode, SecurityNodeKind, SecurityRelation,
+    SubscriptionDefenseAssessment, SubscriptionSecuritySnapshot,
 };
 use fdai_domain_core::subscription_security_shield::{
     evaluate_security_invariants, evaluate_subscription_defense, simulate_counterfactual_compromise,
@@ -34,9 +38,81 @@ pub const MAX_TRACKED_SUBSCRIPTIONS: usize = 256;
 pub const MAX_DISPATCH_RECEIPTS: usize = 512;
 pub const MAX_COOLDOWNS_PER_SUBSCRIPTION: usize = 1_024;
 pub const MAX_BUNDLE_RESOURCES: usize = 2_000;
+pub const MAX_EXEMPTIONS_PER_SUBSCRIPTION: usize = 256;
+pub const MAX_CANDIDATE_RULES: usize = 256;
+pub const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 const EMBEDDED_ATTACK_PATH_CATALOG_JSON: &str =
     include_str!("../../../config/subscription-security-attack-paths.json");
+const EMBEDDED_GOVERNANCE_SECURITY_RULES_JSON: &str =
+    include_str!("../../../rule-catalog/subscription-security/rules.json");
+
+#[derive(Clone, Debug)]
+struct EmbeddedSecurityRulePolicy {
+    rule_id: String,
+    signature_id: String,
+    locked_mandatory: bool,
+    exemption_allowed: bool,
+}
+
+fn embedded_security_rule_policies() -> &'static [EmbeddedSecurityRulePolicy] {
+    static CACHE: std::sync::OnceLock<Vec<EmbeddedSecurityRulePolicy>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let Ok(doc) = fdai_http_runtime::serde_json::from_str::<Value>(
+            EMBEDDED_GOVERNANCE_SECURITY_RULES_JSON,
+        ) else {
+            return Vec::new();
+        };
+        let Some(items) = doc.get("rules").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|item| {
+                let rule_id = item.get("id").and_then(Value::as_str)?.trim().to_string();
+                let signature_id = item
+                    .get("signature_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let locked_mandatory = item
+                    .get("locked_mandatory")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let exemption_allowed = item
+                    .get("exemption_allowed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(!locked_mandatory);
+                Some(EmbeddedSecurityRulePolicy {
+                    rule_id,
+                    signature_id,
+                    locked_mandatory,
+                    exemption_allowed,
+                })
+            })
+            .collect()
+    })
+}
+
+fn find_embedded_security_rule_policy(rule_or_sig: &str) -> Option<&'static EmbeddedSecurityRulePolicy> {
+    let key = rule_or_sig.trim();
+    if key.is_empty() {
+        return None;
+    }
+    embedded_security_rule_policies().iter().find(|p| {
+        p.rule_id.eq_ignore_ascii_case(key) || p.signature_id.eq_ignore_ascii_case(key)
+    })
+}
+
+fn is_safe_governance_token(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 160
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@' | '/'))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotificationDispatchReceipt {
@@ -127,6 +203,40 @@ struct ShieldLedger {
     assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     cooldowns: BTreeMap<String, BTreeMap<String, i64>>,
     receipts: VecDeque<NotificationDispatchReceipt>,
+    exemptions: BTreeMap<String, Vec<SecurityExemption>>,
+    candidates: BTreeMap<String, GovernanceCandidateRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GovernanceExemptionSyncRequest {
+    pub subscription_id: String,
+    pub rule_id: Option<String>,
+    pub exemption: SecurityExemption,
+    #[serde(skip_deserializing)]
+    pub now_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRuleRegisterRequest {
+    pub episode_id: String,
+    pub observed_layers: Vec<String>,
+    pub invariant_id: String,
+    pub replay_true_positives: usize,
+    pub replay_false_positives: usize,
+    pub replay_total_benign: usize,
+    #[serde(default)]
+    pub created_at_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRulePromoteRequest {
+    pub approved_by: String,
+    pub var_approval_id: String,
+    pub target_mode: String,
+    #[serde(default)]
+    pub shadow_verified: bool,
+    #[serde(default)]
+    pub promoted_at_ms: Option<i64>,
 }
 
 /// Thread-safe Pure-Rust gateway state for Subscription-Wide Security Shield.
@@ -611,7 +721,7 @@ fn evaluate_and_record(
         return Err("invalid subscription_id");
     }
 
-    // Merge previously stored cooldown timestamps into incoming snapshot
+    // Merge previously stored cooldown timestamps and active Var-approved exemptions into incoming snapshot
     if let Ok(guard) = state.ledger.read() {
         if let Some(prev_cd) = guard.cooldowns.get(&snapshot.subscription_id) {
             for (k, ts) in prev_cd {
@@ -619,6 +729,20 @@ fn evaluate_and_record(
                     .recent_alert_timestamps_ms
                     .entry(k.clone())
                     .or_insert(*ts);
+            }
+        }
+        for scope_key in [snapshot.subscription_id.as_str(), "*"] {
+            if let Some(stored_ex) = guard.exemptions.get(scope_key) {
+                for ex in stored_ex {
+                    if ex.expires_at_ms > snapshot.observed_at_ms
+                        && !snapshot
+                            .exemptions
+                            .iter()
+                            .any(|existing| existing.exemption_id == ex.exemption_id)
+                    {
+                        snapshot.exemptions.push(ex.clone());
+                    }
+                }
             }
         }
     }
@@ -956,6 +1080,319 @@ async fn handle_taint_check(
     )
 }
 
+impl SubscriptionShieldGatewayState {
+    /// Synchronizes a Var-approved time-bounded governance exemption into the live shield ledger.
+    /// Fail-closed: rejects `locked_mandatory=true` rules with `StatusCode::CONFLICT`.
+    pub fn sync_governance_exemptions(
+        &self,
+        req: GovernanceExemptionSyncRequest,
+    ) -> Result<Value, (StatusCode, &'static str)> {
+        let sub_id = req.subscription_id.trim();
+        if sub_id != "*" && !is_valid_subscription_id(sub_id) {
+            return Err((StatusCode::BAD_REQUEST, "invalid subscription_id"));
+        }
+        let ex = &req.exemption;
+        if !is_safe_governance_token(&ex.exemption_id)
+            || !is_safe_governance_token(&ex.signature_id)
+            || !is_safe_governance_token(&ex.approved_by)
+            || ex.target_node_id.trim().is_empty()
+            || ex.target_node_id.len() > 256
+            || ex.rationale.trim().len() < 8
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid exemption metadata (id/signature/target/approved_by/rationale)",
+            ));
+        }
+
+        // Hardened fail-closed check: inspect BOTH rule_id and exemption.signature_id independently
+        // so callers cannot spoof an allowed rule_id alongside a locked signature_id (or vice versa).
+        let by_rule = req
+            .rule_id
+            .as_deref()
+            .and_then(find_embedded_security_rule_policy);
+        let by_sig = find_embedded_security_rule_policy(&ex.signature_id);
+        if by_rule.is_some_and(|p| p.locked_mandatory || !p.exemption_allowed)
+            || by_sig.is_some_and(|p| p.locked_mandatory || !p.exemption_allowed)
+        {
+            return Err((StatusCode::CONFLICT, "locked_constitutional_floor"));
+        }
+        if let (Some(pr), Some(ps)) = (by_rule, by_sig) {
+            if pr.rule_id != ps.rule_id {
+                return Err((StatusCode::BAD_REQUEST, "rule_signature_mismatch"));
+            }
+        }
+        let Some(policy) = by_rule.or(by_sig) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "unknown subscription-security rule_id or signature_id",
+            ));
+        };
+        let rule_lookup = Some(policy);
+
+        let now_ms = req.now_ms.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        });
+        if ex.expires_at_ms <= now_ms {
+            return Err((StatusCode::BAD_REQUEST, "exemption expires_at_ms must be in the future"));
+        }
+        if ex.expires_at_ms.saturating_sub(now_ms) > MAX_EXEMPTION_TTL_MS {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "exemption TTL exceeds maximum 90-day governance bound",
+            ));
+        }
+
+        let mut normalized = ex.clone();
+        if let Some(policy) = rule_lookup {
+            if !policy.signature_id.is_empty() {
+                normalized.signature_id = policy.signature_id.clone();
+            }
+        }
+
+        let Ok(mut guard) = self.ledger.write() else {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "shield ledger lock poisoned"));
+        };
+        let list = guard.exemptions.entry(sub_id.to_string()).or_default();
+        list.retain(|item| item.exemption_id != normalized.exemption_id && item.expires_at_ms > now_ms);
+        if list.len() >= MAX_EXEMPTIONS_PER_SUBSCRIPTION {
+            list.remove(0);
+        }
+        list.push(normalized.clone());
+        let active_count = list.len();
+        Ok(json!({
+            "status": "synced",
+            "subscription_id": sub_id,
+            "rule_id": rule_lookup.map(|p| p.rule_id.as_str()).unwrap_or(""),
+            "exemption": normalized,
+            "active_exemptions_for_scope": active_count,
+            "enforced_on_next_evaluation": true
+        }))
+    }
+}
+
+async fn handle_list_exemptions(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.ledger.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "shield ledger lock poisoned" }),
+        );
+    };
+    let mut all = Vec::new();
+    for (sub_id, items) in &guard.exemptions {
+        for ex in items {
+            all.push(json!({
+                "subscription_id": sub_id,
+                "exemption": ex
+            }));
+        }
+    }
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "count": all.len(),
+            "exemptions": all
+        }),
+    )
+}
+
+async fn handle_sync_exemptions(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<GovernanceExemptionSyncRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    match state.sync_governance_exemptions(req) {
+        Ok(payload) => json_no_store(StatusCode::OK, payload),
+        Err((status, code)) => json_no_store(
+            status,
+            json!({
+                "error": {
+                    "code": code,
+                    "message": if code == "locked_constitutional_floor" {
+                        "헌법적 절대 잠금 규칙(locked_mandatory=true)은 기한부 예외 대상에서 영구 제외됩니다."
+                    } else {
+                        code
+                    }
+                }
+            }),
+        ),
+    }
+}
+
+async fn handle_list_rule_candidates(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.ledger.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "shield ledger lock poisoned" }),
+        );
+    };
+    let candidates: Vec<&GovernanceCandidateRecord> = guard.candidates.values().collect();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "count": candidates.len(),
+            "candidates": candidates
+        }),
+    )
+}
+
+async fn handle_register_rule_candidate(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<CandidateRuleRegisterRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let layer_refs: Vec<&str> = req.observed_layers.iter().map(String::as_str).collect();
+    let cand = synthesize_unknown_vuln_rule_candidate(
+        &req.episode_id,
+        &layer_refs,
+        &req.invariant_id,
+        req.replay_true_positives,
+        req.replay_false_positives,
+        req.replay_total_benign,
+    );
+    let now_ms = req.created_at_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    let record = match register_candidate_for_governance_workbench(
+        &cand,
+        &req.episode_id,
+        &req.invariant_id,
+        now_ms,
+    ) {
+        Ok(r) => r,
+        Err(code) => {
+            return json_no_store(
+                StatusCode::CONFLICT,
+                json!({
+                    "error": {
+                        "code": code,
+                        "reason_ko": cand.reason_ko,
+                        "candidate": cand
+                    }
+                }),
+            );
+        }
+    };
+    let Ok(mut guard) = state.ledger.write() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "shield ledger lock poisoned" }),
+        );
+    };
+    if guard.candidates.len() >= MAX_CANDIDATE_RULES
+        && !guard.candidates.contains_key(&record.candidate_id)
+    {
+        if let Some(oldest) = guard.candidates.keys().next().cloned() {
+            guard.candidates.remove(&oldest);
+        }
+    }
+    guard
+        .candidates
+        .insert(record.candidate_id.clone(), record.clone());
+    json_no_store(
+        StatusCode::CREATED,
+        json!({
+            "status": "registered",
+            "origin": "candidate",
+            "record": record
+        }),
+    )
+}
+
+async fn handle_promote_rule_candidate(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Path(candidate_id): Path<String>,
+    Json(req): Json<CandidateRulePromoteRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    if !is_safe_governance_token(&candidate_id)
+        || !is_safe_governance_token(&req.approved_by)
+        || !is_safe_governance_token(&req.var_approval_id)
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "approved_by and var_approval_id are required safe tokens" }),
+        );
+    }
+    let target_mode = req.target_mode.trim().to_ascii_lowercase();
+    if !matches!(target_mode.as_str(), "shadow" | "enforce") {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "target_mode must be shadow or enforce" }),
+        );
+    }
+    let Ok(mut guard) = state.ledger.write() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "shield ledger lock poisoned" }),
+        );
+    };
+    let Some(rec) = guard.candidates.get_mut(&candidate_id) else {
+        return json_no_store(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "candidate_not_found" }),
+        );
+    };
+    if target_mode == "enforce" && (!req.shadow_verified || rec.status == "pending_shadow_review") {
+        return json_no_store(
+            StatusCode::CONFLICT,
+            json!({
+                "error": {
+                    "code": "shadow_verification_required_before_enforce",
+                    "message": "신규 자가진화 후보 규칙은 Shadow 모의 검증 통과 후에만 Var(HIL) 승인으로 Enforce 승격할 수 있습니다."
+                }
+            }),
+        );
+    }
+    let promoted_at_ms = req.promoted_at_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    rec.autonomy_mode = target_mode.clone();
+    rec.status = if target_mode == "enforce" {
+        String::from("enforce_active")
+    } else {
+        String::from("shadow_active")
+    };
+    rec.approved_by = Some(req.approved_by);
+    rec.var_approval_id = Some(req.var_approval_id);
+    rec.promoted_at_ms = Some(promoted_at_ms);
+    let updated = rec.clone();
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "status": "promoted",
+            "record": updated
+        }),
+    )
+}
+
 pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -> Router {
     Router::new()
         .route("/api/v1/security/subscription-shield/catalog", get(handle_catalog))
@@ -979,6 +1416,26 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
         .route(
             "/api/v1/security/subscription-shield/taint-check",
             post(handle_taint_check),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/exemptions",
+            get(handle_list_exemptions),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/exemptions/sync",
+            post(handle_sync_exemptions),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/rule-candidates",
+            get(handle_list_rule_candidates),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/rule-candidates/register",
+            post(handle_register_rule_candidate),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/rule-candidates/{candidate_id}/promote",
+            post(handle_promote_rule_candidate),
         )
         .route(
             "/api/v1/security/subscription-shield/assessments/{subscription_id}",
@@ -1161,6 +1618,118 @@ mod tests {
             .iter()
             .any(|n| n.title_en.contains("[AP-13]") && n.should_deliver_now));
         let _req_check = Request::builder().uri("/api/v1/security/subscription-shield/summary").body(Body::empty());
+        Ok(())
+    }
+
+    #[test]
+    fn governance_exemption_sync_blocks_locked_mandatory_and_applies_valid_var_exemption(
+    ) -> Result<(), String> {
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok")));
+        // 1. Locked mandatory rule (`sub-shield.ap-13` / `AP-13`) MUST be rejected with 409 Conflict
+        let locked_req = GovernanceExemptionSyncRequest {
+            subscription_id: String::from("sub-customer-prod-01"),
+            rule_id: Some(String::from("sub-shield.ap-13")),
+            exemption: SecurityExemption {
+                exemption_id: String::from("ex-locked-01"),
+                signature_id: String::from("AP-13"),
+                target_node_id: String::from("kv-canary-01"),
+                expires_at_ms: 1_750_100_000_000,
+                approved_by: String::from("var-owner@corp"),
+                rationale: String::from("Attempt to exempt canary tripwire"),
+            },
+            now_ms: Some(1_750_000_000_000),
+        };
+        assert_eq!(
+            state.sync_governance_exemptions(locked_req),
+            Err((StatusCode::CONFLICT, "locked_constitutional_floor"))
+        );
+
+        // 1b. Hardening check: spoofing an allowed rule_id (`sub-shield.ap-04`) alongside a locked signature_id (`AP-13`) MUST still return 409!
+        let spoof_mismatch_req = GovernanceExemptionSyncRequest {
+            subscription_id: String::from("sub-customer-prod-01"),
+            rule_id: Some(String::from("sub-shield.ap-04")),
+            exemption: SecurityExemption {
+                exemption_id: String::from("ex-spoof-mismatch"),
+                signature_id: String::from("AP-13"),
+                target_node_id: String::from("kv-canary-01"),
+                expires_at_ms: 1_750_100_000_000,
+                approved_by: String::from("var-owner@corp"),
+                rationale: String::from("Spoofing allowed rule_id with locked AP-13 signature"),
+            },
+            now_ms: Some(1_750_000_000_000),
+        };
+        assert_eq!(
+            state.sync_governance_exemptions(spoof_mismatch_req),
+            Err((StatusCode::CONFLICT, "locked_constitutional_floor"))
+        );
+
+        // 2. Exemption-allowed rule (`sub-shield.ap-04` / `AP-04`) succeeds within 90d TTL
+        let allowed_req = GovernanceExemptionSyncRequest {
+            subscription_id: String::from("sub-customer-prod-01"),
+            rule_id: Some(String::from("sub-shield.ap-04")),
+            exemption: SecurityExemption {
+                exemption_id: String::from("ex-var-004"),
+                signature_id: String::from("AP-04"),
+                target_node_id: String::from("aks-prod-01"),
+                expires_at_ms: 1_750_500_000_000,
+                approved_by: String::from("var-owner@corp"),
+                rationale: String::from("Var-approved maintenance window for AKS ingress migration"),
+            },
+            now_ms: Some(1_750_000_000_000),
+        };
+        let synced = state
+            .sync_governance_exemptions(allowed_req)
+            .map_err(|(st, code)| format!("unexpected sync failure: {st} {code}"))?;
+        assert_eq!(synced.get("status").and_then(Value::as_str), Some("synced"));
+        assert_eq!(
+            synced.get("active_exemptions_for_scope").and_then(Value::as_u64),
+            Some(1)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn self_evolving_candidate_closed_loop_enforces_backtest_and_shadow_before_enforce(
+    ) -> Result<(), String> {
+        let passed = synthesize_unknown_vuln_rule_candidate(
+            "ep-2026-009",
+            &["control_plane", "identity", "network"],
+            "INV-01",
+            12,
+            0,
+            40,
+        );
+        assert!(passed.eligible_for_shadow_promotion);
+        let rec = register_candidate_for_governance_workbench(
+            &passed,
+            "ep-2026-009",
+            "INV-01",
+            1_750_000_000_000,
+        )
+        .map_err(String::from)?;
+        assert_eq!(rec.origin, "candidate");
+        assert_eq!(rec.autonomy_mode, "shadow");
+        assert_eq!(rec.status, "pending_shadow_review");
+        assert!(rec.requires_hil_approval);
+
+        // Failing backtest candidate MUST be rejected fail-closed
+        let failed = synthesize_unknown_vuln_rule_candidate(
+            "ep-2026-bad",
+            &["network"],
+            "INV-01",
+            1,
+            5,
+            25,
+        );
+        assert_eq!(
+            register_candidate_for_governance_workbench(
+                &failed,
+                "ep-2026-bad",
+                "INV-01",
+                1_750_000_000_000
+            ),
+            Err("candidate_backtest_gate_not_met")
+        );
         Ok(())
     }
 }

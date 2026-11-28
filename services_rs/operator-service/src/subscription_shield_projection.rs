@@ -378,6 +378,97 @@ async fn handle_inbox_alerts(
     )
 }
 
+async fn handle_rule_outcomes(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let Ok(guard) = state.store.read() else {
+        return json_no_store(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "projection store lock poisoned" }),
+        );
+    };
+    if guard.assessments.is_empty() {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "measurement_status": "not-measured",
+                "evaluated": false,
+                "outcomes_by_signature": {},
+                "subscription_count": 0
+            }),
+        );
+    }
+
+    let mut total_resources: usize = 0;
+    let mut latest_observed_at_ms: i64 = 0;
+    let mut any_stale = false;
+    let mut violated_by_sig: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+
+    for assessment in guard.assessments.values() {
+        total_resources = total_resources.saturating_add(assessment.evaluated_resources);
+        if assessment.observed_at_ms > latest_observed_at_ms {
+            latest_observed_at_ms = assessment.observed_at_ms;
+        }
+        if assessment.stale_evidence_abstained {
+            any_stale = true;
+        }
+        for finding in &assessment.attack_paths {
+            let entry = violated_by_sig
+                .entry(finding.signature_id.clone())
+                .or_insert_with(|| (0, Vec::new()));
+            entry.0 = entry.0.saturating_add(1);
+            if entry.1.len() < 5 {
+                let sample = finding
+                    .hop_node_ids
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| finding.finding_id.clone());
+                if !entry.1.contains(&sample) {
+                    entry.1.push(sample);
+                }
+            }
+        }
+    }
+
+    let mut outcomes_by_signature = fdai_http_runtime::serde_json::Map::new();
+    for (sig_id, (violated, samples)) in violated_by_sig {
+        let (compliant, abstained) = if any_stale {
+            (0, total_resources)
+        } else {
+            (total_resources.saturating_sub(violated), 0)
+        };
+        outcomes_by_signature.insert(
+            sig_id,
+            json!({
+                "evaluated": true,
+                "violated": violated,
+                "compliant": compliant,
+                "abstained": abstained,
+                "total_evaluated": total_resources,
+                "sample_violated_resources": samples,
+                "observed_at_ms": latest_observed_at_ms
+            }),
+        );
+    }
+
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "measurement_status": "measured",
+            "evaluated": true,
+            "subscription_count": guard.assessments.len(),
+            "total_evaluated_resources": total_resources,
+            "stale_evidence_abstained": any_stale,
+            "observed_at_ms": latest_observed_at_ms,
+            "outcomes_by_signature": outcomes_by_signature
+        }),
+    )
+}
+
 pub fn build_subscription_shield_projection_routes(
     state: SubscriptionShieldProjectionState,
 ) -> Router {
@@ -397,6 +488,10 @@ pub fn build_subscription_shield_projection_routes(
         .route(
             "/api/v1/operator/security/subscription-shield/inbox-alerts",
             get(handle_inbox_alerts),
+        )
+        .route(
+            "/api/v1/operator/security/subscription-shield/rule-outcomes",
+            get(handle_rule_outcomes),
         )
         .route(
             "/api/v1/operator/security/subscription-shield/sync",

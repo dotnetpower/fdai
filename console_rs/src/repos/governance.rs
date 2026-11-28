@@ -1846,6 +1846,11 @@ fn matches_sub_shield_filters(
     if let Some(st) = clean_opt(activation_state) {
         match st.to_ascii_lowercase().as_str() {
             "disabled" => return false,
+            "locked_constitutional_floor" | "locked" => {
+                if !r.locked_mandatory {
+                    return false;
+                }
+            }
             "mandatory" | "enabled" => {}
             _ => {}
         }
@@ -1853,9 +1858,139 @@ fn matches_sub_shield_filters(
     true
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SubscriptionShieldLiveRuleOutcome {
+    pub evaluated: bool,
+    pub violated: u64,
+    pub compliant: u64,
+    pub abstained: u64,
+    pub total_evaluated: u64,
+    pub sample_violated_resources: Vec<String>,
+    pub observed_at_ms: i64,
+}
+
+#[must_use]
+pub fn parse_operator_shield_outcomes(
+    payload: &Value,
+) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
+    let mut out = std::collections::HashMap::new();
+    let Some(map) = payload
+        .get("outcomes_by_signature")
+        .and_then(Value::as_object)
+    else {
+        return out;
+    };
+    let global_evaluated = payload
+        .get("evaluated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let global_total = payload
+        .get("total_evaluated_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let global_abstained = u64::from(
+        payload
+            .get("stale_evidence_abstained")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    );
+    let global_obs = payload
+        .get("observed_at_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
+    if global_evaluated {
+        for r in load_subscription_security_operational_rules() {
+            out.insert(
+                r.signature_id.clone(),
+                SubscriptionShieldLiveRuleOutcome {
+                    evaluated: true,
+                    violated: 0,
+                    compliant: global_total,
+                    abstained: global_abstained,
+                    total_evaluated: global_total,
+                    sample_violated_resources: Vec::new(),
+                    observed_at_ms: global_obs,
+                },
+            );
+        }
+    }
+
+    for (sig_id, val) in map {
+        let evaluated = val
+            .get("evaluated")
+            .and_then(Value::as_bool)
+            .unwrap_or(global_evaluated);
+        let violated = val.get("violated").and_then(Value::as_u64).unwrap_or(0);
+        let compliant = val.get("compliant").and_then(Value::as_u64).unwrap_or(0);
+        let abstained = val.get("abstained").and_then(Value::as_u64).unwrap_or(0);
+        let total_evaluated = val
+            .get("total_evaluated")
+            .and_then(Value::as_u64)
+            .unwrap_or(violated.saturating_add(compliant));
+        let sample_violated_resources = val
+            .get("sample_violated_resources")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .take(5)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let observed_at_ms = val
+            .get("observed_at_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(global_obs);
+        out.insert(
+            sig_id.clone(),
+            SubscriptionShieldLiveRuleOutcome {
+                evaluated,
+                violated,
+                compliant,
+                abstained,
+                total_evaluated,
+                sample_violated_resources,
+                observed_at_ms,
+            },
+        );
+    }
+    out
+}
+
+pub async fn load_subscription_shield_live_outcomes(
+    db: &DbHandle,
+) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
+    if !db.is_configured() {
+        return std::collections::HashMap::new();
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key = 'operator-state:security:subscription-shield:rule-outcomes' LIMIT 1",
+        )
+        .await
+    else {
+        return std::collections::HashMap::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .map(|row| cell_str(row, 0))
+        .filter(|s| !s.is_empty())
+    else {
+        return std::collections::HashMap::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return std::collections::HashMap::new();
+    };
+    parse_operator_shield_outcomes(&val)
+}
+
 fn render_subscription_shield_rule_json(
     r: &SubscriptionShieldOperationalRule,
     summary_only: bool,
+    live_outcome: Option<&SubscriptionShieldLiveRuleOutcome>,
 ) -> Value {
     let activation_policy = if r.locked_mandatory {
         "locked_constitutional_floor"
@@ -1877,6 +2012,31 @@ fn render_subscription_shield_rule_json(
         r.exemption_allowed,
         r.mitre_techniques.join(", ")
     );
+    let (baseline_outcomes, findings_24h) = match live_outcome {
+        Some(o) if o.evaluated => (
+            json!({
+                "evaluated": true,
+                "violated": o.violated,
+                "compliant": o.compliant,
+                "abstained": o.abstained,
+                "total_evaluated": o.total_evaluated,
+                "sample_violated_resources": o.sample_violated_resources,
+                "observed_at_ms": o.observed_at_ms
+            }),
+            json!(o.violated),
+        ),
+        _ => (
+            json!({
+                "evaluated": false,
+                "violated": 0,
+                "compliant": 0,
+                "abstained": 0,
+                "total_evaluated": 0,
+                "sample_violated_resources": []
+            }),
+            Value::Null,
+        ),
+    };
     if summary_only {
         json!({
             "id": r.id,
@@ -1893,7 +2053,8 @@ fn render_subscription_shield_rule_json(
             "source": r.source,
             "resource_type": r.resource_type,
             "remediation_action": r.remediates,
-            "findings_24h": 0,
+            "baseline_outcomes": baseline_outcomes,
+            "findings_24h": findings_24h,
             "mode": "Enforce",
             "enabled": true,
             "mandatory_active": true,
@@ -1944,15 +2105,8 @@ fn render_subscription_shield_rule_json(
             "recommended_config_ko": r.recommended_config_ko,
             "benefit_ko": r.benefit_ko,
             "verify_ko": r.verify_ko,
-            "baseline_outcomes": {
-                "evaluated": false,
-                "violated": 0,
-                "compliant": 0,
-                "abstained": 0,
-                "total_evaluated": 0,
-                "sample_violated_resources": []
-            },
-            "findings_24h": 0,
+            "baseline_outcomes": baseline_outcomes,
+            "findings_24h": findings_24h,
             "mode": "Enforce",
             "enabled": true,
             "mandatory_active": true,
@@ -2006,6 +2160,38 @@ pub async fn fetch_rules_filtered_view(
     limit: Option<usize>,
     offset: Option<usize>,
     summary_only: bool,
+) -> Value {
+    fetch_rules_filtered_view_with_outcomes(
+        db,
+        activation_state,
+        search,
+        severity_filter,
+        category_filter,
+        origin_filter,
+        framework_filter,
+        limit,
+        offset,
+        summary_only,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_rules_filtered_view_with_outcomes(
+    db: &DbHandle,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    category_filter: Option<&str>,
+    origin_filter: Option<&str>,
+    framework_filter: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    summary_only: bool,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
 ) -> Value {
     let lim = clamp_limit(limit, if summary_only { 30 } else { 100 }, 200);
     let off = offset.unwrap_or(0).min(100_000);
@@ -2168,11 +2354,21 @@ pub async fn fetch_rules_filtered_view(
         .collect();
     let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
 
+    let fallback_outcomes;
+    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+        m
+    } else {
+        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+        &fallback_outcomes
+    };
+
     let (Ok(sum_q), Ok(page_q)) = (sum_res, page_res) else {
         // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
-        // when explicitly queried by framework/source or `sub-shield.` search.
+        // when explicitly queried by framework/source, locked state, or `sub-shield.` search.
         let explicit_shield_query = clean_opt(framework_filter)
             .is_some_and(|fw| fw.to_ascii_lowercase().contains("subscription-shield"))
+            || clean_opt(activation_state)
+                .is_some_and(|st| st.eq_ignore_ascii_case("locked_constitutional_floor"))
             || clean_opt(search)
                 .is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
         if explicit_shield_query {
@@ -2180,7 +2376,13 @@ pub async fn fetch_rules_filtered_view(
                 .iter()
                 .skip(off)
                 .take(lim)
-                .map(|r| render_subscription_shield_rule_json(r, summary_only))
+                .map(|r| {
+                    render_subscription_shield_rule_json(
+                        r,
+                        summary_only,
+                        shield_outcomes.get(&r.signature_id),
+                    )
+                })
                 .collect();
             let has_more = off.saturating_add(paged_rules.len()) < sub_shield_matched.len();
             let mut payload = json!({
@@ -2248,7 +2450,24 @@ pub async fn fetch_rules_filtered_view(
     let mut rules = Vec::with_capacity(lim);
     if off < sub_shield_matched.len() {
         for r in sub_shield_matched.iter().skip(off).take(lim) {
-            rules.push(render_subscription_shield_rule_json(r, summary_only));
+            rules.push(render_subscription_shield_rule_json(
+                r,
+                summary_only,
+                shield_outcomes.get(&r.signature_id),
+            ));
+        }
+    }
+    if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate"))
+        && rules.len() < lim
+    {
+        let cand_doc = list_candidate_rules(db).await;
+        if let Some(cands) = cand_doc.get("candidates").and_then(Value::as_array) {
+            for c in cands {
+                if rules.len() >= lim {
+                    break;
+                }
+                rules.push(c.clone());
+            }
         }
     }
     let remaining_slots = lim.saturating_sub(rules.len());
@@ -2486,11 +2705,32 @@ pub async fn fetch_rules_filtered_view(
 }
 
 pub async fn fetch_rule_detail(db: &DbHandle, rule_id: &str) -> Value {
+    fetch_rule_detail_with_outcomes(db, rule_id, None).await
+}
+
+pub async fn fetch_rule_detail_with_outcomes(
+    db: &DbHandle,
+    rule_id: &str,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
+) -> Value {
     if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
+        let fallback_outcomes;
+        let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+            m
+        } else {
+            fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+            &fallback_outcomes
+        };
         return json!({
             "measurement_status": "measured",
             "source": "subscription-security-catalog",
-            "rule": render_subscription_shield_rule_json(shield_rule, false)
+            "rule": render_subscription_shield_rule_json(
+                shield_rule,
+                false,
+                shield_outcomes.get(&shield_rule.signature_id),
+            )
         });
     }
     let res = fetch_rules_filtered_view(
@@ -2765,6 +3005,467 @@ pub async fn enforce_mandatory_rules(
             db.not_measured(
                 "governance",
                 "/api/v4/governance/rules/enforce-mandatory",
+                &reason_code,
+            ),
+        )),
+    }
+}
+
+const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+fn is_safe_governance_token(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 160
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@' | '/'))
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct GovernanceExemptionCreateReq {
+    pub exemption_id: String,
+    pub rule_id: String,
+    pub subscription_id: String,
+    pub target_node_id: String,
+    pub expires_at_ms: i64,
+    pub approved_by: String,
+    pub rationale: String,
+    #[serde(skip_deserializing)]
+    pub now_ms: Option<i64>,
+}
+
+/// Validates and persists a time-bounded `Var`-approved governance exemption in `state_kv`.
+/// Fail-closed: rejects `locked_mandatory=true` rules with `409 locked_constitutional_floor`.
+pub async fn create_governance_exemption(
+    db: &DbHandle,
+    req: &GovernanceExemptionCreateReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let rule_id = req.rule_id.trim();
+    if !is_safe_governance_token(&req.exemption_id)
+        || !is_safe_governance_token(rule_id)
+        || !is_safe_governance_token(&req.approved_by)
+        || (req.subscription_id.trim() != "*" && !is_safe_governance_token(&req.subscription_id))
+        || req.target_node_id.trim().is_empty()
+        || req.target_node_id.len() > 256
+        || req.rationale.trim().len() < 8
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_exemption_request",
+                "code": "invalid_exemption_request",
+                "message": "예외 ID, 규칙 ID, 대상 노드, Var 승인자 및 사유(8자 이상)가 모두 필요합니다."
+            }),
+        ));
+    }
+
+    let Some(shield_rule) = find_subscription_shield_rule(rule_id) else {
+        return Err((
+            404,
+            json!({
+                "error": "rule_not_found",
+                "code": "unknown_subscription_shield_rule",
+                "rule_id": rule_id
+            }),
+        ));
+    };
+
+    if shield_rule.locked_mandatory || !shield_rule.exemption_allowed {
+        return Err((
+            409,
+            json!({
+                "error": "locked_constitutional_floor",
+                "code": "locked_constitutional_floor",
+                "message": "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.",
+                "rule_id": shield_rule.id,
+                "signature_id": shield_rule.signature_id,
+                "locked_mandatory": true,
+                "exemption_allowed": false
+            }),
+        ));
+    }
+
+    let now_ms = req.now_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    if req.expires_at_ms <= now_ms {
+        return Err((
+            400,
+            json!({
+                "error": "exemption_already_expired",
+                "code": "invalid_expiry",
+                "message": "예외 만료 시각(expires_at_ms)은 현재 시각보다 미래여야 합니다."
+            }),
+        ));
+    }
+    if req.expires_at_ms.saturating_sub(now_ms) > MAX_EXEMPTION_TTL_MS {
+        return Err((
+            400,
+            json!({
+                "error": "exemption_ttl_too_long",
+                "code": "ttl_exceeds_90_days",
+                "message": "기한부 HIL 예외 기간은 최대 90일을 초과할 수 없습니다."
+            }),
+        ));
+    }
+
+    let sync_payload = json!({
+        "schema_version": "1.0.0",
+        "subscription_id": req.subscription_id.trim(),
+        "rule_id": shield_rule.id,
+        "exemption": {
+            "exemption_id": req.exemption_id.trim(),
+            "signature_id": shield_rule.signature_id,
+            "target_node_id": req.target_node_id.trim(),
+            "expires_at_ms": req.expires_at_ms,
+            "approved_by": req.approved_by.trim(),
+            "rationale": req.rationale.trim()
+        },
+        "now_ms": now_ms
+    });
+
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "pg_persisted": false,
+            "rule_id": shield_rule.id,
+            "signature_id": shield_rule.signature_id,
+            "sync_payload": sync_payload
+        }));
+    }
+
+    let kv_key = format!("operator-state:governance:exemption:{}", req.exemption_id.trim());
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &sync_payload.to_string(),
+            actor,
+            "governance.exemption.created",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "persisted",
+            "persisted": true,
+            "pg_persisted": true,
+            "rule_id": shield_rule.id,
+            "signature_id": shield_rule.signature_id,
+            "sync_payload": sync_payload,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured("governance", "/api/v4/governance/exemptions", &reason_code),
+        )),
+    }
+}
+
+pub async fn list_governance_exemptions(db: &DbHandle) -> Value {
+    if !db.is_configured() {
+        return json!({
+            "measurement_status": "not-measured",
+            "source": "governance-exemptions",
+            "count": 0,
+            "exemptions": []
+        });
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key LIKE 'operator-state:governance:exemption:%' ORDER BY key ASC LIMIT 256",
+        )
+        .await
+    else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/exemptions",
+            "postgres_unreachable",
+        );
+    };
+    let exemptions: Vec<Value> = qr
+        .rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect();
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "count": exemptions.len(),
+        "exemptions": exemptions
+    })
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRuleCreateReq {
+    pub candidate_id: String,
+    pub episode_id: String,
+    pub invariant_id: String,
+    pub structural_pattern: String,
+    pub backtest_samples: usize,
+    pub backtest_precision_bps: u16,
+    pub backtest_false_positive_bps: u16,
+    pub eligible_for_shadow_promotion: bool,
+    pub reason_ko: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRulePromoteReq {
+    pub approved_by: String,
+    pub var_approval_id: String,
+    pub target_mode: String,
+    #[serde(default)]
+    pub shadow_verified: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Persists a backtest-verified unknown-vuln rule candidate into `state_kv` with `origin = "candidate"`.
+pub async fn register_candidate_rule(
+    db: &DbHandle,
+    req: &CandidateRuleCreateReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    if !is_safe_governance_token(&req.candidate_id)
+        || !is_safe_governance_token(&req.episode_id)
+        || !is_safe_governance_token(&req.invariant_id)
+        || req.structural_pattern.trim().is_empty()
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_candidate_identifier",
+                "code": "invalid_candidate_identifier"
+            }),
+        ));
+    }
+    if !req.eligible_for_shadow_promotion
+        || req.backtest_precision_bps < 9000
+        || req.backtest_false_positive_bps >= 100
+    {
+        return Err((
+            409,
+            json!({
+                "error": "candidate_backtest_gate_not_met",
+                "code": "candidate_backtest_gate_not_met",
+                "message": "30일 백테스트 기준(정밀도 90% 이상, 오탐률 1% 미만)을 통과한 후보 규칙만 워크벤치에 등록할 수 있습니다."
+            }),
+        ));
+    }
+    let payload = json!({
+        "schema_version": "1.0.0",
+        "id": req.candidate_id.trim(),
+        "candidate_id": req.candidate_id.trim(),
+        "episode_id": req.episode_id.trim(),
+        "invariant_id": req.invariant_id.trim(),
+        "origin": "candidate",
+        "source": "subscription-shield-candidate",
+        "category": "security",
+        "severity": "high",
+        "structural_pattern": req.structural_pattern.trim(),
+        "autonomy_mode": "shadow",
+        "mode": "Shadow",
+        "status": "pending_shadow_review",
+        "requires_hil_approval": true,
+        "backtest_samples": req.backtest_samples,
+        "backtest_precision_bps": req.backtest_precision_bps,
+        "backtest_false_positive_bps": req.backtest_false_positive_bps,
+        "eligible_for_shadow_promotion": true,
+        "reason_ko": req.reason_ko.trim()
+    });
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "origin": "candidate",
+            "candidate": payload
+        }));
+    }
+    let kv_key = format!(
+        "operator-state:governance:rule-candidate:{}",
+        req.candidate_id.trim()
+    );
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &payload.to_string(),
+            actor,
+            "governance.rule_candidate.registered",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "registered",
+            "persisted": true,
+            "origin": "candidate",
+            "candidate": payload,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured(
+                "governance",
+                "/api/v4/governance/rules/candidates",
+                &reason_code,
+            ),
+        )),
+    }
+}
+
+pub async fn list_candidate_rules(db: &DbHandle) -> Value {
+    if !db.is_configured() {
+        return json!({
+            "measurement_status": "not-measured",
+            "source": "governance-rule-candidates",
+            "count": 0,
+            "candidates": []
+        });
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key LIKE 'operator-state:governance:rule-candidate:%' ORDER BY key ASC LIMIT 256",
+        )
+        .await
+    else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/rules/candidates",
+            "postgres_unreachable",
+        );
+    };
+    let candidates: Vec<Value> = qr
+        .rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect();
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "count": candidates.len(),
+        "candidates": candidates
+    })
+}
+
+/// Promotes a governance candidate rule (`Shadow` -> `Enforce`) with mandatory `Var` HIL approval.
+pub async fn promote_candidate_rule(
+    db: &DbHandle,
+    candidate_id: &str,
+    req: &CandidateRulePromoteReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let cid = candidate_id.trim();
+    if !is_safe_governance_token(cid)
+        || !is_safe_governance_token(&req.approved_by)
+        || !is_safe_governance_token(&req.var_approval_id)
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_promotion_approval",
+                "code": "invalid_promotion_approval",
+                "message": "후보 ID, 승인자(approved_by), Var 승인 식별자(var_approval_id)가 필요합니다."
+            }),
+        ));
+    }
+    let target_mode = req.target_mode.trim().to_ascii_lowercase();
+    if !matches!(target_mode.as_str(), "shadow" | "enforce") {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_target_mode",
+                "code": "invalid_target_mode",
+                "message": "target_mode는 shadow 또는 enforce만 허용됩니다."
+            }),
+        ));
+    }
+    if target_mode == "enforce" && !req.shadow_verified {
+        return Err((
+            409,
+            json!({
+                "error": "shadow_verification_required_before_enforce",
+                "code": "shadow_verification_required_before_enforce",
+                "message": "Shadow 모의 검증(shadow_verified=true) 완료 후에만 Enforce 모드로 승격할 수 있습니다."
+            }),
+        ));
+    }
+    let existing_candidate = if db.is_configured() {
+        let kv_key = format!("operator-state:governance:rule-candidate:{cid}");
+        let sql = format!(
+            "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
+            kv_key.replace('\'', "''")
+        );
+        db.query_single_readonly(&sql)
+            .await
+            .ok()
+            .and_then(|qr| qr.rows.first().map(|row| cell_str(row, 0)))
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    } else {
+        None
+    };
+    let mut promoted = existing_candidate.unwrap_or_else(|| json!({}));
+    if let Some(obj) = promoted.as_object_mut() {
+        obj.insert(String::from("schema_version"), json!("1.0.0"));
+        obj.insert(String::from("id"), json!(cid));
+        obj.insert(String::from("candidate_id"), json!(cid));
+        obj.insert(
+            String::from("origin"),
+            json!(if target_mode == "enforce" { "active" } else { "candidate" }),
+        );
+        obj.insert(String::from("autonomy_mode"), json!(target_mode));
+        obj.insert(
+            String::from("mode"),
+            json!(if target_mode == "enforce" { "Enforce" } else { "Shadow" }),
+        );
+        obj.insert(
+            String::from("status"),
+            json!(if target_mode == "enforce" { "enforce_active" } else { "shadow_active" }),
+        );
+        obj.insert(String::from("requires_hil_approval"), json!(true));
+        obj.insert(String::from("approved_by"), json!(req.approved_by.trim()));
+        obj.insert(String::from("var_approval_id"), json!(req.var_approval_id.trim()));
+        obj.insert(String::from("shadow_verified"), json!(req.shadow_verified));
+        obj.insert(
+            String::from("reason"),
+            json!(req.reason.as_deref().unwrap_or("Var HIL promotion review approved")),
+        );
+    }
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "record": promoted
+        }));
+    }
+    let kv_key = format!("operator-state:governance:rule-candidate:{cid}");
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &promoted.to_string(),
+            actor,
+            "governance.rule_candidate.promoted",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "promoted",
+            "persisted": true,
+            "record": promoted,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured(
+                "governance",
+                "/api/v4/governance/rules/candidates/promote",
                 &reason_code,
             ),
         )),

@@ -36,7 +36,7 @@ pub struct McpToolAuditVerdict {
     pub oauth_url_safe: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UnknownVulnRuleCandidate {
     pub candidate_id: String,
     pub structural_pattern: String,
@@ -396,6 +396,71 @@ pub fn synthesize_unknown_vuln_rule_candidate(
         eligible_for_shadow_promotion,
         reason_ko,
     }
+}
+
+/// Governance workbench candidate record (`origin = "candidate"`) for the
+/// `Norns` -> `Mimir` -> `Var` Shadow -> Enforce promotion closed-loop.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GovernanceCandidateRecord {
+    pub candidate_id: String,
+    pub episode_id: String,
+    pub invariant_id: String,
+    pub origin: String,
+    pub structural_pattern: String,
+    pub autonomy_mode: String,
+    pub status: String,
+    pub requires_hil_approval: bool,
+    pub backtest_samples: usize,
+    pub backtest_precision_bps: u16,
+    pub backtest_false_positive_bps: u16,
+    pub eligible_for_shadow_promotion: bool,
+    pub created_at_ms: i64,
+    pub approved_by: Option<String>,
+    pub var_approval_id: Option<String>,
+    pub promoted_at_ms: Option<i64>,
+    pub reason_ko: String,
+}
+
+/// Converts a backtest-verified `UnknownVulnRuleCandidate` into a Governance Workbench
+/// `origin = "candidate"` record ready for `state_kv` persistence and `Var` HIL promotion review.
+/// Fail-closed: rejects candidates that failed backtest or carry unsafe identifiers.
+pub fn register_candidate_for_governance_workbench(
+    candidate: &UnknownVulnRuleCandidate,
+    episode_id: &str,
+    invariant_id: &str,
+    created_at_ms: i64,
+) -> Result<GovernanceCandidateRecord, &'static str> {
+    if !is_safe_rule_token(episode_id)
+        || !is_safe_rule_token(invariant_id)
+        || !is_safe_rule_token(&candidate.candidate_id)
+    {
+        return Err("invalid_candidate_identifier");
+    }
+    if !candidate.eligible_for_shadow_promotion {
+        return Err("candidate_backtest_gate_not_met");
+    }
+    if !candidate.requires_hil_approval {
+        return Err("candidate_must_require_hil_approval");
+    }
+    Ok(GovernanceCandidateRecord {
+        candidate_id: candidate.candidate_id.clone(),
+        episode_id: episode_id.to_string(),
+        invariant_id: invariant_id.to_string(),
+        origin: String::from("candidate"),
+        structural_pattern: candidate.structural_pattern.clone(),
+        autonomy_mode: String::from("shadow"),
+        status: String::from("pending_shadow_review"),
+        requires_hil_approval: true,
+        backtest_samples: candidate.backtest_samples,
+        backtest_precision_bps: candidate.backtest_precision_bps,
+        backtest_false_positive_bps: candidate.backtest_false_positive_bps,
+        eligible_for_shadow_promotion: true,
+        created_at_ms,
+        approved_by: None,
+        var_approval_id: None,
+        promoted_at_ms: None,
+        reason_ko: candidate.reason_ko.clone(),
+    })
 }
 
 #[cfg(test)]

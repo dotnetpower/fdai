@@ -1402,6 +1402,9 @@
         <button type="button" class="gov-rail-btn" data-rule-rail="rules-security">
           <span>보안 규칙 전용</span><span class="gov-rail-count" id="govRailCountSecurity">—</span>
         </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="rules-subscription-shield" data-origin-chip="subscription-shield">
+          <span>구독 철통방어</span><span class="gov-rail-count" id="govRailCountSubShield">35</span>
+        </button>
       </div>
       <hr style="border:0;border-top:1px solid var(--cs-hairline-soft);margin:2px 0">
       <div class="gov-rail-group">
@@ -1495,6 +1498,7 @@
             <option value="kube-bench">kube-bench</option>
             <option value="CIS">CIS</option>
             <option value="AKS Baseline">AKS Baseline</option>
+            <option value="Subscription Shield">구독 철통방어 (subscription-shield)</option>
             <option value="Atomic">Atomic</option>
             <option value="Custom">Custom</option>
           </select>
@@ -1509,6 +1513,7 @@
             <option value="all">활성 상태: 전체</option>
             <option value="enabled">활성화됨 (ON)</option>
             <option value="mandatory">필수 잠금 (Critical·High)</option>
+            <option value="locked_constitutional_floor">절대 잠금 (예외 불가 · 16종)</option>
             <option value="disabled">비활성화됨 (OFF)</option>
           </select>
         </div>
@@ -5117,7 +5122,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const badgesEl = document.getElementById("inspRuleBadges");
       if (badgesEl) {
         clearEl(badgesEl);
-        badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : "비활성 (OFF)"));
+        if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
+          badgesEl.appendChild(mkStatusInline("sec", "절대 잠금 (비활성화·예외 불가)"));
+        } else if (rule.source === "Subscription Shield" && rule.exemptionAllowed) {
+          badgesEl.appendChild(mkStatusInline("live", "필수 활성 (기한부 HIL 예외 허용)"));
+        } else {
+          badgesEl.appendChild(mkStatusInline(rule.enabled ? "live" : "neutral", rule.enabled ? (rule.mandatoryActive ? "필수 활성 (ON)" : "활성 (ON)") : "비활성 (OFF)"));
+        }
         badgesEl.appendChild(mkStatusInline(toneForMode(rule.mode), hMode(rule.mode)));
         badgesEl.appendChild(mkStatusInline(toneForSev(rule.severity), rule.severity));
         badgesEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${rule.category} · ${rule.source}`));
@@ -5384,6 +5395,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const filtered = RULES.filter((r) => {
         if (activeRail === "rules-active" && !r.enabled) return false;
         if (activeRail === "rules-collected" && r.enabled) return false;
+        if (activeRail === "rules-subscription-shield" && r.source !== "Subscription Shield" && !String(r.id || "").startsWith("sub-shield.")) return false;
         if (cat !== "all" && r.category !== cat) return false;
         if (sev !== "all" && r.severity !== sev) return false;
         if (src !== "all" && r.source !== src) return false;
@@ -5391,6 +5403,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (actState === "enabled" && !r.enabled) return false;
         if (actState === "disabled" && r.enabled) return false;
         if (actState === "mandatory" && !r.mandatoryActive) return false;
+        if (actState === "locked_constitutional_floor" && !r.lockedMandatory && r.activationPolicy !== "locked_constitutional_floor") return false;
         if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
         return true;
       });
@@ -5407,7 +5420,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           : `탐지 규칙 카탈로그 · 활성 카탈로그 (${Number(rulesSourceMode === "live" && rulesLiveActive != null ? rulesLiveActive : RULES.filter((r) => r.enabled).length).toLocaleString("ko-KR")}건)`,
         "rules-collected": rulesSourceMode === "live" && rulesLiveCollected == null
           ? "탐지 규칙 카탈로그 · 비활성 / 수집 대기 (미측정)"
-          : `탐지 규칙 카탈로그 · 비활성 / 수집 대기 (${Number(rulesSourceMode === "live" && rulesLiveCollected != null ? rulesLiveCollected : RULES.filter((r) => !r.enabled).length).toLocaleString("ko-KR")}건)`
+          : `탐지 규칙 카탈로그 · 비활성 / 수집 대기 (${Number(rulesSourceMode === "live" && rulesLiveCollected != null ? rulesLiveCollected : RULES.filter((r) => !r.enabled).length).toLocaleString("ko-KR")}건)`,
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 철통방어 (${filtered.length}건 · 절대 잠금 16종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -5520,7 +5534,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         const swLbl = mkEl(
           "span",
           { className: `gov-switch-label${r.mandatoryActive ? " is-mandatory" : (r.enabled ? " is-on" : "")}` },
-          r.mandatoryActive ? "필수 ON" : (r.enabled ? "활성" : "비활성")
+          (r.lockedMandatory || r.activationPolicy === "locked_constitutional_floor")
+            ? "절대 잠금"
+            : (r.mandatoryActive ? "필수 ON" : (r.enabled ? "활성" : "비활성"))
         );
         swWrap.appendChild(swBtn);
         swWrap.appendChild(swLbl);
@@ -5731,15 +5747,26 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         }
       } else {
         const catSel = document.getElementById("govRuleCat");
+        const srcSel = document.getElementById("govRuleSrc");
         const resetSecurityCategory = catSel && catSel.value === "보안" && railKey === "rules-all";
+        const resetSubShieldSource = srcSel && srcSel.value === "Subscription Shield" && railKey !== "rules-subscription-shield";
         if (railKey === "rules-security") {
           if (catSel) catSel.value = "보안";
-        } else if (resetSecurityCategory) {
-          catSel.value = "all";
+          if (srcSel && srcSel.value === "Subscription Shield") srcSel.value = "all";
+        } else if (railKey === "rules-subscription-shield") {
+          if (catSel) catSel.value = "보안";
+          if (srcSel) srcSel.value = "Subscription Shield";
+        } else {
+          if (resetSecurityCategory) catSel.value = "all";
+          if (resetSubShieldSource) srcSel.value = "all";
         }
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
-          && (railKey === "rules-security" || resetSecurityCategory || (RULES.length === 0 && !rulesInfLoading))) {
-          fetchLiveRulesPage({ reset: true, category: railKey === "rules-security" ? "security" : "" });
+          && (railKey === "rules-security" || railKey === "rules-subscription-shield" || resetSecurityCategory || resetSubShieldSource || (RULES.length === 0 && !rulesInfLoading))) {
+          fetchLiveRulesPage({
+            reset: true,
+            category: (railKey === "rules-security" || railKey === "rules-subscription-shield") ? "security" : "",
+            framework: railKey === "rules-subscription-shield" ? "subscription-shield" : ""
+          });
         }
         renderRulesTable();
       }
@@ -7124,6 +7151,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (s.includes("azure_policy") || s.includes("azure-policy")) return "Azure Policy";
       if (s.includes("kube_bench") || s.includes("kube-bench")) return "kube-bench";
       if (s === "cis") return "CIS";
+      if (s.includes("subscription-shield") || s.includes("subscription_shield")) return "Subscription Shield";
       if (s.includes("aks_baseline") || s.includes("aks-baseline")) return "AKS Baseline";
       if (s.includes("custom")) return "Custom";
       if (s.includes("atomic") || s.includes("fdai")) return "Atomic";
@@ -7158,6 +7186,10 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           origin: enabled ? "active" : "collected",
           enabled,
           mandatoryActive: mandatory,
+          lockedMandatory: Boolean(raw.locked_mandatory) || String(raw.activation_policy || "") === "locked_constitutional_floor",
+          exemptionAllowed: Boolean(raw.exemption_allowed),
+          activationPolicy: String(raw.activation_policy || ""),
+          signatureId: String(raw.signature_id || ""),
           category: normalizeRuleCategory(raw.category),
           severity: sev,
           source: normalizeRuleSource(raw.source),
@@ -7275,7 +7307,11 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const q = (opts.search !== undefined ? opts.search : (document.getElementById("govRuleSearch")?.value || "")).trim();
       const catVal = opts.category !== undefined
         ? opts.category
-        : (activeRail === "rules-security" ? "security" : "");
+        : ((activeRail === "rules-security" || activeRail === "rules-subscription-shield") ? "security" : "");
+      const fwVal = opts.framework !== undefined
+        ? opts.framework
+        : ((activeRail === "rules-subscription-shield" || (document.getElementById("govRuleSrc")?.value === "Subscription Shield")) ? "subscription-shield" : "");
+      const actVal = document.getElementById("govRuleActState")?.value || "all";
       const qs = new URLSearchParams({
         limit: String(RULES_PAGE_SIZE),
         offset: String(nextOffset),
@@ -7283,6 +7319,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       });
       if (q) qs.set("search", q);
       if (catVal) qs.set("category", catVal);
+      if (fwVal) qs.set("framework", fwVal);
+      if (actVal === "locked_constitutional_floor") qs.set("activation_state", "locked_constitutional_floor");
 
       const seq = ++rulesReqSeq;
       rulesInfLoading = true;
