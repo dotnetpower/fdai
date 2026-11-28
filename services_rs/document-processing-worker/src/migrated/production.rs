@@ -41,9 +41,9 @@ pub fn build_runtime(mut environ: std::collections::BTreeMap<String, String>) ->
         return Err("FDAI_CLAMAV_PORT MUST be _CLAMAV_SIDECAR_PORT for the replica-local side");
     }
     let ocr_endpoint: String = ((env.clone()).get("FDAI_OCR_ENDPOINT").cloned().unwrap_or_else(|| String::from(""))).trim().to_string();
-    let ocr_provider: String = ((env.clone()).get("FDAI_DOCUMENT_OCR_PROVIDER").cloned().unwrap_or_else(|| String::from("local_python"))).trim().to_string();
-    if !(matches!(ocr_provider.as_str(), "local_python" | "azure_document_intelligence")) {
-        return Err("FDAI_DOCUMENT_OCR_PROVIDER MUST be local_python or azure_document_intell");
+    let ocr_provider: String = ((env.clone()).get("FDAI_DOCUMENT_OCR_PROVIDER").cloned().unwrap_or_else(|| String::from("local_rust"))).trim().to_string();
+    if !(matches!(ocr_provider.as_str(), "local_rust" | "local_python" | "azure_document_intelligence")) {
+        return Err("FDAI_DOCUMENT_OCR_PROVIDER MUST be local_rust or azure_document_intelligence");
     }
     if ((ocr_provider.clone()) == (String::from("azure_document_intelligence"))) && ((ocr_endpoint.clone()).is_empty()) {
         return Err("azure_document_intelligence OCR requires FDAI_OCR_ENDPOINT");

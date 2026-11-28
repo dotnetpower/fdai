@@ -211,6 +211,7 @@ pub async fn build_console_get_projection(
         "/models/settings" => {
             let can_manage = identity.principal.roles.contains(&OperatorRole::Owner)
                 || identity.principal.roles.contains(&OperatorRole::Approver);
+            let ocr_probe = crate::local_ocr::probe_local_rust_ocr_cached();
             Some(json!({
                 "region": null,
                 "mixed_model_mode": "deterministic-rust",
@@ -260,16 +261,22 @@ pub async fn build_console_get_projection(
                     "candidates": []
                 },
                 "document_ocr": {
-                    "available": true,
+                    "available": ocr_probe.available,
                     "revision": 1,
-                    "desired_provider": "local_python",
-                    "effective_provider": "local_python",
-                    "local_python_available": false,
+                    "desired_provider": crate::local_ocr::PROVIDER_LOCAL_RUST,
+                    "effective_provider": crate::local_ocr::PROVIDER_LOCAL_RUST,
+                    "local_rust_available": ocr_probe.available,
+                    "engine": ocr_probe.engine,
+                    "engine_version": ocr_probe.engine_version,
+                    "languages": ocr_probe.languages,
+                    "pdf_rasterizer": ocr_probe.pdf_rasterizer,
+                    "probe_latency_ms": ocr_probe.probe_latency_ms,
                     "azure_available": false,
                     "azure_resource_desired": false,
                     "azure_resource_state": "absent",
                     "request_state": "absent",
-                    "korean_enabled": true,
+                    "korean_enabled": ocr_probe.korean_enabled,
+                    "english_enabled": ocr_probe.english_enabled,
                     "deprovision_requested": false,
                     "policy_digest": null,
                     "can_manage": can_manage,

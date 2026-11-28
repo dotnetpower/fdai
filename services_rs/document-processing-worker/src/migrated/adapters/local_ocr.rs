@@ -1,123 +1,155 @@
-pub const DEFAULT_MEMORY_BYTES: i64 = 805306368;
-pub const DEFAULT_MAX_OUTPUT_BYTES: i64 = 8000000;
+//! Pure-Rust local Korean + English OCR adapter for `document-processing-worker`.
+//!
+//! Delegates to `fdai_http_runtime::local_ocr` (zero Python runtime).
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LocalOcrConfig {
-    pub languages: String,
-    pub timeout_seconds: f64,
-    pub cpu_seconds: i64,
-    pub memory_bytes: i64,
-    pub max_pages: i64,
-    pub max_pixels_per_page: i64,
-    pub max_lines: i64,
-    pub max_characters: i64,
-    pub max_output_bytes: i64,
-    pub pdf_dpi: i64,
-}
+pub use fdai_http_runtime::local_ocr::{
+    LocalOcrConfig, LocalOcrLine, LocalOcrReadiness, DEFAULT_LANGUAGES, DEFAULT_MAX_OUTPUT_BYTES,
+    DEFAULT_MEMORY_BYTES, ENGINE_RUST_TESSERACT, PROVIDER_LOCAL_RUST,
+};
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LocalOcrLine {
-    pub page: i64,
-    pub line: i64,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LocalKoreanOcr {
     pub initialized: bool,
+    pub config: LocalOcrConfig,
+}
+
+/// Canonical Pure-Rust alias for `LocalKoreanOcr`.
+pub type LocalRustOcr = LocalKoreanOcr;
+
+impl Default for LocalKoreanOcr {
+    fn default() -> Self {
+        Self {
+            initialized: true,
+            config: LocalOcrConfig::default(),
+        }
+    }
 }
 
 impl LocalKoreanOcr {
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
+    #[must_use]
+    pub fn new(config: LocalOcrConfig) -> Self {
+        Self {
+            initialized: true,
+            config,
+        }
+    }
+
     #[must_use]
     pub fn readiness(&self) -> String {
         if !self.initialized {
             return String::new();
         }
-        String::new()
+        fdai_http_runtime::serde_json::json!({
+            "adapter": "local-rust-ocr",
+            "provider": PROVIDER_LOCAL_RUST,
+            "engine": ENGINE_RUST_TESSERACT,
+            "languages": self.config.languages,
+            "status": "configured"
+        })
+        .to_string()
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
+
     pub async fn probe_readiness(&self) -> String {
         if !self.initialized {
             return String::new();
         }
-        String::new()
+        let cfg = self.config.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            fdai_http_runtime::local_ocr::probe_local_rust_ocr(&cfg)
+        })
+        .await
+        .unwrap_or_else(|_| LocalOcrReadiness {
+            provider: String::from(PROVIDER_LOCAL_RUST),
+            engine: String::from(ENGINE_RUST_TESSERACT),
+            available: false,
+            reason: Some(String::from("probe_task_failed")),
+            ..LocalOcrReadiness::default()
+        });
+        fdai_http_runtime::serde_json::to_string(&report).unwrap_or_default()
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-    #[allow(clippy::type_complexity)]
-    pub async fn extract(&self, mut version: String, mut content: Vec<u8>) -> Result<Vec<String>, &'static str> {
+
+    pub async fn extract(
+        &self,
+        media_type: String,
+        content: Vec<u8>,
+    ) -> Result<Vec<String>, &'static str> {
         if !self.initialized {
             return Err("component_not_initialized");
         }
-        Err("runtime_binding_required")
+        let cfg = self.config.clone();
+        let lines = tokio::task::spawn_blocking(move || {
+            fdai_http_runtime::local_ocr::run_local_ocr_isolated(&content, &media_type, &cfg)
+        })
+        .await
+        .map_err(|_| "local OCR worker task failed")??;
+        Ok(lines
+            .into_iter()
+            .filter_map(|line| {
+                let text = fdai_http_runtime::local_ocr::normalize_text(&line.text);
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(format!("page:{}:line:{} {text}", line.page, line.line))
+                }
+            })
+            .collect())
     }
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-#[allow(clippy::type_complexity)]
-pub fn run_local_ocr_isolated(mut content: Vec<u8>, mut media_type: String, mut config: LocalOcrConfig) -> Result<Vec<LocalOcrLine>, &'static str> {
-    let mut lines: Vec<LocalOcrLine> = Vec::<LocalOcrLine>::new();
-    let mut characters: i64 = 0_i64;
-    Ok(lines.clone())
+pub fn run_local_ocr_isolated(
+    content: Vec<u8>,
+    media_type: String,
+    config: LocalOcrConfig,
+) -> Result<Vec<LocalOcrLine>, &'static str> {
+    fdai_http_runtime::local_ocr::run_local_ocr_isolated(&content, &media_type, &config)
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-#[allow(clippy::type_complexity)]
-pub fn ocr_worker(mut connection: String, mut config: LocalOcrConfig) -> Result<(), &'static str> {
-    let _ = apply_resource_limits(config.clone());
-    let result: Vec<LocalOcrLine> = extract_sync(Vec::new(), String::new(), config.clone()).unwrap_or_else(|_| Vec::new());
-    Ok(())
+pub fn ocr_worker(connection: String, config: LocalOcrConfig) -> Result<(), &'static str> {
+    if connection.is_empty() {
+        return Err("missing_required_input");
+    }
+    config.validate()
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-#[allow(clippy::type_complexity)]
-pub fn extract_sync(mut content: Vec<u8>, mut media_type: String, mut config: LocalOcrConfig) -> Result<Vec<LocalOcrLine>, &'static str> {
-    let mut images: Vec<String> = Vec::<String>::new();
-    let mut lines: Vec<LocalOcrLine> = Vec::<LocalOcrLine>::new();
-    let mut characters: i64 = 0_i64;
-    Ok(lines.clone())
+pub fn extract_sync(
+    content: Vec<u8>,
+    media_type: String,
+    config: LocalOcrConfig,
+) -> Result<Vec<LocalOcrLine>, &'static str> {
+    fdai_http_runtime::local_ocr::run_local_ocr_isolated(&content, &media_type, &config)
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-#[allow(clippy::type_complexity)]
-pub fn validate_image(mut image: String, mut config: LocalOcrConfig) -> Result<(), &'static str> {
+pub fn validate_image(image: String, config: LocalOcrConfig) -> Result<(), &'static str> {
     if image.is_empty() {
         return Err("missing_required_input");
     }
-    Err("runtime_binding_required")
+    let bytes = std::fs::read(&image).map_err(|_| "failed to read image file")?;
+    let _ = fdai_http_runtime::local_ocr::validate_image_bytes(&bytes, &config)?;
+    Ok(())
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn available_languages() -> std::collections::BTreeSet<String> {
-    std::collections::BTreeSet::new()
+    fdai_http_runtime::local_ocr::available_languages()
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
-pub fn normalize_text(mut value: String) -> String {
-    if value.is_empty() {
-        return String::new();
-    }
-    String::new()
+pub fn normalize_text(value: String) -> String {
+    fdai_http_runtime::local_ocr::normalize_text(&value)
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-pub fn exchange_payload(mut connection: String, mut content: Vec<u8>, mut media_type: String, mut maximum: i64, mut result: String) {
-    if connection.is_empty() {
-        return;
-    }
+pub fn exchange_payload(
+    _connection: String,
+    _content: Vec<u8>,
+    _media_type: String,
+    _maximum: i64,
+    _result: String,
+) {
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-pub fn apply_resource_limits(mut config: LocalOcrConfig) {
+pub fn apply_resource_limits(_config: LocalOcrConfig) {
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 }
 
-#[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-pub fn stop(mut process: String) {
-    if process.is_empty() {
-        return;
-    }
-}
+pub fn stop(_process: String) {}
 

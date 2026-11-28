@@ -10,6 +10,51 @@ use crate::db::{cell_i64, cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 
+fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
+    let probe = fdai_http_runtime::local_ocr::probe_local_rust_ocr_cached();
+    let mut map = raw
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let effective_raw = map
+        .get("effective_provider")
+        .and_then(Value::as_str)
+        .unwrap_or("local_rust");
+    let effective = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(effective_raw);
+
+    let desired_raw = map
+        .get("desired_provider")
+        .and_then(Value::as_str)
+        .unwrap_or(effective);
+    let desired = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(desired_raw);
+
+    map.remove("local_python_available");
+    map.insert("effective_provider".to_string(), json!(effective));
+    map.insert("desired_provider".to_string(), json!(desired));
+    map.insert("local_rust_available".to_string(), json!(probe.available));
+    map.insert("available".to_string(), json!(probe.available));
+    map.insert("engine".to_string(), json!(probe.engine));
+    map.insert("engine_version".to_string(), json!(probe.engine_version));
+    map.insert("korean_enabled".to_string(), json!(probe.korean_enabled));
+    map.insert("english_enabled".to_string(), json!(probe.english_enabled));
+    map.insert("languages".to_string(), json!(probe.languages));
+    map.insert("pdf_rasterizer".to_string(), json!(probe.pdf_rasterizer));
+    map.insert("probe_latency_ms".to_string(), json!(probe.probe_latency_ms));
+    if let Some(reason) = probe.reason {
+        map.insert("unavailable_reason".to_string(), json!(reason));
+    } else {
+        map.remove("unavailable_reason");
+    }
+    map.entry("azure_available".to_string())
+        .or_insert_with(|| json!(false));
+    map.entry("azure_resource_state".to_string())
+        .or_insert_with(|| json!("absent"));
+    map.entry("execution_authority".to_string())
+        .or_insert_with(|| json!(false));
+    Value::Object(map)
+}
+
 fn parse_json_cell(row: &[Option<String>], idx: usize) -> Option<Value> {
     let raw = row.get(idx)?.as_deref()?;
     serde_json::from_str::<Value>(raw).ok()
@@ -547,7 +592,7 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
         "narrator": model_val.get("narrator").cloned().unwrap_or(Value::Null),
         "capabilities": model_val.get("capabilities").cloned().unwrap_or_else(|| json!([])),
         "t2_model_policy": model_val.get("t2_model_policy").cloned().unwrap_or(Value::Null),
-        "document_ocr": model_val.get("document_ocr").cloned().unwrap_or(Value::Null),
+        "document_ocr": merge_local_rust_ocr_projection(model_val.get("document_ocr")),
         "discovery": model_val.get("discovery").cloned().unwrap_or(Value::Null),
         "provisioning": model_val.get("provisioning").cloned().unwrap_or(Value::Null),
         "t2_saved_draft": draft_kv.map(|(v, ts)| json!({ "draft": v, "updated_at": ts })).unwrap_or(Value::Null),
@@ -1061,11 +1106,18 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         return None;
     };
 
-    let doc_ocr = model_kv
-        .as_ref()
-        .and_then(|(v, _)| v.get("document_ocr"))
-        .cloned()
-        .unwrap_or(Value::Null);
+    let doc_ocr = merge_local_rust_ocr_projection(
+        model_kv.as_ref().and_then(|(v, _)| v.get("document_ocr")),
+    );
+    let prefs_kv = prefs_kv.map(|(mut v, ts)| {
+        if let Some(obj) = v.as_object_mut() {
+            if let Some(raw_ocr) = obj.get("ocr_provider").and_then(Value::as_str) {
+                let norm = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(raw_ocr);
+                obj.insert("ocr_provider".to_string(), json!(norm));
+            }
+        }
+        (v, ts)
+    });
     let runtime_obj = rt_kv
         .as_ref()
         .and_then(|(v, _)| v.get("runtime"))

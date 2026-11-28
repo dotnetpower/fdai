@@ -26,9 +26,9 @@ pub fn build_application(mut environ: std::collections::BTreeMap<String, String>
     if !(matches!(retrieval_mode.as_str(), "hybrid" | "lexical")) {
         return Err("FDAI_DOCUMENT_RETRIEVAL_MODE is invalid");
     }
-    let ocr_provider: String = ((env.clone()).get("FDAI_DOCUMENT_OCR_PROVIDER").cloned().unwrap_or_else(|| String::from("local_python"))).trim().to_string();
-    if !(matches!(ocr_provider.as_str(), "local_python" | "azure_document_intelligence")) {
-        return Err("FDAI_DOCUMENT_OCR_PROVIDER MUST be local_python or azure_document_intell");
+    let ocr_provider: String = ((env.clone()).get("FDAI_DOCUMENT_OCR_PROVIDER").cloned().unwrap_or_else(|| String::from("local_rust"))).trim().to_string();
+    if !(matches!(ocr_provider.as_str(), "local_rust" | "local_python" | "azure_document_intelligence")) {
+        return Err("FDAI_DOCUMENT_OCR_PROVIDER MUST be local_rust or azure_document_intelligence");
     }
     let retention_interval: i64 = bounded_int(env.clone(), String::from("FDAI_DOCUMENT_RETENTION_INTERVAL_SECONDS"), 60_i64, (24_i64).saturating_mul((60_i64).saturating_mul(60_i64))).unwrap_or_else(|_| 0_i64);
     let dimension: i64 = positive_int(env.clone(), String::from("FDAI_EMBEDDING_DIM"), 384_i64).unwrap_or_else(|_| 0_i64);
