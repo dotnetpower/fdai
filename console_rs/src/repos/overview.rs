@@ -1403,9 +1403,13 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let analyzer_findings_count = recent_observations
         .iter()
         .filter(|v| {
-            v.get("badge_label")
+            v.get("assessed_by")
                 .and_then(Value::as_str)
-                .is_some_and(|s| s.starts_with("분석 감지"))
+                .is_some_and(|s| !s.trim().is_empty())
+                || v.get("deep_link_panel").and_then(Value::as_str) == Some("audit")
+                || v.get("badge_label")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.starts_with("분석 감지"))
         })
         .count() as i64;
 
@@ -2005,6 +2009,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         build_dom_row("cost-governance", "비용 거버넌스 (FinOps)", "sre", d_cg),
         build_dom_row("unattributed", "미귀속 (별도 분리)", "neutral", d_un),
     ];
+    let live_pulses = crate::recent_live_pulse_samples(
+        server_now_epoch_ms.saturating_sub((win_secs as i64) * 1000),
+        360,
+    )
+    .await;
 
     let data = json!({
         "filters": {
@@ -2068,6 +2077,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         },
         "time_buckets": time_buckets,
         "scatter_points": scatter_points,
+        "live_pulses": live_pulses,
+        "live_pulses": live_pulses,
         "timeline_meta": timeline_meta,
         "forecast": forecast,
         "domain_breakdown": domain_breakdown,

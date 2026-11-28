@@ -676,9 +676,9 @@
         if (foot) {
           const labelMap = {
             instance: "인스턴스 관계 그래프 활성 · PostgreSQL 실DB 관측 리소스 기준",
-            knowledge: "온톨로지 지식 그래프(Canvas 2D) 활성 · ObjectType / LinkType 탐색",
+            knowledge: "온톨로지 지식 그래프 활성 · 대상 유형 / 관계 유형 탐색",
             lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 감사 원장",
-            schema: "1-Hop 스키마 뷰 활성 · ObjectType ↔ LinkType 관계 정의",
+            schema: "1-Hop 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
             semantic: "시맨틱 맵 활성 · 4계층(비즈니스·인프라·계통·정책/감사) 실DB 개념 분포"
           };
           foot.textContent = labelMap[v] || labelMap.instance;

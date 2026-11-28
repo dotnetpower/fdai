@@ -3584,8 +3584,9 @@
             if (!(target instanceof Element)) return;
             if (target.closest('[data-float-inspector="panel"]')) return;
             if (target.closest("[data-no-float-open]")) return;
-            if (target.closest(".graph-toolbar, .svg-graph-controls, .onto-kg-toolbar, .seg-group, .search-wrap, [data-float-open-target], select, input, a[href]")) return;
+            if (target.closest(".graph-toolbar, .svg-graph-controls, .onto-kg-toolbar, .seg-group, .search-wrap, [data-float-open-target], .gov-rail, .gov-rail-btn, [data-rule-rail], .cs-rail-collapse-btn, [data-rail-collapse], [data-cs-sev], [data-cs-lang], [data-cs-filter], [data-vr-sev], [data-bl-cat], [data-filter], select, input, a[href]")) return;
             if (target.closest(".wb-filter-chips") && !target.closest("[data-proc-id]")) return;
+            if (target.closest(".wb-col-rail") && !target.closest("[data-node-id], [data-select-rule], [data-select-item], [data-res-id]")) return;
             // Inside Ontology KG canvas, pointerup handles node clicks cleanly (skip generic canvas click)
             if (target.tagName === "CANVAS") return;
             const hit = target.closest(ITEM_TRIGGER_SELECTOR);
@@ -3713,8 +3714,9 @@
           const a = parseSortableValue(ra.cells[colIdx]);
           const b = parseSortableValue(rb.cells[colIdx]);
           let cmp = 0;
+          const activeLocale = document.documentElement.lang === "en" ? "en" : "ko";
           if (!Number.isNaN(a.num) && !Number.isNaN(b.num)) cmp = a.num - b.num;
-          else cmp = a.str.localeCompare(b.str, "ko");
+          else cmp = a.str.localeCompare(b.str, activeLocale);
           return nextDir === "ascending" ? cmp : -cmp;
         });
         rows.forEach((r) => tbody.appendChild(r));
@@ -3867,7 +3869,13 @@
     lastTrigger: null,
     modelsTab: "overview",
     iamTab: "my-access",
-    locale: "ko",
+    locale: (function () {
+      try {
+        const p = JSON.parse(localStorage.getItem("fdai-console-browser-prefs") || "{}");
+        if (p && (p.lang === "en" || p.lang === "ko")) return p.lang;
+      } catch (_e) {}
+      return document.documentElement.lang === "en" ? "en" : "ko";
+    })(),
     motionReduced: false,
     showTokenUsage: true,
     showModelTrace: true,
@@ -5376,8 +5384,14 @@
     content.querySelectorAll("[data-so-live-lang]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const lang = btn.getAttribute("data-so-live-lang") || "ko";
+        soState.locale = lang;
         window.fdaiV4Prefs?.set?.({ lang });
-        showToast(`표시 언어가 ${lang === "en" ? "English" : "한국어"}로 브라우저에 저장되었습니다.`);
+        window.fdaiV4I18n?.apply?.(lang);
+        showToast(
+          lang === "en"
+            ? "Display language saved to this browser as English."
+            : "표시 언어가 한국어로 브라우저에 저장되었습니다."
+        );
         renderSettingsOverlay();
       });
     });
@@ -5776,8 +5790,15 @@
     });
     content.querySelectorAll("[data-so-locale]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        soState.locale = btn.getAttribute("data-so-locale") || "ko";
-        showToast(`표시 언어가 ${soState.locale === "en" ? "English" : "한국어"}로 선택되었습니다.`);
+        const lang = btn.getAttribute("data-so-locale") || "ko";
+        soState.locale = lang;
+        window.fdaiV4Prefs?.set?.({ lang });
+        window.fdaiV4I18n?.apply?.(lang);
+        showToast(
+          lang === "en"
+            ? "Display language saved to this browser as English."
+            : "표시 언어가 한국어로 브라우저에 저장되었습니다."
+        );
         renderSettingsOverlay();
       });
     });

@@ -234,6 +234,53 @@
       overflow-x: auto;
       overflow-y: visible;
     }
+    #evAuditTable {
+      min-width: 920px;
+      table-layout: fixed;
+    }
+    #evAuditTable th,
+    #evAuditTable td {
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+    #evAuditTable th:nth-child(1),
+    #evAuditTable td:nth-child(1) {
+      min-width: 92px;
+      white-space: nowrap;
+    }
+    #evAuditTable th:nth-child(4),
+    #evAuditTable td:nth-child(4) {
+      min-width: 156px;
+    }
+    #evAuditTable th:nth-child(5),
+    #evAuditTable td:nth-child(5) {
+      min-width: 152px;
+      padding-right: 14px;
+    }
+    #evAuditTable th:nth-child(6),
+    #evAuditTable td:nth-child(6) {
+      min-width: 116px;
+      white-space: nowrap;
+    }
+    #evAuditTable .aud-auth-pill,
+    #evAuditTable .aud-res-chip {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    #evAuditDrawer.aud-drawer:not(.is-open) {
+      display: none;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    #evAuditDrawer.aud-drawer.is-open {
+      display: flex;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate3d(0, 0, 0);
+    }
     #evAuditMoreBar {
       border-top: 1px solid var(--cs-hairline-soft);
       border-bottom: 0;

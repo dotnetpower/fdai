@@ -441,9 +441,36 @@ fn should_enrich_with_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)])
     !auth_required
 }
 
+fn is_zero_override_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "hil_pending"
+            | "pending_approvals"
+            | "hil_requested_total"
+            | "active_incidents"
+            | "total_incidents"
+            | "event_count"
+            | "total_count"
+            | "observed_resources"
+            | "azure_resources"
+            | "code_security_issues"
+            | "analyzer_findings_count"
+    )
+}
+
+fn json_is_zero_number(v: &Value) -> bool {
+    v.as_u64() == Some(0) || v.as_i64() == Some(0) || v.as_f64() == Some(0.0)
+}
+
+fn json_is_positive_number(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n > 0)
+        || v.as_i64().is_some_and(|n| n > 0)
+        || v.as_f64().is_some_and(|n| n > 0.0)
+}
+
 /// Deep-merge local PostgreSQL measured data into a partial upstream payload:
-/// fills missing, `null`, empty-array, empty-string, or `"not-measured"` fields from `db_data`
-/// while preserving valid non-empty upstream values.
+/// fills missing, `null`, empty-array, empty-string, `"not-measured"`, or stale zero-count
+/// fields from `db_data` while preserving valid non-empty upstream values.
 fn merge_db_enrichment(target: &mut Value, db_data: &Value) {
     match (target, db_data) {
         (Value::Object(t_map), Value::Object(d_map)) => {
@@ -457,6 +484,11 @@ fn merge_db_enrichment(target: &mut Value, db_data: &Value) {
                             *tv = dv.clone();
                         } else if tv.is_object() && dv.is_object() {
                             merge_db_enrichment(tv, dv);
+                        } else if is_zero_override_count_key(k)
+                            && json_is_zero_number(tv)
+                            && json_is_positive_number(dv)
+                        {
+                            *tv = dv.clone();
                         } else if matches!(
                             (&*tv, dv),
                             (Value::Array(ta), Value::Array(da)) if ta.is_empty() && !da.is_empty()
@@ -469,6 +501,17 @@ fn merge_db_enrichment(target: &mut Value, db_data: &Value) {
                             *tv = dv.clone();
                         }
                     }
+                }
+            }
+            // If `hil_pending` is still 0 while `pending_approvals` has a measured positive count,
+            // align `hil_pending` with the measured DB pending count.
+            let pending_alt = d_map
+                .get("pending_approvals")
+                .filter(|v| json_is_positive_number(v))
+                .cloned();
+            if let (Some(alt), Some(cur)) = (pending_alt, t_map.get_mut("hil_pending")) {
+                if cur.is_null() || json_is_zero_number(cur) {
+                    *cur = alt;
                 }
             }
         }
@@ -2945,7 +2988,7 @@ mod tests {
             },
             "signals": {
                 "active_incidents": 3,
-                "hil_pending": null
+                "hil_pending": 0
             },
             "scatter_points": [],
             "timeline_meta": {

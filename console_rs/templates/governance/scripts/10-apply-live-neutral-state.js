@@ -1044,6 +1044,12 @@
       if (!forceRefresh && panelStates.has(panelId)) {
         updateLiveStatusBadge(panelId, panelStates.get(panelId), panelSources.get(panelId));
         checkGovSnapshotFreshness(panelId, null);
+        if (panelId === "ontology" && panelStates.get(panelId) === "measured") {
+          const activeOntoTab = panel?.getAttribute("data-active-graph-view") || "instance";
+          if (activeOntoTab !== "instance" && typeof ensureOntologyTabHydrated === "function") {
+            await ensureOntologyTabHydrated(activeOntoTab);
+          }
+        }
         if (panelId === activeGovernancePanelId()) await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
         return;
       }

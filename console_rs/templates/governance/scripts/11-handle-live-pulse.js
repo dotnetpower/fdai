@@ -509,6 +509,55 @@
           applyUrlStateToActivePanel(params);
         });
       }
+      window.addEventListener("fdai:panelchange", (ev) => {
+        const nextPid = ev?.detail?.panelId || activeGovernancePanelId();
+        if (!nextPid) return;
+        const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
+        Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
+          if (isGovernanceLiveMode()) {
+            await probeGovernanceApi(nextPid, false);
+          }
+          if (nextPid === "ontology") {
+            window.requestAnimationFrame(() => {
+              const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+              const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
+              if (!isGovernanceLiveMode()) return;
+              if (activeTab === "instance") {
+                const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
+                if (liveOntologyItems.length > 0 && (!instSvg || instSvg.childElementCount <= 1) && typeof loadLiveOntologyExplore === "function") {
+                  loadLiveOntologyExplore("");
+                }
+              } else if (activeTab === "knowledge") {
+                lastOntoKgSig = "";
+                if (liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
+                  renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("knowledge");
+                }
+              } else if (activeTab === "schema") {
+                lastOntoSchemaSig = "";
+                if (liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
+                  renderLiveOntologySchemaSvg(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("schema");
+                }
+              } else if (activeTab === "semantic") {
+                if (liveOntologyGraphData && typeof renderLiveOntologySemanticTriples === "function") {
+                  renderLiveOntologySemanticTriples(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("semantic");
+                }
+              } else if (activeTab === "lineage") {
+                if (linGraphState?.data && typeof scheduleLineageRender === "function") {
+                  scheduleLineageRender();
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("lineage");
+                }
+              }
+            });
+          }
+        });
+      });
       window.setTimeout(async () => {
         if (!isGovernanceLiveMode()) {
           restoreAllSampleStates();

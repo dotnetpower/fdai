@@ -705,7 +705,9 @@
 
     function bindCsLangButtons() {
       document.querySelectorAll("[data-cs-lang]").forEach((b) => {
-        b.addEventListener("click", () => {
+        b.setAttribute("data-no-float-open", "1");
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
           csLang = b.getAttribute("data-cs-lang") || "all";
           csPage = 1;
           document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x === b));
@@ -789,7 +791,7 @@
           const langGrp = document.getElementById("csLangFacetGroup");
           if (langGrp) {
             langGrp.replaceChildren(
-              domEl("button", { type: "button", className: "tree-node-btn is-active", attrs: { "data-cs-lang": "all" } }, domEl("span", { text: "모든 언어·도구" }))
+              domEl("button", { type: "button", className: "tree-node-btn is-active", attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }))
             );
             bindCsLangButtons();
           }

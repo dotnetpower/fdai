@@ -458,13 +458,19 @@ async fn api_evidence_audit(
 
     let mut upstream_audit_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload.take() {
+        if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
             if !integrity_alert && payload_is_empty_items_or_stub(&payload) && state.db.is_configured() {
                 upstream_audit_fallback_payload =
                     Some((payload, audit_integrity, integrity_verified, integrity_alert));
             } else {
+                if state.db.is_configured() {
+                    crate::repos::evidence::enrich_upstream_audit_payload(&state.db, &mut payload)
+                        .await;
+                } else {
+                    normalize_upstream_audit_payload(&mut payload);
+                }
                 return json_api_response(
                     StatusCode::OK,
                     json!({
@@ -547,9 +553,10 @@ async fn api_evidence_audit(
         }
     }
 
-    if let Some((payload, audit_integrity, integrity_verified, integrity_alert)) =
+    if let Some((mut payload, audit_integrity, integrity_verified, integrity_alert)) =
         upstream_audit_fallback_payload
     {
+        normalize_upstream_audit_payload(&mut payload);
         return json_api_response(
             StatusCode::OK,
             json!({
@@ -635,13 +642,14 @@ async fn api_evidence_trace(
     let mut up = state.upstream.get_json(&path, auth).await;
     let mut upstream_trace_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload.take() {
+        if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
             if !integrity_alert && payload_is_empty_trace_or_stub(&payload) && state.db.is_configured() {
                 upstream_trace_fallback_payload =
                     Some((payload, audit_integrity, integrity_verified, integrity_alert));
             } else {
+                normalize_upstream_trace_timestamps(&mut payload);
                 return json_api_response(
                     StatusCode::OK,
                     json!({
@@ -1473,6 +1481,53 @@ fn payload_is_empty_conversations_or_stub(payload: &Value) -> bool {
         return !payload_has_non_empty_array(payload, &["items", "conversations"]);
     }
     false
+}
+
+fn normalize_upstream_audit_payload(payload: &mut Value) {
+    if let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                crate::repos::evidence::normalize_and_humanize_audit_item(obj);
+            }
+        }
+    }
+}
+
+fn normalize_timestamp_aliases(obj: &mut serde_json::Map<String, Value>) {
+    let ts = ["recorded_at", "timestamp", "occurred_at", "created_at", "event_time"]
+        .iter()
+        .find_map(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        });
+    if let Some(ts_val) = ts {
+        for alias in ["recorded_at", "timestamp", "created_at"] {
+            let missing = obj
+                .get(alias)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
+            if missing {
+                obj.insert(alias.to_string(), Value::String(ts_val.clone()));
+            }
+        }
+    }
+}
+
+fn normalize_upstream_trace_timestamps(payload: &mut Value) {
+    for array_key in ["spans", "items"] {
+        if let Some(arr) = payload.get_mut(array_key).and_then(Value::as_array_mut) {
+            for item in arr.iter_mut() {
+                if let Some(obj) = item.as_object_mut() {
+                    normalize_timestamp_aliases(obj);
+                }
+            }
+        }
+    }
 }
 
 fn source_status_json(endpoint: &str, up: &UpstreamOutcome) -> Value {
@@ -2619,10 +2674,47 @@ mod tests {
         assert!(TEMPLATE.contains("function humanizePdfAgentOwner("), "agent role humanization helper missing");
         assert!(TEMPLATE.contains("/Type /Outlines"), "clickable PDF bookmarks/outlines missing");
         assert!(!TEMPLATE.contains("sc.tone === \"sec\" ? 0.76"), "hardcoded decorative scorecard ratio must be removed");
+        assert!(TEMPLATE.contains("function pickEventTimestamp("), "recorded_at/timestamp multi-alias extractor missing");
+        assert!(TEMPLATE.contains("#evAuditDrawer.aud-drawer:not(.is-open)"), "closed audit drawer overflow guard missing");
+        assert!(TEMPLATE.contains("width:160px"), "audit authority column non-overlap width missing");
     }
 
     #[tokio::test]
     async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> TestResult {
+        let mut norm_audit = json!({
+            "items": [{
+                "seq": 9001,
+                "actor": "fdai.core.control_loop",
+                "action_kind": "control_loop.abstain",
+                "mode": "shadow",
+                "recorded_at": "2026-11-25T10:34:55.115384Z",
+                "entry": { "resource_id": "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm-prod-01" }
+            }]
+        });
+        normalize_upstream_audit_payload(&mut norm_audit);
+        assert_eq!(
+            norm_audit.pointer("/items/0/timestamp"),
+            Some(&json!("2026-11-25T10:34:55.115384Z"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/created_at"),
+            Some(&json!("2026-11-25T10:34:55.115384Z"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/resource_name"),
+            Some(&json!("vm-prod-01"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/mode_label_ko"),
+            Some(&json!("감시 전용"))
+        );
+        assert!(
+            norm_audit
+                .pointer("/items/0/title_ko")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        );
+
         assert!(payload_is_empty_items_or_stub(&json!({ "items": [] })));
         assert!(payload_is_empty_items_or_stub(&json!({ "handler": "get_browser_evidence", "byte_cap": "0" })));
         assert!(!payload_is_empty_items_or_stub(&json!({ "items": [{ "id": "art-1" }] })));

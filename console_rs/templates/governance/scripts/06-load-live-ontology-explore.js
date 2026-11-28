@@ -202,8 +202,11 @@
     let lastOntoKgSig = "";
     function renderLiveOntologyKnowledgeGraph(graphData) {
       const svg = document.getElementById("fdaiOntologyKgLiveSvg");
+      const kgCanvas = document.getElementById("fdaiOntologyKgCanvas");
       const datalist = document.getElementById("fdaiOntologyKgDatalist");
       if (!svg) return;
+      if (kgCanvas) kgCanvas.hidden = true;
+      svg.hidden = false;
       if (!graphData || !Array.isArray(graphData.nodes) || !graphData.nodes.length) {
         lastOntoKgSig = "";
         clearEl(svg);
@@ -276,6 +279,8 @@
       svg.setAttribute("viewBox", `0 0 ${Math.round(W / liveKgZoom)} ${Math.round(H / liveKgZoom)}`);
       svg.style.width = "100%";
       svg.style.height = "auto";
+      svg.style.minHeight = "460px";
+      svg.style.aspectRatio = `${Math.round(W)} / ${Math.round(H)}`;
       svg.style.maxHeight = "none";
 
       const pos = new Map();
@@ -339,7 +344,7 @@
         svg.appendChild(cg);
       });
 
-      // 2. Draw curved Bézier edges (directional arrowheads on highlighted selected-node edges)
+      // 2. Draw curved Bézier edges (directional arrowheads clipped cleanly to target card edge)
       visibleEdges.forEach((e) => {
         const s = String(e.source), t = String(e.target);
         const sp = pos.get(s), dp = pos.get(t);
@@ -347,8 +352,21 @@
         const hi = s === liveKgSelectedId || t === liveKgSelectedId;
         const mx = (sp.x + dp.x) / 2;
         const my = (sp.y + dp.y) / 2 - (Math.abs(sp.x - dp.x) > 120 ? 28 : 12);
+        let ex = dp.x;
+        let ey = dp.y;
+        if (hi) {
+          const dx = dp.x - mx;
+          const dy = dp.y - my;
+          const tx = Math.abs(dx) > 0.001 ? (dp.w / 2 + 4) / Math.abs(dx) : Infinity;
+          const ty = Math.abs(dy) > 0.001 ? (dp.h / 2 + 4) / Math.abs(dy) : Infinity;
+          const frac = Math.min(tx, ty, 0.82);
+          if (Number.isFinite(frac) && frac > 0) {
+            ex = dp.x - dx * frac;
+            ey = dp.y - dy * frac;
+          }
+        }
         const pAttrs = {
-          d: `M${Math.round(sp.x)} ${Math.round(sp.y)} Q${Math.round(mx)} ${Math.round(my)}, ${Math.round(dp.x)} ${Math.round(dp.y)}`,
+          d: `M${Math.round(sp.x)} ${Math.round(sp.y)} Q${Math.round(mx)} ${Math.round(my)}, ${Math.round(ex)} ${Math.round(ey)}`,
           fill: "none",
           stroke: hi ? "var(--sig-live)" : "var(--cs-hairline)",
           "stroke-width": hi ? "1.9" : "0.9",
@@ -439,9 +457,21 @@
           });
         }
       }
+      const otCount = graphData.object_type_count ?? rawNodes.length;
+      const ltCount = graphData.link_type_count ?? visibleEdges.length;
       const hint = document.getElementById("ontoKgOverlayHint");
       if (hint) {
-        hint.textContent = `6대 도메인 클러스터 · ObjectType ${graphData.object_type_count ?? rawNodes.length} · LinkType ${graphData.link_type_count ?? visibleEdges.length} (노드 클릭 시 연결 관계 강조)`;
+        hint.textContent = `6대 도메인 클러스터 · 대상 유형 ${otCount} · 관계 유형 ${ltCount} (노드 클릭 시 연결 관계 강조)`;
+      }
+      const integBadge = document.getElementById("govOntologyIntegrityBadge");
+      if (integBadge && /동기화 중|연결 대기/.test(integBadge.textContent || "")) {
+        const resSuffix = liveOntologyTotalRes != null ? ` · ${Number(liveOntologyTotalRes).toLocaleString("ko-KR")}인스턴스` : "";
+        setBadgeEl(
+          integBadge,
+          "live",
+          `대상 유형 ${otCount} · 관계 유형 ${ltCount}${resSuffix} · 의미 검증 전용`,
+          true
+        );
       }
     }
 

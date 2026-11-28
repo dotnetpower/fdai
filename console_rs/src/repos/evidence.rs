@@ -534,6 +534,410 @@ async fn check_head_integrity(db: &DbHandle, window: usize) -> Option<(usize, us
     Some((link_gaps, res.rows.len(), latest_seq))
 }
 
+fn json_non_empty_str(map: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn json_set_if_empty(map: &mut serde_json::Map<String, Value>, key: &str, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let missing = map
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if missing {
+        map.insert(key.to_string(), Value::String(trimmed.to_string()));
+    }
+}
+
+fn entry_nested_str(map: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
+    if let Some(entry) = map.get("entry").and_then(Value::as_object) {
+        if let Some(payload) = entry.get("payload").and_then(Value::as_object) {
+            for &k in keys {
+                if let Some(v) = json_non_empty_str(payload, k) {
+                    return v;
+                }
+            }
+        }
+        for &k in keys {
+            if let Some(v) = json_non_empty_str(entry, k) {
+                return v;
+            }
+        }
+    }
+    String::new()
+}
+
+pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String, Value>) {
+    let ts = ["recorded_at", "timestamp", "occurred_at", "created_at", "event_time"]
+        .iter()
+        .find_map(|k| json_non_empty_str(obj, k))
+        .unwrap_or_default();
+    if !ts.is_empty() {
+        json_set_if_empty(obj, "recorded_at", &ts);
+        json_set_if_empty(obj, "timestamp", &ts);
+        json_set_if_empty(obj, "created_at", &ts);
+    }
+
+    let resource_type = json_non_empty_str(obj, "resource_type")
+        .unwrap_or_else(|| entry_nested_str(obj, &["resource_type"]));
+    let raw_target = json_non_empty_str(obj, "target_resource_ref")
+        .or_else(|| json_non_empty_str(obj, "resource_name"))
+        .or_else(|| {
+            json_non_empty_str(obj, "target").filter(|s| !s.eq_ignore_ascii_case("system"))
+        })
+        .unwrap_or_else(|| {
+            entry_nested_str(
+                obj,
+                &[
+                    "resource_id",
+                    "target_resource_ref",
+                    "subject_ref",
+                    "resource_name",
+                    "target",
+                    "resource_type",
+                ],
+            )
+        });
+    let target_ref = if !raw_target.is_empty() {
+        raw_target
+    } else {
+        resource_type.clone()
+    };
+    let short_target = short_resource_name(&target_ref);
+
+    if !target_ref.is_empty() {
+        json_set_if_empty(obj, "target_resource_ref", &target_ref);
+    }
+    if !short_target.is_empty() {
+        json_set_if_empty(obj, "resource_name", &short_target);
+        json_set_if_empty(obj, "target", &short_target);
+    }
+    if !resource_type.is_empty() {
+        json_set_if_empty(obj, "resource_type", &resource_type);
+    }
+
+    let actor = json_non_empty_str(obj, "actor").unwrap_or_default();
+    let action_kind = json_non_empty_str(obj, "action_kind").unwrap_or_default();
+    let mode = json_non_empty_str(obj, "mode").unwrap_or_else(|| String::from("shadow"));
+    let rule_id = json_non_empty_str(obj, "rule_id")
+        .unwrap_or_else(|| entry_nested_str(obj, &["rule_id"]));
+    let reason = json_non_empty_str(obj, "reason")
+        .unwrap_or_else(|| entry_nested_str(obj, &["rca_cause", "reason", "t1_reason"]));
+    let decision = json_non_empty_str(obj, "decision")
+        .or_else(|| json_non_empty_str(obj, "outcome"))
+        .unwrap_or_else(|| entry_nested_str(obj, &["decision", "outcome"]));
+    let action_type = json_non_empty_str(obj, "action_type")
+        .unwrap_or_else(|| entry_nested_str(obj, &["action_type"]));
+    let severity = json_non_empty_str(obj, "severity")
+        .unwrap_or_else(|| entry_nested_str(obj, &["severity"]));
+    let approval_id = json_non_empty_str(obj, "approval_id")
+        .unwrap_or_else(|| entry_nested_str(obj, &["approval_id", "request_id"]));
+    let idem_key = json_non_empty_str(obj, "idempotency_key")
+        .unwrap_or_else(|| entry_nested_str(obj, &["idempotency_key"]));
+
+    if !rule_id.is_empty() {
+        json_set_if_empty(obj, "rule_id", &rule_id);
+        json_set_if_empty(obj, "rule_label_ko", &humanize_rule_id_ko(&rule_id));
+    }
+    if !action_type.is_empty() {
+        json_set_if_empty(obj, "action_type", &action_type);
+        json_set_if_empty(
+            obj,
+            "remediation_action_ko",
+            &humanize_remediation_action_ko(&action_type),
+        );
+    }
+    if !severity.is_empty() {
+        json_set_if_empty(obj, "severity", &severity);
+        json_set_if_empty(obj, "severity_label_ko", humanize_severity_ko(&severity));
+    }
+    if !approval_id.is_empty() {
+        json_set_if_empty(obj, "approval_id", &approval_id);
+    }
+    if !idem_key.is_empty() {
+        json_set_if_empty(obj, "idempotency_key", &idem_key);
+    }
+
+    let (actor_label, actor_role, agent_icon) = human_actor_meta(&actor);
+    json_set_if_empty(obj, "actor_label", actor_label);
+    json_set_if_empty(obj, "actor_role", actor_role);
+    json_set_if_empty(obj, "agent_icon", agent_icon);
+    json_set_if_empty(obj, "mode_label_ko", mode_label_ko(&mode));
+
+    let target_label = if short_target.is_empty() {
+        String::from("대상 미지정")
+    } else {
+        humanize_target_ko(&short_target)
+    };
+    json_set_if_empty(obj, "target_label_ko", &target_label);
+    json_set_if_empty(obj, "target_icon", target_icon_for(&target_ref, &resource_type));
+
+    if !action_kind.is_empty() {
+        json_set_if_empty(obj, "action_label_ko", humanize_action_ko(&action_kind));
+        let (cat, tone, status_ko, title_ko, summary_ko, phase) = classify_audit_entry(
+            &action_kind,
+            &mode,
+            &short_target,
+            &rule_id,
+            &reason,
+            &decision,
+            &action_type,
+        );
+        let human_summary = format!("{actor_label} · {title_ko}");
+        json_set_if_empty(obj, "category", cat);
+        json_set_if_empty(obj, "tone", tone);
+        json_set_if_empty(obj, "status_ko", status_ko);
+        json_set_if_empty(obj, "title_ko", &title_ko);
+        json_set_if_empty(obj, "summary_ko", &summary_ko);
+        json_set_if_empty(obj, "human_summary", &human_summary);
+        json_set_if_empty(obj, "recorded_phase", phase);
+    }
+
+    if obj.get("forensic_crypto").is_none() {
+        let entry_hash = json_non_empty_str(obj, "entry_hash").unwrap_or_default();
+        let prev_hash = json_non_empty_str(obj, "previous_hash").unwrap_or_default();
+        let event_id = json_non_empty_str(obj, "event_id").unwrap_or_default();
+        if !entry_hash.is_empty() || !prev_hash.is_empty() || !event_id.is_empty() {
+            obj.insert(
+                "forensic_crypto".to_string(),
+                json!({
+                    "disclosure_default_collapsed": true,
+                    "event_id": event_id,
+                    "previous_hash": prev_hash,
+                    "entry_hash": entry_hash
+                }),
+            );
+        }
+    }
+}
+
+pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut Value) {
+    let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if items.is_empty() {
+        return;
+    }
+
+    let mut seqs: Vec<i64> = items
+        .iter()
+        .filter_map(|item| item.get("seq").and_then(Value::as_i64))
+        .filter(|&seq| seq > 0)
+        .take(100)
+        .collect();
+    seqs.sort_unstable();
+    seqs.dedup();
+
+    #[derive(Clone, Default)]
+    struct DbAuditEnrichRow {
+        event_id: String,
+        correlation_id: String,
+        actor: String,
+        action_kind: String,
+        mode: String,
+        prev_hash: String,
+        entry_hash: String,
+        created_at: String,
+        target_ref: String,
+        resource_type: String,
+        rule_id: String,
+        reason: String,
+        decision: String,
+        action_type: String,
+        idem_key: String,
+        severity: String,
+        approval_id: String,
+        incident_number: String,
+    }
+
+    let mut by_seq: HashMap<i64, DbAuditEnrichRow> = HashMap::new();
+    if db.is_configured() && !seqs.is_empty() {
+        let seq_in = seqs
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let audit_sql = format!(
+            "SELECT seq, event_id::text, COALESCE(correlation_id, ''), actor, action_kind, mode, \
+             previous_hash, entry_hash, \
+             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', entry->>'resource_type', ''), \
+             COALESCE(entry->>'resource_type', ''), \
+             COALESCE(entry->>'rule_id', ''), \
+             COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
+             COALESCE(entry->>'decision', entry->>'outcome', ''), \
+             COALESCE(entry->>'action_type', ''), \
+             COALESCE(entry->>'idempotency_key', ''), \
+             COALESCE(entry->>'severity', ''), \
+             COALESCE(entry->>'approval_id', entry->>'request_id', '') \
+             FROM audit_log WHERE seq IN ({seq_in})"
+        );
+        let hil_sql = "SELECT \
+            COALESCE(value->>'correlation_id', ''), \
+            COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
+            COALESCE(value->>'rule_id', ''), \
+            COALESCE(value->>'action_type', ''), \
+            COALESCE(value->>'severity', ''), \
+            COALESCE(value->>'approval_id', '') \
+            FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 80";
+        let inc_sql = "SELECT \
+            correlation_id, \
+            COALESCE(canonical_incident_number, canonical_incident_id, ''), \
+            COALESCE(projected_severity, ''), \
+            COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
+            FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
+
+        let (audit_res, hil_res, inc_res) = tokio::join!(
+            db.query_single_readonly(&audit_sql),
+            db.query_single_readonly(hil_sql),
+            db.query_single_readonly(inc_sql),
+        );
+
+        let mut hil_by_corr: HashMap<String, (String, String, String, String, String)> =
+            HashMap::new();
+        if let Ok(hr) = hil_res {
+            for r in &hr.rows {
+                let cid = cell_str(r, 0);
+                if !cid.is_empty() {
+                    hil_by_corr.entry(cid).or_insert_with(|| {
+                        (
+                            cell_str(r, 1),
+                            cell_str(r, 2),
+                            cell_str(r, 3),
+                            cell_str(r, 4),
+                            cell_str(r, 5),
+                        )
+                    });
+                }
+            }
+        }
+
+        let mut inc_by_corr: HashMap<String, (String, String, String)> = HashMap::new();
+        if let Ok(ir) = inc_res {
+            for r in &ir.rows {
+                let cid = cell_str(r, 0);
+                if !cid.is_empty() {
+                    inc_by_corr
+                        .entry(cid)
+                        .or_insert_with(|| (cell_str(r, 1), cell_str(r, 2), cell_str(r, 3)));
+                }
+            }
+        }
+
+        if let Ok(ar) = audit_res {
+            for r in &ar.rows {
+                let Some(seq) = cell_i64(r, 0) else {
+                    continue;
+                };
+                let corr = cell_str(r, 2);
+                let mut target_ref = cell_str(r, 9);
+                let resource_type = cell_str(r, 10);
+                let mut rule_id = cell_str(r, 11);
+                let mut action_type = cell_str(r, 14);
+                let mut severity = cell_str(r, 16);
+                let mut approval_id = cell_str(r, 17);
+                let mut incident_number = String::new();
+
+                if let Some((ht, hr_id, ha, hs, hap)) = hil_by_corr.get(&corr) {
+                    if (target_ref.is_empty() || target_ref == resource_type) && !ht.is_empty() {
+                        target_ref = ht.clone();
+                    }
+                    if rule_id.is_empty() && !hr_id.is_empty() {
+                        rule_id = hr_id.clone();
+                    }
+                    if action_type.is_empty() && !ha.is_empty() {
+                        action_type = ha.clone();
+                    }
+                    if severity.is_empty() && !hs.is_empty() {
+                        severity = hs.clone();
+                    }
+                    if approval_id.is_empty() && !hap.is_empty() {
+                        approval_id = hap.clone();
+                    }
+                }
+                if let Some((inum, isev, itgt)) = inc_by_corr.get(&corr) {
+                    if !inum.is_empty() {
+                        incident_number = inum.clone();
+                    }
+                    if severity.is_empty() && !isev.is_empty() {
+                        severity = isev.clone();
+                    }
+                    if (target_ref.is_empty() || target_ref == resource_type) && !itgt.is_empty() {
+                        target_ref = itgt.clone();
+                    }
+                }
+
+                by_seq.insert(
+                    seq,
+                    DbAuditEnrichRow {
+                        event_id: cell_str(r, 1),
+                        correlation_id: corr,
+                        actor: cell_str(r, 3),
+                        action_kind: cell_str(r, 4),
+                        mode: cell_str(r, 5),
+                        prev_hash: cell_str(r, 6),
+                        entry_hash: cell_str(r, 7),
+                        created_at: cell_str(r, 8),
+                        target_ref,
+                        resource_type,
+                        rule_id,
+                        reason: cell_str(r, 12),
+                        decision: cell_str(r, 13),
+                        action_type,
+                        idem_key: cell_str(r, 15),
+                        severity,
+                        approval_id,
+                        incident_number,
+                    },
+                );
+            }
+        }
+    }
+
+    for item in items.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        if let Some(seq) = obj.get("seq").and_then(Value::as_i64) {
+            if let Some(row) = by_seq.get(&seq) {
+                json_set_if_empty(obj, "recorded_at", &row.created_at);
+                json_set_if_empty(obj, "timestamp", &row.created_at);
+                json_set_if_empty(obj, "created_at", &row.created_at);
+                json_set_if_empty(obj, "correlation_id", &row.correlation_id);
+                json_set_if_empty(obj, "actor", &row.actor);
+                json_set_if_empty(obj, "action_kind", &row.action_kind);
+                json_set_if_empty(obj, "mode", &row.mode);
+                json_set_if_empty(obj, "event_id", &row.event_id);
+                json_set_if_empty(obj, "previous_hash", &row.prev_hash);
+                json_set_if_empty(obj, "entry_hash", &row.entry_hash);
+                json_set_if_empty(obj, "target_resource_ref", &row.target_ref);
+                let short_t = short_resource_name(&row.target_ref);
+                json_set_if_empty(obj, "resource_name", &short_t);
+                json_set_if_empty(obj, "target", &short_t);
+                json_set_if_empty(obj, "resource_type", &row.resource_type);
+                json_set_if_empty(obj, "rule_id", &row.rule_id);
+                json_set_if_empty(obj, "reason", &row.reason);
+                json_set_if_empty(obj, "decision", &row.decision);
+                json_set_if_empty(obj, "action_type", &row.action_type);
+                json_set_if_empty(obj, "idempotency_key", &row.idem_key);
+                json_set_if_empty(obj, "severity", &row.severity);
+                json_set_if_empty(obj, "approval_id", &row.approval_id);
+                json_set_if_empty(obj, "incident_number", &row.incident_number);
+            }
+        }
+        normalize_and_humanize_audit_item(obj);
+    }
+}
+
 pub async fn fetch_audit_chain(
     db: &DbHandle,
     correlation_id: Option<&str>,

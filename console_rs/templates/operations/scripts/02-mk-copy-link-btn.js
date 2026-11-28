@@ -153,8 +153,10 @@
       });
     }
 
-    function createOpsCodeBlock(source, lang, title) {
-      if (window.fdaiCodeHighlight?.createBlock) return window.fdaiCodeHighlight.createBlock(source, lang, { title });
+    function createOpsCodeBlock(source, lang, title, opts) {
+      if (window.fdaiCodeHighlight?.createBlock) {
+        return window.fdaiCodeHighlight.createBlock(source, lang, Object.assign({ title }, opts || {}));
+      }
       return domEl("div", null, domEl("p", { text: "구문 표시기 미연결: 원본 코드만 표시합니다." }), domEl("pre", { text: source }));
     }
 

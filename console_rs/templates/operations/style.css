@@ -1557,6 +1557,85 @@
     .wb-3pane[data-ops-wb] {
       align-items: stretch;
     }
+    .wb-3pane[data-ops-wb] > *,
+    .wb-center,
+    .wb-detail,
+    .diff-split,
+    .diff-grid,
+    .diff-col,
+    .diff-box {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .diff-split,
+    .diff-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .diff-line-add,
+    .diff-line-del {
+      min-width: 0;
+      max-width: 100%;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="hil-queue"]:not([hidden]) {
+      overflow-y: auto !important;
+      overflow-x: clip !important;
+      height: auto !important;
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="hil-queue"] > .wb-3pane[data-ops-wb="hil-queue"],
+    .wb-3pane[data-ops-wb="hil-queue"] {
+      min-height: 620px !important;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+      flex: 0 0 auto !important;
+      align-items: stretch;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list {
+      min-width: 0;
+      max-width: 100%;
+      min-height: 580px;
+      max-height: 680px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 8px;
+      align-self: start;
+      padding-bottom: 0;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list > .wb-list-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-center {
+      min-width: 0;
+      max-width: 100%;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body {
+      min-width: 0;
+      max-width: 100%;
+      overflow: visible;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] .cs-code-block {
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+    }
+    .wb-3pane[data-ops-wb="hil-queue"] .cs-code-pre {
+      max-height: 280px;
+      overflow: auto;
+    }
     .wb-3pane[data-ops-wb] > .wb-col-list,
     .wb-3pane[data-ops-wb] > .wb-col-center {
       min-width: 0;

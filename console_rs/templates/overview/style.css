@@ -1388,10 +1388,18 @@
       overflow-wrap: anywhere;
     }
     #fdaiDrawerPanel .adv-drawer-title-block .drawer-meta {
-      margin: 4px 0 0;
+      margin: 6px 0 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
       font-size: 12px;
       line-height: 1.45;
+      color: var(--cs-text-soft);
       overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .adv-drawer-title-block .drawer-meta > .cs-badge {
+      flex-shrink: 0;
     }
 
     /* R084 / R085: Dark mode (:root[data-theme="dark"]) surface, contrast & SVG clarity */

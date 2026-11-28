@@ -889,54 +889,59 @@ async fn api_governance_rules(
     } else {
         None
     };
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        &path,
-        "/api/v4/governance/rules",
-        json!({
-            "panel": "rules",
-            "admin_toggle_supported": true,
-            "mandatory_severities": ["critical", "high"],
-            "critical_high_cannot_be_disabled": true,
-            "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices", "Subscription Shield"]
-        }),
-        move || async move {
-            let search = params
-                .get("search")
-                .or_else(|| params.get("q"))
-                .map(String::as_str);
-            let act_state = params.get("activation_state").map(String::as_str);
-            let sev = params.get("severity").map(String::as_str);
-            let cat = params.get("category").map(String::as_str);
-            let orig = params.get("origin").map(String::as_str);
-            let fw = params
-                .get("framework")
-                .or_else(|| params.get("source"))
-                .map(String::as_str);
-            let lim = query_usize(&params, "limit");
-            let off = query_usize(&params, "offset");
-            let summary_only = params
-                .get("view")
-                .map(|v| v.eq_ignore_ascii_case("summary"))
-                .unwrap_or(false);
-            gov_repo::fetch_rules_filtered_view_with_outcomes(
-                &db,
-                act_state,
-                search,
-                sev,
-                cat,
-                orig,
-                fw,
-                lim,
-                off,
-                summary_only,
-                live_outcomes.as_ref(),
-            )
-            .await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "rules",
+        "admin_toggle_supported": true,
+        "mandatory_severities": ["critical", "high"],
+        "critical_high_cannot_be_disabled": true,
+        "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices", "Subscription Shield"]
+    });
+    let auth = extract_auth(&headers);
+    let outcome = state.upstream.get_json(&path, auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(mut payload) = outcome.payload {
+            gov_repo::enrich_upstream_rules_payload(&state.db, &mut payload).await;
+            return measured_envelope(&path, payload, contract);
+        }
+    }
+    if state.db.is_configured() {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let act_state = params.get("activation_state").map(String::as_str);
+        let sev = params.get("severity").map(String::as_str);
+        let cat = params.get("category").map(String::as_str);
+        let orig = params.get("origin").map(String::as_str);
+        let fw = params
+            .get("framework")
+            .or_else(|| params.get("source"))
+            .map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let summary_only = params
+            .get("view")
+            .map(|v| v.eq_ignore_ascii_case("summary"))
+            .unwrap_or(false);
+        let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
+            &db,
+            act_state,
+            search,
+            sev,
+            cat,
+            orig,
+            fw,
+            lim,
+            off,
+            summary_only,
+            live_outcomes.as_ref(),
+        )
+        .await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+        }
+    }
+    not_measured_response(&state, &path, &outcome, contract)
 }
 
 async fn api_governance_rule_detail(
@@ -1683,25 +1688,95 @@ async fn api_governance_rules_findings_summary(
     .await
 }
 
+fn ontology_graph_payload_has_nodes(payload: &Value) -> bool {
+    payload
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty())
+}
+
+fn ontology_instances_payload_has_data(payload: &Value, has_filter: bool) -> bool {
+    let has_items = payload
+        .get("items")
+        .or_else(|| payload.get("resources"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let total = payload
+        .get("total_count")
+        .or_else(|| payload.get("total"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    has_items || (has_filter && total == 0 && payload.get("items").is_some())
+}
+
+fn ontology_states_payload_has_data(payload: &Value) -> bool {
+    payload
+        .get("total_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0
+        && payload
+            .get("object_type_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+}
+
+fn ontology_explore_payload_has_data(payload: &Value) -> bool {
+    let has_center = payload
+        .get("center")
+        .or_else(|| payload.get("root"))
+        .is_some_and(|v| !v.is_null());
+    let has_nodes = payload
+        .get("nodes")
+        .or_else(|| payload.get("neighbors"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    has_center || has_nodes
+}
+
+fn ontology_lineage_payload_has_data(payload: &Value) -> bool {
+    let has_snaps = payload
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let has_obs = payload
+        .get("observations")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let has_audits = payload
+        .get("audit_events")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    has_snaps || has_obs || has_audits
+}
+
 async fn api_governance_ontology_graph(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let db = state.db.clone();
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        "/ontology/graph",
-        "/api/v4/governance/ontology/graph",
-        json!({
-            "panel": "ontology",
-            "views": ["instance", "knowledge", "lineage", "schema", "semantic"],
-            "mutation_authority": false,
-            "meaning_validation_only": true
-        }),
-        move || async move { gov_repo::fetch_ontology_graph(&db).await },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "views": ["instance", "knowledge", "lineage", "schema", "semantic"],
+        "mutation_authority": false,
+        "meaning_validation_only": true
+    });
+    let auth = extract_auth(&headers);
+    let outcome = state.upstream.get_json("/ontology/graph", auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(ref payload) = outcome.payload {
+            if !state.db.is_configured() || ontology_graph_payload_has_nodes(payload) {
+                return measured_envelope("/ontology/graph", payload.clone(), contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_graph(&state.db).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope("/api/v4/governance/ontology/graph", db_payload, contract);
+        }
+    }
+    not_measured_response(&state, "/ontology/graph", &outcome, contract)
 }
 
 async fn api_governance_ontology_instances(
@@ -1713,49 +1788,77 @@ async fn api_governance_ontology_instances(
     let primary = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances/states", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/instances",
-        json!({
-            "panel": "ontology",
-            "layout": "3-zone",
-            "state_axes": ["operational", "availability", "configuration"],
-            "mutation_authority": false
-        }),
-        move || async move {
-            let search = params.get("search").map(String::as_str);
-            let rtype = params.get("resource_type").map(String::as_str);
-            let lim = query_usize(&params, "limit");
-            let off = query_usize(&params, "offset");
-            gov_repo::fetch_ontology_instances(&db, search, rtype, lim, off).await
-        },
-    )
-    .await
+    let has_filter = params.contains_key("search") || params.contains_key("resource_type");
+    let contract = json!({
+        "panel": "ontology",
+        "layout": "3-zone",
+        "state_axes": ["operational", "availability", "configuration"],
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(ref payload) = primary_out.payload {
+            if !state.db.is_configured() || ontology_instances_payload_has_data(payload, has_filter) {
+                return measured_envelope(&primary, payload.clone(), contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let search = params.get("search").map(String::as_str);
+        let rtype = params.get("resource_type").map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let db_payload = gov_repo::fetch_ontology_instances(&state.db, search, rtype, lim, off).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_ontology_instances_states(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let db = state.db.clone();
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        "/ontology/instances/states",
-        "/api/v4/governance/ontology/instances/states",
-        json!({
-            "panel": "ontology",
-            "integrity_checked": true,
-            "mutation_authority": false,
-            "meaning_validation_only": true
-        }),
-        move || async move { gov_repo::fetch_ontology_instances_states(&db).await },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "integrity_checked": true,
+        "mutation_authority": false,
+        "meaning_validation_only": true
+    });
+    let auth = extract_auth(&headers);
+    let outcome = state.upstream.get_json("/ontology/instances/states", auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(ref payload) = outcome.payload {
+            if !state.db.is_configured() || ontology_states_payload_has_data(payload) {
+                return measured_envelope("/ontology/instances/states", payload.clone(), contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_instances_states(&state.db).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances/states",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, "/ontology/instances/states", &outcome, contract)
 }
 
 async fn api_governance_ontology_instances_explore(
@@ -1767,27 +1870,43 @@ async fn api_governance_ontology_instances_explore(
     let primary = build_upstream_path("/ontology/instances/explore", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &["limit"]);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/instances/explore",
-        json!({
-            "panel": "ontology",
-            "layout": "3-zone",
-            "mode": "explore-root",
-            "mutation_authority": false
-        }),
-        move || async move {
-            let root = params.get("root").map(String::as_str);
-            let depth = query_usize(&params, "depth");
-            let lim = query_usize(&params, "limit");
-            gov_repo::fetch_ontology_instances_explore(&db, root, depth, lim).await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "layout": "3-zone",
+        "mode": "explore-root",
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(ref payload) = primary_out.payload {
+            if !state.db.is_configured() || ontology_explore_payload_has_data(payload) {
+                return measured_envelope(&primary, payload.clone(), contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_explore_payload_has_data(&payload) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let root = params.get("root").map(String::as_str);
+        let depth = query_usize(&params, "depth");
+        let lim = query_usize(&params, "limit");
+        let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances/explore",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_ontology_lineage(
@@ -1799,28 +1918,44 @@ async fn api_governance_ontology_lineage(
     let primary = build_upstream_path("/ontology/instances/lineage", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &["search", "limit"]);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/lineage",
-        json!({
-            "panel": "ontology",
-            "view": "lineage",
-            "stages": ["source", "snapshot", "pipeline", "ontology_instance", "audit_events"],
-            "mutation_authority": false
-        }),
-        move || async move {
-            let rid = params
-                .get("resource_id")
-                .or_else(|| params.get("search"))
-                .map(String::as_str);
-            gov_repo::fetch_lineage(&db, rid).await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "view": "lineage",
+        "stages": ["source", "snapshot", "pipeline", "ontology_instance", "audit_events"],
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(ref payload) = primary_out.payload {
+            if !state.db.is_configured() || ontology_lineage_payload_has_data(payload) {
+                return measured_envelope(&primary, payload.clone(), contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_lineage_payload_has_data(&payload) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let rid = params
+            .get("resource_id")
+            .or_else(|| params.get("search"))
+            .map(String::as_str);
+        let db_payload = gov_repo::fetch_lineage(&state.db, rid).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/lineage",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_architecture(

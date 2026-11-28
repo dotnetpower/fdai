@@ -211,7 +211,7 @@
 
     function mapLiveAuditItem(item) {
       var seq = Number(item.seq || 0);
-      var created = String(item.created_at || "");
+      var created = pickEventTimestamp(item);
       var datePart = hzLocalDate(created);
       var timePart = hzLocalClock(created);
       var fc = item.forensic_crypto || {};
@@ -223,7 +223,11 @@
       var actorLabel = (item.actor_label && !looksLikeMachineKey(item.actor_label))
         ? item.actor_label
         : actorDisplay;
-      var rawTarget = (item.target && item.target !== "system") ? item.target : (item.resource_type || "");
+      var rawTarget = (item.target_resource_ref && item.target_resource_ref !== "system")
+        ? item.target_resource_ref
+        : ((item.resource_name && item.resource_name !== "system")
+          ? item.resource_name
+          : ((item.target && item.target !== "system") ? item.target : (item.resource_type || "")));
       var rawTargetLabel = item.target_label_ko || "";
       var targetLabel = (rawTargetLabel && rawTargetLabel !== "플랫폼 시스템" && !looksLikeMachineKey(rawTargetLabel))
         ? rawTargetLabel
@@ -293,8 +297,8 @@
         status: statusClean,
         time: created || "",
         shortTime: timePart,
-        entryHash: fc.entry_hash || "",
-        prevHash: fc.previous_hash || "",
+        entryHash: fc.entry_hash || item.entry_hash || "",
+        prevHash: fc.previous_hash || item.previous_hash || "",
         prevSeq: Math.max(1, seq - 1),
         idem: item.idempotency_key || ("audit-seq-" + seq),
         rollback: modeKo === "감시 전용" ? "해당 없음 (감시 전용)" : "안전 롤백 경로 연결",
@@ -599,10 +603,11 @@
         var actorKo = sp.actor ? hzActor(sp.actor) : "FDAI 시스템";
         var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "감사 원장 기록";
         var stepLabelKo = sp.step_label_ko || "";
+        var spTime = pickEventTimestamp(sp);
         var rawSum = sp.summary || "";
         var cleanBody = (!rawSum || looksLikeMachineKey(rawSum))
-          ? (actorKo + "에서 '" + kindKo + "' 단계를 처리했습니다. (" + hzTimestamp(sp.recorded_at) + ")")
-          : (rawSum + " (" + hzTimestamp(sp.recorded_at) + ")");
+          ? (actorKo + "에서 '" + kindKo + "' 단계를 처리했습니다. (" + hzTimestamp(spTime) + ")")
+          : (rawSum + " (" + hzTimestamp(spTime) + ")");
         return {
           seq: Number(sp.seq || (idx + 1)),
           name: (idx + 1) + ". " + kindKo,
@@ -610,7 +615,7 @@
           rawSource: sp.source_table || "",
           rawStepId: sp.step_id || "",
           stepLabel: stepLabelKo,
-          recordedAt: sp.recorded_at || "",
+          recordedAt: spTime,
           actor: actorKo,
           icon: safeAssetSrc(sp.agent_icon || "/agent-icons/odin.svg"),
           left: leftPct,
@@ -812,7 +817,7 @@
               title: t0 ? hzResourceType(t0.subject_short || "관측 대상") : "상태 전이 확인 중",
               sub: t0 ? (hzMode(t0.from_state) + " → " + hzMode(t0.to_state)) : "연관 전이 대기",
               detail: t0
-                ? (hzResourceType(t0.subject_short || t0.subject_ref) + " 상태가 " + hzMode(t0.from_state) + "에서 " + hzMode(t0.to_state) + "로 변경되었습니다. (" + hzTimestamp(t0.effective_at) + ")")
+                ? (hzResourceType(t0.subject_short || t0.subject_ref) + " 상태가 " + hzMode(t0.from_state) + "에서 " + hzMode(t0.to_state) + "로 변경되었습니다. (" + hzTimestamp(pickEventTimestamp(t0)) + ")")
                 : "현재 사건과 직접 연결된 상태 전이가 아직 기록되지 않았습니다."
             },
             {
@@ -832,7 +837,7 @@
             return {
               id: "ex-live-" + ei,
               title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
-              reason: hzTimestamp(tr.effective_at) + "에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다."
+              reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다."
             };
           }),
           citations: [
@@ -913,7 +918,7 @@
           finalHost: a.canonical_final_url || a.canonical_source_url || "-",
           redirectPolicy: (a.canonical_source_url === a.canonical_final_url) ? "리다이렉트 없음" : "리다이렉트 기록됨",
           policy: (a.policy_id || "policy") + "@v" + (a.policy_version || 1),
-          captured: hzTimestamp(a.captured_at),
+          captured: hzTimestamp(a.captured_at || pickEventTimestamp(a)),
           retention: held ? "held" : "retained",
           retentionLabel: held ? "자동 삭제 중지 (법적 보류)" : ("정상 보관 (만료 " + hzTimestamp(a.expires_at) + ")"),
           finding: inj > 0 ? "present" : "clear",
@@ -954,8 +959,8 @@
       CONVERSATIONS.forEach(function (c) { prevConvIds[c.id] = true; });
       CONVERSATIONS = items.map(function (c, idx) {
         var cid = c.conversation_id || c.id || ("conv-" + idx);
-        var created = String(c.created_at || "");
-        var shortTime = hzLocalShortClock(created);
+        var created = pickEventTimestamp(c);
+        var shortTime = hzLocalClock(created);
         var summaryTxt = (!c.summary || /^Operational posture notification delivered$/i.test(String(c.summary).trim()))
           ? "운영 상태 알림이 정상 전달되었습니다."
           : c.summary;

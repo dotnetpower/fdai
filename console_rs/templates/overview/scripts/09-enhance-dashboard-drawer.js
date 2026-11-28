@@ -129,8 +129,14 @@
           return;
         }
 
-        if (!isLive || !liveDashData) {
+        if (!isLive) {
           return;
+        }
+        if (!liveDashData) {
+          const dashUrl = `/api/v4/overview/dashboard?subscription=${encodeURIComponent(resState.sub || "all")}&window=${encodeURIComponent(activeDashWindow || "15m")}`;
+          const loadedDash = await fetchDrawerLazyJson(dashUrl, signal);
+          if (reqId !== drawerRichReqSeq || !loadedDash) return;
+          liveDashData = loadedDash;
         }
 
         const d = liveDashData;
@@ -141,6 +147,15 @@
         const byTier = routing.by_tier || {};
         const obs = Array.isArray(d.recent_observations) ? d.recent_observations : [];
         const scopes = Array.isArray(d.scope_options) ? d.scope_options : [];
+        const hilPendingEff = (typeof sig.hil_pending === "number" && sig.hil_pending > 0)
+          ? sig.hil_pending
+          : ((typeof sig.hil_requested_total === "number" && sig.hil_requested_total > 0)
+              ? Math.max(0, sig.hil_requested_total - Number(sig.hil_timeout_total || 0))
+              : (typeof sig.hil_pending === "number" ? sig.hil_pending : 0));
+        const analyzerEff = Math.max(
+          Number(sig.analyzer_findings_count || 0),
+          obs.filter((o) => o && (o.assessed_by || o.deep_link_panel === "audit")).length
+        );
 
         // A-1: Observed Azure Resources KPI
         if (itemId === "kpi:resources") {
@@ -218,7 +233,7 @@
           sStat.appendChild(drStatGrid([
             ["진행 중 인시던트", `${fmtNum(sig.active_incidents)}건 (누적 ${fmtNum(sig.total_incidents)}건)`],
             ["코드 보안 이슈", `${fmtNum(sig.code_security_issues)}건`],
-            ["분석기 감지 기록", `${fmtNum(obs.filter((o) => o.deep_link_panel === "audit").length)}건`],
+            ["분석기 감지 기록", `${fmtNum(analyzerEff)}건`],
             ["안전 정책 위반", `${fmtNum(posture.policy_escape_count)}건 (허용치 0)`],
           ]));
           rich.appendChild(sStat);
@@ -304,12 +319,13 @@
             { pct: (apprN / sumN) * 100, color: "var(--sig-human)", label: `승인 요청 ${apprN}건 (${Math.round((apprN / sumN) * 100)}%)` },
             { pct: (defN / sumN) * 100, color: "var(--sig-auto)", label: `검토 보류 ${defN}건 (${Math.round((defN / sumN) * 100)}%)` },
           ]));
-          sPath.appendChild(drStatGrid([
-            ["승인 대기 추정", `${fmtNum(sig.hil_pending)}건`],
+          const pendingGrid = drStatGrid([
+            ["승인 대기 추정", `${fmtNum(hilPendingEff)}건`],
             ["누적 승인 요청", `${fmtNum(sig.hil_requested_total)}건`],
             ["응답 시간 만료", `${fmtNum(sig.hil_timeout_total)}건`],
             ["자동 준수 완료", `${autoN.toLocaleString()}건`],
-          ]));
+          ]);
+          sPath.appendChild(pendingGrid);
           rich.appendChild(sPath);
 
           const sQueue = drSection("대기 중인 승인 요청 미리보기 (Top 4)", "실측 조회");
@@ -318,28 +334,48 @@
           sQueue.appendChild(qList);
           rich.appendChild(sQueue);
 
-          rich.appendChild(drActionsSection([
-            { label: `대기 중인 ${fmtNum(sig.hil_pending)}건 승인 요청 검토 및 결정`, href: "/operations/hil-queue" },
+          const actionsWrap = drActionsSection([
+            { label: `대기 중인 ${fmtNum(hilPendingEff)}건 승인 요청 검토 및 결정`, href: "/operations/hil-queue" },
             { label: "반복 승인 규칙의 자동화 승격 심사 검토", href: "/governance/promotion-gates" },
-          ]));
+          ]);
+          rich.appendChild(actionsWrap);
           mountRichDrawerSlot(rich, false);
 
           const hilData = await fetchDrawerLazyJson("/api/v4/operations/hil-queue?limit=4", signal);
           if (reqId !== drawerRichReqSeq) return;
           const hItems = hilData && Array.isArray(hilData.items) ? hilData.items : [];
+          const queueTotal = hilData && typeof hilData.total_count === "number"
+            ? hilData.total_count
+            : (hilData && typeof hilData.count === "number" ? hilData.count : hItems.length);
+          if (queueTotal > 0) {
+            const headMeta = sQueue.querySelector(".ov-dr-sec-head .cell-mono");
+            if (headMeta) headMeta.textContent = `대기열 ${queueTotal.toLocaleString()}건 중 상위 ${Math.min(4, hItems.length)}건`;
+            if (hilPendingEff <= 0) {
+              const firstStatVal = pendingGrid.querySelector(".ov-dr-stat-val");
+              if (firstStatVal) firstStatVal.textContent = `${queueTotal.toLocaleString()}건`;
+              const firstAct = actionsWrap.querySelector(".ov-dr-action");
+              if (firstAct) firstAct.textContent = `대기 중인 ${queueTotal.toLocaleString()}건 승인 요청 검토 및 결정`;
+            }
+          }
           if (hItems.length) {
             const frag = document.createDocumentFragment();
             hItems.slice(0, 4).forEach((it) => {
               const ruleKo = ovHumanize.ruleId(it.rule_id || "");
               const actKo = ovHumanize.remediationAction(it.action_type || "");
+              const ctxSum = it.approval_context && typeof it.approval_context.summary === "string"
+                ? it.approval_context.summary.trim()
+                : "";
               const resRaw = String(it.target_resource_ref || "").split("/").pop() || "대상 리소스";
               const resShort = ovHumanize.shortResource(resRaw) || resRaw;
               const sevKo = ovHumanize.severity(it.severity || "low");
-              const stKo = approvalStatusLabelKo(it.status) || "승인 대기";
+              const rawSt = String(it.status || "").trim().toLowerCase();
+              const stKo = rawSt === "approved_ready_to_execute"
+                ? "승인 완료 · 실행 대기"
+                : (approvalStatusLabelKo(it.status) || "승인 대기");
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/virtual-machine.svg",
-                title: ruleKo || actKo || "승인 요청",
-                sub: `대상: ${resShort} · 조치: ${actKo || "승인 검토"}`,
+                title: ruleKo || actKo || ctxSum || "승인 요청",
+                sub: ctxSum || `대상: ${resShort} · 조치: ${actKo || "승인 검토"}`,
                 badge: `${stKo} · ${sevKo}`,
                 tone: it.severity === "critical" || it.severity === "high" ? "sec" : "human",
                 href: ovBuildItemUrl("hil-queue", it.approval_id || it.correlation_id || ""),
@@ -356,6 +392,9 @@
         if (itemId === "kpi:governance") {
           const shPct = typeof posture.shadow_share === "number" ? posture.shadow_share * 100 : 100;
           const enPct = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
+          const t0Cnt = typeof byTier.T0 === "number" ? byTier.T0 : (typeof byTier.t0 === "number" ? byTier.t0 : 0);
+          const t1Cnt = typeof byTier.T1 === "number" ? byTier.T1 : (typeof byTier.t1 === "number" ? byTier.t1 : 0);
+          const t2Cnt = typeof byTier.T2 === "number" ? byTier.T2 : (typeof byTier.t2 === "number" ? byTier.t2 : 0);
           const sMat = drSection("자율성 성숙도 & AI 호출 절감", `감사 ${fmtNum(posture.event_count)}건`);
           sMat.appendChild(drBar([
             { pct: shPct, color: "var(--sig-auto)", label: `관찰(Shadow) ${shPct.toFixed(1)}%` },
@@ -364,8 +403,8 @@
           sMat.appendChild(drStatGrid([
             ["안전 정책 위반", `${fmtNum(posture.policy_escape_count)}건 (허용치 0)`],
             ["활성 운영 규칙", `${fmtNum(d.active_rules_count)}개`],
-            ["T0 무토큰 / T1 경량", `T0 ${fmtNum(byTier.T0)} · T1 ${fmtNum(byTier.T1)}`],
-            ["T2 심층 추론 호출", `${fmtNum(byTier.T2)}건`],
+            ["T0 무토큰 / T1 경량", `T0 ${fmtNum(t0Cnt)} · T1 ${fmtNum(t1Cnt)}`],
+            ["T2 심층 추론 호출", `${fmtNum(t2Cnt)}건`],
           ]));
           rich.appendChild(sMat);
 

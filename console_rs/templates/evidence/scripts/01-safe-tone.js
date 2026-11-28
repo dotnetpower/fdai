@@ -415,10 +415,72 @@
       if (low === "abstain") return "판단 보류";
       return s;
     }
+    function pickEventTimestamp(obj) {
+      if (!obj || typeof obj !== "object") return "";
+      var raw = obj.recorded_at || obj.timestamp || obj.occurred_at || obj.created_at || obj.event_time || obj.effective_at || obj.opened_at || obj.captured_at || "";
+      return raw == null ? "" : String(raw).trim();
+    }
+    function parseIsoDateSafe(raw) {
+      if (raw == null || raw === "") return null;
+      var s = String(raw).trim();
+      var iso = s;
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?(\s*UTC)?$/i.test(s)) {
+        iso = s.replace(/\s*UTC$/i, "Z").replace(" ", "T");
+        if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) iso += "Z";
+      }
+      iso = iso.replace(/(\.\d{3})\d+/, "$1");
+      var d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    function formatKstParts(d) {
+      try {
+        var fmt = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Seoul",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false
+        });
+        var parts = fmt.formatToParts(d);
+        var map = {};
+        for (var i = 0; i < parts.length; i++) map[parts[i].type] = parts[i].value;
+        var hh = map.hour === "24" ? "00" : map.hour;
+        return {
+          year: map.year,
+          month: map.month,
+          day: map.day,
+          hour: hh,
+          minute: map.minute,
+          second: map.second
+        };
+      } catch (_e) {
+        var pad = function (n) { return String(n).padStart(2, "0"); };
+        return {
+          year: String(d.getFullYear()),
+          month: pad(d.getMonth() + 1),
+          day: pad(d.getDate()),
+          hour: pad(d.getHours()),
+          minute: pad(d.getMinutes()),
+          second: pad(d.getSeconds())
+        };
+      }
+    }
     function hzTimestamp(raw) {
       if (raw == null || raw === "") return "미측정";
+      var d = parseIsoDateSafe(raw);
+      if (d) {
+        var p = formatKstParts(d);
+        return Number(p.month) + "월 " + Number(p.day) + "일 " + p.hour + ":" + p.minute + ":" + p.second;
+      }
       var api = hzApi();
       var iso = String(raw).replace(" UTC", "Z").replace(" ", "T");
+      if (api && typeof api.localClock === "function") {
+        var clk = api.localClock(iso);
+        if (clk && clk !== iso && clk !== "—") return clk;
+      }
       if (api && typeof api.timestamp === "function") {
         var out = api.timestamp(iso);
         if (out && out !== iso) return out;
@@ -453,26 +515,12 @@
       if (k === "info" || k === "informational") return "정보";
       return s;
     }
-    function parseIsoDateSafe(raw) {
-      if (raw == null || raw === "") return null;
-      var s = String(raw).trim();
-      var iso = s;
-      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})? UTC$/i.test(s)) {
-        iso = s.replace(/\s+UTC$/i, "Z").replace(" ", "T");
-      }
-      var d = new Date(iso);
-      return Number.isNaN(d.getTime()) ? null : d;
-    }
     function hzLocalClock(raw) {
       if (raw == null || raw === "") return "—";
-      var api = hzApi();
       var d = parseIsoDateSafe(raw);
-      if (api && typeof api.localClock === "function" && d) {
-        return api.localClock(d.getTime());
-      }
       if (!d) return String(raw);
-      var pad = function (n) { return String(n).padStart(2, "0"); };
-      return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+      var p = formatKstParts(d);
+      return p.hour + ":" + p.minute + ":" + p.second;
     }
     function hzLocalShortClock(raw) {
       var c = hzLocalClock(raw);
@@ -481,8 +529,8 @@
     function hzLocalDate(raw) {
       var d = parseIsoDateSafe(raw);
       if (!d) return "실시간";
-      var pad = function (n) { return String(n).padStart(2, "0"); };
-      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+      var p = formatKstParts(d);
+      return p.year + "-" + p.month + "-" + p.day;
     }
     function hzEventSummary(ev) {
       var api = hzApi();

@@ -564,6 +564,7 @@
         lastAuditFocusEl = document.activeElement;
       }
       if (dr) {
+        dr.hidden = !auditState.drawerOpen;
         dr.classList.toggle("is-open", auditState.drawerOpen);
         dr.setAttribute("aria-hidden", String(!auditState.drawerOpen));
       }

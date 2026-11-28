@@ -11,8 +11,8 @@
       setPanelStatPillMeta(
         "ontology", 0,
         typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정",
-        `도메인: governance · ${otCnt ?? "—"}개 표준 ObjectType`,
-        `항목|온톨로지 인스턴스;현재 값|${typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정"};표준 타입|${otCnt ?? "—"}종`,
+        `도메인: governance · ${otCnt ?? "—"}개 대상 유형`,
+        `항목|온톨로지 인스턴스;현재 값|${typeof totalRes === "number" ? `${Number(totalRes).toLocaleString("ko-KR")}개` : "미측정"};대상 유형|${otCnt ?? "—"}종`,
         "PostgreSQL ontology_resource 테이블에서 실측된 전체 온톨로지 인스턴스 수입니다."
       );
       setPanelStatPillMeta(
@@ -25,9 +25,9 @@
       setPanelStatPillMeta(
         "ontology", 2,
         typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}타입` : "미측정",
-        "도메인: governance · ObjectType 정의 수",
-        `항목|표준 타입;현재 값|${typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}타입` : "미측정"}`,
-        "PostgreSQL 온톨로지 릴리스에 등록된 표준 ObjectType 수입니다."
+        "도메인: governance · 대상 유형 정의 수",
+        `항목|대상 유형;현재 값|${typeof otCnt === "number" ? `${Number(otCnt).toLocaleString("ko-KR")}타입` : "미측정"}`,
+        "PostgreSQL 온톨로지 릴리스에 등록된 표준 대상 유형 수입니다."
       );
       setPanelStatPillMeta(
         "ontology", 3,
@@ -36,6 +36,18 @@
         "항목|권한 부여 여부;현재 값|없음;원칙|온톨로지 ≠ 권한",
         "온톨로지는 의미와 관계만 검증하며 실행 권한을 부여하지 않습니다."
       );
+      if (typeof totalRes === "number") {
+        const integBadge = document.getElementById("govOntologyIntegrityBadge");
+        if (integBadge) {
+          const otLabel = typeof otCnt === "number" ? `대상 유형 ${otCnt} · ` : "";
+          setBadgeEl(
+            integBadge,
+            "live",
+            `${otLabel}${Number(totalRes).toLocaleString("ko-KR")}인스턴스 · 의미 검증 전용`,
+            true
+          );
+        }
+      }
 
       const allBtn = document.getElementById("linShowAllFleetBtn");
       if (allBtn) allBtn.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 통합` : "전체 통합 계통";
@@ -149,10 +161,10 @@
       if (!isGovernanceLiveMode()) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
       const st = res.data.data;
-      const ot = Number(st.object_type_count || 0);
-      const lt = Number(st.link_type_count || 0);
-      const totRes = Number(st.total_resources || 0);
-      const totLnk = Number(st.total_links || 0);
+      const ot = Number(st.object_type_count ?? liveOntologyGraphData?.object_type_count ?? 0);
+      const lt = Number(st.link_type_count ?? liveOntologyGraphData?.link_type_count ?? 0);
+      const totRes = Number(st.total_resources ?? st.total_count ?? liveOntologyTotalRes ?? 0);
+      const totLnk = Number(st.total_links ?? st.link_count ?? liveOntologyLinkCnt ?? 0);
       const conn = Number(st.connected_count || 0);
       const iso = Number(st.isolated_count || 0);
       const pct = Number(st.connectivity_pct || 0);
@@ -165,26 +177,26 @@
       setBadgeEl(
         integBadge,
         dangling === 0 && dup === 0 ? "live" : "sre",
-        `${ot}타입 · ${totRes.toLocaleString("ko-KR")}인스턴스 · 연결률 ${pct}% · 의미 검증 전용`,
+        `대상 유형 ${ot} · ${totRes.toLocaleString("ko-KR")}인스턴스 · 연결률 ${pct}% · 의미 검증 전용`,
         true
       );
       if (integBadge) {
         integBadge.setAttribute(
           "data-ut-tip",
-          `${ot} 타입 · ${lt} 관계 · ${totRes.toLocaleString("ko-KR")} 인스턴스 · ${totLnk.toLocaleString("ko-KR")} 링크 · 깨진 링크 ${dangling}건 · 연결률 ${pct}% (의미 검증 전용 · 권한 부여 없음)`
+          `대상 유형 ${ot} · 관계 유형 ${lt} · ${totRes.toLocaleString("ko-KR")} 인스턴스 · ${totLnk.toLocaleString("ko-KR")} 링크 · 깨진 링크 ${dangling}건 · 연결률 ${pct}% (의미 검증 전용 · 권한 부여 없음)`
         );
       }
       setPanelStatPillMeta(
         "ontology", 0,
         `${totRes.toLocaleString("ko-KR")}개`,
-        `도메인: governance · ${ot}개 표준 ObjectType`,
-        `항목|온톨로지 인스턴스;현재 값|${totRes.toLocaleString("ko-KR")}개;표준 타입|${ot}종;Azure 리소스|${azTot.toLocaleString("ko-KR")}건`,
+        `도메인: governance · ${ot}개 대상 유형`,
+        `항목|온톨로지 인스턴스;현재 값|${totRes.toLocaleString("ko-KR")}개;대상 유형|${ot}종;Azure 리소스|${azTot.toLocaleString("ko-KR")}건`,
         "PostgreSQL ontology_resource 테이블에서 실측된 전체 온톨로지 인스턴스 수입니다."
       );
       setPanelStatPillMeta(
         "ontology", 1,
         `${totLnk.toLocaleString("ko-KR")}개`,
-        `도메인: governance · ${lt}개 LinkType · 깨진 링크 ${dangling}건`,
+        `도메인: governance · ${lt}개 관계 유형 · 깨진 링크 ${dangling}건`,
         `항목|검증된 관계 링크;현재 값|${totLnk.toLocaleString("ko-KR")}개;깨진 링크|${dangling}건;중복 링크|${dup}건`,
         `PostgreSQL ontology_link 무결성 검증 결과(깨진 링크 ${dangling}건 · 중복 ${dup}건)입니다.`
       );

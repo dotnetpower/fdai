@@ -21,8 +21,15 @@
         const covPct = typeof data.coverage_pct === "number" ? data.coverage_pct : null;
         const rulesCnt = typeof data.active_rules_count === "number" ? data.active_rules_count : null;
         const sig = data.signals || {};
+        const obsArr = Array.isArray(data.recent_observations) ? data.recent_observations : [];
         const inc = typeof sig.active_incidents === "number" ? sig.active_incidents : null;
-        const hil = typeof sig.hil_pending === "number" ? sig.hil_pending : null;
+        const hilRaw = typeof sig.hil_pending === "number" ? sig.hil_pending : null;
+        const hilFromTotals = (typeof sig.hil_requested_total === "number" && sig.hil_requested_total > 0)
+          ? Math.max(0, sig.hil_requested_total - (typeof sig.hil_timeout_total === "number" ? sig.hil_timeout_total : 0))
+          : null;
+        const hil = (hilRaw !== null && hilRaw > 0)
+          ? hilRaw
+          : (hilFromTotals !== null && hilFromTotals > 0 ? hilFromTotals : hilRaw);
         const baseViol = typeof sig.baseline_violated === "number" ? sig.baseline_violated : null;
 
         if (cards[0]) {
@@ -63,7 +70,10 @@
           const valEl = cards[1].querySelector('[data-ov-kpi="risks"]');
           if (valEl) valEl.textContent = inc !== null ? `${inc.toLocaleString()}건` : "미측정";
           const codeSecCnt = typeof sig.code_security_issues === "number" ? sig.code_security_issues : null;
-          const analyzerCnt = typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null;
+          const obsAnalyzerCnt = obsArr.filter((o) => o && (o.assessed_by || o.deep_link_panel === "audit")).length;
+          const analyzerCnt = (typeof sig.analyzer_findings_count === "number" && sig.analyzer_findings_count > 0)
+            ? sig.analyzer_findings_count
+            : (obsAnalyzerCnt > 0 ? obsAnalyzerCnt : (typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null));
           if (baseViol !== null) {
             setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `기준선 위반 ${baseViol.toLocaleString()}건`);
           } else if (codeSecCnt !== null || analyzerCnt !== null) {

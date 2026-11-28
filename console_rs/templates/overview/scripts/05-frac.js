@@ -608,7 +608,51 @@
           return expected;
         }
 
+        const LIVE_PULSE_STORAGE_KEY = "fdai_ov_live_pulses_v1";
+        const MAX_LIVE_PULSES = 360;
+        const LIVE_PULSE_TTL_MS = 24 * 60 * 60 * 1000;
+        let pulseStorageRestored = false;
+
+        function saveStoredLivePulses() {
+          if (st.isSampleMode || !isLiveModeActive()) return;
+          try {
+            const cutoff = Date.now() - LIVE_PULSE_TTL_MS;
+            const compact = st.pulsePoints
+              .filter((p) => p && p.isLivePulse && Number.isFinite(p.epochMs) && p.epochMs >= cutoff)
+              .slice(-MAX_LIVE_PULSES)
+              .map((p) => ({
+                measurement_status: "measured",
+                observed_epoch_ms: Math.round(p.epochMs),
+                audit_latest_seq: p.raw && p.raw.audit_latest_seq != null ? p.raw.audit_latest_seq : null,
+                delta_audit: p.raw && typeof p.raw.delta_audit === "number" ? p.raw.delta_audit : 0,
+                delta_watermark: p.raw && typeof p.raw.delta_watermark === "number" ? p.raw.delta_watermark : 0,
+                tick: p.raw && p.raw.seq != null ? p.raw.seq : null,
+              }));
+            window.localStorage.setItem(LIVE_PULSE_STORAGE_KEY, JSON.stringify(compact));
+          } catch (_e) {}
+        }
+
+        function restoreStoredLivePulses() {
+          if (pulseStorageRestored || st.isSampleMode || !isLiveModeActive()) return;
+          pulseStorageRestored = true;
+          try {
+            const raw = window.localStorage.getItem(LIVE_PULSE_STORAGE_KEY);
+            if (!raw) return;
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr) || !arr.length) return;
+            const cutoff = Date.now() - LIVE_PULSE_TTL_MS;
+            for (let i = 0; i < arr.length; i += 1) {
+              const item = arr[i];
+              if (!item || typeof item !== "object") continue;
+              const obsMs = Number(item.observed_epoch_ms);
+              if (!Number.isFinite(obsMs) || obsMs < cutoff) continue;
+              pushLivePulse(item, { silentRender: true, skipFresh: true, skipPersist: true });
+            }
+          } catch (_e) {}
+        }
+
         function rebuildMergedPoints() {
+          st.pulsePoints.sort((a, b) => a.epochMs - b.epochMs);
           st.points = st.dbPoints.concat(st.pulsePoints);
           st.pointsVer += 1;
           st.staggerKey = "";
@@ -618,11 +662,19 @@
           if (!payload || typeof payload !== "object" || st.isSampleMode || !isLiveModeActive()) return false;
           if (payload.measurement_status && payload.measurement_status !== "measured") return false;
           bindEvents();
+          if (!opts || !opts.skipPersist) {
+            restoreStoredLivePulses();
+          }
 
           let ep = NaN;
-          if (typeof payload.server_now_epoch_ms === "number" && Number.isFinite(payload.server_now_epoch_ms)) {
+          if (typeof payload.observed_epoch_ms === "number" && Number.isFinite(payload.observed_epoch_ms) && payload.observed_epoch_ms > 0) {
+            ep = payload.observed_epoch_ms;
+            if ((!opts || !opts.skipFresh) && Math.abs((ep - Date.now()) - st.serverClockOffsetMs) > 400) {
+              syncClockAnchor(ep);
+            }
+          } else if (typeof payload.server_now_epoch_ms === "number" && Number.isFinite(payload.server_now_epoch_ms) && payload.server_now_epoch_ms > 0) {
             ep = payload.server_now_epoch_ms;
-            if (Math.abs((ep - Date.now()) - st.serverClockOffsetMs) > 400) {
+            if ((!opts || !opts.skipFresh) && Math.abs((ep - Date.now()) - st.serverClockOffsetMs) > 400) {
               syncClockAnchor(ep);
             }
           } else {
@@ -637,11 +689,14 @@
             ep = currentLiveNowMs();
           }
 
+          // Deduplicate by 1-second measured epoch bucket so page reloads (where SSE tick restarts at 1)
+          // never collide with earlier pulses and server/localStorage history merges cleanly.
+          const secBucket = Math.floor(ep / 1000);
+          const pulseId = `pulse:${secBucket}`;
+          if (st.pulsePoints.some((p) => p.itemId === pulseId || Math.abs(p.epochMs - ep) < 1500)) return false;
+
           const tickNum = Number(payload.tick);
           const hasTick = Number.isFinite(tickNum) && tickNum > 0;
-          const pulseId = hasTick ? `pulse:${tickNum}` : `pulse:${Math.round(ep)}`;
-          if (st.pulsePoints.some((p) => p.itemId === pulseId)) return false;
-
           const dAudit = Number(payload.delta_audit || 0);
           const dWm = Number(payload.delta_watermark || 0);
           const seqTxt = payload.audit_latest_seq != null ? `감사 시퀀스 #${payload.audit_latest_seq}` : "실측 스트림 연결됨";
@@ -651,7 +706,10 @@
           const isoAt = new Date(ep).toISOString();
           const rawObj = {
             id: pulseId,
-            seq: hasTick ? tickNum : null,
+            seq: hasTick ? tickNum : secBucket,
+            audit_latest_seq: payload.audit_latest_seq != null ? payload.audit_latest_seq : null,
+            delta_audit: dAudit,
+            delta_watermark: dWm,
             source_table: "live_sse_pulse",
             series: "auto",
             severity: "info",
@@ -682,16 +740,24 @@
             sKey: "auto",
             band: 0,
             epochMs: ep,
-            seq: hasTick ? tickNum : st.pulsePoints.length + 1,
+            seq: hasTick ? tickNum : secBucket,
             itemId: pulseId,
             isLivePulse: true,
             offX: 0,
             offY: 0,
           });
-          if (st.pulsePoints.length > 120) {
-            st.pulsePoints.splice(0, st.pulsePoints.length - 120);
+          const cutoff = Date.now() - LIVE_PULSE_TTL_MS;
+          if (st.pulsePoints.length > MAX_LIVE_PULSES || (st.pulsePoints.length && st.pulsePoints[0].epochMs < cutoff)) {
+            st.pulsePoints = st.pulsePoints
+              .filter((p) => p.epochMs >= cutoff)
+              .slice(-MAX_LIVE_PULSES);
           }
-          markFreshEvent(pulseId);
+          if (!opts || !opts.skipFresh) {
+            markFreshEvent(pulseId);
+          }
+          if (!opts || !opts.skipPersist) {
+            saveStoredLivePulses();
+          }
           rebuildMergedPoints();
 
           if (!opts || !opts.silentRender) {
@@ -773,11 +839,23 @@
           const startMs = endMs - st.winMs;
 
           st.dbPoints = parsed;
-          if (st.pulsePoints.length === 0 && typeof lastPulsePayload !== "undefined" && lastPulsePayload) {
-            pushLivePulse(lastPulsePayload, { silentRender: true });
-          } else {
-            rebuildMergedPoints();
+          restoreStoredLivePulses();
+          const serverPulses = data && Array.isArray(data.live_pulses) ? data.live_pulses : [];
+          let addedServerPulses = false;
+          for (let i = 0; i < serverPulses.length; i += 1) {
+            if (pushLivePulse(serverPulses[i], { silentRender: true, skipFresh: true, skipPersist: true })) {
+              addedServerPulses = true;
+            }
           }
+          if (typeof lastPulsePayload !== "undefined" && lastPulsePayload) {
+            if (pushLivePulse(lastPulsePayload, { silentRender: true, skipFresh: true, skipPersist: true })) {
+              addedServerPulses = true;
+            }
+          }
+          if (addedServerPulses) {
+            saveStoredLivePulses();
+          }
+          rebuildMergedPoints();
 
           const prevBaseSpan = st.baseEndMs - st.baseStartMs;
           const winChanged = prevWinLabel !== st.winLabel || Math.abs(prevBaseSpan - st.winMs) > 1000;
@@ -815,6 +893,7 @@
           st.archiveRecordCount = 0;
           st.dbPoints = [];
           st.pulsePoints = [];
+          pulseStorageRestored = false;
           const nowMs = Date.now();
           const winMs = windowDurationMs(activeDashWindow || "15m");
           const svg = document.getElementById("ovScatterSvg");

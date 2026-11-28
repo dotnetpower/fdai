@@ -243,11 +243,12 @@
           </div>
         </div>`;
 
-      centerEl.appendChild(createOpsCodeBlock(JSON.stringify({
+      const hilPayloadHost = centerEl.querySelector(".wb-center-body") || centerEl;
+      hilPayloadHost.appendChild(createOpsCodeBlock(JSON.stringify({
         approval_id: cur.id, action_type: cur.rawAction || cur.action,
         target_resource_ref: cur.rawTarget || cur.targetHuman,
         mode: cur.mode,
-      }, null, 2), "json", "승인 요청 페이로드 (조회 전용)"));
+      }, null, 2), "json", "승인 요청 페이로드 (조회 전용)", { maxHeight: "280px" }));
       const reasonInp = document.getElementById("hilReasonInput");
       const countTxt = document.getElementById("hilReasonCount");
       const hintTxt = document.getElementById("hilReasonHint");
@@ -1040,13 +1041,15 @@
       const cur = rows.find((r) => r.id === selectedCsId) || pageRows[0];
       renderCodeSecurityInspector(cur);
     }
-    document.querySelectorAll("[data-cs-sev]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-cs-sev]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       csSev = b.getAttribute("data-cs-sev") || "all";
       csPage = 1;
       document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x === b));
       renderCodeSecurity();
     }));
-    document.querySelectorAll("[data-cs-lang]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-cs-lang]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       csLang = b.getAttribute("data-cs-lang") || "all";
       csPage = 1;
       document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x === b));
