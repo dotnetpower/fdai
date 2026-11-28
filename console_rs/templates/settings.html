@@ -2151,17 +2151,21 @@ Action boundary: Notification only (approval required in Console)</pre>
 
     function routeToLabs(labId, itemId) {
       const target = LAB_IDS.has(labId) ? labId : "labs";
-      const nextUrl = window.fdaiV4Selection?.buildItemUrl
-        ? window.fdaiV4Selection.buildItemUrl(target, itemId || null)
-        : (typeof window.fdaiPanelUrl === "function" ? window.fdaiPanelUrl(target) : `/labs#tab=${encodeURIComponent(target)}`);
-      window.location.assign(nextUrl);
+      window.location.assign(buildCrossPanelUrl(target, itemId));
+    }
+
+    function settingsPanelUrl(panelId) {
+      if (typeof window.fdaiPanelUrl === "function") return window.fdaiPanelUrl(panelId);
+      if (SETTINGS_IDS.has(panelId)) return `/settings/${panelId.slice("settings-".length)}`;
+      if (LAB_IDS.has(panelId)) return panelId === "labs" ? "/labs" : `/labs/${encodeURIComponent(panelId)}`;
+      return `/${encodeURIComponent(panelId)}`;
     }
 
     function buildCrossPanelUrl(panelId, itemId) {
       if (window.fdaiV4Selection?.buildItemUrl) {
         return window.fdaiV4Selection.buildItemUrl(panelId, itemId || null);
       }
-      const base = typeof window.fdaiPanelUrl === "function" ? window.fdaiPanelUrl(panelId) : `/settings#tab=${encodeURIComponent(panelId)}`;
+      const base = settingsPanelUrl(panelId);
       return itemId ? `${base}?item=${encodeURIComponent(String(itemId))}` : base;
     }
 
@@ -2401,13 +2405,13 @@ Action boundary: Notification only (approval required in Console)</pre>
     }
 
     function inferPanelFromItemId(itemId) {
-      const id = String(itemId || "").trim();
+      const id = String(itemId || "").trim().toLowerCase();
       if (!id) return "";
       if (id.startsWith("general:")) return "settings-general";
       if (id.startsWith("collector:") || id.startsWith("lifecycle:")) return "settings-environment";
       if (id.startsWith("model:") || id.startsWith("model-policy:")) return "settings-models";
       if (id.startsWith("policy:")) return "settings-runtime";
-      if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("steward:") || id.startsWith("iam-req:") || id.startsWith("azure-group:") || id.startsWith("human-role:") || id.startsWith("iam-policy:")) return "settings-iam";
+      if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
       if (id.startsWith("integration:")) return "settings-integrations";
       if (id.startsWith("service:") || id.startsWith("infra:")) return "settings-diagnostics";
       if (id.startsWith("memory:") || id.startsWith("memory-scope:") || id.startsWith("retention:")) return "settings-memory";
@@ -2482,9 +2486,13 @@ Action boundary: Notification only (approval required in Console)</pre>
     }
 
     function markSelectedElement(el) {
-      document.querySelectorAll(".is-sl-selected").forEach((prev) => prev.classList.remove("is-sl-selected"));
+      document.querySelectorAll("[data-sl-item-id].is-sl-selected, [data-sl-item-id].is-selected").forEach((prev) => {
+        prev.classList.remove("is-sl-selected", "is-selected");
+        prev.setAttribute("aria-selected", "false");
+      });
       if (el) {
-        el.classList.add("is-sl-selected");
+        el.classList.add("is-sl-selected", "is-selected");
+        el.setAttribute("aria-selected", "true");
         currentSelectedItemId = (el.getAttribute("data-sl-item-id") || "").trim() || null;
       } else {
         currentSelectedItemId = null;
@@ -2498,12 +2506,7 @@ Action boundary: Notification only (approval required in Console)</pre>
         : currentSelectedItemId.replace(/["\\]/g, "\\$&");
       const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
       const el = activePanel?.querySelector(`[data-sl-item-id="${escId}"]`);
-      if (el) {
-        document.querySelectorAll(".is-sl-selected").forEach((prev) => {
-          if (prev !== el) prev.classList.remove("is-sl-selected");
-        });
-        el.classList.add("is-sl-selected");
-      }
+      if (el) markSelectedElement(el);
     }
 
     function buildFallbackDrawerOpts(el, itemId) {
@@ -2691,9 +2694,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       const facts = Array.isArray(base.facts) && base.facts.length
         ? base.facts.slice()
         : [["현재 상태", base.badgeText || "확인됨"], ["설정 영역", panelTitle], ["데이터 모드", isLiveMode() ? "실측 모드" : "Sample 모드"]];
-      const deepUrl = window.fdaiV4Selection?.buildItemUrl
-        ? window.fdaiV4Selection.buildItemUrl(panelId, itemId)
-        : `/settings?item=${encodeURIComponent(itemId)}#tab=${encodeURIComponent(panelId)}`;
+      const deepUrl = buildCrossPanelUrl(panelId, itemId);
       const techFacts = Array.isArray(base.techFacts) ? base.techFacts.slice() : [["항목 식별자", itemId]];
       if (!techFacts.some(([k]) => k === "고유 딥링크")) {
         techFacts.push(["고유 딥링크", deepUrl]);
@@ -2816,6 +2817,10 @@ Action boundary: Notification only (approval required in Console)</pre>
 
     const IAM_SUBTAB_STORAGE_KEY = "fdai-settings-iam-subtab";
     const VALID_IAM_SUBTABS = ["iam-actors", "iam-assignments", "iam-requests", "iam-azure", "iam-matrix"];
+    function getIamSubtabFromUrl() {
+      const params = new URLSearchParams(location.search);
+      return [params.get("subtab"), params.get("tab")].find((key) => VALID_IAM_SUBTABS.includes(key)) || "";
+    }
     function activateIamSubtab(tabKey, opts) {
       const key = VALID_IAM_SUBTABS.includes(tabKey) ? tabKey : "iam-actors";
       document.querySelectorAll("[data-iam-subtab]").forEach((btn) => {
@@ -2961,12 +2966,43 @@ Action boundary: Notification only (approval required in Console)</pre>
       }
     });
 
+    function normalizeSettingsItemId(itemId) {
+      return String(itemId || "").trim().toLowerCase()
+        .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");
+    }
+
+    function findSettingsDeepLinkItem(panel, targetId) {
+      const items = Array.from(panel.querySelectorAll("[data-sl-item-id]"));
+      const aliases = (el) => [el.getAttribute("data-sl-item-id"), ...(el.getAttribute("data-sl-item-aliases") || "").split("\n")].filter(Boolean);
+      const unique = (matches) => matches.length === 1 ? matches[0] : null;
+      const exact = items.filter((el) => aliases(el).some((id) => id === targetId));
+      if (exact.length) return unique(exact);
+      const normalized = normalizeSettingsItemId(targetId);
+      const equivalent = items.filter((el) => aliases(el).some((id) => normalizeSettingsItemId(id) === normalized));
+      if (equivalent.length) return unique(equivalent);
+      // Match complete token sequences only; never pick the first of multiple deployments.
+      const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+      if (!tokens.length || normalized.length < 3) return null;
+      const matches = items.filter((el) => aliases(el).some((id) => {
+        const parts = normalizeSettingsItemId(id).split(/[^a-z0-9]+/).filter(Boolean);
+        return parts.some((_, start) => tokens.every((token, offset) => parts[start + offset] === token));
+      }));
+      return unique(matches);
+    }
+
     function applyDeepLinkSelection(rawItemId) {
-      let targetId = String(rawItemId || "").trim();
+      let targetId = String(rawItemId || "").trim().toLowerCase();
       if (!targetId) return false;
       if (targetId === "general:display") targetId = "general:theme";
       else if (targetId === "general:preferences") targetId = "general:answer-detail";
-      if (targetId.startsWith("actor:") || targetId.startsWith("user:")) {
+      const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
+      if (!activePanel) return false;
+      const el = findSettingsDeepLinkItem(activePanel, targetId);
+      if (!el) return false;
+      const subpanel = el.closest("[data-iam-subpanel]");
+      if (subpanel) {
+        activateIamSubtab(subpanel.getAttribute("data-iam-subpanel"), { skipPersist: true });
+      } else if (targetId.startsWith("actor:") || targetId.startsWith("user:")) {
         activateIamSubtab("iam-actors", { skipPersist: true });
       } else if (targetId.startsWith("steward:")) {
         activateIamSubtab("iam-assignments", { skipPersist: true });
@@ -2980,20 +3016,12 @@ Action boundary: Notification only (approval required in Console)</pre>
         const disc = document.getElementById("slDiagServicesDisclosure");
         if (disc) disc.open = true;
       }
-      const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function"
-        ? CSS.escape(targetId)
-        : targetId.replace(/["\\]/g, "\\$&");
-      const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
-      const el = activePanel?.querySelector(`[data-sl-item-id="${escId}"]`)
-        || document.querySelector(`[data-sl-item-id="${escId}"]`);
-      if (!el) return false;
       // R044: Automatically expand any enclosing <details> disclosure (e.g., human-role table, JSON policy)
       let anc = el.closest("details");
       while (anc) {
         anc.open = true;
         anc = anc.parentElement ? anc.parentElement.closest("details") : null;
       }
-      pendingDeepLinkItemId = null;
       openSettingsItemDrawer(el, { focus: true, push: false });
       return true;
     }
@@ -3018,11 +3046,24 @@ Action boundary: Notification only (approval required in Console)</pre>
     });
 
     function getHashTab() {
+      const path = location.pathname.replace(/\/+$/, "");
+      const legacyTab = location.hash.match(/tab=([a-z0-9-]+)/i)?.[1] || "";
+      if (path === "/settings" && !legacyTab) {
+        const params = new URLSearchParams(location.search);
+        return inferPanelFromItemId(params.get("item")) || (getIamSubtabFromUrl() ? "settings-iam" : "");
+      }
       if (typeof window.fdaiResolvePanelFromLocation === "function") {
         return window.fdaiResolvePanelFromLocation() || "";
       }
-      const m = location.hash.match(/tab=([a-z0-9-]+)/i);
-      return m ? m[1] : "";
+      if (path.startsWith("/settings/")) return `settings-${path.slice("/settings/".length)}`;
+      return legacyTab;
+    }
+
+    function normalizeSettingsPanelUrl(panelId, replace, preserveSearch) {
+      const nextUrl = settingsPanelUrl(panelId) + (preserveSearch ? location.search : "");
+      if (`${location.pathname}${location.search}${location.hash}` === nextUrl) return;
+      if (replace) history.replaceState({ panelId }, "", nextUrl);
+      else history.pushState({ panelId }, "", nextUrl);
     }
 
     function getActivePanelId() {
@@ -3120,14 +3161,8 @@ Action boundary: Notification only (approval required in Console)</pre>
           window.fdaiCloseFloatingDrawer(false);
         }
       }
-      if (typeof window.fdaiPanelUrl === "function") {
-        const cleanUrl = window.fdaiPanelUrl(resolved);
-        if (location.pathname !== cleanUrl || location.hash || (resolved !== prevPid && location.search)) {
-          try { history.pushState({ panelId: resolved }, "", cleanUrl); } catch (_e) {}
-        }
-      } else if (location.hash !== `#tab=${resolved}`) {
-        location.hash = `tab=${resolved}`;
-      }
+      const normalizingRoot = location.pathname.replace(/\/+$/, "") === "/settings";
+      normalizeSettingsPanelUrl(resolved, normalizingRoot, normalizingRoot || resolved === prevPid);
     }
 
     document.addEventListener("keydown", (ev) => {
@@ -5427,6 +5462,7 @@ Action boundary: Notification only (approval required in Console)</pre>
             const tr = document.createElement("tr");
             tr.className = "sl-selectable";
             tr.setAttribute("data-sl-item-id", itemId);
+            tr.setAttribute("data-sl-item-aliases", [cap.name, cap.family].filter(Boolean).join("\n"));
             tr.tabIndex = 0;
             const u = usageByCap.get(cap.name);
             const tierKo = cap.tier === "T1" ? "T1 경량" : (cap.tier === "T2" ? "T2 심층" : String(cap.tier || "—"));
@@ -6463,6 +6499,9 @@ Action boundary: Notification only (approval required in Console)</pre>
       const force = Boolean(opts?.force);
       const lastAt = panelHydratedAt.get(pid) || 0;
       if (!force && lastAt > 0 && (Date.now() - lastAt) < PANEL_FRESH_TTL_MS) {
+        if (pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId)) {
+          pendingDeepLinkItemId = null;
+        }
         reapplySelectedHighlight();
         return;
       }
@@ -6496,6 +6535,9 @@ Action boundary: Notification only (approval required in Console)</pre>
           else if (pid === "settings-memory") await hydrateMemoryPanel();
           if (!ctrl.signal.aborted) {
             panelHydratedAt.set(pid, Date.now());
+            if (pendingDeepLinkItemId && pid === getActivePanelId() && applyDeepLinkSelection(pendingDeepLinkItemId)) {
+              pendingDeepLinkItemId = null;
+            }
             reapplySelectedHighlight();
           }
         } finally {
@@ -6771,13 +6813,19 @@ Action boundary: Notification only (approval required in Console)</pre>
     // R060: Accurate browser back/forward restoration for panel, IAM subtab, ?item= deep-link & drawer
     window.addEventListener("popstate", () => {
       const tab = getHashTab();
-      const selItem = window.fdaiV4Selection?.getSelectedItem?.() || "";
+      const selItem = new URLSearchParams(location.search).get("item") || "";
       const targetTab = SETTINGS_IDS.has(tab) ? tab : (inferPanelFromItemId(selItem) || "settings-general");
+      pendingDeepLinkItemId = selItem || null;
       activateLocalPanel(targetTab);
+      normalizeSettingsPanelUrl(targetTab, true, true);
+      const subtab = getIamSubtabFromUrl();
+      if (targetTab === "settings-iam") activateIamSubtab(subtab || "iam-actors", { skipPersist: true });
       if (selItem) {
         pendingDeepLinkItemId = selItem;
         if (!applyDeepLinkSelection(selItem) && isLiveMode()) {
-          hydratePanelById(targetTab).then(() => applyDeepLinkSelection(selItem)).catch(() => {});
+          hydratePanelById(targetTab).then(() => {
+            if (!applyDeepLinkSelection(selItem)) toast("Deep-link item is unavailable or ambiguous in this panel.");
+          }).catch(() => toast("Unable to load the deep-link item."));
         }
       } else {
         pendingDeepLinkItemId = null;
@@ -7105,6 +7153,14 @@ Action boundary: Notification only (approval required in Console)</pre>
       }
     }));
 
+    // Resolve the entry route before the deferred shared shell normalizes /settings to general.
+    if (location.pathname.replace(/\/+$/, "") === "/settings") {
+      const entryTab = getHashTab();
+      if (!LAB_IDS.has(entryTab)) {
+        normalizeSettingsPanelUrl(SETTINGS_IDS.has(entryTab) ? entryTab : "settings-general", true, true);
+      }
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       captureSampleSnapshots();
       applyBrowserPrefsToControls();
@@ -7118,7 +7174,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (isLiveMode()) {
         applyLiveUnmeasuredBaseline();
       }
-      const initialItem = window.fdaiV4Selection?.getSelectedItem?.() || "";
+      const initialItem = new URLSearchParams(location.search).get("item") || "";
       if (initialItem) pendingDeepLinkItemId = initialItem;
       const initialTab = getHashTab();
       if (LAB_IDS.has(initialTab)) {
@@ -7130,6 +7186,9 @@ Action boundary: Notification only (approval required in Console)</pre>
         ? initialTab
         : (inferredFromItem || "settings-general");
       const resolved = activateLocalPanel(startTab);
+      normalizeSettingsPanelUrl(resolved, true, true);
+      const initialSubtab = getIamSubtabFromUrl();
+      if (resolved === "settings-iam" && initialSubtab) activateIamSubtab(initialSubtab, { skipPersist: true });
       window.setTimeout(() => {
         syncScopeChrome();
         syncLiveBoundaryBar().catch(() => {});
@@ -7137,12 +7196,16 @@ Action boundary: Notification only (approval required in Console)</pre>
           // Lazy hydration: load only the active panel at boot to minimize initial TTI and API fan-out
           hydratePanelById(resolved, { force: true })
             .then(() => {
-              if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+              if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
+                toast("Deep-link item is unavailable or ambiguous in this panel.");
+              }
             })
-            .catch(() => {});
+            .catch(() => toast("Unable to load the deep-link item."));
         } else {
           restoreSampleSnapshots();
-          if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+          if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
+            toast("Deep-link item is unavailable or ambiguous in this panel.");
+          }
         }
         if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
           window.fdaiV4Live.onPulse(applyLivePulse);

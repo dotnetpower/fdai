@@ -256,8 +256,8 @@ fn overlay_contract_json() -> Value {
         "focus_restore": true,
         "dirty_guard": true,
         "readable_form_max_width_px": 860,
-        "full_page_route_template": "/settings#tab={panel_id}",
-        "labs_route_template": "/labs#tab={panel_id}",
+        "full_page_route_template": "/settings/{panel_slug}",
+        "labs_route_template": "/labs/{panel_id}",
         "groups": [
             {
                 "id": "general-env",
