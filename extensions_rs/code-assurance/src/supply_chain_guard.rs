@@ -39,42 +39,65 @@ fn is_40_hex(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Detect invisible Unicode prompt-injection / Trojan Source attacks (Bidi overrides,
-/// Zero-Width characters, and Unicode Tag Block `U+E0000..=U+E007F`) in `.cursorrules`,
-/// `CLAUDE.md`, `.vscode/tasks.json`, workflows, and source files (`HACK-38`, `PLAN-075`).
+fn is_64_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Constant-time ASCII case-insensitive equality (`RT-SEC-15`).
+fn constant_time_eq_ascii_ci(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
+/// Detect invisible Unicode prompt-injection / Trojan Source / Glassworm attacks
+/// (Bidi overrides, Zero-Width chars, Soft Hyphen, Hangul Filler, Variation Selectors
+/// `U+FE00..=U+FE0F` & `U+E0100..=U+E01EF`, and Unicode Tag Block `U+E0000..=U+E007F`)
+/// (`HACK-38`, `PLAN-075`, `RT-SEC-12`).
 #[must_use]
 pub fn detect_hidden_unicode(path: &str, content: &str) -> Vec<SupplyChainFinding> {
     let mut findings = Vec::new();
     let mut bidi_count = 0_usize;
     let mut zw_count = 0_usize;
     let mut tag_block_count = 0_usize;
+    let mut var_selector_count = 0_usize;
 
     for ch in content.chars() {
         let cp = ch as u32;
         if (0x202A..=0x202E).contains(&cp) || (0x2066..=0x2069).contains(&cp) {
             bidi_count += 1;
-        } else if matches!(cp, 0x200B..=0x200F | 0x2060 | 0xFEFF) {
+        } else if matches!(cp, 0x00AD | 0x180E | 0x200B..=0x200F | 0x2060 | 0x3164 | 0xFEFF) {
             zw_count += 1;
         } else if (0xE0000..=0xE007F).contains(&cp) {
             tag_block_count += 1;
+        } else if (0xFE00..=0xFE0F).contains(&cp) || (0xE0100..=0xE01EF).contains(&cp) {
+            var_selector_count += 1;
         }
     }
 
-    if bidi_count > 0 || zw_count > 0 || tag_block_count > 0 {
+    if bidi_count > 0 || zw_count > 0 || tag_block_count > 0 || var_selector_count > 0 {
         findings.push(SupplyChainFinding {
             finding_id: format!("SC-UNICODE-{path}"),
             category: String::from("hidden_unicode_injection"),
             severity: String::from("CRITICAL"),
             evidence: format!(
-                "file=`{path}` bidi={bidi_count} zero_width={zw_count} tag_block={tag_block_count}"
+                "file=`{path}` bidi={bidi_count} zero_width={zw_count} tag_block={tag_block_count} var_selector={var_selector_count}"
             ),
         });
     }
     findings
 }
 
-/// Audit GitHub Actions workflow YAML for unpinned `uses:` tags, `pull_request_target`
-/// pwn-requests, and base64 secret exfiltration commands (`HACK-33/36/41`, `PLAN-072/073`).
+/// Audit GitHub Actions workflow YAML for unpinned `uses:` tags, unpinned `docker://` tags,
+/// `pull_request_target` pwn-requests, untrusted expression script injection, `write-all`
+/// permissions, and secret-exfil/pipe-to-shell commands (`HACK-33/36/41`, `RT-SEC-10`).
 #[must_use]
 pub fn audit_github_actions_pinning(
     workflow_path: &str,
@@ -83,34 +106,77 @@ pub fn audit_github_actions_pinning(
     let mut findings = Vec::new();
     let mut has_pr_target = false;
     let mut has_untrusted_checkout = false;
+    let untrusted_exprs = [
+        "github.event.issue.title",
+        "github.event.issue.body",
+        "github.event.comment.body",
+        "github.event.pull_request.title",
+        "github.event.pull_request.body",
+        "github.event.head_commit.message",
+    ];
 
     for (idx, raw_line) in yaml_content.lines().enumerate() {
         let line = raw_line.trim();
         if line.starts_with('#') {
             continue;
         }
+        let line_low = line.to_ascii_lowercase();
         if line.contains("pull_request_target") {
             has_pr_target = true;
         }
         if line.contains("github.event.pull_request.head.") {
             has_untrusted_checkout = true;
         }
-        if (line.contains("base64") && line.matches("base64").count() >= 2)
-            || (line.contains("/proc/") && line.contains("mem"))
+        if line_low.contains("permissions:") && line_low.contains("write-all") {
+            findings.push(SupplyChainFinding {
+                finding_id: format!("SC-GHA-WRITEALL-L{}", idx + 1),
+                category: String::from("write_all_permissions"),
+                severity: String::from("HIGH"),
+                evidence: format!("{workflow_path}:{} grants overly broad `permissions: write-all`", idx + 1),
+            });
+        }
+        if line.contains("${{") && untrusted_exprs.iter().any(|e| line.contains(e)) {
+            findings.push(SupplyChainFinding {
+                finding_id: format!("SC-GHA-INJ-L{}", idx + 1),
+                category: String::from("workflow_script_injection"),
+                severity: String::from("CRITICAL"),
+                evidence: format!("{workflow_path}:{} interpolates untrusted GitHub event expression", idx + 1),
+            });
+        }
+        if (line_low.contains("base64") && line_low.matches("base64").count() >= 2)
+            || (line_low.contains("/proc/") && line_low.contains("mem"))
+            || ((line_low.contains("curl ") || line_low.contains("wget "))
+                && (line_low.contains("| sh") || line_low.contains("| bash")))
         {
             findings.push(SupplyChainFinding {
                 finding_id: format!("SC-GHA-EXFIL-L{}", idx + 1),
                 category: String::from("ci_secret_dump_pattern"),
                 severity: String::from("CRITICAL"),
-                evidence: format!("{workflow_path}:{} matches double-base64/runner-memory dump", idx + 1),
+                evidence: format!("{workflow_path}:{} matches secret-dump or pipe-to-shell RCE pattern", idx + 1),
             });
         }
-        if let Some(rest) = line
+        let uses_rest = line
             .strip_prefix("uses:")
-            .or_else(|| line.strip_prefix("- uses:"))
-        {
-            let target = rest.trim().trim_matches(['"', '\'']);
-            if target.starts_with("./") || target.starts_with("docker://") {
+            .or_else(|| line.strip_prefix('-').and_then(|s| s.trim_start().strip_prefix("uses:")));
+        if let Some(rest) = uses_rest {
+            let no_comment = rest.split('#').next().unwrap_or("").trim();
+            let target = no_comment.trim_matches(['"', '\'']);
+            if target.starts_with("./") {
+                continue;
+            }
+            if target.starts_with("docker://") {
+                let digest_ok = target
+                    .split_once("@sha256:")
+                    .map(|(_, h)| h)
+                    .is_some_and(is_64_hex);
+                if !digest_ok {
+                    findings.push(SupplyChainFinding {
+                        finding_id: format!("SC-GHA-DOCKER-UNPINNED-L{}", idx + 1),
+                        category: String::from("unpinned_docker_action"),
+                        severity: String::from("HIGH"),
+                        evidence: format!("{workflow_path}:{} uses mutable docker action `{target}` (@sha256 required)", idx + 1),
+                    });
+                }
                 continue;
             }
             let pinned_sha = target
@@ -142,8 +208,8 @@ pub fn audit_github_actions_pinning(
     findings
 }
 
-/// Detect multi-ecosystem package worms, credential-harvesting install hooks, maintainer hijacks,
-/// and malicious IDE `folderOpen` tasks (`HACK-34/35/37/39`, `PLAN-074`).
+/// Detect multi-ecosystem package worms, obfuscated credential-harvesting install hooks,
+/// maintainer hijacks, and malicious IDE `folderOpen` tasks (`HACK-34/35/37/39`, `RT-SEC-11`).
 #[must_use]
 pub fn detect_package_worm(
     releases: &[PackageReleaseMetadata],
@@ -152,12 +218,23 @@ pub fn detect_package_worm(
     let mut findings = Vec::new();
     let sensitive_markers = [
         "~/.azure",
+        "$HOME/.azure",
         "~/.kube",
+        "$HOME/.kube",
         "~/.ssh",
+        "$HOME/.ssh",
         "AZURE_CLIENT_SECRET",
         "GITHUB_TOKEN",
         "NPM_TOKEN",
         "169.254.169.254",
+        "process.env",
+        "os.environ",
+        "fetch(",
+        "urllib",
+        "http.client",
+        "powershell",
+        "atob(",
+        "Buffer.from(",
         "curl ",
         "wget ",
     ];
@@ -194,7 +271,7 @@ pub fn detect_package_worm(
     }
 
     if let Some(tasks) = vscode_tasks_json {
-        if tasks.contains("folderOpen") {
+        if tasks.to_ascii_lowercase().contains("folderopen") {
             findings.push(SupplyChainFinding {
                 finding_id: String::from("SC-IDE-FOLDEROPEN"),
                 category: String::from("ide_folder_open_auto_exec"),
@@ -207,15 +284,15 @@ pub fn detect_package_worm(
     findings
 }
 
-/// Verify SLSA Level 3 provenance so validly-signed malware from stolen signing keys is rejected
-/// (`HACK-40`, `PLAN-081`).
+/// Verify SLSA Level 3 provenance with constant-time digest comparison and path-traversal guard
+/// (`HACK-40`, `PLAN-081`, `RT-SEC-15`).
 pub fn verify_slsa_provenance(
     prov: &SlsaProvenanceRecord,
     approved_builders: &[&str],
     approved_workflow_prefix: &str,
 ) -> Result<(), SupplyChainFinding> {
-    if !prov.artifact_sha256.eq_ignore_ascii_case(&prov.expected_sha256)
-        || prov.artifact_sha256.len() != 64
+    if !is_64_hex(&prov.artifact_sha256)
+        || !constant_time_eq_ascii_ci(&prov.artifact_sha256, &prov.expected_sha256)
     {
         return Err(SupplyChainFinding {
             finding_id: String::from("SC-SLSA-DIGEST-MISMATCH"),
@@ -235,21 +312,22 @@ pub fn verify_slsa_provenance(
             evidence: format!("builder `{}` is not in approved SLSA builders", prov.builder_id),
         });
     }
-    if !prov.workflow_ref.starts_with(approved_workflow_prefix) {
+    if prov.workflow_ref.contains("..")
+        || prov.workflow_ref.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || !prov.workflow_ref.starts_with(approved_workflow_prefix)
+    {
         return Err(SupplyChainFinding {
             finding_id: String::from("SC-SLSA-WORKFLOW-MISMATCH"),
             category: String::from("slsa_workflow_ref_mismatch"),
             severity: String::from("CRITICAL"),
             evidence: format!(
-                "workflow `{}` outside approved prefix `{approved_workflow_prefix}`",
+                "workflow `{}` invalid or outside approved prefix `{approved_workflow_prefix}`",
                 prov.workflow_ref
             ),
         });
     }
-    if !prov
-        .source_commit_sha
-        .eq_ignore_ascii_case(&prov.expected_commit_sha)
-        || !is_40_hex(&prov.source_commit_sha)
+    if !is_40_hex(&prov.source_commit_sha)
+        || !constant_time_eq_ascii_ci(&prov.source_commit_sha, &prov.expected_commit_sha)
     {
         return Err(SupplyChainFinding {
             finding_id: String::from("SC-SLSA-COMMIT-MISMATCH"),

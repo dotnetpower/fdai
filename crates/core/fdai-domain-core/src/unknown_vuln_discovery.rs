@@ -207,7 +207,11 @@ pub fn evaluate_first_seen_novelty(
     }
 }
 
+pub const FUTURE_CLOCK_SKEW_LIMIT_MS: i64 = 60_000;
+
 /// Detect BYOVD / self-erasing edge log / Defender or Audit silence (`PLAN-011`, `HACK-52/55`).
+/// Red-team hardened (`RT-SEC-07`): rejects forged future timestamps (`last_seen_ms > now_ms + 60s`)
+/// and fail-closes on non-positive `max_silence_ms`.
 #[must_use]
 pub fn detect_silent_disappearance(
     observations: &[SensorHeartbeatObservation],
@@ -216,6 +220,32 @@ pub fn detect_silent_disappearance(
     let mut findings = Vec::new();
     for obs in observations {
         if !obs.expected_active {
+            continue;
+        }
+        if obs.max_silence_ms <= 0 {
+            findings.push(SilentDisappearanceFinding {
+                sensor_id: obs.sensor_id.clone(),
+                sensor_kind: obs.sensor_kind.clone(),
+                silent_duration_ms: 0,
+                severity: AttackPathSeverity::Critical,
+                reason_ko: format!(
+                    "[침묵 소실 설정 변조 P0] 보안 센서 `{}`({})의 `max_silence_ms`({})가 0 이하로 변조되었습니다.",
+                    obs.sensor_id, obs.sensor_kind, obs.max_silence_ms
+                ),
+            });
+            continue;
+        }
+        if obs.last_seen_ms > now_ms.saturating_add(FUTURE_CLOCK_SKEW_LIMIT_MS) {
+            findings.push(SilentDisappearanceFinding {
+                sensor_id: obs.sensor_id.clone(),
+                sensor_kind: obs.sensor_kind.clone(),
+                silent_duration_ms: obs.last_seen_ms.saturating_sub(now_ms),
+                severity: AttackPathSeverity::Critical,
+                reason_ko: format!(
+                    "[타임스탬프 위조 P0] 보안 센서 `{}`({})의 `last_seen_ms`가 현재 시각보다 미래로 위조되었습니다(우회 시도 의심).",
+                    obs.sensor_id, obs.sensor_kind
+                ),
+            });
             continue;
         }
         let silent_ms = now_ms.saturating_sub(obs.last_seen_ms);
@@ -235,43 +265,65 @@ pub fn detect_silent_disappearance(
     findings
 }
 
-/// Correlate weak signals across >= 2 distinct telemetry layers within `window_ms` (`PLAN-004`).
+/// Correlate weak signals across >= 2 distinct telemetry layers within any sliding `window_ms` (`PLAN-004`).
+/// Red-team hardened (`RT-SEC-06`): case-normalizes `actor_id` and uses a true two-pointer sliding window
+/// so trailing benign noise events can never evict an earlier attack burst.
 #[must_use]
 pub fn correlate_multilayer_weak_signals(
     events: &[WeakSignalEvent],
     window_ms: i64,
     escalation_threshold: u16,
 ) -> Vec<WeakSignalChainVerdict> {
-    let mut by_actor: BTreeMap<&str, Vec<&WeakSignalEvent>> = BTreeMap::new();
+    let mut by_actor: BTreeMap<String, Vec<&WeakSignalEvent>> = BTreeMap::new();
     for ev in events {
-        by_actor.entry(ev.actor_id.as_str()).or_default().push(ev);
+        by_actor
+            .entry(ev.actor_id.trim().to_ascii_lowercase())
+            .or_default()
+            .push(ev);
     }
 
     let mut verdicts = Vec::new();
     for (actor, mut list) in by_actor {
         list.sort_by_key(|e| e.event_time_ms);
-        let Some(latest_ts) = list.last().map(|e| e.event_time_ms) else {
-            continue;
-        };
-        let mut layers = BTreeSet::new();
-        let mut risk_vec = Vec::new();
-        for ev in list {
-            if latest_ts.saturating_sub(ev.event_time_ms) <= window_ms {
-                layers.insert(ev.layer.as_str());
+        let mut sliding_window_best: Option<(usize, u16)> = None;
+        let mut left = 0_usize;
+        for right in 0..list.len() {
+            while left < right
+                && list[right]
+                    .event_time_ms
+                    .saturating_sub(list[left].event_time_ms)
+                    > window_ms
+            {
+                left += 1;
+            }
+            let slice = &list[left..=right];
+            let mut layers = BTreeSet::new();
+            let mut risk_vec = Vec::with_capacity(slice.len());
+            for ev in slice {
+                layers.insert(ev.layer.trim().to_ascii_lowercase());
                 risk_vec.push(ev.risk_points);
             }
+            let distinct_layers = layers.len();
+            let layer_bonus = u16::try_from(distinct_layers.saturating_mul(25)).unwrap_or(100);
+            let cumulative_risk = compute_cumulative_intent_risk(&risk_vec, layer_bonus);
+            if distinct_layers >= 2 && cumulative_risk >= escalation_threshold {
+                let replace = sliding_window_best.is_none_or(|(best_l, best_r)| {
+                    cumulative_risk > best_r
+                        || (cumulative_risk == best_r && distinct_layers > best_l)
+                });
+                if replace {
+                    sliding_window_best = Some((distinct_layers, cumulative_risk));
+                }
+            }
         }
-        let distinct_layers = layers.len();
-        let layer_bonus = u16::try_from(distinct_layers.saturating_mul(25)).unwrap_or(100);
-        let cumulative_risk = compute_cumulative_intent_risk(&risk_vec, layer_bonus);
-        if distinct_layers >= 2 && cumulative_risk >= escalation_threshold {
+        if let Some((distinct_layers, cumulative_risk)) = sliding_window_best {
             verdicts.push(WeakSignalChainVerdict {
                 escalated: true,
-                actor_id: String::from(actor),
+                actor_id: actor.clone(),
                 distinct_layers,
                 cumulative_risk,
                 summary_ko: format!(
-                    "[다계층 약신호 연쇄 승격] 주체 `{actor}`에서 {distinct_layers}개 계층의 이상 신호가 {window_ms}ms 내 결합되었습니다(누적 위험점수 {cumulative_risk})."
+                    "[다계층 약신호 연쇄 승격] 주체 `{actor}`에서 {distinct_layers}개 계층의 이상 신호가 {window_ms}ms 슬라이딩 창 내 결합되었습니다(누적 위험점수 {cumulative_risk})."
                 ),
             });
         }
@@ -280,6 +332,8 @@ pub fn correlate_multilayer_weak_signals(
 }
 
 /// Evaluate all declarative Security Invariant DSL rules against a live subscription snapshot (`PLAN-001`).
+/// Red-team hardened (`RT-SEC-08`): `INV-01` checks multi-hop BFS reachability to crown jewels,
+/// and `INV-06` aggregates cumulative intent risk per case-normalized actor.
 #[must_use]
 pub fn evaluate_security_invariants(
     dsl: &SecurityInvariantDsl,
@@ -287,21 +341,77 @@ pub fn evaluate_security_invariants(
 ) -> Vec<InvariantViolationRecord> {
     let mut results = Vec::with_capacity(dsl.rules.len());
 
-    // INV-01: Untrusted exposure reaching crown jewels or RBAC mutation
+    // INV-01: Direct OR multi-hop untrusted exposure reaching crown jewels or RBAC mutation
     let exposed_crown = snapshot.nodes.iter().any(|n| {
         (n.is_crown_jewel || n.kind == SecurityNodeKind::KeyVault || n.kind == SecurityNodeKind::Database)
             && (n.is_internet_exposed || n.is_azure_cloud_exposed || n.public_network_access_enabled)
     });
+    let mut adj_map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for e in &snapshot.edges {
+        adj_map.entry(e.from.as_str()).or_default().push(e.to.as_str());
+    }
+    let crown_ids: BTreeSet<&str> = snapshot
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.is_crown_jewel
+                || n.is_evidence_store
+                || matches!(
+                    n.kind,
+                    SecurityNodeKind::KeyVault
+                        | SecurityNodeKind::Database
+                        | SecurityNodeKind::SubscriptionControlPlane
+                )
+        })
+        .map(|n| n.node_id.as_str())
+        .collect();
+    let mut multi_hop_exposed_crown = false;
+    for entry in &snapshot.nodes {
+        if !(entry.is_internet_exposed
+            || entry.is_azure_cloud_exposed
+            || entry.public_network_access_enabled
+            || matches!(entry.kind, SecurityNodeKind::Internet | SecurityNodeKind::PublicEndpoint))
+        {
+            continue;
+        }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut q: VecDeque<(&str, usize)> = VecDeque::new();
+        seen.insert(entry.node_id.as_str());
+        q.push_back((entry.node_id.as_str(), 0));
+        while let Some((cur, depth)) = q.pop_front() {
+            if depth >= 6 {
+                continue;
+            }
+            if let Some(nexts) = adj_map.get(cur) {
+                for &nxt in nexts {
+                    if crown_ids.contains(nxt) {
+                        multi_hop_exposed_crown = true;
+                        break;
+                    }
+                    if seen.insert(nxt) {
+                        q.push_back((nxt, depth + 1));
+                    }
+                }
+            }
+            if multi_hop_exposed_crown {
+                break;
+            }
+        }
+        if multi_hop_exposed_crown {
+            break;
+        }
+    }
     let unconstrained_rbac = snapshot
         .edges
         .iter()
         .any(|e| e.relation == SecurityRelation::CanMutateRbac);
+    let inv01_violated = exposed_crown || multi_hop_exposed_crown || unconstrained_rbac;
     results.push(InvariantViolationRecord {
         invariant_id: String::from("INV-01"),
-        violated: exposed_crown || unconstrained_rbac,
-        severity_score: if exposed_crown || unconstrained_rbac { 98 } else { 0 },
+        violated: inv01_violated,
+        severity_score: if inv01_violated { 98 } else { 0 },
         evidence_summary: format!(
-            "exposed_crown_jewel={exposed_crown}, unconstrained_rbac_edge={unconstrained_rbac}"
+            "exposed_crown={exposed_crown}, multi_hop_exposed_crown={multi_hop_exposed_crown}, unconstrained_rbac={unconstrained_rbac}"
         ),
     });
 
@@ -381,27 +491,32 @@ pub fn evaluate_security_invariants(
         evidence_summary: format!("supply_chain_or_egress_gap={supply_chain_gap}"),
     });
 
-    // INV-06: Cumulative intent risk across signals (split-task / multi-signal abuse)
-    let signal_risks: Vec<u16> = snapshot
-        .activity_signals
-        .iter()
-        .map(|s| {
-            let scaled = s.anomaly_score_x100 / 4;
-            u16::try_from(scaled.min(250)).unwrap_or(250)
-        })
-        .collect();
-    let cumulative = compute_cumulative_intent_risk(&signal_risks, 0);
-    let inv06_violated = cumulative >= dsl.cumulative_intent_risk_threshold;
+    // INV-06: Per-actor cumulative intent risk across signals (split-task / multi-signal abuse)
+    let mut per_actor_signal_risk: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+    for s in &snapshot.activity_signals {
+        let scaled = s.anomaly_score_x100 / 4;
+        let pts = u16::try_from(scaled.clamp(15, 250)).unwrap_or(250);
+        per_actor_signal_risk
+            .entry(s.actor_id.trim().to_ascii_lowercase())
+            .or_default()
+            .push(pts);
+    }
+    let max_actor_cumulative = per_actor_signal_risk
+        .values()
+        .map(|risks| compute_cumulative_intent_risk(risks, 0))
+        .max()
+        .unwrap_or(0);
+    let inv06_violated = max_actor_cumulative >= dsl.cumulative_intent_risk_threshold;
     results.push(InvariantViolationRecord {
         invariant_id: String::from("INV-06"),
         violated: inv06_violated,
         severity_score: if inv06_violated {
-            cumulative.min(100)
+            max_actor_cumulative.min(100)
         } else {
             0
         },
         evidence_summary: format!(
-            "cumulative_signal_risk={cumulative}, threshold={}",
+            "max_actor_cumulative_risk={max_actor_cumulative}, threshold={}",
             dsl.cumulative_intent_risk_threshold
         ),
     });
@@ -475,14 +590,15 @@ pub fn simulate_counterfactual_compromise(
         let mut inhibited_edges = 0_usize;
         let mut first_hop_counts: BTreeMap<&str, usize> = BTreeMap::new();
 
+        // Red-team hardened (`RT-SEC-09`): dynamically normalize EVERY inhibitor declared on graph edges
+        // so any unmeasured inhibitor evaluates as `UnlessVerdict::Unknown` (never silently `Allow`).
         let mut normalized_inhibitors = active_inhibitors.clone();
-        for key in [
-            "edge_waf_and_private_link",
-            "azure_policy_deny_and_abac",
-            "single_mi_and_private_kv",
-            "azure_firewall_fqdn_udr",
-        ] {
-            normalized_inhibitors.entry(String::from(key)).or_insert(None);
+        for edge_vec in adj.values() {
+            for (_, cedge) in edge_vec {
+                for inh in &cedge.unless_inhibitors {
+                    normalized_inhibitors.entry(inh.clone()).or_insert(None);
+                }
+            }
         }
 
         while let Some((curr, depth, first_hop)) = queue.pop_front() {
@@ -723,5 +839,110 @@ mod tests {
         );
         assert_eq!(chains.len(), 1);
         assert!(chains[0].escalated);
+    }
+
+    #[test]
+    fn redteam_evasion_tests_sliding_window_future_clock_and_multihop_inv01() {
+        // RT-SEC-06: Trailing benign noise event must NOT evict earlier attack burst, and mixed-case actor merges
+        let chains = correlate_multilayer_weak_signals(
+            &[
+                WeakSignalEvent {
+                    layer: String::from("entra"),
+                    actor_id: String::from("Alice@Example.Invalid"),
+                    target_id: String::from("mfa"),
+                    event_time_ms: 100_000,
+                    risk_points: 90,
+                    description: String::from("MFA reset"),
+                },
+                WeakSignalEvent {
+                    layer: String::from("keyvault"),
+                    actor_id: String::from("alice@example.invalid"),
+                    target_id: String::from("kv-1"),
+                    event_time_ms: 110_000,
+                    risk_points: 90,
+                    description: String::from("KV burst"),
+                },
+                WeakSignalEvent {
+                    layer: String::from("read"),
+                    actor_id: String::from("alice@example.invalid"),
+                    target_id: String::from("rg"),
+                    event_time_ms: 900_000,
+                    risk_points: 1,
+                    description: String::from("decoy trailing event"),
+                },
+            ],
+            60_000,
+            200,
+        );
+        assert_eq!(chains.len(), 1);
+
+        // RT-SEC-07: Forged future timestamp & non-positive max_silence_ms must alert
+        let forged = detect_silent_disappearance(
+            &[
+                SensorHeartbeatObservation {
+                    sensor_id: String::from("s-future"),
+                    sensor_kind: String::from("Defender"),
+                    last_seen_ms: 500_000,
+                    max_silence_ms: 60_000,
+                    expected_active: true,
+                },
+                SensorHeartbeatObservation {
+                    sensor_id: String::from("s-zero"),
+                    sensor_kind: String::from("Defender"),
+                    last_seen_ms: 100_000,
+                    max_silence_ms: 0,
+                    expected_active: true,
+                },
+            ],
+            100_000,
+        );
+        assert_eq!(forged.len(), 2);
+
+        // RT-SEC-08: Multi-hop exposure to private Key Vault caught by INV-01
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-mh", 1_750_000_000_000);
+        let mut internet = SecurityNode::hardened_default(
+            "internet",
+            SecurityNodeKind::Internet,
+            "external.internet",
+            "external",
+            "Internet",
+        );
+        internet.is_internet_exposed = true;
+        let vm = SecurityNode::hardened_default(
+            "vm-1",
+            SecurityNodeKind::ComputeWorkload,
+            "Microsoft.Compute/virtualMachines",
+            "rg",
+            "vm-1",
+        );
+        let mut kv = SecurityNode::hardened_default(
+            "kv-priv",
+            SecurityNodeKind::KeyVault,
+            "Microsoft.KeyVault/vaults",
+            "rg",
+            "kv-priv",
+        );
+        kv.is_crown_jewel = true;
+        snap.nodes = vec![internet, vm, kv];
+        snap.edges = vec![
+            SecurityEdge {
+                from: String::from("internet"),
+                to: String::from("vm-1"),
+                relation: SecurityRelation::ExposesToInternet,
+                detail: String::from("web"),
+                port: Some(443),
+                privilege_level: String::from("public"),
+            },
+            SecurityEdge {
+                from: String::from("vm-1"),
+                to: String::from("kv-priv"),
+                relation: SecurityRelation::CanReadSecret,
+                detail: String::from("MI"),
+                port: Some(443),
+                privilege_level: String::from("reader"),
+            },
+        ];
+        let invs = evaluate_security_invariants(&SecurityInvariantDsl::default(), &snap);
+        assert!(invs.iter().any(|r| r.invariant_id == "INV-01" && r.violated));
     }
 }

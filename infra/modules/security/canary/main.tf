@@ -22,9 +22,15 @@ variable "canary_secret_name" {
   default     = "canary-decoy-prod-master-key"
 }
 
+resource "random_password" "canary_secret_value" {
+  length           = 40
+  special          = true
+  override_special = "-_"
+}
+
 resource "azurerm_key_vault_secret" "canary_secret" {
   name         = var.canary_secret_name
-  value        = "fdai-honeytoken-do-not-use"
+  value        = random_password.canary_secret_value.result
   key_vault_id = var.key_vault_id
   content_type = "text/plain"
 

@@ -1,6 +1,13 @@
 <policies>
   <inbound>
     <base />
+    <choose>
+      <when condition="@(context.Request.Headers.GetValueOrDefault(&quot;Content-Length&quot;, &quot;0&quot;).As&lt;int&gt;() &gt; 1048576)">
+        <return-response>
+          <set-status code="413" reason="Payload Too Large" />
+        </return-response>
+      </when>
+    </choose>
     <validate-jwt header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Unauthorized">
       <openid-config url="https://login.microsoftonline.com/${tenant_id}/v2.0/.well-known/openid-configuration" />
       <audiences>
@@ -10,6 +17,11 @@
         <issuer>https://login.microsoftonline.com/${tenant_id}/v2.0</issuer>
         <issuer>https://sts.windows.net/${tenant_id}/</issuer>
       </issuers>
+      <required-claims>
+        <claim name="tid" match="any">
+          <value>${tenant_id}</value>
+        </claim>
+      </required-claims>
     </validate-jwt>
     <azure-openai-token-limit counter-key="@(context.Request.IpAddress)" tokens-per-minute="60000" estimate-prompt-tokens="true" />
     <llm-content-safety backend-id="content-safety-backend" shield-prompt="true">

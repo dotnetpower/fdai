@@ -82,6 +82,47 @@ resource "azurerm_subscription_policy_assignment" "deny_public_network_access" {
   enforce              = true
 }
 
+resource "azurerm_policy_definition" "deny_public_ip_and_shared_key" {
+  name         = "fdai-deny-public-ip-and-storage-shared-key"
+  policy_type  = "Custom"
+  mode         = "Indexed"
+  display_name = "FDAI: Deny Public IP Addresses and Storage Shared Key Access"
+
+  policy_rule = jsonencode({
+    if = {
+      anyOf = [
+        {
+          field  = "type"
+          equals = "Microsoft.Network/publicIPAddresses"
+        },
+        {
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Storage/storageAccounts"
+            },
+            {
+              field     = "Microsoft.Storage/storageAccounts/allowSharedKeyAccess"
+              notEquals = false
+            }
+          ]
+        }
+      ]
+    }
+    then = {
+      effect = "Deny"
+    }
+  })
+}
+
+resource "azurerm_subscription_policy_assignment" "deny_public_ip_and_shared_key" {
+  name                 = "fdai-deny-pip-shkey"
+  subscription_id      = var.subscription_id
+  policy_definition_id = azurerm_policy_definition.deny_public_ip_and_shared_key.id
+  location             = var.location
+  enforce              = true
+}
+
 resource "azurerm_subscription_policy_assignment" "deny_kv_purge_protection" {
   name                 = "fdai-deny-kv-purge"
   subscription_id      = var.subscription_id

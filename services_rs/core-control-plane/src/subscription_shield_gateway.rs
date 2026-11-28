@@ -12,7 +12,8 @@ use fdai_contracts::subscription_security::{
     SubscriptionSecuritySnapshot,
 };
 use fdai_domain_core::subscription_security_shield::{
-    evaluate_subscription_defense, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
+    evaluate_security_invariants, evaluate_subscription_defense, simulate_counterfactual_compromise,
+    SecurityInvariantDsl, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT, TRUST_TIER_A4_DIGEST,
 };
 use fdai_http_runtime::axum::{
@@ -31,6 +32,8 @@ pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
 pub const MAX_SHIELD_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TRACKED_SUBSCRIPTIONS: usize = 256;
 pub const MAX_DISPATCH_RECEIPTS: usize = 512;
+pub const MAX_COOLDOWNS_PER_SUBSCRIPTION: usize = 1_024;
+pub const MAX_BUNDLE_RESOURCES: usize = 2_000;
 
 const EMBEDDED_ATTACK_PATH_CATALOG_JSON: &str =
     include_str!("../../../config/subscription-security-attack-paths.json");
@@ -115,6 +118,8 @@ pub struct ShieldEvaluationResponse {
     pub dispatch_receipts: Vec<NotificationDispatchReceipt>,
     pub hil_escalated_count: usize,
     pub delivered_count: usize,
+    pub invariant_violations_count: usize,
+    pub counterfactual_blast_nodes: usize,
 }
 
 #[derive(Default)]
@@ -619,6 +624,13 @@ fn evaluate_and_record(
     }
 
     let assessment = evaluate_subscription_defense(&snapshot);
+    let invariant_dsl = SecurityInvariantDsl::default();
+    let invariant_violations_count = evaluate_security_invariants(&invariant_dsl, &snapshot)
+        .into_iter()
+        .filter(|r| r.violated)
+        .count();
+    let counterfactual_blast_nodes =
+        simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(
         &snapshot.subscription_id,
         snapshot.observed_at_ms,
@@ -643,6 +655,17 @@ fn evaluate_and_record(
             .or_default();
         for alert in &assessment.notifications {
             if alert.should_deliver_now {
+                if cd_map.len() >= MAX_COOLDOWNS_PER_SUBSCRIPTION
+                    && !cd_map.contains_key(&alert.dedup_key)
+                {
+                    if let Some(oldest_cd) = cd_map
+                        .iter()
+                        .min_by_key(|(_, ts)| *ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        cd_map.remove(&oldest_cd);
+                    }
+                }
                 cd_map.insert(alert.dedup_key.clone(), snapshot.observed_at_ms);
             }
         }
@@ -662,6 +685,8 @@ fn evaluate_and_record(
         dispatch_receipts: receipts,
         hil_escalated_count,
         delivered_count,
+        invariant_violations_count,
+        counterfactual_blast_nodes,
     })
 }
 
@@ -698,6 +723,16 @@ async fn handle_project_azure(
 ) -> Response {
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
+    }
+    if bundle.resources.len() > MAX_BUNDLE_RESOURCES
+        || bundle.role_bindings.len() > MAX_BUNDLE_RESOURCES
+        || bundle.nsg_exposures.len() > MAX_BUNDLE_RESOURCES
+        || bundle.activity_signals.len() > MAX_BUNDLE_RESOURCES
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "telemetry bundle exceeds maximum bounded item cap" }),
+        );
     }
     let snap = project_azure_inventory_to_snapshot(&bundle);
     match evaluate_and_record(&state, snap, bundle.available_channels.as_deref()) {
@@ -828,6 +863,99 @@ async fn handle_collect_live(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct McpAuditRequest {
+    tool_name: String,
+    description: String,
+    json_schema: String,
+    previous_approved_sha256: Option<String>,
+    oauth_auth_url: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct TaintCheckRequest {
+    untrusted_external: bool,
+    input_text: String,
+    candidate_output: String,
+}
+
+async fn handle_eventgrid_delta(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(events): Json<Value>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let signals = crate::subscription_shield_collector::parse_eventgrid_delta(&events, 0);
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "signals_detected": signals.len(),
+            "signals": signals,
+            "autonomy_mode": SHADOW_AUTONOMY_MODE,
+        }),
+    )
+}
+
+async fn handle_mcp_audit(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<McpAuditRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let v = crate::ai_mcp_and_rule_evolution::mcp_tool_pin_sha256(
+        &req.tool_name,
+        &req.description,
+        &req.json_schema,
+        req.previous_approved_sha256.as_deref(),
+        req.oauth_auth_url.as_deref(),
+    );
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "tool_name": v.tool_name,
+            "pinned_sha256": v.pinned_sha256,
+            "rug_pull_detected": v.rug_pull_detected,
+            "approval_invalidated": v.approval_invalidated,
+            "poisoning_indicators": v.poisoning_indicators,
+            "oauth_url_safe": v.oauth_url_safe,
+        }),
+    )
+}
+
+async fn handle_taint_check(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Json(req): Json<TaintCheckRequest>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    let origin = if req.untrusted_external {
+        crate::ai_mcp_and_rule_evolution::InputTrustOrigin::UntrustedExternalEmail
+    } else {
+        crate::ai_mcp_and_rule_evolution::InputTrustOrigin::VerifiedOperator
+    };
+    let v = crate::ai_mcp_and_rule_evolution::prompt_taint_guard(
+        &[origin],
+        &req.input_text,
+        &req.candidate_output,
+    );
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "tainted": v.tainted,
+            "write_tools_allowed": v.write_tools_allowed,
+            "exfil_urls_blocked": v.exfil_urls_blocked,
+            "injection_markers_found": v.injection_markers_found,
+            "reason_ko": v.reason_ko,
+        }),
+    )
+}
+
 pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -> Router {
     Router::new()
         .route("/api/v1/security/subscription-shield/catalog", get(handle_catalog))
@@ -839,6 +967,18 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
         .route(
             "/api/v1/security/subscription-shield/collect-live/{subscription_id}",
             post(handle_collect_live),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/eventgrid-delta",
+            post(handle_eventgrid_delta),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/mcp-audit",
+            post(handle_mcp_audit),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/taint-check",
+            post(handle_taint_check),
         )
         .route(
             "/api/v1/security/subscription-shield/assessments/{subscription_id}",

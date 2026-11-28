@@ -1163,7 +1163,28 @@ pub fn evaluate_subscription_defense(
     snapshot: &SubscriptionSecuritySnapshot,
 ) -> SubscriptionDefenseAssessment {
     // Evidence-governed abstention gate (FDAI Principle 6): never claim a subscription is safe
-    // when inventory is empty or evidence freshness violates its bound.
+    // when schema_version is unsupported, inventory is empty, or freshness violates its bound.
+    if snapshot.schema_version != SUBSCRIPTION_SECURITY_SCHEMA_VERSION {
+        return SubscriptionDefenseAssessment {
+            schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
+            subscription_id: snapshot.subscription_id.clone(),
+            observed_at_ms: snapshot.observed_at_ms,
+            evaluated_resources: snapshot.nodes.len(),
+            evaluated_edges: snapshot.edges.len(),
+            evaluated_signals: snapshot.activity_signals.len(),
+            attack_paths: Vec::new(),
+            choke_points: Vec::new(),
+            notifications: Vec::new(),
+            defense_score_100: 0,
+            posture_grade: String::from("ABSTAINED"),
+            stale_evidence_abstained: true,
+            abstention_reason: Some(format!(
+                "unsupported_schema_version: received `{}` expected `{}`",
+                snapshot.schema_version, SUBSCRIPTION_SECURITY_SCHEMA_VERSION
+            )),
+        };
+    }
+
     if snapshot.nodes.is_empty() {
         return SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),

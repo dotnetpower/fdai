@@ -641,10 +641,16 @@ pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<Security
         let kind_opt = if op.contains("logic/workflows/write")
             || op.contains("automation/automationaccounts/runbooks/write")
             || op.contains("virtualmachines/runcommand")
+            || op.contains("virtualmachines/extensions/write")
             || op.contains("hybridcompute/machines/extensions/write")
             || op.contains("storageaccounts/encryptionscopes/write")
+            || op.contains("storageaccounts/listkeys")
+            || op.contains("networksecuritygroups/securityrules/write")
+            || op.contains("listclusteradmincredential")
         {
             Some((ActivitySignalKind::RbacEscalation, 410_u32))
+        } else if op.contains("keyvault/vaults/purge") || op.contains("keyvault/vaults/delete") {
+            Some((ActivitySignalKind::KeyVaultMassSecretRead, 500_u32))
         } else if op.contains("authorization/locks/delete") {
             Some((ActivitySignalKind::ResourceLockDeleted, 470_u32))
         } else if op.contains("authorization/policyassignments/delete") {
@@ -707,17 +713,28 @@ pub fn parse_entra_signin_and_audit_logs(
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        let auth_req = row
+            .get("authenticationRequirement")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let risk_detail = row
+            .get("riskEventTypes")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
         let hit = if auth_proto.eq_ignore_ascii_case("deviceCode") {
             Some((
                 ActivitySignalKind::RbacEscalation,
                 460_u32,
                 "Entra deviceCode authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
             ))
-        } else if asn_mismatch {
+        } else if asn_mismatch || risk_detail.contains("anonymousipaddress") {
             Some((
                 ActivitySignalKind::AnomalousOutboundExfiltration,
                 440_u32,
-                "Entra session token/PRT ASN mismatch replay detected (AiTM/Infostealer)",
+                "Entra session token/PRT ASN mismatch or anonymous IP replay detected (AiTM/Infostealer)",
             ))
         } else if activity.contains("set domain authentication")
             || activity.contains("federated domain")
@@ -727,7 +744,11 @@ pub fn parse_entra_signin_and_audit_logs(
                 500_u32,
                 "Entra tenant federated domain modified (Golden SAML backdoor risk)",
             ))
-        } else if activity.contains("consent to application")
+        } else if activity.contains("register device")
+            || activity.contains("legacygraphapi")
+            || activity.contains("directory synchronization")
+            || auth_req.contains("singlefactor")
+            || activity.contains("consent to application")
             || activity.contains("add service principal credentials")
             || activity.contains("reset user authentication method")
             || is_break_glass
@@ -735,7 +756,7 @@ pub fn parse_entra_signin_and_audit_logs(
             Some((
                 ActivitySignalKind::RbacEscalation,
                 430_u32,
-                "High-risk Entra identity/OAuth/MFA/Break-Glass event",
+                "High-risk Entra identity/device-reg/legacy-graph/singleFactor/OAuth/MFA/Break-Glass event",
             ))
         } else {
             None
@@ -802,6 +823,46 @@ pub fn parse_connected_systems_telemetry(payload: &Value) -> Vec<ReadOnlyProbeFi
                     detail: format!("High-risk 3rd-party SaaS OAuth grant scopes `{scope}`"),
                 });
             }
+        }
+    }
+    findings
+}
+
+/// Dangling DNS / Subdomain Takeover read-only verifier (`PLAN-018`, `HACK-24`, `RT-SEC-20`).
+/// Cross-checks Azure DNS CNAME targets pointing at Azure-managed suffixes against owned resource FQDNs.
+#[must_use]
+pub fn audit_dangling_dns_records(
+    cname_records: &[(String, String)],
+    owned_azure_fqdns: &BTreeSet<String>,
+) -> Vec<ReadOnlyProbeFinding> {
+    let azure_takeover_suffixes = [
+        ".azurewebsites.net",
+        ".blob.core.windows.net",
+        ".cloudapp.azure.com",
+        ".trafficmanager.net",
+        ".azurefd.net",
+        ".azurecontainerapps.io",
+        ".azure-api.net",
+    ];
+    let owned_norm: BTreeSet<String> = owned_azure_fqdns
+        .iter()
+        .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
+        .collect();
+    let mut findings = Vec::new();
+    for (record_name, target_fqdn) in cname_records {
+        let norm_target = target_fqdn.trim().trim_end_matches('.').to_ascii_lowercase();
+        let is_azure_managed = azure_takeover_suffixes
+            .iter()
+            .any(|sfx| norm_target.ends_with(sfx));
+        if is_azure_managed && !owned_norm.contains(&norm_target) {
+            findings.push(ReadOnlyProbeFinding {
+                probe_kind: String::from("danglingDnsAudit"),
+                target_id: record_name.clone(),
+                exposed: true,
+                detail: format!(
+                    "Dangling Azure CNAME `{record_name}` -> `{norm_target}` not owned by active subscription resources"
+                ),
+            });
         }
     }
     findings

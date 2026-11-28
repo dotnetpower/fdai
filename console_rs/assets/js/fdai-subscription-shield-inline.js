@@ -78,6 +78,11 @@
         headers: { Accept: "application/json" },
         signal: ctrl.signal,
       });
+      if (res.status === 429 || res.status === 503) {
+        const retryHdr = Number(res.headers.get("Retry-After") || "0");
+        const backoffMs = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr * 1000 : 15000;
+        return { measurement_status: "not-measured", error: `HTTP ${res.status}`, backoffMs };
+      }
       if (!res.ok) return { measurement_status: "not-measured", error: `HTTP ${res.status}` };
       return await res.json();
     } catch (err) {

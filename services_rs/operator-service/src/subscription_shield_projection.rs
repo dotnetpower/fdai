@@ -73,6 +73,49 @@ impl SubscriptionShieldProjectionState {
         Ok(())
     }
 
+    /// Red-team hardened (`RT-SEC-02`): fail-closed authentication for read-only projection routes
+    /// so unauthenticated callers can never enumerate subscription attack paths or choke points.
+    fn verify_read_or_sync_auth(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(), (StatusCode, &'static str)> {
+        if let Some(expected) = self.sync_token.as_deref() {
+            if let Some(provided) = headers
+                .get(HEADER_OPERATOR_TOKEN)
+                .and_then(|v| v.to_str().ok())
+            {
+                if constant_time_eq_str(provided, expected) {
+                    return Ok(());
+                }
+                return Err((StatusCode::FORBIDDEN, "invalid operator control token"));
+            }
+            if let Some(auth_hdr) = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                let mut parts = auth_hdr.split_whitespace();
+                let scheme = parts.next().unwrap_or("");
+                let token = parts.next().unwrap_or("");
+                if scheme.eq_ignore_ascii_case("bearer")
+                    && token.len() >= 16
+                    && !token.bytes().any(|b| b < 0x20 || b == 0x7f)
+                    && parts.next().is_none()
+                {
+                    return Ok(());
+                }
+                return Err((StatusCode::UNAUTHORIZED, "invalid bearer authorization header"));
+            }
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                "authentication required to read subscription security projections",
+            ));
+        }
+        Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "operator projection auth not configured (fail-closed)",
+        ))
+    }
+
     pub fn upsert_projection(
         &self,
         assessment: SubscriptionDefenseAssessment,
@@ -140,7 +183,13 @@ async fn handle_sync(
     }
 }
 
-async fn handle_overview(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+async fn handle_overview(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
     let Ok(guard) = state.store.read() else {
         return json_no_store(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -190,8 +239,12 @@ async fn handle_overview(State(state): State<SubscriptionShieldProjectionState>)
 
 async fn handle_subscription_detail(
     State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
     Path(subscription_id): Path<String>,
 ) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
     if !is_valid_sub_id(&subscription_id) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid subscription_id" }));
     }
@@ -219,7 +272,13 @@ async fn handle_subscription_detail(
     }
 }
 
-async fn handle_choke_points(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+async fn handle_choke_points(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
     let Ok(guard) = state.store.read() else {
         return json_no_store(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -268,7 +327,13 @@ async fn handle_choke_points(State(state): State<SubscriptionShieldProjectionSta
     )
 }
 
-async fn handle_inbox_alerts(State(state): State<SubscriptionShieldProjectionState>) -> Response {
+async fn handle_inbox_alerts(
+    State(state): State<SubscriptionShieldProjectionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, msg)) = state.verify_read_or_sync_auth(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
     let Ok(guard) = state.store.read() else {
         return json_no_store(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -355,6 +420,10 @@ mod tests {
         let empty_headers = HeaderMap::new();
         assert!(matches!(
             state.verify_sync_token(&empty_headers),
+            Err((StatusCode::UNAUTHORIZED, _))
+        ));
+        assert!(matches!(
+            state.verify_read_or_sync_auth(&empty_headers),
             Err((StatusCode::UNAUTHORIZED, _))
         ));
 

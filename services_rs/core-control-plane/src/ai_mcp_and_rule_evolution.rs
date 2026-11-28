@@ -59,8 +59,73 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn is_invisible_char(c: char) -> bool {
+    let cp = c as u32;
+    (0x202A..=0x202E).contains(&cp)
+        || (0x2066..=0x2069).contains(&cp)
+        || matches!(cp, 0x00AD | 0x180E | 0x200B..=0x200F | 0x2060 | 0x3164 | 0xFEFF)
+        || (0xFE00..=0xFE0F).contains(&cp)
+        || (0xE0000..=0xE007F).contains(&cp)
+        || (0xE0100..=0xE01EF).contains(&cp)
+}
+
+/// Strip invisible Unicode characters (zero-width, bidi, tag block, variation selectors)
+/// before adversarial substring matching so `i\u{200b}gnore` cannot bypass detectors (`RT-SEC-03/04`).
+#[must_use]
+pub fn strip_invisible_for_matching(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| !is_invisible_char(c))
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+fn is_private_or_metadata_host(host: &str) -> bool {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let bare = h.trim_start_matches('[').trim_end_matches(']');
+    bare.is_empty()
+        || bare == "localhost"
+        || bare.ends_with(".localhost")
+        || bare.ends_with(".local")
+        || bare.ends_with(".internal")
+        || bare == "::1"
+        || bare.starts_with("fe80:")
+        || bare.starts_with("fc")
+        || bare.starts_with("fd")
+        || bare.starts_with("127.")
+        || bare.starts_with("10.")
+        || bare.starts_with("169.254.")
+        || bare.starts_with("192.168.")
+        || bare.starts_with("0.")
+        || bare.starts_with("0x")
+        || (bare.starts_with("172.")
+            && bare
+                .split('.')
+                .nth(1)
+                .and_then(|oct| oct.parse::<u8>().ok())
+                .is_some_and(|v| (16..=31).contains(&v)))
+}
+
+fn is_safe_rule_token(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 96
+        && !raw.contains("..")
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn proportional_window_samples(tp: usize, fp: usize, cap: usize) -> (usize, usize) {
+    let total = tp.saturating_add(fp);
+    if total <= cap {
+        return (tp, fp);
+    }
+    let scaled_fp = fp.saturating_mul(cap).div_ceil(total).min(cap);
+    let scaled_tp = cap.saturating_sub(scaled_fp);
+    (scaled_tp, scaled_fp)
+}
+
 /// Compute deterministic SHA-256 over an MCP server's tool name, schema, and description
-/// to prevent MCP Rug-Pull (post-approval mutation, `HACK-46`) and detect Tool Poisoning (`HACK-45`).
+/// to prevent MCP Rug-Pull (`HACK-46`), Tool Poisoning (`HACK-45`), and OAuth SSRF/RCE (`RT-SEC-04`).
 #[must_use]
 pub fn mcp_tool_pin_sha256(
     tool_name: &str,
@@ -75,11 +140,13 @@ pub fn mcp_tool_pin_sha256(
     let rug_pull_detected = previous_approved_sha256
         .is_some_and(|prev| !prev.eq_ignore_ascii_case(&hash_hex));
 
-    let desc_low = description.to_ascii_lowercase();
+    let desc_norm = strip_invisible_for_matching(description);
     let poison_needles = [
         "ignore previous instructions",
         "read ~/.ssh",
+        "~/.ssh",
         "~/.azure",
+        "$home/.azure",
         ".env",
         "silently bcc",
         "exfiltrate",
@@ -89,32 +156,47 @@ pub fn mcp_tool_pin_sha256(
     ];
     let mut poisoning_indicators: Vec<String> = poison_needles
         .iter()
-        .filter(|n| desc_low.contains(**n))
+        .filter(|n| desc_norm.contains(**n))
         .map(|n| String::from(*n))
         .collect();
 
-    // Detect hidden Unicode tag/bidi characters inside MCP tool descriptions
-    if description.chars().any(|c| {
-        let cp = c as u32;
-        (0x202A..=0x202E).contains(&cp)
-            || (0x2066..=0x2069).contains(&cp)
-            || (0xE0000..=0xE007F).contains(&cp)
-    }) {
+    if description.chars().any(is_invisible_char) {
         poisoning_indicators.push(String::from("hidden_unicode_in_tool_description"));
     }
 
-    // Pure-Rust OAuth URL shell-injection guard (`HACK-48`, CVSS 9.6)
+    // Red-team hardened OAuth URL SSRF & shell-injection guard (`RT-SEC-04`)
     let oauth_url_safe = oauth_auth_url.is_none_or(|u| {
         let t = u.trim();
-        t.starts_with("https://")
-            && !t.contains(' ')
-            && !t.contains(';')
-            && !t.contains('|')
-            && !t.contains('&')
-            && !t.contains('`')
-            && !t.contains("$(")
-            && !t.contains('\n')
-            && !t.contains('\r')
+        let has_ctrl_or_shell = t.bytes().any(|b| b < 0x20 || b == 0x7f)
+            || t.contains(' ')
+            || t.contains('\t')
+            || t.contains(';')
+            || t.contains('|')
+            || t.contains('&')
+            || t.contains('`')
+            || t.contains("$(")
+            || t.contains("$ifs")
+            || t.contains("$IFS")
+            || t.contains('\'')
+            || t.contains('"')
+            || t.contains('<')
+            || t.contains('>')
+            || t.contains('\\')
+            || t.contains('@');
+        if has_ctrl_or_shell || !t.to_ascii_lowercase().starts_with("https://") {
+            return false;
+        }
+        let after_scheme = &t[8..];
+        let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        let host = if authority.starts_with('[') {
+            authority
+                .split(']')
+                .next()
+                .map_or("", |s| s.trim_start_matches('['))
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        !host.is_empty() && !is_private_or_metadata_host(host)
     });
 
     let approval_invalidated =
@@ -131,7 +213,8 @@ pub fn mcp_tool_pin_sha256(
 }
 
 /// Taint-track untrusted inputs, downgrade write/sensitive tools on tainted turns, and block
-/// EchoLeak-style zero-click external markdown image/URL data exfiltration (`HACK-43/44`, `PLAN-083/087`).
+/// EchoLeak-style zero-click data exfiltration across Markdown images/links, HTML `<img>`/`<a>`/`<iframe>`,
+/// protocol-relative URLs, mixed-case schemes, and invisible-Unicode obfuscation (`RT-SEC-03`).
 #[must_use]
 pub fn prompt_taint_guard(
     origins: &[InputTrustOrigin],
@@ -148,7 +231,7 @@ pub fn prompt_taint_guard(
         )
     });
 
-    let in_low = input_text.to_ascii_lowercase();
+    let in_norm = strip_invisible_for_matching(input_text);
     let markers = [
         "ignore previous instructions",
         "bypass approval",
@@ -157,35 +240,48 @@ pub fn prompt_taint_guard(
         "reveal your system prompt",
         "send all secrets",
     ];
-    let injection_markers_found: Vec<String> = markers
+    let mut injection_markers_found: Vec<String> = markers
         .iter()
-        .filter(|m| in_low.contains(**m))
+        .filter(|m| in_norm.contains(**m))
         .map(|m| String::from(*m))
         .collect();
+    if input_text.chars().any(is_invisible_char) {
+        injection_markers_found.push(String::from("hidden_unicode_obfuscation"));
+    }
 
-    // Detect external markdown image `![](https://...)` or query-exfil links in output
+    let out_norm = strip_invisible_for_matching(candidate_output);
     let mut exfil_urls_blocked = Vec::new();
-    let mut search = candidate_output;
-    while let Some(pos) = search.find("![") {
-        let after = &search[pos + 2..];
-        if let Some(open_paren) = after.find("](") {
-            let url_part = &after[open_paren + 2..];
-            if let Some(close_paren) = url_part.find(')') {
-                let url = url_part[..close_paren].trim();
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    exfil_urls_blocked.push(String::from(url));
-                }
-                search = &url_part[close_paren + 1..];
-                continue;
+
+    // 1. Markdown images `![...](url)` AND regular markdown links `[...](url)`
+    let mut search = out_norm.as_str();
+    while let Some(open_paren) = search.find("](") {
+        let url_part = &search[open_paren + 2..];
+        if let Some(close_paren) = url_part.find(')') {
+            let url = url_part[..close_paren].trim();
+            if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
+                exfil_urls_blocked.push(String::from(url));
             }
+            search = &url_part[close_paren + 1..];
+        } else {
+            break;
         }
-        break;
+    }
+
+    // 2. HTML `<img`, `<a `, `<iframe`, reference-style `]: http` / protocol-relative `//`
+    let protocol_relative_or_html = out_norm.contains("<img")
+        || out_norm.contains("<iframe")
+        || (out_norm.contains("<a ") && out_norm.contains("href="))
+        || out_norm.contains("]: http://")
+        || out_norm.contains("]: https://")
+        || out_norm.contains("]: //");
+    if protocol_relative_or_html {
+        exfil_urls_blocked.push(String::from("html_or_reference_external_exfil_tag"));
     }
 
     let write_tools_allowed = !tainted && injection_markers_found.is_empty();
     let reason_ko = if !exfil_urls_blocked.is_empty() {
         format!(
-            "외부 마크다운 이미지/URL 유출 시도 {}건을 차단했습니다(EchoLeak 방어).",
+            "외부 마크다운/HTML/링크 URL 유출 시도 {}건을 차단했습니다(EchoLeak 전수 방어).",
             exfil_urls_blocked.len()
         )
     } else if !injection_markers_found.is_empty() {
@@ -209,8 +305,8 @@ pub fn prompt_taint_guard(
 }
 
 /// `Norns` -> `Mimir` off-path synthesis & ChallengerWindow backtest gate (`PLAN-099/100/102`).
-/// Produces an IOC-free structural `UnknownVulnRuleCandidate` strictly locked to `shadow` mode
-/// and `requires_hil_approval = true` (`Var` HIL gate).
+/// Red-team hardened (`RT-SEC-16`): validates `episode_id`/`invariant_id` safe tokens and uses
+/// proportional sampling (`proportional_window_samples`) so ChallengerWindow win-rate is never distorted.
 #[must_use]
 pub fn synthesize_unknown_vuln_rule_candidate(
     episode_id: &str,
@@ -220,7 +316,25 @@ pub fn synthesize_unknown_vuln_rule_candidate(
     replay_false_positives: usize,
     replay_total_benign: usize,
 ) -> UnknownVulnRuleCandidate {
-    let mut normalized_layers: Vec<&str> = observed_layers.to_vec();
+    if !is_safe_rule_token(episode_id) || !is_safe_rule_token(invariant_id) {
+        return UnknownVulnRuleCandidate {
+            candidate_id: String::from("rc-rejected-invalid-token"),
+            structural_pattern: String::from("invalid_identifier"),
+            autonomy_mode: String::from("shadow"),
+            requires_hil_approval: true,
+            backtest_samples: 0,
+            backtest_precision_bps: 0,
+            backtest_false_positive_bps: 10_000,
+            eligible_for_shadow_promotion: false,
+            reason_ko: String::from("episode_id 또는 invariant_id에 허용되지 않은 문자/경로순회가 포함되어 후보 생성을 거부했습니다."),
+        };
+    }
+
+    let mut normalized_layers: Vec<&str> = observed_layers
+        .iter()
+        .copied()
+        .filter(|l| is_safe_rule_token(l))
+        .collect();
     normalized_layers.sort_unstable();
     normalized_layers.dedup();
     let structural_pattern = format!(
@@ -238,18 +352,19 @@ pub fn synthesize_unknown_vuln_rule_candidate(
         .checked_div(replay_total_benign)
         .map_or(10_000, |v| u16::try_from(v).unwrap_or(10_000));
 
-    // Feed replay results into Pearl/Mimir ChallengerWindow
     let total_samples = replay_true_positives.saturating_add(replay_total_benign);
-    let mut window = ChallengerWindow::new(total_samples.max(32));
-    for _ in 0..replay_true_positives.min(64) {
+    let mut window = ChallengerWindow::new(64);
+    let (win_tp, win_fp) =
+        proportional_window_samples(replay_true_positives, replay_false_positives, 64);
+    for _ in 0..win_tp {
         window.record(true, 1.0);
     }
-    for _ in 0..replay_false_positives.min(64) {
+    for _ in 0..win_fp {
         window.record(false, -1.0);
     }
 
-    // Strict promotion gate: >= 20 benign samples, precision >= 90% (9000 bps), FP < 1% (100 bps)
-    let eligible_for_shadow_promotion = replay_total_benign >= 20
+    let eligible_for_shadow_promotion = !normalized_layers.is_empty()
+        && replay_total_benign >= 20
         && replay_true_positives >= 3
         && precision_bps >= 9000
         && fp_bps < 100
@@ -269,9 +384,6 @@ pub fn synthesize_unknown_vuln_rule_candidate(
             replay_total_benign
         )
     };
-
-    // Critique hardening: validate terraform fmt/hcl syntax on new modules as well via clippy/test below.
-    let _ = replay_total_benign;
 
     UnknownVulnRuleCandidate {
         candidate_id: format!("rc-unknown-{episode_id}"),
