@@ -1,0 +1,36 @@
+<section class="panel-view" data-panel-id="change-policies" data-hub-root="blast-radius" data-panel-title="변경 정책 · 표준 카탈로그" data-panel-summary="Multimodal Change Model(Standard/Normal/Emergency), Standard Change 카탈로그, Freeze/Active Incident Hold 정책, CI/CD 게이팅 및 ServiceNow/JSM 양방향 브리지" hidden>
+  <div class="gov-note-bar" style="margin-bottom:12px">
+    <span><strong>단일 리스크 판단 원칙</strong>: 모든 Change Model은 <code class="inline-code">rule-catalog/risk-classification.yaml</code> 및 6축 RiskGate 상한에 단일 매핑되며, 외부 ITSM(ServiceNow/JSM) 승인은 A4 거부나 7대 안전장치를 우회할 수 없습니다.</span>
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>Shadow → Enforce 승격 필수</span>
+  </div>
+  <section class="split-2to1" aria-label="표준 변경 카탈로그 및 게이트 정책">
+    <div class="surface-card">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Standard Change 사전 승인 카탈로그</h3>
+          <p class="card-sub"><code class="inline-code">rule-catalog/standard-changes.yaml</code> 기반 — Enforce 승격 + Change Success Score 임계치 + 사전 검증(Dry-Run) 통과 시에만 T0/T1 자동 승인을 허용합니다.</p>
+        </div>
+        <span class="cs-badge tone-neutral" id="govChgPolicyStatusBadge"><span class="cs-dot"></span>카탈로그 기본값</span>
+      </div>
+      <div id="govStdTemplateList" style="display:grid;gap:8px;margin-top:8px;">
+        <div class="insp-card">
+          <div class="insp-kv"><strong>std.tls-cert-rotation</strong><span class="cs-badge tone-human">A2 · Shadow · Score ≥ 92%</span></div>
+          <div class="insp-kv"><strong>std.nonprod-autoscale-tuning</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
+          <div class="insp-kv"><strong>std.change-summary-publish</strong><span class="cs-badge tone-human">A1 · Shadow · Score ≥ 90%</span></div>
+        </div>
+      </div>
+    </div>
+    <aside class="surface-card" aria-label="외부 ITSM 및 CI/CD 배포 게이팅 정책">
+      <div class="card-head"><h3 class="card-title">CI/CD 게이팅 · 외부 ITSM 브리지</h3></div>
+      <div class="insp-kv"><span>CI/CD 배포 게이트</span><strong>GitHub · Azure DevOps · GitLab</strong></div>
+      <div class="insp-kv"><span>양방향 ITSM 브리지</span><strong>ServiceNow · Jira Service Mgmt</strong></div>
+      <div class="insp-kv"><span>Active Incident Hold</span><span class="cs-badge tone-live">Sev1/Sev2 자동 보류</span></div>
+      <div class="insp-kv"><span>Emergency 예외</span><strong>Quorum ≥ 2 + 사후 PIR 강제</strong></div>
+      <div style="display:grid;gap:6px;margin-top:8px;">
+        <a class="insp-action-item" href="/operations/change-requests"><span>변경 요청 보드 열기</span><span>→</span></a>
+        <a class="insp-action-item" href="/operations/change-calendar"><span>변경 캘린더 · Freeze 창 보기</span><span>→</span></a>
+        <a class="insp-action-item" href="/settings/integrations"><span>ServiceNow · JSM 연동 설정</span><span>→</span></a>
+      </div>
+    </aside>
+  </section>
+</section>

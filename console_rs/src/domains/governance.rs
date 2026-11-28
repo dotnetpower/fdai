@@ -308,7 +308,8 @@ fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> String {
     format!("{prefix}-{nanos}")
 }
 
-const TEMPLATE: &str = include_str!("../../templates/governance.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_GOVERNANCE;
 
 const PANELS: [&str; 14] = [
     "rules",
@@ -474,8 +475,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn page_governance(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("governance");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "governance",
         "rules",
         &state.operator_url,

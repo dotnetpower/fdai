@@ -1,0 +1,253 @@
+<section class="panel-view" data-panel-id="dashboard" data-hub-root="dashboard" data-panel-title="대시보드" data-panel-summary="에이전트 주도 Azure 구독 상시 관측, SRE·보안 리스크 감지 및 예측, 운영 거버넌스 유지 현황">
+  <div class="kpi-grid" aria-label="대시보드 핵심 지표">
+    <button type="button" class="kpi-card" data-drawer-item-id="kpi:resources" data-drawer-title="대시보드 · 관측 중인 Azure 리소스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 커버리지 99.2%" data-drawer-facts="지표|관측 중인 Azure 리소스;현재 값|2,213개;상태|커버리지 99.2%;상태 변경|1,284건;수집 지연|3개 (미관측 14개 분리)" data-drawer-body="3개 Azure 구독에서 2,213개 리소스를 상시 관측합니다. 미관측 14개는 0이나 정상으로 합산하지 않고 별도 분리해 관리합니다." data-drawer-href="/overview/dashboard-v2" data-drawer-href-label="리소스 현황 맵으로 이동 →">
+      <div class="kpi-head"><span class="kpi-label">관측 중인 Azure 리소스</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
+      <div class="kpi-main"><span class="kpi-val" data-ov-kpi="resources">2,213개</span><span class="cs-badge tone-live"><span class="cs-dot"></span>커버리지 99.2%</span></div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><path d="M4 26 L30 22 L56 24 L82 16 L108 18 L134 11 L160 13 L176 8 L176 32 L4 32 Z" fill="var(--sig-live)" fill-opacity="0.14"/><polyline fill="none" stroke="var(--sig-live)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4,26 30,22 56,24 82,16 108,18 134,11 160,13 176,8"/></svg>
+      <div class="kpi-foot"><span>상태 변경 1,284건</span><span>수집 지연 3 · 미관측 14</span></div>
+    </button>
+    <button type="button" class="kpi-card" data-drawer-item-id="kpi:risks" data-drawer-title="대시보드 · 감지 · 예측된 리스크" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 사전 예측 4건" data-drawer-facts="지표|감지 · 예측된 리스크;현재 값|14건;SRE 이상·예측|6건 (사전 예측 4건);보안 취약점|8건 (치명 1 · 높음 7);정책 위반|0건" data-drawer-body="prod-aks-02 노드 풀 CPU 포화(+5m 예측)와 kv-prod-kr 방화벽 예외 만료 등 총 14건의 리스크가 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">
+      <div class="kpi-head"><span class="kpi-label">감지 · 예측된 리스크</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
+      <div class="kpi-main"><span class="kpi-val" data-ov-kpi="risks">14건</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>사전 예측 4건</span></div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" role="img" aria-label="감지·예측 리스크 누적 막대"><rect x="6" y="18" width="12" height="12" rx="2" fill="var(--sig-sre)" data-ut-title="구간 1 · SRE 이상" data-ut-val="3건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="6" y="12" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 1 · 보안 취약점" data-ut-val="1건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="26" y="15" width="12" height="15" rx="2" fill="var(--sig-sre)" data-ut-title="구간 2 · SRE 이상" data-ut-val="4건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="26" y="9" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 2 · 보안 취약점" data-ut-val="1건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="46" y="20" width="12" height="10" rx="2" fill="var(--sig-sre)" data-ut-title="구간 3 · SRE 이상" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="66" y="13" width="12" height="17" rx="2" fill="var(--sig-sre)" data-ut-title="구간 4 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="66" y="6" width="12" height="6" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 4 · 보안 취약점" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="86" y="16" width="12" height="14" rx="2" fill="var(--sig-sre)" data-ut-title="구간 5 · SRE 이상" data-ut-val="4건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="106" y="11" width="12" height="19" rx="2" fill="var(--sig-sre)" data-ut-title="구간 6 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="106" y="5" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="구간 6 · 보안 취약점" data-ut-val="2건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sec"/><rect x="126" y="14" width="12" height="16" rx="2" fill="var(--sig-sre)" data-ut-title="구간 7 · SRE 이상" data-ut-val="5건" data-ut-meta="감지 · 예측 리스크 추이" data-ut-tone="sre"/><rect x="146" y="10" width="12" height="20" rx="2" fill="var(--sig-sre)" data-ut-title="NOW · SRE 이상·예측" data-ut-val="6건" data-ut-meta="사전 예측 4건 포함" data-ut-tone="sre"/><rect x="146" y="4" width="12" height="5" rx="1.5" fill="var(--sig-sec)" data-ut-title="NOW · 보안 취약점" data-ut-val="8건" data-ut-meta="치명 1 · 높음 7" data-ut-tone="sec"/></svg>
+      <div class="kpi-foot"><span>SRE 6건</span><span>보안 취약점 8건</span></div>
+    </button>
+    <button type="button" class="kpi-card" data-drawer-item-id="kpi:human" data-drawer-title="대시보드 · 사람 확인 필요" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 99.1% 자동 처리" data-drawer-facts="지표|사람 확인 필요;현재 값|12건;승인 요청|9건 (A3 고위험 변경);긴급 검토|3건;자동 처리 완료|1,258건 (99.1%)" data-drawer-body="반복 변경 1,258건은 결정론 규칙으로 자동 처리되었고, 사람 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토하기 →">
+      <div class="kpi-head"><span class="kpi-label">사람 확인 필요</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
+      <div class="kpi-main"><span class="kpi-val" data-ov-kpi="human">12건</span><span class="cs-badge tone-human"><span class="cs-dot"></span>99.1% 자동 처리</span></div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><polyline fill="none" stroke="var(--sig-human)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4,24 28,22 52,18 76,21 100,14 124,16 148,10 174,12"/><circle cx="174" cy="12" r="3" fill="var(--sig-human)"/></svg>
+      <div class="kpi-foot"><span>승인 9 · 긴급 3</span><span>자동 1,258건</span></div>
+    </button>
+    <button type="button" class="kpi-card" data-drawer-item-id="kpi:governance" data-drawer-title="대시보드 · 운영 거버넌스 유지" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard · 정책 위반 0건" data-drawer-facts="지표|운영 거버넌스 유지;상태|정상 유지;정책 위반|0건 (허용치 = 0);활성 규칙|52개 (검증됨);자동 실행 비율|Enforce 38% · Shadow 62%" data-drawer-body="모든 승격 게이트에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 승격됩니다." data-drawer-href="/overview/control-assurance" data-drawer-href-label="안전 통제 현황 보기 →">
+      <div class="kpi-head"><span class="kpi-label">운영 거버넌스 유지</span><svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></div>
+      <div class="kpi-main"><span class="kpi-val">정상 유지</span><span class="cs-badge tone-live"><span class="cs-dot"></span>정책 위반 0건</span></div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" aria-hidden="true"><path d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12 L176 32 L4 32 Z" fill="var(--sig-live)" fill-opacity="0.14"/><path d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12" fill="none" stroke="var(--sig-live)" stroke-width="2"/></svg>
+      <div class="kpi-foot"><span>활성 규칙 52 · 검증됨</span><span>Enforce 38%</span></div>
+    </button>
+  </div>
+  <div class="ov-dash-bento" id="ovDashBento">
+  <section class="surface-card chart-panel" aria-label="실시간 에이전트 관제 흐름 및 리스크 추이">
+    <div class="card-head">
+      <div>
+        <div class="title-with-badge">
+          <h3 class="card-title">에이전트 관제 흐름 · SRE 및 보안 리스크 추이</h3>
+          <span class="cs-badge tone-live" data-stream-badge><span class="cs-dot"></span>LIVE</span>
+        </div>
+        <p class="card-desc">구독 상태 변경 중 SRE 이상과 잠재 보안 취약점을 감지·예측하고, 사람에게 꼭 필요한 알림만 전달합니다.</p>
+      </div>
+      <div class="toolbar-inline">
+        <div class="seg-group" role="tablist" aria-label="차트 보기 전환">
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-chart-mode="scatter">산점도</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-chart-mode="stacked">누적 막대</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-chart-mode="domain">도메인 분해</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="시간 범위">
+          <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="1m">1분</button>
+          <button type="button" class="seg-btn is-active" aria-pressed="true" data-chart-win="15m">15분</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="1h">1시간</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="24h">24시간</button>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm" data-chart-pause aria-pressed="false" data-ut-title="차트 갱신 일시정지 (표시만 제어)" data-ut-body="실시간 관측 차트의 화면 스크롤·갱신만 잠시 멈춥니다. 백엔드 수집과 감지는 중단되지 않습니다.">일시정지</button>
+      </div>
+    </div>
+    <div class="legend-strip">
+      <button type="button" class="legend-chip" aria-pressed="true" data-series-toggle="auto"><span class="ov-legend-glyph" style="color:var(--sig-auto)" aria-hidden="true">●</span>상태 변경 · 자동 처리</button>
+      <button type="button" class="legend-chip" aria-pressed="true" data-series-toggle="sre"><span class="ov-legend-glyph" style="color:var(--sig-sre)" aria-hidden="true">▲</span>SRE 이상 · 예측</button>
+      <button type="button" class="legend-chip" aria-pressed="true" data-series-toggle="sec"><span class="ov-legend-glyph" style="color:var(--sig-sec)" aria-hidden="true">◆</span>잠재 보안 취약점</button>
+      <button type="button" class="legend-chip" aria-pressed="true" data-series-toggle="human"><span class="ov-legend-glyph" style="color:var(--sig-human)" aria-hidden="true">■</span>사람에게 알림</button>
+      <span class="legend-summary" data-chart-summary>표본 15m: 412건 (자동 처리 330 · SRE 42 · 보안 28 · 사람 알림 12)</span>
+    </div>
+    <div class="chart-box" data-chart-view="scatter">
+      <div class="ov-gl-stage cs-zoom-host" id="ovScatterGlStage" role="region" aria-label="실시간 에이전트 관제 흐름 WebGL 차트">
+        <canvas id="ovScatterGridCanvas" class="ov-gl-layer" aria-hidden="true"></canvas>
+        <canvas id="ovScatterWebglCanvas" class="ov-gl-layer" tabindex="0" role="img" aria-label="실시간 위험도 산점도 및 예측 구간 (WebGL)"></canvas>
+        <canvas id="ovScatterHudCanvas" class="ov-gl-layer ov-gl-hud" aria-hidden="true"></canvas>
+        <canvas id="ovScatterMinimapCanvas" class="ov-gl-minimap" aria-label="전체 시간축 이벤트 밀도 미니맵 (클릭·드래그로 구간 이동)"></canvas>
+        <button type="button" class="ov-gl-jump-pill" id="ovGlJumpLeft" hidden aria-label="이전 화면 밖 이벤트로 이동">← 이전 0건</button>
+        <button type="button" class="ov-gl-jump-pill" id="ovGlJumpRight" hidden aria-label="최신 화면 밖 이벤트로 이동">최신 0건 →</button>
+        <div class="ov-gl-zoom-hud" aria-label="시간축 확대 및 이동 제어">
+          <span class="ov-gl-ctrl-hint"><kbd>Ctrl</kbd> + 스크롤 확대 · 드래그 이동</span>
+          <span class="ov-gl-zoom-pill" id="ovGlZoomBadge">1.0×</span>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomOut" aria-label="시간축 축소" data-ut-title="시간축 축소 (조회 전용)" data-ut-body="관제 흐름 차트의 시간축 확대 배율을 한 단계 줄입니다.">−</button>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomIn" aria-label="시간축 확대" data-ut-title="시간축 확대 (조회 전용)" data-ut-body="관제 흐름 차트의 시간축을 확대해 이벤트 간격을 자세히 봅니다.">+</button>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomReset" aria-label="시간축 1배 초기화" hidden data-ut-title="확대 배율 초기화 (화면 보기만 복원)" data-ut-body="차트 시간축 확대·이동 상태만 기본 1.0× 보기로 되돌립니다.">초기화</button>
+        </div>
+        <div class="ov-gl-loading" id="ovGlLoadingOverlay" role="status" aria-live="polite" hidden>
+          <span class="ov-gl-spinner" aria-hidden="true"></span>
+          <span id="ovGlLoadingText">실시간 관측 데이터를 불러오는 중...</span>
+        </div>
+        <div class="cs-zoom-hint-layer" id="ovGlWheelHint" aria-hidden="true">
+          <div class="cs-zoom-hint-pill"><kbd>Ctrl</kbd> + 스크롤로 시간축을 확대·축소할 수 있습니다</div>
+        </div>
+      </div>
+      <button type="button" id="ovGlDrawerProxy" hidden aria-hidden="true"></button>
+      <svg class="main-chart-svg ov-svg-crosshair-host" id="ovScatterSvg" viewBox="0 0 820 232" preserveAspectRatio="xMidYMid meet" role="img" aria-label="실시간 위험도 산점도 및 예측 구간" hidden>
+        <defs>
+          <pattern id="forecastHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="var(--sig-live)" stroke-opacity="0.14" stroke-width="1.5"/>
+          </pattern>
+        </defs>
+        <rect x="640" y="18" width="160" height="176" fill="url(#forecastHatch)"/>
+        <line x1="44" y1="194" x2="800" y2="194" stroke="var(--cs-hairline)"/>
+        <line x1="44" y1="150" x2="800" y2="150" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <line x1="44" y1="106" x2="800" y2="106" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <line x1="44" y1="62" x2="800" y2="62" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <line x1="44" y1="18" x2="800" y2="18" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <text x="36" y="198" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">0</text>
+        <text x="36" y="154" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">25</text>
+        <text x="36" y="110" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">50</text>
+        <text x="36" y="66" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">75</text>
+        <text x="36" y="22" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">100</text>
+        <line x1="640" y1="18" x2="640" y2="194" stroke="var(--sig-live)" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="648" y="34" fill="var(--sig-live-text)" font-size="12" font-weight="600">NOW · 에이전트 예측 (+5m)</text>
+        <g data-series-group="auto">
+          <circle class="scatter-pt" cx="76" cy="172" r="4" fill="var(--sig-auto)" tabindex="0" data-tip-text="19:27 · 자동 처리 · prod-gw-kr 정상 트래픽 변동 (위험도 14)"/>
+          <circle class="scatter-pt" cx="102" cy="164" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:28 · 자동 처리 · aks-node-04 파드 재스케줄링 확인 (위험도 18)"/>
+          <circle class="scatter-pt" cx="136" cy="158" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:29 · 자동 처리 · redis-cache 일시 지연 자동 복구 (위험도 21)"/>
+          <circle class="scatter-pt" cx="172" cy="146" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:30 · 자동 처리 · prod-aks-02 표준 자동 확장 확인 (위험도 28)"/>
+          <circle class="scatter-pt" cx="212" cy="170" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:31 · 자동 처리 · blob-audit 스냅샷 동기화 완료 (위험도 15)"/>
+          <circle class="scatter-pt" cx="250" cy="154" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:32 · 자동 처리 · nsg-web 기준선 일치 확인 (위험도 23)"/>
+          <circle class="scatter-pt" cx="298" cy="162" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:33 · 자동 처리 · orders-api 헬스체크 회복 (위험도 19)"/>
+          <circle class="scatter-pt" cx="344" cy="148" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:34 · 자동 처리 · billing-worker 큐 처리 완료 (위험도 27)"/>
+          <circle class="scatter-pt" cx="392" cy="160" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:35 · 자동 처리 · kr-central-redis 지연 정상화 (위험도 20)"/>
+          <circle class="scatter-pt" cx="442" cy="144" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:37 · 자동 처리 · cert-monitor 정상 갱신 확인 (위험도 29)"/>
+          <circle class="scatter-pt" cx="496" cy="152" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:38 · 자동 처리 · telemetry-ingest 백프레셔 회복 (위험도 24)"/>
+          <circle class="scatter-pt" cx="556" cy="164" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:39 · 자동 처리 · prod-gw-kr TLS 세션 갱신 (위험도 18)"/>
+          <circle class="scatter-pt" cx="606" cy="148" r="4" fill="var(--sig-auto)" tabindex="-1" data-tip-text="19:40 · 자동 처리 · aks-batch-pool 유휴 축소 확인 (위험도 26)"/>
+        </g>
+        <g data-series-group="sre">
+          <circle class="scatter-pt" cx="192" cy="118" r="5.2" fill="var(--sig-sre)" tabindex="-1" data-tip-text="19:31 · SRE 이상 · prod-aks-02 CPU 급증 추세 감지 (위험도 44)"/>
+          <circle class="scatter-pt" cx="272" cy="108" r="5.2" fill="var(--sig-sre)" tabindex="-1" data-tip-text="19:33 · SRE 이상 · pg-orders-kr 연결 풀 72% 도달 (위험도 50)"/>
+          <circle class="scatter-pt" cx="364" cy="94" r="5.5" fill="var(--sig-sre)" tabindex="-1" data-tip-text="19:35 · SRE 이상 · orders-api P95 지연 340ms (위험도 58)"/>
+          <circle class="scatter-pt" cx="478" cy="86" r="5.5" fill="var(--sig-sre)" tabindex="-1" data-tip-text="19:38 · SRE 이상 · pg-orders-kr 연결 풀 78% 접근 (위험도 62)"/>
+          <circle class="scatter-pt" cx="584" cy="82" r="5.5" fill="var(--sig-sre)" tabindex="-1" data-tip-text="19:40 · SRE 이상 · prod-aks-02 OOMKill 재발 조짐 (위험도 65)"/>
+          <g class="forecast-marker" tabindex="0" role="button" aria-label="SRE 포화 예측 +5분 상세 보기" data-tip-text="SRE 포화 예측 (+5m) · 최근 추세 가중(EWMA) + 14일 주기 대조 기반 (위험도 72)" data-ut-title="SRE 포화 예측 (+5m) · prod-aks-02" data-ut-val="위험도 72" data-ut-body="최근 추세 가중(EWMA) + 14일 주기 대조 기반 · 노드 풀 CPU 85% 도달 예측" data-ut-meta="클릭하여 예측 상세 및 대응 조치 열기" data-ut-tone="sre" data-drawer-title="SRE 포화 예측 (+5m) · prod-aks-02" data-drawer-meta="최근 추세 가중(EWMA) + 14일 주기 대조" data-drawer-facts="대상|prod-aks-02 (AKS);예측 시각|+5분;예상 상태|노드 풀 CPU 85% 임계 도달;권장 조치|사전 확장 승인 요청 검토" data-drawer-body="prod-aks-02 노드 풀 CPU 추세가 5분 내 85% 임계선에 도달할 것으로 예측되었습니다. 사전 확장 제안 초안이 준비되어 있습니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면에서 보기 →">
+            <circle cx="702" cy="76" r="13" fill="transparent" stroke="var(--sig-sre)" stroke-dasharray="3 2" stroke-width="1.4" pointer-events="all" data-ut-title="SRE 포화 예측 (+5m) · prod-aks-02" data-ut-val="위험도 72" data-ut-body="최근 추세 가중(EWMA) + 14일 주기 대조 기반 · 노드 풀 CPU 85% 도달 예측" data-ut-meta="클릭하여 예측 상세 및 대응 조치 열기" data-ut-tone="sre"/>
+            <polygon points="702,69 709,76 702,83 695,76" fill="var(--sig-sre)" pointer-events="none" data-ut-title="SRE 포화 예측 (+5m) · prod-aks-02" data-ut-tone="sre"/>
+            <text x="702" y="102" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12" pointer-events="none">SRE 예측</text>
+          </g>
+        </g>
+        <g data-series-group="sec">
+          <circle class="scatter-pt" cx="326" cy="76" r="5.8" fill="var(--sig-sec)" tabindex="-1" data-tip-text="19:34 · 보안 취약점 · kv-prod-kr 임시 IP 만료 임박 (위험도 68)"/>
+          <circle class="scatter-pt" cx="452" cy="64" r="6" fill="var(--sig-sec)" tabindex="-1" data-tip-text="19:37 · 보안 취약점 · orders-api CVE-2026-1842 탐지 (위험도 75)"/>
+          <circle class="scatter-pt" cx="568" cy="58" r="6" fill="var(--sig-sec)" tabindex="-1" data-tip-text="19:39 · 보안 취약점 · kv-prod-kr 예외 만료 초과 (위험도 78)"/>
+          <g class="forecast-marker" tabindex="0" role="button" aria-label="보안 노출 예측 +5분 상세 보기" data-tip-text="보안 노출 예측 (+5m) · 방화벽 예외 만료 패턴 + 정책 시뮬레이션 기반 (위험도 82)" data-ut-title="보안 노출 예측 (+5m) · kv-prod-kr" data-ut-val="위험도 82" data-ut-body="방화벽 예외 만료 패턴 + 정책 시뮬레이션 기반 · 임시 IP 예외 회수 권고" data-ut-meta="클릭하여 예측 상세 및 승인 요청 열기" data-ut-tone="sec" data-drawer-title="보안 노출 예측 (+5m) · kv-prod-kr" data-drawer-meta="권한 변경 패턴 + 정책 시뮬레이션" data-drawer-facts="대상|kv-prod-kr (Key Vault);예측 시각|+5분;산출 방식|기준선 만료 규칙;권장 조치|임시 IP 예외 회수 승인 검토" data-drawer-body="kv-prod-kr 방화벽 예외 규칙 만료 지연이 감지되어 사전 검토 경보로 승격 예정입니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">
+            <circle cx="764" cy="54" r="13" fill="transparent" stroke="var(--sig-sec)" stroke-dasharray="3 2" stroke-width="1.4" pointer-events="all" data-ut-title="보안 노출 예측 (+5m) · kv-prod-kr" data-ut-val="위험도 82" data-ut-body="방화벽 예외 만료 패턴 + 정책 시뮬레이션 기반 · 임시 IP 예외 회수 권고" data-ut-meta="클릭하여 예측 상세 및 승인 요청 열기" data-ut-tone="sec"/>
+            <polygon points="764,47 771,54 764,61 757,54" fill="var(--sig-sec)" pointer-events="none" data-ut-title="보안 노출 예측 (+5m) · kv-prod-kr" data-ut-tone="sec"/>
+            <text x="764" y="80" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12" pointer-events="none">보안 예측</text>
+          </g>
+        </g>
+        <g data-series-group="human">
+          <circle class="scatter-pt" cx="536" cy="46" r="6.4" fill="var(--sig-human)" tabindex="-1" data-tip-text="19:39 · 사람 알림 · HIL-8839 kv-prod-kr 예외 회수 승인 요청 (위험도 86)"/>
+          <circle class="scatter-pt" cx="618" cy="42" r="6.4" fill="var(--sig-human)" tabindex="-1" data-tip-text="19:40 · 사람 알림 · HIL-8841 pg-orders-kr 연결 풀 증설 승인 요청 (위험도 88)"/>
+        </g>
+        <text x="95" y="218" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-14m</text>
+        <text x="265" y="218" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-10m</text>
+        <text x="448" y="218" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-5m</text>
+        <text x="640" y="218" text-anchor="middle" fill="var(--sig-live-text)" font-size="12" font-weight="600">NOW</text>
+        <text x="764" y="218" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">+5m</text>
+      </svg>
+      <div class="chart-hover-tip" data-chart-tip role="status" aria-live="polite">데이터 점(좌·우 방향키 이동 지원) 또는 예측 다이아몬드 클릭 시 산출 근거와 바로 이동 링크가 표시됩니다.</div>
+    </div>
+    <div class="chart-box" data-chart-view="stacked" hidden>
+      <svg class="main-chart-svg" viewBox="0 0 820 220" role="img" aria-label="시간 구간별 세로 누적 막대 및 사람 알림 추이선">
+        <line x1="44" y1="184" x2="790" y2="184" stroke="var(--cs-hairline)"/>
+        <line x1="44" y1="112" x2="790" y2="112" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <line x1="44" y1="40" x2="790" y2="40" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+        <g>
+          <rect x="78" y="96" width="52" height="88" rx="3" fill="var(--sig-auto)" data-ut-title="-15m · 자동 처리" data-ut-val="88건" data-ut-meta="구간 총 116건 중 75.9%" data-ut-tone="auto"/><rect x="78" y="76" width="52" height="18" rx="2" fill="var(--sig-sre)" data-ut-title="-15m · SRE 주의" data-ut-val="18건" data-ut-meta="구간 총 116건 중 15.5%" data-ut-tone="sre"/><rect x="78" y="64" width="52" height="10" rx="2" fill="var(--sig-sec)" data-ut-title="-15m · 보안 탐지" data-ut-val="10건" data-ut-meta="구간 총 116건 중 8.6%" data-ut-tone="sec"/><text x="104" y="206" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-15m</text>
+          <rect x="192" y="88" width="52" height="96" rx="3" fill="var(--sig-auto)" data-ut-title="-12m · 자동 처리" data-ut-val="96건" data-ut-meta="구간 총 126건 중 76.2%" data-ut-tone="auto"/><rect x="192" y="66" width="52" height="20" rx="2" fill="var(--sig-sre)" data-ut-title="-12m · SRE 주의" data-ut-val="20건" data-ut-meta="구간 총 126건 중 15.9%" data-ut-tone="sre"/><rect x="192" y="54" width="52" height="10" rx="2" fill="var(--sig-sec)" data-ut-title="-12m · 보안 탐지" data-ut-val="10건" data-ut-meta="구간 총 126건 중 7.9%" data-ut-tone="sec"/><text x="218" y="206" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-12m</text>
+          <rect x="306" y="94" width="52" height="90" rx="3" fill="var(--sig-auto)" data-ut-title="-9m · 자동 처리" data-ut-val="90건" data-ut-meta="구간 총 124건 중 72.6%" data-ut-tone="auto"/><rect x="306" y="70" width="52" height="22" rx="2" fill="var(--sig-sre)" data-ut-title="-9m · SRE 주의" data-ut-val="22건" data-ut-meta="구간 총 124건 중 17.7%" data-ut-tone="sre"/><rect x="306" y="56" width="52" height="12" rx="2" fill="var(--sig-sec)" data-ut-title="-9m · 보안 탐지" data-ut-val="12건" data-ut-meta="구간 총 124건 중 9.7%" data-ut-tone="sec"/><text x="332" y="206" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-9m</text>
+          <rect x="420" y="84" width="52" height="100" rx="3" fill="var(--sig-auto)" data-ut-title="-6m · 자동 처리" data-ut-val="100건" data-ut-meta="구간 총 138건 중 72.5%" data-ut-tone="auto"/><rect x="420" y="58" width="52" height="24" rx="2" fill="var(--sig-sre)" data-ut-title="-6m · SRE 주의" data-ut-val="24건" data-ut-meta="구간 총 138건 중 17.4%" data-ut-tone="sre"/><rect x="420" y="42" width="52" height="14" rx="2" fill="var(--sig-sec)" data-ut-title="-6m · 보안 탐지" data-ut-val="14건" data-ut-meta="구간 총 138건 중 10.1%" data-ut-tone="sec"/><text x="446" y="206" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-6m</text>
+          <rect x="534" y="88" width="52" height="96" rx="3" fill="var(--sig-auto)" data-ut-title="-3m · 자동 처리" data-ut-val="96건" data-ut-meta="구간 총 134건 중 71.6%" data-ut-tone="auto"/><rect x="534" y="60" width="52" height="26" rx="2" fill="var(--sig-sre)" data-ut-title="-3m · SRE 주의" data-ut-val="26건" data-ut-meta="구간 총 134건 중 19.4%" data-ut-tone="sre"/><rect x="534" y="46" width="52" height="12" rx="2" fill="var(--sig-sec)" data-ut-title="-3m · 보안 탐지" data-ut-val="12건" data-ut-meta="구간 총 134건 중 9.0%" data-ut-tone="sec"/><text x="560" y="206" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">-3m</text>
+          <rect x="648" y="90" width="52" height="94" rx="3" fill="var(--sig-auto)" data-ut-title="NOW · 자동 처리" data-ut-val="94건" data-ut-meta="구간 총 136건 중 69.1%" data-ut-tone="auto"/><rect x="648" y="62" width="52" height="26" rx="2" fill="var(--sig-sre)" data-ut-title="NOW · SRE 주의" data-ut-val="26건" data-ut-meta="구간 총 136건 중 19.1%" data-ut-tone="sre"/><rect x="648" y="44" width="52" height="16" rx="2" fill="var(--sig-sec)" data-ut-title="NOW · 보안 탐지" data-ut-val="16건" data-ut-meta="구간 총 136건 중 11.8%" data-ut-tone="sec"/><text x="674" y="206" text-anchor="middle" fill="var(--sig-live-text)" font-size="12" font-weight="600">NOW</text>
+        </g>
+        <polyline fill="none" stroke="var(--sig-human)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="104,174 218,168 332,164 446,154 560,150 674,142"/>
+        <circle cx="674" cy="142" r="4.5" fill="var(--sig-human)" data-ut-title="NOW · 사람 알림 추이" data-ut-val="12건" data-ut-meta="고위험 A3 승인 9건 · 긴급 검토 3건" data-ut-tone="human"/>
+      </svg>
+    </div>
+    <div class="chart-box" data-chart-view="domain" hidden>
+      <div class="domain-bars">
+        <div class="domain-bar-row" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span>복원력 (Resilience)</span><div class="bar-track" data-ut-title="복원력 (Resilience)" data-ut-val="214건" data-ut-body="자동 처리 80% · SRE 주의 15% · 사람 알림 5%" data-ut-tone="live"><span style="width:80%;background:var(--sig-auto)"></span><span style="width:15%;background:var(--sig-sre)"></span><span style="width:5%;background:var(--sig-human)"></span></div><span class="cell-mono">214</span></div>
+        <div class="domain-bar-row" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span>변경 안전 (Change Safety)</span><div class="bar-track" data-ut-title="변경 안전 (Change Safety)" data-ut-val="124건" data-ut-body="자동 처리 76% · SRE 10% · 보안 10% · 사람 알림 4%" data-ut-tone="human"><span style="width:76%;background:var(--sig-auto)"></span><span style="width:10%;background:var(--sig-sre)"></span><span style="width:10%;background:var(--sig-sec)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="cell-mono">124</span></div>
+        <div class="domain-bar-row" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span>비용 거버넌스 (FinOps)</span><div class="bar-track" data-ut-title="비용 거버넌스 (FinOps)" data-ut-val="74건" data-ut-body="자동 처리 88% · 주의 8% · 사람 알림 4%" data-ut-tone="sre"><span style="width:88%;background:var(--sig-auto)"></span><span style="width:8%;background:var(--sig-sre)"></span><span style="width:4%;background:var(--sig-human)"></span></div><span class="cell-mono">74</span></div>
+      </div>
+    </div>
+    <div class="signal-rail">
+      <span class="rail-caption">실시간 시그널</span>
+      <button type="button" class="signal-chip" data-drawer-title="승인 요청 12건 · HIL-8841 외" data-drawer-meta="사람 확인 필요" data-drawer-facts="고위험 A3 변경|9건;긴급 SRE 조치|3건;자동 처리율|99.1%" data-drawer-body="pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 사람 승인을 기다리고 있습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 12건 검토 →"><span class="cs-dot" style="background:var(--sig-human)"></span>승인 요청 12건</button>
+      <button type="button" class="signal-chip" data-drawer-title="prod-aks-02 CPU 포화 예측 (+5m)" data-drawer-meta="SRE 예측 4건 중 최우선" data-drawer-facts="대상|prod-aks-02;산출 방식|EWMA 최근 추세 가중 + 14일 주기;선행 시간|+5분" data-drawer-body="노드 풀 CPU 85% 초과 예상 — 사전 자동 확장 기준을 검토할 수 있습니다." data-drawer-href="/overview/dashboard-v2" data-drawer-href-label="리소스 현황에서 확인 →"><span class="cs-dot" style="background:var(--sig-sre)"></span>prod-aks-02 CPU 예측 (+5m)</button>
+      <button type="button" class="signal-chip" data-drawer-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-drawer-meta="잠재 보안 취약점 8건" data-drawer-facts="치명|1건;높음|7건;정책 위반|0건" data-drawer-body="권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-drawer-href="/operations/code-security" data-drawer-href-label="보안 취약점 목록 보기 →"><span class="cs-dot" style="background:var(--sig-sec)"></span>kv-prod-kr 예외 만료 (보안 8건)</button>
+    </div>
+    <div class="decision-ticker" role="status" aria-live="polite">
+      <img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true">
+      <span class="cell-mono">19:41:12</span>
+      <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span>
+      <span class="ticker-text">Heimdall(실시간 감시) · kr-central-redis 일시적 응답 지연 급증(142ms) → 자동 회복 확인, 알림 생략</span>
+      <a class="cs-btn cs-btn-sm" href="/evidence/audit">판단 이력 →</a>
+    </div>
+  </section>
+
+  <div class="ov-dash-right-col" id="ovDashRightRail">
+  <details class="cs-disclosure" id="ovDashboardAuditDisclosure" open data-auto-fit-disclosure="240" data-auto-fit-bento="1180">
+    <summary><span>실측 주요 관측 항목 및 감사 드릴다운 (4건)</span><span class="disc-meta">조회 전용 · 정책 위반 0건</span></summary>
+    <div class="disc-body">
+      <div class="surface-card">
+        <div class="table-wrap">
+          <table class="cs-table" id="tbl-dashboard" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort-key="target">대상 · 식별자</th>
+                <th data-sort-key="category">분류 · 근거</th>
+                <th data-sort-key="status">상태</th>
+                <th data-sort-key="time">최근 관측</th>
+                <th>상세</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-row-tone="sre">
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true"><span>prod-aks-02</span></span></td>
+                <td class="cell-muted">노드 풀 CPU 추세 +5m 임계 도달 예측 (EWMA 가중 추세)</td>
+                <td><span class="cs-badge tone-sre"><span class="cs-dot"></span>SRE 예측</span></td>
+                <td class="cell-mono">19:41:08</td>
+                <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="prod-aks-02" data-drawer-meta="대시보드 · SRE 예측 · 19:41:08" data-drawer-facts="대상|prod-aks-02 (AKS);구독|prod-core-kr;상태|SRE 예측 (+5m);정책 위반|0건" data-drawer-body="노드 풀 CPU 추세 +5m 임계 도달 예측 — 사전 확장 초안을 검토할 수 있습니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">상세</button></td>
+              </tr>
+              <tr data-row-tone="sec">
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/key-vault.svg" alt="" aria-hidden="true"><span>kv-prod-kr</span></span></td>
+                <td class="cell-muted">방화벽 예외 규칙 만료 지연 감지 · 승인 요청 연결</td>
+                <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>보안 취약점</span></td>
+                <td class="cell-mono">19:40:44</td>
+                <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="kv-prod-kr" data-drawer-meta="대시보드 · 보안 취약점 · 19:40:44" data-drawer-facts="대상|kv-prod-kr (Key Vault);구독|sec-shared-hub;상태|보안 취약점;정책 위반|0건" data-drawer-body="임시 IP 방화벽 예외 규칙 만료 지연이 감지되어 승인 요청에 연결되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
+              </tr>
+              <tr data-row-tone="human">
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true"><span>pg-orders-kr</span></span></td>
+                <td class="cell-muted">연결 풀 78% 접근 · 읽기 복제본 분산 제안 초안 생성</td>
+                <td><span class="cs-badge tone-human"><span class="cs-dot"></span>사람 확인</span></td>
+                <td class="cell-mono">19:39:51</td>
+                <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="pg-orders-kr" data-drawer-meta="대시보드 · 사람 확인 · 19:39:51" data-drawer-facts="대상|pg-orders-kr (PostgreSQL);구독|prod-core-kr;상태|사람 확인 필요;정책 위반|0건" data-drawer-body="연결 풀 78% 접근 — 읽기 복제본 분산 제안 초안을 검토해 주세요." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 검토하기 →">상세</button></td>
+              </tr>
+              <tr data-row-tone="live">
+                <td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true"><span>kr-central-redis</span></span></td>
+                <td class="cell-muted">일시적 응답 지연(142ms) 자동 회복 확인 · 알림 억제</td>
+                <td><span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span></td>
+                <td class="cell-mono">19:39:12</td>
+                <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="kr-central-redis" data-drawer-meta="대시보드 · 자동 처리 · 19:39:12" data-drawer-facts="대상|kr-central-redis (Redis);구독|prod-core-kr;상태|자동 처리 완료;정책 위반|0건" data-drawer-body="일시적 응답 지연(142ms)이 자동 회복되어 운영자 알림 노이즈를 생략했습니다." data-drawer-href="/evidence/audit" data-drawer-href-label="감사 로그에서 보기 →">상세</button></td>
+              </tr>
+              <tr class="empty-row" data-empty-row="tbl-dashboard" hidden><td colspan="5">표시할 주요 관측 항목이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="ov-dash-obs-foot" id="ovDashObsFooter" hidden>
+          <span class="ov-dash-obs-meta" id="ovDashObsCountMeta">상위 5 / 8건 표시</span>
+          <div class="toolbar-inline">
+            <button type="button" class="cs-btn cs-btn-sm" id="ovDashObsMoreBtn">더보기</button>
+            <a class="cs-btn cs-btn-sm" href="/evidence/audit">전체 이력 →</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </details>
+  <div id="ovDashAdvisorSlot" class="ov-dash-advisor-slot"></div>
+  </div>
+  </div>
+</section>

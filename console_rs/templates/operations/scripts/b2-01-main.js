@@ -549,11 +549,41 @@
                   const det = document.createElement("details");
                   const sum = el("summary", "ops-muted", "실행 로그 보기");
                   sum.style.cursor = "pointer";
-                  const pre = el("pre", "ops-mono", s.detail_log);
+                  const pre = el("pre", "ops-mono cs-code-pre ed-hl");
                   pre.style.fontSize = "12px";
-                  pre.setAttribute("data-ops-code-lang", "log");
+                  pre.setAttribute("data-ops-code-lang", "prompt");
                   pre.style.whiteSpace = "pre-wrap";
                   pre.style.margin = "4px 0 0";
+                  const logText = String(s.detail_log);
+                  if (window.fdaiCodeHighlight?.paint) {
+                    const codeEl = document.createElement("code");
+                    window.fdaiCodeHighlight.paint(codeEl, logText, "prompt");
+                    if (!codeEl.querySelector('span[class^="hl-"]') && logText.trim()) {
+                      const frag = document.createDocumentFragment();
+                      const statusRe = /(Success!|Error!|Warning!|\b(?:OK|PASS|FAIL|Running|valid|unchanged|configured|created)\b)/g;
+                      let lastIdx = 0;
+                      let match;
+                      while ((match = statusRe.exec(logText)) !== null) {
+                        if (match.index > lastIdx) {
+                          frag.appendChild(document.createTextNode(logText.slice(lastIdx, match.index)));
+                        }
+                        const tok = document.createElement("span");
+                        tok.className = /error|fail/i.test(match[0]) ? "hl-err" : "hl-kw";
+                        tok.textContent = match[0];
+                        frag.appendChild(tok);
+                        lastIdx = match.index + match[0].length;
+                      }
+                      if (lastIdx < logText.length) {
+                        frag.appendChild(document.createTextNode(logText.slice(lastIdx)));
+                      }
+                      if (lastIdx > 0) codeEl.replaceChildren(frag);
+                    }
+                    pre.replaceChildren(codeEl);
+                    pre.dataset.hlDone = "1";
+                    pre.dataset.hlSourceLen = String(logText.length);
+                  } else {
+                    pre.textContent = logText;
+                  }
                   det.appendChild(sum);
                   det.appendChild(pre);
                   row.appendChild(det);

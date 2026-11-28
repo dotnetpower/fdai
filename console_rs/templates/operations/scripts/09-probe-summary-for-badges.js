@@ -752,9 +752,11 @@
 
           /* Wave 4 R032: Diff-gate heavy DOM/tile/source-health updates by frame signature */
           const recent5m = Array.isArray(payload.recent_5m_buckets) ? payload.recent_5m_buckets : [];
-          const srcHash = Array.isArray(payload.source_health)
-            ? payload.source_health.map((s) => `${s.source_id}:${s.status}:${s.coverage}:${s.updated_at}`).join(",")
-            : "";
+          const normalizedSrcHealth = normalizeLiveSourceHealth(payload);
+          const srcHash = normalizedSrcHealth
+            .map((s) => `${s.source_id}:${s.status}:${s.coverage}:${s.updated_at}`)
+            .join(",");
+          const incidentCountSig = c?.incidents ?? normalizeLiveIncidents(payload.incidents).length;
           const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
           const nowMs = payload.server_now_utc ? Date.parse(payload.server_now_utc) : Date.now();
           const curSlotMs = Math.floor((Number.isFinite(nowMs) ? nowMs : Date.now()) / stepMs) * stepMs;
@@ -764,7 +766,7 @@
             payload.events_last_1h ?? 0,
             payload.events_last_24h ?? 0,
             c?.hil_pending ?? "",
-            c?.incidents ?? "",
+            incidentCountSig,
             c?.observed_resources ?? "",
             c?.realtime_resources ?? "",
             recent5m.length,
@@ -844,8 +846,8 @@
           }
 
           tickLiveRelativeAges();
-          if (Array.isArray(payload.source_health) && payload.source_health.length) {
-            renderLiveSourceHealth(payload.source_health, { detectDelta: true });
+          if (normalizedSrcHealth.length) {
+            renderLiveSourceHealth(normalizedSrcHealth, { detectDelta: true });
           }
           applyLiveStreamFrameToTiles(payload);
         } else if (st === "partial") {
@@ -946,8 +948,9 @@
           clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}) — 다시 시도하거나 Sample 모드로 체험하세요.`);
           updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}) — 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
         }
-      } catch (_err) {
+      } catch (err) {
         if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
+        console.warn("[fdai-ops] panel probe/hydrate error:", panelId, err);
         hydratedPanels.delete(panelId);
         clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
         updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류 — 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);

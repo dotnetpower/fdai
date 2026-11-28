@@ -1,0 +1,1168 @@
+    function clearDocPreview(titleText, metaText) {
+      const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      set("docPrevMeta", metaText || "—");
+      set("docPrevTitle", titleText || "선택된 문서 없음");
+      const cp = document.getElementById("docPrevCopyBtn");
+      if (cp) { cp.setAttribute("data-copy-text", ""); cp.hidden = true; }
+      set("docPrevCiteCount", "미측정");
+      set("docPrevExtract", "—");
+      clearEl(document.getElementById("docPrevOntoBadges"));
+      const chunksEl = document.getElementById("docPrevChunks");
+      if (chunksEl) {
+        clearEl(chunksEl);
+        chunksEl.appendChild(mkEl("div", { className: "gov-chunk-box" }, metaText || "표시할 문서 근거 청크가 없습니다."));
+      }
+    }
+    function renderDocPreview(doc) {
+      if (!doc) {
+        clearDocPreview("선택된 문서 없음", docsLiveStatusText || "표시할 문서가 없습니다.");
+        return;
+      }
+      selectedDocId = doc.id;
+      const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      const scanLbl = doc.scanLabel || "ClamAV 통과";
+      set("docPrevMeta", `${hCollection(doc.collection)} · ${doc.version} · ${scanLbl}`);
+      set("docPrevTitle", doc.name);
+      const cp = document.getElementById("docPrevCopyBtn");
+      if (cp) {
+        cp.setAttribute("data-copy-text", doc.hash || "");
+        cp.hidden = !doc.hash;
+      }
+      set("docPrevCiteCount", doc.cites24h == null ? "미측정" : `${doc.cites24h}회`);
+      set("docPrevExtract", doc.extract || "—");
+      const ontoEl = document.getElementById("docPrevOntoBadges");
+      if (ontoEl) {
+        clearEl(ontoEl);
+        (doc.onto || []).forEach((o) => {
+          ontoEl.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, hResourceType(o)));
+        });
+      }
+      const chunksEl = document.getElementById("docPrevChunks");
+      if (chunksEl) {
+        clearEl(chunksEl);
+        (doc.chunks || []).forEach((c) => {
+          const box = mkEl("div", { className: "gov-chunk-box" });
+          box.appendChild(mkEl("span", { className: "gov-chunk-loc" }, c.loc));
+          box.appendChild(document.createTextNode(String(c.text || "")));
+          chunksEl.appendChild(box);
+        });
+      }
+      const docMetaCard = document.getElementById("docPrevCiteCount")?.closest(".insp-card");
+      renderInspectorTechDetails(docMetaCard, [
+        ["문서 ID", doc.id],
+        ["컬렉션 키", doc.collection],
+        ["연결 원본 키", (doc.rawOnto || doc.onto || []).join(", ")],
+        ["콘텐츠 해시", doc.hash || "미측정"]
+      ], "docTechDetails");
+      const docPanel = document.querySelector('.panel-view[data-panel-id="documents"]');
+      const docOntoLink = docPanel?.querySelector('a[href*="/governance/ontology"]');
+      if (docOntoLink && doc.onto && doc.onto[0]) {
+        docOntoLink.setAttribute("href", selBuildUrl("ontology", doc.onto[0]));
+      }
+    }
+    let docVisibleLimit = 15;
+    function renderDocsTable() {
+      const tbody = document.getElementById("govDocTbody");
+      if (!tbody) return;
+      const q = (document.getElementById("govDocSearch")?.value || "").trim().toLowerCase();
+      const rows = DOCS.filter((d) => {
+        if (activeDocCol !== "all" && d.collection !== activeDocCol) return false;
+        if (q && !(d.name + " " + d.collection + " " + hCollection(d.collection) + " " + (d.onto || []).join(" ")).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const chips = [];
+      if (activeDocCol !== "all") chips.push({ label: `컬렉션: ${hCollection(activeDocCol)}`, onRemove: () => { document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click(); } });
+      if (q) chips.push({ label: `검색: ${q}`, onRemove: () => { const i = document.getElementById("govDocSearch"); if (i) i.value = ""; docVisibleLimit = 25; renderDocsTable(); } });
+      renderActiveFilterBar("govDocActiveFilters", chips, () => {
+        const i = document.getElementById("govDocSearch"); if (i) i.value = "";
+        docVisibleLimit = 25;
+        document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click();
+      });
+      clearEl(tbody);
+      if (!rows.length) {
+        const isEmptyDataset = isGovernanceLiveMode() && !DOCS.length;
+        const msg = isEmptyDataset
+          ? (docsLiveStatusText || "수집된 운영 문서가 없습니다.")
+          : "검색 · 컬렉션 필터 조건에 일치하는 문서가 없습니다.";
+        const tr = mkEl("tr");
+        const resetDocs = isEmptyDataset ? null : () => {
+          const i = document.getElementById("govDocSearch"); if (i) i.value = "";
+          docVisibleLimit = 25;
+          document.querySelector('#govDocWorkbench [data-doc-col="all"]')?.click();
+        };
+        tr.appendChild(mkFilterEmptyTd(6, msg, resetDocs, "필터 초기화"));
+        tbody.appendChild(tr);
+        const pager = document.getElementById("govDocPager");
+        if (pager) pager.hidden = true;
+        if (isEmptyDataset) clearDocPreview("선택된 문서 없음", msg);
+        return;
+      }
+      if (!rows.some((d) => d.id === selectedDocId)) selectedDocId = rows[0].id;
+      const pageSlice = rows.slice(0, docVisibleLimit);
+      const frag = document.createDocumentFragment();
+      pageSlice.forEach((d) => {
+        const tr = mkEl("tr", {
+          className: `gov-rule-row${d.id === selectedDocId ? " is-selected" : ""}`,
+          "data-select-doc": d.id,
+          tabindex: "0"
+        });
+        const td1 = mkEl("td");
+        const cleanDocName = String(d.name || "")
+          .replace(/\bnetwork\.vnet\b/gi, "가상 네트워크 (VNet)")
+          .replace(/\bcompute\.vm-scale-set\b/gi, "가상 머신 확장 집합 (VMSS)")
+          .replace(/\bcompute\.container-app-job\b/gi, "컨테이너 앱 작업")
+          .replace(/\bnetwork\.load-balancer\b/gi, "부하 분산 장치");
+        td1.appendChild(mkEl("span", { className: "gov-rule-title" }, cleanDocName));
+        td1.appendChild(mkEl("span", { className: "gov-rule-id" }, d.version));
+        tr.appendChild(td1);
+        tr.appendChild(mkEl("td", { className: "cell-muted" }, hCollection(d.collection)));
+        tr.appendChild(mkEl("td", { className: "cell-mono", "data-sort-val": String(d.chunksCount) }, String(d.chunksCount)));
+        tr.appendChild(mkEl("td", { className: "cell-mono" }, d.cites24h == null ? "미측정" : `${d.cites24h}회`));
+        const ontoTxt = (d.onto || []).slice(0, 2).map((o) => hResourceType(o)).join(" · ") || "—";
+        tr.appendChild(mkEl("td", { className: "cell-muted" }, ontoTxt));
+        const td6 = mkEl("td");
+        td6.appendChild(mkStatusInline(d.tone || "neutral", d.status));
+        tr.appendChild(td6);
+        frag.appendChild(tr);
+      });
+      tbody.appendChild(frag);
+      const pager = document.getElementById("govDocPager");
+      if (pager) {
+        clearEl(pager);
+        if (rows.length > pageSlice.length) {
+          pager.appendChild(mkEl("span", null, `표시 ${pageSlice.length} / ${rows.length}건`));
+          const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, `+25건 더 보기 (남은 ${rows.length - pageSlice.length}건)`);
+          moreBtn.addEventListener("click", () => {
+            docVisibleLimit += 25;
+            renderDocsTable();
+          });
+          pager.appendChild(moreBtn);
+          pager.hidden = false;
+        } else {
+          pager.hidden = true;
+        }
+      }
+      renderDocPreview(rows.find((d) => d.id === selectedDocId) || rows[0]);
+    }
+    document.getElementById("govDocWorkbench")?.addEventListener("click", (e) => {
+      if (!(e.target instanceof Element)) return;
+      const btn = e.target.closest("[data-doc-col]");
+      if (!btn) return;
+      activeDocCol = btn.getAttribute("data-doc-col") || "all";
+      document.querySelectorAll("#govDocWorkbench [data-doc-col]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("is-active", on);
+        if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+      });
+      renderDocsTable();
+    });
+    document.getElementById("govDocSearch")?.addEventListener("input", govDebounce(renderDocsTable, 220));
+    document.getElementById("govDocTbody")?.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const row = target.closest("[data-select-doc]");
+      if (!row) return;
+      const doc = DOCS.find((d) => d.id === row.getAttribute("data-select-doc"));
+      if (doc) {
+        document.querySelectorAll("#govDocTbody tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
+        renderDocPreview(doc);
+        if (activeGovernancePanelId() === "documents") selSetItem(doc.id);
+      }
+    });
+    bindRowKeyboardActivation("govDocTbody", "[data-select-doc]");
+    renderDocsTable();
+
+    /* ── 7b. Ontology Canvas 2D Keyboard Zoom Shortcuts (+ / - / 0) ───────── */
+    document.getElementById("fdaiOntologyKgCanvas")?.addEventListener("keydown", (e) => {
+      if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        document.getElementById("fdaiOntologyKgZoomIn")?.click();
+      } else if (e.key === "-") {
+        e.preventDefault();
+        document.getElementById("fdaiOntologyKgZoomOut")?.click();
+      } else if (e.key === "0") {
+        e.preventDefault();
+        document.getElementById("fdaiOntologyKgFit")?.click();
+      }
+    });
+
+    /* ── 8. Cross-panel Jump Buttons & GitHub Workbench Item Delegation ───── */
+    document.addEventListener("click", (e) => {
+      if (!(e.target instanceof Element)) return;
+      const jumpBtn = e.target.closest("[data-jump-panel]");
+      if (jumpBtn) {
+        const pid = jumpBtn.getAttribute("data-jump-panel");
+        if (pid) {
+          if (window.fdaiNavigatePanel) window.fdaiNavigatePanel(pid);
+          else location.hash = `tab=${pid}`;
+        }
+        return;
+      }
+      const wbItem = e.target.closest('.panel-view[data-panel-id="github"] [data-wb-item]');
+      if (wbItem) {
+        const gPanel = document.querySelector('.panel-view[data-panel-id="github"]');
+        if (!gPanel) return;
+        gPanel.querySelectorAll("[data-wb-item]").forEach((it) => it.classList.toggle("is-active", it === wbItem));
+        const dTitle = gPanel.querySelector("[data-wb-detail-title]");
+        const dSub = gPanel.querySelector("[data-wb-detail-sub]");
+        const dBody = gPanel.querySelector("[data-wb-detail-body]");
+        const dBadge = gPanel.querySelector("[data-wb-detail-badge]");
+        if (dTitle) dTitle.textContent = wbItem.getAttribute("data-wb-title") || "";
+        if (dSub) dSub.textContent = wbItem.getAttribute("data-wb-sub") || "";
+        if (dBody) dBody.textContent = wbItem.getAttribute("data-wb-body") || "";
+        setBadgeEl(dBadge, wbItem.getAttribute("data-wb-tone") || "live", wbItem.getAttribute("data-wb-status") || "동기화됨", true);
+        const sha = wbItem.getAttribute("data-wb-sha") || "";
+        const copyBtn = document.getElementById("githubCopyShaBtn");
+        if (copyBtn) {
+          copyBtn.setAttribute("data-copy-text", sha);
+          copyBtn.hidden = !sha;
+        }
+        const digEl = document.getElementById("githubReadmeDigest");
+        if (digEl) digEl.textContent = wbItem.getAttribute("data-wb-digest") || "미수집 (—)";
+        const srcId = wbItem.getAttribute("data-wb-source-id") || wbItem.getAttribute("data-wb-title") || "";
+        if (srcId && activeGovernancePanelId() === "github") selSetItem(`github:${srcId}`);
+      }
+      const trustRow = e.target.closest("[data-trust-item]");
+      if (trustRow) {
+        const tid = trustRow.getAttribute("data-trust-item") || "";
+        trustRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === trustRow));
+        if (tid && activeGovernancePanelId() === "trust-routing") selSetItem(tid);
+        return;
+      }
+      const scopeRow = e.target.closest("[data-scope-item]");
+      if (scopeRow) {
+        const sid = scopeRow.getAttribute("data-scope-item") || "";
+        scopeRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === scopeRow));
+        if (sid && activeGovernancePanelId() === "scope") selSetItem(sid);
+        return;
+      }
+      const blastAffRow = e.target.closest("[data-blast-aff-item]");
+      if (blastAffRow) {
+        const bid = blastAffRow.getAttribute("data-blast-aff-item") || "";
+        blastAffRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === blastAffRow));
+        if (bid && activeGovernancePanelId() === "blast-radius") selSetItem(bid);
+        return;
+      }
+      const knowRow = e.target.closest("[data-knowledge-item]");
+      if (knowRow) {
+        const kid = knowRow.getAttribute("data-knowledge-item") || "";
+        knowRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === knowRow));
+        if (kid && activeGovernancePanelId() === "knowledge") selSetItem(kid);
+      }
+    });
+
+    /* ── 9. Pure-Rust Live API Hydration Bridge (/api/v4/governance/*) ────── */
+    const PANEL_API_MAP = {
+      "rules": "/api/v4/governance/rules",
+      "trust-routing": "/api/v4/governance/trust-routing",
+      "ontology": "/api/v4/governance/ontology/instances",
+      "scope": "/api/v4/governance/scope",
+      "architecture": "/api/v4/governance/architecture",
+      "blast-radius": "/api/v4/governance/blast-radius",
+      "promotion-gates": "/api/v4/governance/promotion-gates",
+      "change-policies": "/api/v4/changes/policies",
+      "workflow-builder": "/api/v4/governance/workflows",
+      "knowledge": "/api/v4/governance/knowledge",
+      "github": "/api/v4/governance/knowledge/github",
+      "gitlab": "/api/v4/governance/knowledge/gitlab",
+      "azure-devops": "/api/v4/governance/knowledge/azure-devops",
+      "documents": "/api/v4/governance/documents"
+    };
+    const panelStates = new Map();
+    const panelSources = new Map();
+    let lastLivePulse = null;
+    let lastPulseTickHandled = -1;
+    let livePulseRefreshing = false;
+
+    function isGovernanceLiveMode() {
+      const live = window.fdaiV4Live;
+      return !live || typeof live.isLiveMode !== "function" ? true : live.isLiveMode();
+    }
+
+    function shortRefName(ref) {
+      const s = String(ref || "").trim();
+      if (!s) return "";
+      const parts = s.split("/").filter(Boolean);
+      return parts.length ? parts[parts.length - 1] : s;
+    }
+
+    function setPanelStatPillMeta(panelId, idx, val, meta, facts, body, tech) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel) return;
+      const pill = panel.querySelectorAll(".stat-strip .stat-pill")[idx];
+      if (!pill) return;
+      const vEl = pill.querySelector(".stat-pill-v");
+      if (vEl && val != null) vEl.textContent = String(val);
+      if (meta != null) pill.setAttribute("data-drawer-meta", String(meta));
+      if (facts != null) pill.setAttribute("data-drawer-facts", String(facts));
+      if (body != null) pill.setAttribute("data-drawer-body", String(body));
+      if (tech != null) pill.setAttribute("data-drawer-tech", String(tech));
+      else pill.removeAttribute("data-drawer-tech");
+    }
+
+    function renderLiveBadgeWithPulse(panelId, state, source) {
+      const badge = document.getElementById("govLiveStatusBadge");
+      if (!badge) return;
+      if (!isGovernanceLiveMode() || source === "sample") {
+        setBadgeEl(badge, "human", "Sample 모드 (표본 데이터)", true);
+        badge.setAttribute("data-ut-tip", "시뮬레이션 표본 데이터를 표시 중입니다. Live 버튼을 선택하면 실측 DB/API 데이터로 전환됩니다.");
+        return;
+      }
+      if (lastLivePulse && lastLivePulse.measurement_status === "measured") {
+        const resCnt = Number(lastLivePulse.ontology_resources_total ?? lastLivePulse.azure_resources_total ?? 0);
+        const lat = lastLivePulse.db_latency_ms != null ? `${lastLivePulse.db_latency_ms}ms` : "—";
+        const ll = lastLivePulse.latest_lineage || null;
+        const latestShort = ll && ll.subject_ref ? shortRefName(ll.subject_ref) : "";
+        const mutKo = ll && ll.mutation_kind ? hMode(ll.mutation_kind) : "";
+        const latestPart = latestShort ? ` · 최근 갱신: ${truncateAsciiEllipsis(latestShort, 20)}` : "";
+        setBadgeEl(
+          badge,
+          "live",
+          `실시간 연결 · 리소스 ${resCnt.toLocaleString("ko-KR")}개 · 응답 ${lat}${latestPart}`,
+          true
+        );
+        badge.setAttribute(
+          "data-ut-tip",
+          latestShort
+            ? `실시간 원장 동기화 정상 · 최근 대상: ${latestShort}${mutKo ? ` (${mutKo})` : ""} · DB 응답 ${lat}`
+            : `실시간 원장 동기화 정상 · 관측 리소스 ${resCnt.toLocaleString("ko-KR")}개 · DB 응답 ${lat}`
+        );
+        return;
+      }
+      const srcSuffix = source === "postgres-direct" ? " · 실DB" : (source === "operator-service" ? " · 운영 API" : "");
+      if (state === "measured") {
+        setBadgeEl(badge, "live", `Live 실측 연결${srcSuffix}`, true);
+      } else if (state === "partial") {
+        setBadgeEl(badge, "sre", `부분 실측${srcSuffix}`, true);
+      } else if (state === "loading") {
+        setBadgeEl(badge, "neutral", "Live 실측 확인 중...", true);
+      } else {
+        setBadgeEl(badge, "neutral", "미측정 · 0 대체 금지", true);
+      }
+    }
+
+    function updateLiveStatusBadge(panelId, state, source) {
+      renderLiveBadgeWithPulse(panelId, state, source);
+    }
+
+    function updateHeaderSubFilterFromScopes(scopes) {
+      if (!isGovernanceLiveMode()) return;
+      const sel = document.querySelector("select[data-sub-filter]");
+      if (!sel || !Array.isArray(scopes) || !scopes.length) return;
+      const unique = [...new Set(scopes.filter(Boolean).map(String))];
+      if (!unique.length) return;
+      const prev = sel.value;
+      clearEl(sel);
+      sel.appendChild(mkEl("option", { value: "all" }, `구독: 전체 실측 스코프 (${unique.length})`));
+      unique.forEach((s) => sel.appendChild(mkEl("option", { value: s }, `구독: ${s}`)));
+      sel.value = unique.includes(prev) ? prev : "all";
+    }
+
+    function bindLiveGraphTreeClicks(panelEl) {
+      if (!panelEl) return;
+      panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+          const setField = (sel, attr) => {
+            const el = panelEl.querySelector(sel);
+            const v = btn.getAttribute(attr);
+            if (el && v) el.textContent = v;
+          };
+          setField("[data-ginsp-name]", "data-gnode-name");
+          setField("[data-ginsp-type]", "data-gnode-type");
+          setField("[data-ginsp-status]", "data-gnode-status");
+          setField("[data-ginsp-lineage]", "data-gnode-lineage");
+          setField("[data-ginsp-note]", "data-gnode-note");
+        });
+      });
+    }
+    function setPanelStatPillValues(panelId, values) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel) return;
+      const pills = panel.querySelectorAll(".stat-strip .stat-pill .stat-pill-v");
+      values.forEach((val, idx) => {
+        if (val != null && pills[idx]) {
+          pills[idx].textContent = String(val);
+        }
+      });
+    }
+    function iconForResourceType(resType) {
+      const t = String(resType || "").toLowerCase();
+      if (t.includes("kubernetes") || t.includes("aks")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("postgres")) return "/azure-icons/postgresql.svg";
+      if (t.includes("keyvault") || t.includes("key-vault") || t.includes("vault")) return "/azure-icons/key-vault.svg";
+      if (t.includes("redis") || t.includes("cache")) return "/azure-icons/cache-redis.svg";
+      if (t.includes("storage") || t.includes("disk")) return "/azure-icons/storage-account.svg";
+      if (t.includes("servicebus") || t.includes("service-bus")) return "/azure-icons/service-bus.svg";
+      if (t.includes("gateway") || t.includes("load-balancer")) return "/azure-icons/application-gateway.svg";
+      if (t.includes("registry") || t.includes("acr")) return "/azure-icons/container-registry.svg";
+      if (t.includes("vmss") || t.includes("scaleset") || t.includes("scale-set")) return "/azure-icons/vm-scale-sets.svg";
+      if (t.includes("network") || t.includes("vnet") || t.includes("nsg")) return "/azure-icons/virtual-network.svg";
+      return "/azure-icons/resource-groups.svg";
+    }
+    function normalizeRuleCategory(rawCat) {
+      const c = String(rawCat || "").trim().toLowerCase();
+      if (c === "security" || c === "보안") return "보안";
+      if (c === "cost" || c === "finops" || c === "비용") return "비용";
+      if (c === "config_drift" || c === "change_safety" || c === "governance" || c === "변경안전") return "변경안전";
+      if (c === "reliability" || c === "resilience" || c === "operations" || c === "availability" || c === "sre") return "SRE";
+      return rawCat ? String(rawCat) : "SRE";
+    }
+    function normalizeRuleSource(rawSrc) {
+      const s = String(rawSrc || "").trim().toLowerCase();
+      if (s.includes("mcsb")) return "MCSB";
+      if (s.includes("wara")) return "WARA";
+      if (s.includes("caf")) return "CAF";
+      if (s.includes("waf") || s.includes("best")) return "WAF";
+      if (s.includes("azure_policy") || s.includes("azure-policy")) return "Azure Policy";
+      if (s.includes("kube_bench") || s.includes("kube-bench")) return "kube-bench";
+      if (s === "cis") return "CIS";
+      if (s.includes("subscription-shield") || s.includes("subscription_shield")) return "Subscription Shield";
+      if (s.includes("aks_baseline") || s.includes("aks-baseline")) return "AKS Baseline";
+      if (s.includes("custom")) return "Custom";
+      if (s.includes("atomic") || s.includes("fdai")) return "Atomic";
+      return rawSrc ? String(rawSrc).toUpperCase() : "Catalog";
+    }
+    function hydrateLiveRulesFromApi(payload, appendMode) {
+      if (!isGovernanceLiveMode()) return;
+      const list = Array.isArray(payload?.rules) ? payload.rules : (Array.isArray(payload?.items) ? payload.items : []);
+      rulesSourceMode = "live";
+      rulesLiveStatusText = "";
+      const mapped = list.map((raw) => {
+        const id = String(raw.id || raw.rule_id || "RULE-UNKNOWN");
+        const sev = normalizeSeverityLabel(raw.severity || "medium");
+        const mandatory = Boolean(raw.mandatory_active) || isMandatorySeverity(sev);
+        const enabled = mandatory ? true : Boolean(raw.enabled ?? (raw.origin === "active"));
+        const resType = String(raw.resource_type || "azure.resource");
+        const mode = String(raw.mode || (enabled ? "Enforce" : "Disabled"));
+        const titleKo = String(raw.title_ko || raw.title || id);
+        const titleEn = String(raw.title_en || "");
+        const descKo = String(raw.description_ko || raw.summary || `${resType} 대상 결정론 탐지 규칙입니다.`);
+        const bo = raw.baseline_outcomes || null;
+        const measuredFindings = typeof raw.findings_24h === "number"
+          ? raw.findings_24h
+          : (bo && bo.evaluated && typeof bo.violated === "number" ? bo.violated : null);
+        return normalizeRuleActivation({
+          id,
+          title: titleKo,
+          titleKo,
+          titleEn,
+          aliases: [raw.rule_id, raw.name, ...(Array.isArray(raw.aliases) ? raw.aliases : [])].filter((v) => typeof v === "string"),
+          descriptionKo: descKo,
+          origin: enabled ? "active" : "collected",
+          enabled,
+          mandatoryActive: mandatory,
+          lockedMandatory: Boolean(raw.locked_mandatory) || String(raw.activation_policy || "") === "locked_constitutional_floor",
+          exemptionAllowed: Boolean(raw.exemption_allowed),
+          activationPolicy: String(raw.activation_policy || ""),
+          signatureId: String(raw.signature_id || ""),
+          category: normalizeRuleCategory(raw.category),
+          severity: sev,
+          source: normalizeRuleSource(raw.source),
+          mode,
+          findings24h: measuredFindings,
+          icon: iconForResourceType(resType),
+          resLabel: resType,
+          objType: `Resource / ${resType}`,
+          beforeAfter: String(raw.remediation_action || raw.remediates || "정책 기준 준수"),
+          remediationAction: String(raw.remediation_action || raw.remediates || ""),
+          remediationTemplateRef: String(raw.remediation_template_ref || ""),
+          evaluatedProperties: String(raw.evaluated_properties || ""),
+          triggerSignals: String(raw.trigger_signals || ""),
+          sourceUrl: String(raw.source_url || ""),
+          currentStateKo: String(raw.current_state_ko || ""),
+          recommendedConfigKo: String(raw.recommended_config_ko || ""),
+          benefitKo: String(raw.benefit_ko || ""),
+          verifyKo: String(raw.verify_ko || ""),
+          baselineOutcomes: bo,
+          summary: descKo,
+          condition: String(raw.check_logic_body || raw.condition || raw.expression || `rule_id: ${id}\nseverity: ${sev}\nmandatory_active: ${mandatory}`),
+          actState: "",
+          actActors: String(raw.activation_updated_by || "system-policy"),
+          actAt: String(raw.activation_updated_at || "PostgreSQL 실DB 동기화"),
+          history: [
+            {
+              title: mandatory ? "Critical/High 필수 활성화 자동 적용" : (enabled ? "DB 활성 규칙 로드" : "DB 비활성 규칙 로드"),
+              meta: String(raw.activation_reason || "PostgreSQL state_kv 동기화")
+            }
+          ],
+          citations: [],
+          findings: [],
+          detailLoaded: raw.detail_loaded !== false
+        });
+      });
+      if (appendMode) {
+        const seenIds = new Set(RULES.map((r) => r.id));
+        mapped.forEach((item) => {
+          if (!seenIds.has(item.id)) RULES.push(item);
+        });
+      } else {
+        RULES.length = 0;
+        mapped.forEach((item) => RULES.push(item));
+      }
+      const sum = payload.summary || {};
+      rulesLiveTotal = typeof payload.total === "number" ? payload.total : (typeof sum.total === "number" ? sum.total : mapped.length);
+      rulesLiveFilteredTotal = typeof payload.filtered_total === "number" ? payload.filtered_total : rulesLiveTotal;
+      rulesLiveOffset = typeof payload.offset === "number" ? payload.offset : 0;
+      rulesHasMore = typeof payload.has_more === "boolean"
+        ? payload.has_more
+        : (RULES.length < rulesLiveFilteredTotal);
+      const byOrigin = payload.facets?.by_origin || {};
+      rulesLiveActive = typeof sum.enabled_count === "number" ? sum.enabled_count : (typeof byOrigin.active === "number" ? byOrigin.active : mapped.filter((r) => r.enabled).length);
+      rulesLiveCollected = typeof sum.disabled_count === "number" ? sum.disabled_count : (typeof byOrigin.collected === "number" ? byOrigin.collected : mapped.filter((r) => !r.enabled).length);
+      const linkedRule = findRuleByDeepLink(selGetItem());
+      if (linkedRule) selectedRuleId = linkedRule.id;
+      else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
+      renderRulesTable();
+      updateRulesInfiniteBar();
+      const badge = document.getElementById("govRulePolicySummaryBadge");
+      if (badge && typeof sum.mandatory_count === "number") {
+        const optEnabled = Math.max(0, (rulesLiveActive || 0) - sum.mandatory_count);
+        setBadgeEl(
+          badge,
+          "live",
+          `실DB 필수 잠금 ${Number(sum.mandatory_count).toLocaleString("ko-KR")} · 선택 활성 ${Number(optEnabled).toLocaleString("ko-KR")} · 비활성 ${Number(rulesLiveCollected || 0).toLocaleString("ko-KR")}`,
+          true
+        );
+      }
+      if (!appendMode) {
+        if (!loadedLiveFrameworks.size) loadLiveFramework("fw-mcsb", true);
+        if (!secPostureCache && typeof loadLiveSecurityPosture === "function") {
+          loadLiveSecurityPosture();
+        }
+      }
+    }
+
+    const RULES_PAGE_SIZE = 20;
+    let rulesLiveOffset = 0;
+    let rulesLiveFilteredTotal = 0;
+    let rulesHasMore = false;
+    let rulesInfLoading = false;
+    let rulesReqSeq = 0;
+    const ruleDetailCache = new Map();
+
+    function updateRulesInfiniteBar() {
+      const bar = document.getElementById("govRulesInfiniteBar");
+      const info = document.getElementById("govRulesInfiniteInfo");
+      const btn = document.getElementById("govRulesLoadMoreBtn");
+      if (!bar) return;
+      if (!isGovernanceLiveMode() || activeRail.startsWith("fw-") || activeRail.startsWith("sec-") || activeRail === "adv-waf") {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      if (info) {
+        info.textContent = rulesInfLoading
+          ? `규칙 추가 불러오는 중… (현재 ${RULES.length.toLocaleString("ko-KR")} / ${rulesLiveFilteredTotal.toLocaleString("ko-KR")}건)`
+          : `로드됨 ${RULES.length.toLocaleString("ko-KR")} / 전체 ${rulesLiveFilteredTotal.toLocaleString("ko-KR")}건${rulesHasMore ? " · 스크롤하면 자동으로 이어서 로드됩니다" : " · 모두 표시됨"}`;
+      }
+      if (btn) {
+        btn.hidden = !rulesHasMore;
+        btn.disabled = rulesInfLoading;
+        btn.textContent = rulesInfLoading ? "불러오는 중…" : `${RULES_PAGE_SIZE}건 더 보기`;
+      }
+    }
+
+    async function fetchLiveRulesPage(opts = {}) {
+      if (!isGovernanceLiveMode()) return;
+      const live = window.fdaiV4Live;
+      if (!live || typeof live.fetchJson !== "function") return;
+      const reset = opts.reset !== false;
+      if (!reset && (rulesInfLoading || !rulesHasMore)) return;
+      const nextOffset = reset ? 0 : (rulesLiveOffset + RULES_PAGE_SIZE);
+      const q = (opts.search !== undefined ? opts.search : (document.getElementById("govRuleSearch")?.value || "")).trim();
+      const catVal = opts.category !== undefined
+        ? opts.category
+        : ((activeRail === "rules-security" || activeRail === "rules-subscription-shield") ? "security" : "");
+      const fwVal = opts.framework !== undefined
+        ? opts.framework
+        : ((activeRail === "rules-subscription-shield" || (document.getElementById("govRuleSrc")?.value === "Subscription Shield")) ? "subscription-shield" : "");
+      const actVal = document.getElementById("govRuleActState")?.value || "all";
+      const qs = new URLSearchParams({
+        limit: String(RULES_PAGE_SIZE),
+        offset: String(nextOffset),
+        view: "summary"
+      });
+      if (q) qs.set("search", q);
+      if (catVal) qs.set("category", catVal);
+      if (fwVal) qs.set("framework", fwVal);
+      if (actVal === "locked_constitutional_floor") qs.set("activation_state", "locked_constitutional_floor");
+
+      const seq = ++rulesReqSeq;
+      rulesInfLoading = true;
+      updateRulesInfiniteBar();
+      const res = await live.fetchJson(`/api/v4/governance/rules?${qs.toString()}`);
+      rulesInfLoading = false;
+      if (!isGovernanceLiveMode() || seq !== rulesReqSeq) {
+        updateRulesInfiniteBar();
+        return;
+      }
+      if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
+        hydrateLiveRulesFromApi(res.data.data, !reset);
+        if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
+      } else {
+        updateRulesInfiniteBar();
+      }
+    }
+
+    async function fetchLazyRuleDetail(rule) {
+      if (!rule || !rule.id || rule.detailLoaded) return;
+      if (ruleDetailCache.has(rule.id)) {
+        Object.assign(rule, ruleDetailCache.get(rule.id), { detailLoaded: true });
+        if (selectedRuleId === rule.id) renderInspectorRule(rule);
+        return;
+      }
+      const live = window.fdaiV4Live;
+      if (!live || typeof live.fetchJson !== "function") return;
+      rule.detailLoaded = true;
+      const res = await live.fetchJson(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}`);
+      if (!isGovernanceLiveMode() || !res || !res.ok || !res.data?.data?.rule) return;
+      const raw = res.data.data.rule;
+      const patch = {
+        descriptionKo: String(raw.description_ko || raw.summary || rule.descriptionKo || ""),
+        summary: String(raw.description_ko || raw.summary || rule.summary || ""),
+        currentStateKo: String(raw.current_state_ko || ""),
+        recommendedConfigKo: String(raw.recommended_config_ko || ""),
+        benefitKo: String(raw.benefit_ko || ""),
+        verifyKo: String(raw.verify_ko || ""),
+        remediationTemplateRef: String(raw.remediation_template_ref || ""),
+        evaluatedProperties: String(raw.evaluated_properties || ""),
+        triggerSignals: String(raw.trigger_signals || ""),
+        sourceUrl: String(raw.source_url || ""),
+        baselineOutcomes: raw.baseline_outcomes || null,
+        condition: String(raw.check_logic_body || raw.condition || rule.condition || ""),
+        actActors: String(raw.activation_updated_by || "system-policy"),
+        actAt: String(raw.activation_updated_at || "PostgreSQL 실DB 동기화"),
+        detailLoaded: true
+      };
+      ruleDetailCache.set(rule.id, patch);
+      Object.assign(rule, patch);
+      if (selectedRuleId === rule.id) renderInspectorRule(rule);
+    }
+
+    document.getElementById("govRulesLoadMoreBtn")?.addEventListener("click", () => {
+      fetchLiveRulesPage({ reset: false });
+    });
+    if (typeof IntersectionObserver === "function") {
+      const sentinel = document.getElementById("govRulesInfiniteSentinel");
+      if (sentinel) {
+        const obs = new IntersectionObserver((entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            if (isGovernanceLiveMode() && activeGovernancePanelId() === "rules" && !activeRail.startsWith("fw-") && !activeRail.startsWith("sec-") && activeRail !== "adv-waf" && rulesHasMore && !rulesInfLoading) {
+              fetchLiveRulesPage({ reset: false });
+            }
+          }
+        }, { rootMargin: "240px 0px" });
+        obs.observe(sentinel);
+      }
+    }
+
+    const loadedLiveFrameworks = new Set();
+    let liveRuleSearchTimer = 0;
+    document.getElementById("govRuleSearch")?.addEventListener("input", () => {
+      if (!isGovernanceLiveMode()) return;
+      const q = (document.getElementById("govRuleSearch")?.value || "").trim();
+      if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+        window.FdaiUrlState.set({ q: q || null });
+      }
+      window.clearTimeout(liveRuleSearchTimer);
+      liveRuleSearchTimer = window.setTimeout(() => {
+        fetchLiveRulesPage({ reset: true, search: q });
+      }, 240);
+    });
+
+    let governanceDataEpoch = 0;
+    const pendingLiveFrameworks = new Map();
+    function loadLiveFramework(fwKey, countsOnly) {
+      const key = `${governanceDataEpoch}:${fwKey}:${Boolean(countsOnly)}`;
+      if (pendingLiveFrameworks.has(key)) return pendingLiveFrameworks.get(key);
+      const request = fetchLiveFramework(fwKey, countsOnly).finally(() => pendingLiveFrameworks.delete(key));
+      pendingLiveFrameworks.set(key, request);
+      return request;
+    }
+
+    async function fetchLiveFramework(fwKey, countsOnly) {
+      if (!isGovernanceLiveMode()) return;
+      const epoch = governanceDataEpoch;
+      const live = window.fdaiV4Live;
+      if (!live || typeof live.fetchJson !== "function") return;
+      const apiKey = fwKey.replace(/^fw-/, "");
+      if (!countsOnly && loadedLiveFrameworks.has(fwKey)) {
+        renderFrameworkMatrix(fwKey);
+        return;
+      }
+      const lim = countsOnly ? 1 : 200;
+      const res = await live.fetchJson(`/api/v4/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
+      if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
+      if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
+      if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
+        ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el && !loadedLiveFrameworks.size) el.textContent = "—";
+        });
+        FRAMEWORKS[fwKey] = {
+          title: `${fwKey.toUpperCase()} 기준 평가 (미측정)`,
+          desc: "PostgreSQL 프레임워크 프로젝션에 연결할 수 없어 실측 기준을 불러오지 못했습니다.",
+          summaryText: "미측정 · 0 대체 금지 (프레임워크 원장 연결 대기)",
+          notMeasured: true,
+          emptyMessage: "미측정 · 프레임워크 기준 데이터를 불러올 수 없습니다.",
+          items: []
+        };
+        if (!countsOnly) loadedLiveFrameworks.add(fwKey);
+        if (activeRail === fwKey) renderFrameworkMatrix(fwKey);
+        return;
+      }
+      const d = res.data.data;
+      const c = d.counts || {};
+      const setCnt = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = typeof v === "number" ? Number(v).toLocaleString("ko-KR") : "—";
+      };
+      setCnt("govFwCountMcsb", c.mcsb);
+      setCnt("govFwCountCaf", c.caf);
+      setCnt("govFwCountWara", c.wara);
+      setCnt("govFwCountMsrc", c.msrc);
+      setCnt("govFwCountWaf", c.waf);
+
+      const metaMap = {
+        "fw-mcsb": {
+          title: `보안 벤치마크 (MCSB · 실DB ${c.mcsb ?? 0}건)`,
+          desc: `PostgreSQL state_kv (operator-projection:workflow:mcsb-assessment.list · ${d.framework_version || "v1"}) 실측 통제항목`
+        },
+        "fw-caf": {
+          title: `클라우드 도입 프레임워크 (CAF · 실DB ${c.caf ?? 0}건)`,
+          desc: `PostgreSQL state_kv (operator-projection:workflow:caf.list · ${d.framework_version || "v1"}) 실측 통제항목`
+        },
+        "fw-wara": {
+          title: `신뢰성 평가 (WARA · 실DB ${c.wara ?? 0}건)`,
+          desc: `PostgreSQL state_kv (operator-projection:workflow:wara.list) 실측 복원력 권고안`
+        },
+        "fw-waf": {
+          title: `권장 모범 사례 (WAF · 운영 원장 ${c.waf ?? 0}건)`,
+          desc: `PostgreSQL state_kv (operator-projection:workflow:best-practice.list · ${d.framework_version || "v1"}) 실측 기준`
+        },
+        "fw-msrc": {
+          title: `보안 권고 (MSRC CSAF · ${Number(c.msrc ?? 0).toLocaleString("ko-KR")} CVE)`,
+          desc: `MSRC CSAF ${d.msrc_summary?.source_revision || "카탈로그"} 기준 ${Number(c.msrc ?? 0).toLocaleString("ko-KR")}개 CVE (악용 확인 ${Number(d.msrc_summary?.exploited_count || 0).toLocaleString("ko-KR")} · 공개 ${Number(d.msrc_summary?.publicly_disclosed_count || 0).toLocaleString("ko-KR")} · 런타임 탐지 ${Number(d.msrc_summary?.runtime_detected_cves || 0).toLocaleString("ko-KR")} · 보안 규칙 ${Number(d.msrc_security_rules_linked || 0).toLocaleString("ko-KR")}건 연계)`
+        }
+      };
+
+      const rawControls = Array.isArray(d.controls) ? d.controls : [];
+      const mappedItems = rawControls.map((ctrl) => {
+        const sev = normalizeSeverityLabel(ctrl.severity || "medium");
+        const sat = String(ctrl.satisfaction || "unknown").toLowerCase();
+        const enabledMode = ctrl.enablement?.mode || "shadow";
+        const enabledModeKo = hMode(enabledMode);
+        const tone = sat === "satisfied" || sat === "active" || sat === "compliant"
+          ? "live"
+          : (sat === "violated" || sat === "failed" ? "sec" : (sev === "긴급" || sev === "높음" ? "sre" : "neutral"));
+        const statusLabel = sat === "unknown"
+          ? `기준 등록 (${enabledModeKo})`
+          : `${hMode(sat)} (${enabledModeKo})`;
+        const linked = Array.isArray(ctrl.rule_ids) ? ctrl.rule_ids.slice(0, 6) : [];
+        const titleKo = String(ctrl.title_ko || ctrl.title || ctrl.control_id || "—");
+        const titleEn = String(ctrl.title || ctrl.title_ko || ctrl.control_id || "—");
+        const domainKo = String(ctrl.area_ko || ctrl.area || "일반 기준");
+        const domainEn = String(ctrl.area || ctrl.area_ko || "General");
+        const guidanceKo = String(ctrl.rationale_ko || `${domainKo} 통제 기준(${ctrl.control_id || ""})에 대한 실DB 평가 항목입니다.`);
+        const guidanceEn = String(ctrl.rationale || guidanceKo);
+        return {
+          id: String(ctrl.control_id || ctrl.id || "—"),
+          title: isGovEnglishLocale() ? titleEn : titleKo,
+          titleKo,
+          titleEn,
+          domain: isGovEnglishLocale() ? domainEn : domainKo,
+          domainKo,
+          domainEn,
+          cov: linked.length ? `규칙 ${linked.length}건 연계` : "수동/증적 점검",
+          status: statusLabel,
+          tone,
+          citing: linked,
+          sourceUrl: String(ctrl.source_url || ""),
+          guidance: isGovEnglishLocale() ? guidanceEn : guidanceKo,
+          guidanceKo,
+          guidanceEn
+        };
+      });
+
+      const meta = metaMap[fwKey] || { title: fwKey, desc: "PostgreSQL 실DB 프레임워크 원장" };
+      FRAMEWORKS[fwKey] = {
+        title: meta.title,
+        desc: meta.desc,
+        summaryText: `PostgreSQL 실DB 원장 정합성 확인: 전체 5개 프레임워크 실측 합계 ${Number(d.total_frameworks_controls || 0).toLocaleString("ko-KR")}건 (MCSB ${c.mcsb ?? "—"} · CAF ${c.caf ?? "—"} · WARA ${c.wara ?? "—"} · WAF ${c.waf ?? "—"} · MSRC ${c.msrc ?? "—"})`,
+        emptyMessage: "해당 프레임워크에 수집된 통제 기준이 없습니다.",
+        items: mappedItems
+      };
+      if (!countsOnly) {
+        loadedLiveFrameworks.add(fwKey);
+      }
+
+      const domSel = document.getElementById("govFwDomainFilter");
+      if (domSel && domSel.getAttribute("data-fw-loaded") === fwKey) {
+        domSel.removeAttribute("data-fw-loaded");
+      }
+      if (activeRail === fwKey) {
+        renderFrameworkMatrix(fwKey);
+      }
+    }
+
+    /* ── 9b-sec. Security Governance (MSRC 9,058 CVEs · 10 Unknown-Vuln LLM Lenses · Policies) ── */
+    let secPostureCache = null;
+    let secCvePageCache = null;
+    let secUnknownCache = null;
+    let secCveOffset = 0;
+    let secCveReqSeq = 0;
+    const SEC_CVE_LIMIT = 40;
+
+    function fmtNumKo(v) {
+      return typeof v === "number" && Number.isFinite(v) ? Number(v).toLocaleString("ko-KR") : "미측정";
+    }
+
+    function setSecPaneBusy(isBusy) {
+      const pane = document.getElementById("govSecurityVulnPane");
+      if (pane) pane.setAttribute("aria-busy", isBusy ? "true" : "false");
+    }
+
+    function bindSecRowKeyboard(el, onActivate) {
+      if (!el || typeof onActivate !== "function") return;
+      el.setAttribute("tabindex", "0");
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          onActivate();
+        }
+      });
+    }
+
+    function renderSecErrorState(title, message) {
+      const statusBadge = document.getElementById("govSecStatusBadge");
+      const titleEl = document.getElementById("govSecTitle");
+      const bannerEl = document.getElementById("govSecBannerText");
+      const thead = document.getElementById("govSecThead");
+      const tbody = document.getElementById("govSecTbody");
+      const extraCards = document.getElementById("govSecExtraCards");
+      const ladderGrid = document.getElementById("govSecLadderGrid");
+      setSecPaneBusy(false);
+      if (titleEl && title) titleEl.textContent = title;
+      if (bannerEl && message) bannerEl.textContent = message;
+      setBadgeEl(statusBadge, "sec", "미측정 · 응답 오류", true);
+      if (thead) clearEl(thead);
+      if (tbody) {
+        clearEl(tbody);
+        const tr = mkEl("tr");
+        tr.appendChild(mkEl("td", { colSpan: "5", className: "cell-muted" }, message || "미측정 · 보안 거버넌스 데이터를 불러오지 못했습니다."));
+        tbody.appendChild(tr);
+      }
+      if (extraCards) clearEl(extraCards);
+      if (ladderGrid) clearEl(ladderGrid);
+    }
+
+    function renderSecKpiCards(cards) {
+      const grid = document.getElementById("govSecKpiGrid");
+      if (!grid) return;
+      clearEl(grid);
+      cards.forEach((c) => {
+        const box = mkEl("div", { className: "gov-sec-kpi" });
+        box.appendChild(mkEl("span", { className: "gov-sec-kpi-label" }, c.label));
+        box.appendChild(mkEl("strong", { className: "gov-sec-kpi-val" }, c.value));
+        if (c.sub) box.appendChild(mkEl("span", { className: "gov-sec-kpi-sub" }, c.sub));
+        grid.appendChild(box);
+      });
+    }
+
+    function renderSecurityInspectorDetail(item) {
+      if (!item) return;
+      const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      set("inspRuleId", item.id || "—");
+      set("inspRuleTitle", item.title || "—");
+      const titleEnEl = document.getElementById("inspRuleTitleEn");
+      if (titleEnEl) {
+        if (item.subtitle) {
+          titleEnEl.textContent = item.subtitle;
+          titleEnEl.hidden = false;
+        } else {
+          titleEnEl.hidden = true;
+        }
+      }
+      const copyBtn = document.getElementById("inspRuleCopyBtn");
+      if (copyBtn) copyBtn.setAttribute("data-copy-text", item.id || "");
+      const badges = document.getElementById("inspRuleBadges");
+      if (badges) {
+        clearEl(badges);
+        (item.badges || []).forEach((b) => {
+          const sp = mkEl("span", { className: `cs-badge tone-${b.tone || "neutral"}` });
+          sp.appendChild(mkEl("span", { className: "cs-dot" }));
+          sp.appendChild(document.createTextNode(b.label));
+          badges.appendChild(sp);
+        });
+      }
+      set("inspRuleSummary", item.summary || "—");
+      set("inspRuleObjType", item.target || "—");
+      const resEl = document.getElementById("inspRuleResource");
+      if (resEl) {
+        clearEl(resEl);
+        resEl.appendChild(document.createTextNode(item.scope || "—"));
+      }
+      set("inspRuleBeforeAfter", item.action || "—");
+      const srcRow = document.getElementById("inspRuleSourceRow");
+      const srcLink = document.getElementById("inspRuleSourceLink");
+      if (srcRow && srcLink) {
+        if (item.sourceUrl && /^https?:\/\//i.test(item.sourceUrl)) {
+          srcLink.setAttribute("href", item.sourceUrl);
+          srcLink.textContent = item.sourceLabel || "공식 권고/출처 열기 ↗";
+          srcRow.hidden = false;
+        } else {
+          srcRow.hidden = true;
+        }
+      }
+      set("inspRuleCurrentState", item.currentState || "—");
+      set("inspRuleRecommended", item.recommended || "—");
+      const baseBadge = document.getElementById("inspRuleBaselineBadge");
+      if (baseBadge) setBadgeEl(baseBadge, item.baseTone || "neutral", item.baseLabel || "기준 평가", false);
+      const remBadge = document.getElementById("inspRuleRemBadge");
+      if (remBadge) setBadgeEl(remBadge, item.remTone || "live", item.remLabel || "권장 조치", false);
+      const condEl = document.getElementById("inspRuleCondition");
+      if (condEl) {
+        renderGovCodeHost(condEl, item.summary || "—", "auto", "보안 통제 요약");
+        if (condEl.parentElement) {
+          const rows = Array.isArray(item.techRows) && item.techRows.length
+            ? item.techRows
+            : (item.techDetail ? [["원시 기술 상세", item.techDetail]] : []);
+          renderInspectorTechDetails(condEl.parentElement, rows, "secInspectorTechDetails");
+        }
+      }
+      const actState = document.getElementById("inspActState");
+      if (actState) actState.textContent = item.gateState || "Shadow · 검증 게이트 적용";
+      const actActors = document.getElementById("inspActActors");
+      if (actActors) actActors.textContent = item.actors || "보안 거버넌스 정책";
+      const actAt = document.getElementById("inspActAt");
+      if (actAt) actAt.textContent = item.updatedAt || "카탈로그 · 실DB 동기화";
+    }
+
+    async function loadLiveSecurityPosture() {
+      if (!isGovernanceLiveMode()) return null;
+      const live = window.fdaiV4Live;
+      if (!live || typeof live.fetchJson !== "function") return null;
+      const res = await live.fetchJson("/api/v4/governance/security/posture");
+      if (!isGovernanceLiveMode()) return null;
+      if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
+        return null;
+      }
+      const d = res.data.data;
+      secPostureCache = d;
+      const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      setTxt("govRailCountSecurity", fmtNumKo(d.security_rules?.security_rules_total));
+      setTxt("govSecCountCves", fmtNumKo(d.msrc_csaf?.total_cves));
+      setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)} 렌즈`);
+      setTxt("govSecCountPolicies", `${fmtNumKo(d.msrc_csaf?.runtime_detected_unique_cves)} CVE`);
+      if (d.msrc_csaf?.total_cves > 0) {
+        setTxt("govFwCountMsrc", fmtNumKo(d.msrc_csaf.total_cves));
+      }
+      return d;
+    }
+
+    async function loadAndRenderSecurityCves(resetOffset) {
+      if (resetOffset) secCveOffset = 0;
+      const statusBadge = document.getElementById("govSecStatusBadge");
+      const titleEl = document.getElementById("govSecTitle");
+      const descEl = document.getElementById("govSecDesc");
+      const bannerEl = document.getElementById("govSecBannerText");
+      const toolbar = document.getElementById("govSecCveToolbar");
+      const ladderWrap = document.getElementById("govSecLadderWrap");
+      const extraCards = document.getElementById("govSecExtraCards");
+      const pager = document.getElementById("govSecPager");
+      if (toolbar) toolbar.hidden = false;
+      if (ladderWrap) ladderWrap.hidden = true;
+      if (extraCards) extraCards.hidden = true;
+      if (pager) pager.hidden = false;
+
+      if (!isGovernanceLiveMode()) {
+        if (titleEl) titleEl.textContent = "전체 CVE · 크로스워크 (샘플 미리보기)";
+        if (descEl) descEl.textContent = "Sample 모드 예시입니다. Live 모드에서 MSRC CSAF 9,058개 CVE와 실시간 탐지 79개 CVE 교차 결과를 조회합니다.";
+        setBadgeEl(statusBadge, "human", "Sample 모드", true);
+        renderSecKpiCards([
+          { label: "MSRC CSAF CVE", value: "예시 2건", sub: "Live 모드에서 9,058건 실측" },
+          { label: "실제 악용 확인 (KEV)", value: "예시 1건", sub: "24시간 긴급 조치 기준" },
+          { label: "공개 취약점 (0-Day 위험)", value: "예시 1건", sub: "72시간 우선 조치 기준" },
+          { label: "런타임 실측 탐지 CVE", value: "예시 1건", sub: "저장소·인프라 교차매칭" }
+        ]);
+        const sampleRows = [
+          {
+            cve_id: "CVE-2026-20001",
+            title: "AKS 노드 이미지 권한 상승 취약점 (샘플)",
+            severity: "high",
+            severity_ko: "높음",
+            cvss_base_score: 8.8,
+            exploit_status: "exploited",
+            exploit_status_ko: "실제 악용 확인 (KEV)",
+            priority_tier: "P0",
+            kev_sla_ko: "24시간 긴급 조치 (KEV)",
+            primary_product_name: "Azure Kubernetes Service 1.28",
+            runtime_detected: true,
+            remediation_summary: "AKS Kubernetes 버전을 1.28.9 이상으로 업그레이드하고 공용 네트워크 접근을 비활성화합니다.",
+            source_url: "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-20001",
+            cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+          },
+          {
+            cve_id: "CVE-2026-20002",
+            title: "Azure Storage 레거시 TLS 다운그레이드 (샘플)",
+            severity: "critical",
+            severity_ko: "긴급",
+            cvss_base_score: 9.1,
+            exploit_status: "exploitation_more_likely",
+            exploit_status_ko: "악용 가능성 높음",
+            priority_tier: "P1",
+            kev_sla_ko: "72시간 우선 조치",
+            primary_product_name: "Azure Storage Account",
+            runtime_detected: false,
+            remediation_summary: "스토리지 계정의 최소 TLS 버전을 1.2 이상으로 강제합니다.",
+            source_url: "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-20002",
+            cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        ];
+        renderSecCveRows(sampleRows, sampleRows.length, 0, SEC_CVE_LIMIT);
+        return;
+      }
+
+      const live = window.fdaiV4Live;
+      if (!live || typeof live.fetchJson !== "function") return;
+      const q = (document.getElementById("govSecCveSearch")?.value || "").trim();
+      const sev = document.getElementById("govSecCveSev")?.value || "all";
+      const exp = document.getElementById("govSecCveExploit")?.value || "all";
+      const pri = document.getElementById("govSecCvePriority")?.value || "ALL";
+      const rtOnly = Boolean(document.getElementById("govSecCveRuntimeOnly")?.checked);
+
+      const qs = new URLSearchParams();
+      if (q) qs.set("search", q);
+      if (sev !== "all") qs.set("severity", sev);
+      if (exp !== "all") qs.set("exploit", exp);
+      if (pri !== "ALL") qs.set("priority", pri);
+      if (rtOnly) qs.set("runtime_only", "1");
+      qs.set("limit", String(SEC_CVE_LIMIT));
+      qs.set("offset", String(secCveOffset));
+
+      if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
+        window.FdaiUrlState.set({
+          sec_q: q || null,
+          sec_sev: sev !== "all" ? sev : null,
+          sec_exp: exp !== "all" ? exp : null
+        });
+      }
+
+      const mySeq = ++secCveReqSeq;
+      setSecPaneBusy(true);
+      setBadgeEl(statusBadge, "neutral", "CVE 조회 중…", true);
+      const res = await live.fetchJson(`/api/v4/governance/security/cves?${qs.toString()}`);
+      if (!isGovernanceLiveMode() || activeRail !== "sec-cves" || mySeq !== secCveReqSeq) return;
+      setSecPaneBusy(false);
+      if (!res || !res.ok || !res.data || !res.data.data) {
+        renderSecErrorState("전체 CVE · 크로스워크 (미측정)", "보안 CVE 카탈로그 API 응답을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const d = res.data.data;
+      secCvePageCache = d;
+      const s = d.summary || {};
+      const dbMeasured = d.db_measurement_status !== "not-measured";
+      if (titleEl) titleEl.textContent = `전체 CVE · MSRC CSAF 크로스워크 (${fmtNumKo(s.msrc_total_cves)}건)`;
+      if (descEl) descEl.textContent = `MSRC CSAF ${d.source_revision || ""} (${d.evaluation_source || "catalog"}) · 제품 매핑 ${fmtNumKo(s.product_mapping_count)}개 · 런타임 코드 보안 탐지 고유 CVE ${dbMeasured ? `${fmtNumKo(s.runtime_detected_unique_cves)}건` : "미측정"} 교차 조회`;
+      if (bannerEl) bannerEl.textContent = `확정 CVE 기준(${fmtNumKo(s.msrc_total_cves)}건)은 미지 취약점 가설(hypothesis)과 분리 집계됩니다. 현재 조건 일치 ${fmtNumKo(s.filtered_total)}건.`;
+      setBadgeEl(statusBadge, "live", `실측 ${fmtNumKo(s.filtered_total)} / ${fmtNumKo(s.msrc_total_cves)} CVE`, true);
+
+      renderSecKpiCards([
+        { label: "MSRC CSAF 전체 CVE", value: fmtNumKo(s.msrc_total_cves), sub: `권고 ${fmtNumKo(s.msrc_total_advisories)}건 · 매핑 ${fmtNumKo(s.product_mapping_count)}개` },
+        { label: "실제 악용 확인 (KEV)", value: fmtNumKo(s.exploited_count), sub: "P0 · 24시간 긴급 조치 대상" },
+        { label: "공개 취약점 (0-Day 위험)", value: fmtNumKo(s.publicly_disclosed_count), sub: "P1 · 72시간 우선 조치 대상" },
+        { label: "런타임 탐지 고유 CVE", value: dbMeasured ? fmtNumKo(s.runtime_detected_unique_cves) : "미측정", sub: dbMeasured ? `MSRC 교차 일치 ${fmtNumKo(s.runtime_msrc_crosswalk_matched)}건` : "실시간 DB 연결 대기 (0 대체 금지)" }
+      ]);
+
+      renderSecCveRows(Array.isArray(d.cves) ? d.cves : [], Number(s.filtered_total || 0), Number(d.offset || 0), Number(d.limit || SEC_CVE_LIMIT));
+    }
+
+    function renderSecCveRows(rows, totalFiltered, offset, limit) {
+      const thead = document.getElementById("govSecThead");
+      const tbody = document.getElementById("govSecTbody");
+      const pagerInfo = document.getElementById("govSecPagerInfo");
+      const prevBtn = document.getElementById("govSecPrevBtn");
+      const nextBtn = document.getElementById("govSecNextBtn");
+      if (!thead || !tbody) return;
+      clearEl(thead);
+      clearEl(tbody);
+
+      const htr = mkEl("tr");
+      ["CVE ID · 취약점명", "심각도 · CVSS", "악용 상태 · SLA", "대상 제품", "런타임 매칭"].forEach((lbl) => {
+        htr.appendChild(mkEl("th", {}, lbl));
+      });
+      thead.appendChild(htr);
+
+      if (!rows.length) {
+        const emptyTr = mkEl("tr");
+        const td = mkEl("td", { colSpan: "5", className: "cell-muted" }, "조건에 일치하는 CVE 항목이 없습니다.");
+        emptyTr.appendChild(td);
+        tbody.appendChild(emptyTr);
+      } else {
+        const frag = document.createDocumentFragment();
+        rows.forEach((c, idx) => {
+          const tr = mkEl("tr", {
+            className: idx === 0 ? "gov-rule-row is-selected" : "gov-rule-row",
+            "data-sec-cve-id": c.cve_id || ""
+          });
+          const td1 = mkEl("td");
+          const cveTitle = (c.title_ko || c.title || "").trim();
+          const displayTitle = (!cveTitle || /^CVE-\d{4}-\d+$/i.test(cveTitle))
+            ? `${c.primary_product_name || "보안 패키지"} 취약점`
+            : cveTitle;
+          td1.appendChild(mkEl("span", { className: "gov-rule-title" }, displayTitle));
+          td1.appendChild(mkEl("span", { className: "gov-rule-id" }, c.cve_id || "—"));
+          tr.appendChild(td1);
+
+          const td2 = mkEl("td");
+          const sevTone = c.severity === "critical" || c.severity === "high" ? "sec" : (c.severity === "medium" ? "sre" : "neutral");
+          td2.appendChild(mkStatusInline(sevTone, `${c.severity_ko || c.severity || "—"} · CVSS ${Number(c.cvss_base_score || 0).toFixed(1)}`));
+          tr.appendChild(td2);
+
+          const td3 = mkEl("td");
+          const expTone = c.exploit_status === "exploited" ? "sec" : (c.publicly_disclosed ? "human" : "neutral");
+          const eb = mkStatusInline(expTone, `${c.priority_tier || "P2"} · ${c.exploit_status_ko || c.exploit_status || "미확인"}`);
+          if (c.kev_watermark_alert) {
+            eb.setAttribute("data-ut-tip", `KEV 워터마크 경보: CVSS ${Number(c.cvss_base_score || 0).toFixed(1)} · ${c.kev_sla_ko || "24시간 긴급 조치"} 기준 적용`);
+          }
+          td3.appendChild(eb);
+          tr.appendChild(td3);
+
+          tr.appendChild(mkEl("td", { className: "cell-muted" }, c.primary_product_name || "MSRC CSAF 제품"));
+
+          const td5 = mkEl("td");
+          if (c.runtime_detected) {
+            td5.appendChild(mkStatusInline("sec", "실측 탐지됨"));
+          } else {
+            td5.appendChild(mkEl("span", { className: "cell-muted" }, "카탈로그 기준"));
+          }
+          tr.appendChild(td5);
+
+          const selectCve = () => {
+            tbody.querySelectorAll("tr").forEach((r) => r.classList.toggle("is-selected", r === tr));
+            inspectCveItem(c);
+            if (activeGovernancePanelId() === "rules" && c.cve_id) selSetItem(c.cve_id);
+          };
+          tr.addEventListener("click", selectCve);
+          bindSecRowKeyboard(tr, selectCve);
+          frag.appendChild(tr);
+        });
+        tbody.appendChild(frag);
+        inspectCveItem(rows[0]);
+      }
+
+      if (pagerInfo) {
+        const start = totalFiltered === 0 ? 0 : offset + 1;
+        const end = Math.min(totalFiltered, offset + rows.length);
+        pagerInfo.textContent = `표시 ${fmtNumKo(start)}–${fmtNumKo(end)} / 전체 ${fmtNumKo(totalFiltered)}건`;
+      }
+      if (prevBtn) { prevBtn.hidden = false; prevBtn.disabled = offset <= 0; }
+      if (nextBtn) {
+        nextBtn.hidden = false;
+        nextBtn.onclick = null;
+        nextBtn.textContent = "다음 →";
+        nextBtn.disabled = offset + limit >= totalFiltered;
+      }
+    }
+

@@ -27,6 +27,7 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
+#[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_AGENTS;
 
 const PANELS: [&str; 6] = [

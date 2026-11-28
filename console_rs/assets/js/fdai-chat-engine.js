@@ -518,8 +518,9 @@
   }
 
   /* 1. XSS-Safe Inline & Block Markdown Renderer (DOM APIs only) */
-  function appendInlineMarkdown(parent, text, onCitationClick) {
+  function appendInlineMarkdown(parent, text, onCitationClick, depth) {
     const src = String(text || "");
+    const d = depth || 0;
     const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
     let lastIdx = 0;
     let match;
@@ -529,7 +530,14 @@
       }
       const tok = match[0];
       if (tok.startsWith("**") && tok.endsWith("**")) {
-        parent.appendChild(el("strong", null, tok.slice(2, -2)));
+        const inner = tok.slice(2, -2);
+        const strong = el("strong");
+        if (d < 3 && (inner.includes("`") || /\[\d+\]/.test(inner))) {
+          appendInlineMarkdown(strong, inner, onCitationClick, d + 1);
+        } else {
+          strong.textContent = inner;
+        }
+        parent.appendChild(strong);
       } else if (tok.startsWith("`") && tok.endsWith("`")) {
         parent.appendChild(el("code", { className: "chat-inline-code" }, tok.slice(1, -1)));
       } else if (tok.startsWith("[") && tok.endsWith("]")) {
@@ -600,11 +608,31 @@
         continue;
       }
 
-      // Headings ## / ### / ####
-      const headMatch = trimmed.match(/^(#{2,4})\s+(.+)$/);
+      // Horizontal rule --- / ***
+      if (/^([-*_])\1{2,}$/.test(trimmed)) {
+        frag.appendChild(el("hr", { className: "chat-md-hr" }));
+        i += 1;
+        continue;
+      }
+
+      // Blockquote >
+      if (trimmed.startsWith("> ")) {
+        const bqLines = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          bqLines.push(lines[i].trim().replace(/^>\s?/, ""));
+          i += 1;
+        }
+        const bq = el("blockquote", { className: "chat-md-quote" });
+        appendInlineMarkdown(bq, bqLines.join(" "), o.onCitationClick);
+        frag.appendChild(bq);
+        continue;
+      }
+
+      // Headings # / ## / ### / ####
+      const headMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
       if (headMatch) {
-        const level = Math.min(4, Math.max(2, headMatch[1].length));
-        const hEl = el(`h${level + 1}`, { className: `chat-md-h chat-md-h${level}` });
+        const level = Math.min(4, Math.max(1, headMatch[1].length));
+        const hEl = el(`h${Math.min(5, level + 1)}`, { className: `chat-md-h chat-md-h${level}` });
         appendInlineMarkdown(hEl, headMatch[2], o.onCitationClick);
         frag.appendChild(hEl);
         i += 1;
@@ -697,7 +725,9 @@
         i < lines.length &&
         lines[i].trim() &&
         !lines[i].trim().startsWith("```") &&
-        !/^(#{2,4})\s+/.test(lines[i].trim()) &&
+        !/^([-*_])\1{2,}$/.test(lines[i].trim()) &&
+        !lines[i].trim().startsWith("> ") &&
+        !/^(#{1,4})\s+/.test(lines[i].trim()) &&
         !/^[-*]\s+/.test(lines[i].trim()) &&
         !/^\d+\.\s+/.test(lines[i].trim()) &&
         !isTableStartAt(i)
@@ -1096,6 +1126,7 @@
       panel_ontology: "Ontology",
       panel_rules: "Rules",
       panel_audit: "Audit ledger",
+      "panel_code-security": "Code security",
       panel_incidents: "Incidents",
       panel_live: "Live observation",
       "panel_hil-queue": "Approvals",
@@ -1140,6 +1171,7 @@
       panel_ontology: "온톨로지",
       panel_rules: "운영 규칙",
       panel_audit: "감사 원장",
+      "panel_code-security": "코드 보안",
       panel_incidents: "인시던트",
       panel_live: "실시간 관측",
       "panel_hil-queue": "승인 요청",
@@ -1260,6 +1292,7 @@
     fam_rules: "Rules",
     fam_incidents: "Incidents",
     fam_audit: "Audit ledger",
+    fam_code_security: "Code security",
     fam_live: "Live observation",
     fam_approvals: "Approvals",
     fam_other: "Other lookups",
@@ -1286,6 +1319,7 @@
     vfRefs: "Evidence references",
     vfFailed: "Failed claims",
     vfNoRecord: "No verification record was delivered with this answer.",
+    vfMeasuredSummary: "Grounded in live read-only operational ledger records.",
     rrTraceOff:
       "Model call tracing is off, so this record shows step summaries only. Turn it on in Settings > Display to see per-step IQL/SQL, public prompts, inputs and outputs.",
     mDuration: "recorded",
@@ -1299,6 +1333,7 @@
     fam_rules: "운영 규칙",
     fam_incidents: "인시던트",
     fam_audit: "감사 원장",
+    fam_code_security: "코드 보안",
     fam_live: "실시간 관측",
     fam_approvals: "승인 요청",
     fam_other: "기타 조회",
@@ -1325,6 +1360,7 @@
     vfRefs: "참고 자료",
     vfFailed: "실패한 주장",
     vfNoRecord: "이 응답에는 검증 기록이 전달되지 않았습니다.",
+    vfMeasuredSummary: "실측 운영 원장 및 조회 전용 경계 기준으로 응답을 구성했습니다.",
     rrTraceOff:
       "모델 호출 추적이 꺼져 있어 단계 요약만 표시합니다. 설정 > 표시에서 켜면 단계별 IQL/SQL · 공개 프롬프트 · 입력/출력을 볼 수 있습니다.",
     mDuration: "기록 소요",
@@ -1753,6 +1789,7 @@
     incidents: "incidents",
     audit: "audit",
     trace: "audit",
+    "code-security": "code_security",
     live: "live",
     "hil-queue": "approvals",
   };
@@ -1766,6 +1803,7 @@
     rules: [["path", { d: "M8 1.8 13 3.6v3.9c0 3.1-2.2 5.4-5 6.7-2.8-1.3-5-3.6-5-6.7V3.6zM5.8 8l1.6 1.6 2.9-3" }]],
     incidents: [["path", { d: "M8 2.2 14.2 13H1.8zM8 6.4v3.1M8 11.3v.01" }]],
     audit: [["path", { d: "M4 1.8h8v12.4l-2-1.1-2 1.1-2-1.1-2 1.1zM6.2 5.4h3.6M6.2 8.2h3.6" }]],
+    code_security: [["path", { d: "M8 1.8 13 3.6v3.9c0 3.1-2.2 5.4-5 6.7-2.8-1.3-5-3.6-5-6.7V3.6zM8 5.4v3.2M8 10.6v.01" }]],
     live: [["path", { d: "M1.8 8h2.6l1.6-4 2.6 8 1.7-4h3.9" }]],
     approvals: [
       ["circle", { cx: 6, cy: 5, r: 2.3 }],
@@ -1965,7 +2003,9 @@
         nodes.push(el("div", { className: "ed-eyebrow" }, tx("vfRefs")));
         nodes.push(el("ul", { className: "ed-verify-refs" }, refs.map((r) => el("li", null, el("code", null, r)))));
       }
-      if (!v) nodes.push(el("p", { className: "ed-src-empty" }, tx("vfNoRecord")));
+      if (!v) {
+        nodes.push(el("p", { className: "ed-src-empty" }, measurement === "measured" ? tx("vfMeasuredSummary") : tx("vfNoRecord")));
+      }
       nodes.push(el("p", { className: "ed-verify-hint" }, tx("flowVerifyHint")));
       inner.replaceChildren(...nodes);
       panel.inert = !verifyOpen;

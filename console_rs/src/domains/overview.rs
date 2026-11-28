@@ -31,7 +31,8 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/overview.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_OVERVIEW;
 
 const PANELS: [&str; 7] = [
     "dashboard",
@@ -491,8 +492,9 @@ fn value_f64(v: &Value, key: &str) -> Option<f64> {
 }
 
 async fn page_overview(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("overview");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "overview",
         "dashboard",
         &state.operator_url,

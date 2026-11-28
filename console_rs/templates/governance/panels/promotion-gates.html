@@ -1,0 +1,108 @@
+<section class="panel-view" data-panel-id="promotion-gates" data-hub-root="blast-radius" data-panel-title="자동화 적용 심사" data-panel-summary="모의 검증(Shadow) → 자동 적용(Enforce) 4대 증거 체크리스트 심사, 즉시 회수(Recall) · 강등 제어 및 감사 이력" hidden>
+  <div class="stat-strip" aria-label="자동화 적용 심사 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 승격 준비 완료" data-drawer-meta="도메인: governance · 상태: 4대 증거 100% 충족" data-drawer-facts="항목|승격 준비 완료;현재 값|8 / 12;상태|4대 증거 100% 충족;설명|심사 대기;보조|Ready" data-drawer-body="모의 검증(Shadow) 4대 요건을 모두 충족하여 승격 PR 제출이 가능한 ActionType 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">승격 준비 완료</span><span class="stat-pill-v">8 / 12</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 차단된 게이트" data-drawer-meta="도메인: governance · 상태: 표본·정확도 미달" data-drawer-facts="항목|차단된 게이트;현재 값|3건;상태|표본·정확도 미달;설명|추가 Shadow 관찰;보조|Blocked" data-drawer-body="최소 표본 또는 정확도 요건을 채우지 못해 모의 검증(Shadow)에 유지된 항목입니다."><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">차단된 게이트</span><span class="stat-pill-v">3건</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 정책 위반" data-drawer-meta="도메인: governance · 상태: 절대 불변식" data-drawer-facts="항목|정책 위반;현재 값|0건;상태|절대 불변식;설명|전 게이트 통과;보조|검증됨" data-drawer-body="정책 위반이 1건이라도 발생하면 승격이 즉시 차단되고 모의 검증으로 자동 강등됩니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">정책 위반</span><span class="stat-pill-v">0건</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="자동화 적용 심사 · 즉시 회수(Recall) 활성" data-drawer-meta="도메인: governance · 상태: 회수 우선 규칙" data-drawer-facts="항목|즉시 회수(Recall);현재 값|1건;상태|강등 보호 중;설명|Override보다 Recall 우선;보조|보호됨" data-drawer-body="즉시 회수(Recall)는 예외 승인(Override)보다 항상 우선 적용되어 위험 자동화를 즉시 중단합니다."><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">즉시 회수(Recall)</span><span class="stat-pill-v">1건</span></button>
+  </div>
+  <section class="split-2to1" id="govPromotionWorkbench" aria-label="자동화 적용 심사 2:1 심사 워크벤치">
+    <div class="surface-card" style="display:grid;gap:14px">
+      <div class="card-head" style="margin:0">
+        <div>
+          <h3 class="card-title">관찰 전용 → 자동 적용 승격 심사</h3>
+          <p class="card-desc">정책 위반 0건 · 모의 실행 통과 · 롤백 검증 · 최소 표본 4대 요건을 충족해야 자동 적용으로 승격됩니다.</p>
+        </div>
+        <div class="seg-group" role="group" aria-label="심사 상태 필터">
+          <button type="button" class="seg-btn is-active" data-promo-filter="all">전체 (4)</button>
+          <button type="button" class="seg-btn" data-promo-filter="ready">준비 완료</button>
+          <button type="button" class="seg-btn" data-promo-filter="blocked">차단됨</button>
+          <button type="button" class="seg-btn" data-promo-filter="recall">회수됨</button>
+        </div>
+      </div>
+
+      <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div class="search-wrap" style="min-width:220px;flex:1 1 280px">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" id="govPromoSearch" placeholder="조치명 · 차단 사유 검색..." aria-label="승격 후보 검색">
+        </div>
+        <span class="cs-status-inline" id="govPromoResultMeta"><span class="cs-dot" style="background:var(--sig-live)"></span><span>승격 후보 로드 중</span></span>
+      </div>
+      <div id="govPromoActiveFilters" class="cs-active-filters" hidden></div>
+      <div class="gov-verdict-strip" id="govPromoVerdictBar" role="status" aria-live="polite" hidden></div>
+      <div class="semantic-bands" id="govPromoList">
+        <button type="button" class="kanban-card is-active" data-promo-id="aks-scale" data-promo-state="ready" style="text-align:left">
+          <div class="wb-item-top">
+            <span class="gov-res-cell"><img src="/azure-icons/kubernetes-services.svg" width="16" height="16" alt=""><strong>aks.nodepool_autoscale</strong></span>
+            <span class="cs-badge tone-live"><span class="cs-dot"></span>승격 준비 완료 (Ready)</span>
+          </div>
+          <div class="wb-item-sub">모의 검증 18.5일 / 14일 · 표본 120 / 50건 · 운영자 동의율 98.4% · 정책 위반 0건</div>
+          <div class="wb-item-meta"><span>드라이런 통과 · 롤백 18초 검증</span><span class="cell-mono">현재: Shadow</span></div>
+        </button>
+
+        <button type="button" class="kanban-card" data-promo-id="kv-revoke" data-promo-state="blocked" style="text-align:left">
+          <div class="wb-item-top">
+            <span class="gov-res-cell"><img src="/azure-icons/key-vault.svg" width="16" height="16" alt=""><strong>kv.firewall_temp_revoke</strong></span>
+            <span class="cs-badge tone-sre"><span class="cs-dot"></span>조건 미충족 차단 (Blocked)</span>
+          </div>
+          <div class="wb-item-sub">표본 12 / 30건 미달 · 모의 검증 9.2일 / 14일 · 정책 위반 0건 · 추가 관찰 필요</div>
+          <div class="wb-item-meta"><span>차단 사유: 표본 부족 · 관찰 기간 미달</span><span class="cell-mono">현재: Shadow</span></div>
+        </button>
+
+        <button type="button" class="kanban-card" data-promo-id="redis-flush" data-promo-state="ready" style="text-align:left">
+          <div class="wb-item-top">
+            <span class="gov-res-cell"><img src="/azure-icons/cache-redis.svg" width="16" height="16" alt=""><strong>redis.stale_key_evict</strong></span>
+            <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 적용 중 (Enforce)</span>
+          </div>
+          <div class="wb-item-sub">모의 검증 30일 완료 · 표본 84건 · 동의율 100% · 정책 위반 0건 · 정상 운영 중</div>
+          <div class="wb-item-meta"><span>증거 기반 승격 · 회귀 없음</span><span class="cell-mono">현재: Enforce</span></div>
+        </button>
+
+        <button type="button" class="kanban-card" data-promo-id="aks-drain" data-promo-state="recall" style="text-align:left">
+          <div class="wb-item-top">
+            <span class="gov-res-cell"><img src="/azure-icons/vm-scale-sets.svg" width="16" height="16" alt=""><strong>aks.spot_node_drain</strong></span>
+            <span class="cs-badge tone-sec"><span class="cs-dot"></span>즉시 회수 활성 (Recall)</span>
+          </div>
+          <div class="wb-item-sub">회귀 탐지로 자동 강등(Enforce → Shadow) · 예외 승인(Override)보다 회수 우선 적용</div>
+          <div class="wb-item-meta"><span>회수 사유: PDB 대기 초과 1건 감지</span><span class="cell-mono">강등됨: Shadow</span></div>
+        </button>
+      </div>
+      <div id="govPromoPager" class="cs-table-pager" hidden></div>
+    </div>
+
+    <aside class="wb-col-inspector" style="border:1px solid var(--cs-hairline);border-radius:10px" aria-label="4대 증거 체크리스트 및 회수 제어">
+      <div class="insp-card">
+        <div class="card-head" style="margin:0 0 8px">
+          <div class="insp-title" style="margin:0" id="promoDetailName">aks.nodepool_autoscale · 4대 증거 체크리스트</div>
+          <span class="cs-badge tone-live" id="promoDetailBadge"><span class="cs-dot"></span>Ready</span>
+        </div>
+        <ul class="gov-check-list" id="promoChecklist"></ul>
+      </div>
+
+      <div class="insp-card">
+        <div class="insp-title">즉시 회수(Recall) · 강등 제어 (우선 가드)</div>
+        <p class="insp-summary" id="promoRecallNote">이상 징후나 회귀가 감지되면 즉시 회수(Recall) 제안으로 Enforce 상태를 중단하고 모의 검증(Shadow)으로 강등합니다. 회수는 모든 예외 승인보다 우선합니다.</p>
+        <div class="toolbar-inline" style="margin-top:8px">
+          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn" data-ut-title="회수 요청 초안 · 실행 없음" data-ut-body="회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.">회수(Recall) 요청 초안 검토</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn" data-ut-title="승격 검토 안내 · 조회 전용" data-ut-body="선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.">승격 검토 PR 안내</button>
+        </div>
+        <div id="promoActionFeedback" role="status" style="font-size:12.5px;color:var(--sig-live-text);margin-top:6px" hidden></div>
+      </div>
+
+      <div class="insp-card">
+        <div class="insp-title">승격 · 강등 감사 이력 (Saga 원장)</div>
+        <ul class="gov-timeline-list" id="promoAuditHistory">
+          <li class="gov-timeline-item"><strong>11-25 19:30 · aks.nodepool_autoscale</strong><span class="cell-muted">4대 증거 100% 충족 확인 · 승격 PR 생성 가능</span></li>
+          <li class="gov-timeline-item"><strong>11-24 22:10 · aks.spot_node_drain</strong><span class="cell-muted">즉시 회수(Recall) 발동 → Shadow 강등 봉인 (sha256:4a9c..e1)</span></li>
+          <li class="gov-timeline-item"><strong>11-20 11:05 · redis.stale_key_evict</strong><span class="cell-muted">Enforce 승격 완료 · 승인자 sre-lead@corp</span></li>
+        </ul>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title">연관 이동 · 공유</div>
+        <a class="insp-action-item" href="/evidence/audit"><span>감사 원장 증적 보기</span><span>→</span></a>
+        <a class="insp-action-item" href="/operations/hil-queue"><span>승인 대기열(HIL) 확인</span><span>→</span></a>
+        <a class="insp-action-item" href="/governance/workflow-builder"><span>자동화 편집기에서 보기</span><span>→</span></a>
+        <button type="button" class="insp-action-item" data-gov-copy-deeplink><span>현재 심사 항목 링크 복사</span><span>↗</span></button>
+      </div>
+    </aside>
+  </section>
+</section>

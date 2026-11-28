@@ -8,8 +8,6 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = crate::template_loader::EMBEDDED_COMPONENTS;
-
 pub fn router() -> Router<AppState> {
     Router::new().route("/components", get(page_components))
 }

@@ -1,0 +1,115 @@
+<section class="panel-view" data-panel-id="blast-radius" data-hub-root="blast-radius" data-panel-title="변경 영향 분석" data-panel-summary="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션" hidden>
+  <div class="stat-strip" aria-label="변경 영향 분석 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 시뮬레이션 대상" data-drawer-meta="도메인: governance · 상태: 깊이 1~3홉 탐색" data-drawer-facts="항목|시뮬레이션 대상;현재 값|pg-orders-kr;상태|깊이 1~3홉 탐색;설명|조회 전용 분석;보조|선택됨" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">시뮬레이션 대상</span><span class="stat-pill-v">pg-orders-kr</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 직접 영향 (1홉)" data-drawer-meta="도메인: governance · 상태: 주문·결제 API 포함" data-drawer-facts="항목|직접 영향 (1홉);현재 값|4개;상태|주문·결제 API 포함;설명|즉시 영향 범위;보조|주의" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">직접 영향 (1홉)</span><span class="stat-pill-v">4개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 간접 영향 (2홉)" data-drawer-meta="도메인: governance · 상태: 게이트웨이·모니터 포함" data-drawer-facts="항목|간접 영향 (2홉);현재 값|11개;상태|게이트웨이·모니터 포함;설명|재시도 흡수 가능;보조|검토" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">간접 영향 (2홉)</span><span class="stat-pill-v">11개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="변경 영향 분석 · 예상 위험 등급" data-drawer-meta="도메인: governance · 상태: 인간 승인 필수" data-drawer-facts="항목|예상 위험 등급;현재 값|A3 (높음);상태|인간 승인 필수;설명|7대 안전장치 적용;보조|승인 필수" data-drawer-body="대상 리소스 변경 시 1~3홉 의존성 파급 영향 반경 조회 전용 시뮬레이션"><span class="cs-dot" style="background:var(--sig-sec)"></span><span class="stat-pill-k">예상 위험 등급</span><span class="stat-pill-v">A3 (높음)</span></button>
+  </div>
+  <section class="graph-wb" data-graph-wb aria-label="변경 영향 분석 파급 시뮬레이터">
+    <div class="graph-toolbar">
+      <div class="seg-group" role="group" aria-label="영향 반경 깊이">
+        <button type="button" class="seg-btn is-active" aria-pressed="true" data-hop-btn="1">1-Hop (직접 4)</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="2">2-Hop (간접 11)</button>
+        <button type="button" class="seg-btn" aria-pressed="false" data-hop-btn="3">3-Hop (전체 19)</button>
+      </div>
+      <span class="cs-badge tone-human" id="blastToolbarBadge"><span class="cs-dot"></span>A3 고위험 · 드라이런 통과 · 롤백 18초 검증</span>
+    </div>
+    <div class="graph-grid">
+      <aside class="graph-tree" aria-label="변경 대상 선택">
+        <div class="tree-group-lbl">시뮬레이션 대상 변경</div>
+        <button type="button" class="tree-node-btn is-active" data-gnode-name="pg-orders-kr 풀 증설" data-gnode-type="A3 DB 구성 변경" data-gnode-status="1-Hop 4 · 2-Hop 11" data-gnode-lineage="orders-api / billing-api 재연결 2초" data-gnode-note="최대 연결 150 → 240 증설 시 무중단 적용 가능. 롤백 18초 검증 완료."><span>pg-orders-kr 풀 증설</span><span class="cs-dot" style="background:var(--sig-human)"></span></button>
+        <button type="button" class="tree-node-btn" data-gnode-name="prod-aks-02 노드 확장" data-gnode-type="A2 용량 확장" data-gnode-status="1-Hop 2 · 무중단" data-gnode-lineage="nodepool-user 4 → 6노드" data-gnode-note="기존 Pod 중단 없이 신규 노드 2대 증설."><span>prod-aks-02 노드 확장</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
+        <button type="button" class="tree-node-btn" data-gnode-name="kv-prod-kr 예외 회수" data-gnode-type="A3 보안 정책 회수" data-gnode-status="영향 서비스 0건" data-gnode-lineage="만료된 임시 IP 2건 제거" data-gnode-note="내부 Private Endpoint 통신에 영향 없음 확인."><span>kv-prod-kr 예외 회수</span><span class="cs-dot" style="background:var(--sig-sec)"></span></button>
+      </aside>
+      <div class="graph-canvas-wrap">
+        <div class="graph-canvas-stage">
+          <svg class="graph-canvas-svg" style="width:100%;height:auto;max-height:360px" viewBox="0 0 760 340" role="img" aria-label="공식 Azure 아이콘 포함 동심원 변경 영향 반경 그래프">
+            <circle cx="380" cy="170" r="148" fill="none" stroke="var(--cs-hairline)" stroke-dasharray="5 4" data-hop-ring="2"/>
+            <circle cx="380" cy="170" r="92" fill="none" stroke="var(--sig-sre)" stroke-opacity="0.5" stroke-dasharray="4 3" data-hop-ring="1"/>
+            <text x="380" y="34" text-anchor="middle" font-size="12" fill="var(--cs-text-soft)" data-hop-ring="2">2-Hop 간접 영향 (11개)</text>
+            <text x="380" y="90" text-anchor="middle" font-size="12" fill="var(--sig-sre-text)" data-hop-ring="1">1-Hop 직접 영향 (4개)</text>
+            <g class="svg-edge-group" data-hop-ring="1" data-edge-kind="alert" data-edge-src="pg-orders-kr" data-edge-dst="orders-api (1-Hop 직접)">
+              <line x1="380" y1="170" x2="210" y2="118" stroke="var(--sig-sre)" stroke-width="1.2" stroke-opacity="0.78"/>
+            </g>
+            <g class="svg-edge-group" data-hop-ring="1" data-edge-kind="alert" data-edge-src="pg-orders-kr" data-edge-dst="billing-api (1-Hop 직접)">
+              <line x1="380" y1="170" x2="550" y2="118" stroke="var(--sig-sre)" stroke-width="1.2" stroke-opacity="0.78"/>
+            </g>
+            <g class="svg-edge-group" data-hop-ring="2" data-edge-kind="depends" data-edge-src="orders-api" data-edge-dst="prod-gw-kr (2-Hop 간접)">
+              <line x1="380" y1="170" x2="210" y2="232" stroke="var(--sig-auto)" stroke-width="1.1" stroke-opacity="0.72" stroke-dasharray="4 3"/>
+            </g>
+            <g class="svg-edge-group" data-hop-ring="2" data-edge-kind="runtime" data-edge-src="orders-api" data-edge-dst="law-monitor (2-Hop 관측)">
+              <line x1="380" y1="170" x2="550" y2="232" stroke="var(--sig-auto)" stroke-width="1.1" stroke-opacity="0.72" stroke-dasharray="4 3"/>
+            </g>
+            <g class="graph-node is-selected" tabindex="0" data-gnode-name="pg-orders-kr" data-gnode-type="변경 중심 대상 (PostgreSQL)" data-gnode-status="고위험(A3) 승인 필요" data-gnode-lineage="풀 150 → 240 증설" data-gnode-note="논리적 대상 잠금 및 18초 롤백 계획 검증 완료.">
+              <rect x="296" y="138" width="168" height="64" rx="5" fill="var(--cs-card)" stroke="var(--sig-live)" stroke-width="1.5"/>
+              <circle cx="452" cy="150" r="3.5" fill="var(--sig-human)"/>
+              <image href="/azure-icons/postgresql.svg" x="306" y="154" width="30" height="30"/>
+              <text x="344" y="166" font-size="12.5" font-weight="700" fill="var(--cs-text)">pg-orders-kr</text>
+              <text x="344" y="186" font-size="12" fill="var(--sig-human-text)">변경 중심 (A3)</text>
+            </g>
+            <g class="graph-node" tabindex="0" data-hop-ring="1" data-gnode-name="orders-api (1-Hop)" data-gnode-type="Container Workload" data-gnode-status="직접 영향 · 재연결 2초" data-gnode-lineage="pg-orders-kr ← orders-api" data-gnode-note="무중단 재연결 풀 적용 확인됨.">
+              <rect x="86" y="92" width="164" height="52" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="238" cy="103" r="3" fill="var(--sig-sre)"/><image href="/azure-icons/container-apps.svg" x="96" y="105" width="26" height="26"/><text x="128" y="117" font-size="12.5" font-weight="700" fill="var(--cs-text)">orders-api</text><text x="128" y="135" font-size="12" fill="var(--sig-sre-text)">1-Hop 직접 영향</text>
+            </g>
+            <g class="graph-node" tabindex="0" data-hop-ring="1" data-gnode-name="billing-api (1-Hop)" data-gnode-type="Container Workload" data-gnode-status="직접 영향 · 정상 유지" data-gnode-lineage="pg-orders-kr ← billing-api" data-gnode-note="읽기 복제본 분리로 영향 최소화.">
+              <rect x="510" y="92" width="164" height="52" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="662" cy="103" r="3" fill="var(--sig-sre)"/><image href="/azure-icons/container-apps.svg" x="520" y="105" width="26" height="26"/><text x="552" y="117" font-size="12.5" font-weight="700" fill="var(--cs-text)">billing-api</text><text x="552" y="135" font-size="12" fill="var(--sig-sre-text)">1-Hop 직접 영향</text>
+            </g>
+            <g class="graph-node" tabindex="0" data-hop-ring="2" data-gnode-name="prod-gw-kr (2-Hop)" data-gnode-type="Application Gateway" data-gnode-status="간접 영향 · 5xx 위험 낮음" data-gnode-lineage="orders-api ← prod-gw-kr" data-gnode-note="헬스 프로브 임계값 이내 유지.">
+              <rect x="86" y="206" width="164" height="52" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><image href="/azure-icons/application-gateway.svg" x="96" y="219" width="26" height="26"/><text x="128" y="231" font-size="12.5" font-weight="600" fill="var(--cs-text)">prod-gw-kr</text><text x="128" y="249" font-size="12" fill="var(--cs-text-soft)">2-Hop 간접 영향</text>
+            </g>
+            <g class="graph-node" tabindex="0" data-hop-ring="2" data-gnode-name="law-monitor (2-Hop)" data-gnode-type="Azure Monitor" data-gnode-status="간접 영향 · 지표 관측" data-gnode-lineage="orders-api → law-monitor" data-gnode-note="변경 직후 독립 검증 지표 수집.">
+              <rect x="510" y="206" width="164" height="52" rx="8" fill="var(--cs-card)" stroke="var(--cs-hairline)"/><image href="/azure-icons/monitor.svg" x="520" y="219" width="26" height="26"/><text x="552" y="231" font-size="12.5" font-weight="600" fill="var(--cs-text)">law-monitor</text><text x="552" y="249" font-size="12" fill="var(--cs-text-soft)">2-Hop 간접 영향</text>
+            </g>
+          </svg>
+        </div>
+        <div class="graph-canvas-foot"><span id="blastCanvasFoot">7대 안전장치: 중지 조건 · 롤백 18초 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사</span><span>시뮬레이션 전용</span></div>
+      </div>
+      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="영향 반경 안전장치 인스펙터">
+        <div class="insp-card">
+          <div class="insp-title">영향 요약</div>
+          <div class="insp-kv"><span>대상</span><strong data-ginsp-name>pg-orders-kr 풀 증설</strong></div>
+          <div class="insp-kv"><span>유형</span><strong data-ginsp-type>A3 DB 구성 변경</strong></div>
+          <div class="insp-kv"><span>파급 범위</span><strong data-ginsp-status>1-Hop 4 · 2-Hop 11</strong></div>
+          <div class="insp-kv"><span>예상 중단</span><strong data-ginsp-lineage>orders-api 재연결 2초</strong></div>
+        </div>
+        <div class="insp-card"><div class="insp-title">검증된 롤백 계획</div><p class="insp-summary" data-ginsp-note>연결 풀 한도 150 즉시 복귀 검증 완료(18초). 승인 요청(HIL-8841)에서 최종 승인 후 실행됩니다.</p></div>
+        <div class="insp-card">
+          <div class="insp-title">연계 이동</div>
+          <a class="insp-action-item" href="/operations/hil-queue"><span>관련 승인 요청 보기</span><span>→</span></a>
+          <a class="insp-action-item" href="/governance/architecture"><span>시스템 구성도에서 경로 보기</span><span>→</span></a>
+        </div>
+      </aside>
+    </div>
+  </section>
+  <section class="gov-blast-list" aria-label="영향 리소스별 상세 목록 (Hop 필터 연동)">
+    <div class="card-head" style="margin:0">
+      <div>
+        <h3 class="card-title">영향 리소스별 상세 목록 · <span id="govBlastListLabel">1-Hop 이내 표시</span></h3>
+        <p class="card-desc">상단 1-Hop / 2-Hop / 3-Hop 깊이를 전환하거나 아래 검색·필터로 파급 리소스를 탐색하고 행 클릭 시 우측 인스펙터에서 상세를 확인합니다.</p>
+      </div>
+      <span class="cs-status-inline" id="govBlastListCount"><span class="cs-dot" style="background:var(--sig-live)"></span><span>표시 3개 리소스</span></span>
+    </div>
+    <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
+        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+        <input type="search" class="cs-input search-input" id="blastAffSearch" placeholder="영향 리소스명 · 관계 유형 검색..." aria-label="영향 리소스 검색">
+      </div>
+      <select class="cs-select" id="blastAffHopFilter" aria-label="영향 깊이 필터" style="height:32px;min-height:32px;font-size:12.5px">
+        <option value="all">표시 깊이: 현재 홉 범위 전체</option>
+        <option value="1">1-Hop 직접 영향만</option>
+        <option value="2">2-Hop 간접 영향만</option>
+        <option value="3">3-Hop 확장 영향만</option>
+      </select>
+      <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-blast-affected" data-gov-export-name="governance-blast-radius.csv" data-ut-tip="영향 리소스 목록을 CSV로 내려받습니다">CSV</button>
+    </div>
+    <div id="blastActiveFilters" class="cs-active-filters" hidden></div>
+    <div class="table-wrap">
+      <table class="cs-table" id="tbl-blast-affected" data-sortable aria-label="영향 리소스 상세">
+        <thead><tr><th>영향 리소스</th><th data-sort-type="num">깊이</th><th>연결 관계</th><th>근거 상태</th><th>영향 요약</th></tr></thead>
+        <tbody>
+          <tr data-blast-hop="1"><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:16px">PostgreSQL 온톨로지 연결 1~3홉 실측 영향 반경을 불러오는 중...</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="blastAffPager" class="cs-table-pager" hidden></div>
+  </section>
+</section>

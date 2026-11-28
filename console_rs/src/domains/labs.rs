@@ -20,6 +20,7 @@ use crate::{
     AppState,
 };
 
+#[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_LABS;
 
 const PANELS: [&str; 6] = [

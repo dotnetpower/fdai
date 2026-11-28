@@ -1,0 +1,133 @@
+<section class="panel-view" data-panel-id="scope" data-hub-root="ontology" data-panel-title="관리 대상 범위" data-panel-summary="구독·리소스 그룹·환경별 허용 관측 범위 vs 조치 허용 범위 2축 대조 및 초안 빌더" hidden>
+  <div class="stat-strip" aria-label="관리 대상 범위 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="관리 대상 범위 · 등록 구독" data-drawer-meta="도메인: governance · 상태: 명시 허용 스코프" data-drawer-facts="항목|등록 구독;현재 값|3개;상태|명시 허용 스코프;설명|Reader 검증 완료;보조|활성" data-drawer-body="구독·리소스 그룹·환경별 허용 관측/조치 범위 및 직무 분리 경계"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">등록 구독</span><span class="stat-pill-v">3개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="관리 대상 범위 · 관측 허용 리소스 그룹" data-drawer-meta="도메인: governance · 상태: Monitoring 축" data-drawer-facts="항목|관측 허용 범위;현재 값|6개 그룹;상태|Monitoring 축;설명|읽기 전용 수집;보조|활성" data-drawer-body="관측(Monitoring) 축에 포함된 리소스 그룹은 읽기 전용 수집만 수행합니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">관측 허용 그룹</span><span class="stat-pill-v">6개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="관리 대상 범위 · 조치 허용 범위" data-drawer-meta="도메인: governance · 상태: Action 축 (전 구간 승인 필수)" data-drawer-facts="항목|조치 허용 범위;현재 값|2개 (승인 조건부);상태|Action 축;설명|무단 변경 차단;보조|잠금" data-drawer-body="조치(Action) 축에 포함된 그룹도 사람 승인 및 7대 안전장치 통과 후에만 변경 가능합니다."><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">조치 허용 그룹</span><span class="stat-pill-v">2개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="관리 대상 범위 · 범위 이탈 시도" data-drawer-meta="도메인: governance · 상태: 하드 펜스 보호" data-drawer-facts="항목|범위 이탈 시도;현재 값|0건;상태|하드 펜스 보호;설명|차단 100%;보조|안전" data-drawer-body="허용 범위 밖 리소스 변경 시도는 실행 전 정책 펜스에서 100% 차단됩니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">범위 이탈 시도</span><span class="stat-pill-v">0건</span></button>
+  </div>
+  <section class="split-2to1" aria-label="관측 범위 대 조치 범위 2축 대조 및 초안 빌더">
+    <div class="surface-card" style="display:grid;gap:14px">
+      <div class="card-head" style="margin:0">
+        <div>
+          <h3 class="card-title">관측 허용 (읽기) vs 조치 허용 (변경) 2축 대조표</h3>
+          <p class="card-desc">구독·리소스 그룹 단위로 읽기 관측과 승인 기반 변경 권한을 엄격히 분리 관리합니다.</p>
+        </div>
+        <span class="cs-status-inline" id="scopePolicyBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>조회 전용 경계 정상</span></span>
+      </div>
+      <div class="toolbar-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div class="search-wrap" style="min-width:220px;flex:1 1 260px">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" id="govScopeSearch" placeholder="리소스 그룹 · 구독 · 환경 검색..." aria-label="관리 대상 범위 검색">
+        </div>
+        <select class="cs-select" id="govScopeActionFilter" aria-label="조치 허용 축 필터" style="height:32px;min-height:32px;font-size:12.5px">
+          <option value="all">조치 축: 전체</option>
+          <option value="included">조치 허용 포함</option>
+          <option value="excluded">조회 전용 (조치 제외)</option>
+        </select>
+        <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-scope" data-gov-export-name="governance-scope.csv" data-ut-tip="관리 대상 범위 목록을 CSV로 내려받습니다">CSV</button>
+      </div>
+      <div id="scopeActiveFilters" class="cs-active-filters" hidden></div>
+      <div class="table-wrap">
+        <table class="cs-table" id="tbl-scope" data-sortable aria-label="구독 및 리소스 그룹 2축 범위 대조">
+          <thead><tr><th>구독 · 리소스 그룹</th><th>환경</th><th>관측 허용 (읽기)</th><th>조치 허용 (변경)</th><th>승인 경계</th></tr></thead>
+          <tbody>
+            <tr>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-core-kr / rg-orders-prod</span></td>
+              <td class="cell-muted">운영 (Prod)</td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
+              <td><span class="cs-badge tone-human"><span class="cs-dot"></span>조건부 포함 (A1~A3)</span></td>
+              <td class="cell-muted">Var 명시적 승인 필수</td>
+            </tr>
+            <tr>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-core-kr / rg-payments-prod</span></td>
+              <td class="cell-muted">운영 (Prod)</td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
+              <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (조회 전용)</span></td>
+              <td class="cell-muted">자동 조치 차단 · 수동 PR</td>
+            </tr>
+            <tr>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">prod-data-platform / rg-analytics-kr</span></td>
+              <td class="cell-muted">운영 (Data)</td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Reader)</span></td>
+              <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (조회 전용)</span></td>
+              <td class="cell-muted">데이터 파이프라인 보호</td>
+            </tr>
+            <tr>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">sec-shared-hub / rg-keyvault-hub</span></td>
+              <td class="cell-muted">보안 허브</td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (Audit)</span></td>
+              <td><span class="cs-badge tone-sec"><span class="cs-dot"></span>제외 (핵심 보안 잠금)</span></td>
+              <td class="cell-muted">보안 책임자 이중 승인</td>
+            </tr>
+            <tr>
+              <td class="cell-strong"><span class="gov-res-cell"><img src="/azure-icons/resource-groups.svg" width="16" height="16" alt="">sandbox-dev / rg-fdai-chaos-test</span></td>
+              <td class="cell-muted">격리 테스트</td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함</span></td>
+              <td><span class="cs-badge tone-live"><span class="cs-dot"></span>포함 (격리 검증)</span></td>
+              <td class="cell-muted">운영 환경과 완전 격리</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="scopeTablePager" class="cs-table-pager" hidden></div>
+      <div class="gov-note-bar">
+        <span>실행자 경계: 허가되지 않은 리소스 그룹 대상 명령은 실행 전 정책 검증 가드에서 즉시 거부됩니다.</span>
+        <a class="cs-btn cs-btn-sm" href="/governance/architecture">구성도에서 확인 →</a>
+      </div>
+    </div>
+
+    <aside class="wb-col-inspector" style="border:1px solid var(--cs-hairline);border-radius:10px" aria-label="구독 · 리소스그룹 범위 초안 빌더">
+      <div class="insp-card">
+        <div class="insp-title">구독 / 리소스그룹 범위 초안 빌더 (PR 제출용)</div>
+        <p class="insp-summary">콘솔에서 직접 범위를 바꾸지 않고 검토 가능한 JSON 초안을 생성해 Git PR로 제출합니다.</p>
+        <div class="gov-form-grid" style="margin-top:8px">
+          <label class="gov-form-field">
+            <span>적용 축 (Axis)</span>
+            <select class="cs-select" id="scopeDraftAxis" aria-label="범위 축 선택">
+              <option value="monitoring">관측 축 (Monitoring)</option>
+              <option value="action" selected>조치 축 (Action)</option>
+            </select>
+          </label>
+          <label class="gov-form-field">
+            <span>허용 상태</span>
+            <select class="cs-select" id="scopeDraftState" aria-label="허용 상태 선택">
+              <option value="included" selected>포함 (Included)</option>
+              <option value="excluded">제외 (Excluded)</option>
+            </select>
+          </label>
+          <label class="gov-form-field">
+            <span>Azure 구독</span>
+            <select class="cs-select" id="scopeDraftSub" aria-label="구독 선택">
+              <option value="prod-core-kr">prod-core-kr</option>
+              <option value="prod-data-platform">prod-data-platform</option>
+              <option value="sec-shared-hub">sec-shared-hub</option>
+              <option value="sandbox-dev">sandbox-dev</option>
+            </select>
+          </label>
+          <label class="gov-form-field">
+            <span>리소스 그룹 (선택)</span>
+            <input type="text" class="cs-input" id="scopeDraftRg" value="rg-orders-staging" placeholder="예: rg-orders-staging" aria-label="리소스 그룹 입력">
+          </label>
+        </div>
+        <div class="toolbar-inline" style="margin-top:10px">
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="scopeDraftAddBtn">+ 초안에 추가</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftClearBtn" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 화면에서 작성한 범위 초안만 삭제합니다. 운영 관리 범위나 저장된 정책은 변경하지 않습니다.">로컬 초안 초기화</button>
+        </div>
+        <div id="scopeDraftFeedback" role="status" aria-live="polite" style="font-size:12.5px;color:var(--cs-text-soft);margin-top:6px" hidden></div>
+      </div>
+      <div class="insp-card">
+        <div class="card-head" style="margin:0 0 8px">
+          <div class="insp-title" style="margin:0">관리 범위 초안 (<span id="scopeDraftCount">1</span>건)</div>
+          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftCopyBtn" data-copy-text="">JSON 복사</button>
+        </div>
+        <ul class="gov-timeline-list" id="scopeDraftPreviewList">
+          <li class="gov-timeline-item"><strong>조치 축 · 포함</strong><span class="cell-muted">구독/리소스 그룹 초안 항목이 여기에 표시됩니다.</span></li>
+        </ul>
+        <details class="drawer-tech-details" style="margin-top:8px">
+          <summary><span>기술 상세 · PR 제출용 JSON 초안</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+          <div class="gov-code-host" id="scopeDraftJson" data-gov-code-host data-gov-code-lang="json" data-code-title="PR 제출용 관리 범위 초안" style="margin-top:8px">{}</div>
+        </details>
+      </div>
+    </aside>
+  </section>
+</section>

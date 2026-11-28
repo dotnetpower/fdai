@@ -28,6 +28,7 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
+#[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
 const PANELS: [&str; 20] = [
@@ -477,6 +478,12 @@ fn aggregate_upstream_response(
         return json_no_store_response(StatusCode::OK, env);
     }
 
+    if panel == "live" {
+        if let Some(ref db_val) = db_fallback {
+            merge_db_live_fields(&mut data_map, db_val);
+        }
+    }
+
     let state_label = if measured_count == total_count {
         "measured"
     } else {
@@ -554,19 +561,65 @@ async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMa
     )
 }
 
+const LIVE_DB_ENRICH_KEYS: &[&str] = &[
+    "server_now_utc",
+    "latest_event_at",
+    "events_last_1h",
+    "events_last_24h",
+    "events_last_7d",
+    "active_snapshot",
+    "effective_scope",
+    "ontology_resource_count",
+    "hil_pending_count",
+    "hil_preview",
+    "hil_queue",
+    "latest_audit_events",
+    "realtime_resources",
+    "source_health",
+    "state_transitions",
+    "heatmap_buckets",
+    "heatmap_day_buckets",
+    "heatmap_anchor_at",
+    "heatmap_total_events",
+    "heatmap_day_total_events",
+    "recent_5m_buckets",
+    "observed_at",
+    "db_latency_ms",
+    "latest_audit_seq",
+    "counts",
+];
+
+fn merge_db_live_fields(target: &mut Map<String, Value>, db_val: &Value) {
+    if !is_db_measured(db_val) {
+        return;
+    }
+    let Some(obj) = db_val.as_object() else {
+        return;
+    };
+    for &key in LIVE_DB_ENRICH_KEYS {
+        if !target.contains_key(key) {
+            if let Some(val) = obj.get(key) {
+                target.insert(key.to_string(), val.clone());
+            }
+        }
+    }
+}
+
 async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (data_sources, incidents, activity) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_live_inventory(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, activity, db_live) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/agents/activity", auth),
+        db_fut,
     );
-    let any_up = is_measured(&data_sources) || is_measured(&incidents) || is_measured(&activity);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_live_inventory(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "live",
@@ -576,7 +629,7 @@ async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) 
             ("incidents", "/incidents", incidents),
             ("agents_activity", "/agents/activity", activity),
         ],
-        db_fallback,
+        db_live,
         json!({
             "stream_endpoint": "/api/v4/operations/live/stream",
             "dropped_frames": 0
@@ -590,9 +643,17 @@ async fn build_live_stream_payload(
     seq: u64,
     event_kind: &'static str,
 ) -> Value {
-    let (data_sources, incidents) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_live_stream_snapshot(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, db_snap_opt) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/incidents", auth),
+        db_fut,
     );
     let ds_measured = is_measured(&data_sources);
     let inc_measured = is_measured(&incidents);
@@ -602,7 +663,7 @@ async fn build_live_stream_payload(
         } else {
             "partial"
         };
-        return json!({
+        let mut frame = json!({
             "kind": event_kind,
             "seq": seq,
             "domain": "operations",
@@ -620,10 +681,13 @@ async fn build_live_stream_payload(
             "incidents": if inc_measured { incidents.payload } else { None },
             "reason": Value::Null
         });
+        if let (Some(ref db_snap), Some(map)) = (&db_snap_opt, frame.as_object_mut()) {
+            merge_db_live_fields(map, db_snap);
+        }
+        return frame;
     }
 
-    if state.db.is_configured() {
-        let db_snap = ops_repo::fetch_live_stream_snapshot(&state.db).await;
+    if let Some(db_snap) = db_snap_opt {
         if is_db_measured(&db_snap) {
             return json!({
                 "kind": event_kind,
@@ -3125,5 +3189,32 @@ mod tests {
             ops_repo::extract_cvss_score("severity rubric 1.1.0: impact=unknown; floor -4.0 (low), ceiling 10.0 (critical)"),
             None
         );
+    }
+
+    #[test]
+    fn merge_db_live_fields_enriches_without_overwriting_upstream() {
+        let mut target = Map::new();
+        target.insert("incidents".to_string(), json!({"items": [{"incident_id": "inc-1"}]}));
+        target.insert("data_sources".to_string(), json!({"sources": []}));
+        let db_measured = json!({
+            "measurement_status": "measured",
+            "incidents": [{"correlation_id": "db-inc"}],
+            "active_snapshot": {"resource_count": 42, "link_count": 12},
+            "hil_pending_count": 3,
+            "source_health": [{"source_id": "inventory", "status": "healthy"}]
+        });
+        merge_db_live_fields(&mut target, &db_measured);
+        assert!(target.get("incidents").and_then(|v| v.get("items")).is_some());
+        assert_eq!(target["active_snapshot"]["resource_count"], 42);
+        assert_eq!(target["hil_pending_count"], 3);
+        assert_eq!(target["source_health"][0]["source_id"], "inventory");
+
+        let mut target2 = Map::new();
+        let db_unmeasured = json!({
+            "measurement_status": "not-measured",
+            "hil_pending_count": 0
+        });
+        merge_db_live_fields(&mut target2, &db_unmeasured);
+        assert!(!target2.contains_key("hil_pending_count"));
     }
 }

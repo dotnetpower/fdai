@@ -1,0 +1,99 @@
+<section class="panel-view" data-panel-id="architecture" data-hub-root="ontology" data-panel-title="시스템 구성도" data-panel-summary="계층별 클라우드 아키텍처 토폴로지, 네트워크 경로 검증 및 인스펙터" hidden>
+  <div class="stat-strip" aria-label="시스템 구성도 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 관측 리소스" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|관측 리소스;상태|실측 대기" data-drawer-body="PostgreSQL ontology_resource 실측 리소스 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">관측 리소스</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 온톨로지 링크" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|검증된 링크;상태|실측 대기" data-drawer-body="PostgreSQL ontology_link 실측 관계 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">검증된 링크</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 리소스 그룹" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|리소스 그룹;상태|실측 대기" data-drawer-body="인벤토리에서 관측된 리소스 그룹 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">리소스 그룹</span><span class="stat-pill-v">-</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="시스템 구성도 · 네트워크 경계" data-drawer-meta="도메인: governance · PostgreSQL 실측" data-drawer-facts="항목|네트워크 리소스;상태|실측 대기" data-drawer-body="VNet, Subnet, Private Endpoint, NSG 실측 수입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">네트워크 경계</span><span class="stat-pill-v">-</span></button>
+  </div>
+  <section class="graph-wb" data-graph-wb aria-label="시스템 구성도 - 실측 VNet·Subnet·리소스 그룹 인프라 및 네트워크 경로 워크벤치">
+    <div class="graph-toolbar">
+      <div class="toolbar-inline">
+        <select class="cs-select" id="archScopeSelect" aria-label="구성도 범위 선택">
+          <option value="all" selected>전체 실측 스코프 로딩 중...</option>
+        </select>
+        <div class="seg-group" role="tablist" aria-label="구성도 모드 전환">
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-graph-view-btn="topo">인프라 토폴로지</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-graph-view-btn="netpath">네트워크 경로 추적</button>
+        </div>
+      </div>
+      <div class="toolbar-inline">
+        <span class="cs-badge tone-live" id="archSummaryBadge"><span class="cs-dot"></span>실측 토폴로지 동기화 중</span>
+        <a class="cs-btn cs-btn-sm" href="/governance/ontology">온톨로지에서 관계 보기 →</a>
+      </div>
+    </div>
+    <div class="graph-grid">
+      <aside class="graph-tree" id="archGraphTree" aria-label="실측 VNet · Subnet · 리소스 그룹 계층">
+        <div class="tree-group-lbl">실측 리소스 계층 로딩 중...</div>
+      </aside>
+      <div class="graph-canvas-wrap">
+        <div class="graph-canvas-stage" data-graph-view-pane="topo" style="padding:0;gap:0">
+          <div class="svg-graph-controls">
+            <div class="cs-res-combo">
+              <div class="search-wrap" style="min-width:240px;width:100%">
+                <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                <input type="search" class="cs-input search-input" id="archResSearch" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="archResListbox" autocomplete="off" placeholder="구성도 실측 리소스 · 유형 · 리소스 그룹 검색..." aria-label="시스템 구성도 실측 리소스 검색">
+              </div>
+              <div class="cs-res-listbox" id="archResListbox" role="listbox" aria-label="구성도 리소스 검색 결과" hidden></div>
+            </div>
+            <span class="cs-badge tone-live" id="archResSearchCount" hidden></span>
+            <details class="gov-filter-popover">
+              <summary>연결 필터 ▾</summary>
+              <div class="gov-filter-popover-menu onto-kg-filters" role="group" aria-label="구성도 연결 필터">
+                <label><input type="checkbox" checked data-svg-edge-filter="traffic" aria-label="트래픽 연결선 표시">트래픽</label>
+                <label><input type="checkbox" checked data-svg-edge-filter="pe" aria-label="Private Link 연결선 표시">Private Link</label>
+                <label><input type="checkbox" checked data-svg-edge-filter="peering" aria-label="VNet Peering 연결선 표시">VNet Peering</label>
+                <label><input type="checkbox" checked data-svg-edge-filter="security" aria-label="보안 및 DNS 연결선 표시">보안 · DNS</label>
+              </div>
+            </details>
+            <div class="toolbar-inline">
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="out" aria-label="구성도 축소">-</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="reset" aria-label="구성도 화면 맞춤">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" aria-label="구성도 확대">+</button>
+            </div>
+          </div>
+          <div class="svg-graph-scroll svg-graph-stage" id="archSvgStage" style="align-items:flex-start;justify-content:flex-start">
+            <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="PostgreSQL 실측 온톨로지 시스템 구성도">
+              <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">PostgreSQL 실측 온톨로지 리소스와 링크를 불러오는 중...</text>
+            </svg>
+          </div>
+        </div>
+        <div class="graph-canvas-stage" data-graph-view-pane="netpath" hidden>
+          <div class="insp-card">
+            <div class="insp-title">네트워크 경로 추적 (실측 온톨로지 연결 관계 기반 최단 경로 검증)</div>
+            <div class="toolbar-inline">
+              <select class="cs-select" id="archPathSrc" aria-label="출발 리소스"><option value="">출발 리소스 로딩 중...</option></select>
+              <span>→</span>
+              <select class="cs-select" id="archPathDst" aria-label="도착 리소스"><option value="">도착 리소스 로딩 중...</option></select>
+              <span class="cs-status-inline" id="archPathBadge"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>경로 분석 대기</span></span>
+            </div>
+          </div>
+          <div id="archPathSteps">
+            <div class="lineage-step"><strong>실측 노드 로드 대기 중</strong><span class="cell-muted">선택 스코프의 온톨로지 연결 관계를 기반으로 실제 경로를 계산합니다.</span></div>
+          </div>
+        </div>
+        <div class="graph-canvas-foot"><span id="archFootSummary">PostgreSQL 실측 인벤토리 기반 동적 토폴로지</span><span>리소스 카드를 클릭하면 우측 인스펙터와 딥링크 URL(?item=)이 즉시 동기화됩니다.</span></div>
+      </div>
+      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="구성도 선택 리소스 인스펙터">
+        <div class="insp-card">
+          <div class="insp-title">선택 인프라 속성</div>
+          <div class="insp-kv"><span>리소스 이름</span><strong data-ginsp-name>리소스를 선택하세요</strong></div>
+          <div class="insp-kv"><span>리소스 유형</span><strong data-ginsp-type>-</strong></div>
+          <div class="insp-kv"><span>위치 · 리비전</span><strong data-ginsp-status>-</strong></div>
+          <div class="insp-kv"><span>리소스 그룹 · 연결</span><strong data-ginsp-lineage>-</strong></div>
+        </div>
+        <div class="insp-card"><div class="insp-title">온톨로지 식별자 · 메타</div><p class="insp-summary" data-ginsp-note>가운데 구성도 카드 또는 좌측 트리에서 리소스를 클릭하면 실측 속성과 연결된 링크 목록이 표시됩니다.</p></div>
+        <div class="insp-card">
+          <div class="insp-title">연결된 실측 링크 (ontology_link)</div>
+          <ul class="gov-timeline-list" id="archInspEdges">
+            <li class="gov-timeline-item"><strong>연결 정보 대기 중</strong><span class="cell-muted">리소스 선택 시 실제 연결 링크가 표시됩니다.</span></li>
+          </ul>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">연계 뷰</div>
+          <a class="insp-action-item" href="/governance/ontology"><span>온톨로지 인스턴스·타임라인 열기</span><span>→</span></a>
+          <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 반경 시뮬레이션</span><span>→</span></a>
+        </div>
+      </aside>
+    </div>
+  </section>
+</section>

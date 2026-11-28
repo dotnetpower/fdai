@@ -28,6 +28,7 @@ use crate::{
     AppState,
 };
 
+#[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
 
 const PANELS: [&str; 8] = [

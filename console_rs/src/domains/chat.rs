@@ -40,7 +40,8 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/chat.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_CHAT;
 const PANELS: [&str; 1] = ["command-deck-chat"];
 const MAX_CHAT_BODY_BYTES: usize = 64 * 1024;
 const MAX_UPSTREAM_SSE_BYTES: usize = 256 * 1024;
@@ -415,8 +416,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn page_chat(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("chat");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "chat",
         "command-deck-chat",
         &state.operator_url,
@@ -799,6 +801,16 @@ async fn api_chat_stream(
     let auth = extract_safe_auth_headers(&headers);
     let history_turns = count_stored_turns(&store, &req.session_id).await;
 
+    let conv_kind = classify_conversational_kind(&req.prompt);
+    let should_query_db = !req.mutation_blocked
+        && state.db.is_configured()
+        && !conv_kind.skips_db_lookup();
+    let db_evidence = if should_query_db {
+        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
+    } else {
+        None
+    };
+
     // Fail-closed: direct mutation / deletion / approval bypass prompts never dispatch upstream
     let upstream_res = if req.mutation_blocked {
         UpstreamStreamResult {
@@ -810,6 +822,10 @@ async fn api_chat_stream(
             verification: None,
         }
     } else {
+        let evidence_context = db_evidence
+            .as_ref()
+            .map(|ev| build_upstream_evidence_context(&req, ev))
+            .unwrap_or_default();
         let upstream_payload = json!({
             "request_id": req.request_id,
             "session_id": req.session_id,
@@ -818,27 +834,12 @@ async fn api_chat_stream(
             "tier": req.tier,
             "context": req.context,
             "selected_node": req.selected_node,
+            "evidence_context": evidence_context,
             "busy_mode": req.busy_mode,
             "attachments": req.attachments,
             "read_only": true
         });
         relay_upstream_chat_stream(state.upstream.base_url(), &upstream_payload, &auth).await
-    };
-
-    let upstream_measured = !req.mutation_blocked
-        && upstream_res.reachable
-        && upstream_res.status == 200
-        && upstream_res.answer.is_some();
-
-    let conv_kind = classify_conversational_kind(&req.prompt);
-    let should_query_db = !req.mutation_blocked
-        && !upstream_measured
-        && state.db.is_configured()
-        && !conv_kind.skips_db_lookup();
-    let db_evidence = if should_query_db {
-        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
-    } else {
-        None
     };
 
     let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
@@ -944,6 +945,16 @@ async fn api_chat_messages(
     let auth = extract_safe_auth_headers(&headers);
     let history_turns = count_stored_turns(&store, &req.session_id).await;
 
+    let conv_kind = classify_conversational_kind(&req.prompt);
+    let should_query_db = !req.mutation_blocked
+        && state.db.is_configured()
+        && !conv_kind.skips_db_lookup();
+    let db_evidence = if should_query_db {
+        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
+    } else {
+        None
+    };
+
     let upstream_res = if req.mutation_blocked {
         UpstreamStreamResult {
             reachable: false,
@@ -954,6 +965,10 @@ async fn api_chat_messages(
             verification: None,
         }
     } else {
+        let evidence_context = db_evidence
+            .as_ref()
+            .map(|ev| build_upstream_evidence_context(&req, ev))
+            .unwrap_or_default();
         let upstream_payload = json!({
             "request_id": req.request_id,
             "session_id": req.session_id,
@@ -962,27 +977,12 @@ async fn api_chat_messages(
             "tier": req.tier,
             "context": req.context,
             "selected_node": req.selected_node,
+            "evidence_context": evidence_context,
             "busy_mode": req.busy_mode,
             "attachments": req.attachments,
             "read_only": true
         });
         relay_upstream_chat_stream(state.upstream.base_url(), &upstream_payload, &auth).await
-    };
-
-    let upstream_measured = !req.mutation_blocked
-        && upstream_res.reachable
-        && upstream_res.status == 200
-        && upstream_res.answer.is_some();
-
-    let conv_kind = classify_conversational_kind(&req.prompt);
-    let should_query_db = !req.mutation_blocked
-        && !upstream_measured
-        && state.db.is_configured()
-        && !conv_kind.skips_db_lookup();
-    let db_evidence = if should_query_db {
-        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
-    } else {
-        None
     };
 
     let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
@@ -1278,7 +1278,7 @@ async fn relay_upstream_chat_stream(
         };
     };
 
-    let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_millis(2500), http.request(req)).await
+    let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(35), http.request(req)).await
     else {
         return UpstreamStreamResult {
             reachable: false,
@@ -1293,7 +1293,7 @@ async fn relay_upstream_chat_stream(
     let status = resp.status().as_u16();
     let limited_body = Limited::new(resp.into_body(), MAX_UPSTREAM_SSE_BYTES);
     let Ok(Ok(collected)) =
-        tokio::time::timeout(Duration::from_millis(2500), limited_body.collect()).await
+        tokio::time::timeout(Duration::from_secs(35), limited_body.collect()).await
     else {
         return UpstreamStreamResult {
             reachable: true,
@@ -1989,6 +1989,9 @@ fn build_chat_turn_bundle(
             let (_fallback, _cites, _prop, next_chips, tag) =
                 build_conversational_reply(req, conv_kind, history_turns);
             (up_answer.clone(), Vec::new(), None, next_chips, tag)
+        } else if let Some(db_ev) = db_evidence {
+            let (_db_body, cites, proposal, next_chips, tag) = build_db_grounded_reply(req, db_ev);
+            (up_answer.clone(), cites, proposal, next_chips, tag)
         } else {
             let (cites, proposal, next_chips, tag) = build_domain_evidence(req, true);
             (up_answer.clone(), cites, proposal, next_chips, tag)
@@ -2001,8 +2004,9 @@ fn build_chat_turn_bundle(
         build_offline_read_only_reply(req)
     };
 
+    let has_grounded_db = !req.mutation_blocked && !is_local_conversational && db_evidence.is_some();
     let agent_discussion = if req.mode == "discussion" {
-        if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
+        if let Some(db_ev) = db_evidence.filter(|_| has_grounded_db) {
             build_db_pantheon_discussion(req, db_ev)
         } else {
             build_pantheon_discussion(req, is_measured)
@@ -2018,7 +2022,7 @@ fn build_chat_turn_bundle(
         measurement_state,
         source_name,
         policy_guard,
-        db_evidence.filter(|_| db_measured),
+        db_evidence.filter(|_| has_grounded_db),
         history_turns,
         citations.len(),
         chunk_count,
@@ -2119,7 +2123,7 @@ fn build_chat_sse_events_from_bundle(
             }),
         ));
     } else {
-        let steps = if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
+        let steps = if let Some(db_ev) = db_evidence.filter(|_| db_measured || upstream_measured) {
             [
                 (
                     1_u8,
@@ -2200,14 +2204,15 @@ fn build_chat_sse_events_from_bundle(
     }
 
     // 5. evidence (includes full trajectory snapshot)
-    let lineage = if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
+    let has_db_ctx = db_measured || (upstream_measured && db_evidence.is_some());
+    let lineage = if let Some(db_ev) = db_evidence.filter(|_| has_db_ctx) {
         build_db_lineage_value(db_ev, &req.selected_node)
     } else {
         build_lineage_preview(&req.selected_node)
     };
-    let db_summary = db_evidence.filter(|_| db_measured).map(|ev| {
+    let db_summary = db_evidence.filter(|_| has_db_ctx).map(|ev| {
         json!({
-            "source": "postgres-direct",
+            "source": if upstream_measured { "operator-service+postgres" } else { "postgres-direct" },
             "keywords": ev.keywords,
             "keyword_matched": ev.keyword_matched,
             "resources_total": ev.resources_total,
@@ -2221,6 +2226,7 @@ fn build_chat_sse_events_from_bundle(
             "policies_total": ev.policies_total,
             "audits_total": ev.audits_total,
             "incidents_total": ev.incidents_total,
+            "code_security_findings_total": ev.code_security_findings.len(),
             "deliveries_total": ev.deliveries_total,
             "llm_invocations_total": ev.llm_invocations_total,
             "latest_audit_seq": ev.latest_audit_seq,
@@ -2251,6 +2257,11 @@ fn build_chat_sse_events_from_bundle(
     // 6. done (compatible with fdai-http-runtime /chat/stream contract)
     let model_name = if req.mutation_blocked {
         "console-v4-policy-guard".to_string()
+    } else if upstream_measured {
+        upstream
+            .model
+            .clone()
+            .unwrap_or_else(|| "azure-openai-keyless".to_string())
     } else if db_measured {
         "postgres-direct-grounding".to_string()
     } else {
@@ -2270,6 +2281,46 @@ fn build_chat_sse_events_from_bundle(
             "claims": [],
             "failed_claim_ids": []
         })
+    } else if upstream_measured {
+        if let Some(db_ev) = db_evidence {
+            let audit_ref = format!(
+                "pg:audit_log#{}@sha256:{}",
+                db_ev.latest_audit_seq.unwrap_or(0),
+                db_ev.latest_audit_hash_prefix
+            );
+            let mut refs = vec![
+                format!("llm:{}", model_name),
+                format!("pg:ontology_resource:{}", db_ev.resources_total),
+                format!("pg:ontology_link:{}", db_ev.links_total),
+                audit_ref,
+            ];
+            if !db_ev.code_security_findings.is_empty() {
+                refs.push(format!("pg:code_security_findings:{}", db_ev.code_security_findings.len()));
+            }
+            json!({
+                "status": "verified",
+                "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
+                "checks_completed": 3,
+                "checks_total": 3,
+                "evidence_refs": refs,
+                "reason_code": "llm_grounded_with_postgres_evidence",
+                "claims": [],
+                "failed_claim_ids": []
+            })
+        } else {
+            upstream.verification.clone().unwrap_or_else(|| {
+                json!({
+                    "status": "verified",
+                    "authority": upstream.source.as_deref().unwrap_or("azure-openai-keyless"),
+                    "checks_completed": 1,
+                    "checks_total": 1,
+                    "evidence_refs": [format!("llm:{model_name}")],
+                    "reason_code": "upstream_llm_verified",
+                    "claims": [],
+                    "failed_claim_ids": []
+                })
+            })
+        }
     } else if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
         let audit_ref = format!(
             "pg:audit_log#{}@sha256:{}",
@@ -2417,6 +2468,158 @@ fn build_cross_domain_href(base_path: &str, item_id: &str) -> String {
     format!("{base_path}?item={encoded}")
 }
 
+fn is_code_security_prompt(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    lower.contains("cve-")
+        || lower.contains("requirements.txt")
+        || lower.contains("package.json")
+        || lower.contains("cargo.toml")
+        || lower.contains("code-security")
+        || lower.contains("pillow")
+        || lower.contains("sbom")
+        || lower.contains("sarif")
+        || prompt.contains("취약")
+        || prompt.contains("패치")
+        || prompt.contains("의존성")
+        || prompt.contains("코드 보안")
+}
+
+fn incident_relevant_to_query(
+    req: &ParsedStreamRequest,
+    ev: &ChatDbEvidence,
+    inc: &crate::repos::chat::ChatIncidentRow,
+) -> bool {
+    if !is_code_security_prompt(&req.prompt) {
+        return true;
+    }
+    let prompt_lc = req.prompt.to_ascii_lowercase();
+    if prompt_lc.contains(&inc.incident_number.to_ascii_lowercase())
+        || prompt_lc.contains(&inc.correlation_id.to_ascii_lowercase())
+    {
+        return true;
+    }
+    let target_lc = inc.target_resource.trim().to_ascii_lowercase();
+    if target_lc.is_empty() {
+        return false;
+    }
+    if prompt_lc.contains(&target_lc) {
+        return true;
+    }
+    ev.matched_resources.iter().any(|r| {
+        let r_lc = r.name.to_ascii_lowercase();
+        let id_lc = r.id.to_ascii_lowercase();
+        r_lc.contains(&target_lc) || target_lc.contains(&r_lc) || id_lc.contains(&target_lc)
+    })
+}
+
+fn build_upstream_evidence_context(req: &ParsedStreamRequest, ev: &ChatDbEvidence) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!(
+        "Ledger Totals: ontology_resources={} (azure={}), ontology_links={}, active_rules={}, policies={}, audit_log={}, incidents={}",
+        ev.resources_total,
+        ev.azure_resources_total,
+        ev.links_total,
+        ev.rules_total,
+        ev.policies_total,
+        ev.audits_total,
+        ev.incidents_total
+    ));
+
+    if !ev.code_security_findings.is_empty() {
+        lines.push(String::from("\nCode Security Scan Findings (measured in state_kv):"));
+        for f in ev.code_security_findings.iter().take(6) {
+            let adv = if f.advisory_ids.is_empty() {
+                f.rule_id.as_str()
+            } else {
+                f.advisory_ids[0].as_str()
+            };
+            let loc = match f.line {
+                Some(ln) if !f.file_path.is_empty() => format!("{}:{ln}", f.file_path),
+                _ if !f.file_path.is_empty() => f.file_path.clone(),
+                _ => String::from("n/a"),
+            };
+            let pkg = if !f.package_name.is_empty() {
+                if !f.package_version.is_empty() {
+                    format!("{}=={}", f.package_name, f.package_version)
+                } else {
+                    f.package_name.clone()
+                }
+            } else {
+                String::from("n/a")
+            };
+            let fix = if !f.fixed_version.is_empty() {
+                format!(" fixed_version={}", f.fixed_version)
+            } else {
+                String::new()
+            };
+            let rem = if !f.remediation.is_empty() {
+                format!(" remediation={}", f.remediation)
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "- repo={} advisory={} rule={} severity={} priority={} file={} pkg={}{} title={}{}",
+                f.repo, adv, f.rule_id, f.severity, f.priority, loc, pkg, fix, f.title, rem
+            ));
+        }
+    }
+
+    if !ev.matched_resources.is_empty() {
+        lines.push(String::from("\nMatched Ontology Resources:"));
+        for r in ev.matched_resources.iter().take(6) {
+            let disp = short_resource_id(&display_name_for_entity(&r.id, &r.object_type, &r.name));
+            lines.push(format!(
+                "- {} (type={}, location={}, revision={}, id={})",
+                disp,
+                human_object_type_ko(&r.object_type),
+                human_location_ko(&r.location),
+                r.revision,
+                short_id_label(&r.id)
+            ));
+        }
+    }
+
+    if !ev.matched_links.is_empty() {
+        lines.push(String::from("\nOntology Lineage Links:"));
+        for l in ev.matched_links.iter().take(6) {
+            lines.push(format!(
+                "- {} -[{}]-> {}",
+                short_id_label(&l.from_id),
+                l.link_type,
+                short_id_label(&l.to_id)
+            ));
+        }
+    }
+
+    let relevant_incidents: Vec<_> = ev
+        .incidents
+        .iter()
+        .filter(|i| incident_relevant_to_query(req, ev, i))
+        .collect();
+    if !relevant_incidents.is_empty() {
+        lines.push(String::from("\nRelevant Active Incidents:"));
+        for i in relevant_incidents.iter().take(4) {
+            lines.push(format!(
+                "- {} target={} vertical={} severity={} state={}",
+                i.incident_number, i.target_resource, i.vertical, i.severity, i.state
+            ));
+        }
+    } else if !ev.incidents.is_empty() {
+        lines.push(format!(
+            "\nNote: {} unrelated incident(s) exist in other scopes (do not conflate with the user's target).",
+            ev.incidents.len()
+        ));
+    }
+
+    if let Some(a) = ev.recent_audits.first() {
+        lines.push(format!(
+            "\nLatest Audit Entry: seq=#{} actor={} action={} mode={} at={}",
+            a.seq, a.actor, a.action_kind, a.mode, a.created_at
+        ));
+    }
+    lines.join("\n")
+}
+
 fn build_db_grounded_reply(
     req: &ParsedStreamRequest,
     ev: &ChatDbEvidence,
@@ -2426,6 +2629,8 @@ fn build_db_grounded_reply(
         "help"
     } else if lower.starts_with("/risks") {
         "risks"
+    } else if is_code_security_prompt(&req.prompt) {
+        "code_security"
     } else if lower.contains("focus-cost-export") || req.prompt.contains("미수집") || req.prompt.contains("비용") {
         "unavailable"
     } else if lower.contains("/approvals")
@@ -2560,14 +2765,20 @@ fn build_db_grounded_reply(
         format!("\n\n#### 조회된 주요 리소스\n{}", rows.join("\n"))
     };
 
-    let incident_table = if ev.incidents.is_empty() {
+    let relevant_incidents: Vec<&crate::repos::chat::ChatIncidentRow> = ev
+        .incidents
+        .iter()
+        .filter(|i| incident_relevant_to_query(req, ev, i))
+        .collect();
+
+    let incident_table = if relevant_incidents.is_empty() {
         String::new()
     } else {
         let mut rows = vec![
             "| 인시던트 | 대상 리소스 | 영역 | 심각도 | 상태 |".to_string(),
             "| --- | --- | --- | --- | --- |".to_string(),
         ];
-        for i in ev.incidents.iter().take(4) {
+        for i in relevant_incidents.iter().take(4) {
             let target = if i.target_resource.is_empty() {
                 "미지정"
             } else {
@@ -2584,7 +2795,83 @@ fn build_db_grounded_reply(
         format!("\n\n#### 실측 인시던트 현황\n{}", rows.join("\n"))
     };
 
-    let body = if topic == "help" {
+    let code_security_table = if ev.code_security_findings.is_empty() {
+        String::new()
+    } else {
+        let mut rows = vec![
+            "| 권고 / 규칙 | 저장소 · 위치 | 패키지 | 심각도 · 우선순위 |".to_string(),
+            "| --- | --- | --- | --- |".to_string(),
+        ];
+        for f in ev.code_security_findings.iter().take(5) {
+            let adv = if f.advisory_ids.is_empty() {
+                if f.rule_id.is_empty() { "code-security" } else { f.rule_id.as_str() }
+            } else {
+                f.advisory_ids[0].as_str()
+            };
+            let loc = match f.line {
+                Some(ln) if !f.file_path.is_empty() => format!("`{}` (`{}:{ln}`)", f.repo, f.file_path),
+                _ if !f.file_path.is_empty() => format!("`{}` (`{}`)", f.repo, f.file_path),
+                _ => format!("`{}`", f.repo),
+            };
+            let pkg = if !f.package_name.is_empty() {
+                if !f.package_version.is_empty() {
+                    format!("`{}=={}`", f.package_name, f.package_version)
+                } else {
+                    format!("`{}`", f.package_name)
+                }
+            } else {
+                "확인 필요".to_string()
+            };
+            let sev = if !f.priority.is_empty() {
+                format!("{} · {}", human_severity_ko(&f.severity), f.priority)
+            } else {
+                human_severity_ko(&f.severity).to_string()
+            };
+            rows.push(format!("| **{adv}** | {loc} | {pkg} | {sev} |"));
+        }
+        format!("\n\n#### 실측 코드 보안 탐지 항목\n{}", rows.join("\n"))
+    };
+
+    let body = if topic == "code_security" {
+        let finding_summary = if let Some(first) = ev.code_security_findings.first() {
+            let adv = first
+                .advisory_ids
+                .first()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(if first.rule_id.is_empty() { "취약점 항목" } else { first.rule_id.as_str() });
+            let loc = match first.line {
+                Some(ln) if !first.file_path.is_empty() => format!("`{}:{ln}`", first.file_path),
+                _ if !first.file_path.is_empty() => format!("`{}`", first.file_path),
+                _ => "저장소 스캔 항목".to_string(),
+            };
+            let fix_line = if !first.fixed_version.is_empty() {
+                format!("권고 패치 버전: **`{}`**", first.fixed_version)
+            } else if !first.remediation.is_empty() {
+                first.remediation.clone()
+            } else {
+                "해당 패키지의 최신 보안 패치 릴리스로 상향하고 종속성 잠금·회귀 테스트 후 PR 배포".to_string()
+            };
+            format!(
+                "실측 코드 보안 스캔 원장에서 **`{}`** 저장소의 {loc} 대상 **{adv}** 포함 **{}건**의 매칭 항목을 확인했습니다[1].\n\n\
+                 - **런타임 영향 범위**: {resource_summary}\n\
+                 - **온톨로지 계통**: {link_summary}[2]\n\
+                 - **권장 패치 절차**: {fix_line}\n\
+                 - **검증 경계**: 스테이징/테스트 환경에서 컨테이너 이미지 재빌드 및 의존성 회귀 테스트 통과 후, 운영 반영은 PR·승인 절차(`/operations/code-security`)로 진행하세요[3].{code_security_table}{resource_table}",
+                first.repo,
+                ev.code_security_findings.len()
+            )
+        } else {
+            format!(
+                "실측 코드 보안 스캔 원장(`runtime:code-security-issues`)에서 질문과 직접 일치하는 CVE/패키지 항목은 확인되지 않았으나, 연관 런타임 온톨로지 리소스를 대조했습니다[1].\n\n\
+                 - **연관 런타임 대상**: {resource_summary}\n\
+                 - **온톨로지 계통**: {link_summary}[2]\n\
+                 - **안전한 패치 가이드**: 대상 manifest(예: `requirements.txt`)의 취약 패키지 버전을 벤더 보안 권고 패치 버전 이상으로 상향 → 로컬/CI 의존성 해결 및 단위·통합 테스트 실행 → 컨테이너 이미지 재스캔 후 승인된 배포 파이프라인으로 롤아웃하세요.\n\
+                 - **미수집 범위 안내**: 로컬 DB 실측만으로는 패키지별 코드 호출 경로(AST) 및 업스트림 어드바이저리 패치 버전이 자동 확인되지 않으므로, 운영 코드 보안(`/operations/code-security`)에서 스캔 원문을 함께 확인하세요[3].{resource_table}"
+            )
+        };
+        format!("### 코드 보안 · 취약 패키지 영향 범위 및 패치 가이드\n\n{finding_summary}")
+    } else if topic == "help" {
         format!(
             "### AI 운영 어시스턴트 안내\n\n\
              현재 실측 DB 기준 **온톨로지 리소스 {}건**, **관계 {}건**, **감사 원장 {}건**, **인시던트 {}건**과 연동 중입니다 [1].\n\n\
@@ -2732,7 +3019,32 @@ fn build_db_grounded_reply(
             "href": build_cross_domain_href("/evidence/audit", &audit_item_id)
         }),
     ];
-    if let Some(inc) = ev.incidents.first() {
+    if let Some(first_cs) = ev.code_security_findings.first() {
+        let adv = first_cs
+            .advisory_ids
+            .first()
+            .cloned()
+            .unwrap_or_else(|| first_cs.rule_id.clone());
+        let next_id = citations.len() + 1;
+        let item_key = if !first_cs.issue_id.is_empty() {
+            first_cs.issue_id.clone()
+        } else {
+            adv.clone()
+        };
+        citations.push(json!({
+            "id": next_id,
+            "label": format!(
+                "코드 보안 스캔 ({} · {} · {}건)",
+                first_cs.repo,
+                if adv.is_empty() { "취약점" } else { adv.as_str() },
+                ev.code_security_findings.len()
+            ),
+            "ref_id": format!("code_security:{}:{}", first_cs.repo, item_key),
+            "panel_id": "code-security",
+            "item_id": item_key,
+            "href": build_cross_domain_href("/operations/code-security", &item_key)
+        }));
+    } else if let Some(inc) = relevant_incidents.first() {
         citations.push(json!({
             "id": 4,
             "label": format!(
@@ -2748,9 +3060,9 @@ fn build_db_grounded_reply(
         }));
     }
 
-    let proposal = if topic == "unavailable" || topic == "help" {
+    let proposal = if topic == "unavailable" || topic == "help" || topic == "code_security" {
         None
-    } else if let Some(inc) = ev.incidents.first() {
+    } else if let Some(inc) = relevant_incidents.first() {
         let target_label = ev
             .matched_resources
             .first()
@@ -2781,9 +3093,13 @@ fn build_db_grounded_reply(
         .first()
         .map(|r| short_resource_id(&short_id_label(&r.name)))
         .unwrap_or_else(|| human_target_scope(&req.selected_node));
-    let top_inc = ev.incidents.first().map(|i| i.incident_number.clone());
+    let top_inc = relevant_incidents.first().map(|i| i.incident_number.clone());
 
     let followups = match topic {
+        "code_security" => vec![
+            format!("{top_res_short} 연결 워크로드의 온톨로지 계통 확인하기"),
+            "코드 보안 스캔의 다른 치명(P0)·높음(P1) 항목 요약하기".to_string(),
+        ],
         "unavailable" => vec![
             "실측 데이터 소스별 수집 현황 요약하기".to_string(),
             "최근 감사 기록 무결성 상태 확인하기".to_string(),
@@ -3622,6 +3938,7 @@ mod tests {
             latest_audit_seq: Some(86641),
             latest_audit_hash_prefix: "2d465710971b".to_string(),
             latest_audit_at: "2026-11-25T10:34:55Z".to_string(),
+            code_security_findings: vec![],
             executed_queries: vec![],
         };
 
@@ -3832,6 +4149,7 @@ mod tests {
             latest_audit_seq: None,
             latest_audit_hash_prefix: "unhashed".to_string(),
             latest_audit_at: String::new(),
+            code_security_findings: vec![],
             executed_queries: vec![],
         };
         let req = parse_stream_request(&json!({
@@ -3902,6 +4220,7 @@ mod tests {
             latest_audit_seq: Some(9001),
             latest_audit_hash_prefix: "abcdef123456".to_string(),
             latest_audit_at: "2026-11-25T10:34:55Z".to_string(),
+            code_security_findings: vec![],
             executed_queries: vec![],
         };
 

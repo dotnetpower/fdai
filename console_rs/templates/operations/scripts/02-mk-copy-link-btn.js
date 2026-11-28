@@ -166,8 +166,13 @@
           if (node.closest(".cs-code-block") && (node.dataset.hlDone === "1" || node.classList.contains("ed-hl"))) return;
           const source = node.textContent || "";
           if (!source || opsPaintedCode.get(node) === source) return;
-          const hint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
+          if (node.dataset.hlDone === "1" && node.dataset.hlSourceLen === String(source.length) && node.querySelector('span[class^="hl-"]')) {
+            opsPaintedCode.set(node, source);
+            return;
+          }
+          const rawHint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
             || (node.matches(".diff-line-del, .diff-line-add") ? "diff" : "");
+          const hint = rawHint === "log" ? "prompt" : rawHint;
           if (node.tagName === "PRE") {
             const code = domEl("code");
             highlighter.paint(code, source, hint);

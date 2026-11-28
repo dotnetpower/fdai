@@ -26,6 +26,7 @@ use crate::{
     AppState,
 };
 
+#[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_EVIDENCE;
 
 const PANELS: [&str; 6] = [

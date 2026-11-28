@@ -1,0 +1,400 @@
+<section class="panel-view" data-panel-id="rules" data-hub-root="rules" data-panel-title="운영 규칙" data-panel-summary="T0 결정론 탐지 규칙 카탈로그 · 프레임워크 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 모의 검증(Shadow)→자동 적용(Enforce) 활성화 심사">
+  <div class="gov-note-bar" id="govMandatoryPolicyBanner" style="margin-bottom:10px">
+    <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span><strong>Critical · High 필수 잠금</strong><span class="cell-muted">· 긴급/높음 자동 활성 · 보통/낮음 스위치 제어</span></span>
+    <div class="toolbar-inline">
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="govEnforceMandatoryBtn" data-ut-title="정책 변경 · 확인 후 일괄 저장" data-ut-body="Live에서는 긴급·높음 규칙의 필수 활성 상태를 운영 원장에 저장합니다. 서버 승인과 저장 확인이 필요하며, Sample에서는 표본만 변경합니다.">필수 규칙 일괄 활성화 검토</button>
+      <span class="cs-status-inline" id="govRulePolicySummaryBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>필수 잠금 적용 중</span></span>
+    </div>
+  </div>
+  <section class="gov-rules-wb" id="govRulesWorkbench" aria-label="운영 규칙 및 프레임워크 기준 평가 워크벤치">
+    <aside class="gov-rail" aria-label="규칙 및 프레임워크 분류 레일">
+      <div class="gov-rail-group">
+        <div class="gov-rail-title" data-ut-tip="관측 지표·구성을 즉시 평가하는 결정론 규칙 카탈로그">1. 탐지 규칙</div>
+        <p class="gov-rail-hint">관측 지표·구성을 즉시 평가하는 결정론 규칙 카탈로그</p>
+        <button type="button" class="gov-rail-btn is-active" data-rule-rail="rules-all" aria-current="page">
+          <span>전체 규칙</span><span class="gov-rail-count" id="govRailCountAll">2,418</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="rules-active">
+          <span>활성 카탈로그</span><span class="gov-rail-count" id="govRailCountActive">52</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="rules-collected">
+          <span>수집 코퍼스</span><span class="gov-rail-count" id="govRailCountCollected">2,366</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="rules-security">
+          <span>보안 규칙 전용</span><span class="gov-rail-count" id="govRailCountSecurity">—</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="rules-subscription-shield" data-origin-chip="subscription-shield">
+          <span>구독 철통방어</span><span class="gov-rail-count" id="govRailCountSubShield">35</span>
+        </button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--cs-hairline-soft);margin:2px 0">
+      <div class="gov-rail-group">
+        <div class="gov-rail-title">2. 프레임워크 기준 평가</div>
+        <p class="gov-rail-hint">탐지 규칙과 분리된 보안·신뢰성·도입 기준 매트릭스</p>
+        <button type="button" class="gov-rail-btn" data-rule-rail="fw-mcsb">
+          <span>보안 벤치마크 (MCSB)</span><span class="gov-rail-count" id="govFwCountMcsb">58</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="fw-caf">
+          <span>클라우드 도입 (CAF)</span><span class="gov-rail-count" id="govFwCountCaf">42</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="fw-wara">
+          <span>신뢰성 평가 (WARA)</span><span class="gov-rail-count" id="govFwCountWara">64</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="fw-msrc">
+          <span>보안 권고 (MSRC CSAF)</span><span class="gov-rail-count" id="govFwCountMsrc">18</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="fw-waf">
+          <span>권장 모범 사례 (WAF)</span><span class="gov-rail-count" id="govFwCountWaf">54</span>
+        </button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--cs-hairline-soft);margin:2px 0">
+      <div class="gov-rail-group">
+        <div class="gov-rail-title">3. 보안 취약점 · 0-Day 거버넌스</div>
+        <p class="gov-rail-hint">MSRC 전체 CVE · 런타임 크로스워크 · 미지 취약점 LLM 렌즈·입증 체계</p>
+        <button type="button" class="gov-rail-btn" data-rule-rail="sec-cves">
+          <span>전체 CVE · 크로스워크</span><span class="gov-rail-count" id="govSecCountCves">—</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="sec-unknown">
+          <span>미지 취약점 (0-Day 렌즈)</span><span class="gov-rail-count" id="govSecCountUnknown">—</span>
+        </button>
+        <button type="button" class="gov-rail-btn" data-rule-rail="sec-policies">
+          <span>보안 정책 · 런타임 CVE</span><span class="gov-rail-count" id="govSecCountPolicies">—</span>
+        </button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--cs-hairline-soft);margin:2px 0">
+      <div class="gov-rail-group">
+        <div class="gov-rail-title">4. Well-Architected 개선 권장</div>
+        <p class="gov-rail-hint">5대 필러 · 서비스 은퇴 · 워크로드 평가 (선택 시 지연 로드)</p>
+        <button type="button" class="gov-rail-btn" data-rule-rail="adv-waf">
+          <span>5대 필러 개선 권장</span><span class="gov-rail-count" id="govAdvWafCount">지연 로드</span>
+        </button>
+      </div>
+      <details class="cs-disclosure cs-subpanel" style="margin-top:4px">
+        <summary><span>약어 안내</span></summary>
+        <div class="disc-body">
+          <p class="insp-summary" style="margin:0">MCSB(클라우드 보안 기준) · CAF(클라우드 도입 기준) · WARA(신뢰성 평가) · MSRC CSAF(취약점 권고) · KEV(악용 확인 취약점) · 관찰 전용(Shadow) → 자동 적용(Enforce)</p>
+        </div>
+      </details>
+    </aside>
+
+    <div class="gov-center-card">
+      <div id="govRulesCatalogPane">
+        <div class="card-head" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>
+            <p class="card-desc" id="govRulesCenterDesc">자동 탐지 규칙을 분류·심각도별로 필터링하고, 행을 클릭해 위반 현황과 활성화 여부를 제어합니다.</p>
+          </div>
+          <span class="cs-status-inline" id="govRulesResultCount"><span class="cs-dot" style="background:var(--sig-live)"></span><span>불러오는 중</span></span>
+        </div>
+        <div class="gov-facet-bar" role="search" aria-label="탐지 규칙 다중 패싯 필터" style="margin-bottom:12px">
+          <div class="gov-facet-search-row">
+            <div class="search-wrap">
+              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+              <input type="search" class="cs-input search-input" id="govRuleSearch" placeholder="규칙 ID, 한국어 제목, 리소스 검색..." aria-label="규칙 검색">
+            </div>
+            <button type="button" class="cs-btn cs-btn-sm" id="govRuleReset">초기화</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-rules" data-gov-export-name="governance-rules.csv" data-ut-tip="현재 표시된 운영 규칙 목록을 CSV 파일로 내려받습니다">CSV</button>
+          </div>
+          <select class="cs-select" id="govRuleCat" aria-label="카테고리 필터">
+            <option value="all">분류: 전체</option>
+            <option value="SRE">SRE (복원력)</option>
+            <option value="보안">보안</option>
+            <option value="비용">비용</option>
+            <option value="변경안전">변경안전</option>
+          </select>
+          <select class="cs-select" id="govRuleSev" aria-label="심각도 필터">
+            <option value="all">심각도: 전체</option>
+            <option value="긴급">긴급 (Critical)</option>
+            <option value="높음">높음 (High)</option>
+            <option value="보통">보통 (Medium)</option>
+            <option value="낮음">낮음 (Low)</option>
+          </select>
+          <select class="cs-select" id="govRuleSrc" aria-label="출처 필터">
+            <option value="all">출처: 전체</option>
+            <option value="MCSB">MCSB</option>
+            <option value="WAF">WAF</option>
+            <option value="WARA">WARA</option>
+            <option value="CAF">CAF</option>
+            <option value="Azure Policy">Azure Policy</option>
+            <option value="kube-bench">kube-bench</option>
+            <option value="CIS">CIS</option>
+            <option value="AKS Baseline">AKS Baseline</option>
+            <option value="Subscription Shield">구독 철통방어 (subscription-shield)</option>
+            <option value="Atomic">Atomic</option>
+            <option value="Custom">Custom</option>
+          </select>
+          <select class="cs-select" id="govRuleMode" aria-label="모드 필터">
+            <option value="all">모드: 전체</option>
+            <option value="Enforce">자동 적용</option>
+            <option value="Shadow">관찰 전용</option>
+            <option value="Advise">권고 안내</option>
+            <option value="Disabled">비활성화</option>
+          </select>
+          <select class="cs-select" id="govRuleActState" aria-label="활성 상태 필터">
+            <option value="all">활성 상태: 전체</option>
+            <option value="enabled">활성화됨 (ON)</option>
+            <option value="mandatory">필수 잠금 (Critical·High)</option>
+            <option value="locked_constitutional_floor">절대 잠금 (예외 불가 · 16종)</option>
+            <option value="disabled">비활성화됨 (OFF)</option>
+          </select>
+        </div>
+        <div id="govRuleActiveFilters" class="cs-active-filters" hidden></div>
+        <div id="govRuleToggleToast" class="gov-act-bar" role="status" aria-live="polite" hidden></div>
+        <div class="table-wrap">
+          <table class="cs-table" id="tbl-rules" data-sortable aria-label="탐지 규칙 목록">
+            <thead>
+              <tr>
+                <th>규칙 제목 · ID</th>
+                <th>대상 Azure 리소스</th>
+                <th>분류</th>
+                <th>심각도</th>
+                <th>활성화 제어</th>
+                <th>모드</th>
+                <th data-sort-type="num">24h 탐지</th>
+              </tr>
+            </thead>
+            <tbody id="govRulesTbody"></tbody>
+          </table>
+        </div>
+        <div class="gov-sec-pager" id="govRulesInfiniteBar" hidden>
+          <span id="govRulesInfiniteInfo" aria-live="polite">—</span>
+          <div class="toolbar-inline">
+            <button type="button" class="cs-btn cs-btn-sm" id="govRulesLoadMoreBtn">30건 더 보기</button>
+          </div>
+        </div>
+        <div id="govRulesInfiniteSentinel" aria-hidden="true" style="height:2px;width:100%;"></div>
+      </div>
+
+      <div id="govFrameworkPane" hidden>
+        <div class="card-head" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title" id="govFwTitle">보안 벤치마크 (MCSB) 기준 평가</h3>
+            <p class="card-desc" id="govFwDesc">Microsoft 클라우드 보안 기준(MCSB) 도메인별 점검 상태와 인용된 탐지 규칙을 대조합니다.</p>
+          </div>
+          <span class="cs-badge tone-neutral" id="govFwCount">기준 6건 표시</span>
+        </div>
+        <div class="gov-fw-banner" style="margin-bottom:10px" id="govFwSummaryBar">
+          <span id="govFwSummaryText">자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong></span>
+          <div class="toolbar-inline">
+            <select class="cs-select" id="govFwDomainFilter" aria-label="도메인 필터" style="height:32px;min-height:32px;font-size:12.5px">
+              <option value="all">도메인: 전체</option>
+            </select>
+            <input type="search" class="cs-input" id="govFwSearch" placeholder="기준 ID 또는 제목 검색..." aria-label="프레임워크 기준 검색" style="height:32px;min-height:32px;width:200px;font-size:12.5px">
+          </div>
+        </div>
+        <div id="govFwActiveFilters" class="cs-active-filters" hidden></div>
+        <div class="table-wrap">
+          <table class="cs-table" id="tbl-framework-controls" data-sortable aria-label="프레임워크 기준 평가 매트릭스">
+            <thead>
+              <tr>
+                <th>기준 ID · 항목명</th>
+                <th>도메인</th>
+                <th>점검 커버리지</th>
+                <th>평가 상태</th>
+                <th>연결 탐지 규칙</th>
+              </tr>
+            </thead>
+            <tbody id="govFwTbody"></tbody>
+          </table>
+        </div>
+        <div id="govFwPager" class="cs-table-pager" hidden></div>
+      </div>
+
+      <div id="govSecurityVulnPane" hidden>
+        <div class="card-head" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title" id="govSecTitle">보안 취약점 · CVE · 0-Day 거버넌스</h3>
+            <p class="card-desc" id="govSecDesc">MSRC CSAF 전체 CVE 카탈로그, 런타임 탐지 크로스워크, 알려지지 않은 취약점(0-Day) 오프패스 LLM 10종 렌즈 및 입증 거버넌스를 통합 조회합니다.</p>
+          </div>
+          <span class="cs-badge tone-neutral" id="govSecStatusBadge">조회 준비</span>
+        </div>
+
+        <div class="gov-sec-kpi-grid" id="govSecKpiGrid" aria-label="보안 취약점 거버넌스 핵심 지표"></div>
+        <div class="gov-fw-banner" id="govSecBanner" role="status" aria-live="polite" style="margin-bottom:10px">
+          <span id="govSecBannerText">확정 취약점(CVE·KEV·verified·proven)과 미지 취약점 가설(hypothesis)은 헌법 원칙에 따라 절대 합산하지 않습니다.</span>
+          <div class="toolbar-inline">
+            <a class="cs-btn cs-btn-sm" href="/operations/code-security">운영 코드 보안 ↗</a>
+            <a class="cs-btn cs-btn-sm" href="/operations/vulnerability-risk">취약점 · 위험 예측 ↗</a>
+          </div>
+        </div>
+
+        <div id="govSecCveToolbar" class="gov-facet-bar" role="search" aria-label="CVE 카탈로그 필터" style="margin-bottom:10px" hidden>
+          <div class="gov-facet-search-row">
+            <div class="search-wrap">
+              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+              <input type="search" class="cs-input search-input" id="govSecCveSearch" placeholder="CVE ID(예: CVE-2026-20001), 제품명, 취약점 제목 검색..." aria-label="CVE 검색">
+            </div>
+            <button type="button" class="cs-btn cs-btn-sm" id="govSecCveReset">초기화</button>
+          </div>
+          <select class="cs-select" id="govSecCveSev" aria-label="CVE 심각도 필터">
+            <option value="all">심각도: 전체</option>
+            <option value="critical">긴급 (Critical)</option>
+            <option value="high">높음 (High)</option>
+            <option value="medium">보통 (Medium)</option>
+            <option value="low">낮음 (Low)</option>
+          </select>
+          <select class="cs-select" id="govSecCveExploit" aria-label="CVE 악용 상태 필터">
+            <option value="all">악용 상태: 전체</option>
+            <option value="exploited">실제 악용 확인 (KEV)</option>
+            <option value="publicly_disclosed">공개 취약점 (0-Day 위험)</option>
+            <option value="exploitation_more_likely">악용 가능성 높음</option>
+          </select>
+          <select class="cs-select" id="govSecCvePriority" aria-label="CVE 우선순위 필터">
+            <option value="ALL">우선순위: 전체</option>
+            <option value="P0">P0 · 24시간 긴급</option>
+            <option value="P1">P1 · 72시간 우선</option>
+            <option value="P2">P2 · 14일 이내</option>
+            <option value="P3">P3 · 표준/모니터링</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--cs-text);white-space:nowrap;cursor:pointer">
+            <input type="checkbox" id="govSecCveRuntimeOnly" aria-label="런타임 실측 CVE만 표시">
+            <span>런타임 실측 매칭만</span>
+          </label>
+        </div>
+
+        <div id="govSecLadderWrap" hidden>
+          <div class="gov-ladder-grid" id="govSecLadderGrid" aria-label="취약점 신뢰도 계단"></div>
+        </div>
+
+        <div class="table-wrap" id="govSecTableWrap">
+          <table class="cs-table" id="tbl-gov-security" aria-label="보안 취약점 및 미지 취약점 렌즈 목록">
+            <thead id="govSecThead"></thead>
+            <tbody id="govSecTbody"></tbody>
+          </table>
+        </div>
+
+        <div class="gov-sec-pager" id="govSecPager" hidden>
+          <span id="govSecPagerInfo" aria-live="polite">—</span>
+          <div class="toolbar-inline">
+            <button type="button" class="cs-btn cs-btn-sm" id="govSecPrevBtn">← 이전</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="govSecNextBtn">다음 →</button>
+          </div>
+        </div>
+
+        <div id="govSecExtraCards" class="gov-sec-subgrid" hidden></div>
+      </div>
+
+      <div id="govAdvisorWafPane" hidden>
+        <div class="card-head" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title">Well-Architected 5대 필러 개선 권장 · 서비스 은퇴 · 워크로드 평가</h3>
+            <p class="card-desc">탭 선택 시 최신 권장사항과 워크로드 평가를 불러옵니다.</p>
+          </div>
+          <span class="cs-badge tone-neutral">불러오는 중…</span>
+        </div>
+      </div>
+    </div>
+
+    <aside class="gov-inspector" id="govRuleInspector" aria-label="선택 규칙 상세 및 활성화 심사 패널">
+      <div class="card-head" style="margin:0">
+        <div style="min-width:0">
+          <span class="gov-rule-id" id="inspRuleId">RULE-SRE-014</span>
+          <h3 class="card-title" id="inspRuleTitle" style="margin-top:2px">AKS 노드 풀 CPU 포화 5분 전 조기 예측</h3>
+          <div class="cell-muted" id="inspRuleTitleEn" style="font-size:12px;margin-top:2px" hidden></div>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm" id="inspRuleCopyBtn" data-copy-text="RULE-SRE-014">ID 복사</button>
+      </div>
+      <div class="gov-chip-wrap" id="inspRuleBadges"></div>
+
+      <div class="insp-card">
+        <div class="insp-title">1. 규칙 요약 · 적용 대상 · 공식 출처</div>
+        <p class="insp-summary" id="inspRuleSummary"></p>
+        <div class="insp-kv"><span>대상 유형 (ObjectType)</span><strong id="inspRuleObjType"></strong></div>
+        <div class="insp-kv"><span>Azure 리소스</span><strong id="inspRuleResource" class="gov-res-cell"></strong></div>
+        <div class="insp-kv"><span>권장 조치</span><strong id="inspRuleBeforeAfter"></strong></div>
+        <div class="insp-kv" id="inspRuleSourceRow" hidden><span>공식 출처</span><a id="inspRuleSourceLink" href="https://learn.microsoft.com/azure/governance/" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--sig-live-text);text-decoration:underline">공식 문서 열기 ↗</a></div>
+      </div>
+
+      <div class="insp-card" id="inspRuleGuidanceCard">
+        <details class="cs-disclosure">
+          <summary><span>2. 현재 상태 vs 권장 설정 (Before → After)</span></summary>
+          <div class="disc-body" style="padding-top:8px">
+            <div class="gov-guide-grid">
+              <div class="gov-guide-box">
+                <div class="gov-guide-label"><span>현재 상태 (위반 조건 · 실DB 평가)</span><span class="cs-status-inline" id="inspRuleBaselineBadge"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>평가 대기</span></span></div>
+                <p class="gov-guide-text" id="inspRuleCurrentState"></p>
+              </div>
+              <div class="gov-guide-box">
+                <div class="gov-guide-label"><span>권장 설정 (목표 구성 · 교정 템플릿)</span><span class="cs-status-inline" id="inspRuleRemBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>권장 구성</span></span></div>
+                <p class="gov-guide-text" id="inspRuleRecommended"></p>
+                <div class="cell-mono" id="inspRuleRemediationRef" style="font-size:12px;color:var(--cs-text-soft)" hidden></div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="insp-card" id="inspRuleBenefitCard">
+        <details class="cs-disclosure">
+          <summary><span>3. 적용 이점 · 검증 방법</span></summary>
+          <div class="disc-body" style="padding-top:8px">
+            <div class="gov-guide-grid">
+              <div class="gov-guide-box">
+                <div class="gov-guide-label"><span>적용 이점 (기대 효과)</span></div>
+                <p class="gov-guide-text" id="inspRuleBenefit"></p>
+              </div>
+              <div class="gov-guide-box">
+                <div class="gov-guide-label"><span>검증 방법</span></div>
+                <p class="gov-guide-text" id="inspRuleVerify"></p>
+                <div class="cell-mono" id="inspRuleEvalProps" style="font-size:12px;color:var(--cs-text-soft)" hidden></div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="insp-card">
+        <details class="cs-disclosure">
+          <summary><span id="inspCodeTitle">4. 결정론적 평가 조건 (YAML / Rego)</span></summary>
+          <div class="disc-body" style="padding-top:8px">
+            <div class="gov-code-host" id="inspRuleCondition" data-gov-code-host data-gov-code-lang="auto" data-code-title="결정론적 평가 조건"></div>
+          </div>
+        </details>
+      </div>
+
+      <div class="insp-card" id="inspActivationBlock">
+        <div class="insp-title">5. 규칙 활성화 제어 (Critical·High 필수 활성)</div>
+        <div class="insp-kv"><span>현재 활성화 상태</span><strong id="inspActState"></strong></div>
+        <div class="insp-kv"><span>심각도 정책</span><strong id="inspActPolicy"></strong></div>
+        <div class="insp-kv"><span>요청자 · 승인자</span><strong id="inspActActors"></strong></div>
+        <div class="insp-kv"><span>최근 변경 시각</span><strong id="inspActAt"></strong></div>
+        <div class="toolbar-inline" id="inspQuickToggleRow" style="margin-top:8px;justify-content:space-between">
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="inspQuickToggleBtn" data-ut-title="탐지 정책 변경 · 별도 확인 필요" data-ut-body="영향을 검토하고 별도 확인 버튼을 눌러야 저장을 요청합니다. 서버 승인·저장·독립 재조회 전에는 활성 표시를 바꾸지 않습니다.">활성화 / 비활성화 전환</button>
+          <span class="cell-muted" id="inspQuickToggleHint" style="font-size:12px">영향 검토 → 별도 확인 → 저장 상태 재조회</span>
+        </div>
+        <details class="cs-disclosure" style="margin-top:8px">
+          <summary><span>변경 사유 제안 · 활성화 감사 이력</span></summary>
+          <div class="disc-body" style="padding-top:8px">
+            <label style="display:grid;gap:4px;font-size:12.5px;color:var(--cs-text-soft)">
+              <span>변경 사유 메모 (선택 · 제안 기록 시 <span id="inspActLen">0</span>/1000)</span>
+              <textarea class="gov-textarea" id="inspActReason" maxlength="1000" placeholder="활성화/비활성화 사유나 운영 근거를 입력하세요 (토글 시 선택, 공식 변경 제안 시 20자 이상)..."></textarea>
+            </label>
+            <div class="toolbar-inline" style="margin-top:6px;justify-content:space-between">
+              <span class="cell-muted" style="font-size:12px">제안 초안 검토는 정책 변경이나 감사 기록을 생성하지 않습니다</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="inspActSubmitBtn" data-ut-title="조회 전용 · 제안 초안" data-ut-body="변경 사유를 채팅 입력에 준비합니다. 자동 전송, PR 생성, 정책 변경은 실행하지 않습니다." disabled>변경 제안 초안 검토</button>
+            </div>
+            <div id="inspActFeedback" role="status" aria-live="polite" style="font-size:12.5px;color:var(--sig-live-text);margin-top:4px" hidden></div>
+            <ul class="gov-timeline-list" id="inspActHistory" style="margin-top:8px"></ul>
+          </div>
+        </details>
+      </div>
+
+      <div class="insp-card">
+        <details class="cs-disclosure">
+          <summary><span id="inspCiteTitle">6. 인용 프레임워크 기준 · 실DB 평가 결과 (Findings)</span></summary>
+          <div class="disc-body" style="display:grid;gap:10px;padding-top:8px">
+            <div class="gov-chip-wrap" id="inspRuleCitations"></div>
+            <ul class="gov-timeline-list" id="inspRuleFindings"></ul>
+            <div style="display:grid;gap:6px">
+              <a class="insp-action-item" href="/governance/ontology"><span>온톨로지 인스턴스에서 리소스 보기</span><span>→</span></a>
+              <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 분석 시뮬레이션</span><span>→</span></a>
+              <a class="insp-action-item" href="/evidence/audit"><span>감사 원장 증적 보기</span><span>→</span></a>
+              <button type="button" class="insp-action-item" data-gov-copy-deeplink><span>현재 규칙 고유 링크 복사</span><span>↗</span></button>
+              <button type="button" class="insp-action-item" data-open-chat-context><span>이 규칙 AI 채팅에 질문하기</span><span>→</span></button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </section>
+</section>

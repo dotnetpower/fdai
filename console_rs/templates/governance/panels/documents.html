@@ -1,0 +1,89 @@
+<section class="panel-view" data-panel-id="documents" data-hub-root="knowledge" data-panel-title="운영 문서" data-panel-summary="3단 운영 문서 라이브러리 · ClamAV 악성코드 검사 · 실시간 Markdown/OCR 청크 미리보기 · 인용 횟수 및 온톨로지 연결" hidden>
+  <div class="stat-strip" aria-label="운영 문서 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 보관 문서" data-drawer-meta="도메인: governance · 상태: ClamAV 100% 통과" data-drawer-facts="항목|보관 문서;현재 값|52건;상태|ClamAV 100% 통과;설명|안전 검증 완료;보조|색인됨" data-drawer-body="PDF, Word, PPTX, Markdown 운영 문서 52건이 안전 검사 후 보관 중입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">보관 문서</span><span class="stat-pill-v">52건</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 근거 청크" data-drawer-meta="도메인: governance · 상태: 출처 페이지 보존" data-drawer-facts="항목|근거 청크;현재 값|4,180개;상태|출처 페이지 보존;설명|OCR + Markdown 추출;보조|최신" data-drawer-body="문서별 페이지 번호와 섹션 제목을 유지한 채 4,180개 근거 청크로 색인되었습니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">근거 청크</span><span class="stat-pill-v">4,180개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 24h 인용 횟수" data-drawer-meta="도메인: governance · 상태: 온톨로지 연결 활성" data-drawer-facts="항목|24h 인용 횟수;현재 값|19회;연결 온톨로지|14개 리소스;격리 파일|0건" data-drawer-body="운영 문서의 근거 청크가 장애 분석 및 정책 검토 답변에 19회 인용되었습니다."><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">24h 답변 인용</span><span class="stat-pill-v">19회</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 격리된 파일" data-drawer-meta="도메인: governance · 상태: 악성코드 0건" data-drawer-facts="항목|격리된 파일;현재 값|0건;상태|악성코드 0건;설명|ClamAV 전수 검사;보조|클린" data-drawer-body="업로드 전 파일은 ClamAV 악성코드 검사를 통과한 뒤에만 색인됩니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">격리된 파일</span><span class="stat-pill-v">0건</span></button>
+  </div>
+
+  <section class="gov-doc-3pane" id="govDocWorkbench" aria-label="운영 문서 3단 라이브러리 및 실시간 청크 미리보기">
+    <!-- Left: Collections & Upload Collapsible -->
+    <aside class="gov-rail" aria-label="문서 컬렉션 필터">
+      <div class="gov-rail-group">
+        <div class="gov-rail-title">문서 분류</div>
+        <button type="button" class="gov-rail-btn is-active" data-doc-col="all"><span>전체 문서</span><span class="gov-rail-count">52</span></button>
+        <button type="button" class="gov-rail-btn" data-doc-col="sre-runbooks"><span>SRE 운영 런북</span><span class="gov-rail-count">24</span></button>
+        <button type="button" class="gov-rail-btn" data-doc-col="arch-guides"><span>아키텍처 기준서</span><span class="gov-rail-count">18</span></button>
+        <button type="button" class="gov-rail-btn" data-doc-col="handover"><span>인수인계 문서</span><span class="gov-rail-count">10</span></button>
+      </div>
+      <details class="cs-disclosure" style="margin-top:4px">
+        <summary><span>+ 문서 업로드 정책</span></summary>
+        <div class="disc-body" style="display:grid;gap:8px">
+          <label class="gov-form-field">
+            <span>대상 컬렉션</span>
+            <select class="cs-select" aria-label="업로드 컬렉션" style="height:32px;min-height:32px;font-size:12.5px">
+              <option value="sre-runbooks">SRE 운영 런북</option>
+              <option value="arch-guides">아키텍처 기준서</option>
+              <option value="handover">인수인계 문서</option>
+            </select>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:6px;font-size:12px;color:var(--cs-text-soft)">
+            <input type="checkbox" checked><span>지정 컬렉션 운영자 공유 범위 및 ClamAV 검사 동의</span>
+          </label>
+          <button type="button" class="cs-btn cs-btn-sm" data-drawer-title="문서 업로드 파이프라인 안내" data-drawer-meta="PDF · DOCX · PPTX · MD 지원" data-drawer-facts="검사 단계|1. ClamAV 스캔 → 2. OCR/Markdown 파싱 → 3. 근거 청크 색인;최대 용량|25MB / 파일;비밀값 보호|업로드 전 민감 정보 자동 마스킹" data-drawer-body="실제 운영 환경에서는 선택 파일이 악성코드 검사와 페이지 단위 근거 추출을 거쳐 버전에 따라 보관됩니다.">파일 선택 안내</button>
+        </div>
+      </details>
+    </aside>
+
+    <!-- Center: Document Library List -->
+    <div class="gov-center-card">
+      <div class="card-head" style="margin:0">
+        <div>
+          <h3 class="card-title">운영 문서 버전 라이브러리</h3>
+          <p class="card-desc">문서를 선택하면 우측에서 추출된 Markdown / OCR 근거 청크와 연결된 온톨로지 리소스를 즉시 확인합니다.</p>
+        </div>
+        <div class="toolbar-inline" style="gap:8px">
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="govDocSearch" placeholder="문서명, 태그 검색..." aria-label="문서 검색">
+          </div>
+          <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-ut-tip="현재 표시된 운영 문서 목록을 CSV로 내려받습니다">CSV</button>
+        </div>
+      </div>
+      <div id="govDocActiveFilters" class="cs-active-filters" hidden></div>
+      <div class="table-wrap">
+        <table class="cs-table" id="tbl-documents" data-sortable aria-label="운영 문서 목록">
+          <thead><tr><th>문서명 · 버전</th><th>컬렉션</th><th data-sort-type="num">청크</th><th>24h 인용</th><th>온톨로지 연결</th><th>상태</th></tr></thead>
+          <tbody id="govDocTbody"></tbody>
+        </table>
+      </div>
+      <div id="govDocPager" class="cs-table-pager" hidden></div>
+    </div>
+
+    <!-- Right: Live Markdown / OCR Preview + Ontology Links -->
+    <aside class="gov-inspector" aria-label="실시간 Markdown 및 OCR 미리보기 인스펙터">
+      <div class="card-head" style="margin:0">
+        <div style="min-width:0">
+          <span class="gov-rule-id" id="docPrevMeta">PDF · v4 · 2026-11-24 · ClamAV 통과</span>
+          <h3 class="card-title" id="docPrevTitle" style="margin-top:2px">azure-landing-zone-v4.pdf</h3>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevCopyBtn" data-copy-text="sha256:7c2e9f4a10b8">해시 복사</button>
+      </div>
+      <div class="gov-chip-wrap" id="docPrevOntoBadges"></div>
+      <div class="insp-card">
+        <div class="insp-title">실시간 Markdown / OCR 근거 청크 미리보기</div>
+        <div style="display:grid;gap:8px" id="docPrevChunks"></div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title">문서 무결성 · 인용 통계</div>
+        <div class="insp-kv"><span>24시간 답변 인용</span><strong id="docPrevCiteCount">11회</strong></div>
+        <div class="insp-kv"><span>추출 방식</span><strong id="docPrevExtract">OCR + 구조화 섹션 파싱 (88청크)</strong></div>
+        <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 컬렉션 범위 제한</strong></div>
+        <div style="display:grid;gap:6px;margin-top:8px">
+          <a class="insp-action-item" href="/governance/ontology"><span>연결된 온톨로지 리소스 열기</span><span>→</span></a>
+          <button type="button" class="insp-action-item" data-open-chat-context><span>이 문서 근거로 AI에게 묻기</span><span>→</span></button>
+        </div>
+      </div>
+    </aside>
+  </section>
+</section>

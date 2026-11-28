@@ -9994,6 +9994,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(probe)) return { key: "iql", label: "IQL" };
     if (/^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(probe) && !/[{};]/.test(probe.slice(0, 220))) return { key: "yaml", label: "YAML" };
     if (/^\s*(?:pub\s+)?(?:fn|struct|enum|impl)\b/m.test(probe)) return { key: "rust", label: "RUST" };
+    if (/(?:^|\n)\s*[A-Za-z_][\w.-]*=\S+/.test(probe) || /^(?:NAME\s+READY|namespace\/|serviceaccount\/|Success!)/m.test(probe)) return { key: "prompt", label: "LOG" };
     return { key: "plain", label: "CODE" };
   }
 

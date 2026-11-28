@@ -304,6 +304,40 @@
       }
     }
 
+    function normalizeLiveIncidents(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (raw && typeof raw === "object" && Array.isArray(raw.items)) return raw.items;
+      return [];
+    }
+
+    function normalizeLiveSourceHealth(payload) {
+      if (Array.isArray(payload?.source_health) && payload.source_health.length) {
+        return payload.source_health;
+      }
+      const ds = payload?.data_sources?.sources;
+      if (!Array.isArray(ds) || !ds.length) return [];
+      const ownerByKey = {
+        audit: "Saga",
+        incidents: "Heimdall",
+        activity: "Huginn",
+        governance: "Forseti",
+      };
+      return ds.map((s) => {
+        const avail = String(s?.availability || "").toLowerCase();
+        const reachable = s?.reachable !== false && (avail === "available" || avail === "ready" || avail === "healthy");
+        const key = String(s?.key || s?.source || "source");
+        return {
+          key,
+          source_id: key,
+          domain: key,
+          status: reachable ? "healthy" : "degraded",
+          coverage: reachable ? "ready" : (avail || "unreachable"),
+          owner_agent: ownerByKey[key.toLowerCase()] || "Heimdall",
+          updated_at: s?.last_observed_at || "",
+        };
+      });
+    }
+
     function buildLiveTilesFromPayload(payload, defaultSub) {
       const tiles = [];
       const hVerticalKo = (v) => {
@@ -315,12 +349,15 @@
         return hRes(v || "sre");
       };
 
-      (payload.incidents || []).slice(0, 4).forEach((inc) => {
-        const isResolved = inc.state === "resolved" || inc.state === "closed";
+      normalizeLiveIncidents(payload?.incidents).slice(0, 4).forEach((inc) => {
+        const incState = String(inc.state || inc.lifecycle_state || inc.status || inc.disposition || "in_progress");
+        const isResolved = incState === "resolved" || incState === "closed";
         const vertKo = hVerticalKo(inc.vertical || "sre");
         const sevKo = hSev(inc.severity || "medium");
-        const incId = inc.incident_number || inc.correlation_id;
-        const ts = inc.opened_at || "";
+        const incId = inc.incident_number || inc.correlation_id || inc.incident_id || "INC";
+        const ts = inc.opened_at || inc.last_updated_at || "";
+        const leadAgent = (Array.isArray(inc.involved_agents) && inc.involved_agents[0]) || "Heimdall";
+        const tileTitle = inc.title ? `${incId} · ${inc.title}` : `${incId} · ${vertKo} 장애`;
         tiles.push({
           id: `inc:${incId}`,
           rawId: inc.correlation_id || incId,
@@ -332,14 +369,14 @@
           tier: "T1",
           mode: isResolved ? "검증 완료" : "조사 중",
           tone: isResolved ? "live" : (inc.severity === "critical" ? "sec" : "sre"),
-          status: hMode(inc.state || "in_progress"),
-          title: `${incId} · ${vertKo} 장애`,
-          humanTitle: `${incId} · ${vertKo} 장애`,
+          status: hMode(incState),
+          title: tileTitle,
+          humanTitle: tileTitle,
           target: inc.correlation_id || "—",
           targetHuman: vertKo,
           icon: iconForResourceType(inc.vertical),
-          agent: "Heimdall",
-          agentIcon: "/agent-icons/heimdall.svg",
+          agent: hActor(leadAgent),
+          agentIcon: `/agent-icons/${String(leadAgent).toLowerCase()}.svg`,
           stage: isResolved ? 5 : 2,
           reason: `심각도 ${sevKo} · 실시간 운영 장애 추적`,
           eventAt: ts,
@@ -383,7 +420,11 @@
         });
       });
 
-      const hilSrc = Array.isArray(payload.hil_queue) ? payload.hil_queue : (Array.isArray(payload.hil_preview) ? payload.hil_preview : []);
+      const hilSrc = Array.isArray(payload?.hil_queue)
+        ? payload.hil_queue
+        : (Array.isArray(payload?.hil_queue?.items)
+          ? payload.hil_queue.items
+          : (Array.isArray(payload?.hil_preview) ? payload.hil_preview : []));
       hilSrc.slice(0, 3).forEach((h) => {
         const actKo = hAct(h.action_type || h.rule_id || "hil.approval");
         const ruleKo = hRule(h.rule_id);
@@ -476,13 +517,20 @@
       const topTarget = (Array.isArray(d.realtime_resources) && d.realtime_resources.length)
         ? (leafResourceName(d.realtime_resources[0].resource_id) || shortRef(d.realtime_resources[0].resource_id))
         : (snap && snap.snapshot_id ? "인벤토리 스냅샷" : "—");
+      const srcHealth = normalizeLiveSourceHealth(d);
+      const liveIncidents = normalizeLiveIncidents(d.incidents);
+      const derivedLatestAt = d.latest_event_at
+        || srcHealth.map((s) => s.updated_at).filter(Boolean).sort().pop()
+        || liveIncidents.map((i) => i.last_updated_at || i.opened_at).filter(Boolean).sort().pop()
+        || d.agents_activity?.snapshot_at
+        || "";
       renderLiveHeatmap(Array.isArray(d.heatmap_buckets) ? d.heatmap_buckets : [], topTarget, {
         dayBuckets: Array.isArray(d.heatmap_day_buckets) ? d.heatmap_day_buckets : [],
         anchorAt: d.server_now_utc || d.heatmap_anchor_at || "",
-        latestEventAt: d.latest_event_at || "",
+        latestEventAt: derivedLatestAt,
         emptyMessage: "수집된 감사 원장 활동 이력이 없습니다 (미측정)",
       });
-      updateLiveDataFreshnessBadge(d.latest_event_at, d.events_last_1h, d.events_last_24h, d.events_last_7d);
+      updateLiveDataFreshnessBadge(derivedLatestAt, d.events_last_1h, d.events_last_24h, d.events_last_7d);
 
       const obsEl = document.getElementById("liveObservedCount");
       if (obsEl) {
@@ -498,21 +546,24 @@
       const rLbl = document.getElementById("liveActiveRulesLabel");
       if (rLbl) rLbl.textContent = "승인 대기";
       const rulesEl = document.getElementById("liveActiveRulesCount");
+      const hilPending = typeof d.hil_pending_count === "number"
+        ? d.hil_pending_count
+        : (typeof d.hil_queue?.total === "number" ? d.hil_queue.total : null);
       if (rulesEl) {
-        rulesEl.textContent = typeof d.hil_pending_count === "number"
-          ? `${d.hil_pending_count.toLocaleString()}건`
+        rulesEl.textContent = typeof hilPending === "number"
+          ? `${hilPending.toLocaleString()}건`
           : "미측정";
       }
       const dropEl = document.getElementById("liveDroppedFrames");
       if (dropEl && !liveSseTickCount) dropEl.textContent = "스트림 대기";
 
-      renderLiveSourceHealth(d.source_health, { detectDelta: false });
+      renderLiveSourceHealth(srcHealth, { detectDelta: false });
 
       const tiles = buildLiveTilesFromPayload(d, defaultSub);
       replaceArray(LIVE_TILES, tiles);
       syncLiveTileFilterLabels();
       renderLiveTiles();
-      updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: d.latest_event_at });
+      updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: derivedLatestAt });
     }
 
     function hydrateGpuPanel(d) {
