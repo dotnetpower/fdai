@@ -433,6 +433,106 @@ fn should_fallback_to_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)])
     !auth_required
 }
 
+fn should_enrich_with_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)]) -> bool {
+    if !state.db.is_configured() {
+        return false;
+    }
+    let (_, _, auth_required) = summarize_upstream_status(sources);
+    !auth_required
+}
+
+/// Deep-merge local PostgreSQL measured data into a partial upstream payload:
+/// fills missing, `null`, empty-array, empty-string, or `"not-measured"` fields from `db_data`
+/// while preserving valid non-empty upstream values.
+fn merge_db_enrichment(target: &mut Value, db_data: &Value) {
+    match (target, db_data) {
+        (Value::Object(t_map), Value::Object(d_map)) => {
+            for (k, dv) in d_map {
+                match t_map.get_mut(k) {
+                    None => {
+                        t_map.insert(k.clone(), dv.clone());
+                    }
+                    Some(tv) => {
+                        if tv.is_null() {
+                            *tv = dv.clone();
+                        } else if tv.is_object() && dv.is_object() {
+                            merge_db_enrichment(tv, dv);
+                        } else if matches!(
+                            (&*tv, dv),
+                            (Value::Array(ta), Value::Array(da)) if ta.is_empty() && !da.is_empty()
+                        ) || matches!(
+                            (&*tv, dv),
+                            (Value::String(ts), Value::String(ds))
+                                if (ts.trim().is_empty() && !ds.trim().is_empty())
+                                    || (ts == "not-measured" && ds == "measured")
+                        ) {
+                            *tv = dv.clone();
+                        }
+                    }
+                }
+            }
+        }
+        (t, d) if t.is_null() && !d.is_null() => {
+            *t = d.clone();
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_enriched_envelope(
+    state: &AppState,
+    panel: &str,
+    endpoint: &str,
+    sources: &[(&str, &UpstreamOutcome)],
+    mut upstream_payload: Value,
+    repo_val: Value,
+    db_not_measured_fields: &[&str],
+    upstream_missing: &[&str],
+) -> Response {
+    let status = repo_val
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("not-measured");
+    if status != "measured" {
+        return build_envelope(
+            state,
+            panel,
+            endpoint,
+            sources,
+            Some(upstream_payload),
+            upstream_missing,
+        );
+    }
+
+    let db_data = repo_val.get("data").unwrap_or(&repo_val);
+    merge_db_enrichment(&mut upstream_payload, db_data);
+
+    let (upstream_status, upstream_reachable, auth_required) = summarize_upstream_status(sources);
+    let upstream_sources: Vec<Value> = sources
+        .iter()
+        .map(|(p, o)| source_record(p, o))
+        .collect();
+
+    json_ok_no_store(json!({
+        "source": "operator-service+postgres",
+        "domain": "overview",
+        "panel": panel,
+        "endpoint": endpoint,
+        "measurement_state": "measured",
+        "measurement_status": "measured",
+        "zero_substitution_forbidden": true,
+        "upstream_url": state.upstream.base_url(),
+        "upstream_status": upstream_status,
+        "upstream_reachable": upstream_reachable,
+        "auth_required": auth_required,
+        "upstream_sources": upstream_sources,
+        "not_measured_fields": db_not_measured_fields,
+        "reason": Value::Null,
+        "data": upstream_payload,
+    }))
+}
+
 fn build_db_envelope(
     state: &AppState,
     panel: &str,
@@ -707,7 +807,7 @@ async fn api_overview_dashboard(
 
     let payload = json!({
         "filters": {
-            "subscription": subscription,
+            "subscription": &subscription,
             "window": window,
         },
         "kpi": kpi.payload.clone().unwrap_or(Value::Null),
@@ -742,6 +842,20 @@ async fn api_overview_dashboard(
             "reason": "no_measured_forecast_series"
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_dashboard(&state.db, &subscription, window).await;
+        return build_enriched_envelope(
+            &state,
+            "dashboard",
+            "/api/v4/overview/dashboard",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -878,10 +992,10 @@ async fn api_overview_resources(
 
     let payload = json!({
         "filters": {
-            "subscription": subscription,
-            "resource_type": resource_type,
-            "status": status_filter,
-            "search": search,
+            "subscription": &subscription,
+            "resource_type": &resource_type,
+            "status": &status_filter,
+            "search": &search,
             "lens": lens,
             "limit": limit,
         },
@@ -896,6 +1010,29 @@ async fn api_overview_resources(
             "recovery_route": "/settings/integrations",
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let filter = overview_repo::ResourceFilter {
+            subscription: &subscription,
+            resource_type: &resource_type,
+            status: &status_filter,
+            search: search.as_deref(),
+            lens,
+            limit: Some(limit),
+            offset: query.offset,
+        };
+        let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
+        return build_enriched_envelope(
+            &state,
+            "dashboard-v2",
+            "/api/v4/overview/resources",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -1027,6 +1164,30 @@ async fn api_overview_outcomes(
         }
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_outcomes(&state.db, period, metric).await;
+        let db_missing: &[&str] = if has_cost_per_event
+            || db_val
+                .pointer("/data/metric_states/cost-per-event")
+                .and_then(Value::as_str)
+                == Some("measured")
+        {
+            &[]
+        } else {
+            &["cost-per-event"]
+        };
+        return build_enriched_envelope(
+            &state,
+            "operating-outcomes",
+            "/api/v4/overview/outcomes",
+            &sources,
+            payload,
+            db_val,
+            db_missing,
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "operating-outcomes",
@@ -1145,6 +1306,30 @@ async fn api_overview_control_assurance(
         "control_path": kpi.payload.as_ref().and_then(|v| v.get("by_outcome").cloned()).unwrap_or(Value::Null),
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_control_assurance(&state.db).await;
+        let unmeasured_guards: &[&str] = if has_external_settlement
+            || db_val
+                .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
+                .and_then(Value::as_str)
+                == Some("measured")
+        {
+            &[]
+        } else {
+            &["external_settlement_guard"]
+        };
+        return build_enriched_envelope(
+            &state,
+            "control-assurance",
+            "/api/v4/overview/control-assurance",
+            &sources,
+            payload,
+            db_val,
+            unmeasured_guards,
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "control-assurance",
@@ -1245,6 +1430,20 @@ async fn api_overview_verticals(
             "zero_events_is_not_zero_percent": true,
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_verticals(&state.db, period).await;
+        return build_enriched_envelope(
+            &state,
+            "verticals",
+            "/api/v4/overview/verticals",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -2731,5 +2930,87 @@ mod tests {
                 "overview.html missing deep-link/filter/UX invariant: {required}"
             );
         }
+    }
+
+    #[test]
+    fn merge_db_enrichment_fills_missing_fields_while_preserving_valid_upstream_values() {
+        let mut upstream = json!({
+            "filters": { "subscription": "all", "window": "15m" },
+            "kpi": { "hil_pending": 7 },
+            "posture": {
+                "event_count": null,
+                "shadow_share": 0.91,
+                "enforce_share": null,
+                "audit_sample": null
+            },
+            "signals": {
+                "active_incidents": 3,
+                "hil_pending": null
+            },
+            "scatter_points": [],
+            "timeline_meta": {
+                "window": "15m",
+                "forecast_status": "not-measured"
+            },
+            "metric_states": {
+                "auto-resolution": "not-measured",
+                "mttr": "measured"
+            }
+        });
+
+        let db = json!({
+            "azure_resources": 816,
+            "observed_resources": 2221,
+            "coverage_pct": 86.6,
+            "time_buckets": [{ "label": "13:50", "total": 12 }],
+            "recent_observations": [{ "id": "obs-1", "target": "aks-store-demo" }],
+            "scatter_points": [{ "id": "journal:9379", "series": "auto" }],
+            "kpi": { "hil_pending": 18, "event_count": 371 },
+            "posture": {
+                "event_count": 371,
+                "shadow_share": 1.0,
+                "enforce_share": 0.0,
+                "audit_sample": { "row_count": 371 }
+            },
+            "signals": {
+                "active_incidents": 1,
+                "hil_pending": 18
+            },
+            "timeline_meta": {
+                "window": "15m",
+                "anchor_epoch_ms": 1795874374000_i64,
+                "point_count": 16
+            },
+            "metric_states": {
+                "auto-resolution": "measured",
+                "mttr": "not-measured"
+            }
+        });
+
+        merge_db_enrichment(&mut upstream, &db);
+
+        // Missing / null / empty-array fields filled from PostgreSQL measured data
+        assert_eq!(upstream["azure_resources"], json!(816));
+        assert_eq!(upstream["observed_resources"], json!(2221));
+        assert_eq!(upstream["coverage_pct"], json!(86.6));
+        assert_eq!(upstream["time_buckets"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["recent_observations"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["scatter_points"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["posture"]["event_count"], json!(371));
+        assert_eq!(upstream["posture"]["enforce_share"], json!(0.0));
+        assert_eq!(upstream["posture"]["audit_sample"]["row_count"], json!(371));
+        assert_eq!(upstream["signals"]["hil_pending"], json!(18));
+        assert_eq!(upstream["timeline_meta"]["anchor_epoch_ms"], json!(1795874374000_i64));
+        assert_eq!(upstream["timeline_meta"]["point_count"], json!(16));
+        assert_eq!(upstream["kpi"]["event_count"], json!(371));
+
+        // Valid upstream values preserved without overwrite
+        assert_eq!(upstream["kpi"]["hil_pending"], json!(7));
+        assert_eq!(upstream["posture"]["shadow_share"], json!(0.91));
+        assert_eq!(upstream["signals"]["active_incidents"], json!(3));
+
+        // "not-measured" upgraded to "measured" while upstream "measured" is preserved
+        assert_eq!(upstream["metric_states"]["auto-resolution"], json!("measured"));
+        assert_eq!(upstream["metric_states"]["mttr"], json!("measured"));
     }
 }

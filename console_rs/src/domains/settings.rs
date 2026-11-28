@@ -122,6 +122,99 @@ fn settings_persistence_failure(panel: &str, error: &str) -> Response {
     )
 }
 
+fn is_empty_for_enrichment(val: &Value, treat_zero_as_empty: bool) -> bool {
+    match val {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        Value::Array(arr) => arr.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        Value::Number(n) if treat_zero_as_empty => {
+            n.as_i64() == Some(0) || n.as_u64() == Some(0) || n.as_f64() == Some(0.0)
+        }
+        _ => false,
+    }
+}
+
+/// Enriches `target` object with non-empty fields from `fallback` without overwriting
+/// populated upstream values or booleans. Preserves array vs numeric types when filling
+/// empty `[]` or `0` count fields from upstream responses.
+fn enrich_json_object(target: &mut Map<String, Value>, fallback: &Map<String, Value>) -> bool {
+    let mut enriched = false;
+    for (key, fb_val) in fallback {
+        if is_empty_for_enrichment(fb_val, false) {
+            continue;
+        }
+        match target.get_mut(key) {
+            None => {
+                target.insert(key.clone(), fb_val.clone());
+                enriched = true;
+            }
+            Some(cur) => {
+                if let (Some(cur_obj), Some(fb_obj)) = (cur.as_object_mut(), fb_val.as_object()) {
+                    if cur_obj.is_empty() {
+                        *cur = fb_val.clone();
+                        enriched = true;
+                    } else if enrich_json_object(cur_obj, fb_obj) {
+                        enriched = true;
+                    }
+                } else if cur.is_array() {
+                    if cur.as_array().is_some_and(Vec::is_empty)
+                        && fb_val.as_array().is_some_and(|a| !a.is_empty())
+                    {
+                        *cur = fb_val.clone();
+                        enriched = true;
+                    }
+                } else if cur.is_number() && is_empty_for_enrichment(cur, true) {
+                    if fb_val.is_number() && !is_empty_for_enrichment(fb_val, true) {
+                        *cur = fb_val.clone();
+                        enriched = true;
+                    } else if let Some(fb_arr) = fb_val.as_array() {
+                        if !fb_arr.is_empty() {
+                            *cur = json!(fb_arr.len());
+                            enriched = true;
+                        }
+                    }
+                } else if is_empty_for_enrichment(cur, false)
+                    && !is_empty_for_enrichment(fb_val, true)
+                {
+                    *cur = fb_val.clone();
+                    enriched = true;
+                }
+            }
+        }
+    }
+    enriched
+}
+
+fn enrich_json_value(target: &mut Value, fallback: &Value) -> bool {
+    match (target.as_object_mut(), fallback.as_object()) {
+        (Some(t), Some(f)) => enrich_json_object(t, f),
+        _ => false,
+    }
+}
+
+fn models_needs_resolved_enrichment(val: &Value) -> bool {
+    let Some(obj) = val.as_object() else {
+        return true;
+    };
+    for key in ["capabilities", "endpoint_inventory", "model_routing"] {
+        if obj
+            .get(key)
+            .map(|v| is_empty_for_enrichment(v, true))
+            .unwrap_or(true)
+        {
+            return true;
+        }
+    }
+    obj.get("region")
+        .map(|v| is_empty_for_enrichment(v, false))
+        .unwrap_or(true)
+        || obj
+            .get("narrator")
+            .map(|v| is_empty_for_enrichment(v, false))
+            .unwrap_or(true)
+}
+
 fn settings_json_response(status: StatusCode, payload: Value) -> Response {
     (
         status,
@@ -683,23 +776,42 @@ async fn api_settings_summary(State(state): State<AppState>, headers: HeaderMap)
 
     let measured = iam_up.reachable && iam_up.status == 200;
     if measured {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "panels": PANELS,
-                "overlay_contract": overlay_contract_json(),
-                "data": {
-                    "iam_self": iam_up.payload.unwrap_or(Value::Null),
-                    "me_context": if me_up.reachable && me_up.status == 200 { me_up.payload.unwrap_or(Value::Null) } else { Value::Null },
-                    "runtime_settings": if rt_up.reachable && rt_up.status == 200 { rt_up.payload.unwrap_or(Value::Null) } else { Value::Null },
-                    "data_sources": if ds_up.reachable && ds_up.status == 200 { ds_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        let mut resp = json!({
+            "source": "operator-service",
+            "domain": "settings",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "panels": PANELS,
+            "overlay_contract": overlay_contract_json(),
+            "data": {
+                "iam_self": iam_up.payload.unwrap_or(Value::Null),
+                "me_context": if me_up.reachable && me_up.status == 200 { me_up.payload.unwrap_or(Value::Null) } else { Value::Null },
+                "runtime_settings": if rt_up.reachable && rt_up.status == 200 { rt_up.payload.unwrap_or(Value::Null) } else { Value::Null },
+                "data_sources": if ds_up.reachable && ds_up.status == 200 { ds_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+            }
+        });
+        if state.db.is_configured() {
+            let mut pg_sum = repos::settings::fetch_settings_summary(&state.db).await;
+            let is_pg_measured = pg_sum
+                .get("measurement_status")
+                .and_then(Value::as_str)
+                == Some("measured");
+            if is_pg_measured {
+                if let Some(pg_obj) = pg_sum.as_object_mut() {
+                    pg_obj.remove("source");
+                    pg_obj.remove("measurement_status");
+                    pg_obj.remove("measurement_state");
                 }
-            }),
-        );
+                let enriched = enrich_json_value(&mut resp, &pg_sum);
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                    if enriched {
+                        obj.insert("source".to_string(), json!("operator-service+postgres"));
+                    }
+                }
+            }
+        }
+        return settings_json_response(StatusCode::OK, resp);
     }
 
     if state.db.is_configured() {
@@ -749,20 +861,29 @@ async fn api_settings_general_get(State(state): State<AppState>, headers: Header
     });
     let up = state.upstream.get_json("/me/context", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "operator-service",
-                    "domain": "settings",
-                    "panel": "settings-general",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "scopes": scopes,
-                    "validation_rules": validation_rules,
-                    "data": payload
-                }),
-            );
+        if let Some(mut payload) = up.payload {
+            let mut db_enriched = false;
+            if state.db.is_configured() {
+                if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+                    db_enriched = enrich_json_value(&mut payload, &db_data);
+                }
+            }
+            let mut resp = json!({
+                "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+                "domain": "settings",
+                "panel": "settings-general",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "scopes": scopes,
+                "validation_rules": validation_rules,
+                "data": payload
+            });
+            if state.db.is_configured() {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                }
+            }
+            return settings_json_response(StatusCode::OK, resp);
         }
     }
 
@@ -1009,19 +1130,26 @@ async fn api_settings_environment(State(state): State<AppState>, headers: Header
         state.upstream.get_json("/routes", auth),
     );
     if ds_up.reachable && ds_up.status == 200 {
+        let mut data = json!({
+            "data_sources": ds_up.payload.unwrap_or(Value::Null),
+            "routes": if routes_up.reachable && routes_up.status == 200 { routes_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        });
+        let mut db_enriched = false;
+        if state.db.is_configured() {
+            if let Some(db_data) = repos::settings::fetch_settings_environment(&state.db).await {
+                db_enriched = enrich_json_value(&mut data, &db_data);
+            }
+        }
         return settings_json_response(
             StatusCode::OK,
             json!({
-                "source": "operator-service",
+                "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
                 "domain": "settings",
                 "panel": "settings-environment",
                 "measurement_status": "measured",
                 "measurement_state": "measured",
                 "no_zero_for_unmeasured": true,
-                "data": {
-                    "data_sources": ds_up.payload.unwrap_or(Value::Null),
-                    "routes": if routes_up.reachable && routes_up.status == 200 { routes_up.payload.unwrap_or(Value::Null) } else { Value::Null }
-                }
+                "data": data
             }),
         );
     }
@@ -1066,11 +1194,31 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
         "t2_pr_draft_only": true
     });
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut db_enriched = false;
+            if state.db.is_configured() {
+                if let Some(db_data) = repos::settings::fetch_settings_models(&state.db).await {
+                    db_enriched = enrich_json_value(&mut payload, &db_data);
+                }
+            }
+            let mut file_enriched = false;
+            if models_needs_resolved_enrichment(&payload) {
+                if let Some(local_models) =
+                    repos::settings::load_local_resolved_models(&state.workspace_root)
+                {
+                    file_enriched = enrich_json_value(&mut payload, &local_models);
+                }
+            }
+            let source = match (db_enriched, file_enriched) {
+                (true, true) => "operator-service+postgres+local-models",
+                (true, false) => "operator-service+postgres",
+                (false, true) => "operator-service+local-models",
+                (false, false) => "operator-service",
+            };
             return settings_json_response(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "settings",
                     "panel": "settings-models",
                     "measurement_status": "measured",
@@ -1083,7 +1231,14 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
     }
 
     if state.db.is_configured() {
-        if let Some(db_data) = repos::settings::fetch_settings_models(&state.db).await {
+        if let Some(mut db_data) = repos::settings::fetch_settings_models(&state.db).await {
+            if models_needs_resolved_enrichment(&db_data) {
+                if let Some(local_models) =
+                    repos::settings::load_local_resolved_models(&state.workspace_root)
+                {
+                    enrich_json_value(&mut db_data, &local_models);
+                }
+            }
             return settings_json_response(
                 StatusCode::OK,
                 json!({
@@ -1354,19 +1509,28 @@ async fn api_settings_runtime_get(State(state): State<AppState>, headers: Header
         "seven_safeguards_required": true
     });
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "operator-service",
-                    "domain": "settings",
-                    "panel": "settings-runtime",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "locked_invariants": locked_invariants,
-                    "data": payload
-                }),
-            );
+        if let Some(mut payload) = up.payload {
+            let mut db_enriched = false;
+            if state.db.is_configured() {
+                if let Some(db_data) = repos::settings::fetch_settings_runtime(&state.db).await {
+                    db_enriched = enrich_json_value(&mut payload, &db_data);
+                }
+            }
+            let mut resp = json!({
+                "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+                "domain": "settings",
+                "panel": "settings-runtime",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "locked_invariants": locked_invariants,
+                "data": payload
+            });
+            if state.db.is_configured() {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                }
+            }
+            return settings_json_response(StatusCode::OK, resp);
         }
     }
 
@@ -1895,22 +2059,32 @@ async fn api_settings_iam(State(state): State<AppState>, headers: HeaderMap) -> 
         "pim_required": false
     });
     if iam_up.reachable && iam_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-iam",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "invariants": invariants,
-                "azure_iam_groups": azure_iam_groups,
-                "data": {
-                    "iam": iam_up.payload.unwrap_or(Value::Null),
-                    "self": if self_up.reachable && self_up.status == 200 { self_up.payload.unwrap_or(Value::Null) } else { Value::Null }
-                }
-            }),
-        );
+        let mut data = json!({
+            "iam": iam_up.payload.unwrap_or(Value::Null),
+            "self": if self_up.reachable && self_up.status == 200 { self_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        });
+        let mut db_enriched = false;
+        if state.db.is_configured() {
+            if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+                db_enriched = enrich_json_value(&mut data, &db_data);
+            }
+        }
+        let mut resp = json!({
+            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "domain": "settings",
+            "panel": "settings-iam",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "invariants": invariants,
+            "azure_iam_groups": azure_iam_groups,
+            "data": data
+        });
+        if state.db.is_configured() {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+            }
+        }
+        return settings_json_response(StatusCode::OK, resp);
     }
 
     if state.db.is_configured() {
@@ -2775,23 +2949,68 @@ async fn api_settings_integrations_get(
     });
 
     if rt_up.reachable && rt_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-integrations",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "secrets_exposed": false,
-                "channels_boundary": base_channels_boundary,
-                "email_preview": email_preview,
-                "data": {
-                    "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
-                    "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        let mut data = json!({
+            "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
+            "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+        });
+        let mut channels_boundary = base_channels_boundary.clone();
+        let mut resolved_email_preview = email_preview.clone();
+        let mut db_enriched = false;
+        if state.db.is_configured() {
+            if let Some(db_data) = repos::settings::fetch_settings_integrations(&state.db).await {
+                let primary_configured = db_data
+                    .pointer("/channel_links/primary_transport_configured")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let configured_webhooks = db_data
+                    .get("configured_webhooks")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                channels_boundary = json!({
+                    "a1_approval": {
+                        "channel": "microsoft-teams-bidirectional",
+                        "boundary": "a1_approval_callback",
+                        "configured": primary_configured,
+                        "status": "not-measured",
+                        "secrets_exposed": false
+                    },
+                    "a2_a4_notifications": configured_webhooks
+                });
+                if let Some(lp) = db_data.get("live_preview") {
+                    if lp.get("subject").and_then(Value::as_str).is_some() {
+                        resolved_email_preview = json!({
+                            "scripts_blocked": true,
+                            "boundary": "notification_only",
+                            "execution_authority": false,
+                            "measurement_status": "measured",
+                            "subject": lp.get("subject").cloned().unwrap_or(Value::Null),
+                            "scope": lp.get("scope").cloned().unwrap_or(Value::Null),
+                            "evidence": lp.get("evidence").cloned().unwrap_or(Value::Null),
+                            "text": lp.get("text").cloned().unwrap_or(Value::Null)
+                        });
+                    }
                 }
-            }),
-        );
+                db_enriched = enrich_json_value(&mut data, &db_data);
+            }
+        }
+        let mut resp = json!({
+            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "domain": "settings",
+            "panel": "settings-integrations",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "secrets_exposed": false,
+            "channels_boundary": channels_boundary,
+            "email_preview": resolved_email_preview,
+            "data": data
+        });
+        if state.db.is_configured() {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+            }
+        }
+        return settings_json_response(StatusCode::OK, resp);
     }
 
     if state.db.is_configured() {
@@ -3403,7 +3622,7 @@ async fn api_settings_memory(
 
     let up = state.upstream.get_json("/me/context", auth).await;
     if up.reachable && up.status == 200 {
-        let items: Vec<Value> = up
+        let mut items: Vec<Value> = up
             .payload
             .as_ref()
             .and_then(|p| p.get("memories"))
@@ -3423,21 +3642,82 @@ async fn api_settings_memory(
             })
             .collect();
 
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-memory",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "execution_authority": false,
-                "pii_secret_storage_blocked": true,
-                "filters": { "scope": scope_filter, "q": search_q },
-                "count": items.len(),
-                "items": items
-            }),
-        );
+        let mut db_enriched = false;
+        let mut extra_db: Option<Value> = None;
+        if state.db.is_configured() {
+            if let Some(db_data) =
+                repos::settings::fetch_settings_memory(&state.db, scope_filter, search_q).await
+            {
+                if items.is_empty() {
+                    if let Some(db_items) = db_data.get("items").and_then(Value::as_array) {
+                        if !db_items.is_empty() {
+                            items = db_items.clone();
+                            db_enriched = true;
+                        }
+                    }
+                }
+                if db_data
+                    .get("retention_policies")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                    || db_data
+                        .get("observed_ontology_scopes")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                    || db_data
+                        .get("compactions")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                {
+                    db_enriched = true;
+                }
+                extra_db = Some(db_data);
+            }
+        }
+
+        let mut resp = json!({
+            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "domain": "settings",
+            "panel": "settings-memory",
+            "measurement_status": "measured",
+            "measurement_state": "measured",
+            "execution_authority": false,
+            "pii_secret_storage_blocked": true,
+            "filters": { "scope": scope_filter, "q": search_q },
+            "count": items.len(),
+            "items": items
+        });
+        if let Some(db_data) = extra_db {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                obj.insert(
+                    "retention_policies".to_string(),
+                    db_data.get("retention_policies").cloned().unwrap_or_else(|| json!([])),
+                );
+                obj.insert(
+                    "retention_policy_count".to_string(),
+                    db_data.get("retention_policy_count").cloned().unwrap_or(json!(0)),
+                );
+                obj.insert(
+                    "compactions".to_string(),
+                    db_data.get("compactions").cloned().unwrap_or_else(|| json!([])),
+                );
+                obj.insert(
+                    "observed_ontology_scopes".to_string(),
+                    db_data
+                        .get("observed_ontology_scopes")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                );
+                obj.insert(
+                    "ontology_resources_count".to_string(),
+                    db_data.get("ontology_resources_count").cloned().unwrap_or(json!(0)),
+                );
+                obj.insert("data".to_string(), db_data);
+            }
+        }
+
+        return settings_json_response(StatusCode::OK, resp);
     }
 
     if state.db.is_configured() {
@@ -4889,5 +5169,94 @@ mod tests {
             .expect("build ok assign req");
         let resp = app.clone().oneshot(ok_assign).await.expect("oneshot");
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn settings_enrichment_fills_empty_and_zero_upstream_fields_without_overwriting_populated_values()
+    {
+        // 1. General: upstream zero counts & empty arrays are enriched, while populated fields & bools stay intact.
+        let mut general_up = json!({
+            "locale": "en",
+            "execution_authority": false,
+            "briefing_runs": 0,
+            "conversations": 0,
+            "memories": [],
+            "policies": 0
+        });
+        let general_db = json!({
+            "locale": "ko",
+            "execution_authority": true,
+            "environment": "local-dev",
+            "briefing_runs": [{ "timezone": "Asia/Seoul", "subscription_count": 2 }],
+            "conversations": [{ "delivery_id": "d-1" }, { "delivery_id": "d-2" }],
+            "memories": [{ "memory_id": "m-1", "scope": "resource" }],
+            "policies": [{ "policy_id": "p-1" }, { "policy_id": "p-2" }, { "policy_id": "p-3" }]
+        });
+        assert!(enrich_json_value(&mut general_up, &general_db));
+        assert_eq!(general_up.get("locale"), Some(&json!("en")));
+        assert_eq!(general_up.get("execution_authority"), Some(&json!(false)));
+        assert_eq!(general_up.get("environment"), Some(&json!("local-dev")));
+        assert_eq!(general_up.get("briefing_runs"), Some(&json!(1)));
+        assert_eq!(general_up.get("conversations"), Some(&json!(2)));
+        assert_eq!(
+            general_up
+                .get("memories")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(general_up.get("policies"), Some(&json!(3)));
+
+        // 2. Models: empty upstream arrays enriched from local resolved-models projection without leaking secrets/endpoints.
+        let mut models_up = json!({
+            "capabilities": [],
+            "endpoint_inventory": [],
+            "model_routing": [],
+            "narrator": { "effective": null, "candidates": [] }
+        });
+        let local_models = json!({
+            "region": "koreacentral",
+            "capabilities": [{ "name": "t1.judge", "family": "gpt-5.4-mini", "status": "resolved" }],
+            "endpoint_inventory": [{ "deployment": "narrator-gpt-5-4-mini", "role": "narrator", "status": "available" }],
+            "model_routing": [{ "capability": "t1.judge", "status": "resolved" }],
+            "narrator": {
+                "effective": "narrator-gpt-5-4-mini",
+                "candidates": [{ "deployment": "narrator-gpt-5-4-mini", "status": "available" }]
+            }
+        });
+        assert!(models_needs_resolved_enrichment(&models_up));
+        assert!(enrich_json_value(&mut models_up, &local_models));
+        assert!(!models_needs_resolved_enrichment(&models_up));
+        assert_eq!(
+            models_up
+                .get("capabilities")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            models_up.pointer("/narrator/effective").and_then(Value::as_str),
+            Some("narrator-gpt-5-4-mini")
+        );
+
+        // 3. Populated upstream arrays must never be overwritten by fallback data.
+        let mut populated_models = json!({
+            "region": "eastus2",
+            "capabilities": [{ "name": "upstream-only-cap", "status": "resolved" }],
+            "endpoint_inventory": [{ "deployment": "upstream-dep" }],
+            "model_routing": [{ "capability": "upstream-only-cap" }],
+            "narrator": {
+                "effective": "upstream-narrator",
+                "candidates": [{ "deployment": "upstream-dep", "status": "available" }]
+            }
+        });
+        assert!(!models_needs_resolved_enrichment(&populated_models));
+        assert!(!enrich_json_value(&mut populated_models, &local_models));
+        assert_eq!(
+            populated_models
+                .pointer("/capabilities/0/name")
+                .and_then(Value::as_str),
+            Some("upstream-only-cap")
+        );
     }
 }

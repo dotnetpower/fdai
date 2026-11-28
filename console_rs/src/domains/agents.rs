@@ -526,15 +526,152 @@ fn is_db_measured(val: &Value) -> bool {
         .is_some_and(|s| s == "measured")
 }
 
+const AGENT_DB_COUNT_KEYS: &[&str] = &[
+    "audit_total",
+    "audit_7d_total",
+    "audit_shadow",
+    "audit_enforce",
+    "latest_seq",
+    "total_matching",
+    "returned",
+    "uncorrelated_count",
+    "heatmap_active_slots",
+    "event_count",
+    "direct_event_count",
+    "attributed_event_count",
+    "working",
+    "watching",
+    "idle",
+    "unobserved",
+];
+
+fn has_non_empty_array(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> bool {
+    keys.iter()
+        .any(|k| obj.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
+}
+
+fn upstream_summary_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_pantheon = obj
+        .get("pantheon_activity")
+        .and_then(Value::as_object)
+        .is_some_and(|m| !m.is_empty());
+    let has_core_array = has_non_empty_array(obj, &["actors", "items", "events", "agents"]);
+    let has_audit_total = obj.get("audit_total").and_then(Value::as_i64).is_some();
+    let has_status_counts = obj
+        .get("status_counts")
+        .and_then(Value::as_object)
+        .is_some_and(|m| !m.is_empty());
+    !has_pantheon || !has_core_array || !has_audit_total || !has_status_counts
+}
+
+fn upstream_activity_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_core_array = has_non_empty_array(obj, &["items", "events", "agents", "trajectories"]);
+    let has_total_matching = obj.get("total_matching").and_then(Value::as_i64).is_some();
+    let has_returned = obj.get("returned").and_then(Value::as_u64).is_some();
+    !has_core_array || !has_total_matching || !has_returned
+}
+
+fn upstream_agent_detail_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_core_array = has_non_empty_array(obj, &["items", "events"]);
+    let has_event_count = obj.get("event_count").and_then(Value::as_i64).is_some();
+    !has_core_array || !has_event_count
+}
+
+fn merge_db_value_recursive(
+    target: &mut Value,
+    db_data: &Value,
+    allow_zero_count_override: bool,
+) -> bool {
+    match (target, db_data) {
+        (Value::Object(t_map), Value::Object(d_map)) => {
+            let mut changed = false;
+            for (k, dv) in d_map {
+                match t_map.get_mut(k) {
+                    None => {
+                        t_map.insert(k.clone(), dv.clone());
+                        changed = true;
+                    }
+                    Some(tv) => {
+                        if tv.is_null() && !dv.is_null() {
+                            *tv = dv.clone();
+                            changed = true;
+                        } else if tv.is_object() && dv.is_object() {
+                            if merge_db_value_recursive(tv, dv, allow_zero_count_override) {
+                                changed = true;
+                            }
+                        } else if matches!(
+                            (&*tv, dv),
+                            (Value::Array(ta), Value::Array(da)) if ta.is_empty() && !da.is_empty()
+                        ) || matches!(
+                            (&*tv, dv),
+                            (Value::String(ts), Value::String(ds))
+                                if (ts.trim().is_empty() && !ds.trim().is_empty())
+                                    || (ts == "not-measured" && ds == "measured")
+                        ) {
+                            *tv = dv.clone();
+                            changed = true;
+                        } else if allow_zero_count_override
+                            && AGENT_DB_COUNT_KEYS.contains(&k.as_str())
+                            && tv.as_i64() == Some(0)
+                            && dv.as_i64().is_some_and(|n| n > 0)
+                        {
+                            *tv = dv.clone();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            changed
+        }
+        (t, d) if t.is_null() && !d.is_null() => {
+            *t = d.clone();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Enrich a partial/empty `operator-service` payload with measured local PostgreSQL data
+/// without overwriting valid non-empty upstream values.
+fn merge_agents_db_enrichment(target: &mut Value, db_payload: &Value) -> bool {
+    if !is_db_measured(db_payload) {
+        return false;
+    }
+    if !target.is_object() && db_payload.is_object() {
+        *target = db_payload.clone();
+        return true;
+    }
+    let allow_zero_count_override = target.as_object().is_some_and(|obj| {
+        !has_non_empty_array(obj, &["items", "events", "agents", "actors", "trajectories"])
+    });
+    merge_db_value_recursive(target, db_payload, allow_zero_count_override)
+}
+
 async fn api_agents_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_actor_summary(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "agents",
                     "measurement_state": "measured",
@@ -600,11 +737,18 @@ async fn api_agents_pantheon(State(state): State<AppState>, headers: HeaderMap) 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_actor_summary(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "pantheon",
                     "measurement_state": "measured",
@@ -701,11 +845,18 @@ async fn api_agents_pantheon_one(
         .collect();
 
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_agent_detail_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_agent_detail(&state.db, agent.name, Some(20)).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "pantheon",
                     "measurement_state": "measured",
@@ -908,11 +1059,24 @@ async fn api_agents_activity(
 
     let up = state.upstream.get_json(&upstream_path, auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_activity_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_activity(
+                    &state.db,
+                    agent_clean.as_deref(),
+                    corr_clean.as_deref(),
+                    Some(usize::from(limit)),
+                )
+                .await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "agent-activity",
                     "measurement_state": "measured",
@@ -985,9 +1149,23 @@ async fn resolve_stream_probe(
     let started = Instant::now();
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_stream_db = match payload.as_object() {
+                None => true,
+                Some(obj) => {
+                    obj.get("audit_total").and_then(Value::as_i64).is_none()
+                        || !has_non_empty_array(obj, &["recent", "items", "events"])
+                }
+            };
+            if state.db.is_configured() && needs_stream_db {
+                let db_snap = repos::agents::fetch_stream_snapshot(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_snap) {
+                    source = "operator-service+postgres";
+                }
+            }
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            return ("operator-service", true, up.status, latency_ms, payload);
+            return (source, true, up.status, latency_ms, payload);
         }
     }
     if state.db.is_configured() {
@@ -1044,7 +1222,7 @@ async fn api_agents_stream(
         "poll_interval_secs": SSE_POLL_BASE_SECS,
         "pantheon_count": PANTHEON_CATALOG.len(),
         "max_heartbeats": MAX_SSE_HEARTBEATS,
-        "upstream_reachable": source == "operator-service",
+        "upstream_reachable": source.starts_with("operator-service"),
         "upstream_status": upstream_status,
         "active_agents": active_payload
     });
@@ -1115,7 +1293,7 @@ async fn api_agents_stream(
                 "delta_audit": delta_audit,
                 "poll_interval_secs": SSE_POLL_BASE_SECS,
                 "pantheon_count": PANTHEON_CATALOG.len(),
-                "upstream_reachable": probe_src == "operator-service",
+                "upstream_reachable": probe_src.starts_with("operator-service"),
                 "upstream_status": probe_status,
                 "active_agents": probe_payload
             });
@@ -1977,6 +2155,71 @@ mod tests {
         assert!(!static_markup.contains("border-left: 3px solid var(--sig-"));
         assert!(!static_markup.contains("border-top: 3px solid var(--sig-"));
         Ok(())
+    }
+
+    #[test]
+    fn agents_merge_db_enrichment_fills_empty_upstream_without_overwriting_valid_values() {
+        let mut empty_activity = json!({
+            "source": "operator-service",
+            "items": [],
+            "total_matching": 0,
+            "returned": 0
+        });
+        assert!(upstream_activity_needs_db_enrichment(&empty_activity));
+        let db_activity = json!({
+            "measurement_status": "measured",
+            "source": "postgres-direct",
+            "total_matching": 42,
+            "returned": 1,
+            "items": [{
+                "seq": 101,
+                "canonical_agent": "Forseti",
+                "action_kind": "control_loop.t1_evaluate"
+            }],
+            "correlations": [{"correlation_id": "corr-1", "event_count": 3}]
+        });
+        assert!(merge_agents_db_enrichment(&mut empty_activity, &db_activity));
+        assert_eq!(empty_activity["items"].as_array().map(Vec::len), Some(1));
+        assert_eq!(empty_activity["total_matching"], json!(42));
+        assert_eq!(empty_activity["returned"], json!(1));
+        assert_eq!(
+            empty_activity["correlations"][0]["correlation_id"],
+            json!("corr-1")
+        );
+        assert_eq!(empty_activity["source"], json!("operator-service"));
+        assert!(!upstream_activity_needs_db_enrichment(&empty_activity));
+
+        let mut partial_summary = json!({
+            "items": [{"seq": 999, "actor": "Odin"}],
+            "audit_total": 7
+        });
+        assert!(upstream_summary_needs_db_enrichment(&partial_summary));
+        let db_summary = json!({
+            "measurement_status": "measured",
+            "audit_total": 120,
+            "status_counts": {"working": 2, "watching": 3, "idle": 10, "unobserved": 0},
+            "pantheon_activity": {"Odin": {"event_count": 12, "status": "working"}},
+            "actors": [{"actor": "Odin", "event_count": 12}],
+            "items": [{"seq": 1, "actor": "db-should-not-overwrite"}]
+        });
+        assert!(merge_agents_db_enrichment(&mut partial_summary, &db_summary));
+        assert_eq!(partial_summary["items"][0]["seq"], json!(999));
+        assert_eq!(partial_summary["audit_total"], json!(7));
+        assert_eq!(partial_summary["status_counts"]["working"], json!(2));
+        assert_eq!(
+            partial_summary["pantheon_activity"]["Odin"]["event_count"],
+            json!(12)
+        );
+        assert!(!upstream_summary_needs_db_enrichment(&partial_summary));
+
+        let mut untouched = json!({"items": []});
+        let db_unmeasured = json!({
+            "measurement_status": "not-measured",
+            "items": [{"seq": 500}],
+            "total_matching": 1
+        });
+        assert!(!merge_agents_db_enrichment(&mut untouched, &db_unmeasured));
+        assert_eq!(untouched, json!({"items": []}));
     }
 }
 

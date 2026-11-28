@@ -9,6 +9,8 @@
 use crate::db::{cell_i64, cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
     let probe = fdai_http_runtime::local_ocr::probe_local_rust_ocr_cached();
@@ -365,6 +367,93 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
     }
     let has_persisted_preference = pref_row.is_some() || persisted_in_kv;
 
+    // Best-effort real-table enrichment counts & summaries so upstream empty/0 responses never mask PostgreSQL data.
+    let op_mem_sql = "SELECT id::text, scope_kind, scope_ref, category, body, \
+                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                      FROM operator_memory WHERE superseded_by IS NULL \
+                      ORDER BY created_at DESC LIMIT 20";
+    let user_mem_sql = "SELECT memory_id, category, body, \
+                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM user_memory_fact WHERE superseded_by IS NULL \
+                        ORDER BY created_at DESC LIMIT 20";
+    let conv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
+                    COALESCE(scope_ref, ''), \
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 20";
+    let brief_list_sql = "SELECT COALESCE(timezone, ''), count(*) \
+                          FROM briefing_subscription GROUP BY timezone LIMIT 20";
+
+    let (policies_r, op_mem_r, user_mem_r, conv_r, brief_list_r) = tokio::join!(
+        fetch_retention_policies(db),
+        db.query_single_readonly(op_mem_sql),
+        db.query_single_readonly(user_mem_sql),
+        db.query_single_readonly(conv_sql),
+        db.query_single_readonly(brief_list_sql),
+    );
+
+    let policies = policies_r.unwrap_or_default();
+    let mut memories: Vec<Value> = Vec::new();
+    if let Ok(op_m) = op_mem_r {
+        for r in &op_m.rows {
+            memories.push(json!({
+                "memory_id": cell_str(r, 0),
+                "scope": cell_str(r, 1),
+                "scope_ref": cell_str(r, 2),
+                "category": cell_str(r, 3),
+                "body": cell_str(r, 4),
+                "created_at": cell_str(r, 5),
+                "source_table": "operator_memory"
+            }));
+        }
+    }
+    if let Ok(u_m) = user_mem_r {
+        for r in &u_m.rows {
+            memories.push(json!({
+                "memory_id": cell_str(r, 0),
+                "scope": "resource",
+                "category": cell_str(r, 1),
+                "body": cell_str(r, 2),
+                "created_at": cell_str(r, 3),
+                "source_table": "user_memory_fact"
+            }));
+        }
+    }
+    let conversations: Vec<Value> = conv_r
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "delivery_id": cell_str(r, 0),
+                        "conversation_id": cell_str(r, 1),
+                        "channel_kind": cell_str(r, 2),
+                        "state": cell_str(r, 3),
+                        "scope_ref": cell_str(r, 4),
+                        "created_at": cell_str(r, 5)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let briefing_runs: Vec<Value> = brief_list_r
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "timezone": cell_str(r, 0),
+                        "subscription_count": cell_i64(r, 1).unwrap_or(0)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let briefing_sub_count = brief_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 0))
+        .unwrap_or(briefing_runs.len() as i64);
+
     Some(json!({
         "locale": locale,
         "answer_detail": answer_detail,
@@ -378,7 +467,11 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
         "persisted_in_kv": persisted_in_kv,
         "has_persisted_preference": has_persisted_preference,
         "user_preference_rows": pref_res.rows.len(),
-        "briefing_subscription_count": brief_res.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0),
+        "briefing_subscription_count": briefing_sub_count,
+        "briefing_runs": briefing_runs,
+        "conversations": conversations,
+        "memories": memories,
+        "policies": policies,
         "licensing_notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
         "licensing_observed_at": lic_res.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default(),
         "updated_at": updated_at
@@ -529,6 +622,230 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
             "revision": mcp_res.rows.first().and_then(|r| cell_i64(r, 0)),
             "updated_at": mcp_res.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default()
         }
+    }))
+}
+
+/// Loads local `resolved-models-local.json` or `resolved-models.json` from `workspace_root`
+/// (or `FDAI_RESOLVED_MODELS_PATH` if explicitly set) and returns a secret/tenant-free
+/// projection for `/api/v4/settings/models` enrichment.
+pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
+    if let Ok(env_path) = std::env::var("FDAI_RESOLVED_MODELS_PATH") {
+        let trimmed = env_path.trim();
+        if !trimmed.is_empty() {
+            candidates.push(PathBuf::from(trimmed));
+        }
+    }
+    candidates.push(workspace_root.join("resolved-models-local.json"));
+    candidates.push(workspace_root.join("resolved-models.json"));
+
+    let (source_name, parsed) = candidates.into_iter().find_map(|path| {
+        if !path.is_file() {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let val = serde_json::from_str::<Value>(&raw).ok()?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("resolved-models.json")
+            .to_string();
+        Some((name, val))
+    })?;
+
+    let region = parsed
+        .get("region")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mixed_model_mode = parsed
+        .get("mixed_model_mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let raw_caps = parsed
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let capabilities: Vec<Value> = raw_caps
+        .iter()
+        .filter_map(|c| {
+            let obj = c.as_object()?;
+            Some(json!({
+                "name": obj.get("name").cloned().unwrap_or(Value::Null),
+                "family": obj.get("family").cloned().unwrap_or(Value::Null),
+                "publisher": obj.get("publisher").cloned().unwrap_or(Value::Null),
+                "sku": obj.get("sku").cloned().unwrap_or(Value::Null),
+                "capacity_tpm": obj.get("capacity_tpm").cloned().unwrap_or(json!(0)),
+                "status": obj.get("status").cloned().unwrap_or(Value::Null),
+                "invocation": obj.get("invocation").cloned().unwrap_or(Value::Null),
+                "reasons": obj.get("reasons").cloned().unwrap_or_else(|| json!([]))
+            }))
+        })
+        .collect();
+
+    let model_routing: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| c.get("status").and_then(Value::as_str) == Some("resolved"))
+        .map(|c| {
+            json!({
+                "capability": c.get("name").cloned().unwrap_or(Value::Null),
+                "family": c.get("family").cloned().unwrap_or(Value::Null),
+                "publisher": c.get("publisher").cloned().unwrap_or(Value::Null),
+                "invocation": c.get("invocation").cloned().unwrap_or(Value::Null),
+                "status": c.get("status").cloned().unwrap_or(Value::Null)
+            })
+        })
+        .collect();
+
+    let mut seen_deployments: HashSet<String> = HashSet::new();
+    let mut endpoint_inventory: Vec<Value> = Vec::new();
+    for (field, role) in [
+        ("narrator_candidates", "narrator"),
+        ("vision_candidates", "vision"),
+        ("web_search_candidates", "web_search"),
+    ] {
+        if let Some(arr) = parsed.get(field).and_then(Value::as_array) {
+            for item in arr {
+                let Some(dep) = item.get("deployment").and_then(Value::as_str) else {
+                    continue;
+                };
+                if dep.trim().is_empty() {
+                    continue;
+                }
+                let key = format!("{role}:{dep}");
+                if seen_deployments.insert(key) {
+                    endpoint_inventory.push(json!({
+                        "deployment": dep,
+                        "role": role,
+                        "api_version": item.get("api_version").cloned().unwrap_or(Value::Null),
+                        "status": "available"
+                    }));
+                }
+            }
+        }
+    }
+
+    let narrator_candidates: Vec<Value> = parsed
+        .get("narrator_candidates")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let dep = item.get("deployment").and_then(Value::as_str)?;
+                    Some(json!({
+                        "deployment": dep,
+                        "api_version": item.get("api_version").cloned().unwrap_or(Value::Null),
+                        "status": "available"
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let narrator_effective = parsed
+        .pointer("/narrator/deployment")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let narrator = if narrator_effective.is_some() || !narrator_candidates.is_empty() {
+        json!({
+            "effective": narrator_effective,
+            "api_version": parsed.pointer("/narrator/api_version").cloned().unwrap_or(Value::Null),
+            "candidates": narrator_candidates
+        })
+    } else {
+        Value::Null
+    };
+
+    let to_policy_entry = |cap: &Value| -> Option<Value> {
+        let family = cap.get("family").and_then(Value::as_str)?;
+        if family.trim().is_empty() {
+            return None;
+        }
+        Some(json!({
+            "name": cap.get("name").cloned().unwrap_or(Value::Null),
+            "family": family,
+            "publisher": cap.get("publisher").cloned().unwrap_or(Value::Null),
+            "sku": cap.get("sku").cloned().unwrap_or(Value::Null),
+            "capacity_tpm": cap.get("capacity_tpm").cloned().unwrap_or(json!(0)),
+            "status": cap.get("status").cloned().unwrap_or(Value::Null)
+        }))
+    };
+
+    let active_primary = capabilities
+        .iter()
+        .find(|c| {
+            c.get("name").and_then(Value::as_str) == Some("t2.reasoner.primary")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .or_else(|| {
+            capabilities.iter().find(|c| {
+                c.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.starts_with("t2.ontology.council."))
+                    && c.get("status").and_then(Value::as_str) == Some("resolved")
+            })
+        })
+        .and_then(to_policy_entry);
+
+    let active_secondary = capabilities
+        .iter()
+        .find(|c| {
+            c.get("name").and_then(Value::as_str) == Some("t2.reasoner.secondary")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .and_then(to_policy_entry);
+
+    let primary_candidates: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.starts_with("t2."))
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .filter_map(to_policy_entry)
+        .collect();
+
+    let secondary_candidates: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n == "t2.reasoner.secondary" || n == "t2.reasoner.escalated")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .filter_map(to_policy_entry)
+        .collect();
+
+    let t2_model_policy = if active_primary.is_some()
+        || active_secondary.is_some()
+        || !primary_candidates.is_empty()
+        || !secondary_candidates.is_empty()
+    {
+        json!({
+            "active_primary": active_primary.unwrap_or(Value::Null),
+            "active_secondary": active_secondary.unwrap_or(Value::Null),
+            "primary_candidates": primary_candidates,
+            "secondary_candidates": secondary_candidates
+        })
+    } else {
+        Value::Null
+    };
+
+    Some(json!({
+        "has_model_settings": !capabilities.is_empty() || !endpoint_inventory.is_empty(),
+        "region": region,
+        "mixed_model_mode": mixed_model_mode,
+        "resolved_models_source": source_name,
+        "capabilities": capabilities,
+        "endpoint_inventory": endpoint_inventory,
+        "model_routing": model_routing,
+        "narrator": narrator,
+        "t2_model_policy": t2_model_policy
     }))
 }
 
