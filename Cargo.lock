@@ -214,6 +214,7 @@ dependencies = [
  "fdai-domain-core",
  "fdai-http-runtime",
  "fdai-ports",
+ "serde",
  "tokio",
 ]
 
