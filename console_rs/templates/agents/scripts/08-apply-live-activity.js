@@ -1,0 +1,1002 @@
+    function applyLiveActivity(payload) {
+      if (!isLiveModeNow()) return;
+      const data = payload && payload.data;
+      if (!data || typeof data !== "object" || !Array.isArray(data.items)) {
+        applyNotMeasuredPanel("agent-activity", "activity_payload_missing");
+        return;
+      }
+
+      const items = data.items;
+      const tzLabel = getLocalTzLabel();
+      const groups = new Map();
+      items.forEach((item, idx) => {
+        const cid = item.correlation_id && String(item.correlation_id).trim()
+          ? String(item.correlation_id).trim()
+          : `audit-seq-${item.seq || idx}`;
+        if (!groups.has(cid)) groups.set(cid, []);
+        groups.get(cid).push(item);
+      });
+
+      const nextTrajs = [];
+      for (const [cid, rows] of groups.entries()) {
+        const ordered = [...rows].sort((a, b) => {
+          const ta = parseEventEpochMs(a);
+          const tb = parseEventEpochMs(b);
+          if (ta != null && tb != null && ta !== tb) return ta - tb;
+          return Number(a.seq || 0) - Number(b.seq || 0);
+        });
+        const stepCount = ordered.length;
+        const tsValues = ordered.map((r) => parseEventEpochMs(r)).filter((v) => v != null);
+        const minTs = tsValues.length ? Math.min(...tsValues) : null;
+        const maxTs = tsValues.length ? Math.max(...tsValues) : null;
+        const spanMs = (minTs != null && maxTs != null) ? Math.max(0, maxTs - minTs) : 0;
+
+        const agentsInTraj = new Set(ordered.map((r) => r.canonical_agent || "Odin"));
+        const kindsInTraj = ordered.map((r) => r.action_kind || "").join(" ");
+        const hasHil = kindsInTraj.includes("hil");
+        const hasAudit = agentsInTraj.has("Saga") || kindsInTraj.includes("audit");
+        const hasJudge = agentsInTraj.has("Forseti") || kindsInTraj.includes("control_loop") || kindsInTraj.includes("risk_gate");
+        const hasIngest = agentsInTraj.has("Huginn") || agentsInTraj.has("Heimdall") || kindsInTraj.includes("measurement") || kindsInTraj.includes("observation");
+        const latestRow = ordered[ordered.length - 1] || rows[0];
+        const statusText = hasHil ? "승인 대기" : (latestRow && latestRow.mode === "enforce" ? "실행 검증" : "관찰 전용 기록");
+        const statusTone = hasHil ? "human" : (hasJudge ? "sre" : "live");
+
+        const axisLabels = minTs == null
+          ? ["시각 미측정", "", "", "", ""]
+          : spanMs === 0
+            ? [H.localClock(minTs), "", `동일 시각 기록 (${tzLabel})`, "", H.localClock(maxTs)]
+            : [0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+                const tickMs = minTs + Math.round(spanMs * frac);
+                const clk = H.localClock(tickMs);
+                return idx === 4 ? `${clk} (+${formatElapsedMs(spanMs)})` : clk;
+              });
+
+        const durationLabel = minTs == null
+          ? "시각 미측정"
+          : spanMs === 0
+            ? `${H.localClock(maxTs)} · 단일 시점`
+            : `${formatElapsedMs(spanMs)} · ${H.localClock(maxTs)}`;
+
+        const steps = ordered.map((r, sIdx) => {
+          const agName = AGENT_MAP[r.canonical_agent] ? r.canonical_agent : "Odin";
+          const stepMs = parseEventEpochMs(r);
+          const elapsedMs = (stepMs != null && minTs != null) ? Math.max(0, stepMs - minTs) : null;
+          let left;
+          let width;
+          if (spanMs > 0 && elapsedMs != null) {
+            left = Math.max(1, Math.min(82, Math.round((elapsedMs / spanMs) * 80) + 1));
+            const nextMs = sIdx + 1 < ordered.length ? parseEventEpochMs(ordered[sIdx + 1]) : null;
+            if (nextMs != null && nextMs > stepMs) {
+              width = Math.max(12, Math.min(28, Math.round(((nextMs - stepMs) / spanMs) * 80)));
+            } else {
+              width = 16;
+            }
+          } else {
+            left = Math.min(80, Math.round((sIdx / Math.max(1, stepCount)) * 78) + 2);
+            width = Math.max(12, Math.min(30, Math.round(74 / Math.max(1, stepCount))));
+          }
+          const lane = ["Huginn", "Heimdall", "Freyr", "Njord"].includes(agName)
+            ? "ingest"
+            : ["Forseti", "Var", "Mimir"].includes(agName)
+              ? "judge"
+              : "audit";
+          const tone = lane === "judge" ? (agName === "Var" ? "human" : "sre") : "live";
+          const rawAction = r.action_kind || "audit.record";
+          const copy = H.composeIncidentCopy({
+            agent: agName,
+            actor: r.actor || agName,
+            action_kind: rawAction,
+            target: r.target || "",
+            target_resource_name: r.target_resource_name || "",
+            target_resource_ref: r.target_resource_ref || "",
+            rule_id: r.rule_id || "",
+            remediation_action: r.remediation_action || "",
+            severity: r.severity || "",
+            mode: r.mode || "shadow"
+          });
+          const rawResultKey = r.stage || r.outcome || r.mode || "recorded";
+          const STEP_SHORT_KO = {
+            "rca.hypothesis": "원인 가설 수립",
+            "risk_gate.unified": "위험 게이트 판정",
+            "hil.requested": "사람 승인 요청",
+            "hil.request.dispatch_unavailable": "승인 알림 대기",
+            "control_loop.t1_evaluate": "규칙 유사도 평가",
+            "control_loop.abstain": "판단 유보",
+            "control_loop.compliant": "규칙 준수 확인",
+            "measurement.control_loop.v1": "제어 루프 관측",
+            "audit.record": "감사 원장 봉인"
+          };
+          const resultKo = STEP_SHORT_KO[String(rawAction).toLowerCase()] || copy.actionKo || H.stage(rawResultKey);
+          const tierRaw = r.tier ? String(r.tier).toUpperCase() : "";
+          const tierKo = r.tier ? `${String(r.tier).toUpperCase()} 판단` : copy.modeShort;
+          const reasonKo = r.reason ? humanizeReason(r.reason) : "";
+          const summaryText = reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence;
+          return {
+            id: `seq-${r.seq || sIdx}`,
+            seq: r.seq != null ? r.seq : null,
+            agent: agName,
+            rawActor: r.actor || "",
+            lane,
+            left,
+            width,
+            time: stepMs != null ? H.timestamp(stepMs) : (r.created_at ? H.timestamp(r.created_at) : "—"),
+            offset: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "단일 시점",
+            elapsedLabel: elapsedMs != null ? `+${formatElapsedMs(elapsedMs)}` : "—",
+            dur: r.mode || "shadow",
+            durationMs: r.duration_ms != null ? Number(r.duration_ms) : null,
+            modeLabel: H.mode(r.mode || "shadow"),
+            modeShortLabel: copy.modeShort,
+            topic: rawAction,
+            actionLabel: copy.actionKo,
+            headline: copy.headline,
+            ruleLabel: copy.ruleKo,
+            rawRuleId: r.rule_id || "",
+            remediationLabel: copy.remedKo,
+            rawRemediation: r.remediation_action || "",
+            severityLabel: copy.sevKo,
+            incidentNumber: r.incident_number || "",
+            tier: tierRaw,
+            tierLabel: tierKo,
+            outcome: r.outcome || "",
+            decision: r.decision || "",
+            reason: r.reason || "",
+            eventId: r.event_id || "",
+            explicitSummary: r.summary || "",
+            inputs: Array.isArray(r.inputs) ? r.inputs : [],
+            outputs: Array.isArray(r.outputs) ? r.outputs : [],
+            conversation: Array.isArray(r.conversation) ? r.conversation : [],
+            entryFields: Array.isArray(r.entry_fields) ? r.entry_fields : [],
+            result: resultKo,
+            tone,
+            target: r.target_resource_ref || r.target || "",
+            targetRef: r.target_resource_ref || r.target || "",
+            targetLabel: copy.targetDisplay,
+            summary: summaryText,
+            humanSummary: summaryText,
+            hash: r.entry_hash ? `sha256:${String(r.entry_hash).slice(0, 20)}` : `seq:${r.seq || 0}`,
+            payload: {
+              seq: r.seq,
+              correlation_id: r.correlation_id || null,
+              actor: r.actor,
+              canonical_agent: agName,
+              action_kind: r.action_kind,
+              mode: r.mode,
+              target_resource_name: r.target_resource_name || null,
+              rule_id: r.rule_id || null,
+              remediation_action: r.remediation_action || null,
+              severity: r.severity || null,
+              incident_number: r.incident_number || null,
+              stage: r.stage || null,
+              reason: r.reason || null,
+              source: r.source || null,
+              created_at_utc: r.created_at || null,
+              created_at_ms: stepMs
+            }
+          };
+        });
+
+        const richestStep = steps.find((s) => s.targetLabel || s.ruleLabel || s.remediationLabel) || steps[steps.length - 1];
+        const trajHeadline = richestStep ? richestStep.headline : "운영 이벤트 처리";
+        const latestWhenKo = maxTs != null ? H.timestamp(maxTs) : "시각 미측정";
+        const corrLabel = richestStep && richestStep.incidentNumber
+          ? `${richestStep.incidentNumber} · ${latestWhenKo}`
+          : (cid.startsWith("audit-seq-") ? `단일 기록 · ${latestWhenKo}` : `작업 묶음 · ${latestWhenKo}`);
+
+        const phaseCounts = {
+          intake: steps.filter((s) => stepCategoryInfo(s).id === "intake").length,
+          evidence: steps.filter((s) => stepCategoryInfo(s).id === "evidence").length,
+          judgment: steps.filter((s) => ["decision", "risk"].includes(stepCategoryInfo(s).id)).length,
+          approval: steps.filter((s) => stepCategoryInfo(s).id === "approval").length,
+          execution: steps.filter((s) => ["recovery", "activity"].includes(stepCategoryInfo(s).id) && s.dur === "enforce").length,
+          outcome: steps.filter((s) => ["verification", "record"].includes(stepCategoryInfo(s).id)).length
+        };
+
+        nextTrajs.push({
+          id: cid,
+          displayLabel: corrLabel,
+          baseTitle: trajHeadline,
+          title: `${trajHeadline} (${stepCount}단계)`,
+          status: richestStep && richestStep.severityLabel ? `${richestStep.severityLabel} · ${statusText}` : statusText,
+          tone: statusTone,
+          totalMs: spanMs,
+          endMs: maxTs || 0,
+          durationLabel,
+          axisLabels,
+          phases: [
+            { label: "수집", state: phaseCounts.intake > 0 ? "done" : "pending", note: phaseCounts.intake > 0 ? `${phaseCounts.intake}건 기록` : "기록 없음" },
+            { label: "조회 · 분석", state: phaseCounts.evidence > 0 ? "done" : "pending", note: phaseCounts.evidence > 0 ? `${phaseCounts.evidence}건 기록` : "기록 없음" },
+            { label: "판단", state: phaseCounts.judgment > 0 ? "done" : "pending", note: phaseCounts.judgment > 0 ? `${phaseCounts.judgment}건 기록` : "기록 없음" },
+            { label: "승인", state: phaseCounts.approval > 0 ? "attention" : "pending", note: phaseCounts.approval > 0 ? `검토 필요 (${phaseCounts.approval})` : "기록 없음" },
+            { label: "실행", state: phaseCounts.execution > 0 ? "done" : "pending", note: phaseCounts.execution > 0 ? `${phaseCounts.execution}건 적용` : "기록 없음" },
+            { label: "감사 · 결과", state: phaseCounts.outcome > 0 || stepCount > 0 ? "done" : "pending", note: phaseCounts.outcome > 0 ? `${phaseCounts.outcome}건 봉인` : `${stepCount}건 기록` }
+          ],
+          steps
+        });
+      }
+
+      // Sort multi-agent collaborative trajectories first, then multi-step, then single records
+      nextTrajs.sort((a, b) => {
+        const bucket = (t) => {
+          const uniqAgents = new Set((t.steps || []).map((s) => s.agent)).size;
+          if (uniqAgents >= 2 && t.steps.length >= 2) return 0;
+          if (t.steps.length > 1) return 1;
+          if (t.steps[0] && t.steps[0].topic !== "audit.record") return 2;
+          return 3;
+        };
+        const ba = bucket(a);
+        const bb = bucket(b);
+        if (ba !== bb) return ba - bb;
+        return (b.endMs || 0) - (a.endMs || 0);
+      });
+
+      actState.returnedRecordCount = items.length;
+      actState.uncorrelatedCount = Number(data.uncorrelated_count != null ? data.uncorrelated_count : items.filter((x) => !x.correlation_id).length);
+
+      const prevSelected = actState.selectedCorr;
+      const prevStep = actState.selectedStepId;
+      TRAJECTORIES.splice(0, TRAJECTORIES.length, ...nextTrajs);
+      actState.activityMeasured = true;
+      if (prevSelected && TRAJECTORIES.some((tr) => tr.id === prevSelected)) {
+        actState.selectedCorr = prevSelected;
+        const foundPrev = TRAJECTORIES.find((tr) => tr.id === prevSelected);
+        if (foundPrev && prevStep && foundPrev.steps.some((s) => s.id === prevStep)) {
+          actState.selectedStepId = prevStep;
+        } else if (foundPrev && foundPrev.steps[0]) {
+          actState.selectedStepId = foundPrev.steps[0].id;
+        }
+      } else {
+        const firstCorr = TRAJECTORIES.find((tr) => !String(tr.id || "").startsWith("audit-seq-")) || TRAJECTORIES[0];
+        actState.selectedCorr = firstCorr ? firstCorr.id : "";
+        actState.selectedStepId = (firstCorr && firstCorr.steps[0]) ? firstCorr.steps[0].id : "";
+      }
+
+      const hmRes = buildLiveHeatmap(data);
+      if (hmRes) {
+        actState.liveHeatmap = hmRes.grid;
+        actState.liveHeatmapTz = hmRes.tz;
+        actState.heatmapMeasured = true;
+      } else {
+        actState.liveHeatmap = null;
+        actState.liveHeatmapTz = null;
+        actState.heatmapMeasured = false;
+      }
+
+      const totalMatching = Number(data.total_matching || items.length);
+      const actBadge = document.getElementById("actLiveBadge");
+      setBadgeTextSafe(
+        actBadge,
+        totalMatching > 0 ? "live" : "neutral",
+        totalMatching > 0
+          ? `실측 ${totalMatching.toLocaleString()}건`
+          : "실측 대기 (0건)"
+      );
+      renderActivityPanel();
+      tryResolvePendingDeepLink("agent-activity");
+    }
+
+    let activityReqSeq = 0;
+    let activityAbortCtrl = null;
+    async function probeActivityWithFilters(opts) {
+      const live = window.fdaiV4Live;
+      if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
+      if (activityAbortCtrl) {
+        try { activityAbortCtrl.abort(); } catch (_e) {}
+      }
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      activityAbortCtrl = ctrl;
+      const mySeq = ++activityReqSeq;
+      const myHydrate = liveHydrateSeq;
+      const params = new URLSearchParams({ limit: "120" });
+      if (actState.agent && actState.agent !== "all") params.set("agent", actState.agent);
+      if (actState.corrFilter && actState.corrFilter !== "all" && !actState.corrFilter.startsWith("audit-seq-")) {
+        params.set("correlation_id", actState.corrFilter);
+      }
+      const res = await (async () => {
+        setPanelBusy("agent-activity", true);
+        try {
+          return await live.fetchJson(
+            `/api/v4/agents/activity?${params.toString()}`,
+            ctrl ? { signal: ctrl.signal } : undefined
+          );
+        } catch (_err) {
+          return { ok: false, status: 0, data: { reason: "network_unreachable" } };
+        } finally {
+          setPanelBusy("agent-activity", false);
+        }
+      })();
+      if ((ctrl && ctrl.signal.aborted) || mySeq !== activityReqSeq || myHydrate !== liveHydrateSeq || !isLiveModeNow()) return;
+      panelLastFetchedAt.set("agent-activity", Date.now());
+      const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state);
+      panelMeasurementState["agent-activity"] = ms || "not-measured";
+      if (ms === "measured") {
+        delete panelLastError["agent-activity"];
+        applyLiveActivity(res.data);
+        shimmerActivitySurface(Boolean(opts && opts.shimmerDelta));
+      } else {
+        applyNotMeasuredPanel("agent-activity", (res.data && res.data.reason) || (res.ok ? "not-measured" : `http_${res.status}`));
+      }
+    }
+
+    function applyLiveSkills(payload) {
+      if (!isLiveModeNow()) return;
+      const data = payload && payload.data;
+      if (!data || typeof data !== "object") {
+        applyNotMeasuredPanel("skills", "skills_payload_missing");
+        return;
+      }
+      const workflows = Array.isArray(data.workflows) ? data.workflows : [];
+      const actionTypes = Array.isArray(data.action_types) ? data.action_types : [];
+      const mapped = [];
+
+      workflows.forEach((wf) => {
+        const lc = String(wf.lifecycle || "shadow").toLowerCase();
+        const status = lc === "disabled" || lc === "retired" ? "disabled" : "eligible";
+        const resolved = wf.resolved_action_versions && typeof wf.resolved_action_versions === "object"
+          ? wf.resolved_action_versions
+          : {};
+        const reqTools = Object.keys(resolved);
+        const rawName = String(wf.workflow_name || wf.definition_id || "워크플로");
+        const koWf = H.workflowKo(rawName, lc);
+        mapped.push({
+          id: `workflow:${wf.workflow_name || wf.definition_id}`,
+          kind: "workflow",
+          displayTitle: koWf.title,
+          categoryLabel: "자동화 워크플로",
+          version: wf.workflow_version || "1.0.0",
+          publisher: `workflow.${wf.origin || "upstream"}`,
+          status,
+          statusLabel: status === "disabled" ? "비활성" : "사용 가능",
+          tone: status === "disabled" ? "neutral" : "live",
+          summary: cleanParens(koWf.summary),
+          allowedAgents: inferSkillAgents(wf.workflow_name),
+          requiredTools: reqTools.length ? reqTools : ["event_bus_contract"],
+          missingTools: [],
+          sha256: wf.definition_hash || "postgres-direct",
+          schema: {
+            definition_id: wf.definition_id,
+            visibility: wf.visibility,
+            lifecycle: lc,
+            resolved_action_versions: resolved
+          },
+          rules: [wf.definition_id || wf.workflow_name, `lifecycle:${lc}`]
+        });
+      });
+
+      actionTypes.forEach((at) => {
+        const irreversible = Boolean(at.irreversible);
+        const status = irreversible ? "blocked" : "eligible";
+        const rawName = String(at.name || "action-type");
+        const catKo = H.category(at.category || "core");
+        const koAt = H.actionTypeKo(rawName, at.category, at.description);
+        mapped.push({
+          id: rawName,
+          kind: "action_type",
+          displayTitle: koAt.title,
+          categoryLabel: catKo,
+          version: String(at.default_mode || "shadow"),
+          publisher: `action-type.${at.category || "core"}`,
+          status,
+          statusLabel: irreversible ? "검토 필요" : "사용 가능",
+          tone: irreversible ? "sre" : "live",
+          summary: cleanParens(koAt.summary),
+          allowedAgents: inferSkillAgents(`${at.category || ""} ${at.name || ""}`),
+          requiredTools: [String(at.execution_path || "event_bus"), `rollback:${at.rollback_contract || "required"}`],
+          missingTools: irreversible ? ["explicit_hil_owner_approval"] : [],
+          sha256: String(data.action_types_revision || "state-kv-projection"),
+          schema: {
+            category: at.category,
+            operation: at.operation,
+            env_scope: at.env_scope,
+            hil_tiers: at.hil_tiers || [],
+            default_mode: at.default_mode,
+            irreversible,
+            original_description: at.description || ""
+          },
+          rules: [`op:${at.operation || "read"}`, `path:${at.execution_path || "event_bus"}`]
+        });
+      });
+
+      // Always replace SKILLS completely (even when empty) so Sample skills never leak into Live
+      SKILLS.splice(0, SKILLS.length, ...mapped);
+      skillState.measured = true;
+      const skAll = document.getElementById("skillFacetAllCnt");
+      if (skAll) skAll.textContent = String(SKILLS.length);
+      setBadgeTextSafe(
+        document.getElementById("skillLiveBadge"),
+        SKILLS.length > 0 ? "live" : "neutral",
+        `실측 연결 · 워크플로 ${workflows.length} · 실행 작업 ${actionTypes.length}`
+      );
+      renderSkillsPanel();
+      Shimmer.bg(document.getElementById("skillLiveBadge"), 950);
+      tryResolvePendingDeepLink("skills");
+    }
+
+    function updateCapFacetCounts() {
+      const liveMode = isLiveModeNow();
+      const measured = !liveMode || capState.measured;
+      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      setTxt("capFacetAllCnt", CAPABILITIES.length);
+      setTxt("capFacetResCnt", CAPABILITIES.filter((c) => c.category === "resilience").length);
+      setTxt("capFacetSecCnt", CAPABILITIES.filter((c) => c.category === "security").length);
+      setTxt("capFacetCostCnt", CAPABILITIES.filter((c) => c.category === "cost").length);
+      setTxt("capFacetInvCnt", CAPABILITIES.filter((c) => c.category === "inventory").length);
+      setTxt("capEffAllCnt", CAPABILITIES.length);
+      setTxt("capEffReadCnt", CAPABILITIES.filter((c) => c.effect === "read-only").length);
+      setTxt("capEffMutCnt", CAPABILITIES.filter((c) => c.effect === "mutating").length);
+    }
+
+    function applyLiveCapabilities(payload) {
+      if (!isLiveModeNow()) return;
+      const data = payload && payload.data;
+      if (!data || typeof data !== "object" || !Array.isArray(data.capabilities)) {
+        applyNotMeasuredPanel("capabilities", "capabilities_payload_missing");
+        return;
+      }
+      const mapped = data.capabilities.map((c) => {
+        const isMutating = String(c.side_effect_class || "read").toLowerCase() !== "read";
+        const requiredRole = normalizeRoleName(c.required_role);
+        const rawCat = String(c.category || "knowledge");
+        const mappedCat = mapCapabilityCategory(rawCat);
+        const mode = String(c.default_mode || "shadow");
+        const capId = String(c.capability_id || c.name || "cap");
+        const koCap = H.capabilityKo(capId, c.name, c.summary);
+        return {
+          id: capId,
+          name: koCap.name,
+          category: mappedCat,
+          rawCategory: rawCat,
+          effect: isMutating ? "mutating" : "read-only",
+          effectLabel: isMutating ? "변경 수반" : "읽기 전용",
+          requiredRole,
+          defaultMode: mode,
+          status: String(c.runtime_status || c.lifecycle || "").toLowerCase(),
+          promotionStage: `${H.modeShort(mode)} · ${H.category(rawCat)}`,
+          summary: cleanParens(koCap.summary),
+          agents: inferSkillAgents(`${rawCat} ${c.capability_id || ""}`),
+          states: {
+            declared: { label: "목록 등록됨", tone: "live" },
+            runtime: { label: c.runtime_status ? H.modeShort(c.runtime_status) : "미측정", tone: c.runtime_status ? "live" : "neutral" },
+            binding: { label: c.binding_status ? H.modeShort(c.binding_status) : (c.parity ? "기본 연결" : "미측정"), tone: c.parity ? "live" : "neutral" },
+            role: { label: `${H.role(requiredRole)} 필요`, tone: isMutating ? "human" : "live" },
+            execution: { label: "실행 권한 없음", tone: "neutral" }
+          },
+          schema: {
+            capability_id: c.capability_id,
+            original_name: c.name || "",
+            category: rawCat,
+            parity: c.parity,
+            default_mode: mode,
+            required_role: c.required_role,
+            side_effect_class: c.side_effect_class,
+            tags: c.tags || [],
+            slide_ref: c.slide_ref || null
+          },
+          evidence: (Array.isArray(c.evidence_refs) && c.evidence_refs.length)
+            ? c.evidence_refs
+            : ["state_kv:capabilities", `category:${rawCat}`, ...(Array.isArray(c.tags) ? c.tags.slice(0, 3) : [])]
+        };
+      });
+
+      // Always replace CAPABILITIES completely (even when empty) so Sample capabilities never leak into Live
+      CAPABILITIES.splice(0, CAPABILITIES.length, ...mapped);
+      capState.measured = true;
+      updateCapFacetCounts();
+      const mutCount = Number(data.mutating_count != null ? data.mutating_count : CAPABILITIES.filter((c) => c.effect === "mutating").length);
+      setBadgeTextSafe(
+        document.getElementById("capLiveBadge"),
+        CAPABILITIES.length > 0 ? "live" : "neutral",
+        `실측 연결됨 · 선언 ${CAPABILITIES.length}건 · 변경 수반 ${mutCount}건 · 실행 권한 부여: 0건`
+      );
+      renderCapabilitiesPanel();
+      Shimmer.bg(document.getElementById("capLiveBadge"), 950);
+      tryResolvePendingDeepLink("capabilities");
+    }
+
+    async function probePanelEndpoint(panelId, opts) {
+      const live = window.fdaiV4Live;
+      const url = PANEL_API_MAP[panelId];
+      if (!live || typeof live.fetchJson !== "function" || !url) return;
+      if (!isLiveModeNow()) return;
+      const force = Boolean(opts && opts.force);
+      const lastAt = panelLastFetchedAt.get(panelId) || 0;
+      if (!force && panelMeasurementState[panelId] === "measured" && (Date.now() - lastAt) < PANEL_FRESH_TTL_MS) {
+        return;
+      }
+      const prevCtrl = panelAbortCtrls.get(panelId);
+      if (prevCtrl) {
+        try { prevCtrl.abort(); } catch (_e) {}
+      }
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      if (ctrl) panelAbortCtrls.set(panelId, ctrl);
+      const mySeq = liveHydrateSeq;
+      setPanelBusy(panelId, true);
+      let res;
+      try {
+        res = await live.fetchJson(url, ctrl ? { signal: ctrl.signal } : undefined);
+      } catch (_err) {
+        res = { ok: false, status: 0, data: { reason: "network_unreachable" } };
+      } finally {
+        setPanelBusy(panelId, false);
+      }
+      if ((ctrl && ctrl.signal.aborted) || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      panelLastFetchedAt.set(panelId, Date.now());
+      const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state)
+        ? (res.data.measurement_status || res.data.measurement_state)
+        : "not-measured";
+      panelMeasurementState[panelId] = ms;
+      if (ms !== "measured") {
+        const reason = (res.data && res.data.reason) || (res.ok ? "not-measured" : `http_${res.status}`);
+        applyNotMeasuredPanel(panelId, reason);
+        return;
+      }
+      delete panelLastError[panelId];
+      if (panelId === "agents") {
+        applyLiveAgentsSummary(res.data);
+      } else if (panelId === "pantheon") {
+        applyLiveAgentsSummary(res.data);
+        await fetchPantheonAgentLive(orgState.selected);
+      } else if (panelId === "handover") {
+        applyLiveHandover(res.data);
+      } else if (panelId === "agent-activity") {
+        applyLiveActivity(res.data);
+      } else if (panelId === "skills") {
+        applyLiveSkills(res.data);
+      } else if (panelId === "capabilities") {
+        applyLiveCapabilities(res.data);
+      }
+    }
+
+    async function hydrateAgentsV4Live() {
+      const live = window.fdaiV4Live;
+      panelLastFetchedAt.clear();
+      lastAgentsSseSig = "";
+      lastConstellationSig = "";
+      if (!isLiveModeNow()) {
+        closeAgentsSse();
+        restoreSampleData();
+        applyInitialAgentContext();
+        renderActiveAgentPanel(activePanelId());
+        applyDeepLinkFromUrl({ focus: true });
+        updateLiveBoundaryBadge("sample");
+        updateLivePulseBanner("sample", "Sample 모드 · 실시간 동기화 일시정지 (표본 데이터 표시)", "Live 전환 시 실시간 운영 원장 동기화가 자동 재개됩니다", false);
+        scheduleTipEnhance();
+        return;
+      }
+      // Fail-closed Live reset before any probe resolves (guarantees 0 sample leakage across Live <-> Sample toggles)
+      const mySeq = ++liveHydrateSeq;
+      resetToLiveBlankState();
+      applyInitialAgentContext();
+      renderActiveAgentPanel(activePanelId());
+      applyDeepLinkFromUrl({ focus: true, openDrawer: activePanelId() === "agents" });
+      if (!live || typeof live.fetchJson !== "function") {
+        ["agents", "handover", "agent-activity", "skills", "capabilities"].forEach((pid) => {
+          applyNotMeasuredPanel(pid, "live_client_unavailable");
+        });
+        return;
+      }
+      if (typeof live.getLastPulse === "function" && live.getLastPulse()) {
+        handleLivePulse(live.getLastPulse());
+      }
+      // Lazy Hydration (R040): hydrate ONLY the active panel on initial load for fast TTI;
+      // the remaining 5 panels hydrate on-demand when switched via handleRouteOrPanelSync.
+      const currentPanel = activePanelId();
+      if (currentPanel === "agent-activity") {
+        await probeActivityWithFilters();
+      } else {
+        await probePanelEndpoint(currentPanel, { force: true });
+      }
+      if (mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      const deepItem = Sel.get();
+      if (deepItem) {
+        applyDeepLinkFromUrl({ panel: currentPanel, item: deepItem, focus: true, openDrawer: currentPanel === "agents" });
+      }
+      if (!agentsSseManualPaused) {
+        openAgentsSse();
+      }
+      scheduleTipEnhance();
+    }
+
+    let unsubscribePulse = null;
+    function bindLivePulseSubscription() {
+      if (unsubscribePulse) return;
+      const onCustomPulse = (ev) => handleLivePulse(ev && ev.detail);
+      window.addEventListener("fdai:live-pulse", onCustomPulse);
+      let offCb = null;
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+        offCb = window.fdaiV4Live.onPulse(handleLivePulse);
+      }
+      unsubscribePulse = () => {
+        window.removeEventListener("fdai:live-pulse", onCustomPulse);
+        if (typeof offCb === "function") offCb();
+        unsubscribePulse = null;
+      };
+    }
+
+    document.getElementById("agLivePulseBanner")?.addEventListener("click", () => {
+      if (!isLiveModeNow()) return;
+      if (agentsSse) {
+        agentsSseManualPaused = true;
+        closeAgentsSse("paused");
+        updateLivePulseBanner("not-measured", "실시간 동기화 일시정지", "일시정지", false);
+        showLocalToast("에이전트 실시간 스트림을 일시정지했습니다.");
+      } else {
+        agentsSseManualPaused = false;
+        agentsSseState = "reconnecting";
+        openAgentsSse();
+        Shimmer.pulse(document.getElementById("agLivePulseBanner"), 900);
+        showLocalToast("에이전트 실시간 스트림에 다시 연결합니다.");
+      }
+    });
+
+    function syncGlobalSubscriptionScope(nextSub) {
+      const params = new URLSearchParams(location.search);
+      const val = String(nextSub || params.get("sub") || params.get("subscription") || params.get("scope") || "all").trim() || "all";
+      if (val === globalSubScope) return;
+      globalSubScope = val;
+      document.querySelectorAll("[data-sub-filter]").forEach((sel) => {
+        if (sel.value !== val && Array.from(sel.options || []).some((o) => o.value === val)) {
+          sel.value = val;
+        }
+      });
+      const lead = document.getElementById("agLeadSummary");
+      if (lead && val !== "all" && !String(lead.textContent || "").includes(val)) {
+        lead.textContent = `[구독: ${val}] ${lead.textContent || ""}`;
+      }
+      if (activePanelId() === "agent-activity") {
+        renderActivityPanel();
+      }
+    }
+
+    function handleRouteOrPanelSync(ev) {
+      applyInitialAgentContext();
+      syncGlobalSubscriptionScope();
+      const activePid = (ev && ev.detail && ev.detail.panelId && PANEL_API_MAP[ev.detail.panelId])
+        ? ev.detail.panelId
+        : activePanelId();
+      renderActiveAgentPanel(activePid);
+      const deepItem = Sel.get();
+      if (deepItem) {
+        applyDeepLinkFromUrl({ panel: activePid, item: deepItem, focus: true, openDrawer: false });
+      } else {
+        // Browser Back to no ?item=: close agent drawer cleanly without extra history push (R060)
+        closeSafeAgentDrawer({ clearSelection: false });
+      }
+      if (isLiveModeNow()) {
+        if (activePid === "agent-activity") {
+          const lastActAt = panelLastFetchedAt.get("agent-activity") || 0;
+          if ((ev && ev.type === "popstate") || panelMeasurementState["agent-activity"] !== "measured" || (Date.now() - lastActAt) >= PANEL_FRESH_TTL_MS) {
+            probeActivityWithFilters();
+          }
+        } else {
+          probePanelEndpoint(activePid);
+        }
+      }
+      scheduleTipEnhance();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      hydrateAgentNodeTooltips();
+      bindLivePulseSubscription();
+      hydrateAgentsV4Live();
+    });
+    window.addEventListener("hashchange", handleRouteOrPanelSync);
+    window.addEventListener("popstate", handleRouteOrPanelSync);
+    window.addEventListener("fdai:panelchange", handleRouteOrPanelSync);
+    let modeSyncTimer = null;
+    function scheduleModeSync() {
+      if (modeSyncTimer) window.clearTimeout(modeSyncTimer);
+      modeSyncTimer = window.setTimeout(() => {
+        modeSyncTimer = null;
+        hydrateAgentsV4Live();
+      }, 24);
+    }
+
+    window.addEventListener("fdai:data-mode-change", scheduleModeSync);
+    document.addEventListener("click", (e) => {
+      if (e.target instanceof Element && e.target.closest("[data-data-mode]")) {
+        scheduleModeSync();
+      }
+    });
+    // Power-saving SSE & timer pause when tab is backgrounded + bfcache-safe pagehide cleanup (R037/R038)
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (agentsSse) {
+          agentsSsePausedByHidden = true;
+          closeAgentsSse();
+        } else {
+          stopLiveSyncClock();
+        }
+      } else if (isLiveModeNow()) {
+        if (lastLiveSyncMeta.rxAt) ensureLiveSyncClock();
+        if (agentsSsePausedByHidden && !agentsSseManualPaused) {
+          agentsSsePausedByHidden = false;
+          openAgentsSse();
+        }
+      }
+    });
+    const onResizeRaf = rafThrottle(() => {
+      if (activePanelId() === "agents") syncConstellationSvgModeAndDots();
+    });
+    window.addEventListener("resize", onResizeRaf, { passive: true });
+    function cleanupAgentsResources() {
+      closeAgentsSse();
+      stopLiveSyncClock();
+      panelAbortCtrls.forEach((ctrl) => { try { ctrl.abort(); } catch (_e) {} });
+      panelAbortCtrls.clear();
+      if (activityAbortCtrl) { try { activityAbortCtrl.abort(); } catch (_e) {} activityAbortCtrl = null; }
+      if (agentDetailAbortCtrl) { try { agentDetailAbortCtrl.abort(); } catch (_e) {} agentDetailAbortCtrl = null; }
+      if (pantheonAbortCtrl) { try { pantheonAbortCtrl.abort(); } catch (_e) {} pantheonAbortCtrl = null; }
+      if (themeObserver) { try { themeObserver.disconnect(); } catch (_e) {} themeObserver = null; }
+      if (typeof unsubscribePulse === "function") unsubscribePulse();
+    }
+    window.addEventListener("pagehide", cleanupAgentsResources, { passive: true });
+    window.addEventListener("beforeunload", cleanupAgentsResources);
+
+    // Wave 5 Unified Interaction Controls: Compound Filter Reset, Sortable Tables, CSV Export, Keyboard Nav & Session Prefs (R042-R049)
+    function syncAllFilterResetChips() {
+      const agBtn = document.getElementById("agFilterResetBtn");
+      if (agBtn) {
+        const n = (agState.status !== "all" ? 1 : 0) + (agState.layer !== "all" ? 1 : 0) + (agState.q.trim() ? 1 : 0);
+        agBtn.hidden = n === 0;
+        if (n > 0) agBtn.textContent = `필터 ${n}개 해제 ×`;
+      }
+      const actBtn = document.getElementById("actFilterResetBtn");
+      if (actBtn) {
+        const n = (actState.agent !== "all" ? 1 : 0) + (actState.corrFilter !== "all" ? 1 : 0)
+          + (actState.stepMode !== "all" ? 1 : 0) + (actState.hmSlotFilter ? 1 : 0) + (actState.q.trim() ? 1 : 0) + (actState.status !== "all" ? 1 : 0);
+        actBtn.hidden = n === 0;
+        if (n > 0) actBtn.textContent = `필터 ${n}개 해제 ×`;
+      }
+      const skBtn = document.getElementById("skillFilterResetBtn");
+      if (skBtn) {
+        const n = (skillState.facet !== "all" ? 1 : 0) + (skillState.kind !== "all" ? 1 : 0)
+          + (skillState.category !== "all" ? 1 : 0) + (skillState.agent !== "all" ? 1 : 0) + (skillState.q.trim() ? 1 : 0);
+        skBtn.hidden = n === 0;
+        if (n > 0) skBtn.textContent = `필터 ${n}개 해제 ×`;
+      }
+      const capBtn = document.getElementById("capFilterResetBtn");
+      if (capBtn) {
+        const n = (capState.cat !== "all" ? 1 : 0) + (capState.effect !== "all" ? 1 : 0)
+          + (capState.role !== "all" ? 1 : 0) + (capState.q.trim() ? 1 : 0) + (capState.agent !== "all" ? 1 : 0) + (capState.status !== "all" ? 1 : 0);
+        capBtn.hidden = n === 0;
+        if (n > 0) capBtn.textContent = `필터 ${n}개 해제 ×`;
+      }
+    }
+
+    document.getElementById("agFilterResetBtn")?.addEventListener("click", () => {
+      agState.status = "all"; agState.layer = "all"; agState.q = "";
+      if (agSearch) agSearch.value = "";
+      if (agClear) agClear.hidden = true;
+      const lSel = document.getElementById("agLayerSelect"); if (lSel) lSel.value = "all";
+      syncAgStatusButtons(); renderAgentsPanel(); syncAllFilterResetChips();
+    });
+    document.getElementById("hoFilterResetBtn")?.addEventListener("click", () => {
+      hoState.filter = "all"; hoState.q = ""; hoState.agent = "all";
+      if (hoSearch) hoSearch.value = "";
+      if (hoClear) hoClear.hidden = true;
+      const fSel = document.getElementById("hoFilterSelect"); if (fSel) fSel.value = "all";
+      renderHandoverTable();
+    });
+    document.getElementById("actFilterResetBtn")?.addEventListener("click", () => {
+      actState.agent = "all"; actState.corrFilter = "all"; actState.stepMode = "all";
+      actState.status = "all";
+      actState.hmSlotFilter = null; actState.q = ""; actState.visibleLimit = 12;
+      if (actSearch) actSearch.value = "";
+      if (actClear) actClear.hidden = true;
+      const agS = document.getElementById("actAgentSelect"); if (agS) agS.value = "all";
+      const cS = document.getElementById("actCorrSelect"); if (cS) cS.value = "all";
+      document.querySelectorAll("[data-act-step-mode]").forEach((b) => {
+        const on = b.getAttribute("data-act-step-mode") === "all";
+        b.classList.toggle("is-active", on); b.setAttribute("aria-pressed", String(on));
+      });
+      if (isLiveModeNow() && typeof probeActivityWithFilters === "function") probeActivityWithFilters();
+      else renderActivityPanel();
+      syncAllFilterResetChips();
+    });
+    document.getElementById("skillFilterResetBtn")?.addEventListener("click", () => {
+      skillState.facet = "all"; skillState.kind = "all"; skillState.category = "all";
+      skillState.agent = "all"; skillState.q = ""; skillState.visibleLimit = 12;
+      if (skSearch) skSearch.value = ""; if (skClear) skClear.hidden = true;
+      const cS = document.getElementById("skillCategoryFilter"); if (cS) cS.value = "all";
+      const aS = document.getElementById("skillAgentFilter"); if (aS) aS.value = "all";
+      document.querySelectorAll("[data-skill-facet]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-skill-facet") === "all"));
+      document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-skill-kind") === "all"));
+      renderSkillsPanel(); syncAllFilterResetChips();
+    });
+    document.getElementById("capFilterResetBtn")?.addEventListener("click", () => {
+      capState.cat = "all"; capState.effect = "all"; capState.role = "all";
+      capState.agent = "all"; capState.status = "all";
+      capState.q = ""; capState.visibleLimit = 10;
+      if (capSearch) capSearch.value = ""; if (capClear) capClear.hidden = true;
+      syncCapEffectUi("all");
+      const rS = document.getElementById("capRoleFilter"); if (rS) rS.value = "all";
+      document.querySelectorAll("[data-cap-cat]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-cap-cat") === "all"));
+      renderCapabilitiesPanel(); syncAllFilterResetChips();
+    });
+    document.addEventListener("click", () => window.setTimeout(syncAllFilterResetChips, 0), { passive: true });
+    document.addEventListener("change", () => window.setTimeout(syncAllFilterResetChips, 0), { passive: true });
+    document.addEventListener("input", debounce(syncAllFilterResetChips, 240), { passive: true });
+    ["click", "change", "input"].forEach((type) => {
+      document.addEventListener(type, (ev) => {
+        if (!(ev.target instanceof Element) || !ev.target.closest("[data-panel-id]")) return;
+        const clearItem = Boolean(ev.target.closest("#hoFilterResetBtn, #actFilterResetBtn, #skillFilterResetBtn, #capFilterResetBtn, #actAgentSelect, #skillAgentFilter"));
+        syncAgentFiltersToUrl(clearItem);
+        syncAllFilterResetChips();
+      }, { passive: true });
+    });
+
+    // Sortable Table Headers (R043)
+    function bindSortableTable(tableSelector, getState, setState, onSort) {
+      const table = document.querySelector(tableSelector);
+      if (!table) return;
+      const applySort = (th) => {
+        const key = th.getAttribute("data-sortable");
+        if (!key) return;
+        const cur = getState();
+        const nextDir = cur.key === key && cur.dir === "asc" ? "desc" : "asc";
+        setState(key, nextDir);
+        table.querySelectorAll("th[data-sortable]").forEach((h) => {
+          h.setAttribute("aria-sort", h === th ? (nextDir === "asc" ? "ascending" : "descending") : "none");
+        });
+        onSort();
+      };
+      table.querySelector("thead")?.addEventListener("click", (e) => {
+        const th = e.target instanceof Element ? e.target.closest("th[data-sortable]") : null;
+        if (th) applySort(th);
+      });
+      table.querySelector("thead")?.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const th = e.target instanceof Element ? e.target.closest("th[data-sortable]") : null;
+        if (th) { e.preventDefault(); applySort(th); }
+      });
+    }
+    hoState.sortKey = readSessionPref("fdai:agents:hoSortKey", "");
+    hoState.sortDir = readSessionPref("fdai:agents:hoSortDir", "asc");
+    bindSortableTable(
+      ".ag-ho-table",
+      () => ({ key: hoState.sortKey, dir: hoState.sortDir }),
+      (k, d) => { hoState.sortKey = k; hoState.sortDir = d; writeSessionPref("fdai:agents:hoSortKey", k); writeSessionPref("fdai:agents:hoSortDir", d); },
+      () => renderHandoverTable()
+    );
+    actState.logSortKey = readSessionPref("fdai:agents:logSortKey", "time");
+    actState.logSortDir = readSessionPref("fdai:agents:logSortDir", "desc");
+    bindSortableTable(
+      ".ag-log-table",
+      () => ({ key: actState.logSortKey, dir: actState.logSortDir }),
+      (k, d) => { actState.logSortKey = k; actState.logSortDir = d; writeSessionPref("fdai:agents:logSortKey", k); writeSessionPref("fdai:agents:logSortDir", d); },
+      () => renderActivityPanel()
+    );
+
+    // CSV Export Buttons (R043/R046)
+    document.getElementById("hoExportCsvBtn")?.addEventListener("click", (ev) => {
+      const rows = (hoState.lastRenderedRows || AGENTS).map((a) => [
+        a.name, a.shortRole, a.primary || "미측정", (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : a.backup || "미지정",
+        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : isBusFactorRiskAgent(a) ? "단독 위험" : (a.name === "Loki" ? "자율 예외" : "백업 완비"),
+        a.sla || "—"
+      ]);
+      exportCsvSafe("fdai-agents-handover.csv", ["에이전트", "역할", "주 담당자", "백업 담당자", "단독 담당 위험", "에스컬레이션"], rows);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`담당자 매핑 ${rows.length}건을 CSV로 내보냈습니다.`);
+    });
+    document.getElementById("actExportCsvBtn")?.addEventListener("click", (ev) => {
+      const logs = actState.lastRenderedLogs || [];
+      const rows = logs.map((r) => [
+        r.time || "", r.agent || "", r.headline || r.actionLabel || r.topic || "",
+        r.targetLabel || r.target || "", r.result || "", r.traj ? (r.traj.displayLabel || r.traj.id) : ""
+      ]);
+      exportCsvSafe("fdai-agent-activity-log.csv", ["발생 시각", "에이전트", "수행 작업", "대상", "상태", "작업 묶음"], rows);
+      flashButtonFeedback(ev.currentTarget, "내보냄 ✓", 1800);
+      showLocalToast(`에이전트 작업 로그 ${rows.length}건을 CSV로 내보냈습니다.`);
+    });
+
+    // Keyboard Navigation for Card/List Grids & 7x12 Heatmap (R047)
+    ["agPaneCards", "skillListBody", "capListBody"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("keydown", (e) => {
+        const item = e.target instanceof Element ? e.target.closest(".ag-tile-title-btn, [role=\"button\"], button.ag-cat-row") : null;
+        if (!item) return;
+        if ((e.key === "Enter" || e.key === " ") && item.tagName !== "BUTTON") {
+          e.preventDefault();
+          item.click();
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          const all = [...e.currentTarget.querySelectorAll(".ag-tile-title-btn, [role=\"button\"], button.ag-cat-row")];
+          const idx = all.indexOf(item);
+          if (idx < 0 || all.length < 2) return;
+          e.preventDefault();
+          const next = all[(idx + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length];
+          next.focus();
+        }
+      });
+    });
+    document.getElementById("actHeatmapGrid")?.addEventListener("keydown", (e) => {
+      const btn = e.target instanceof Element ? e.target.closest("button.ag-hm-btn") : null;
+      if (!btn) return;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+      const cells = [...e.currentTarget.querySelectorAll("button.ag-hm-btn")];
+      const idx = cells.indexOf(btn);
+      if (idx < 0) return;
+      e.preventDefault();
+      const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? 12 : -12;
+      const next = cells[(idx + delta + cells.length) % cells.length];
+      if (next) next.focus();
+    });
+
+    // Session Preference Sync for Views & Quick Filters (R049)
+    document.querySelectorAll("[data-ag-view]").forEach((b) => {
+      b.addEventListener("click", () => writeSessionPref("fdai:agents:view", b.getAttribute("data-ag-view") || "constellation"));
+    });
+    document.querySelectorAll("[data-act-view]").forEach((b) => {
+      b.addEventListener("click", () => writeSessionPref("fdai:agents:actView", b.getAttribute("data-act-view") || "swimlane"));
+    });
+    document.querySelectorAll("[data-act-step-mode]").forEach((b) => {
+      b.addEventListener("click", () => writeSessionPref("fdai:agents:stepMode", b.getAttribute("data-act-step-mode") || "all"));
+    });
+    // Wave 6 Drawer Close (?item= cleanup + focus restore) & Global Subscription Bidirectional Sync (R056/R058/R060)
+    document.getElementById("fdaiDrawerClose")?.addEventListener("click", () => closeSafeAgentDrawer());
+    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", () => closeSafeAgentDrawer());
+    document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) closeSafeAgentDrawer();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const bd = document.getElementById("fdaiDrawerBackdrop");
+        if (bd && !bd.hidden) closeSafeAgentDrawer();
+      }
+    });
+    window.addEventListener("fdai:urlstatechange", (ev) => {
+      const p = ev && ev.detail && ev.detail.params;
+      if (p && (Object.prototype.hasOwnProperty.call(p, "sub") || Object.prototype.hasOwnProperty.call(p, "subscription") || Object.prototype.hasOwnProperty.call(p, "scope"))) {
+        syncGlobalSubscriptionScope(p.sub || p.subscription || p.scope || "all");
+      }
+    });
+    document.addEventListener("change", (e) => {
+      const sel = e.target instanceof Element ? e.target.closest("[data-sub-filter]") : null;
+      if (!sel) return;
+      const val = sel.value || "all";
+      syncGlobalSubscriptionScope(val);
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ sub: val === "all" ? null : val, subscription: null, scope: null });
+      } else {
+        const url = new URL(location.href);
+        url.searchParams.delete("subscription");
+        url.searchParams.delete("scope");
+        if (val === "all") url.searchParams.delete("sub");
+        else url.searchParams.set("sub", val);
+        history.replaceState(history.state, "", `${url.pathname}${url.search}`);
+      }
+    }, { passive: true });
+
+    // Wave 8 Manual Refresh & Stale Stream Recovery (R074/R079)
+    document.getElementById("agManualRefreshBtn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const btn = ev.currentTarget;
+      if (!isLiveModeNow()) { showLocalToast("Sample 모드에서는 표본 데이터를 표시 중입니다."); return; }
+      lastAgentsSseSig = "";
+      probePanelEndpoint(activePanelId(), { force: true });
+      if (!agentsSse && !agentsSseManualPaused) openAgentsSse();
+      flashButtonFeedback(btn, "갱신됨 ✓", 1500);
+    });
+    document.getElementById("actManualRefreshBtn")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      if (!isLiveModeNow()) { showLocalToast("Sample 모드에서는 표본 이력을 표시 중입니다."); return; }
+      lastAgentsSseSig = "";
+      probeActivityWithFilters({ shimmerDelta: true });
+      if (!agentsSse && !agentsSseManualPaused) openAgentsSse();
+      flashButtonFeedback(btn, "갱신됨 ✓", 1500);
+    });
+
+    // Wave 9 Light <-> Dark Theme Immediate SVG/Heatmap Sync (R085)
+    themeObserver = typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          lastConstellationSig = "";
+          syncConstellationSvgModeAndDots(true);
+          if (activePanelId() === "pantheon") highlightOrgNode(orgState.selected);
+        })
+      : null;
+    if (themeObserver) {
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    }
+
+    syncAllFilterResetChips();
+  })();

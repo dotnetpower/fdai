@@ -1,0 +1,67 @@
+          <section class="panel-view" data-panel-id="code-security" data-hub-root="code-security" data-panel-title="코드 보안" data-panel-summary="저장소 등록, 코드 정적 보안 검사(SAST) 취약점 탐지, 스캔 요청 및 코드 Diff 검토" hidden>
+            <form class="ops-inline-bar" id="codeSecScanForm" aria-label="저장소 등록 및 스캔 요청">
+              <img class="ops-ico" src="/azure-icons/container-registry.svg" alt="">
+              <strong style="font-size:13px">저장소 스캔 요청</strong>
+              <select class="cs-select" id="codeSecRepoSelect" aria-label="대상 저장소">
+                <option value="orders-api">orders-api (main · 외부 노출)</option>
+                <option value="infra-tf">infra-tf (main · 내부)</option>
+                <option value="billing-worker">billing-worker (release/2.4 · 내부)</option>
+                <option value="payments-gateway">payments-gateway (main · 외부 노출)</option>
+              </select>
+              <input type="text" class="cs-input" id="codeSecRefInput" placeholder="브랜치 또는 커밋 SHA (기본: HEAD)" aria-label="스캔 대상 참조">
+              <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
+              <span class="cs-badge tone-live" id="codeSecWorkerBadge"><span class="cs-dot"></span>워커 정상 · 다음 정기 점검 20:00</span>
+            </form>
+
+            <section class="ops-facet-3col" aria-label="코드 보안 패싯 필터 및 Diff 인스펙터">
+              <aside class="facet-rail" aria-label="심각도 및 언어 패싯">
+                <div class="tree-group-lbl">심각도 스코어카드</div>
+                <button type="button" class="tree-node-btn is-active" data-cs-sev="all"><span>전체 취약점</span><span class="tab-count">5</span></button>
+                <button type="button" class="tree-node-btn" data-cs-sev="critical"><span>치명 (P0)</span><span class="tab-count">1</span></button>
+                <button type="button" class="tree-node-btn" data-cs-sev="high"><span>높음 (P1)</span><span class="tab-count">2</span></button>
+                <button type="button" class="tree-node-btn" data-cs-sev="medium"><span>보통 (P2)</span><span class="tab-count">1</span></button>
+                <button type="button" class="tree-node-btn" data-cs-sev="undetermined"><span>미판정 (검토)</span><span class="tab-count">0</span></button>
+                <button type="button" class="tree-node-btn" data-cs-sev="clear"><span>낮음 · 해결 (P3)</span><span class="tab-count">1</span></button>
+
+                <div class="tree-group-lbl" style="margin-top:8px">언어 · 도구</div>
+                <div id="csLangFacetGroup" style="display:grid;gap:4px">
+                  <button type="button" class="tree-node-btn is-active" data-cs-lang="all"><span>모든 언어</span></button>
+                  <button type="button" class="tree-node-btn" data-cs-lang="Python"><span>Python (CodeQL)</span></button>
+                  <button type="button" class="tree-node-btn" data-cs-lang="Terraform"><span>Terraform (Semgrep)</span></button>
+                  <button type="button" class="tree-node-btn" data-cs-lang="TypeScript"><span>TypeScript (Trivy)</span></button>
+                </div>
+
+                <div class="insp-card" style="margin-top:auto">
+                  <div class="insp-title">조회 전용 안내</div>
+                  <p class="insp-summary">코드 보안 스캔 결과와 패치 초안 Diff를 검토합니다. 콘솔에서 저장소 코드를 직접 수정하지 않습니다.</p>
+                </div>
+              </aside>
+
+              <div class="facet-main">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">코드 정적 보안 검사(SAST) · 의존성 취약점</h3>
+                    <p class="card-desc" id="csResultSummary">표시 5 / 전체 5건 · 행을 클릭하면 우측에 취약 코드와 권장 패치 Diff가 열립니다.</p>
+                  </div>
+                  <div class="toolbar-inline" style="flex-wrap:wrap">
+                    <div class="search-wrap">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="csSearchInput" placeholder="CVE, CWE, 파일 경로 검색 (/)" aria-label="취약점 검색">
+                      <button type="button" class="search-clear" id="csSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                    </div>
+                    <button type="button" class="cs-btn cs-btn-sm" id="csResetFiltersBtn" data-no-float-open="true" hidden>필터 초기화</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="csExportCsvBtn" data-no-float-open="true">CSV 내보내기</button>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="cs-table" id="csTable" data-sortable>
+                    <thead><tr><th data-sort-key="prio">우선순위</th><th data-sort-key="title">취약점 · 위치</th><th data-sort-key="tool">언어 · 도구</th><th data-sort-key="sev">심각도</th><th data-sort-key="time">관측 시각</th></tr></thead>
+                    <tbody id="csTableBody"></tbody>
+                  </table>
+                </div>
+                <div id="csTablePager"></div>
+              </div>
+
+              <aside class="wb-col-inspector" id="csInspectorPane" aria-label="선택 취약점 코드 Diff 인스펙터"></aside>
+            </section>
+          </section>

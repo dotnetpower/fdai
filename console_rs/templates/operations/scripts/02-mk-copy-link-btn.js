@@ -1,0 +1,1091 @@
+    function mkCopyLinkBtn(panelId, itemId) {
+      return domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: "링크 복사",
+        on: {
+          click: (ev) => {
+            if (itemId) reflectSelectedItemUrl(itemId);
+            const shareUrl = itemId
+              ? new URL(buildPanelItemUrl(panelId, itemId), location.origin).href
+              : location.href;
+            if (navigator.clipboard?.writeText) navigator.clipboard.writeText(shareUrl).catch(() => {});
+            flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1800);
+            showToast("현재 항목의 고유 URL을 복사했습니다.");
+          },
+        },
+      });
+    }
+
+    function matchesDeepLinkToken(query, candidates) {
+      const q = String(query || "").trim().toLowerCase();
+      if (!q) return false;
+      const qNorm = q.replace(/^(audit-|seq-|hil-|inc-|#)/i, "");
+      for (const raw of (candidates || [])) {
+        if (raw == null) continue;
+        const c = String(raw).trim().toLowerCase();
+        if (!c) continue;
+        if (c === q || c === qNorm) return true;
+        const cNorm = c.replace(/^(audit-|seq-|hil-|inc-|#)/i, "");
+        if (cNorm && (cNorm === q || cNorm === qNorm)) return true;
+        if (q.length >= 4 && c.includes(q)) return true;
+        if (qNorm.length >= 4 && c.includes(qNorm)) return true;
+      }
+      return false;
+    }
+
+    function clearDeepLinkNotFound(panelId) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel) return;
+      panel.querySelector("[data-deeplink-not-found]")?.remove();
+    }
+
+    function showDeepLinkNotFound(panelId, missingId) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel || !missingId) return;
+      clearDeepLinkNotFound(panelId);
+      const panelTitle = panel.getAttribute("data-panel-title") || panelId;
+      const msg = panelId === "hil-queue"
+        ? `지정한 항목(${missingId})을 현재 승인 대기열에서 찾지 못했습니다. 이미 처리·만료되었거나 다른 운영 화면의 항목일 수 있습니다.`
+        : `지정한 항목(${missingId})을 현재 ${panelTitle} 목록에서 찾지 못했습니다. 최근 관측 범위를 벗어났거나 다른 화면의 항목일 수 있습니다.`;
+      const banner = mkEmptyBox(
+        `요청한 항목을 찾을 수 없음 (${missingId})`,
+        msg,
+        [
+          domEl(
+            "div",
+            { className: "toolbar-inline" },
+            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), text: "감사 원장에서 찾기 →" }),
+            domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              text: "선택 해제",
+              on: { click: () => { clearSelectedItemUrl(); clearDeepLinkNotFound(panelId); } },
+            })
+          ),
+        ]
+      );
+      banner.setAttribute("data-deeplink-not-found", "1");
+      panel.prepend(banner);
+    }
+
+    const opsPendingConfirms = new WeakSet();
+    const opsPendingConfirmScopes = new WeakSet();
+    const opsPaintedCode = new WeakMap();
+
+    function setOpsActionHint(button, kind, impact) {
+      if (!button) return;
+      button.setAttribute("data-ops-action-kind", kind);
+      button.setAttribute("data-ut-title", kind === "write" ? "대상·영향 확인 후 요청" : "조회·초안 검토 (즉시 리소스 변경 없음)");
+      button.setAttribute("data-ut-body", impact);
+      if (kind === "write") button.setAttribute("data-no-float-open", "true");
+    }
+
+    function confirmOpsAction({ button, target, impact, reason = "", snapshot = () => "", liveOnly = false }) {
+      if (!button || opsPendingConfirms.has(button)) return Promise.resolve(false);
+      if (!button.isConnected) {
+        showToast("화면이 갱신되어 요청을 확인할 수 없습니다. 현재 항목에서 다시 검토해 주세요.");
+        return Promise.resolve(false);
+      }
+      if (liveOnly && !isLiveDataMode()) {
+        showToast("Sample 모드에서는 실제 작업을 요청할 수 없습니다.");
+        return Promise.resolve(false);
+      }
+      const panel = button.closest(".panel-view");
+      const scope = button.closest("form") || panel || button.parentElement;
+      if (opsPendingConfirmScopes.has(scope)) {
+        showToast("이 화면에서 다른 요청을 확인 중입니다. 먼저 확인하거나 취소해 주세요.");
+        return Promise.resolve(false);
+      }
+      const initial = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+      const wasDisabled = button.disabled;
+      const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });
+      const title = domEl("strong", { text: `대상 확인: ${target}` });
+      const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}${isLiveDataMode() ? "" : " Sample 시연이며 실제 원장·리소스는 변경하지 않습니다."}` });
+      const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", text: "확인 후 요청" });
+      const cancel = domEl("button", { type: "button", className: "cs-btn", text: "취소" });
+      setOpsActionHint(proceed, "write", impact);
+      const actions = domEl("div", { className: "adv-inline-confirm-actions" }, proceed, cancel);
+      bar.append(domEl("div", { className: "adv-inline-confirm-head" }, title, actions), description);
+      button.parentElement.insertAdjacentElement("afterend", bar);
+      button.disabled = true;
+      opsPendingConfirms.add(button);
+      opsPendingConfirmScopes.add(scope);
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (approved, notice = "") => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          scope.removeEventListener("input", invalidate);
+          scope.removeEventListener("change", invalidate);
+          window.removeEventListener("fdai:panelchange", invalidate);
+          window.removeEventListener("fdai:data-mode-change", invalidate);
+          window.removeEventListener("popstate", invalidate);
+          document.removeEventListener("keydown", cancelOnEscape);
+          bar.remove();
+          opsPendingConfirms.delete(button);
+          opsPendingConfirmScopes.delete(scope);
+          button.disabled = wasDisabled;
+          if (notice) showToast(notice);
+          if (button.isConnected) button.focus();
+          resolve(approved);
+        };
+        const invalidate = () => finish(false, "입력·대상·모드가 변경되어 확인을 취소했습니다.");
+        const cancelOnEscape = (event) => { if (event.key === "Escape") finish(false); };
+        const timer = setTimeout(() => finish(false, "확인 유효 시간이 지났습니다. 대상을 다시 확인해 주세요."), 120000);
+        scope.addEventListener("input", invalidate);
+        scope.addEventListener("change", invalidate);
+        window.addEventListener("fdai:panelchange", invalidate);
+        window.addEventListener("fdai:data-mode-change", invalidate);
+        window.addEventListener("popstate", invalidate);
+        document.addEventListener("keydown", cancelOnEscape);
+        cancel.addEventListener("click", () => finish(false));
+        proceed.addEventListener("click", () => {
+          const current = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+          if (!button.isConnected || button.closest("[hidden]") || panel?.hidden || current !== initial) {
+            finish(false, "대상이나 입력이 변경되었습니다. 다시 확인해 주세요.");
+            return;
+          }
+          finish(true);
+        });
+        proceed.focus();
+      });
+    }
+
+    function createOpsCodeBlock(source, lang, title) {
+      if (window.fdaiCodeHighlight?.createBlock) return window.fdaiCodeHighlight.createBlock(source, lang, { title });
+      return domEl("div", null, domEl("p", { text: "구문 표시기 미연결: 원본 코드만 표시합니다." }), domEl("pre", { text: source }));
+    }
+
+    function enhanceOpsPresentation(root) {
+      if (!root?.querySelectorAll) return;
+      const highlighter = window.fdaiCodeHighlight;
+      if (highlighter?.paint) {
+        root.querySelectorAll("pre, .cs-source-code, .diff-line-del, .diff-line-add").forEach((node) => {
+          if (node.closest(".cs-code-block") && (node.dataset.hlDone === "1" || node.classList.contains("ed-hl"))) return;
+          const source = node.textContent || "";
+          if (!source || opsPaintedCode.get(node) === source) return;
+          const hint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
+            || (node.matches(".diff-line-del, .diff-line-add") ? "diff" : "");
+          if (node.tagName === "PRE") {
+            const code = domEl("code");
+            highlighter.paint(code, source, hint);
+            node.replaceChildren(code);
+            node.classList.add("cs-code-pre", "ed-hl");
+            node.dataset.hlDone = "1";
+          } else {
+            highlighter.paint(node, source, hint);
+            node.classList.add("ed-hl");
+          }
+          opsPaintedCode.set(node, source);
+        });
+      }
+      root.querySelectorAll("button").forEach((button) => {
+        if (!button.hasAttribute("data-ops-action-kind") && !button.hasAttribute("data-ut-body")) {
+          setOpsActionHint(button, "read", "화면 보기·필터·복사·초안 검토 기능입니다. 클릭해도 실제 리소스를 즉시 변경하지 않습니다.");
+        }
+      });
+    }
+
+    window.fdaiOpsSafety = { confirm: confirmOpsAction, hint: setOpsActionHint, isLiveMode: isLiveDataMode };
+
+    function openDetailDrawer(title, meta, facts, body, opts = {}) {
+      const primaryFacts = [];
+      const techFacts = Array.isArray(opts.techFacts) ? [...opts.techFacts] : [];
+      const hasExplicitTech = Array.isArray(opts.techFacts) && opts.techFacts.length > 0;
+      (facts || []).forEach(([k, v]) => {
+        const isTech = /식별자|원본|해시|sha256|다이제스트|시퀀스|멱등|리비전|키|ID|URI|correlation/i.test(String(k || ""));
+        if (isTech && !hasExplicitTech) techFacts.push([k, v]);
+        else primaryFacts.push([k, v]);
+      });
+      const itemId = opts.itemId ? String(opts.itemId).trim() : "";
+      if (itemId) reflectSelectedItemUrl(itemId);
+      const footerLinks = Array.isArray(opts.footerLinks) && opts.footerLinks.length
+        ? opts.footerLinks
+        : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", itemId || undefined) }];
+
+      if (typeof window.fdaiOpenFloatingDrawer === "function") {
+        window.fdaiOpenFloatingDrawer({
+          title,
+          subtitle: meta,
+          badgeText: opts.badgeText || "운영 상세",
+          badgeTone: opts.badgeTone || "live",
+          body,
+          facts: primaryFacts,
+          techFacts,
+          itemId: itemId || undefined,
+          footerLinks,
+          askChatPrompt: opts.askChatPrompt || `${title} 항목의 현재 상태와 권장 조치를 쉽게 설명해 줘.`,
+        });
+        return;
+      }
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      const t = document.getElementById("fdaiDrawerTitle");
+      const m = document.getElementById("fdaiDrawerMeta");
+      const b = document.getElementById("fdaiDrawerBody");
+      const f = document.getElementById("fdaiDrawerFacts");
+      if (t) t.textContent = title;
+      if (m) m.textContent = meta;
+      if (b) {
+        b.className = body ? "drawer-summary-card" : "drawer-desc";
+        b.textContent = body || "";
+      }
+      if (f) {
+        const nodes = [];
+        const grid = mkKvGrid(primaryFacts);
+        if (grid) nodes.push(grid);
+        const tech = mkTechDetails(techFacts);
+        if (tech) nodes.push(tech);
+        f.replaceChildren(...nodes);
+      }
+      if (bd) bd.hidden = false;
+      document.getElementById("fdaiDrawerClose")?.focus();
+    }
+
+    const closeLegacyDrawer = () => {
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (bd) bd.hidden = true;
+    };
+    document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeLegacyDrawer);
+    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeLegacyDrawer);
+    document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (ev) => {
+      if (ev.target === ev.currentTarget) closeLegacyDrawer();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        const bd = document.getElementById("fdaiDrawerBackdrop");
+        if (bd && !bd.hidden) closeLegacyDrawer();
+        if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
+      }
+    });
+    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
+      closeLegacyDrawer();
+      openChatWithPrompt(`${document.getElementById("fdaiDrawerTitle")?.textContent || "선택 항목"}의 현재 상태와 권장 조치를 설명해 줘.`);
+    });
+
+    /* ---------------- 1. LIVE: GitHub-Style Fine-Grained Heatmap (48 cols × 10px) ---------------- */
+    const HM_DAYS = ["월", "화", "수", "목", "금", "토", "일"];
+    const HM_DAY_SUBMINS = ["+00m", "+05m", "+10m", "+15m", "+20m", "+25m"];
+    const HM_SLOTS_48 = Array.from({ length: 48 }, (_, i) => {
+      const h = Math.floor(i / 2);
+      const m = (i % 2) * 30;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    });
+    const hmGrid = document.getElementById("liveHeatmapGrid");
+    const hmReadout = document.getElementById("liveHeatmapReadout");
+    let liveHeatmapRange = "week";
+    let liveHeatmapState = {
+      isLive: false,
+      weekBuckets: null,
+      dayBuckets: null,
+      topTarget: null,
+      anchorAt: "",
+      emptyMessage: "",
+    };
+
+    function sampleHmCount(range, r, c) {
+      const hour = Math.floor(c / 2);
+      if (range === "day") {
+        const peak = (hour >= 9 && hour <= 19) ? 2 : (hour >= 6 && hour <= 22 ? 1 : 0);
+        const wave = ((r * 13 + c * 7) % 11);
+        if (peak === 0 && wave < 7) return 0;
+        return Math.max(0, peak * 4 + (wave - 4) * 2);
+      }
+      const isWknd = r >= 5;
+      const work = (!isWknd && hour >= 9 && hour <= 19) ? 3 : (hour >= 7 && hour <= 21 ? 1 : 0);
+      const wave = ((r * 11 + c * 5) % 12);
+      if (work === 0 && wave < 7) return 0;
+      return Math.max(0, work * 8 + (wave - 4) * 4);
+    }
+
+    function computeGhLevel(total, maxTotal) {
+      if (total <= 0 || maxTotal <= 0) return 0;
+      if (maxTotal <= 4) return Math.min(4, total);
+      const ratio = Math.log1p(total) / Math.log1p(maxTotal);
+      if (ratio <= 0.25) return 1;
+      if (ratio <= 0.52) return 2;
+      if (ratio <= 0.78) return 3;
+      return 4;
+    }
+
+    function renderLiveHeatmap(liveBuckets, topTarget, opts = {}) {
+      if (!hmGrid) return;
+      const isLiveData = Array.isArray(liveBuckets);
+      liveHeatmapState = {
+        isLive: isLiveData,
+        weekBuckets: isLiveData ? liveBuckets : null,
+        dayBuckets: isLiveData && Array.isArray(opts.dayBuckets) ? opts.dayBuckets : (isLiveData ? liveHeatmapState.dayBuckets : null),
+        topTarget: topTarget ?? liveHeatmapState.topTarget,
+        anchorAt: opts.anchorAt != null ? opts.anchorAt : (isLiveData ? liveHeatmapState.anchorAt : ""),
+        latestEventAt: opts.latestEventAt != null ? opts.latestEventAt : (isLiveData ? liveHeatmapState.latestEventAt : ""),
+        emptyMessage: opts.emptyMessage || "",
+      };
+
+      const range = liveHeatmapRange === "day" ? "day" : "week";
+      const tzLabel = localTzLabel();
+      const stepMs = range === "day" ? 300000 : 1800000; /* 5m or 30m */
+      const rowCount = range === "day" ? 6 : 7;          /* 6x4h=24h or 7x24h=7d */
+      const colCount = 48;
+      const parsedAnchor = liveHeatmapState.anchorAt ? Date.parse(liveHeatmapState.anchorAt) : NaN;
+      const nowMs = Number.isFinite(parsedAnchor) && Math.abs(Date.now() - parsedAnchor) < 300000
+        ? parsedAnchor
+        : Date.now();
+      const nowSlotStartMs = Math.floor(nowMs / stepMs) * stepMs;
+      liveHeatmapLastNowSlotMs = nowSlotStartMs;
+
+      const hmTitleEl = document.getElementById("liveHeatmapTitle");
+      const hmDescEl = document.getElementById("liveHeatmapDesc");
+      const hmBadgeEl = document.getElementById("liveHeatmapBadge");
+      const hmSummaryEl = document.getElementById("liveHeatmapSummaryText");
+
+      document.querySelectorAll("[data-hm-range]").forEach((btn) => {
+        const on = btn.getAttribute("data-hm-range") === range;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+
+      const bucketByEpoch = new Map();
+      let maxTotal = 0;
+      let sumTotal = 0;
+      let activeCells = 0;
+      const windowStartMs = nowSlotStartMs - (rowCount * colCount - 1) * stepMs;
+      const windowEndMs = nowSlotStartMs + stepMs;
+
+      if (isLiveData) {
+        const sourceList = range === "day"
+          ? (Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [])
+          : liveBuckets;
+        sourceList.forEach((b) => {
+          if (!b || !b.slot_utc) return;
+          const tMs = Date.parse(String(b.slot_utc));
+          if (!Number.isFinite(tMs)) return;
+          const slotKey = Math.floor(tMs / stepMs) * stepMs;
+          if (slotKey < windowStartMs || slotKey >= windowEndMs) return;
+          const prev = bucketByEpoch.get(slotKey) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+          prev.total += Number(b.total) || 0;
+          prev.shadow += Number(b.shadow) || 0;
+          prev.hil += Number(b.hil) || 0;
+          prev.deny += Number(b.deny) || 0;
+          if (prev.total > maxTotal) maxTotal = prev.total;
+          sumTotal += Number(b.total) || 0;
+          bucketByEpoch.set(slotKey, prev);
+        });
+        activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
+      } else {
+        for (let r = 0; r < rowCount; r += 1) {
+          for (let c = 0; c < colCount; c += 1) {
+            const cnt = sampleHmCount(range, r, c);
+            if (cnt > 0) activeCells += 1;
+            if (cnt > maxTotal) maxTotal = cnt;
+            sumTotal += cnt;
+          }
+        }
+      }
+
+      const fmtClock = (ms) => {
+        const d = new Date(ms);
+        return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      };
+      const fmtDayDow = (ms) => {
+        const d = new Date(ms);
+        const dowKo = ["일", "월", "화", "수", "목", "금", "토"][d.getDay()];
+        return `${d.getMonth() + 1}/${d.getDate()} ${dowKo}`;
+      };
+      const nowSlotEndTxt = fmtClock(nowSlotStartMs + stepMs);
+      const nowSlotStartTxt = fmtClock(nowSlotStartMs);
+
+      const hasActiveData = sumTotal > 0;
+      if (hmTitleEl) {
+        hmTitleEl.textContent = range === "day"
+          ? `운영 활동 밀도 · 최근 24시간 (5분 · ${tzLabel})`
+          : `운영 활동 밀도 · 최근 7일 (30분 · ${tzLabel})`;
+      }
+      if (hmDescEl) {
+        hmDescEl.textContent = isLiveData
+          ? (range === "day"
+              ? `현재(${nowSlotStartTxt}–${nowSlotEndTxt}) 기준 롤링 24시간(288칸) · 우하단 마지막 칸이 현재 구간입니다.`
+              : `현재(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 롤링 7일(336칸) · 우하단 마지막 칸이 현재 구간입니다.`)
+          : "Sample 시연 데이터 · 우하단 마지막 칸이 현재 시각 기준입니다.";
+      }
+      if (hmBadgeEl) {
+        hmBadgeEl.className = `cs-badge tone-${!isLiveData ? "human" : (hasActiveData ? "live" : "neutral")}`;
+        hmBadgeEl.replaceChildren(
+          domEl("span", { className: "cs-dot" }),
+          document.createTextNode(!isLiveData ? "Sample" : (hasActiveData ? `${tzLabel} 현재 기준` : `${tzLabel} 최근 0건`))
+        );
+      }
+      if (hmSummaryEl) {
+        const unitTxt = range === "day" ? "최근 24시간 · 5분 단위(288칸)" : "최근 7일 · 30분 단위(336칸)";
+        const lastDbNote = isLiveData && !hasActiveData && liveHeatmapState.latestEventAt
+          ? ` · 마지막 DB 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
+          : ` · 마지막 칸 현재 ${nowSlotStartTxt}–${nowSlotEndTxt}`;
+        hmSummaryEl.textContent = isLiveData
+          ? (hasActiveData ? `${unitTxt} · 활성 ${activeCells}칸 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`)
+          : `${unitTxt} · 시연 총 ${sumTotal.toLocaleString()}건 · 마지막 칸 현재 ${nowSlotStartTxt}`;
+      }
+
+      const peakTarget = isLiveData ? (topTarget || "—") : "prod-aks-02";
+      const frag = document.createDocumentFragment();
+      /* Top X-axis header: 8 groups of 6 columns = 48 columns, right edge aligned to NOW */
+      frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
+      for (let g = 0; g < 8; g += 1) {
+        const c = g * 6;
+        const isLastGroup = g === 7;
+        const lastRowSlotMs = nowSlotStartMs - (colCount - 1 - c) * stepMs;
+        const lblText = isLastGroup
+          ? `현재 ${nowSlotStartTxt}`
+          : (range === "day" ? `+${g * 30}m` : fmtClock(lastRowSlotMs));
+        frag.appendChild(domEl("span", {
+          className: `ops-hm-col-lbl${isLastGroup ? " is-now-lbl" : ""}`,
+          style: "grid-column:span 6",
+          text: lblText,
+        }));
+      }
+
+      let bestReadout = null;
+      let nowReadout = null;
+      for (let r = 0; r < rowCount; r += 1) {
+        const rowStartSlotMs = nowSlotStartMs - ((rowCount - 1 - r) * colCount + (colCount - 1)) * stepMs;
+        const rowEndSlotMs = rowStartSlotMs + (colCount - 1) * stepMs;
+        const isLastRow = r === rowCount - 1;
+        const rowLbl = range === "day"
+          ? fmtClock(rowStartSlotMs)
+          : (isLastRow ? "오늘" : fmtDayDow(rowEndSlotMs));
+        frag.appendChild(domEl("span", {
+          className: `ops-hm-row-lbl${isLastRow ? " is-today-lbl" : ""}`,
+          text: rowLbl,
+        }));
+
+        for (let c = 0; c < colCount; c += 1) {
+          const slotMs = rowStartSlotMs + c * stepMs;
+          const isNowCell = isLastRow && c === colCount - 1;
+          let total = 0;
+          let hil = 0;
+          let deny = 0;
+          let auto = 0;
+
+          if (isLiveData) {
+            const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+            total = entry.total;
+            hil = entry.hil;
+            deny = entry.deny;
+            auto = Math.max(0, total - hil - deny);
+          } else {
+            total = sampleHmCount(range, r, c);
+            hil = total >= 18 ? Math.max(1, Math.floor(total / 12)) : 0;
+            deny = total >= 28 ? 1 : 0;
+            auto = Math.max(0, total - hil - deny);
+          }
+
+          const lv = computeGhLevel(total, maxTotal);
+          const slotRangeTxt = `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}–${fmtClock(slotMs + stepMs)}`;
+          const nowPrefix = isNowCell ? "[현재 구간] " : "";
+          const label = `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny})`;
+          const utTitle = `${nowPrefix}${slotRangeTxt} (${tzLabel})`;
+          const utVal = `총 ${total.toLocaleString()}건`;
+          const utMeta = `관측/자동 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "—" ? ` · ${peakTarget}` : ""}`;
+          const utTone = deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral"));
+
+          if (!bestReadout || total > bestReadout.total) {
+            bestReadout = { total, label, peak: peakTarget };
+          }
+          if (isNowCell) {
+            nowReadout = { total, label, peak: peakTarget };
+          }
+
+          const btn = domEl("div", {
+            className: `hm-cell-btn hm-gh-${lv}${isNowCell ? " is-now" : ""}`,
+            attrs: {
+              role: "gridcell",
+              tabindex: isNowCell ? "0" : "-1",
+              "data-hm-label": label,
+              "data-hm-peak": peakTarget || "—",
+              "data-hm-now": isNowCell ? "1" : "",
+              "data-ut-title": utTitle,
+              "data-ut-val": utVal,
+              "data-ut-meta": utMeta,
+              "data-ut-tone": utTone,
+              "aria-label": label,
+            },
+          });
+          frag.appendChild(btn);
+        }
+      }
+
+      hmGrid.replaceChildren(frag);
+      if (!hmGrid.dataset.delegatedBound) {
+        hmGrid.dataset.delegatedBound = "1";
+        let hmTipRaf = 0;
+        let lastSelectedCell = null;
+        const activateHmCell = (cell, ev) => {
+          if (!cell) return;
+          if (lastSelectedCell && lastSelectedCell !== cell) lastSelectedCell.classList.remove("is-selected");
+          cell.classList.add("is-selected");
+          lastSelectedCell = cell;
+          const lbl = cell.getAttribute("data-hm-label") || "";
+          const pk = cell.getAttribute("data-hm-peak") || "—";
+          if (hmReadout && lbl) {
+            hmReadout.replaceChildren(
+              domEl("span", null, domEl("strong", { text: lbl })),
+              domEl("span", { className: "ops-mono", text: `주요 대상: ${pk}` })
+            );
+          }
+          if (window.fdaiTip) {
+            const clientX = ev && typeof ev.clientX === "number" ? ev.clientX : 0;
+            const clientY = ev && typeof ev.clientY === "number" ? ev.clientY : 0;
+            if (hmTipRaf) cancelAnimationFrame(hmTipRaf);
+            hmTipRaf = requestAnimationFrame(() => {
+              hmTipRaf = 0;
+              if (!cell.isConnected) return;
+              const rect = cell.getBoundingClientRect();
+              window.fdaiTip.show({
+                title: cell.getAttribute("data-ut-title") || "",
+                val: cell.getAttribute("data-ut-val") || "",
+                meta: cell.getAttribute("data-ut-meta") || "",
+                tone: cell.getAttribute("data-ut-tone") || "neutral",
+                x: clientX > 0 ? clientX : rect.left + rect.width / 2,
+                y: clientY > 0 ? clientY : rect.top,
+              });
+            });
+          }
+        };
+        hmGrid.addEventListener("mouseover", (ev) => {
+          const cell = ev.target instanceof Element ? ev.target.closest(".hm-cell-btn") : null;
+          if (cell) activateHmCell(cell, ev);
+        }, { passive: true });
+        hmGrid.addEventListener("focusin", (ev) => {
+          const cell = ev.target instanceof Element ? ev.target.closest(".hm-cell-btn") : null;
+          if (cell) activateHmCell(cell, ev);
+        });
+        hmGrid.addEventListener("click", (ev) => {
+          const cell = ev.target instanceof Element ? ev.target.closest(".hm-cell-btn") : null;
+          if (cell) activateHmCell(cell, ev);
+        });
+        hmGrid.addEventListener("keydown", (ev) => {
+          if (ev.key !== "Enter" && ev.key !== " ") return;
+          const cell = ev.target instanceof Element ? ev.target.closest(".hm-cell-btn") : null;
+          if (cell) {
+            ev.preventDefault();
+            activateHmCell(cell, ev);
+          }
+        });
+        hmGrid.addEventListener("mouseleave", () => {
+          if (hmTipRaf) { cancelAnimationFrame(hmTipRaf); hmTipRaf = 0; }
+          window.fdaiTip?.hide?.();
+        }, { passive: true });
+        hmGrid.addEventListener("focusout", (ev) => {
+          if (!hmGrid.contains(ev.relatedTarget)) window.fdaiTip?.hide?.();
+        });
+      }
+      if (hmReadout) {
+        if (isLiveData && !hasActiveData) {
+          const emptyMsg = range === "day" && liveHeatmapState.latestEventAt
+            ? `최근 24시간 신규 활동 0건 · 마지막 DB 기록 ${formatEventClockWithDate(liveHeatmapState.latestEventAt)} (${formatEventFreshnessKo(liveHeatmapState.latestEventAt)})`
+            : (opts.emptyMessage || `현재(${nowSlotStartTxt}) 기준 수집된 운영 활동 이력이 없습니다 (0건)`);
+          const actionNode = range === "day" && Array.isArray(liveHeatmapState.weekBuckets) && liveHeatmapState.weekBuckets.length
+            ? domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                text: "최근 7일 활동 보기 →",
+                on: {
+                  click: () => {
+                    liveHeatmapRange = "week";
+                    renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
+                      dayBuckets: liveHeatmapState.dayBuckets || [],
+                      anchorAt: liveHeatmapState.anchorAt,
+                      latestEventAt: liveHeatmapState.latestEventAt,
+                      emptyMessage: liveHeatmapState.emptyMessage,
+                    });
+                  },
+                },
+              })
+            : domEl("span", { className: "ops-mono", text: `현재 구간: ${nowSlotStartTxt}–${nowSlotEndTxt}` });
+          hmReadout.replaceChildren(
+            domEl("span", null, domEl("strong", { text: emptyMsg })),
+            actionNode
+          );
+        } else if (bestReadout && bestReadout.total > 0) {
+          hmReadout.replaceChildren(
+            domEl("span", null, domEl("strong", { text: bestReadout.label })),
+            domEl("span", { className: "ops-mono", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "—"}` })
+          );
+        } else if (nowReadout) {
+          hmReadout.replaceChildren(
+            domEl("span", null, domEl("strong", { text: nowReadout.label })),
+            domEl("span", { className: "ops-mono", text: `주요 대상: ${nowReadout.peak || "—"}` })
+          );
+        }
+      }
+    }
+
+    document.querySelectorAll("[data-hm-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextRange = btn.getAttribute("data-hm-range") === "day" ? "day" : "week";
+        if (liveHeatmapRange === nextRange) return;
+        liveHeatmapRange = nextRange;
+        if (liveHeatmapState.isLive) {
+          renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
+            dayBuckets: liveHeatmapState.dayBuckets || [],
+            anchorAt: liveHeatmapState.anchorAt,
+            latestEventAt: liveHeatmapState.latestEventAt,
+            emptyMessage: liveHeatmapState.emptyMessage,
+          });
+        } else {
+          renderLiveHeatmap(null, null);
+        }
+        shimmerBorder(hmGrid, 900);
+      });
+    });
+    /* deferred via registerPanelRenderer("live") (Wave 4 R040) */
+
+    const LIVE_TILES = [
+      { id: "evt-9917", kind: "control", filter: "hil", sub: "prod-core-kr", tier: "T1", mode: "A3-H · SHADOW", tone: "human", status: "승인 요청", title: "ops.scale-connection-pool", target: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", agent: "Var", agentIcon: "/agent-icons/var.svg", stage: 3, reason: "연결 풀 92% 포화 및 p95 응답 1.8초 초과" },
+      { id: "evt-9928", kind: "control", filter: "control", sub: "prod-core-kr", tier: "T0", mode: "A2 · ENFORCE", tone: "live", status: "자동 처리 완료", title: "ops.flush-cache", target: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", agent: "Odin", agentIcon: "/agent-icons/odin.svg", stage: 5, reason: "일시적 캐시 지연(142ms) 감지 후 회복 확인" },
+      { id: "evt-9921", kind: "control", filter: "deny", sub: "sec-shared-hub", tier: "T2", mode: "A4 · 차단", tone: "sec", status: "정책 차단", title: "net.allow-public-ip", target: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", agent: "Forseti", agentIcon: "/agent-icons/forseti.svg", stage: 4, reason: "Key Vault 공용 네트워크 노출 금지 정책 위반" },
+      { id: "evt-9904", kind: "control", filter: "control", sub: "prod-core-kr", tier: "T1", mode: "A1 · 조사", tone: "sre", status: "원인 조사 중", title: "ops.inspect-oom-pod", target: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Mimir", agentIcon: "/agent-icons/mimir.svg", stage: 2, reason: "결제 파드 OOMKill 10분 내 4회 반복" },
+      { id: "obs-410", kind: "source", filter: "source", sub: "prod-core-kr", tier: "관측", mode: "READ-ONLY", tone: "live", status: "측정 완료 (142건)", title: "AKS 파드 상태 원천 관측", target: "prod-core-kr / prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", agent: "Huginn", agentIcon: "/agent-icons/huginn.svg", stage: 5, reason: "클러스터 파드 142개 정상 수집 완료" },
+      { id: "obs-408", kind: "source", filter: "source", sub: "prod-data-platform", tier: "관측", mode: "READ-ONLY", tone: "neutral", status: "미수집 (지연)", title: "WAF 진단 로그 원천 관측", target: "prod-data-platform / afd-edge-kr", icon: "/azure-icons/waf-policy.svg", agent: "Heimdall", agentIcon: "/agent-icons/heimdall.svg", stage: 2, reason: "진단 로그 스트림 42초 지연 · 0 대체 금지" },
+    ];
+    let liveFilter = "all";
+    let currentSub = "all";
+    let liveTilesExpanded = false;
+    const LIVE_TILE_INITIAL_LIMIT = 6;
+    function renderLiveTiles() {
+      const wall = document.getElementById("liveTileWall");
+      if (!wall) return;
+      const rows = LIVE_TILES.filter((item) => {
+        const subOk = matchesSub(item.sub);
+        const fOk = liveFilter === "all" || item.kind === liveFilter || item.filter === liveFilter;
+        return subOk && fOk;
+      });
+      if (!rows.length) {
+        const emptyMsg = !LIVE_TILES.length && isLiveDataMode()
+          ? "수집된 실시간 제어 루프·원천 관측 이벤트가 없습니다."
+          : "선택한 필터·구독 조건에 일치하는 실시간 항목이 없습니다.";
+        const resetBtn = LIVE_TILES.length
+          ? domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              id: "liveResetTiles",
+              text: "필터 초기화",
+              attrs: { "data-no-float-open": "true" },
+              on: {
+                click: () => {
+                  liveFilter = "all";
+                  currentSub = "all";
+                  const subSel = document.getElementById("opsSubFilter");
+                  if (subSel) subSel.value = "all";
+                  document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-live-filter") === "all"));
+                  renderLiveTiles();
+                  showToast("실시간 모니터링 필터를 초기화했습니다.");
+                },
+              },
+            })
+          : null;
+        wall.replaceChildren(domEl("div", { className: "cs-empty-state ops-wb-empty", style: "grid-column:1/-1" }, domEl("span", { text: emptyMsg }), resetBtn));
+        return;
+      }
+      const visibleRows = liveTilesExpanded ? rows : rows.slice(0, LIVE_TILE_INITIAL_LIMIT);
+      const frag = document.createDocumentFragment();
+      visibleRows.forEach((t) => {
+        const tone = safeTone(t.tone);
+        const stage = Math.max(1, Math.min(5, Number(t.stage) || 1));
+        const tileTitle = t.humanTitle || t.title;
+        const tileBtn = domEl(
+          "button",
+          {
+            type: "button",
+            className: "ops-tile",
+            attrs: { "data-tile-id": t.id },
+          },
+          domEl(
+            "div",
+            { className: "ops-tile-head" },
+            domEl("span", { className: "ops-tile-tier-txt", text: `${t.tier} · ${hCleanParens(t.mode)}` }),
+            mkStatusInline(tone, t.status, true)
+          ),
+          domEl("div", { className: "ops-inline-flex" }, mkIcon(t.icon, "ops-ico", "/azure-icons/monitor.svg"), domEl("span", { className: "ops-tile-title", text: tileTitle, attrs: { title: tileTitle } })),
+          domEl("div", { className: "ops-muted", text: `${t.targetHuman || t.target} · ${t.reason}`, attrs: { title: `${t.targetHuman || t.target} · ${t.reason}` } }),
+          domEl(
+            "div",
+            { className: "ops-tile-meta" },
+            domEl("span", { className: "ops-inline-flex" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), hActor(t.agent)),
+            domEl(
+              "span",
+              { className: "ops-inline-flex" },
+              isLiveDataMode() && t.eventAt
+                ? domEl("span", {
+                    className: "ops-tile-freshness",
+                    attrs: { "data-event-ts": String(t.eventAt) },
+                    text: `${formatEventClockWithDate(t.eventAt)} (${formatEventFreshnessKo(t.eventAt)})`,
+                  })
+                : null,
+              domEl("span", { className: "ops-mono ops-muted", attrs: { "aria-label": `단계 진행 ${stage}/5` }, text: `${stage}/5` })
+            )
+          ),
+          domEl("div", { className: "ops-meter-track" }, domEl("div", { className: `ops-meter-fill ${tone === "live" ? "" : "is-" + tone}`, style: `width:${stage * 20}%` }))
+        );
+        frag.appendChild(tileBtn);
+      });
+      if (rows.length > LIVE_TILE_INITIAL_LIMIT) {
+        const rem = rows.length - LIVE_TILE_INITIAL_LIMIT;
+        frag.appendChild(
+          domEl(
+            "div",
+            { className: "ops-more-row" },
+            domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              id: "liveTileExpandBtn",
+              text: liveTilesExpanded ? `상위 ${LIVE_TILE_INITIAL_LIMIT}건만 보기` : `나머지 ${rem}건 모두 펼치기 (전체 ${rows.length}건)`,
+            })
+          )
+        );
+      }
+      wall.replaceChildren(frag);
+      if (!wall.dataset.delegatedBound) {
+        wall.dataset.delegatedBound = "1";
+        wall.addEventListener("click", (ev) => {
+          if (!(ev.target instanceof Element)) return;
+          if (ev.target.closest("#liveTileExpandBtn")) {
+            liveTilesExpanded = !liveTilesExpanded;
+            renderLiveTiles();
+            return;
+          }
+          const btn = ev.target.closest("[data-tile-id]");
+          if (!btn) return;
+          const tid = btn.getAttribute("data-tile-id");
+          const t = LIVE_TILES.find((x) => x.id === tid);
+          if (!t) return;
+          const tone = safeTone(t.tone);
+          const tileTitle = t.humanTitle || t.title;
+          clearDeepLinkNotFound("live");
+          const jumpLinks = t.filter === "hil"
+            ? [{ label: "승인 요청에서 보기 →", href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
+            : t.kind === "control"
+              ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }]
+              : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
+          openDetailDrawer(
+            tileTitle,
+            `담당 ${hActor(t.agent)} · ${hCleanParens(t.mode)}`,
+            [
+              ["대상 리소스", t.targetHuman || t.target],
+              ["현재 상태", t.status],
+              ["처리 계층", t.tier],
+              ["권한 모드", hCleanParens(t.mode)],
+              ["단계 진행", `${t.stage} / 5`],
+              ["구독 범위", hSub(t.sub || "—")],
+            ],
+            `${t.reason} — 조회 전용 화면이며 모든 운영 변경은 승인 요청과 7대 안전장치를 거쳐 격리 실행됩니다.`,
+            {
+              itemId: t.id,
+              badgeText: t.status,
+              badgeTone: tone,
+              techFacts: [
+                ["항목 ID", t.id],
+                ["원본 식별자", t.rawId || t.id],
+                ["원본 조치/유형", t.rawAction || t.title],
+                ["원본 대상", t.rawTarget || t.target],
+              ],
+              footerLinks: jumpLinks,
+            }
+          );
+        });
+      }
+    }
+    document.querySelectorAll("[data-live-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        liveFilter = btn.getAttribute("data-live-filter") || "all";
+        document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        renderLiveTiles();
+      });
+    });
+    const savedLiveView = loadOpsViewPref("liveTileView", "flow");
+    if (savedLiveView === "queue") {
+      document.getElementById("liveTileWall")?.setAttribute("data-view", "queue");
+      document.querySelectorAll("[data-live-view]").forEach((b) => {
+        const on = b.getAttribute("data-live-view") === "queue";
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+    }
+    document.querySelectorAll("[data-live-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const v = btn.getAttribute("data-live-view") || "flow";
+        saveOpsViewPref("liveTileView", v);
+        document.querySelectorAll("[data-live-view]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        document.getElementById("liveTileWall")?.setAttribute("data-view", v);
+      });
+    });
+    document.getElementById("liveTickerToggle")?.addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const list = document.getElementById("liveTickerList");
+      const open = btn.getAttribute("aria-expanded") === "true";
+      btn.setAttribute("aria-expanded", String(!open));
+      btn.textContent = open ? "펼치기" : "접기";
+      if (list) list.hidden = open;
+    });
+    /* deferred via registerPanelRenderer("live") (Wave 4 R040) */
+
+    /* ---------------- 2. GPU RACK MATRIX ---------------- */
+    const GPU_NODES = [
+      { id: "gpu-node-kr-01", model: "NVIDIA A100 80GB", sub: "prod-core-kr", connected: true, tone: "sre", status: "고부하 주의", vram: 79.1, vramGiB: "63.3 / 80 GiB", util: 82, temp: 68, power: 312, powerMax: 400, queue: 14, finding: "VRAM 점유 80% 임계 근접 (추론 배치 집중)", pipeline: "Heimdall → 이벤트 버스 → 알림 검증 완료", action: "조치 없음 · 모의 실행 (Shadow) 관찰 중" },
+      { id: "gpu-node-kr-02", model: "NVIDIA A100 80GB", sub: "prod-core-kr", connected: true, tone: "live", status: "정상", vram: 58.0, vramGiB: "46.4 / 80 GiB", util: 61, temp: 61, power: 248, powerMax: 400, queue: 4, finding: "이상 징후 없음", pipeline: "Heimdall → 이벤트 버스 → 정상", action: "최근 24시간 개입 없음" },
+      { id: "gpu-node-kr-03", model: "NVIDIA H100 80GB", sub: "prod-data-platform", connected: true, tone: "live", status: "정상", vram: 44.5, vramGiB: "35.6 / 80 GiB", util: 49, temp: 57, power: 295, powerMax: 700, queue: 2, finding: "이상 징후 없음", pipeline: "Huginn → 이벤트 버스 → 정상", action: "최근 24시간 개입 없음" },
+      { id: "gpu-lab-west-01", model: "NVIDIA A100 80GB", sub: "prod-data-platform", connected: false, tone: "neutral", status: "미연결 (데이터 없음)", vram: null, vramGiB: "데이터 없음 (미수집)", util: null, temp: null, power: null, powerMax: 400, queue: null, finding: "dcgm-exporter 수집기가 아직 연결되지 않았습니다. 미수집 값은 0으로 대체하지 않습니다.", pipeline: "수집기 대기 중 (연결 필요)", action: "초기 설정에서 관측 수집기 연결 필요" },
+    ];
+    let selectedGpuId = GPU_NODES[0].id;
+    function renderGpu() {
+      const grid = document.getElementById("gpuRackGrid");
+      const detail = document.getElementById("gpuDetailPane");
+      if (!grid || !detail) return;
+      const visibleNodes = GPU_NODES.filter((n) => matchesSub(n.sub));
+      if (!visibleNodes.length) {
+        const isLiveEmpty = !GPU_NODES.length && isLiveDataMode();
+        const emptyMsg = isLiveEmpty
+          ? "수집된 GPU 관측 노드가 없습니다 (미측정 · 0 대체 금지)."
+          : `선택한 구독(${currentSub})에 등록된 GPU 노드가 없습니다.`;
+        const resetBtn = GPU_NODES.length
+          ? domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              id: "gpuResetSub",
+              text: "전체 구독 복원",
+              on: {
+                click: () => {
+                  currentSub = "all";
+                  const sel = document.getElementById("opsSubFilter");
+                  if (sel) sel.value = "all";
+                  renderLiveTiles();
+                  renderGpu();
+                  renderIncidents();
+                  renderHilQueue();
+                },
+              },
+            })
+          : null;
+        grid.replaceChildren(domEl("div", { className: "ops-wb-empty", style: "grid-column:1/-1" }, domEl("span", { text: emptyMsg }), resetBtn));
+        replaceInspectorBody(
+          detail,
+          mkEmptyBox(
+            "선택 가능한 GPU 노드 없음",
+            isLiveEmpty
+              ? "GPU 관측 수집기(dcgm-exporter / nvidia-smi)에서 보고된 실시간 데이터가 없습니다. 미수집 값은 0으로 표시하지 않습니다."
+              : "구독 필터를 전체로 복원하거나 초기 설정에서 GPU 수집기를 연결하세요."
+          )
+        );
+        return;
+      }
+      if (!visibleNodes.some((n) => n.id === selectedGpuId)) selectedGpuId = visibleNodes[0].id;
+      const frag = document.createDocumentFragment();
+      visibleNodes.forEach((n) => {
+        const sel = n.id === selectedGpuId ? " is-selected" : "";
+        const tone = safeTone(n.tone);
+        const hasVram = typeof n.vram === "number" && Number.isFinite(n.vram);
+        const hasUtil = typeof n.util === "number" && Number.isFinite(n.util);
+        const hasTemp = typeof n.temp === "number" && Number.isFinite(n.temp);
+        const hasPower = typeof n.power === "number" && Number.isFinite(n.power);
+        const hasPowerMax = typeof n.powerMax === "number" && Number.isFinite(n.powerMax) && n.powerMax > 0;
+        const vramNum = hasVram ? Math.max(0, Math.min(100, n.vram)) : null;
+        const utilNum = hasUtil ? Math.max(0, Math.min(100, n.util)) : null;
+        const tempTxt = hasTemp ? `${n.temp}°C` : "온도 미측정";
+        const powerTxt = hasPower ? (hasPowerMax ? `${n.power}W/${n.powerMax}W` : `${n.power}W`) : "전력 미측정";
+        const queueTxt = typeof n.queue === "number" ? `대기열 ${n.queue}건` : "대기열 미측정";
+
+        const displayName = n.displayName || n.id;
+        const hostLabel = n.hostLabel || n.sub || "—";
+        if (!n.connected) {
+          frag.appendChild(
+            domEl(
+              "button",
+              {
+                type: "button",
+                className: `ops-gpu-node is-unconnected${sel}`,
+                attrs: {
+                  "data-gpu-id": n.id,
+                  "data-ut-title": `${displayName} · 미연결`,
+                  "data-ut-val": "미측정 (0 대체 금지)",
+                  "data-ut-meta": `${n.model} · 수집기 연결 대기`,
+                  "data-ut-tone": "neutral",
+                },
+                on: {
+                  click: (e) => {
+                    selectedGpuId = n.id;
+                    clearDeepLinkNotFound("gpu");
+                    reflectSelectedItemUrl(n.id);
+                    renderGpu();
+                    openInlineInspectorPane(detail, e.currentTarget);
+                  },
+                },
+              },
+              domEl(
+                "div",
+                { className: "ops-tile-head" },
+                domEl("span", { className: "ops-inline-flex" }, mkIcon("/azure-icons/vm-scale-sets.svg", "ops-ico"), domEl("strong", { text: displayName })),
+                mkBadge("neutral", n.status, true)
+              ),
+              domEl("div", { className: "ops-muted", text: `${n.model} · ${hostLabel}` }),
+              mkEmptyBox("데이터 없음 (미수집 · 0 대체 금지)", "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.")
+            )
+          );
+          return;
+        }
+
+        const vramLabel = hasVram ? `${vramNum}% (${n.vramGiB || "—"})` : (n.vramGiB || "미측정");
+        const utilLabel = `${hasUtil ? utilNum + "%" : "미측정"} · ${tempTxt} · ${powerTxt}`;
+        frag.appendChild(
+          domEl(
+            "button",
+            {
+              type: "button",
+              className: `ops-gpu-node${sel}`,
+              attrs: {
+                "data-gpu-id": n.id,
+                "data-ut-title": `${displayName} · ${n.status}`,
+                "data-ut-val": `VRAM ${hasVram ? vramNum + "%" : "미측정"} · GPU ${hasUtil ? utilNum + "%" : "미측정"}`,
+                "data-ut-meta": `${tempTxt} · ${powerTxt} · ${queueTxt}`,
+                "data-ut-tone": tone,
+              },
+              on: {
+                click: (e) => {
+                  selectedGpuId = n.id;
+                  clearDeepLinkNotFound("gpu");
+                  reflectSelectedItemUrl(n.id);
+                  renderGpu();
+                  openInlineInspectorPane(detail, e.currentTarget);
+                },
+              },
+            },
+            domEl(
+              "div",
+              { className: "ops-tile-head" },
+              domEl("span", { className: "ops-inline-flex" }, mkIcon("/azure-icons/vm-scale-sets.svg", "ops-ico"), domEl("strong", { text: displayName })),
+              mkBadge(tone, n.status, true)
+            ),
+            domEl("div", { className: "ops-muted", text: `${n.model} · ${hostLabel}` }),
+            domEl(
+              "div",
+              {
+                className: "ops-gauge-row",
+                attrs: {
+                  "data-ut-title": `${displayName} · VRAM 점유`,
+                  "data-ut-val": vramLabel,
+                  "data-ut-meta": `경고 임계선 85% · 범위 ${hostLabel}`,
+                  "data-ut-tone": hasVram && vramNum >= 75 ? "sre" : (hasVram ? "live" : "neutral"),
+                },
+              },
+              domEl("div", { className: "ops-gauge-head" }, domEl("span", { text: "VRAM 점유 (임계 85%)" }), domEl("strong", { text: vramLabel })),
+              domEl(
+                "div",
+                { className: `ops-meter-track${hasVram ? "" : " cs-track-unmeasured"}` },
+                hasVram ? domEl("div", { className: `ops-meter-fill ${vramNum >= 75 ? "is-sre" : ""}`, style: `width:${vramNum}%` }) : null,
+                domEl("span", { className: "ops-meter-threshold", style: "left:85%" })
+              )
+            ),
+            domEl(
+              "div",
+              {
+                className: "ops-gauge-row",
+                attrs: {
+                  "data-ut-title": `${displayName} · GPU 사용률`,
+                  "data-ut-val": `${hasUtil ? utilNum + "%" : "미측정"} · ${tempTxt}`,
+                  "data-ut-meta": `전력 ${powerTxt} · 임계선 90%`,
+                  "data-ut-tone": hasUtil && utilNum >= 80 ? "sre" : (hasUtil ? "live" : "neutral"),
+                },
+              },
+              domEl("div", { className: "ops-gauge-head" }, domEl("span", { text: "GPU 사용률 · 온도 · 전력" }), domEl("strong", { text: utilLabel })),
+              domEl(
+                "div",
+                { className: `ops-meter-track${hasUtil ? "" : " cs-track-unmeasured"}` },
+                hasUtil ? domEl("div", { className: `ops-meter-fill ${utilNum >= 80 ? "is-sre" : ""}`, style: `width:${utilNum}%` }) : null,
+                domEl("span", { className: "ops-meter-threshold", style: "left:90%" })
+              )
+            )
+          )
+        );
+      });
+      grid.replaceChildren(frag);
+
+      const cur = visibleNodes.find((x) => x.id === selectedGpuId) || visibleNodes[0];
+      const curTone = safeTone(cur.tone);
+      const curTemp = typeof cur.temp === "number" ? `${cur.temp}°C` : "미측정";
+      const curPow = typeof cur.power === "number"
+        ? (typeof cur.powerMax === "number" && cur.powerMax > 0 ? `${cur.power}W / ${cur.powerMax}W` : `${cur.power}W`)
+        : "미측정";
+      const curTempPow = (typeof cur.temp !== "number" && typeof cur.power !== "number") ? "데이터 없음 (미측정)" : `${curTemp} · ${curPow}`;
+
+      const detailChildren = [
+        domEl(
+          "div",
+          { className: "card-head" },
+          domEl("div", null, domEl("h3", { className: "card-title", text: `${cur.displayName || cur.id} · ${cur.model || "GPU"}` }), domEl("p", { className: "card-desc", text: `호스트 ${cur.hostLabel || hRes(cur.sub)}` })),
+          domEl("div", { className: "toolbar-inline" }, mkBadge(curTone, cur.status, true), mkCopyLinkBtn("gpu", cur.id))
+        ),
+        mkSummaryCard(cur.finding || "이상 징후 없이 정상 관측 중입니다."),
+        mkKvGrid([
+          ["VRAM 사용량", cur.vramGiB || "미측정"],
+          ["GPU 사용률", typeof cur.util === "number" ? `${cur.util}%` : "미측정"],
+          ["온도 / 전력", curTempPow],
+          ["추론 대기열", typeof cur.queue === "number" ? `${cur.queue}건` : "미측정"],
+        ]),
+        domEl(
+          "div",
+          { className: "insp-card" },
+          domEl("div", { className: "insp-title", text: "검증 파이프라인 · 권장 조치" }),
+          mkKv("파이프라인", cur.pipeline || "—"),
+          mkKv("권장·조치 증적", cur.action || "—")
+        ),
+        mkTechDetails([
+          ["GPU 식별자", cur.id],
+          ["원본 리소스 참조", cur.rawResourceRef || cur.sub],
+          ["관측 원천", cur.rawSource || "—"],
+          ["저장소 키", cur.rawKey || "—"],
+        ]),
+      ];
+      if (!cur.connected) {
+        detailChildren.push(
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-accent",
+            id: "gpuConnectGuideBtn",
+            text: "수집기(dcgm-exporter) 연결 가이드 열기",
+            on: {
+              click: () => {
+                openDetailDrawer(
+                  "dcgm-exporter 수집기 연결 가이드",
+                  `대상 노드: ${cur.id} · 조회 전용 안내`,
+                  [["1단계", "클러스터에 dcgm-exporter DaemonSet 배포"], ["2단계", "Prometheus / Azure Monitor 스크래핑 연결"], ["3단계", "초기 설정 화면에서 읽기 전용 프로브 재확인"]],
+                  "수집기 연결이 완료되면 60초 이내에 VRAM·온도·전력 지표가 자동 표시됩니다."
+                );
+              },
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn",
+            text: "초기 설정 체크리스트로 이동 →",
+            on: {
+              click: () => {
+                if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("onboarding");
+                else location.hash = "tab=onboarding";
+              },
+            },
+          })
+        );
+      } else {
+        detailChildren.push(
+          domEl("button", {
+            type: "button",
+            className: "cs-btn",
+            text: "이 GPU 노드 추세 AI 질문하기 →",
+            on: { click: () => openChatWithPrompt(`${selectedGpuId} GPU 노드의 실측 추세와 이상 징후를 설명해 줘.`) },
+          })
+        );
+      }
+      replaceInspectorBody(detail, ...detailChildren);
+    }

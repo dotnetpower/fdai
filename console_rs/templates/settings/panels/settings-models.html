@@ -1,0 +1,106 @@
+          <section class="panel-view" data-panel-id="settings-models" data-hub-root="settings-models" data-panel-title="AI 모델" data-panel-summary="T0/T1/T2 라우팅 정책, 승인된 Azure OpenAI 카탈로그 및 기능별 모델 바인딩" hidden>
+            <section class="settings-2col" aria-label="AI 모델 설정 워크벤치">
+              <nav class="settings-nav" aria-label="설정 카테고리">
+                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
+                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-sep" aria-hidden="true"></div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
+              </nav>
+              <div class="settings-body sl-body-wide" data-sl-form-panel="settings-models" data-sl-form-label="AI 모델 설정">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">AI 모델 · 라우팅 및 바인딩 정책</h3>
+                    <p class="card-desc">규칙 우선 처리(T0) · 경량 요약(T1) · 심층 추론(T2) 단계별 AI 모델과 교차 검증 정책을 관리합니다.</p>
+                  </div>
+                  <span class="cs-status-inline tone-live" id="slModelsStatusBadge"><span class="cs-dot"></span>관리 ID 인증 · 비밀키 노출 없음</span>
+                </div>
+                <div class="settings-group">
+                  <div class="insp-title">단계별 AI 라우팅 및 교차 검증 보호 규칙</div>
+                  <div class="cs-stepper sl-tier-stepper" role="list" aria-label="AI 라우팅 3단계 흐름">
+                    <span class="cs-step is-done" role="listitem" data-ut-title="T0 결정론적 규칙·정책" data-ut-body="반복 운영 판단을 AI 호출 없이 규칙·정책 엔진으로 즉시 처리합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>1. T0 규칙 우선</span>
+                    <span class="cs-step-sep" aria-hidden="true">→</span>
+                    <span class="cs-step is-done" role="listitem" data-ut-title="T1 경량 분류·요약" data-ut-body="대화 요약·브리핑·경량 분류에 빠른 Azure OpenAI 배포를 사용합니다." data-ut-tone="live"><span class="sl-a11y-glyph" aria-hidden="true">✓</span>2. T1 경량 내레이터</span>
+                    <span class="cs-step-sep" aria-hidden="true">→</span>
+                    <span class="cs-step is-done" role="listitem" data-ut-title="T2 심층 추론 · 독립 교차 검증" data-ut-body="잔여 모호성만 심층 모델로 추론하고 반드시 다른 공급자 모델이 교차 검증합니다." data-ut-tone="human"><span class="sl-a11y-glyph" aria-hidden="true">◈</span>3. T2 심층 · 교차 검증</span>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="model-policy:deterministic-first" tabindex="0">
+                    <div><strong>결정론적 우선 라우팅 (규칙 우선 · 경량 분류)</strong><div class="wb-item-sub">켜면 규칙으로 풀 수 있는 문제는 AI 호출 없이 즉시 처리하고, 판단이 모호한 사례만 심층 추론(T2)으로 보냅니다.</div></div>
+                    <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="결정론적 우선 라우팅" id="slDeterministicFirstSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="model-policy:mixed-model-verifier" tabindex="0">
+                    <div><strong>심층 추론 독립 교차 검증 강제</strong><div class="wb-item-sub">주 추론 모델과 서로 다른 공급자의 검증 모델이 함께 확인해야 결과를 채택합니다. (해제 불가)</div></div>
+                    <span class="cs-status-inline tone-human" data-ut-title="혼합 모델 교차 검증 규칙" data-ut-body="주 추론 모델과 검증 모델의 공급자가 반드시 달라야 한쪽 모델의 착오를 막을 수 있습니다. 콘솔에서 이 규칙은 끌 수 없습니다." data-ut-tone="human"><span class="cs-dot"></span>고정 보호</span>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="model-policy:t1-narrator" tabindex="0">
+                    <div><strong>대화 내레이터 모델 (경량 요약 · T1)</strong><div class="wb-item-sub">변경 시 다음 채팅 요약과 질문 응답에 선택한 모델 배포가 즉시 사용됩니다.</div></div>
+                    <select class="cs-select" id="slNarratorSelect" aria-label="T1 대화 내레이터 모델" data-sl-control data-initial-value="auto">
+                      <option value="auto" selected>자동 (가장 빠른 정상 배포)</option>
+                      <option value="gpt-4.1-mini-kr">gpt-4.1-mini-kr (Azure OpenAI)</option>
+                      <option value="gpt-4o-ops-kr">gpt-4o-ops-kr (Azure OpenAI)</option>
+                    </select>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="model-policy:t2-pair" tabindex="0" style="flex-wrap:wrap;align-items:flex-start">
+                    <div style="flex:1 1 260px"><strong>심층 추론 · 독립 검증 모델 쌍 (변경 요청 초안 전용)</strong><div class="wb-item-sub" id="slT2PairStatus">공급자 분리 충족: openai ≠ anthropic · 콘솔에서 직접 교체하지 않고 변경 요청 초안으로 반영됩니다.</div></div>
+                    <div class="sl-t2-grid">
+                      <label class="sl-field-stack" for="slT2Primary">
+                        <span>심층 추론 주 모델 (T2)</span>
+                        <select class="cs-select" id="slT2Primary" aria-label="T2 주 추론 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value="openai:gpt-5-reasoning">
+                          <option value="openai:gpt-5-reasoning" selected>Azure OpenAI · gpt-5-reasoning</option>
+                          <option value="openai:gpt-5.4">Azure OpenAI · gpt-5.4</option>
+                          <option value="openai:o3-ops-kr">Azure OpenAI · o3-ops-kr</option>
+                        </select>
+                      </label>
+                      <label class="sl-field-stack" for="slT2Secondary">
+                        <span>독립 교차 검증 모델</span>
+                        <select class="cs-select" id="slT2Secondary" aria-label="T2 독립 검증 모델" aria-describedby="slT2PairStatus" data-sl-control data-t2-pair="true" data-initial-value="anthropic:claude-sonnet-4.5">
+                          <option value="anthropic:claude-sonnet-4.5" selected>Anthropic · claude-sonnet-4.5</option>
+                          <option value="openai:o3-mini-verifier">Azure OpenAI · o3-mini-verifier (동일 공급자)</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="card-head">
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/azure-openai.svg" alt=""><div class="insp-title" id="slModelsCatalogTitle">승인된 Azure OpenAI · 교차 검증 모델 카탈로그 (4종)</div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slValidateT2Btn">교차 검증 규칙 확인</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slCopyT2DraftBtn">변경 요청 초안 복사</button>
+                    </div>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="cs-table" id="slModelsCatalogTable">
+                      <thead><tr><th data-sortable tabindex="0" aria-sort="none">배포 이름</th><th data-sortable tabindex="0" aria-sort="none">공급자 · 단계</th><th data-sortable tabindex="0" aria-sort="none">처리 등급 · 한도</th><th data-sortable="num" tabindex="0" aria-sort="none">응답 / 호출</th><th data-sortable tabindex="0" aria-sort="none">담당 역할</th><th data-sortable tabindex="0" aria-sort="none">상태</th></tr></thead>
+                      <tbody id="slModelsCatalogBody">
+                        <tr class="sl-selectable" data-sl-item-id="model:gpt-4.1-mini-kr" tabindex="0"><td class="cell-strong">대화 내레이터 · 요약 (gpt-4.1-mini-kr)</td><td class="cell-muted">Azure OpenAI · 경량 (T1)</td><td class="cell-mono">글로벌 표준 · 분당 150K 토큰</td><td class="cell-mono">310 ms</td><td>대화 내레이터 · 요약</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:gpt-5-reasoning-kr" tabindex="0"><td class="cell-strong">원인 분석 심층 추론 (gpt-5-reasoning-kr)</td><td class="cell-muted">Azure OpenAI · 심층 주 모델</td><td class="cell-mono">글로벌 표준 · 분당 120K 토큰</td><td class="cell-mono">1,240 ms</td><td>근본 원인 분석</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:claude-sonnet-4.5-verifier" tabindex="0"><td class="cell-strong">독립 교차 검증기 (claude-sonnet-4.5-verifier)</td><td class="cell-muted">Anthropic · 교차 검증</td><td class="cell-mono">예약 처리량 · 20 단위</td><td class="cell-mono">980 ms</td><td>독립 교차 검증</td><td><span class="cs-status-inline tone-live"><span class="cs-dot"></span>활성</span></td></tr>
+                        <tr class="sl-selectable" data-sl-item-id="model:vision-diagram-extractor" tabindex="0"><td class="cell-strong">아키텍처 이미지 분석 (vision-diagram-extractor)</td><td class="cell-muted">Azure OpenAI · 시각 분석</td><td class="cell-mono">미할당</td><td class="cell-mono">—</td><td>아키텍처 이미지 분석</td><td><span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>미수집</span></td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div class="dirty-bar sl-dirty-sticky" data-sl-dirty-bar hidden>
+                  <div class="sl-dirty-meta">
+                    <span class="cs-badge tone-sre" data-sl-dirty-badge>1건 변경</span>
+                    <span data-sl-dirty-text>저장되지 않은 모델 변경 1건이 있습니다.</span>
+                    <span class="sl-readonly-pill" data-sl-readonly-pill hidden>읽기 전용 모드 · 저장 비활성화됨</span>
+                  </div>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>모델 설정 저장 요청</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>

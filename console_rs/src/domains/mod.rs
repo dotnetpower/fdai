@@ -29,23 +29,15 @@ use crate::{
     AppState,
 };
 
-const TPL_OVERVIEW: &str = include_str!("../../templates/overview.html");
-const TPL_OPERATIONS: &str = include_str!("../../templates/operations.html");
-const TPL_AGENTS: &str = include_str!("../../templates/agents.html");
-const TPL_GOVERNANCE: &str = include_str!("../../templates/governance.html");
-const TPL_EVIDENCE: &str = include_str!("../../templates/evidence.html");
-const TPL_SETTINGS: &str = include_str!("../../templates/settings.html");
-const TPL_LABS: &str = include_str!("../../templates/labs.html");
-
-fn domain_template(domain: &str) -> (&'static str, &'static [&'static str]) {
+fn domain_panel_ids(domain: &str) -> &'static [&'static str] {
     match domain {
-        "overview" => (TPL_OVERVIEW, overview::panel_ids()),
-        "operations" => (TPL_OPERATIONS, operations::panel_ids()),
-        "agents" => (TPL_AGENTS, agents::panel_ids()),
-        "governance" => (TPL_GOVERNANCE, governance::panel_ids()),
-        "evidence" => (TPL_EVIDENCE, evidence::panel_ids()),
-        "settings" => (TPL_SETTINGS, settings::panel_ids()),
-        _ => (TPL_LABS, labs::panel_ids()),
+        "overview" => overview::panel_ids(),
+        "operations" => operations::panel_ids(),
+        "agents" => agents::panel_ids(),
+        "governance" => governance::panel_ids(),
+        "evidence" => evidence::panel_ids(),
+        "settings" => settings::panel_ids(),
+        _ => labs::panel_ids(),
     }
 }
 
@@ -67,9 +59,10 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
                 continue;
             }
             let handler = move |State(state): State<AppState>| async move {
-                let (tpl, all_ids) = domain_template(dom);
+                let tpl = crate::template_loader::domain_html(dom);
+                let all_ids = domain_panel_ids(dom);
                 let html = finalize_v4_html(
-                    tpl,
+                    &tpl,
                     dom,
                     pid,
                     &state.operator_url,

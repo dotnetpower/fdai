@@ -1,0 +1,1153 @@
+  (function () {
+    "use strict";
+
+    const LAB_IDS = new Set([
+      "labs",
+      "aks-commerce",
+      "assurance-twin",
+      "forecast-learning",
+      "conversation-assurance",
+      "context-selection-comparisons"
+    ]);
+
+    const LAB_API_MAP = {
+      "labs": "/api/v4/labs/summary",
+      "aks-commerce": "/api/v4/labs/aks-commerce",
+      "assurance-twin": "/api/v4/labs/assurance-twin",
+      "forecast-learning": "/api/v4/labs/forecast-learning",
+      "conversation-assurance": "/api/v4/labs/conversation-assurance",
+      "context-selection-comparisons": "/api/v4/labs/context-comparisons"
+    };
+
+    /* Safe DOM helpers — zero innerHTML assignment across all labs interactions */
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    function safeAssetSrc(src, fallback) {
+      if (typeof src === "string" && src.startsWith("/") && !src.startsWith("//")) {
+        return src;
+      }
+      return fallback || "/azure-icons/monitor.svg";
+    }
+
+    function setBadge(el, toneCls, text) {
+      if (!el) return;
+      const base = el.classList.contains("cs-status-inline") ? "cs-status-inline" : "cs-badge";
+      el.className = `${base} ${toneCls || "tone-neutral"}`;
+      const dot = document.createElement("span");
+      dot.className = "cs-dot";
+      el.replaceChildren(dot, document.createTextNode(text == null ? "미측정" : String(text)));
+    }
+
+    function setPlainBadge(el, toneCls, text) {
+      if (!el) return;
+      if (el.classList.contains("cs-status-inline")) {
+        setBadge(el, toneCls, text);
+        return;
+      }
+      el.className = `cs-badge ${toneCls || "tone-neutral"}`;
+      el.textContent = text == null ? "미측정" : String(text);
+    }
+
+    function makeBadgeSpan(toneCls, text, withDot) {
+      const span = document.createElement("span");
+      span.className = `cs-badge ${toneCls || "tone-neutral"}`;
+      if (withDot) {
+        const dot = document.createElement("span");
+        dot.className = "cs-dot";
+        span.append(dot, document.createTextNode(text == null ? "미측정" : String(text)));
+      } else {
+        span.textContent = text == null ? "미측정" : String(text);
+      }
+      return span;
+    }
+
+    function makeInlineStatusSpan(toneCls, text) {
+      const span = document.createElement("span");
+      span.className = `cs-status-inline ${toneCls || "tone-neutral"}`;
+      const dot = document.createElement("span");
+      dot.className = "cs-dot";
+      span.append(dot, document.createTextNode(text == null ? "미측정" : String(text)));
+      return span;
+    }
+
+    const TABLE_ROW_CAP = 8;
+    const tableExpandedState = { runs: false, twin: false, conv: false, ab: false };
+
+    function debounce(fn, waitMs) {
+      let timer = null;
+      return function (...args) {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          fn.apply(this, args);
+        }, waitMs);
+      };
+    }
+
+    function delegateTableRows(tableId, rowAttr, onActivate) {
+      const tbody = document.querySelector(`#${tableId} tbody`);
+      if (!tbody || tbody.dataset.slRowDelegated) return;
+      tbody.dataset.slRowDelegated = "1";
+      const invoke = (ev) => {
+        const tr = ev.target instanceof Element ? ev.target.closest(`tr[${rowAttr}]`) : null;
+        if (!tr || !tbody.contains(tr)) return;
+        const val = tr.getAttribute(rowAttr);
+        if (val != null) onActivate(tr, val);
+      };
+      tbody.addEventListener("click", invoke);
+      tbody.addEventListener("keydown", (ev) => {
+        const tr = ev.target instanceof Element ? ev.target.closest(`tr[${rowAttr}]`) : null;
+        if (!tr || !tbody.contains(tr)) return;
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Home" || ev.key === "End") {
+          const visRows = Array.from(tbody.querySelectorAll(`tr[${rowAttr}]`)).filter((r) => !r.hidden);
+          const idx = visRows.indexOf(tr);
+          if (idx < 0 || !visRows.length) return;
+          ev.preventDefault();
+          const nextIdx = ev.key === "ArrowDown"
+            ? Math.min(visRows.length - 1, idx + 1)
+            : (ev.key === "ArrowUp" ? Math.max(0, idx - 1) : (ev.key === "Home" ? 0 : visRows.length - 1));
+          visRows[nextIdx]?.focus();
+          return;
+        }
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        const val = tr.getAttribute(rowAttr);
+        if (val != null) onActivate(tr, val);
+      });
+    }
+
+    function flashButtonMicroFeedback(btnEl, doneText, durationMs) {
+      if (!btnEl) return;
+      const prev = btnEl.dataset.slOrigLabel || btnEl.textContent || "";
+      btnEl.dataset.slOrigLabel = prev;
+      btnEl.textContent = doneText || "복사됨 ✓";
+      btnEl.disabled = true;
+      window.setTimeout(() => {
+        btnEl.textContent = btnEl.dataset.slOrigLabel || prev;
+        btnEl.disabled = false;
+      }, durationMs || 1800);
+    }
+
+    function csvCellSafe(val) {
+      const raw = String(val == null ? "" : val).replace(/\r?\n/g, " ").trim();
+      const neutralized = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
+    function exportTableToCsv(tableId, filenamePrefix, triggerBtn) {
+      const tbl = document.getElementById(tableId);
+      if (!tbl) return;
+      const headers = Array.from(tbl.querySelectorAll("thead tr:first-child th")).map((th) => th.textContent || "");
+      const bodyRows = Array.from(tbl.querySelectorAll("tbody tr")).filter((tr) => !tr.hidden && !tr.querySelector("td[colspan]"));
+      if (!bodyRows.length) {
+        toast("내보낼 표시 데이터가 없습니다.");
+        return;
+      }
+      const lines = [headers.map(csvCellSafe).join(",")];
+      bodyRows.forEach((tr) => {
+        const cols = Array.from(tr.children)
+          .filter((el) => el.tagName && el.tagName.toLowerCase() === "td")
+          .map((td) => td.textContent || "");
+        lines.push(cols.map(csvCellSafe).join(","));
+      });
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `fdai-labs-${filenamePrefix}-${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      flashButtonMicroFeedback(triggerBtn, "내보냄 ✓", 1800);
+      toast(`${bodyRows.length}건 CSV 내보내기를 완료했습니다.`);
+    }
+
+    function initSortableTables() {
+      document.querySelectorAll("#fdaiMain table.cs-table").forEach((tbl) => {
+        const thead = tbl.querySelector("thead");
+        const tbody = tbl.querySelector("tbody");
+        if (!thead || !tbody || thead.dataset.slSortBound) return;
+        thead.dataset.slSortBound = "1";
+        thead.querySelectorAll("th[data-sortable]").forEach((th) => {
+          if (!th.hasAttribute("tabindex")) th.tabIndex = 0;
+        });
+        const doSort = (th) => {
+          const allTh = Array.from(thead.querySelectorAll("tr:first-child th"));
+          const colIdx = allTh.indexOf(th);
+          if (colIdx < 0) return;
+          const sortType = th.getAttribute("data-sortable") || "text";
+          const nextDir = th.getAttribute("aria-sort") === "ascending" ? "descending" : "ascending";
+          allTh.forEach((h) => {
+            if (h.hasAttribute("data-sortable")) h.setAttribute("aria-sort", h === th ? nextDir : "none");
+          });
+          const rows = Array.from(tbody.querySelectorAll("tr")).filter((r) => !r.querySelector("td[colspan]"));
+          if (rows.length < 2) return;
+          const parseNum = (s) => {
+            const m = String(s || "").replace(/,/g, "").match(/-?[0-9]+(?:\.[0-9]+)?/);
+            return m ? Number(m[0]) : Number.NEGATIVE_INFINITY;
+          };
+          rows.sort((a, b) => {
+            const ta = (a.children[colIdx]?.textContent || "").trim();
+            const tb = (b.children[colIdx]?.textContent || "").trim();
+            const cmp = sortType === "num"
+              ? parseNum(ta) - parseNum(tb)
+              : ta.localeCompare(tb, "ko");
+            return nextDir === "ascending" ? cmp : -cmp;
+          });
+          const frag = document.createDocumentFragment();
+          rows.forEach((r) => frag.appendChild(r));
+          tbody.replaceChildren(frag);
+        };
+        thead.addEventListener("click", (ev) => {
+          const th = ev.target instanceof Element ? ev.target.closest("th[data-sortable]") : null;
+          if (th) doSort(th);
+        });
+        thead.addEventListener("keydown", (ev) => {
+          if (ev.key !== "Enter" && ev.key !== " ") return;
+          const th = ev.target instanceof Element ? ev.target.closest("th[data-sortable]") : null;
+          if (!th) return;
+          ev.preventDefault();
+          doSort(th);
+        });
+      });
+    }
+
+    const LAB_FILTER_STORAGE_KEY = "fdai.labs.filters.v1";
+
+    function saveLabFilterState() {
+      try {
+        const snap = {
+          runModule: activeRunModuleFilter,
+          twinFilter: activeTwinVerdictFilter,
+          twinSearch: document.getElementById("slTwinSearch")?.value || "",
+          convFilter: document.getElementById("slConvFilter")?.value || "all",
+          convSearch: document.getElementById("slConvSearch")?.value || "",
+          abFilter: document.getElementById("slAbFilter")?.value || "all",
+          abSearch: document.getElementById("slAbSearch")?.value || "",
+          aksService: activeAksService || "order-fulfillment"
+        };
+        window.sessionStorage?.setItem(LAB_FILTER_STORAGE_KEY, JSON.stringify(snap));
+      } catch (_e) {}
+    }
+
+    function restoreLabFilterState() {
+      try {
+        const raw = window.sessionStorage?.getItem(LAB_FILTER_STORAGE_KEY);
+        if (!raw) return;
+        const snap = JSON.parse(raw);
+        if (!snap || typeof snap !== "object") return;
+        if (typeof snap.runModule === "string") {
+          activeRunModuleFilter = snap.runModule;
+          document.querySelectorAll("#slRunsFilterGroup [data-run-filter]").forEach((c) => {
+            const on = c.getAttribute("data-run-filter") === activeRunModuleFilter;
+            c.classList.toggle("is-active", on);
+            c.setAttribute("aria-pressed", String(on));
+          });
+        }
+        if (typeof snap.twinFilter === "string") {
+          activeTwinVerdictFilter = snap.twinFilter;
+          document.querySelectorAll("#slTwinFilterGroup [data-twin-filter]").forEach((c) => {
+            const on = c.getAttribute("data-twin-filter") === activeTwinVerdictFilter;
+            c.classList.toggle("is-active", on);
+            c.setAttribute("aria-pressed", String(on));
+          });
+        }
+        const twinS = document.getElementById("slTwinSearch");
+        if (twinS && typeof snap.twinSearch === "string") twinS.value = snap.twinSearch;
+        const convS = document.getElementById("slConvSearch");
+        if (convS && typeof snap.convSearch === "string") convS.value = snap.convSearch;
+        const convF = document.getElementById("slConvFilter");
+        if (convF && typeof snap.convFilter === "string") convF.value = snap.convFilter;
+        const abS = document.getElementById("slAbSearch");
+        if (abS && typeof snap.abSearch === "string") abS.value = snap.abSearch;
+        const abF = document.getElementById("slAbFilter");
+        if (abF && typeof snap.abFilter === "string") abF.value = snap.abFilter;
+        if (snap.aksService === "order-fulfillment" || snap.aksService === "catalog-browse") {
+          activeAksService = snap.aksService;
+          document.querySelectorAll("[data-aks-service]").forEach((b) => {
+            b.classList.toggle("is-active", b.getAttribute("data-aks-service") === activeAksService);
+          });
+        }
+      } catch (_e) {}
+    }
+
+    function updateActiveFilterChip(btnId, activeCount) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      if (activeCount > 0) {
+        btn.hidden = false;
+        btn.textContent = `활성 필터 ${activeCount}건 · 초기화`;
+      } else {
+        btn.hidden = true;
+      }
+    }
+
+    function applyTableRowCap(matchedRows, key, isFiltered, barId, textId, btnId, unitLabel) {
+      const bar = document.getElementById(barId);
+      const txtEl = document.getElementById(textId);
+      const btn = document.getElementById(btnId);
+      const totalMatched = matchedRows.length;
+      if (isFiltered || totalMatched <= TABLE_ROW_CAP) {
+        if (bar) bar.hidden = true;
+        return totalMatched;
+      }
+      const expanded = Boolean(tableExpandedState[key]);
+      let shown = totalMatched;
+      if (!expanded) {
+        matchedRows.forEach((tr, idx) => {
+          if (idx >= TABLE_ROW_CAP) tr.hidden = true;
+        });
+        shown = TABLE_ROW_CAP;
+      }
+      if (bar) bar.hidden = false;
+      if (txtEl) {
+        txtEl.textContent = expanded
+          ? `전체 ${totalMatched}${unitLabel} 표시 중`
+          : `상위 ${TABLE_ROW_CAP}${unitLabel} 우선 표시 · 전체 ${totalMatched}${unitLabel}`;
+      }
+      if (btn) {
+        btn.textContent = expanded ? "간략히 보기" : `더보기 (+${totalMatched - TABLE_ROW_CAP}${unitLabel})`;
+      }
+      return shown;
+    }
+
+    function makeCell(text, cls) {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text == null ? "—" : String(text);
+      return td;
+    }
+
+    function renderEmptyTableRow(tbody, colSpan, message) {
+      if (!tbody) return;
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = colSpan;
+      td.className = "cell-muted";
+      td.textContent = message || "수집된 데이터 없음";
+      tr.appendChild(td);
+      tbody.replaceChildren(tr);
+    }
+
+    function cleanParens(text) {
+      let s = String(text == null ? "" : text);
+      let prev = "";
+      let guard = 0;
+      while (s !== prev && guard < 4) {
+        prev = s;
+        s = s.replace(/\(([^()]*)\(([^()]*)\)([^()]*)\)/g, (_, a, b, c) => {
+          const parts = [a.trim(), b.trim(), c.trim()].filter(Boolean);
+          return parts.length ? `(${parts.join(" · ")})` : "";
+        });
+        guard += 1;
+      }
+      return s.replace(/\(\s*\)/g, "").replace(/\s{2,}/g, " ").trim();
+    }
+
+    function redactMachineIds(text) {
+      let s = String(text == null ? "" : text);
+      s = s.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (m) => `식별자 ${m.slice(0, 6)}…`);
+      s = s.replace(/\bsha256:[0-9a-f]{12,}\b/gi, (m) => `무결성 해시 ${m.slice(7, 13)}…`);
+      s = s.replace(/\b[0-9a-f]{24,}\b/gi, (m) => `해시 ${m.slice(0, 6)}…`);
+      return s;
+    }
+
+    function humanizeSlugLabel(text) {
+      let s = String(text == null ? "" : text);
+      const slugPrefixes = [
+        [/\b(log-[a-z0-9-]{4,})\b/gi, "로그 작업 영역"],
+        [/\b(kv-[a-z0-9-]{4,})\b/gi, "키 보관소"],
+        [/\b(aks-[a-z0-9-]{4,})\b/gi, "AKS 클러스터"],
+        [/\b(vnet-[a-z0-9-]{4,})\b/gi, "가상 네트워크"],
+        [/\b(nsg-[a-z0-9-]{4,})\b/gi, "네트워크 보안 그룹"]
+      ];
+      slugPrefixes.forEach(([re, label]) => {
+        s = s.replace(re, (match) => `${label}(${match.length > 16 ? `${match.slice(0, 14)}…` : match})`);
+      });
+      return s;
+    }
+
+    function humanizeDisplayText(val) {
+      if (val == null) return "—";
+      const raw = String(val);
+      return cleanParens(humanizeSlugLabel(redactMachineIds(raw)));
+    }
+
+    function setTxt(id, val) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (val == null) {
+        el.textContent = "—";
+        return;
+      }
+      const preserveRaw = el.tagName === "CODE" || Boolean(el.closest(".drawer-tech-details"));
+      el.textContent = preserveRaw ? String(val) : humanizeDisplayText(val);
+    }
+
+    function isNeutralDiffLine(line) {
+      const s = String(line || "");
+      return /온톨로지 기준선|등록 정책 규칙|평가 정책 규칙|최근 7일 기준선 준수|기준선 준수|기준선 신호|평가 주체|대상 규칙|대상 리소스 유형|운영 차단 여부:\s*없음|최근 갱신|기록 시각|평가 시각|baseline_snapshot|rule_violations:\s*0|blocks_action:\s*false|회귀 0건|호환 유지|소유자 태그 보강|태그 규격 일관화|candidate_diff/i.test(s);
+    }
+
+    function renderDiffLines(container, cls, lines, emptyMsg) {
+      if (!container) return;
+      const frag = document.createDocumentFragment();
+      if (!Array.isArray(lines) || lines.length === 0) {
+        const div = document.createElement("div");
+        div.className = "cell-muted";
+        div.textContent = emptyMsg || "수집된 데이터 없음";
+        frag.appendChild(div);
+      } else {
+        frag.appendChild(createLabCodeBlock(lines.map(String).join("\n"), "diff",
+          cls === "diff-line-del" ? "적용 전 기록" : "적용 후 기록"));
+      }
+      container.replaceChildren(frag);
+    }
+
+    function createLabCodeBlock(src, langHint, title) {
+      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function") {
+        return window.fdaiCodeHighlight.createBlock(src, langHint, { title, copyable: false });
+      }
+      // Deferred shared scripts enhance this plain-text block once the API is ready.
+      const pre = document.createElement("pre");
+      pre.setAttribute("data-lab-code", "pending");
+      pre.setAttribute("data-code-lang", langHint || "");
+      pre.setAttribute("data-code-title", title || "");
+      pre.textContent = src;
+      return pre;
+    }
+
+    function enhanceLabCode(root) {
+      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
+        const scope = root || document.getElementById("fdaiMain");
+        scope.querySelectorAll('pre[data-lab-code="pending"]').forEach((pre) => {
+          pre.replaceWith(createLabCodeBlock(pre.textContent, pre.getAttribute("data-code-lang"), pre.getAttribute("data-code-title")));
+        });
+        window.fdaiCodeHighlight.enhanceAll(scope);
+      }
+    }
+
+    function installLabButtonTooltips(root) {
+      document.querySelectorAll('[data-float-open-target]').forEach((button) => {
+        if (!button.closest('[data-float-inspector="panel"]')) return;
+        const panel = Array.from(document.querySelectorAll(".panel-view")).find((section) =>
+          section.dataset.panelId === button.getAttribute("data-float-open-target"));
+        const toolbar = panel && Array.from(panel.querySelectorAll(".card-head .toolbar-inline"))
+          .find((host) => !host.closest('[data-float-inspector="panel"]'));
+        if (toolbar) toolbar.appendChild(button);
+      });
+      (root || document.getElementById("fdaiMain")).querySelectorAll("button").forEach((button) => {
+        const label = button.getAttribute("aria-label") || button.textContent.trim();
+        if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
+        if (button.hasAttribute("data-ut-body")) return;
+        let body = "이 화면의 표시 상태만 변경합니다. 운영 리소스에는 영향을 주지 않습니다.";
+        if (/Reset|ActiveFilter/.test(button.id)) body = "현재 패널의 검색어와 필터만 초기화합니다. 기록과 운영 리소스는 변경하지 않습니다.";
+        else if (/Copy/.test(button.id)) body = "클립보드 권한이 허용되면 현재 항목을 복사합니다. 실패 시 안내하며 서버 기록은 변경하지 않습니다.";
+        else if (/Csv/.test(button.id)) body = "현재 표시된 행만 CSV로 내려받습니다. 서버 기록과 운영 리소스는 변경하지 않습니다.";
+        else if (/Refresh|Retry|Sync/.test(button.id)) body = "읽기 전용 API를 다시 조회합니다. 조회 결과가 없거나 실패하면 해당 상태를 안내합니다.";
+        else if (/More/.test(button.id)) body = "이미 조회한 목록의 표시 개수를 늘리거나 줄입니다. 기록은 변경하지 않습니다.";
+        else if (/Chat/.test(button.id) || button.hasAttribute("data-open-chat-context")) body = "현재 화면이나 항목을 채팅에 전달합니다. 질문 작성만 도우며 자동 제출하지 않습니다.";
+        button.setAttribute("data-ut-body", body);
+      });
+    }
+
+    function renderTwinResources(container, items, emptyMsg) {
+      if (!container) return;
+      const frag = document.createDocumentFragment();
+      if (!Array.isArray(items) || items.length === 0) {
+        const note = document.createElement("div");
+        note.className = "sl-unmeasured-note";
+        note.textContent = emptyMsg || "수집된 영향 리소스 데이터가 없습니다 (미측정).";
+        frag.appendChild(note);
+        container.replaceChildren(frag);
+        return;
+      }
+      items.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "settings-row";
+
+        const pair = document.createElement("div");
+        pair.className = "sl-icon-pair";
+        const img = document.createElement("img");
+        img.className = "sl-az-ico";
+        img.src = safeAssetSrc(r.ico, "/azure-icons/monitor.svg");
+        img.alt = "";
+        const copy = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = r.name || "—";
+        const sub = document.createElement("div");
+        sub.className = "wb-item-sub";
+        sub.textContent = r.sub || "";
+        copy.append(strong, sub);
+        pair.append(img, copy);
+
+        const badge = document.createElement("span");
+        badge.className = `cs-badge ${r.cls || "tone-neutral"}`;
+        badge.textContent = r.sev || "미측정";
+
+        row.append(pair, badge);
+        frag.appendChild(row);
+      });
+      container.replaceChildren(frag);
+    }
+
+    /* --- Shared Humanizer & Deep-Link Selection Adapters --- */
+    const H = {
+      resourceType(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
+          return window.fdaiV4Humanize.resourceType(raw);
+        }
+        return String(raw || "관측 대상");
+      },
+      action(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
+          return window.fdaiV4Humanize.action(raw);
+        }
+        return String(raw || "운영 이벤트");
+      },
+      actor(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
+          return window.fdaiV4Humanize.actor(raw);
+        }
+        return String(raw || "FDAI 시스템");
+      },
+      mode(raw) {
+        const key = String(raw || "").trim().toLowerCase();
+        if (key === "shadow") return "그림자 검증";
+        if (key === "enforce") return "강제 적용";
+        if (key === "advisory") return "권고 모드";
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
+          return window.fdaiV4Humanize.mode(raw);
+        }
+        return raw ? String(raw) : "미측정";
+      },
+      timestamp(raw) {
+        if (!raw) return "미측정";
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
+          return window.fdaiV4Humanize.timestamp(raw);
+        }
+        return String(raw);
+      },
+      localClock(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
+          return window.fdaiV4Humanize.localClock(raw);
+        }
+        const d = raw ? new Date(raw) : new Date();
+        if (Number.isNaN(d.getTime())) return "--:--:--";
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      },
+      ruleId(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
+          return window.fdaiV4Humanize.ruleId(raw);
+        }
+        return String(raw || "");
+      },
+      remediationAction(raw) {
+        const s = String(raw || "").trim();
+        if (!s || s.toLowerCase() === "none") return "수동 검토 (자동 조치 없음)";
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
+          return window.fdaiV4Humanize.remediationAction(s);
+        }
+        return s;
+      },
+      severity(raw) {
+        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.severity === "function") {
+          return window.fdaiV4Humanize.severity(raw);
+        }
+        return String(raw || "정보");
+      },
+      localizeIsoTimestamps(raw) {
+        const txt = String(raw || "");
+        if (!txt) return txt;
+        return txt.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, (iso) => `${H.timestamp(iso)} (KST)`);
+      },
+      signalName(raw) {
+        const map = {
+          transition_batches: "상태 전환 관측 배치",
+          state_transitions_recent: "최근 상태 전환 횟수",
+          ontology_resources: "온톨로지 관측 리소스",
+          inventory_replica_lag: "재고 복제 지연",
+          db_pool_usage: "DB 연결 풀 사용률",
+          order_p95_ms: "주문 응답 지연 (p95)",
+          catalog_p95_ms: "카탈로그 응답 지연 (p95)",
+          orders_error_rate: "주문 오류율",
+          catalog_error_rate: "카탈로그 오류율"
+        };
+        return map[raw] || H.resourceType(raw);
+      },
+      sourceLabel(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "미측정";
+        if (s === "collector_gap") return "수집기 미응답";
+        if (s.startsWith("postgres:operational_state")) return "로컬 상태 원장";
+        if (s.startsWith("postgres:ontology")) return "온톨로지 그래프";
+        if (s === "prom-01") return "메트릭 수집기 (Prometheus)";
+        if (s === "otel-02") return "트레이스 수집기 (OTel)";
+        return s;
+      },
+      mechanism(raw) {
+        const map = {
+          kubernetes_dependency_evaluation_provider: "쿠버네티스 의존성 평가",
+          reasoning_model_completion_compatibility: "추론 모델 호환성 검증",
+          kubernetes_webhook_failure_source_candidate: "웹훅 장애 원인 후보 분석",
+          kubernetes_direct_admission_condition_evidence: "직접 어드미션 조건 근거",
+          kubernetes_bounded_evidence_budgeting: "제한 근거 예산 제어"
+        };
+        return map[raw] || String(raw || "보정 구간").replace(/_/g, " ");
+      },
+      humanizeResourceTokens(raw) {
+        let txt = String(raw || "");
+        if (!txt) return txt;
+        const tokenPat = /\b(?:compute|network|storage|database|security|identity|cache|container|kubernetes-cluster|managed-identity)\.[a-z0-9._-]+\b|\b(?:kubernetes-cluster|managed-identity)\b/gi;
+        return txt.replace(tokenPat, (match) => {
+          const lower = match.toLowerCase();
+          if (lower === "compute.vm-scale-set" || lower.startsWith("compute.vm-scale-set.")) {
+            const label = H.resourceType("compute.vm-scale-set");
+            return lower === "compute.vm-scale-set" ? label : `${label} 정책`;
+          }
+          if (lower === "kubernetes-cluster" || lower.startsWith("kubernetes-cluster.")) {
+            const label = H.resourceType("kubernetes-cluster");
+            return lower === "kubernetes-cluster" ? label : `${label} 정책`;
+          }
+          if (lower === "managed-identity" || lower.startsWith("managed-identity.")) {
+            const label = H.resourceType("managed-identity");
+            return lower === "managed-identity" ? label : `${label} 정책`;
+          }
+          return H.resourceType(match);
+        });
+      }
+    };
+
+    const Sel = {
+      get() {
+        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function") {
+          return window.fdaiV4Selection.getSelectedItem();
+        }
+        try {
+          return (new URLSearchParams(location.search || "").get("item") || "").trim();
+        } catch (_e) {
+          return "";
+        }
+      },
+      set(itemId, opts) {
+        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
+          window.fdaiV4Selection.setSelectedItem(itemId, opts || {});
+          return;
+        }
+        try {
+          const url = new URL(location.href);
+          if (itemId) url.searchParams.set("item", String(itemId));
+          else url.searchParams.delete("item");
+          history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+        } catch (_e) {}
+      },
+      clear(opts) {
+        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
+          window.fdaiV4Selection.clearSelectedItem(opts || {});
+          return;
+        }
+        Sel.set(null, opts);
+      },
+      buildUrl(panelId, itemId, extra) {
+        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
+          return window.fdaiV4Selection.buildItemUrl(panelId, itemId, extra);
+        }
+        const destinations = {
+          "ontology": "/governance/ontology", "rules": "/governance/rules",
+          "architecture": "/governance/architecture", "audit": "/evidence/audit",
+          "conversation-search": "/evidence/conversation-search", "live": "/operations/live",
+          "llm-cost": "/overview/llm-cost", "settings-models": "/settings/models",
+          "settings-general": "/settings/general"
+        };
+        const base = typeof window.fdaiPanelUrl === "function" ? window.fdaiPanelUrl(panelId)
+          : destinations[panelId] || (panelId === "labs" ? "/labs" : `/labs/${encodeURIComponent(panelId)}`);
+        const params = new URLSearchParams();
+        if (itemId) params.set("item", String(itemId));
+        Object.entries(extra || {}).forEach(([key, value]) => {
+          if (value != null && value !== "") params.set(key, String(value));
+        });
+        return params.size ? `${base}?${params}` : base;
+      },
+      focus(el) {
+        if (!el) return;
+        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.focusItemElement === "function") {
+          window.fdaiV4Selection.focusItemElement(el);
+          return;
+        }
+        try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+      }
+    };
+
+    const Shim = {
+      border(el, ms) {
+        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
+          window.fdaiV4Shimmer.border(el, ms);
+        }
+      },
+      bg(el, ms) {
+        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.bg === "function") {
+          window.fdaiV4Shimmer.bg(el, ms);
+        }
+      },
+      pulse(el, ms) {
+        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
+          window.fdaiV4Shimmer.pulse(el, ms);
+        }
+      },
+      markStreaming(el, on) {
+        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
+          window.fdaiV4Shimmer.markStreaming(el, on);
+        }
+      }
+    };
+
+    function createTopoLiveRingSvg() {
+      const svg = document.createElementNS(SVG_NS, "svg");
+      svg.setAttribute("class", "sl-topo-live-svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("aria-hidden", "true");
+      const core = document.createElementNS(SVG_NS, "circle");
+      core.setAttribute("cx", "8");
+      core.setAttribute("cy", "8");
+      core.setAttribute("r", "3");
+      core.setAttribute("fill", "var(--sig-live)");
+      const ring = document.createElementNS(SVG_NS, "circle");
+      ring.setAttribute("class", "fdai-svg-live-ring");
+      ring.setAttribute("cx", "8");
+      ring.setAttribute("cy", "8");
+      ring.setAttribute("r", "4.5");
+      svg.append(core, ring);
+      return svg;
+    }
+
+    function setTopoLiveRings(active) {
+      document.querySelectorAll("[data-topo-node]").forEach((node) => {
+        node.querySelectorAll(".sl-topo-live-svg").forEach((s) => s.remove());
+        if (!active) return;
+        const badge = node.querySelector("[data-node-badge]");
+        const isObserved = badge && badge.classList.contains("tone-live");
+        const pair = node.querySelector(".sl-icon-pair");
+        if (isObserved && pair) {
+          pair.appendChild(createTopoLiveRingSvg());
+        }
+      });
+    }
+
+    function syncStreamingIndicators(isLiveMeasured) {
+      const bar = document.getElementById("slLiveBoundaryBar");
+      Shim.markStreaming(bar, isLiveMeasured);
+      const pid = getActivePanelId();
+      const panelTargets = {
+        "labs": document.getElementById("slLauncherGrid"),
+        "aks-commerce": document.getElementById("slAksTopo"),
+        "assurance-twin": document.getElementById("slTwinInspector"),
+        "forecast-learning": document.getElementById("slForecastInspector"),
+        "conversation-assurance": document.getElementById("slConvDetail"),
+        "context-selection-comparisons": document.getElementById("slAbSummaryStrip")
+      };
+      Object.entries(panelTargets).forEach(([id, el]) => {
+        if (el) Shim.markStreaming(el, isLiveMeasured && id === pid);
+      });
+      setTopoLiveRings(isLiveMeasured && isLabLiveMode());
+    }
+
+    function shimmerActivePanelOnPulse(hasDelta) {
+      const pid = getActivePanelId();
+      const statusBadge = document.getElementById("slLiveStatusBadge");
+      if (statusBadge) {
+        if (hasDelta) Shim.pulse(statusBadge);
+        else Shim.border(statusBadge);
+      }
+      if (pid === "labs") {
+        const firstRow = document.querySelector("#slRecentRunsTable tbody tr[data-run-id]");
+        if (firstRow) Shim.bg(firstRow);
+        if (hasDelta) {
+          document.querySelectorAll("#slLauncherGrid .sl-launcher-card").forEach((c) => Shim.border(c));
+        }
+      } else if (pid === "aks-commerce") {
+        document.querySelectorAll("[data-topo-node]").forEach((n) => {
+          if (n.querySelector("[data-node-badge].tone-live")) Shim.border(n);
+        });
+        const firstSig = document.querySelector("#slAksSignalTable tbody tr[data-sig-name]");
+        if (firstSig && hasDelta) Shim.bg(firstSig);
+        const firstTr = document.querySelector("#slAksTransTable tbody tr[data-trans-id]");
+        if (firstTr) Shim.bg(firstTr);
+      } else if (pid === "assurance-twin") {
+        Shim.border(document.getElementById("slTwinRevisionPill"));
+        if (hasDelta) Shim.pulse(document.getElementById("slTwinVerdict"));
+        const selRow = document.querySelector("#slTwinPrTable tbody tr.sl-row-selected");
+        if (selRow) Shim.bg(selRow);
+      } else if (pid === "forecast-learning") {
+        Shim.border(document.getElementById("slForecastCalBadge"));
+        if (hasDelta) Shim.pulse(document.getElementById("slForecastInspector"));
+        const selCell = document.querySelector("#slForecastHeatmap .sl-hm-cell.is-selected");
+        if (selCell) Shim.bg(selCell);
+      } else if (pid === "conversation-assurance") {
+        Shim.border(document.getElementById("slConvTopBadge1"));
+        const firstCase = document.querySelector("#slConvTable tbody tr[data-conv-id]");
+        if (firstCase && hasDelta) Shim.bg(firstCase);
+      } else if (pid === "context-selection-comparisons") {
+        Shim.border(document.getElementById("slAbHeaderBadge"));
+        if (hasDelta) Shim.pulse(document.getElementById("slAbSummaryStrip"));
+        const selAb = document.querySelector("#slAbTable tbody tr.sl-row-selected");
+        if (selAb) Shim.bg(selAb);
+      }
+    }
+
+    function updateLabChatContext(panelTitle, itemLabel, itemSummary) {
+      const baseTitle = panelTitle || document.getElementById("activePanelTitle")?.textContent || "실험실";
+      const ctxBadge = itemLabel ? `개발 전용 실험실 / ${baseTitle} · ${itemLabel}` : `개발 전용 실험실 / ${baseTitle}`;
+      setTxt("chatCtxBadge", ctxBadge);
+      setTxt("chatInspContext", ctxBadge);
+      if (itemSummary) {
+        setTxt("chatInspSummary", `${baseTitle}${itemLabel ? ` (${itemLabel})` : ""}: ${itemSummary}`);
+      }
+    }
+
+    function getGlobalSubscriptionFilter() {
+      const s = labUrlParam("scope") || labUrlParam("sub") || labUrlParam("subscription");
+      return s !== "all" ? s : "";
+    }
+
+    function labUrlParam(key) {
+      return String(window.FdaiUrlState && typeof window.FdaiUrlState.getParam === "function"
+        ? window.FdaiUrlState.getParam(key, "")
+        : new URLSearchParams(location.search || "").get(key) || "").trim();
+    }
+
+    function clearLabSearchParam() {
+      if (!new URLSearchParams(location.search).has("q")) return;
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ q: null });
+      } else {
+        const url = new URL(location.href);
+        url.searchParams.delete("q");
+        history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+        window.dispatchEvent(new Event("fdai:urlstatechange"));
+      }
+    }
+
+    function requestedLabItem(pid) {
+      return labUrlParam("item") || labUrlParam("review") || Sel.get() || "";
+    }
+
+    let lastSyncedSubFilter = "";
+    const observedLabScopeSelects = new WeakSet();
+    function restoreLabScopeSelects() {
+      const requested = getGlobalSubscriptionFilter();
+      let changed = false;
+      document.querySelectorAll('select[aria-label="Azure 구독 필터"]').forEach((select) => {
+        if (!observedLabScopeSelects.has(select)) {
+          observedLabScopeSelects.add(select);
+          new MutationObserver(() => {
+            if (restoreLabScopeSelects()) refreshLabScopePanel();
+          }).observe(select, { childList: true, subtree: true });
+          select.addEventListener("change", () => {
+            const value = select.value;
+            const scope = value.startsWith("rg:") || Boolean(select.selectedOptions[0]?.dataset.labRequestedScope);
+            if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+              window.FdaiUrlState.set({
+                scope: scope && value !== "all" ? value : null,
+                sub: !scope && value !== "all" ? value : null,
+                subscription: null
+              });
+            }
+          });
+        }
+        // Shared hydration replaces options asynchronously. Never select a sample option in Live.
+        if (isLabLiveMode() && Array.from(select.options).some((option) =>
+          /조회 중/.test(option.textContent || "") || ["prod-core-kr", "prod-data-platform", "sec-shared-hub"].includes(option.value))) return;
+        const normalize = (value) => String(value || "").replace(/^rg:/i, "").toLowerCase();
+        let option = Array.from(select.options).find((item) => item.value === (requested || "all"))
+          || (requested ? Array.from(select.options).find((item) => normalize(item.value) === normalize(requested)) : null);
+        if (!option && requested) {
+          // This is a requested filter, not an observed subscription or measurement.
+          option = document.createElement("option");
+          option.value = requested;
+          option.textContent = `범위: URL 요청 (${requested})`;
+          option.dataset.labRequestedScope = labUrlParam("scope") ? "1" : "";
+          select.appendChild(option);
+        }
+        if (option && select.value !== option.value) {
+          select.value = option.value;
+          changed = true;
+        }
+      });
+      return changed;
+    }
+
+    function refreshLabScopePanel() {
+      if (isLabLiveMode()) {
+        const pid = getActivePanelId();
+        probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
+      }
+    }
+
+    function syncGlobalSubscriptionScope(triggerRefresh) {
+      const sub = getGlobalSubscriptionFilter();
+      const signature = [labUrlParam("scope"), labUrlParam("sub"), labUrlParam("subscription")].join("|");
+      const selectionChanged = restoreLabScopeSelects();
+      const hintEl = document.getElementById("slScopeHint");
+      if (hintEl) {
+        hintEl.textContent = sub
+          ? `범위 요청: ${humanizeDisplayText(sub)} · 실험실 원장은 범위별 필터 미지원`
+          : "읽기 전용 실측 원장 · 운영 리소스 무변경";
+      }
+      const changed = signature !== lastSyncedSubFilter;
+      lastSyncedSubFilter = signature;
+      if (triggerRefresh && (changed || selectionChanged)) {
+        refreshLabScopePanel();
+        return isLabLiveMode();
+      }
+      return false;
+    }
+
+    async function copyLabText(text, triggerBtn, successMessage) {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        toast("이 브라우저에서는 클립보드 복사를 사용할 수 없습니다.");
+        return false;
+      }
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.setAttribute("aria-busy", "true");
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "복사됨 ✓", 1800);
+        toast(successMessage);
+        return true;
+      } catch (error) {
+        console.warn("Labs clipboard write failed.", error.name);
+        toast("복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하세요.");
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.removeAttribute("aria-busy");
+        }
+      }
+    }
+
+    function copyItemDeepLink(panelId, itemId, triggerBtn) {
+      const rel = Sel.buildUrl(panelId, itemId || "");
+      const full = new URL(rel, location.origin).href;
+      return copyLabText(full, triggerBtn,
+        itemId ? "선택한 항목의 고유 URL을 복사했습니다." : "현재 화면 URL을 복사했습니다.");
+    }
+
+    function renderTechList(container, rows) {
+      if (!container) return;
+      const frag = document.createDocumentFragment();
+      const valid = (Array.isArray(rows) ? rows : []).filter((r) => Array.isArray(r) && r[0]);
+      if (valid.length === 0) {
+        const row = document.createElement("div");
+        row.className = "drawer-tech-row";
+        const sp = document.createElement("span");
+        sp.textContent = "기술 항목";
+        const code = document.createElement("code");
+        code.className = "cell-mono";
+        code.textContent = "—";
+        row.append(sp, code);
+        frag.appendChild(row);
+      } else {
+        valid.forEach(([k, v, langHint]) => {
+          const row = document.createElement("div");
+          row.className = "drawer-tech-row";
+          const sp = document.createElement("span");
+          sp.textContent = String(k);
+          const structured = v !== null && typeof v === "object";
+          const src = structured ? JSON.stringify(v, null, 2) : (v == null || v === "" ? "—" : String(v));
+          const block = structured || langHint || src.includes("\n") || /^\s*[\[{]/.test(src)
+            || /^(?:az|kubectl|terraform|psql|bash)\s/.test(src);
+          const code = block ? createLabCodeBlock(src, structured ? "json" : langHint || "", String(k))
+            : document.createElement("code");
+          if (!block) {
+            code.className = "cell-mono";
+            code.textContent = src;
+          }
+          row.append(sp, code);
+          frag.appendChild(row);
+        });
+      }
+      container.replaceChildren(frag);
+    }
+
+    let labDrawerTrigger = null;
+    let labDrawerItemId = null;
+
+    function openUpgradedDrawer(cfg) {
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      const titleEl = document.getElementById("fdaiDrawerTitle");
+      const metaEl = document.getElementById("fdaiDrawerMeta");
+      const bodyEl = document.getElementById("fdaiDrawerBody");
+      const factsEl = document.getElementById("fdaiDrawerFacts");
+      const foot = bd?.querySelector(".drawer-foot");
+      if (!bd) return;
+
+      labDrawerTrigger = cfg.triggerEl || null;
+      labDrawerItemId = cfg.itemId ? String(cfg.itemId).trim() : null;
+      if (labDrawerItemId && !cfg.skipUrl) {
+        Sel.set(labDrawerItemId, { push: false });
+      }
+
+      if (titleEl) titleEl.textContent = cfg.title || "상세 보기";
+      if (metaEl) {
+        const mFrag = document.createDocumentFragment();
+        if (cfg.badge) {
+          mFrag.appendChild(makeBadgeSpan(cfg.tone || "tone-neutral", cfg.badge, true));
+        }
+        if (cfg.meta) {
+          const sp = document.createElement("span");
+          sp.textContent = cfg.meta;
+          mFrag.appendChild(sp);
+        }
+        metaEl.replaceChildren(mFrag);
+      }
+      if (bodyEl) {
+        bodyEl.className = cfg.summary ? "drawer-summary-card" : "drawer-desc";
+        bodyEl.textContent = cfg.summary || "";
+        bodyEl.hidden = !cfg.summary;
+      }
+      if (factsEl) {
+        const frag = document.createDocumentFragment();
+        const primary = Array.isArray(cfg.primaryFacts) ? cfg.primaryFacts : [];
+        if (primary.length > 0) {
+          const grid = document.createElement("div");
+          grid.className = "drawer-kv-grid";
+          primary.forEach(([k, v]) => {
+            const cell = document.createElement("div");
+            cell.className = "drawer-kv-cell";
+            const dt = document.createElement("dt");
+            dt.textContent = String(k);
+            const dd = document.createElement("dd");
+            dd.textContent = v == null || v === "" ? "—" : String(v);
+            cell.append(dt, dd);
+            grid.appendChild(cell);
+          });
+          frag.appendChild(grid);
+        }
+        const tech = Array.isArray(cfg.techFacts) ? cfg.techFacts.filter((r) => Array.isArray(r) && r[0]) : [];
+        if (tech.length > 0) {
+          const details = document.createElement("details");
+          details.className = "drawer-tech-details";
+          const sum = document.createElement("summary");
+          const sumLbl = document.createElement("span");
+          sumLbl.textContent = `기술 상세 (${tech.length}개 항목)`;
+          const sumHint = document.createElement("span");
+          sumHint.className = "drawer-tech-hint";
+          sumHint.textContent = "펼쳐서 확인";
+          sum.append(sumLbl, sumHint);
+          const list = document.createElement("div");
+          list.className = "drawer-tech-list";
+          list.hidden = true;
+          renderTechList(list, tech);
+          details.addEventListener("toggle", () => {
+            list.hidden = !details.open;
+          });
+          details.append(sum, list);
+          frag.appendChild(details);
+        }
+        factsEl.replaceChildren(frag);
+      }
+
+      if (foot) {
+        let copyBtn = document.getElementById("fdaiDrawerCopyLink");
+        if (!copyBtn) {
+          copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.id = "fdaiDrawerCopyLink";
+          copyBtn.className = "cs-btn cs-btn-sm";
+          copyBtn.textContent = "링크 복사";
+          copyBtn.addEventListener("click", () => {
+            copyItemDeepLink(getActivePanelId(), labDrawerItemId || Sel.get());
+          });
+          foot.prepend(copyBtn);
+        }
+        copyBtn.hidden = !labDrawerItemId;
+
+        let jmp = document.getElementById("fdaiDrawerJump");
+        if (!jmp) {
+          jmp = document.createElement("a");
+          jmp.id = "fdaiDrawerJump";
+          jmp.className = "cs-btn cs-btn-sm cs-btn-accent";
+          foot.prepend(jmp);
+        }
+        if (cfg.href) {
+          jmp.href = cfg.href;
+          jmp.textContent = cfg.hrefLabel || "관련 상세 화면 열기 →";
+          jmp.hidden = false;
+        } else {
+          jmp.hidden = true;
+        }
+      }
+
+      bd.hidden = false;
+      enhanceLabCode(bd);
+      installLabButtonTooltips(bd);
+      updateLabChatContext(
+        document.getElementById("activePanelTitle")?.textContent || "실험실",
+        cfg.title || labDrawerItemId || "",
+        cfg.summary || cfg.meta || ""
+      );
+      document.getElementById("fdaiDrawerClose")?.focus();
+    }
+
+    function closeLabDrawerCleanup() {
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (bd) bd.hidden = true;
+      if (labDrawerItemId) {
+        labDrawerItemId = null;
+        Sel.clear({ clearCompat: false });
+      }
+      if (labDrawerTrigger && typeof labDrawerTrigger.focus === "function") {
+        labDrawerTrigger.focus();
+        labDrawerTrigger = null;
+      }
+    }
+    document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeLabDrawerCleanup);
+    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeLabDrawerCleanup);
+    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", (ev) => {
+      ev.stopImmediatePropagation();
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const title = document.getElementById("fdaiDrawerTitle")?.textContent || "실험실 항목";
+      const summary = document.getElementById("fdaiDrawerBody")?.textContent || "";
+      const prompt = `${title}에 대해 설명해 주세요.\n${summary}\n운영 리소스 무영향 · 샌드박스 전용. 변경 실행이 아닌 근거 설명만 요청합니다.`;
+      closeLabDrawerCleanup();
+      window.fdaiOpenChatWithPrompt(prompt);
+    });
+    document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (ev) => {
+      if (ev.target === ev.currentTarget) closeLabDrawerCleanup();
+    });
+
+    function bindRowKeyActivation(row, handler) {
+      row.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          handler();
+        }
+      });
+    }
+
+    let toastTimer = null;
+    function toast(msg) {
+      let el = document.getElementById("fdaiToast");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "fdaiToast";
+        el.className = "fdai-toast";
+        el.setAttribute("role", "status");
+        el.setAttribute("aria-live", "polite");
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      el.hidden = false;
+      if (toastTimer) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => { el.hidden = true; }, 2800);
+    }
+

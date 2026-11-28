@@ -1,0 +1,107 @@
+          <section class="panel-view" data-panel-id="incidents" data-hub-root="incidents" data-panel-title="장애 대응" data-panel-summary="조사 → 승인 → 대응 → 검증 4단계 장애 대응 워크벤치, 상세 타임라인 및 수동 인시던트 생성" hidden>
+            <section class="wb-3pane" data-ops-wb="incidents" aria-label="장애 대응 3단 워크벤치">
+              <div class="wb-col-list">
+                <div class="wb-list-head">
+                  <div class="ops-inc-list-top">
+                    <strong style="font-size:13px">장애 인박스</strong>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn">+ 인시던트 생성</button>
+                  </div>
+                  <div class="search-wrap" style="width:100%">
+                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                    <input type="search" class="cs-input search-input" style="width:100%" placeholder="ID · 리소스 · 에이전트 검색 (/)" aria-label="장애 검색" id="incSearchInput">
+                    <button type="button" class="search-clear" id="incSearchClear" aria-label="장애 검색어 지우기" hidden>×</button>
+                  </div>
+                  <div class="wb-filter-chips" role="group" aria-label="장애 상태 필터" id="incFilterChips">
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-filter="all">전체 4</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="human">승인 1</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="sre">대응 2</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="live">해결 1</button>
+                  </div>
+                  <div class="ops-wb-list-status">
+                    <span id="incListCount">표시 4 / 전체 4</span>
+                    <span>↑/↓ 키 이동</span>
+                  </div>
+                </div>
+                <div class="wb-list-body" id="incListBody" role="listbox" aria-label="장애 목록"></div>
+              </div>
+
+              <div class="wb-col-center" id="incCenterPane"></div>
+
+              <aside class="wb-col-inspector" id="incInspectorPane" aria-label="장애 AI 요약 및 연결 근거"></aside>
+            </section>
+
+            <div class="ops-modal-backdrop" id="incCreateModal" hidden>
+              <div class="ops-modal-card" role="dialog" aria-modal="true" aria-labelledby="incCreateModalTitle">
+                <div class="ops-modal-head">
+                  <div>
+                    <h3 id="incCreateModalTitle" style="margin:0;font-size:15.5px;font-weight:700">새 인시던트 직접 생성</h3>
+                    <p class="ops-muted" style="margin:4px 0 0">운영자가 인지한 장애·고객 제보·수동 에스컬레이션을 장애 대응 원장에 직접 등록합니다.</p>
+                  </div>
+                  <button type="button" class="icon-btn" id="incCreateCloseBtn" aria-label="인시던트 생성 창 닫기">
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+                  </button>
+                </div>
+                <form id="incCreateForm">
+                  <div class="ops-modal-body">
+                    <label class="ops-field">
+                      <span>장애 제목 (5~160자, 필수)</span>
+                      <input type="text" class="cs-input" id="incNewTitle" aria-label="장애 제목" minlength="5" maxlength="160" placeholder="예: 결제 API 504 타임아웃 및 DB 연결 대기열 급증" required>
+                    </label>
+                    <div class="ops-modal-grid">
+                      <label class="ops-field">
+                        <span>심각도 (Severity)</span>
+                        <select class="cs-select" id="incNewSeverity" aria-label="장애 심각도 선택">
+                          <option value="critical">SEV-1 · 치명 (즉시 대응)</option>
+                          <option value="high" selected>SEV-2 · 높음 (15분 내 조사)</option>
+                          <option value="medium">SEV-3 · 보통 (업무 시간 내)</option>
+                          <option value="low">SEV-4 · 낮음 (관찰·추적)</option>
+                        </select>
+                      </label>
+                      <label class="ops-field">
+                        <span>운영 영역 (Vertical)</span>
+                        <select class="cs-select" id="incNewVertical" aria-label="운영 영역 선택">
+                          <option value="sre" selected>복원력 (SRE)</option>
+                          <option value="security">보안 · 변경 안전</option>
+                          <option value="finops">비용 거버넌스</option>
+                        </select>
+                      </label>
+                      <label class="ops-field">
+                        <span>대상 구독</span>
+                        <select class="cs-select" id="incNewSub" aria-label="장애 대상 구독 선택">
+                          <option value="prod-core-kr">prod-core-kr</option>
+                          <option value="prod-data-platform">prod-data-platform</option>
+                          <option value="sec-shared-hub">sec-shared-hub</option>
+                        </select>
+                      </label>
+                      <label class="ops-field">
+                        <span>대상 리소스 (2~120자, 필수)</span>
+                        <input type="text" class="cs-input" id="incNewResource" aria-label="장애 대상 리소스" minlength="2" maxlength="120" placeholder="예: 대상 리소스 이름 또는 경로" required>
+                      </label>
+                    </div>
+                    <label class="ops-field">
+                      <span>초기 상황 및 관측 근거 (10~2000자, 필수)</span>
+                      <textarea class="chat-textarea" id="incNewSummary" aria-label="장애 초기 상황 및 관측 근거" rows="4" minlength="10" maxlength="2000" placeholder="발생 시각, 영향받는 서비스/고객 범위, 관측된 오류 코드나 제보 내용을 구체적으로 기록하세요." required></textarea>
+                      <div class="ops-reason-foot">
+                        <span>수동 등록 후 에이전트가 조회 전용 초기 조사를 시작하며, 리소스 변경은 자동 실행되지 않습니다.</span>
+                        <span class="ops-mono" id="incNewSummaryCount">0 / 2000</span>
+                      </div>
+                    </label>
+                    <div class="ops-unmeasured" id="incCreateOfflineNotice" hidden>
+                      <strong>안전 차단 안내 · 운영 제어 서비스 미연결</strong>
+                      <span class="ops-muted">현재 운영 제어 서비스가 오프라인이라 공식 원장에 기록되지 않습니다. 로컬 초안으로 미리보거나 서비스 연결 후 다시 등록하세요.</span>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="incCreateLocalDraftBtn">로컬 초안으로 미리보기 (원장 미기록)</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ops-modal-foot">
+                    <span class="ops-muted">권한 경계: 장애 등록만 수행 (실제 변경 권한 없음)</span>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn" id="incCreateCancelBtn">취소</button>
+                      <button type="submit" class="cs-btn cs-btn-accent" id="incCreateSubmitBtn">인시던트 등록</button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </section>

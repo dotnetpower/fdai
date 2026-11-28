@@ -1,0 +1,1153 @@
+    function renderLiveAlertQualityChart(reports, analyzerFindings) {
+      const titleEl = document.getElementById("aqChartTitle");
+      const descEl = document.getElementById("aqChartDesc");
+      const hostEl = document.getElementById("aqChartHost");
+      if (!hostEl) return;
+      if (titleEl) titleEl.textContent = "규칙별 실측 알림 전달 · 에피소드 현황 (PostgreSQL)";
+      if (descEl) descEl.textContent = "PostgreSQL 알림 품질 평가 리포트의 실측 전달 건수·에피소드 수 기준입니다. 일별 7일 시계열 미수집 구간은 임의 생성하지 않습니다.";
+
+      const bars = [];
+      (reports || []).slice(0, 3).forEach((rep) => {
+        const findings = rep?.payload?.assessment?.findings;
+        if (Array.isArray(findings)) {
+          findings.forEach((f) => {
+            const deliv = Number(f.observed_deliveries);
+            const eps = Number(f.source_episodes);
+            if (Number.isFinite(deliv) || Number.isFinite(eps)) {
+              bars.push({
+                label: String(f.rule_ref || "rule").replace(/^rule:/, ""),
+                fullRule: String(f.rule_ref || "rule"),
+                deliveries: Number.isFinite(deliv) ? deliv : 0,
+                episodes: Number.isFinite(eps) ? eps : 0,
+                reason: f.reason || "measured",
+                protected: Boolean(f.protected),
+              });
+            }
+          });
+        }
+      });
+
+      const nextAqSig = JSON.stringify({
+        bars: bars.map((b) => [b.fullRule, b.deliveries, b.episodes, b.protected]),
+        af: (analyzerFindings || []).length,
+      });
+      if (nextAqSig === lastAqChartSig && hostEl.childElementCount > 0) return;
+      lastAqChartSig = nextAqSig;
+
+      if (!bars.length) {
+        const msg = (analyzerFindings || []).length
+          ? `평가 리포트 시계열은 미수집 상태입니다 (활성 분석기 신호 ${analyzerFindings.length}건은 하단 표 참조).`
+          : "수집된 알림 품질 평가 리포트가 없습니다 (미측정 · 0 대체 금지).";
+        hostEl.replaceChildren(mkEmptyBox("실측 알림 품질 그래프 데이터 없음", msg));
+        return;
+      }
+
+      const SVG_NS = "http://www.w3.org/2000/svg";
+      const svgEl = (tag, attrs = {}, text = null) => {
+        const node = document.createElementNS(SVG_NS, tag);
+        Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+        if (text != null) node.textContent = String(text);
+        return node;
+      };
+
+      const maxVal = Math.max(10, ...bars.map((b) => Math.max(b.deliveries, b.episodes)));
+      const yMax = Math.ceil(maxVal / 10) * 10;
+      const svg = svgEl("svg", {
+        class: "ops-responsive-svg",
+        viewBox: "0 0 640 180",
+        preserveAspectRatio: "xMidYMid meet",
+        role: "img",
+        "aria-label": "규칙별 실측 알림 전달 및 에피소드 현황 차트",
+      });
+      svg.appendChild(svgEl("text", { x: 44, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "단위: 건 (KST 실측)"));
+      svg.appendChild(svgEl("line", { x1: 44, y1: 136, x2: 620, y2: 136, stroke: "var(--cs-hairline)" }));
+      svg.appendChild(svgEl("line", { x1: 44, y1: 86, x2: 620, y2: 86, stroke: "var(--cs-hairline)", "stroke-opacity": "0.55" }));
+      svg.appendChild(svgEl("line", { x1: 44, y1: 36, x2: 620, y2: 36, stroke: "var(--cs-hairline)", "stroke-opacity": "0.55" }));
+      svg.appendChild(svgEl("text", { x: 38, y: 140, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, "0"));
+      svg.appendChild(svgEl("text", { x: 38, y: 90, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, String(Math.round(yMax / 2))));
+      svg.appendChild(svgEl("text", { x: 38, y: 40, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, String(yMax)));
+
+      const count = Math.min(bars.length, 6);
+      const slotW = (620 - 56) / Math.max(1, count);
+      bars.slice(0, count).forEach((b, i) => {
+        const cx = 56 + slotW * i + slotW / 2;
+        const barW = Math.min(40, Math.max(20, Math.floor(slotW * 0.22)));
+        const hDeliv = Math.max(2, Math.round((b.deliveries / yMax) * 100));
+        const hEps = Math.max(2, Math.round((b.episodes / yMax) * 100));
+        const ruleLabelKo = hRule(b.fullRule);
+        const reasonKo = hRes(b.reason);
+        const triggerRowSync = () => {
+          const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
+          const hit = rows.find((tr) => tr.getAttribute("data-aq-rule") === b.fullRule || (tr.textContent || "").includes(ruleLabelKo));
+          if (hit) {
+            highlightItemEl(hit);
+            hit.click();
+          } else {
+            openDetailDrawer(
+              ruleLabelKo,
+              `알림 품질 실측 · 전달 ${b.deliveries}건 / 에피소드 ${b.episodes}건`,
+              [
+                ["규칙 이름", ruleLabelKo],
+                ["관측 전달 건수", `${b.deliveries}건`],
+                ["원천 에피소드", `${b.episodes}건`],
+                ["판정 사유", reasonKo],
+              ],
+              `${ruleLabelKo} 규칙의 실측 알림 전달 및 에피소드 집계입니다.`,
+              { itemId: b.fullRule, badgeText: b.protected ? "보호 규칙" : "알림 품질", badgeTone: b.protected ? "live" : "sre", techFacts: [["원본 규칙 키", b.fullRule]] }
+            );
+          }
+        };
+        const r1 = svgEl("rect", {
+          class: "ops-aq-bar",
+          tabindex: 0,
+          role: "button",
+          "aria-label": `${ruleLabelKo} 관측 전달 ${b.deliveries}건`,
+          x: Math.round(cx - barW - 3),
+          y: 136 - hDeliv,
+          width: barW,
+          height: hDeliv,
+          rx: 4,
+          fill: "var(--sig-auto)",
+          "fill-opacity": "0.68",
+          "data-aq-bar-rule": b.fullRule,
+          "data-ut-title": `${ruleLabelKo} · ■ 알림 전달`,
+          "data-ut-val": `${b.deliveries}건`,
+          "data-ut-meta": `원천 에피소드 ${b.episodes}건 · 사유 ${reasonKo} · 클릭하여 하단 표·드로어 연동`,
+          "data-ut-tone": "auto",
+        });
+        const r2 = svgEl("rect", {
+          class: "ops-aq-bar",
+          tabindex: 0,
+          role: "button",
+          "aria-label": `${ruleLabelKo} 원천 에피소드 ${b.episodes}건`,
+          x: Math.round(cx + 3),
+          y: 136 - hEps,
+          width: barW,
+          height: hEps,
+          rx: 4,
+          fill: b.protected ? "var(--sig-live)" : "var(--sig-human)",
+          "data-aq-bar-rule": b.fullRule,
+          "data-ut-title": `${ruleLabelKo} · ◆ 원천 에피소드`,
+          "data-ut-val": `${b.episodes}건`,
+          "data-ut-meta": `관측 전달 ${b.deliveries}건 · ${b.protected ? "보호 대상 규칙" : reasonKo} · 클릭하여 하단 표·드로어 연동`,
+          "data-ut-tone": b.protected ? "live" : "human",
+        });
+        [r1, r2].forEach((rect) => {
+          rect.addEventListener("click", triggerRowSync);
+          rect.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              triggerRowSync();
+            }
+          });
+          rect.addEventListener("focus", () => {
+            if (!window.fdaiTip) return;
+            const box = rect.getBoundingClientRect();
+            window.fdaiTip.show({
+              title: rect.getAttribute("data-ut-title") || "",
+              val: rect.getAttribute("data-ut-val") || "",
+              meta: rect.getAttribute("data-ut-meta") || "",
+              tone: rect.getAttribute("data-ut-tone") || "auto",
+              x: box.left + box.width / 2,
+              y: box.top,
+            });
+          });
+          rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
+          svg.appendChild(rect);
+        });
+        const shortLbl = ruleLabelKo.length > 20 ? ruleLabelKo.slice(0, 18) + "…" : ruleLabelKo;
+        const lblNode = svgEl("text", { x: Math.round(cx), y: 162, "text-anchor": "middle", fill: "var(--cs-text-soft)", "font-size": 12 }, shortLbl);
+        lblNode.appendChild(svgEl("title", {}, ruleLabelKo));
+        svg.appendChild(lblNode);
+      });
+      /* Clean 2-series legend (>= 12px, colorblind-safe symbols, zero overlap) */
+      svg.appendChild(svgEl("rect", { x: 374, y: 7, width: 10, height: 10, rx: 2, fill: "var(--sig-auto)", "fill-opacity": "0.68" }));
+      svg.appendChild(svgEl("text", { x: 389, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "■ 알림 전달 건수"));
+      svg.appendChild(svgEl("rect", { x: 500, y: 7, width: 10, height: 10, rx: 2, fill: "var(--sig-human)" }));
+      svg.appendChild(svgEl("text", { x: 515, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "◆ 에피소드 건수"));
+      if (bars.length > 6) {
+        svg.appendChild(svgEl("text", { x: 620, y: 176, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, `+${bars.length - 6}개 규칙은 하단 표 참조`));
+      }
+      hostEl.replaceChildren(svg);
+      if (typeof window.fdaiReflowChartSvg === "function") window.fdaiReflowChartSvg(svg);
+    }
+
+    function hydrateAlertQualityPanel(d) {
+      opsAlertQualityData = d;
+      syncLiveScopeSelects(d?.effective_scope);
+      const tbody = document.getElementById("aqFindingsTableBody");
+      const reports = Array.isArray(d?.reports) ? d.reports : [];
+      const plans = Array.isArray(d?.plans) ? d.plans : [];
+      const analyzerFindings = Array.isArray(d?.analyzer_findings) ? d.analyzer_findings : [];
+      const firstPlan = plans[0]?.payload?.plan;
+      const planEval = firstPlan?.treatment?.evaluation;
+      const planThreshold = planEval && planEval.threshold != null ? String(planEval.threshold) : "";
+      const planAxis = firstPlan?.treatment?.kind || "evaluation";
+
+      const scopeSet = new Set();
+      reports.forEach((r) => {
+        const sr = r?.payload?.assessment?.scope_ref;
+        if (sr) scopeSet.add(String(sr));
+      });
+      plans.forEach((p) => {
+        const sr = p?.payload?.plan?.scope_ref;
+        if (sr) scopeSet.add(String(sr));
+      });
+      const monEntries = d?.effective_scope?.monitoring?.entries;
+      if (Array.isArray(monEntries)) {
+        monEntries.forEach((e) => {
+          const addr = e.subscription || e.address;
+          if (addr) scopeSet.add(`scope:${addr}`);
+        });
+      }
+      const aqScopeSel = document.getElementById("aqScopeSelect");
+      if (aqScopeSel) {
+        const formatAqScope = (sc) => {
+          const clean = String(sc || "").replace(/^scope:/i, "");
+          if (clean.toLowerCase() === "azure-monitor-default") return "Azure Monitor 기본 범위 (실측)";
+          return `연결 ${hSub(clean)} (실측)`;
+        };
+        setSelectOptions(
+          aqScopeSel,
+          Array.from(scopeSet).map((sc) => ({ value: sc, label: formatAqScope(sc) })),
+          "등록된 평가 범위 없음 (미측정)"
+        );
+      }
+
+      const aqSupBadge = document.getElementById("aqSuppressionBadge");
+      if (aqSupBadge) {
+        const rev = d?.latest_index?.payload?.revision;
+        const revStr = rev != null ? `리비전 #${rev} · ` : "";
+        const hasAny = reports.length > 0 || plans.length > 0 || analyzerFindings.length > 0;
+        aqSupBadge.className = `cs-badge tone-${hasAny ? "live" : "neutral"}`;
+        aqSupBadge.replaceChildren(
+          domEl("span", { className: "cs-dot" }),
+          document.createTextNode(hasAny
+            ? `${revStr}평가 리포트 ${reports.length}건 · 개선안 ${plans.length}건 · 분석기 신호 ${analyzerFindings.length}건`
+            : "알림 품질 평가 데이터 미측정")
+        );
+      }
+
+      const aqAckBadge = document.getElementById("aqAckBadge");
+      if (aqAckBadge) {
+        const assess = reports[0]?.payload?.assessment;
+        const ack = assess && typeof assess.acknowledgements === "number" ? assess.acknowledgements : null;
+        const conf = assess && typeof assess.confirmed_deliveries === "number" ? assess.confirmed_deliveries : null;
+        if (ack !== null && conf !== null && conf > 0) {
+          const pct = ((ack / conf) * 100).toFixed(1);
+          aqAckBadge.className = `cs-badge tone-${Number(pct) >= 50 ? "live" : "sre"}`;
+          aqAckBadge.replaceChildren(
+            domEl("span", { className: "cs-dot" }),
+            document.createTextNode(`확인 응답률 ${pct}% (${ack} / ${conf}건 · 실측)`)
+          );
+        } else {
+          aqAckBadge.className = "cs-badge tone-neutral";
+          aqAckBadge.replaceChildren(
+            domEl("span", { className: "cs-dot" }),
+            document.createTextNode("확인 응답률: 미측정 (0 대체 금지)")
+          );
+        }
+      }
+
+      renderLiveAlertQualityChart(reports, analyzerFindings);
+
+      if (!tbody) return;
+      const rows = [];
+      reports.slice(0, 3).forEach((rep) => {
+        const findings = rep?.payload?.assessment?.findings;
+        if (Array.isArray(findings)) {
+          findings.forEach((f) => {
+            const delivTxt = typeof f.observed_deliveries === "number"
+              ? `전달 ${f.observed_deliveries}건 / 에피소드 ${f.source_episodes ?? "—"}`
+              : hMode(rep?.payload?.assessment?.coverage || "measured");
+            const winMin = planEval && planEval.window_seconds ? `${Math.round(planEval.window_seconds / 60)}분 창` : "15분 창";
+            rows.push({
+              rule: f.rule_ref || "rule:unknown",
+              filterFacts: { severity: f.severity, status: f.status || f.reason, scope: rep?.payload?.assessment?.scope_ref },
+              reason: `${hRes(f.reason || "flapping")} · ${hRes(f.guidance || "review-evaluation")}`,
+              count: delivTxt,
+              rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "—"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
+              pick: `${f.rule_ref || "rule:unknown"}|${planAxis}|${planThreshold}`,
+            });
+          });
+        }
+      });
+      analyzerFindings.forEach((f) => {
+        const sigKo = hMetric(f.signal || "signal");
+        const tgtScope = hShortRes(String(f.resource_ref || "").replace(/^scope-[0-9a-f]+/i, "모니터링 범위"));
+        const obsKo = humanizeIncidentText(f.observation || `${sigKo} 임계 초과 감지`);
+        rows.push({
+          rule: `analyzer:${f.signal || "signal"}`,
+          filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
+          reason: `${obsKo} · 심각도 ${hSev(f.severity || "high")}`,
+          count: "억제 미집계 (분석기 신호)",
+          rec: `${tgtScope && !/scope[-:\s][0-9a-f]{8,}/i.test(tgtScope) ? tgtScope : "대상 범위"} 평가 창 점검`,
+          pick: `analyzer:${f.signal || "signal"}|evaluation|`,
+        });
+      });
+
+      const seen = new Set();
+      opsAlertQualityRows = rows;
+      const deduped = rows.filter((r) => {
+        const k = `${r.rule}|${r.reason}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return matchesOpsQuery("alert-quality", r);
+      });
+
+      if (!deduped.length) {
+        tbody.replaceChildren(
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: rows.length ? "URL 필터에 일치하는 알림 품질 진단 항목이 없습니다. 필터 조건을 조정하세요." : "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
+        );
+        const sel = document.getElementById("aqRuleSelect");
+        if (sel) setSelectOptions(sel, [], "선택 가능한 규칙 없음");
+        const vEl = document.getElementById("aqValueInput");
+        if (vEl) vEl.value = "";
+        updateAqPreview();
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      deduped.forEach((r) => {
+        frag.appendChild(
+          domEl(
+            "tr",
+            {
+              style: "cursor:pointer",
+              attrs: { "data-aq-rule": r.rule },
+              on: {
+                click: (ev) => {
+                  if (ev.target instanceof Element && ev.target.closest("button")) return;
+                  clearDeepLinkNotFound("alert-quality");
+                  const ruleKo = hRule(r.rule);
+                  openDetailDrawer(
+                    ruleKo,
+                    `알림 품질 진단 · ${r.count}`,
+                    [
+                      ["규칙 이름", ruleKo],
+                      ["원인 분류", r.reason],
+                      ["관측 / 억제 현황", r.count],
+                      ["권장 조정", r.rec],
+                    ],
+                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '단일 축 개선 제안' 폼에 반영해 모의 실행 (Shadow) 초안을 검토할 수 있습니다.`,
+                    {
+                      itemId: r.rule,
+                      badgeText: "알림 품질",
+                      badgeTone: "sre",
+                      techFacts: [
+                        ["원본 규칙 키", r.rule],
+                        ["제안 프리셋", r.pick],
+                      ],
+                      footerLinks: [
+                        { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", r.rule) },
+                        { label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", r.rule) },
+                      ],
+                    }
+                  );
+                },
+              },
+            },
+            domEl("td", { className: "cell-strong", text: hRule(r.rule) }),
+            domEl("td", { text: r.reason }),
+            domEl("td", { className: "ops-mono", text: r.count }),
+            domEl("td", { text: r.rec }),
+            domEl("td", null, domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "제안에 반영", attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } }))
+          )
+        );
+      });
+      tbody.replaceChildren(frag);
+      bindAqPickButtons(tbody);
+      const sel = document.getElementById("aqRuleSelect");
+      if (sel) {
+        setSelectOptions(sel, deduped.map((r) => ({ value: r.rule, label: hRule(r.rule) })));
+        const vEl = document.getElementById("aqValueInput");
+        if (vEl) vEl.value = planThreshold;
+        updateAqPreview();
+      }
+    }
+
+    function hydrateDetectionReadinessPanel(d) {
+      const groups = Array.isArray(d?.coverage_groups) ? d.coverage_groups : [];
+      const sources = Array.isArray(d?.observation_sources) ? d.observation_sources : [];
+      const cursors = Array.isArray(d?.kubernetes_cursors) ? d.kubernetes_cursors : [];
+      if (!groups.length && !sources.length) {
+        clearPanelForLive("detection-readiness", "수집된 탐지 커버리지 레코드가 없습니다 (미측정)");
+        return;
+      }
+      const totalRecs = groups.reduce((acc, g) => acc + (Number(g.total) || 0), 0);
+      const completeRecs = groups.reduce((acc, g) => acc + (Number(g.complete) || 0), 0);
+      const degradedSources = sources.filter((s) => s.status !== "healthy" && s.status !== "ready").length;
+      const sumEl = document.getElementById("detCoverageSummaryItems");
+      if (sumEl) {
+        sumEl.replaceChildren(
+          mkBadge("live", `실측 커버리지 레코드 ${totalRecs.toLocaleString()}건 (완전 ${completeRecs.toLocaleString()}건)`, true),
+          domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: `${cursors.length}개` })),
+          mkBadge(degradedSources > 0 ? "sre" : "live", `지연/미측정 소스 ${degradedSources}개 (0 대체 금지)`, true)
+        );
+      }
+      const nextRows = [];
+      const detSrcKoMap = {
+        "guest-logs": "게스트 로그",
+        "guest_logs": "게스트 로그",
+        "guest logs": "게스트 로그",
+        "logs": "진단 로그",
+        "metrics": "메트릭 수집기",
+        "activity-log": "활동 로그 수집기",
+        "cost": "비용 거버넌스 수집기",
+        "inventory": "인벤토리 수집기",
+        "azure static web app default environment": "Azure Static Web App 기본 환경",
+        "azure-static-web-app-default-environment": "Azure Static Web App 기본 환경",
+      };
+      const detStateKo = (val) => {
+        const k = String(val || "").trim().toLowerCase();
+        const m = {
+          ready: "정상",
+          fresh: "최신",
+          stale: "지연",
+          healthy: "정상",
+          complete: "완료",
+          partial: "부분 관측",
+          degraded: "지연·성능 저하",
+          unreachable: "연결 불가",
+          unavailable: "미수집",
+        };
+        return m[k] || hMode(val || "미측정");
+      };
+      const detNameKo = (raw) => {
+        const k = String(raw || "").trim().toLowerCase();
+        if (detSrcKoMap[k]) return detSrcKoMap[k];
+        return hRes(raw || "관측 원천");
+      };
+      groups.forEach((g) => {
+        const tot = Number(g.total) || 0;
+        const comp = Number(g.complete) || 0;
+        const pct = tot > 0 ? Math.round((comp / tot) * 100) : null;
+        const hasLim = Boolean(g.limitation);
+        const srcKo = detNameKo(g.source_identity || "관측 원천");
+        const stKo = hRes(g.state_type || "상태");
+        const limKo = hasLim ? hRes(g.limitation) : "";
+        nextRows.push({
+          rawId: `${g.source_identity || "source"}:${g.state_type || "state"}`,
+          rawLimitation: g.limitation || "",
+          type: `${srcKo} · ${stKo}`,
+          icon: iconForResourceType(g.source_identity),
+          pct,
+          pctLabel: pct === null ? "미측정" : `${pct}%`,
+          count: `완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건`,
+          cells: [
+            ["연결됨", "live"],
+            [hasLim ? "제한 있음" : "정상", hasLim ? "sre" : "live"],
+            [comp > 0 ? (comp === tot ? "완전" : "부분") : "미완료", comp === tot && tot > 0 ? "live" : "sre"],
+            ["활성", "live"],
+            ["추적 중", "neutral"],
+          ],
+          detail: `${srcKo}의 ${stKo} 실측 커버리지: 완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건, 최신 기록 ${hTime(g.last_recorded_at)}${limKo ? ` · 관측 한계: ${limKo}` : ""}.`,
+        });
+      });
+      sources.slice(0, 6).forEach((s) => {
+        const stLower = String(s.status || "").toLowerCase();
+        const covLower = String(s.coverage || "").toLowerCase();
+        const ok = stLower === "healthy" || stLower === "ready" || (stLower === "complete" && covLower === "ready");
+        const stTone = ok ? "live" : (covLower === "unreachable" ? "sec" : "sre");
+        const srcKo = detNameKo(s.source_id || s.domain);
+        const stKo = detStateKo(s.status);
+        const covKo = detStateKo(s.coverage);
+        const freshKo = detStateKo(s.freshness);
+        const pctVal = ok ? 100 : (covLower === "partial" ? 50 : null);
+        nextRows.push({
+          rawId: s.source_id || s.domain || "",
+          rawLimitation: (s.reason_codes || []).join(", "),
+          type: `수집 캠페인 · ${srcKo}`,
+          icon: iconForResourceType(s.domain),
+          pct: pctVal,
+          pctLabel: pctVal != null ? `${pctVal}% (${covKo})` : `미측정 (${covKo})`,
+          count: covKo,
+          cells: [
+            [stKo, stTone],
+            [covKo, stTone],
+            [freshKo, ok ? "live" : "neutral"],
+            [hActor(s.owner_agent || "Heimdall"), "live"],
+            ["관측 전용", "neutral"],
+          ],
+          detail: `담당 ${hActor(s.owner_agent || "Heimdall")} · 상태 ${stKo} · 커버리지 ${covKo} · 신선도 ${freshKo} · 사유 ${(s.reason_codes || []).join(", ") || "없음"}.`,
+        });
+      });
+      replaceArray(DET_ROWS, nextRows);
+      detSel = { row: 0, col: "메트릭" };
+      renderDetectionMatrix();
+    }
+
+    function hydrateDeliveryPanel(d) {
+      const items = Array.isArray(d?.items) ? d.items : [];
+      const breakers = Array.isArray(d?.breakers) ? d.breakers : [];
+      const mapped = items.map((it) => {
+        const chRaw = String(it.channel_kind || "web");
+        const ch = chRaw.charAt(0).toUpperCase() + chRaw.slice(1).toLowerCase();
+        const ok = it.state === "delivered" || it.state === "sent";
+        let latencyText = "미측정";
+        if (typeof it.duration_ms === "number" && Number.isFinite(it.duration_ms) && it.duration_ms >= 0) {
+          latencyText = `${Math.round(it.duration_ms)}ms`;
+        } else if (it.created_at && it.terminal_at) {
+          const cMs = Date.parse(String(it.created_at));
+          const tMs = Date.parse(String(it.terminal_at));
+          if (Number.isFinite(cMs) && Number.isFinite(tMs) && tMs >= cMs) {
+            const diff = tMs - cMs;
+            latencyText = diff < 1000 ? `${diff}ms` : `${(diff / 1000).toFixed(1)}초`;
+          }
+        } else if (!ok) {
+          latencyText = "전송 중";
+        }
+        const convNum = String(it.conversation_id || "").replace(/^conv-local-/i, "#");
+        return {
+          id: it.delivery_id || "deliv",
+          rawConversationId: it.conversation_id || "",
+          rawRef: `${it.scope_ref || ""} / ${it.conversation_id || ""}`,
+          ch,
+          ref: `${hSub(it.scope_ref)} · 대화 ${convNum || "—"}`,
+          tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
+          status: ok ? `전송 완료 (${it.attempt_count || 1}회)` : `${hMode(it.state || "pending")}${it.last_error_code ? " · " + it.last_error_code : ""}`,
+          latency: latencyText,
+          time: shortClock(it.created_at),
+        };
+      });
+      replaceArray(DELIV_ROWS, mapped);
+      renderDelivery();
+
+      const ratioEl = document.getElementById("delivRatioBars");
+      if (ratioEl) {
+        if (!mapped.length) {
+          ratioEl.replaceChildren(mkEmptyBox("채널별 전송 비율 없음 (0건)", "수집된 아웃바운드 알림 전송 기록이 없습니다."));
+        } else {
+          const chGroups = new Map();
+          mapped.forEach((r) => {
+            const g = chGroups.get(r.ch) || { total: 0, ok: 0 };
+            g.total += 1;
+            if (r.tone === "live") g.ok += 1;
+            chGroups.set(r.ch, g);
+          });
+          const frag = document.createDocumentFragment();
+          Array.from(chGroups.entries()).forEach(([ch, g]) => {
+            const pct = g.total > 0 ? Math.round((g.ok / g.total) * 1000) / 10 : 0;
+            frag.appendChild(
+              domEl(
+                "div",
+                { className: "ops-ratio-row" },
+                domEl("strong", { text: `${ch} 채널` }),
+                domEl("div", { className: "ops-meter-track" }, domEl("div", { className: `ops-meter-fill ${pct < 95 ? "is-sre" : ""}`, style: `width:${pct}%` })),
+                domEl("span", { className: "ops-mono", text: `${pct}% · ${g.total}건` })
+              )
+            );
+          });
+          ratioEl.replaceChildren(frag);
+        }
+      }
+
+      const brkEl = document.getElementById("delivBreakersBody");
+      if (brkEl) {
+        const dupRisk = items.filter((i) => i.duplicate_risk).length;
+        const failed = items.filter((i) => i.last_error_code).length;
+        const children = [];
+        if (!breakers.length) {
+          children.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "PostgreSQL에 기록된 서킷 브레이커 상태가 없습니다."));
+        } else {
+          breakers.forEach((b) => {
+            const closed = String(b.mode || "").toLowerCase() === "closed";
+            children.push(mkKv(`${b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널"} 어댑터 (${b.adapter_id || "—"})`, mkBadge(closed ? "live" : "sre", `${hMode(b.mode || "—")} · ${hMode(b.reason || "healthy")}`, true)));
+          });
+        }
+        children.push(
+          mkKv("실측 전송 건수", `${items.length}건`, { mono: true }),
+          mkKv("중복 전송 위험", `${dupRisk}건`, { mono: true }),
+          mkKv("오류 기록", `${failed}건`, { mono: true })
+        );
+        brkEl.replaceChildren(...children);
+      }
+    }
+
+    function hydrateWorkflowAppsPanel(d) {
+      const wfs = Array.isArray(d?.workflows) ? d.workflows : [];
+      const mapped = wfs.map((w) => {
+        const lc = String(w.lifecycle || "shadow").toLowerCase();
+        const isEnforce = lc === "enforce" || lc === "active" || lc === "published";
+        let col = "대기 · 계획";
+        if (isEnforce) col = "검증 완료";
+        else if (lc.includes("approval") || lc.includes("pending") || lc.includes("review")) col = "승인 요청 대기";
+        else if (lc.includes("run") || lc.includes("progress")) col = "실행 중";
+        const rawSlug = w.name || w.definition_id || "자동화 워크플로";
+        const humanTitle = humanizeWorkflowSlug(rawSlug);
+        return {
+          id: w.definition_id || rawSlug,
+          rawSlug,
+          col,
+          mode: isEnforce ? "enforce" : "shadow",
+          tone: isEnforce ? "live" : "neutral",
+          status: `${hCleanParens(hMode(w.lifecycle || "shadow"))} · v${w.version || "1.0.0"}`,
+          title: humanTitle,
+          humanTitle,
+          meta: `${w.origin === "upstream" ? "기본 제공" : (w.origin || "사용자")} · ${w.visibility === "global" ? "전체 공개" : (w.visibility || "제한")}`,
+          desc: `'${humanTitle}' 자동화 워크플로입니다. 등록 시각 ${hTime(w.created_at)}.`,
+        };
+      });
+      wfPage = 1;
+      wfStageFilter = "all";
+      replaceArray(WF_CARDS, mapped);
+      renderWfKanban();
+    }
+
+    function hydrateBlueprintsPanel(d) {
+      const bps = Array.isArray(d?.blueprints) ? d.blueprints : [];
+      const bpToolKo = (t) => {
+        const m = {
+          query_inventory: "인벤토리 조회",
+          get_resource_state: "리소스 상태 조회",
+          get_pod_logs: "파드 로그 조회",
+          list_incidents: "장애 이력 조회",
+          read_only: "조회 전용",
+          "read-only": "조회 전용",
+        };
+        const k = String(t || "").trim().toLowerCase();
+        return m[k] || hAct(t);
+      };
+      const mapped = bps.map((b) => {
+        const stRaw = String(b.state || "draft").toLowerCase();
+        const isMat = stRaw === "accepted" || stRaw === "materialized" || Boolean(b.enabled);
+        const stKo = stRaw === "accepted" ? "승인 완료" : (stRaw === "materialized" ? "승격 완료" : (stRaw === "draft" ? "초안" : hMode(b.state)));
+        const rawTools = Array.isArray(b.required_tools) && b.required_tools.length ? b.required_tools : ["read-only"];
+        const toolsKo = rawTools.map(bpToolKo).join(", ");
+        const costUsd = typeof b.estimated_cost_microusd === "number" && b.estimated_cost_microusd > 0
+          ? `$${(b.estimated_cost_microusd / 1_000_000).toFixed(4)}/회`
+          : "미측정 ($0 가정 안 함)";
+        const schedKo = b.schedule_expression
+          ? hCron(b.schedule_expression)
+          : (b.schedule_class ? hMode(b.schedule_class) : "수동 요청 시");
+        return {
+          id: b.candidate_id || "bp",
+          state: isMat ? "materialized" : "draft",
+          tone: isMat ? "live" : "sre",
+          stateLabel: `${stKo} · 신뢰도 ${b.confidence || "—"}`,
+          title: humanizeIncidentText(b.intent || b.candidate_id || "자동화 템플릿"),
+          scope: `${hSub(b.resource_scope)} · ${schedKo}`,
+          iso: b.shadow_only ? "모의 실행 전용 (격리)" : "샌드박스 거버넌스 격리",
+          tools: toolsKo,
+          rawTools: rawTools.join(", "),
+          cost: costUsd,
+          mode: b.shadow_only ? "모의 실행 (Shadow)" : "승인 실행",
+        };
+      });
+      replaceArray(BLUEPRINTS, mapped);
+      const sel = document.getElementById("bpStateFilter");
+      if (sel && sel.options.length >= 3) {
+        const matCnt = mapped.filter((x) => x.state === "materialized").length;
+        const draftCnt = mapped.filter((x) => x.state === "draft").length;
+        sel.options[0].textContent = `상태: 전체 (${mapped.length})`;
+        sel.options[1].textContent = `승격 완료 (${matCnt})`;
+        sel.options[2].textContent = `초안 · 모의 실행 (${draftCnt})`;
+      }
+      renderBlueprints();
+    }
+
+    function hydrateProcessesPanel(d) {
+      const procs = Array.isArray(d?.processes) ? d.processes : [];
+      const events = Array.isArray(d?.process_events) ? d.process_events : [];
+      const procStepKo = (s) => {
+        const m = {
+          design_approval: "설계 승인 게이트",
+          approval: "승인 게이트",
+          investigate: "원인 조사",
+          plan: "계획 수립",
+          verify: "효과 검증",
+          execute: "격리 실행",
+        };
+        const k = String(s || "").trim().toLowerCase();
+        return m[k] || humanizeWorkflowSlug(s || "대기 중");
+      };
+      const procEventKindKo = (k) => {
+        const m = {
+          "step.waiting": "승인 대기",
+          "step.started": "단계 시작",
+          "step.completed": "단계 완료",
+          "step.failed": "단계 실패",
+          "process.created": "프로세스 생성",
+          "process.completed": "프로세스 완료",
+        };
+        const low = String(k || "").trim().toLowerCase();
+        return m[low] || hAct(k || "기록됨");
+      };
+      const nextMap = {};
+      procs.forEach((p, idx) => {
+        const pid = p.process_id || `proc-${idx + 1}`;
+        const st = String(p.status || "running").toLowerCase();
+        const isDone = st === "succeeded" || st === "completed";
+        const isWait = st === "waiting";
+        const tone = isDone ? "live" : (isWait ? "human" : "sre");
+        const statusLabel = isDone ? "검증 완료" : (isWait ? "승인 대기" : hMode(st));
+        const pev = events.filter((e) => e.process_id === pid);
+        const wfKo = humanizeWorkflowSlug(p.workflow_ref || "운영 프로세스");
+        const stepKo = procStepKo(p.current_step);
+        const steps = [
+          ["1. 생성", "완료", "live"],
+          ["2. 조사", "완료", "live"],
+          ["3. 계획", isDone || isWait ? "완료" : "진행 중", isDone || isWait ? "live" : "sre"],
+          ["4. 게이트", isDone ? "통과" : stepKo, isDone ? "live" : "human"],
+          ["5. 검증", isDone ? "검증됨" : "예정", isDone ? "live" : "neutral"],
+        ];
+        nextMap[pid] = {
+          correlationId: p.correlation_id || "",
+          title: `${wfKo} #${idx + 1}`,
+          humanTitle: `${wfKo} #${idx + 1} (${statusLabel})`,
+          chipLabel: `${wfKo} #${idx + 1} (${statusLabel})`,
+          status: statusLabel,
+          tone,
+          steps,
+          rounds: `이벤트 ${pev.length}건 기록됨`,
+          queries: stepKo,
+          cost: `리비전 ${p.revision ?? 0}`,
+          candidates: pev.slice(0, 3).map((e) => [
+            procEventKindKo(e.kind),
+            e.step_id ? procStepKo(e.step_id) : `시도 ${e.attempt || 1}`,
+            procEventKindKo(e.kind),
+            String(e.kind || "").includes("completed") ? "live" : (String(e.kind || "").includes("waiting") ? "human" : "sre"),
+          ]),
+          target: p.target_resource_id || "—",
+          workflow: `${wfKo} · v${p.workflow_version || "1.0.0"}`,
+          rawWorkflow: `${p.workflow_ref || "workflow"}@${p.workflow_version || "1.0.0"}`,
+          revision: `리비전 ${p.revision ?? 0} · ${shortClock(p.updated_at)}`,
+        };
+      });
+      replaceObj(PROCESSES, nextMap);
+      if (!nextMap[selectedProcId]) selectedProcId = Object.keys(nextMap)[0] || "";
+      renderProcesses();
+    }
+
+    function hydrateSchedulerPanel(d) {
+      const lanes = [];
+      const invRuns = Array.isArray(d?.inventory_runs) ? d.inventory_runs : [];
+      if (invRuns.length) {
+        lanes.push({
+          task: "inventory-snapshot",
+          slots: invRuns.slice(0, 6).map((r) => {
+            const ok = r.status === "active" || r.status === "superseded";
+            const fail = r.status === "failed";
+            return {
+              id: String(r.id || "").slice(0, 12),
+              t: shortClock(r.started_at).slice(0, 5),
+              st: r.status || "observed",
+              tone: ok ? "live" : (fail ? "sec" : "sre"),
+              ms: `${r.resource_count || 0} 리소스`,
+              err: r.failure_code || "-",
+            };
+          }),
+        });
+      }
+      const anaRuns = Array.isArray(d?.analytics_runs) ? d.analytics_runs : [];
+      if (anaRuns.length) {
+        lanes.push({
+          task: "cost-governance-analytics",
+          slots: anaRuns.slice(0, 6).map((r) => {
+            const ok = r.status === "succeeded" || r.status === "completed";
+            return {
+              id: String(r.run_id || "").slice(0, 12),
+              t: shortClock(r.started_at).slice(0, 5),
+              st: r.status || "completed",
+              tone: ok ? "live" : "sre",
+              ms: `관측 ${r.observation_count || 0}건`,
+              err: r.failure_reason || "-",
+            };
+          }),
+        });
+      }
+      const dispRuns = Array.isArray(d?.dispatch_runs) ? d.dispatch_runs : [];
+      if (dispRuns.length) {
+        lanes.push({
+          task: "scheduled-dispatch",
+          slots: dispRuns.slice(0, 6).map((r) => ({
+            id: String(r.run_id || "").slice(0, 12),
+            t: shortClock(r.scheduled_for).slice(0, 5),
+            st: r.status || "dispatched",
+            tone: r.error_kind ? "sec" : "live",
+            ms: `시도 ${r.attempt || 1}`,
+            err: r.error_kind || "-",
+          })),
+        });
+      }
+      const totalSlots = lanes.reduce((acc, l) => acc + l.slots.length, 0);
+      const okSlots = lanes.reduce((acc, l) => acc + l.slots.filter((s) => s.tone === "live").length, 0);
+      const srcBadge = document.getElementById("schedSourceBadge");
+      if (srcBadge) {
+        srcBadge.className = `cs-badge tone-${totalSlots > 0 ? "live" : "neutral"}`;
+        srcBadge.replaceChildren(
+          domEl("span", { className: "cs-dot" }),
+          document.createTextNode("영구 스케줄러 원장 · 실측 연결")
+        );
+      }
+      const metEl = document.getElementById("schedMetricsSummary");
+      if (metEl) {
+        metEl.textContent = totalSlots > 0
+          ? `실측 실행 ${totalSlots}건 (정상 ${okSlots}건) · 지연 통계(중앙/p95): 미측정`
+          : "수집된 정기 실행 이력 없음 · 지연 통계: 미측정";
+      }
+      replaceArray(SCHED_LANES, lanes);
+      const stillHasSched = selectedSched && selectedSched.slot && lanes.some((l) => l.task === selectedSched.task && l.slots.some((s) => s.id === selectedSched.slot.id));
+      if (!stillHasSched) {
+        selectedSched = lanes.length ? { task: lanes[0].task, slot: lanes[0].slots[0] } : { task: "", slot: null };
+      }
+      const sel = document.getElementById("schedTaskFilter");
+      if (sel) {
+        setSelectOptions(sel, [
+          { value: "all", label: `작업: 전체 (${lanes.length})` },
+          ...lanes.map((l) => ({ value: l.task, label: humanizeWorkflowSlug(l.task) })),
+        ]);
+      }
+      renderScheduler();
+    }
+
+    function hydrateBgTasksPanel(d) {
+      const desc = document.getElementById("bgWorkerSummary");
+      if (desc) desc.textContent = "PostgreSQL 실측 비동기 작업 원장 기준 (워커 수 미측정 · 조회 전용).";
+      const next = [];
+      (d?.operator_tasks || []).forEach((t) => {
+        const done = t.status === "succeeded" || t.status === "completed";
+        next.push({
+          id: t.task_id || "task",
+          summary: t.request_summary || t.result_summary || hRes(t.task_kind || "운영 조사 작업"),
+          humanSub: `${hRes(t.task_kind || "조회 전용 작업")} · 비동기 조사`,
+          agent: t.accountable_agent || "Mimir",
+          tone: done ? "live" : "sre",
+          status: hMode(t.status || "running"),
+          step: hRes(t.task_kind || "조회 전용"),
+          time: shortClock(t.updated_at),
+        });
+      });
+      (d?.inventory_progress_runs || []).forEach((r) => {
+        const done = r.state === "complete" || r.stage === "complete";
+        const stageKo = hMode(r.stage || "complete");
+        next.push({
+          id: String(r.run_id || ""),
+          summary: `${hRunName(r.run_id)} (${stageKo})`,
+          humanSub: `인벤토리 자동 수집 · ${r.steps || 1}단계`,
+          agent: "Huginn",
+          tone: done ? "live" : "sre",
+          status: done ? "완료됨" : hMode(r.state || "진행 중"),
+          step: `${r.steps || 1}단계 · ${stageKo}`,
+          time: shortClock(r.recorded_at),
+        });
+      });
+      replaceArray(BG_TASKS, next);
+      renderBgTasks();
+    }
+
+    function hydrateContinuationsPanel(d) {
+      const items = Array.isArray(d?.items) ? d.items : [];
+      const mapped = items.map((c) => {
+        const active = String(c.state || "").toLowerCase() === "active";
+        const taskKo = humanizeWorkflowSlug(c.task_id || "후속 점검");
+        const sumKo = humanizeIncidentText(c.result_summary || "재검증 예약");
+        const fullDigest = String(c.result_digest || "—");
+        const shortDigest = fullDigest.length > 12 ? `${fullDigest.slice(0, 10)}…` : fullDigest;
+        return {
+          id: c.anchor_id || "anchor",
+          rawDigest: fullDigest,
+          task: `${taskKo} · ${sumKo}`,
+          humanTask: `${taskKo} · ${sumKo}`,
+          scope: `${hSub(c.scope_ref)} · ${hRes(c.mode || "origin_thread")}`,
+          state: active ? "active" : "expired",
+          tone: active ? "live" : "neutral",
+          label: active ? "예약 활성" : hMode(c.state || "만료"),
+          exp: c.expires_at ? hTime(c.expires_at) : "—",
+          digest: shortDigest,
+        };
+      });
+      replaceArray(CONTINUATIONS, mapped);
+      renderContinuations();
+    }
+
+    function hydrateProvisionPanel(d) {
+      syncLiveScopeSelects(d?.effective_scope);
+      const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
+      const snaps = Array.isArray(d?.snapshots) ? d.snapshots : [];
+      const pf = Array.isArray(d?.preflight) ? d.preflight : [];
+      const ent = d?.entitlement || null;
+      const progRun = d?.latest_progress_run || null;
+
+      const hubBadge = document.getElementById("provHubCardBadge");
+      if (hubBadge) {
+        hubBadge.className = "cs-badge tone-neutral";
+        hubBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("기본 배포 경로 · 실측 참조"));
+      }
+
+      if (!probes.length && !snaps.length && !pf.length && !ent) {
+        clearPanelForLive("provision", "수집된 배포·준비 프로브 기록이 없습니다 (미측정)");
+        return;
+      }
+
+      const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
+      const totalProbes = probes.length;
+      const pct = totalProbes > 0 ? Math.round((passedProbes / totalProbes) * 100) : (snaps.some((s) => s.status === "active") ? 100 : 0);
+      const runId = (progRun && progRun.run_id) || (snaps[0] && snaps[0].id) || "";
+      const runLabel = runId ? hRunName(runId) : "미측정";
+      const scopeEntries = d?.effective_scope?.monitoring?.entries;
+      const subLabel = Array.isArray(scopeEntries) && scopeEntries.length
+        ? scopeEntries.map((e) => e.subscription || e.address).filter(Boolean).join(", ")
+        : "미등록";
+      const pfRev = pf[0]?.payload?.revision;
+
+      const provCovEl = document.getElementById("provCoverageItems");
+      if (provCovEl) {
+        provCovEl.replaceChildren(
+          mkBadge("live", "실측 배포·준비 상태 연결됨", true),
+          domEl("span", { className: "ops-coverage-item" }, "최근 실행 ", domEl("strong", { text: runLabel })),
+          domEl("span", { className: "ops-coverage-item" }, "준비 프로브 ", domEl("strong", { text: totalProbes > 0 ? `${pct}% (${passedProbes} / ${totalProbes})` : "미측정" }))
+        );
+      }
+      const pTrack = document.getElementById("provProgressTrack");
+      const pFill = document.getElementById("provProgressFill");
+      if (pTrack) pTrack.setAttribute("aria-valuenow", String(pct));
+      if (pFill) pFill.style.width = `${pct}%`;
+
+      const provSumEl = document.getElementById("provSummaryPane");
+      if (provSumEl) {
+        const probeRows = probes.length
+          ? probes.slice(0, 4).map((p) => {
+              const ok = p.status === "passed" || p.status === "ok";
+              return mkKv(humanizeProbeName(p.probe_id), mkStatusInline(ok ? "live" : "sre", ok ? "통과" : hMode(p.status || "점검 필요"), true));
+            })
+          : [mkKv("활성 스냅샷", mkStatusInline(snaps[0] ? "live" : "neutral", snaps[0] ? hMode(snaps[0].status) : "미측정", true))];
+        const snapTxt = snaps[0]
+          ? `${snaps[0].resource_count ?? 0}개 리소스 / ${snaps[0].link_count ?? 0}개 관계`
+          : "미측정";
+        const entLabel = ent?.notice && ent.notice !== "none" ? ent.notice : (ent ? "정상 권한" : "미측정");
+        const moreProbesBtn = probes.length > 4
+          ? domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              text: `준비 상태 탭에서 전체 ${totalProbes}건 보기 →`,
+              on: {
+                click: () => {
+                  const tabBtn = document.querySelector('[data-prov-tab="readiness"]');
+                  tabBtn?.click();
+                },
+              },
+            })
+          : null;
+        provSumEl.replaceChildren(
+          domEl("div", { className: "card-head" }, domEl("h3", { className: "card-title", text: "배포 요약 · 최근 완료 프로브" })),
+          mkSummaryCard(`${runLabel} 기준 배포·준비 상태가 확인되었습니다. 기동 준비 프로브 ${passedProbes} / ${totalProbes}건 통과.`),
+          mkKvGrid([
+            ["최근 실행", runLabel],
+            ["사전 점검 리비전", pfRev != null ? `리비전 ${pfRev}` : "미측정"],
+            ["활성 스냅샷", snapTxt],
+            ["사용 권한 상태", entLabel],
+          ]),
+          domEl("div", { className: "cs-subpanel" }, domEl("div", { className: "insp-title", text: `기동 준비 프로브 (${passedProbes} / ${totalProbes})` }), ...probeRows, moreProbesBtn),
+          mkTechDetails([
+            runId ? ["최근 실행 ID", runId] : null,
+            snaps[0]?.id ? ["스냅샷 ID", snaps[0].id] : null,
+            ["대상 구독 범위", subLabel],
+            pf[0]?.key ? ["사전 점검 키", pf[0].key] : null,
+          ].filter(Boolean))
+        );
+      }
+
+      PROV_TAB_ROWS.readiness = probes.map((p) => {
+        const ok = p.status === "passed" || p.status === "ok";
+        const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "—";
+        return { id: p.probe_id || "probe", label: humanizeProbeName(p.probe_id), mono: false, tone: ok ? "live" : "sre", badge: `${ok ? "통과" : hMode(p.status || "점검 필요")} · ${lat}` };
+      });
+
+      const stageRows = [
+        {
+          id: "stage-1-entitlement",
+          label: "1단계 · 라이선스 · 사용 권한 검증",
+          detail: "구독·권한 프로젝션 및 실행 범위 경계 확인",
+          mono: false,
+          tone: ent ? "live" : "neutral",
+          badge: ent ? (ent.notice === "none" ? "정상 권한 확인" : ent.notice) : "미측정",
+        },
+        {
+          id: "stage-2-preflight",
+          label: "2단계 · 배포 환경 사전 점검",
+          detail: "필수 인프라·네트워크·정책 선행 조건 검증",
+          mono: false,
+          tone: pf.length ? "live" : "neutral",
+          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "—"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+        },
+        {
+          id: "stage-3-signature",
+          label: "3단계 · Hub 공개키 서명 · 다이제스트 검증",
+          detail: "hub.msfdai.com 서명 이미지 검증 · 실패 시 소스 빌드 임의 우회 금지",
+          mono: false,
+          tone: "neutral",
+          badge: "배포 실행 시 검증",
+        },
+        {
+          id: "stage-4-db-migration",
+          label: "4단계 · PostgreSQL 원장 스키마 · 기동 프로브",
+          detail: "데이터베이스 스키마·감사 원장·시맨틱 카탈로그 기동 준비 확인",
+          mono: false,
+          tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : "sre",
+          badge: totalProbes > 0 ? `프로브 ${passedProbes} / ${totalProbes} 통과` : "미측정",
+        },
+        {
+          id: "stage-5-inventory",
+          label: "5단계 · Azure Resource Graph 인벤토리 스냅샷",
+          detail: snaps[0] ? `활성 스냅샷 기준 ${snaps[0].resource_count || 0}개 리소스 · ${snaps[0].link_count || 0}개 관계 적재` : "인벤토리 스냅샷 수집 대기",
+          mono: false,
+          tone: snaps[0] && (snaps[0].status === "active" || snaps[0].status === "superseded") ? "live" : "neutral",
+          badge: snaps[0] ? `${hMode(snaps[0].status || "—")} · ${snaps[0].resource_count || 0}개` : "미수집",
+        },
+        {
+          id: "stage-6-control-plane",
+          label: "6단계 · 제어 평면 · 관측 수집기 연결",
+          detail: "핵심 제어 루프·관측 에이전트 채널 정상 연결 확인",
+          mono: false,
+          tone: progRun ? "live" : "neutral",
+          badge: progRun ? `${runLabel} 완료` : "실행 기록 대기",
+        },
+        {
+          id: "stage-7-effect-verify",
+          label: "7단계 · 독립 효과 검증 · 감사 원장 봉인",
+          detail: "2단계 해시 체인 무결성 및 조회 전용 재생 근거 기록",
+          mono: false,
+          tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : "neutral",
+          badge: totalProbes > 0 && passedProbes === totalProbes ? "감사 체인 정상" : "검증 대기",
+        },
+      ];
+      PROV_TAB_ROWS.stages = stageRows;
+
+      PROV_TAB_ROWS.resources = snaps.slice(0, 5).map((s, idx) => ({
+        id: s.id || `res-snap-${idx + 1}`,
+        icon: "/azure-icons/subscriptions.svg",
+        label: `${hRunName(s.source || "snapshot")} #${idx + 1}`,
+        mono: false,
+        tone: s.status === "active" ? "live" : "neutral",
+        badge: `${s.resource_count || 0}개 리소스 / ${s.link_count || 0}개 관계`,
+      }));
+      renderProvisionTab();
+    }
+
+    function hydrateOnboardingPanel(d) {
+      syncLiveScopeSelects(d?.effective_scope);
+      const onb = d?.onboarding;
+      if (!onb || typeof onb !== "object") {
+        clearPanelForLive("onboarding", "온보딩 프로젝션이 아직 수집되지 않았습니다 (미측정)");
+        return;
+      }
+      const missingRes = Array.isArray(onb.missing_resources) ? onb.missing_resources : [];
+      const missingRoles = Array.isArray(onb.missing_role_assignments) ? onb.missing_role_assignments : [];
+      const scopeEntries = d?.effective_scope?.monitoring?.entries;
+      const scopeCount = Array.isArray(scopeEntries) ? scopeEntries.length : 0;
+      const subLabel = scopeCount > 0
+        ? scopeEntries.map((e) => e.subscription || e.address).filter(Boolean).join(", ")
+        : "미등록";
+      const stewAgents = d?.stewardship?.map?.agents;
+      const stewCount = Array.isArray(stewAgents) ? stewAgents.length : 0;
+      const probes = d?.startup_readiness?.payload?.results;
+      const passedProbes = Array.isArray(probes) ? probes.filter((p) => p.status === "passed").length : 0;
+      const totalProbes = Array.isArray(probes) ? probes.length : 0;
+
+      const presEl = document.getElementById("onbPresentRes");
+      if (presEl) presEl.textContent = onb.present_resource_count != null ? `${onb.present_resource_count}개` : "미측정";
+      const missResEl = document.getElementById("onbMissingRes");
+      if (missResEl) {
+        missResEl.textContent = missingRes.length
+          ? `${missingRes.length}개 (${missingRes.join(", ")})`
+          : "0개 (누락 없음)";
+      }
+      const missRoleEl = document.getElementById("onbMissingRole");
+      if (missRoleEl) missRoleEl.textContent = `${missingRoles.length}건`;
+      const subShortLabel = scopeCount > 0
+        ? scopeEntries.map((e) => hSub(e.subscription || e.address)).filter(Boolean).join(", ")
+        : "미등록";
+      const probeModeKo = (m) => {
+        const k = String(m || "").trim().toLowerCase();
+        if (k === "configured") return "구성됨";
+        if (k === "live") return "실시간 확인";
+        if (k === "unconfigured") return "미구성";
+        return m ? hMode(m) : "미측정";
+      };
+      const probeDesc = document.getElementById("onbProbeModeDesc");
+      if (probeDesc) probeDesc.textContent = `프로브 상태: ${probeModeKo(onb.probe_mode)} · PostgreSQL 실측`;
+
+      const tupleCard = document.getElementById("onbMissingTupleCard");
+      if (tupleCard) {
+        if (missingRoles.length) {
+          const first = missingRoles[0];
+          const roleTxt = typeof first === "string" ? first : (first?.role || JSON.stringify(first));
+          tupleCard.replaceChildren(
+            domEl("div", { className: "insp-title", text: "누락 RBAC 3-튜플 (주체 · 역할 · 대상)" }),
+            mkKv("필요 역할", roleTxt),
+            mkKv("대상 범위", subShortLabel)
+          );
+        } else {
+          tupleCard.replaceChildren(
+            domEl("div", { className: "insp-title", text: "RBAC · 유효 범위 검증 완료" }),
+            mkKv("확인된 역할", onb.present_role_count != null ? `${onb.present_role_count}개 할당 완료` : "미측정"),
+            mkKv("프로브 상태", probeModeKo(onb.probe_mode)),
+            mkKv("대상 범위", subShortLabel)
+          );
+        }
+      }
+
+      const items = [
+        {
+          id: "onb-db-1",
+          done: Boolean(onb.ready && !onb.blocked),
+          title: `온보딩 사전 점검 · ${probeModeKo(onb.probe_mode || "configured")}`,
+          detail: onb.ready ? "실측 온보딩 준비 완료 · 차단 항목 없음" : `차단 사유: ${onb.error || "점검 필요"}`,
+          link: null,
+        },
+        {
+          id: "onb-db-2",
+          done: missingRes.length === 0,
+          title: `필수 Azure 리소스 연결 (${onb.present_resource_count ?? 0}개 확인 · 누락 ${missingRes.length}개)`,
+          detail: missingRes.length ? `누락 리소스: ${missingRes.join(", ")}` : "모든 필수 운영 리소스 확인 완료",
+          link: missingRes.length ? "provision" : null,
+        },
+        {
+          id: "onb-db-3",
+          done: missingRoles.length === 0,
+          title: `RBAC 역할 할당 (${onb.present_role_count ?? 0}개 확인 · 누락 ${missingRoles.length}개)`,
+          detail: missingRoles.length ? `누락 역할: ${missingRoles.join(", ")}` : "읽기·감사·승인 역할 분리 할당 완료",
+          link: missingRoles.length ? "iam" : null,
+        },
+        {
+          id: "onb-db-4",
+          done: scopeCount > 0,
+          title: `모니터링 유효 범위(Scope) 등록 (${scopeCount}개 구독)`,
+          detail: scopeCount > 0 ? subShortLabel : "유효 범위 미등록",
+          link: null,
+        },
+        {
+          id: "onb-db-5",
+          done: stewCount >= 15,
+          title: `에이전트 스튜어드십 매핑 (${stewCount} / 15 에이전트)`,
+          detail: "판테온 책임 담당자 및 에스컬레이션 경로 확인",
+          link: null,
+        },
+        {
+          id: "onb-db-6",
+          done: totalProbes > 0 && passedProbes === totalProbes,
+          title: `기동 준비 프로브 통과 (${passedProbes} / ${totalProbes})`,
+          detail: "감사 원장 기록·해시 체인 및 런타임 준비 상태 실측",
+          link: "provision",
+        },
+      ];
+      replaceArray(ONB_ITEMS, items);
+      renderOnboarding();
+    }
+
+    function hydrateSummaryBadges(d) {
+      if (!isLiveDataMode() || !d || typeof d !== "object") return;
+      if (d.effective_scope) syncLiveScopeSelects(d.effective_scope);
+      if (d.incidents && typeof d.incidents.open === "number") {
+        setHubBadge("hubBadgeIncidents", String(d.incidents.open), `진행 중 ${d.incidents.open}건`);
+      }
+      if (d.code_security && typeof d.code_security.critical_high === "number") {
+        setHubBadge("hubBadgeCodeSecurity", String(d.code_security.critical_high), `치명·높음 ${d.code_security.critical_high}건`);
+      }
+      if (d.hil_queue && typeof d.hil_queue.pending_total === "number") {
+        hilTotalCountFromDb = d.hil_queue.pending_total;
+        setHubBadge("hubBadgeHilQueue", String(d.hil_queue.pending_total), `승인 대기 ${d.hil_queue.pending_total}건`);
+      }
+    }
+

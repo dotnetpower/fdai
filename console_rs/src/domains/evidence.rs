@@ -26,7 +26,7 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/evidence.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_EVIDENCE;
 
 const PANELS: [&str; 6] = [
     "audit",
@@ -119,8 +119,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn page_evidence(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("evidence");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "evidence",
         "audit",
         &state.operator_url,

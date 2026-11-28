@@ -8,15 +8,16 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/components.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_COMPONENTS;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/components", get(page_components))
 }
 
 async fn page_components(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("components");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "components",
         "components",
         &state.operator_url,

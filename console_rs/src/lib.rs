@@ -10,6 +10,7 @@ pub mod lineage_graph_layout;
 pub mod repos;
 pub mod shell;
 pub mod stencil;
+pub mod template_loader;
 pub mod upstream;
 
 use axum::{

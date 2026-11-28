@@ -28,7 +28,7 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/operations.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
 const PANELS: [&str; 20] = [
     "live",
@@ -505,8 +505,9 @@ fn aggregate_upstream_response(
 }
 
 async fn page_operations(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("operations");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "operations",
         "live",
         &state.operator_url,

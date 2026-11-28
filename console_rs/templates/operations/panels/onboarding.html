@@ -1,0 +1,41 @@
+          <section class="panel-view" data-panel-id="onboarding" data-hub-root="onboarding" data-panel-title="초기 설정" data-panel-summary="구독 읽기 권한, 관측 수집기, 알림 채널, 모의 실행 (Shadow) 안전 기준 단계별 체크리스트" hidden>
+            <section class="split-2to1" aria-label="초기 설정 체크리스트 및 준비 진행률">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">초기 설정 단계별 체크리스트</h3>
+                    <p class="card-desc">각 항목을 클릭해 준비 완료 여부를 점검할 수 있습니다. 미구성 항목은 즉시 설정 화면으로 이동합니다.</p>
+                  </div>
+                  <span class="cs-badge tone-sre" id="onbStatusBadge"><span class="cs-dot"></span>보완 필요 · 4 / 6 완료</span>
+                </div>
+                <div class="ops-meter-track" role="progressbar" aria-valuenow="67" aria-valuemin="0" aria-valuemax="100" aria-label="초기 설정 완료율" id="onbProgressTrack">
+                  <div class="ops-meter-fill" id="onbProgressFill" style="width:67%"></div>
+                </div>
+                <div id="onbChecklist" style="display:grid;gap:8px"></div>
+              </div>
+
+              <aside class="surface-card cs-sticky-inspector" aria-label="초기 설정 프로브 요약 및 누락 RBAC">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">준비 상태 요약 · 누락 권한</h3>
+                    <p class="card-desc" id="onbProbeModeDesc">프로브 모드: 구성됨 (실시간 확인)</p>
+                  </div>
+                </div>
+                <div class="insp-kv"><span>완료율</span><strong class="ops-mono" id="onbPercentText">67% (4 / 6)</strong></div>
+                <div class="insp-kv"><span>확인된 리소스</span><strong class="ops-mono" id="onbPresentRes">11개</strong></div>
+                <div class="insp-kv"><span>누락 리소스</span><strong class="ops-mono" id="onbMissingRes">1개 (log-analytics-prod-kr)</strong></div>
+                <div class="insp-kv"><span>누락 RBAC 역할</span><strong class="ops-mono" id="onbMissingRole">1건</strong></div>
+                <div class="cs-subpanel" id="onbMissingTupleCard">
+                  <div class="insp-title">누락 RBAC 3-튜플 (주체 · 역할 · 대상)</div>
+                  <div class="insp-kv"><span>주체</span><strong class="ops-mono">id-fdai-observer</strong></div>
+                  <div class="insp-kv"><span>필요 역할</span><strong>Monitoring Reader</strong></div>
+                  <div class="insp-kv"><span>대상 범위</span><strong class="ops-mono">sub/prod-core-kr</strong></div>
+                </div>
+                <div style="display:grid;gap:6px">
+                  <a class="insp-action-item" href="/settings/iam"><span>IAM 접근 권한 요청 열기</span><span>→</span></a>
+                  <button type="button" class="insp-action-item" data-jump-panel="provision"><span>배포 관리에서 리소스 확인</span><span>→</span></button>
+                  <button type="button" class="insp-action-item" data-open-chat-context><span>초기 설정 점검 AI 질문</span><span>→</span></button>
+                </div>
+              </aside>
+            </section>
+          </section>

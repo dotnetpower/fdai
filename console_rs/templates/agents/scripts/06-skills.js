@@ -1,0 +1,1128 @@
+    /* =======================================================================
+       5. SKILLS PANEL (2-Column Master-Detail Tool Catalog)
+       ======================================================================= */
+    const SKILLS = [
+      {
+        id: "observe.azure.aks_metrics", version: "1.2.0", publisher: "fdai.builtin",
+        status: "eligible", statusLabel: "적격", tone: "live",
+        summary: "Azure AKS 클러스터·노드풀 CPU/메모리 시계열 메트릭을 읽기 전용으로 조회합니다.",
+        allowedAgents: ["Huginn", "Heimdall", "Freyr"],
+        requiredTools: ["azure_monitor_query", "inventory_read"], missingTools: [],
+        sha256: "a8f3c19044bd72e0119a4f88c2d09e11",
+        schema: { subscription_id: "string (UUID)", cluster_ref: "string", window_minutes: "integer (1..60)" },
+        rules: ["rule-aks-scale-01", "test_skills_aks_metrics.py"]
+      },
+      {
+        id: "ground.inventory.snapshot", version: "1.4.1", publisher: "fdai.builtin",
+        status: "eligible", statusLabel: "적격", tone: "live",
+        summary: "구독 내 리소스 온톨로지 스냅샷과 수집 신선도를 조회하여 근거를 제공합니다.",
+        allowedAgents: ["Muninn", "Bragi", "Heimdall"],
+        requiredTools: ["ontology_snapshot_read"], missingTools: [],
+        sha256: "b192de7100c9f4421a8e03bc119a870c",
+        schema: { scope_ref: "string", include_relationships: "boolean", max_age_sec: "integer" },
+        rules: ["rule-inv-freshness-02", "test_ontology_snapshot.py"]
+      },
+      {
+        id: "propose.aks.scale_nodepool", version: "1.1.0", publisher: "fdai.resilience",
+        status: "eligible", statusLabel: "적격", tone: "live",
+        summary: "AKS 노드풀 확장 제안 페이로드와 사전 검증(Dry-Run) 계획 초안을 생성합니다. 직접 실행하지 않습니다.",
+        allowedAgents: ["Forseti", "Odin"],
+        requiredTools: ["blast_radius_read", "policy_guard_eval"], missingTools: [],
+        sha256: "c4490a81f2e3b7718802ad91c55e014f",
+        schema: { cluster_ref: "string", target_count: "integer (1..20)", dry_run_required: "true (fixed)" },
+        rules: ["rule-aks-scale-01", "test_blast_radius_guard.py"]
+      },
+      {
+        id: "analyze.finops.idle_resources", version: "2.0.3", publisher: "fdai.cost",
+        status: "eligible", statusLabel: "적격", tone: "live",
+        summary: "미연결 디스크와 저사용 SKU 비용 이상을 분석하고 월간 절감 추정치를 산출합니다.",
+        allowedAgents: ["Njord", "Bragi"],
+        requiredTools: ["cost_ledger_read", "inventory_read"], missingTools: [],
+        sha256: "d019f7c488e21a6091bc4430ee19a212",
+        schema: { billing_period: "YYYY-MM", min_idle_days: "integer (7..90)" },
+        rules: ["rule-cost-idle-01", "test_cost_governance.py"]
+      },
+      {
+        id: "inspect.waf.diagnostics", version: "0.9.4", publisher: "fdai.security",
+        status: "blocked", statusLabel: "진단 필요", tone: "sre",
+        summary: "WAF 정책 차단 로그와 임시 예외 만료 현황을 진단합니다. 필수 커넥터 도구 연결이 필요합니다.",
+        allowedAgents: ["Heimdall", "Forseti"],
+        requiredTools: ["azure_waf_logs_reader", "policy_guard_eval"], missingTools: ["azure_waf_logs_reader"],
+        sha256: "e881bc0912fa7703c1140d88b219f401",
+        schema: { waf_policy_id: "string", lookback_hours: "integer (1..72)" },
+        rules: ["sec-waf-03", "test_waf_diagnostics.py"]
+      },
+      {
+        id: "rehearse.chaos.fault_probe", version: "0.8.0", publisher: "fdai.resilience",
+        status: "disabled", statusLabel: "비활성", tone: "neutral",
+        summary: "격리된 개발 테스트 범위 전용 장애 주입 프로브입니다. 운영 환경에서는 비활성 잠금됩니다.",
+        allowedAgents: ["Loki"],
+        requiredTools: ["isolated_chaos_harness"], missingTools: ["isolated_chaos_harness"],
+        sha256: "f120a944bc18e3017d8900aa12bc409e",
+        schema: { test_scope_id: "string (isolated_only)", stop_condition: "object (required)" },
+        rules: ["chaos-scope-lock-01", "test_chaos_scope_guard.py"]
+      }
+    ];
+
+    const skillState = {
+      facet: "all",
+      kind: "all",
+      category: "all",
+      agent: "all",
+      q: "",
+      selected: SKILLS[0].id,
+      visibleLimit: 12,
+      measured: false
+    };
+
+    function updateSkillFacetCounts() {
+      const liveMode = isLiveModeNow();
+      const measured = !liveMode || skillState.measured;
+      const setTxt = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = measured ? String(n) : "—"; };
+      setTxt("skillFacetAllCnt", SKILLS.length);
+      setTxt("skillFacetEligibleCnt", SKILLS.filter((s) => s.status === "eligible").length);
+      setTxt("skillFacetBlockedCnt", SKILLS.filter((s) => s.status === "blocked").length);
+      setTxt("skillFacetDisabledCnt", SKILLS.filter((s) => s.status === "disabled").length);
+      setTxt("skillKindAllCnt", SKILLS.length);
+      setTxt("skillKindWfCnt", SKILLS.filter((s) => (s.kind || (String(s.id || "").startsWith("workflow:") ? "workflow" : "action_type")) === "workflow").length);
+      setTxt("skillKindAtCnt", SKILLS.filter((s) => (s.kind || (String(s.id || "").startsWith("workflow:") ? "workflow" : "action_type")) === "action_type").length);
+
+      const catSel = document.getElementById("skillCategoryFilter");
+      if (catSel) {
+        const prev = skillState.category || "all";
+        const cats = new Map();
+        SKILLS.forEach((s) => {
+          const c = s.categoryLabel || H.category(s.publisher);
+          cats.set(c, (cats.get(c) || 0) + 1);
+        });
+        const frag = document.createDocumentFragment();
+        const allOpt = document.createElement("option");
+        allOpt.value = "all";
+        allOpt.textContent = `카테고리: 전체 (${SKILLS.length})`;
+        frag.appendChild(allOpt);
+        Array.from(cats.entries()).sort((a, b) => b[1] - a[1]).forEach(([catName, cnt]) => {
+          const opt = document.createElement("option");
+          opt.value = catName;
+          opt.textContent = `${catName} (${cnt})`;
+          frag.appendChild(opt);
+        });
+        catSel.replaceChildren(frag);
+        catSel.value = cats.has(prev) ? prev : "all";
+        if (catSel.value !== prev) skillState.category = "all";
+      }
+    }
+
+    function filterSkillsByAgent(agentName) {
+      skillState.agent = skillState.agent === agentName ? "all" : agentName;
+      skillState.visibleLimit = 20;
+      const agSelEl = document.getElementById("skillAgentFilter");
+      if (agSelEl) agSelEl.value = skillState.agent;
+      renderSkillsPanel();
+      showLocalToast(skillState.agent === "all" ? "허용 에이전트 필터를 해제했습니다." : `${agentName} 허용 도구만 표시합니다.`);
+    }
+
+    function renderSkillsPanel() {
+      const liveMode = isLiveModeNow();
+      const measured = !liveMode || skillState.measured;
+
+      const agSel = document.getElementById("skillAgentFilter");
+      if (agSel && agSel.options.length === 0) {
+        const frag = document.createDocumentFragment();
+        const allOpt = document.createElement("option");
+        allOpt.value = "all";
+        allOpt.textContent = "허용 에이전트: 전체";
+        frag.appendChild(allOpt);
+        AGENTS.forEach((a) => {
+          const opt = document.createElement("option");
+          opt.value = a.name;
+          opt.textContent = `${a.name} · ${a.shortRole}`;
+          frag.appendChild(opt);
+        });
+        agSel.replaceChildren(frag);
+      }
+
+      updateSkillFacetCounts();
+
+      const q = skillState.q.trim().toLowerCase();
+      const list = SKILLS.filter((sk) => {
+        const kind = sk.kind || (String(sk.id || "").startsWith("workflow:") ? "workflow" : "action_type");
+        const catLabel = sk.categoryLabel || H.category(sk.publisher);
+        if (skillState.facet !== "all" && sk.status !== skillState.facet) return false;
+        if (skillState.kind !== "all" && kind !== skillState.kind) return false;
+        if (skillState.category !== "all" && catLabel !== skillState.category) return false;
+        if (skillState.agent !== "all" && !sk.allowedAgents.includes(skillState.agent)) return false;
+        if (!q) return true;
+        return `${sk.id} ${sk.displayTitle || ""} ${catLabel} ${sk.summary} ${sk.allowedAgents.join(" ")} ${sk.requiredTools.join(" ")}`.toLowerCase().includes(q);
+      });
+      if (list.length > 0 && !list.some((s) => s.id === skillState.selected)) {
+        skillState.selected = list[0].id;
+      } else if (list.length === 0) {
+        skillState.selected = "";
+      }
+
+      // Ensure selected item (e.g. from deep link) is within visible page
+      const selIdx = list.findIndex((s) => s.id === skillState.selected);
+      if (selIdx >= skillState.visibleLimit) {
+        skillState.visibleLimit = Math.ceil((selIdx + 1) / 12) * 12;
+      }
+      const visibleList = list.slice(0, skillState.visibleLimit);
+
+      const cnt = document.getElementById("skillListCount");
+      if (cnt) {
+        cnt.textContent = measured
+          ? (visibleList.length < list.length
+              ? `${visibleList.length} / ${list.length}개 표시 (전체 ${SKILLS.length}개)`
+              : `${list.length} / ${SKILLS.length}개 표시`)
+          : "미측정 (수집된 데이터 없음)";
+      }
+
+      const listEl = document.getElementById("skillListBody");
+      if (listEl) {
+        const frag = document.createDocumentFragment();
+        if (list.length === 0) {
+          frag.appendChild(createEmptyStateEl({
+            title: !measured
+              ? "수집된 에이전트 도구 카탈로그가 없습니다 (미측정)"
+              : (SKILLS.length === 0 ? "등록된 에이전트 도구가 없습니다." : "조건에 일치하는 도구가 없습니다."),
+            desc: !measured ? humanizeErrorReason(panelLastError.skills) : "필터를 초기화하면 전체 등록 도구 목록을 다시 볼 수 있습니다.",
+            actionLabel: SKILLS.length > 0 ? "필터 초기화" : "",
+            onAction: SKILLS.length > 0 ? () => document.getElementById("skillFilterResetBtn")?.click() : null,
+            retryPanelId: !measured ? "skills" : ""
+          }));
+        } else {
+          visibleList.forEach((sk) => {
+            const fullAgentsTitle = `허용 에이전트 (${sk.allowedAgents.length}명): ${sk.allowedAgents.join(", ")}`;
+            const agentsRow = createEl("span", {
+              style: "display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap",
+              attrs: { title: fullAgentsTitle }
+            });
+            sk.allowedAgents.slice(0, 2).forEach((nm) => {
+              agentsRow.appendChild(createEl("span", { className: "ag-agent-tag" },
+                createIconEl(nm, "ag-icon ag-icon-sm"),
+                createEl("span", { text: nm })
+              ));
+            });
+            if (sk.allowedAgents.length > 2) {
+              agentsRow.appendChild(createEl("span", {
+                className: "ag-agent-tag",
+                text: `+${sk.allowedAgents.length - 2}`
+              }));
+            }
+            const displayTitle = sk.displayTitle || sk.id;
+            const catLabel = sk.categoryLabel || H.category(sk.publisher);
+
+            const btn = createEl("div", {
+              className: `ag-cat-row ag-cat-row-compact ag-cat-item${sk.id === skillState.selected ? " is-active is-selected" : ""}`,
+              attrs: {
+                "aria-selected": String(sk.id === skillState.selected),
+                role: "button",
+                tabindex: "0",
+                "data-pick-skill": sk.id,
+                "data-item-id": sk.id,
+                "data-ut-title": displayTitle,
+                "data-ut-val": `${sk.statusLabel} · ${catLabel}`,
+                "data-ut-body": sk.summary,
+                "data-ut-meta": `허용: ${sk.allowedAgents.join(", ")} · 권한 승격: 해당 없음`,
+                "data-ut-tone": safeTone(sk.tone)
+              },
+              onClick: (ev) => {
+                if (ev.target instanceof Element && ev.target.closest("button[data-no-float-open]")) return;
+                skillState.selected = sk.id;
+                Sel.syncIfActive("skills", sk.id);
+                renderSkillsPanel();
+                Shimmer.border(document.getElementById("skillDetailInspector"), 850);
+                openDomainInspector("skillDetailInspector", ev.currentTarget);
+              }
+            },
+              createEl("div", { className: "ag-cat-row-head" },
+                createEl("strong", { attrs: { title: displayTitle }, text: displayTitle }),
+                createStatusInlineEl(sk.tone, sk.statusLabel)
+              ),
+              createEl("div", { className: "ag-cat-row-sub", attrs: { title: sk.summary }, text: sk.summary }),
+              createEl("div", { className: "ag-cat-row-foot" },
+                agentsRow,
+                createEl("span", { text: catLabel })
+              )
+            );
+            frag.appendChild(btn);
+          });
+
+          if (list.length > visibleList.length) {
+            const rem = list.length - visibleList.length;
+            const step = Math.min(12, rem);
+            frag.appendChild(createEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              id: "skillLoadMoreBtn",
+              style: "justify-self:center;margin-top:4px",
+              attrs: { "data-no-float-open": "true" },
+              text: `더 보기 (+${step}건 · 남은 ${rem}건)`,
+              onClick: () => {
+                skillState.visibleLimit += 12;
+                renderSkillsPanel();
+              }
+            }));
+          }
+        }
+        listEl.replaceChildren(frag);
+      }
+
+      const sk = SKILLS.find((s) => s.id === skillState.selected) || list[0] || null;
+      const inspHost = document.getElementById("skillDetailInspector");
+      if (!sk) {
+        setInspectorContent(inspHost, createEl("div", { className: "insp-card" },
+          createSummaryCallout(!measured
+            ? "수집된 도구(스킬) 카탈로그 데이터가 없습니다 (미측정)."
+            : "표시할 도구(스킬)를 선택해 주세요.")
+        ));
+        return;
+      }
+
+      const allowedWrap = createEl("div", { className: "ag-code-chips" });
+      sk.allowedAgents.forEach((nm) => {
+        allowedWrap.appendChild(createEl("button", {
+          type: "button",
+          className: "ag-agent-chip-btn",
+          onClick: () => filterSkillsByAgent(nm)
+        },
+          createIconEl(nm, "ag-icon ag-icon-sm"),
+          createEl("span", { text: nm })
+        ));
+      });
+
+      const missingVal = sk.missingTools && sk.missingTools.length
+        ? createBadgeEl("sre", `${sk.missingTools.length}건 확인 필요`)
+        : "없음";
+
+      const copyShaBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm", id: "skillCopyShaBtn", text: "검증 해시 복사",
+        onClick: (ev) => copyText(sk.sha256, "도구 검증 해시", ev.currentTarget)
+      });
+
+      const techRows = [
+        ["도구 원본 ID", sk.id],
+        ["게시자 · 버전", `${sk.publisher} · v${sk.version}`],
+        ["필수 도구 키", (sk.requiredTools || []).join(", ") || "—"],
+        ["누락/조건 키", (sk.missingTools || []).join(", ") || "없음"],
+        ["검증 해시", `${String(sk.sha256 || "").slice(0, 20)}...`]
+      ];
+      const techDetails = createTechDetailsEl(techRows, [
+        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
+          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
+          copyShaBtn
+        ),
+        createAgentCodeBlock(JSON.stringify(sk.schema, null, 2), "json", "스킬 스키마"),
+        sk.rules && sk.rules.length ? createCodeChipsEl(sk.rules) : null
+      ]);
+
+      setInspectorContent(inspHost, [
+        createEl("div", { className: "insp-card" },
+          createEl("div", { style: "display:flex;justify-content:space-between;align-items:flex-start;gap:8px" },
+            createEl("div", null,
+              createEl("div", { className: "insp-title", text: sk.categoryLabel || H.category(sk.publisher) }),
+              createEl("strong", { style: "font-size:14.5px", text: sk.displayTitle || sk.id })
+            ),
+            createBadgeEl(sk.tone, sk.statusLabel)
+          ),
+          createSummaryCallout(sk.summary),
+          createKvGridEl([
+            ["실행 권한", "권한 부여 없음"],
+            ["권한 승격", "해당 없음 (진단 전용)"],
+            ["허용 에이전트", `${sk.allowedAgents.length}명`],
+            ["누락 도구", missingVal]
+          ])
+        ),
+        createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
+          createEl("div", { className: "ag-dr-sec-head" },
+            createEl("span", { className: "cs-dr-section-title", text: `허용 에이전트 (${sk.allowedAgents.length} · 클릭 시 필터)` })
+          ),
+          allowedWrap
+        ),
+        techDetails,
+        createEl("div", { className: "insp-card" },
+          createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
+          createEl("a", {
+            className: "insp-action-item",
+            href: Sel.buildUrl(sk.kind === "workflow" ? "workflow-builder" : "promotion-gates", sk.id)
+          },
+            createEl("span", { text: sk.kind === "workflow" ? "워크플로 편집기에서 보기" : "자동화 승격 심사 보기" }),
+            createEl("span", { text: "→" })
+          ),
+          createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px" },
+            createCopyLinkBtn("skills", sk.id, "도구(스킬) 고유 링크")
+          )
+        )
+      ]);
+    }
+
+    document.querySelectorAll("[data-skill-facet]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        skillState.facet = btn.getAttribute("data-skill-facet") || "all";
+        skillState.visibleLimit = 20;
+        document.querySelectorAll("[data-skill-facet]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        renderSkillsPanel();
+      });
+    });
+    document.querySelectorAll("[data-skill-kind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        skillState.kind = btn.getAttribute("data-skill-kind") || "all";
+        skillState.visibleLimit = 20;
+        document.querySelectorAll("[data-skill-kind]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        renderSkillsPanel();
+      });
+    });
+    document.getElementById("skillCategoryFilter")?.addEventListener("change", (e) => {
+      skillState.category = e.target.value || "all";
+      skillState.visibleLimit = 12;
+      renderSkillsPanel();
+    });
+    document.getElementById("skillAgentFilter")?.addEventListener("change", (e) => {
+      skillState.agent = e.target.value || "all";
+      skillState.visibleLimit = 12;
+      renderSkillsPanel();
+    });
+    const skSearch = document.getElementById("skillSearchInput");
+    const skClear = document.getElementById("skillSearchClear");
+    const debouncedSkSearch = debounce(() => renderSkillsPanel(), 220);
+    skSearch?.addEventListener("input", () => {
+      skillState.q = skSearch.value;
+      skillState.visibleLimit = 12;
+      if (skClear) skClear.hidden = !skillState.q;
+      debouncedSkSearch();
+    });
+    skClear?.addEventListener("click", () => {
+      if (skSearch) { skSearch.value = ""; skillState.q = ""; skillState.visibleLimit = 12; skClear.hidden = true; skSearch.focus(); }
+      renderSkillsPanel();
+    });
+
+    /* =======================================================================
+       6. CAPABILITIES PANEL (2-Column Master-Detail + 5-State Matrix)
+       ======================================================================= */
+    const CAPABILITIES = [
+      {
+        id: "cap.resilience.aks_scale", name: "AKS 노드풀 확장 제안", category: "resilience",
+        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Approver", defaultMode: "shadow",
+        promotionStage: "Shadow → 심사 대기 (Enforce 미승격)",
+        summary: "포화 예측된 AKS 노드풀의 안전한 증설 계획을 생성하고 사람 승인 후 격리 실행 경로로 전달합니다.",
+        agents: ["Freyr", "Forseti", "Var", "Thor", "Vidar"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          role: { label: "요구 역할 충족 (Approver)", tone: "live" },
+          execution: { label: "권한 부여 없음 (승인 필수)", tone: "human" }
+        },
+        schema: { target_resource: "AKSNodePool", max_blast_radius: 1, rollback_required: true, approval: "explicit_human" },
+        evidence: ["rule-aks-scale-01", "test_aks_scale_safeguards.py", "promotion-gate#aks-01"]
+      },
+      {
+        id: "cap.resilience.redis_probe", name: "Redis 지연 이상 감지 및 독립 검증", category: "resilience",
+        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "enforce",
+        promotionStage: "Enforce 적용됨 (읽기 전용 관측)",
+        summary: "Redis 응답 지연 급증을 탐지하고 회복 여부를 독립 관측 채널로 검증합니다.",
+        agents: ["Huginn", "Heimdall", "Vidar"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "관측 연결됨", tone: "live" },
+          binding: { label: "이벤트 버스 바인딩됨", tone: "live" },
+          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
+          execution: { label: "권한 부여 없음 (조회 전용)", tone: "neutral" }
+        },
+        schema: { cache_ref: "RedisCache", probe_interval_sec: 30, independent_check: true },
+        evidence: ["rule-redis-latency-02", "test_redis_independent_verify.py"]
+      },
+      {
+        id: "cap.security.kv_exception_revoke", name: "Key Vault 만료 예외 회수 제안", category: "security",
+        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Approver", defaultMode: "shadow",
+        promotionStage: "Shadow 모의 검증 중",
+        summary: "유효 기간이 지난 Key Vault 방화벽 임시 IP 예외를 식별해 회수 승인 요청을 생성합니다.",
+        agents: ["Heimdall", "Mimir", "Forseti", "Var"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          role: { label: "요구 역할 충족 (Approver)", tone: "live" },
+          execution: { label: "권한 부여 없음 (승인 필수)", tone: "human" }
+        },
+        schema: { vault_ref: "KeyVault", expired_before: "RFC3339", dry_run: true },
+        evidence: ["sec-kv-04", "test_kv_exception_policy.py"]
+      },
+      {
+        id: "cap.security.waf_inspection", name: "WAF 진단 로그 정책 점검", category: "security",
+        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "shadow",
+        promotionStage: "미연결 (커넥터 설정 대기)",
+        summary: "WAF 차단 규칙과 진단 로그 정합성을 분석합니다. 현재 진단 로그 커넥터가 연결되지 않았습니다.",
+        agents: ["Huginn", "Heimdall"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          binding: { label: "미연결 (0 대체 금지)", tone: "sre" },
+          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
+          execution: { label: "권한 부여 없음", tone: "neutral" }
+        },
+        schema: { waf_policy_ref: "WAFPolicy", diagnostic_source: "required" },
+        evidence: ["sec-waf-03", "test_waf_connector_preflight.py"]
+      },
+      {
+        id: "cap.cost.idle_disk_advisory", name: "유휴 디스크 비용 절감 자문", category: "cost",
+        effect: "mutating", effectLabel: "변경 수반", requiredRole: "Owner", defaultMode: "shadow",
+        promotionStage: "Shadow 자문 전용 (삭제 미승격)",
+        summary: "장기 미연결 디스크를 식별해 절감 추정액과 스냅샷 보존 후 정리 제안을 작성합니다.",
+        agents: ["Muninn", "Njord", "Forseti"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "자문 관측 중", tone: "live" },
+          binding: { label: "데이터 없음 (미수집)", tone: "neutral" },
+          role: { label: "역할 확인 필요 (Owner)", tone: "sre" },
+          execution: { label: "권한 부여 없음 (Owner 승인 필요)", tone: "human" }
+        },
+        schema: { min_unattached_days: 14, backup_snapshot_required: true },
+        evidence: ["rule-cost-idle-01", "test_cost_governance_projection.py"]
+      },
+      {
+        id: "cap.inventory.ontology_read", name: "표준 운영 온톨로지 스냅샷 조회", category: "inventory",
+        effect: "read-only", effectLabel: "읽기 전용", requiredRole: "Reader", defaultMode: "enforce",
+        promotionStage: "Enforce 적용됨 (읽기 전용)",
+        summary: "구독 내 리소스 관계와 신선도 메타데이터를 표준 운영 온톨로지 형식으로 조회합니다.",
+        agents: ["Huginn", "Muninn", "Bragi"],
+        states: {
+          declared: { label: "선언됨", tone: "live" },
+          runtime: { label: "관측 연결됨 (99.2%)", tone: "live" },
+          binding: { label: "이벤트 버스 바인딩됨", tone: "live" },
+          role: { label: "요구 역할 충족 (Reader)", tone: "live" },
+          execution: { label: "권한 부여 없음 (조회 전용)", tone: "neutral" }
+        },
+        schema: { subscription_id: "string", resource_types: "string[]", freshness_sla_sec: 300 },
+        evidence: ["rule-inv-freshness-02", "test_ontology_read_contract.py"]
+      }
+    ];
+
+    const capState = { cat: "all", effect: "all", role: "all", agent: "all", status: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
+
+    function renderCapabilitiesPanel() {
+      const liveMode = isLiveModeNow();
+      const measured = !liveMode || capState.measured;
+
+      const q = capState.q.trim().toLowerCase();
+      const list = CAPABILITIES.filter((c) => {
+        if (!matchesCapabilityFilters(c)) return false;
+        if (capState.cat !== "all" && c.category !== capState.cat) return false;
+        if (capState.effect !== "all" && c.effect !== capState.effect) return false;
+        if (capState.role !== "all" && c.requiredRole !== capState.role) return false;
+        if (!q) return true;
+        return `${c.id} ${c.name} ${c.summary} ${c.category} ${c.requiredRole}`.toLowerCase().includes(q);
+      });
+      if (list.length > 0 && !list.some((c) => c.id === capState.selected)) {
+        capState.selected = list[0].id;
+      } else if (list.length === 0) {
+        capState.selected = "";
+      }
+
+      // Ensure selected item (e.g. from ?item= deep link) is visible within current page
+      const selCapIdx = list.findIndex((c) => c.id === capState.selected);
+      if (selCapIdx >= capState.visibleLimit) {
+        capState.visibleLimit = Math.ceil((selCapIdx + 1) / 10) * 10;
+      }
+      const visibleList = list.slice(0, capState.visibleLimit);
+
+      const cnt = document.getElementById("capListCount");
+      if (cnt) {
+        cnt.textContent = measured
+          ? (visibleList.length < list.length
+              ? `${visibleList.length} / ${list.length}건 표시 (전체 ${CAPABILITIES.length}건)`
+              : `${list.length} / ${CAPABILITIES.length}건 표시`)
+          : "미측정 (수집된 데이터 없음)";
+      }
+
+      const listEl = document.getElementById("capListBody");
+      if (listEl) {
+        const frag = document.createDocumentFragment();
+        if (list.length === 0) {
+          frag.appendChild(createEmptyStateEl({
+            title: !measured
+              ? "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정)"
+              : (CAPABILITIES.length === 0 ? "등록된 지원 기능이 없습니다." : "조건에 일치하는 지원 기능이 없습니다."),
+            desc: !measured ? humanizeErrorReason(panelLastError.capabilities) : "필터를 초기화하면 전체 등록 지원 기능을 다시 볼 수 있습니다.",
+            actionLabel: CAPABILITIES.length > 0 ? "필터 초기화" : "",
+            onAction: CAPABILITIES.length > 0 ? () => document.getElementById("capFilterResetBtn")?.click() : null,
+            retryPanelId: !measured ? "capabilities" : ""
+          }));
+        } else {
+          visibleList.forEach((c) => {
+            const effTone = c.effect === "mutating" ? "human" : "live";
+            const catKo = H.category(c.rawCategory || c.category);
+            const modeKo = H.modeShort(c.defaultMode);
+            const roleKo = H.role(c.requiredRole);
+            const miniSummary = [
+              `등록: ${(c.states.declared && c.states.declared.label) || "미측정"}`,
+              `동작: ${(c.states.runtime && c.states.runtime.label) || "미측정"}`,
+              `연결: ${(c.states.binding && c.states.binding.label) || "미측정"}`,
+              `권한: ${(c.states.role && c.states.role.label) || "미측정"}`,
+              `실행: ${(c.states.execution && c.states.execution.label) || "미측정"}`
+            ].join(" · ");
+            const miniDots = createEl("span", {
+              className: "ag-cap-mini-dots",
+              attrs: {
+                title: miniSummary,
+                "data-ut-title": `${c.name} · 5단계 준비 점검`,
+                "data-ut-val": c.effectLabel,
+                "data-ut-body": miniSummary,
+                "data-ut-tone": effTone
+              }
+            },
+              ...[c.states.declared, c.states.runtime, c.states.binding, c.states.role, c.states.execution].map((st, idx) => {
+                const names = ["등록", "동작", "연결", "권한", "실행"];
+                return createEl("span", {
+                  className: `ag-cap-mini-dot tone-${safeTone(st && st.tone)}`,
+                  attrs: { title: `${names[idx]}: ${(st && st.label) || "미측정"}` }
+                });
+              })
+            );
+            const btn = createEl("button", {
+              type: "button",
+              className: `ag-cat-row ag-cat-row-compact ag-cat-item${c.id === capState.selected ? " is-active is-selected" : ""}`,
+              attrs: {
+                "aria-selected": String(c.id === capState.selected),
+                "data-pick-cap": c.id,
+                "data-item-id": c.id,
+                "data-ut-title": c.name,
+                "data-ut-val": `${c.effectLabel} · ${roleKo}`,
+                "data-ut-body": c.summary,
+                "data-ut-meta": `${catKo} · 기본 모드: ${modeKo} (클릭하여 상세 보기)`,
+                "data-ut-tone": effTone
+              },
+              onClick: (ev) => {
+                capState.selected = c.id;
+                Sel.syncIfActive("capabilities", c.id);
+                renderCapabilitiesPanel();
+                Shimmer.border(document.getElementById("capDetailInspector"), 850);
+                openDomainInspector("capDetailInspector", ev.currentTarget);
+              }
+            },
+              createEl("div", { className: "ag-cat-row-head" },
+                createEl("strong", { attrs: { title: c.name }, text: c.name }),
+                createStatusInlineEl(effTone, c.effectLabel)
+              ),
+              createEl("div", { className: "ag-cat-row-sub", attrs: { title: c.summary }, text: c.summary }),
+              createEl("div", { className: "ag-cat-row-foot" },
+                createEl("span", { style: "display:inline-flex;align-items:center;gap:8px" }, miniDots, createEl("span", { text: catKo })),
+                createEl("span", { text: `${roleKo} · ${modeKo}` })
+              )
+            );
+            frag.appendChild(btn);
+          });
+          if (list.length > visibleList.length) {
+            const rem = list.length - visibleList.length;
+            const step = Math.min(10, rem);
+            frag.appendChild(createEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              id: "capLoadMoreBtn",
+              style: "justify-self:center;margin-top:4px",
+              attrs: { "data-no-float-open": "true" },
+              text: `더 보기 (+${step}건 · 남은 ${rem}건)`,
+              onClick: () => {
+                capState.visibleLimit += 10;
+                renderCapabilitiesPanel();
+              }
+            }));
+          }
+        }
+        listEl.replaceChildren(frag);
+      }
+
+      const cap = CAPABILITIES.find((c) => c.id === capState.selected) || list[0] || null;
+      const inspHost = document.getElementById("capDetailInspector");
+      if (!cap) {
+        setInspectorContent(inspHost, createEl("div", { className: "insp-card" },
+          createSummaryCallout(!measured
+            ? "수집된 지원 기능 카탈로그 데이터가 없습니다 (미측정)."
+            : "표시할 지원 기능을 선택해 주세요.")
+        ));
+        return;
+      }
+
+      const copyIdBtn = createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm", id: "capCopyIdBtn", text: "ID 복사",
+        onClick: (ev) => copyText(cap.id, "기능 ID", ev.currentTarget)
+      });
+
+      const gateSpecs = [
+        ["등록", "1. 목록 등록", cap.states.declared],
+        ["동작", "2. 실제 동작", cap.states.runtime],
+        ["연결", "3. 연결 상태", cap.states.binding],
+        ["권한", "4. 권한 요건", cap.states.role],
+        ["실행", "5. 실행 권한", cap.states.execution]
+      ];
+      const gateStepper = createEl("div", { className: "cs-stepper", style: "margin-bottom:6px" });
+      gateSpecs.forEach(([shortLbl, _fullLbl, st], idx) => {
+        if (idx > 0) gateStepper.appendChild(createEl("span", { className: "cs-step-sep", attrs: { "aria-hidden": "true" }, text: "→" }));
+        const tone = safeTone(st && st.tone);
+        const dotBg = tone === "live" ? "var(--sig-live)" : tone === "human" ? "var(--sig-human)" : tone === "sre" ? "var(--sig-sre)" : "var(--cs-text-soft)";
+        gateStepper.appendChild(createEl("span", {
+          className: `cs-step${tone === "live" ? " is-done" : ""}`,
+          attrs: { title: (st && st.label) || "미측정" }
+        }, createEl("span", { className: "cs-dot", style: `background:${dotBg}` }), createEl("span", { text: shortLbl })));
+      });
+      const stateRows = gateSpecs.map(([_s, lbl, st]) => createEl("div", { className: "ag-state-row" },
+        createEl("span", { text: lbl }),
+        createStatusInlineEl(st.tone, st.label)
+      ));
+
+      const agentsWrap = createEl("div", { className: "ag-code-chips" });
+      cap.agents.forEach((nm) => {
+        const slug = safeAgentSlug(nm);
+        agentsWrap.appendChild(createEl("a", {
+          className: "ag-agent-chip-btn",
+          href: Sel.buildUrl("agents", slug)
+        },
+          createIconEl(nm, "ag-icon ag-icon-sm"),
+          createEl("span", { text: `${nm} →` })
+        ));
+      });
+
+      const techRows = [
+        ["기능 원본 ID", cap.id],
+        ["원본 분류", cap.rawCategory || cap.category],
+        ["기본 모드 키", cap.defaultMode],
+        ["승격 계약 상태", cap.promotionStage]
+      ];
+      const techDetails = createTechDetailsEl(techRows, [
+        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
+          createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
+          copyIdBtn
+        ),
+        createAgentCodeBlock(JSON.stringify(cap.schema, null, 2), "json", "지원 기능 스키마"),
+        cap.evidence && cap.evidence.length ? createCodeChipsEl(cap.evidence) : null
+      ]);
+
+      setInspectorContent(inspHost, [
+        createEl("div", { className: "insp-card" },
+          createEl("div", { style: "display:flex;justify-content:space-between;align-items:flex-start;gap:8px" },
+            createEl("div", null,
+              createEl("div", { className: "insp-title", text: H.category(cap.rawCategory || cap.category) }),
+              createEl("h4", { style: "margin:0;font-size:15px", text: cap.name })
+            ),
+            createBadgeEl(cap.effect === "mutating" ? "human" : "live", cap.effectLabel)
+          ),
+          createSummaryCallout(cap.summary || "등록된 지원 기능입니다."),
+          createKvGridEl([
+            ["필요 권한", H.role(cap.requiredRole)],
+            ["기본 모드", H.modeShort(cap.defaultMode)],
+            ["변경 영향", cap.effectLabel],
+            ["참여 에이전트", `${cap.agents.length}명`]
+          ])
+        ),
+        createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
+          createEl("div", { className: "ag-dr-sec-head" },
+            createEl("span", { className: "cs-dr-section-title", text: "5단계 준비 · 권한 점검" })
+          ),
+          gateStepper,
+          createEl("div", { className: "ag-state-matrix" }, ...stateRows)
+        ),
+        createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
+          createEl("div", { className: "ag-dr-sec-head" },
+            createEl("span", { className: "cs-dr-section-title", text: `참여 에이전트 (${cap.agents.length} · 클릭 시 이동)` })
+          ),
+          agentsWrap
+        ),
+        techDetails,
+        createEl("div", { className: "insp-card" },
+          createEl("div", { className: "insp-title", text: "연계 메뉴 · 공유" }),
+          createEl("a", { className: "insp-action-item", href: Sel.buildUrl("promotion-gates", cap.id) },
+            createEl("span", { text: "자동화 승격 심사 보기" }),
+            createEl("span", { text: "→" })
+          ),
+          createEl("a", { className: "insp-action-item", href: Sel.buildUrl("settings-iam", cap.requiredRole) },
+            createEl("span", { text: "IAM 역할 · 접근 권한 확인" }),
+            createEl("span", { text: "→" })
+          ),
+          createEl("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+            createCopyLinkBtn("capabilities", cap.id, "지원 기능 고유 링크")
+          )
+        )
+      ]);
+    }
+
+    function syncCapEffectUi(effectVal) {
+      const sel = document.getElementById("capEffectFilter");
+      if (sel) sel.value = effectVal;
+      document.querySelectorAll("[data-cap-effect-tab]").forEach((b) => {
+        const on = b.getAttribute("data-cap-effect-tab") === effectVal;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+    }
+
+    document.querySelectorAll("[data-cap-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        capState.cat = btn.getAttribute("data-cap-cat") || "all";
+        capState.visibleLimit = 10;
+        document.querySelectorAll("[data-cap-cat]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        renderCapabilitiesPanel();
+      });
+    });
+    document.querySelectorAll("[data-cap-effect-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        capState.effect = btn.getAttribute("data-cap-effect-tab") || "all";
+        capState.visibleLimit = 10;
+        syncCapEffectUi(capState.effect);
+        renderCapabilitiesPanel();
+      });
+    });
+    document.getElementById("capEffectFilter")?.addEventListener("change", (e) => {
+      capState.effect = e.target.value || "all";
+      capState.visibleLimit = 10;
+      syncCapEffectUi(capState.effect);
+      renderCapabilitiesPanel();
+    });
+    document.getElementById("capRoleFilter")?.addEventListener("change", (e) => {
+      capState.role = e.target.value || "all";
+      capState.visibleLimit = 10;
+      renderCapabilitiesPanel();
+    });
+    const capSearch = document.getElementById("capSearchInput");
+    const capClear = document.getElementById("capSearchClear");
+    const debouncedCapSearch = debounce(() => renderCapabilitiesPanel(), 220);
+    capSearch?.addEventListener("input", () => {
+      capState.q = capSearch.value;
+      capState.visibleLimit = 10;
+      if (capClear) capClear.hidden = !capState.q;
+      debouncedCapSearch();
+    });
+    capClear?.addEventListener("click", () => {
+      if (capSearch) { capSearch.value = ""; capState.q = ""; capState.visibleLimit = 10; capClear.hidden = true; capSearch.focus(); }
+      renderCapabilitiesPanel();
+    });
+
+    let pendingDeepLinkItem = "";
+    let pendingDeepLinkPanel = "";
+    let pendingDeepLinkOpenDrawer = false;
+    let pendingDeepLinkNeedsFocus = false;
+
+    function findAgentByToken(raw) {
+      const tok = String(raw || "").trim().replace(/^agent:/i, "").toLowerCase();
+      if (!tok) return null;
+      return AGENTS.find((a) => a.id === tok || a.name.toLowerCase() === tok) || null;
+    }
+
+    function matchesActivityFilters(tr) {
+      const status = actState.status.toLowerCase();
+      if (status !== "all" && ![tr.status, tr.outcome, ...tr.steps.map((s) => s.outcome)]
+        .some((value) => String(value || "").toLowerCase() === status)) return false;
+      if (globalSubScope === "all") return true;
+      const scope = globalSubScope.toLowerCase().replace(/\/+$/, "");
+      return tr.steps.some((s) => {
+        const ref = String(s.targetRef || s.target || "").toLowerCase().replace(/\/+$/, "");
+        return ref === scope || ref.startsWith(`${scope}/`) || ref.startsWith(`/subscriptions/${scope}/`);
+      });
+    }
+
+    function matchesCapabilityFilters(c) {
+      if (capState.agent !== "all" && !c.agents.includes(capState.agent)) return false;
+      return capState.status === "all" || [c.status, c.lifecycle, c.defaultMode]
+        .some((value) => String(value || "").toLowerCase() === capState.status);
+    }
+
+    function markDeepLinkSelection(selector, attribute, value) {
+      let selected = null;
+      document.querySelectorAll(selector).forEach((el) => {
+        const on = el.getAttribute(attribute) === value;
+        el.classList.toggle("is-selected", on);
+        el.setAttribute("aria-selected", String(on));
+        if (on && !el.closest("[hidden]")) selected = el;
+      });
+      return selected;
+    }
+
+    function syncAgentFilterControls() {
+      const values = {
+        hoSearchInput: hoState.q, hoFilterSelect: hoState.filter,
+        actSearchInput: actState.q, actAgentSelect: actState.agent,
+        skillSearchInput: skillState.q, skillAgentFilter: skillState.agent,
+        capSearchInput: capState.q
+      };
+      Object.entries(values).forEach(([id, value]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value;
+      });
+      [["hoSearchClear", hoState.q], ["actSearchClear", actState.q],
+        ["skillSearchClear", skillState.q], ["capSearchClear", capState.q]].forEach(([id, value]) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = !value;
+      });
+      document.querySelectorAll("[data-skill-facet]").forEach((el) => {
+        el.classList.toggle("is-active", el.getAttribute("data-skill-facet") === skillState.facet);
+      });
+    }
+
+    function syncAgentFiltersToUrl(clearItem) {
+      const panel = activePanelId();
+      const state = {
+        handover: [hoState.agent, hoState.q, hoState.filter],
+        "agent-activity": [actState.agent, actState.q, actState.status],
+        skills: [skillState.agent, skillState.q, skillState.facet],
+        capabilities: [capState.agent, capState.q, capState.status]
+      }[panel];
+      if (!state) return;
+      const url = new URL(location.href);
+      ["agent", "q", "status"].forEach((key, i) => {
+        if (state[i] && state[i] !== "all") url.searchParams.set(key, state[i]);
+        else url.searchParams.delete(key);
+      });
+      const itemAgent = findAgentByToken(url.searchParams.get("item"));
+      if (clearItem || (itemAgent && state[0] !== "all" && itemAgent.name !== state[0])) url.searchParams.delete("item");
+      url.pathname = `/agents/${panel}`;
+      url.hash = "";
+      history.replaceState(history.state, "", `${url.pathname}${url.search}`);
+      pendingDeepLinkItem = url.searchParams.get("item") || url.searchParams.get("agent") || "";
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = false;
+      pendingDeepLinkNeedsFocus = false;
+    }
+
+    function renderActiveAgentPanel(panel) {
+      if (panel === "agents") renderAgentsPanel();
+      else if (panel === "pantheon") { highlightOrgNode(orgState.selected); renderOrgInspector(orgState.selected); }
+      else if (panel === "handover") { renderHandoverTable(); renderHandoverChecklist(); }
+      else if (panel === "agent-activity") renderActivityPanel();
+      else if (panel === "skills") renderSkillsPanel();
+      else if (panel === "capabilities") renderCapabilitiesPanel();
+    }
+
+    function applyDeepLinkFromUrl(opts) {
+      const options = opts || {};
+      const panel = options.panel || activePanelId();
+      const rawItem = options.item != null ? String(options.item).trim() : Sel.get();
+      if (!rawItem) return false;
+      const shouldFocus = options.focus !== false;
+      const shouldOpenDrawer = Boolean(options.openDrawer);
+      if (pendingDeepLinkItem !== rawItem || pendingDeepLinkPanel !== panel) pendingDeepLinkNeedsFocus = true;
+      pendingDeepLinkItem = rawItem;
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+
+      if (panel === "agents") {
+        const found = findAgentByToken(rawItem);
+        if (!found) return false;
+        agState.selected = found.name;
+        renderAgentsPanel();
+        markDeepLinkSelection("#agRosterList [data-ag-pick]", "data-ag-pick", found.name);
+        markDeepLinkSelection("#agConstellationSvg [data-ag-node]", "data-ag-node", found.name);
+        markDeepLinkSelection("#agPaneCards [data-ag-card]", "data-ag-card", found.name);
+        markDeepLinkSelection("#agTableBody [data-ag-row]", "data-ag-row", found.name);
+        if (shouldFocus) {
+          const targetEl = document.querySelector(`#agRosterList [data-ag-pick="${CSS.escape(found.name)}"]`)
+            || document.querySelector(`#agConstellationSvg [data-ag-node="${CSS.escape(found.name)}"]`)
+            || document.querySelector(`#agPaneCards [data-ag-card="${CSS.escape(found.name)}"]`)
+            || document.querySelector(`#agTableBody [data-ag-row="${CSS.escape(found.name)}"]`);
+          Sel.focus(targetEl);
+        }
+        if (shouldOpenDrawer) {
+          openSafeAgentDrawer(found);
+        } else if (shouldFocus) {
+          openDomainInspector("agInspector", document.querySelector("#agRosterList .is-selected"));
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      if (panel === "pantheon") {
+        const found = findAgentByToken(rawItem);
+        if (!found) return false;
+        orgState.selected = found.name;
+        highlightOrgNode(found.name);
+        renderOrgInspector(found.name);
+        if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+          fetchPantheonAgentLive(found.name);
+        }
+        if (shouldFocus) {
+          const node = document.querySelector(`#agOrgSvg [data-org-node="${CSS.escape(found.name)}"]`);
+          Sel.focus(node);
+          openDomainInspector("agOrgInspector", node);
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      if (panel === "handover") {
+        const found = findAgentByToken(rawItem);
+        if (!found) return false;
+        hoState.agent = found.name;
+        hoState.target = found.name;
+        renderHandoverTable();
+        renderHandoverChecklist();
+        if (shouldFocus) {
+          const row = document.querySelector(`#hoTableBody [data-ho-row="${CSS.escape(found.name)}"]`);
+          Sel.focus(row);
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      if (panel === "agent-activity") {
+        const agMatch = findAgentByToken(rawItem);
+        if (agMatch) {
+          actState.agent = agMatch.name;
+          actState.view = "swimlane";
+          const sel = document.getElementById("actAgentSelect");
+          if (sel) sel.value = agMatch.name;
+          renderActivityPanel();
+          const match = TRAJECTORIES.find((tr) => tr.id === actState.selectedCorr
+            && matchesActivityFilters(tr) && tr.steps.some((s) => s.agent === agMatch.name));
+          if (match) {
+            actState.selectedCorr = match.id;
+            const step = match.steps.find((s) => s.id === actState.selectedStepId && s.agent === agMatch.name)
+              || match.steps.find((s) => s.agent === agMatch.name);
+            actState.selectedStepId = step.id;
+          }
+          renderActivityPanel();
+          const selected = markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
+          if (match) renderPayloadInspector(match.steps.find((s) => s.id === actState.selectedStepId), match);
+          else openSafeAgentDrawer(agMatch);
+          if (shouldFocus) Sel.focus(selected);
+          if (shouldFocus && match) openDomainInspector("actPayloadInspector", selected);
+          if (match) pendingDeepLinkNeedsFocus = false;
+          return true;
+        }
+        let targetCorr = rawItem;
+        let targetStep = "";
+        if (rawItem.includes("::")) {
+          const parts = rawItem.split("::");
+          targetCorr = parts[0] || "";
+          targetStep = parts.slice(1).join("::");
+        }
+        let matchedTraj = TRAJECTORIES.find((tr) => tr.id.toLowerCase() === targetCorr.toLowerCase());
+        if (!matchedTraj) {
+          matchedTraj = TRAJECTORIES.find((tr) => tr.steps.some((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem));
+          if (matchedTraj && !targetStep) {
+            const hitStep = matchedTraj.steps.find((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem);
+            if (hitStep) targetStep = hitStep.id;
+          }
+        }
+        if (!matchedTraj) {
+          pendingDeepLinkItem = rawItem;
+          pendingDeepLinkPanel = "agent-activity";
+          pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          return false;
+        }
+        actState.selectedCorr = matchedTraj.id;
+        const matchedStep = targetStep && matchedTraj.steps.find((s) => s.id.toLowerCase() === targetStep.toLowerCase());
+        actState.selectedStepId = matchedStep
+          ? matchedStep.id
+          : (matchedTraj.steps[0] ? matchedTraj.steps[0].id : "");
+        actState.view = "swimlane";
+        renderActivityPanel();
+        markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
+        if (shouldFocus) {
+          const el = document.querySelector(`#actSwimLanes [data-pick-step="${CSS.escape(actState.selectedStepId)}"]`)
+            || document.querySelector(`#actTrajList [data-pick-traj="${CSS.escape(matchedTraj.id)}"]`);
+          Sel.focus(el);
+          openDomainInspector("actPayloadInspector", el);
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      if (panel === "skills") {
+        const agent = findAgentByToken(rawItem);
+        if (agent) skillState.agent = agent.name;
+        if (agent) renderSkillsPanel();
+        const token = agent ? skillState.selected : rawItem;
+        const hit = SKILLS.find((s) => s.id.toLowerCase() === token.toLowerCase());
+        if (!hit) {
+          pendingDeepLinkItem = rawItem;
+          pendingDeepLinkPanel = "skills";
+          pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          if (agent) openSafeAgentDrawer(agent);
+          return false;
+        }
+        skillState.selected = hit.id;
+        renderSkillsPanel();
+        syncAgentFilterControls();
+        markDeepLinkSelection("#skillListBody [data-pick-skill]", "data-pick-skill", skillState.selected);
+        if (shouldFocus) {
+          const el = document.querySelector(`#skillListBody [data-pick-skill="${CSS.escape(hit.id)}"]`);
+          Sel.focus(el);
+          openDomainInspector("skillDetailInspector", el);
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      if (panel === "capabilities") {
+        const agent = findAgentByToken(rawItem);
+        if (agent) capState.agent = agent.name;
+        if (agent) renderCapabilitiesPanel();
+        const token = agent ? capState.selected : rawItem;
+        const hit = CAPABILITIES.find((c) => c.id.toLowerCase() === token.toLowerCase());
+        if (!hit) {
+          pendingDeepLinkItem = rawItem;
+          pendingDeepLinkPanel = "capabilities";
+          pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          if (agent) openSafeAgentDrawer(agent);
+          return false;
+        }
+        capState.selected = hit.id;
+        renderCapabilitiesPanel();
+        syncAgentFilterControls();
+        markDeepLinkSelection("#capListBody [data-pick-cap]", "data-pick-cap", capState.selected);
+        if (shouldFocus) {
+          const el = document.querySelector(`#capListBody [data-pick-cap="${CSS.escape(hit.id)}"]`);
+          Sel.focus(el);
+          openDomainInspector("capDetailInspector", el);
+        }
+        pendingDeepLinkNeedsFocus = false;
+        return true;
+      }
+
+      return false;
+    }
+
+    function tryResolvePendingDeepLink(panelId) {
+      const targetPanel = activePanelId();
+      if (pendingDeepLinkItem && pendingDeepLinkPanel === panelId && targetPanel === panelId) {
+        applyDeepLinkFromUrl({ panel: panelId, item: pendingDeepLinkItem, focus: pendingDeepLinkNeedsFocus, openDrawer: pendingDeepLinkOpenDrawer });
+        return;
+      }
+      if (targetPanel === panelId) {
+        const currentUrlItem = Sel.get();
+        if (currentUrlItem) {
+          applyDeepLinkFromUrl({ panel: panelId, item: currentUrlItem, focus: true, openDrawer: false });
+        }
+      }
+    }
+
+    function applyInitialAgentContext() {
+      const searchParams = new URLSearchParams(location.search || "");
+      const panel = activePanelId();
+      const rawItem = (searchParams.get("item") || searchParams.get("agent") || "").trim();
+      const found = findAgentByToken(rawItem);
+      const explicitAgent = findAgentByToken(searchParams.get("agent"));
+      const agent = explicitAgent || found;
+      const name = agent ? agent.name : "all";
+      const q = searchParams.get("q") || "";
+      const status = (searchParams.get("status") || "all").toLowerCase();
+      if (panel === "handover") {
+        hoState.agent = name; hoState.q = q; hoState.filter = status;
+      } else if (panel === "agent-activity") {
+        actState.agent = name; actState.q = q; actState.status = status;
+      } else if (panel === "skills") {
+        skillState.agent = name; skillState.q = q; skillState.facet = status;
+      } else if (panel === "capabilities") {
+        capState.agent = name; capState.q = q; capState.status = status;
+      }
+      syncGlobalSubscriptionScope();
+      syncAgentFilterControls();
+      if (pendingDeepLinkItem !== rawItem || pendingDeepLinkPanel !== panel) pendingDeepLinkNeedsFocus = Boolean(rawItem);
+      pendingDeepLinkItem = rawItem;
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = panel === "agents";
+      if (found) {
+        agState.selected = found.name;
+        orgState.selected = found.name;
+        hoState.target = found.name;
+      }
+    }
+
+    let tipEnhanceQueued = false;

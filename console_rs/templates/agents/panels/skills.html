@@ -1,0 +1,42 @@
+<section class="panel-view" data-panel-id="skills" data-hub-root="skills" data-panel-title="에이전트 도구(스킬)" data-panel-summary="설치된 에이전트 도구 카탈로그, 입력 스키마, 허용 에이전트 및 로드 적격성 진단" hidden>
+  <div class="ag-notice-bar">
+    <span><strong>조회 전용 도구 카탈로그</strong> · 로드 적격성과 실행 승격은 분리됩니다.</span>
+    <span class="cs-status-inline" id="skillLiveBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>도구 카탈로그 확인 중</span>
+  </div>
+  <section class="ag-catalog-wb" aria-label="에이전트 도구 2단 마스터-디테일 카탈로그">
+    <aside class="facet-rail" aria-label="도구 분류 패싯 필터">
+      <div class="tree-group-lbl">사용 가능 상태</div>
+      <button type="button" class="tree-node-btn is-active" data-skill-facet="all"><span>전체 도구</span><span class="tab-count" id="skillFacetAllCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-skill-facet="eligible"><span style="display:inline-flex;align-items:center;gap:6px"><span class="cs-dot" style="background:var(--sig-live)"></span>사용 가능</span><span class="tab-count" id="skillFacetEligibleCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-skill-facet="blocked"><span style="display:inline-flex;align-items:center;gap:6px"><span class="cs-dot" style="background:var(--sig-sre)"></span>검토 필요</span><span class="tab-count" id="skillFacetBlockedCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-skill-facet="disabled"><span style="display:inline-flex;align-items:center;gap:6px"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>비활성</span><span class="tab-count" id="skillFacetDisabledCnt">—</span></button>
+      <div class="tree-group-lbl" style="margin-top:8px">도구 유형</div>
+      <button type="button" class="tree-node-btn is-active" data-skill-kind="all"><span>전체 유형</span><span class="tab-count" id="skillKindAllCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-skill-kind="workflow"><span>자동화 워크플로</span><span class="tab-count" id="skillKindWfCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-skill-kind="action_type"><span>개별 실행 작업</span><span class="tab-count" id="skillKindAtCnt">—</span></button>
+      <div class="tree-group-lbl" style="margin-top:8px">카테고리 · 허용 에이전트</div>
+      <select class="cs-select" id="skillCategoryFilter" aria-label="카테고리 필터" style="width:100%">
+        <option value="all">카테고리: 전체</option>
+      </select>
+      <select class="cs-select" id="skillAgentFilter" aria-label="허용 에이전트 필터" style="width:100%;margin-top:6px"></select>
+    </aside>
+    <div class="ag-catalog-list-col">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">설치된 에이전트 도구 목록</h3>
+          <p class="card-desc" id="skillListCount">실측 확인 중...</p>
+        </div>
+        <div class="ag-filter-row">
+          <button type="button" class="ag-pill-btn" id="skillFilterResetBtn" hidden>필터 해제 ×</button>
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="skillSearchInput" placeholder="도구명, 필수 도구, 에이전트 검색..." aria-label="에이전트 도구 검색">
+            <button type="button" class="search-clear" id="skillSearchClear" aria-label="검색어 지우기" hidden>×</button>
+          </div>
+        </div>
+      </div>
+      <div id="skillListBody" style="display:grid;gap:6px"></div>
+    </div>
+    <aside class="wb-col-inspector" id="skillDetailInspector" data-float-scrim="none" aria-label="선택 도구 스키마 및 권한 인스펙터"></aside>
+  </section>
+</section>

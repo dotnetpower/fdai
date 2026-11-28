@@ -1,4 +1,21 @@
 use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+const TEMPLATE_DOMAINS: [&str; 9] = [
+    "overview",
+    "operations",
+    "agents",
+    "governance",
+    "evidence",
+    "settings",
+    "labs",
+    "chat",
+    "components",
+];
+
+const MAX_INCLUDE_DEPTH: usize = 8;
 
 const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"];
 
@@ -162,6 +179,113 @@ fn main() {
                     "Invalid FDAI_STENCIL_ENFORCE_INACTIVE_MENUS token: '{raw_enforce}'"
                 )),
             }
+        }
+    }
+
+    assemble_all_templates();
+}
+
+fn validate_rel_path(rel: &str) -> Result<PathBuf, String> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty() {
+        return Err("empty @include path".to_string());
+    }
+    if trimmed.contains('\\') || trimmed.starts_with('/') {
+        return Err(format!("invalid @include path (must be relative POSIX): {trimmed}"));
+    }
+    let mut clean = PathBuf::new();
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            Component::Normal(seg) => clean.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("path traversal rejected in @include: {trimmed}"));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(format!("empty normalized @include path: {trimmed}"));
+    }
+    Ok(clean)
+}
+
+fn extract_include_path(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix("<!-- @include:")
+        .and_then(|s| s.strip_suffix("-->"))
+    {
+        return Some(rest.trim());
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("/* @include:")
+        .and_then(|s| s.strip_suffix("*/"))
+    {
+        return Some(rest.trim());
+    }
+    None
+}
+
+fn assemble_entry(templates_root: &Path, rel: &str, depth: usize) -> Result<String, String> {
+    if depth > MAX_INCLUDE_DEPTH {
+        return Err(format!(
+            "max @include depth ({MAX_INCLUDE_DEPTH}) exceeded at {rel}"
+        ));
+    }
+    let clean_rel = validate_rel_path(rel)?;
+    let full_path = templates_root.join(&clean_rel);
+    println!("cargo:rerun-if-changed=templates/{}", clean_rel.display());
+
+    let content = fs::read_to_string(&full_path)
+        .map_err(|e| format!("cannot read {}: {e}", full_path.display()))?;
+
+    if !content.contains("@include:") {
+        return Ok(content);
+    }
+
+    let mut out = String::with_capacity(content.len());
+    for chunk in content.split_inclusive('\n') {
+        let (line_body, line_ending) = if let Some(s) = chunk.strip_suffix("\r\n") {
+            (s, "\r\n")
+        } else if let Some(s) = chunk.strip_suffix('\n') {
+            (s, "\n")
+        } else {
+            (chunk, "")
+        };
+
+        if let Some(inc_rel) = extract_include_path(line_body) {
+            let expanded = assemble_entry(templates_root, inc_rel, depth + 1)?;
+            out.push_str(&expanded);
+            if !expanded.ends_with('\n') && !line_ending.is_empty() {
+                out.push_str(line_ending);
+            }
+        } else {
+            out.push_str(chunk);
+        }
+    }
+    Ok(out)
+}
+
+fn assemble_all_templates() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let templates_root = manifest_dir.join("templates");
+
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=templates");
+
+    for domain in TEMPLATE_DOMAINS {
+        let entry_rel = format!("{domain}.html");
+        let assembled = assemble_entry(&templates_root, &entry_rel, 0)
+            .unwrap_or_else(|e| fail_build(&format!("failed to assemble {entry_rel}: {e}")));
+        let out_path = out_dir.join(format!("assembled_{domain}.html"));
+        let needs_write = match fs::read_to_string(&out_path) {
+            Ok(existing) => existing != assembled,
+            Err(_) => true,
+        };
+        if needs_write {
+            fs::write(&out_path, assembled)
+                .unwrap_or_else(|e| fail_build(&format!("failed to write {}: {e}", out_path.display())));
         }
     }
 }

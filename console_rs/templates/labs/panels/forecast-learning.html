@@ -1,0 +1,105 @@
+          <section class="panel-view" data-panel-id="forecast-learning" data-hub-root="labs" data-panel-title="예측 모델 학습" data-panel-summary="예측 정확도 검증 곡선, 요일·시간대별 관측 밀도 히트맵 및 커버리지 요약" hidden>
+            <section class="split-2to1">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title" id="slForecastCalTitle">예측 정확도 검증 곡선</h3>
+                    <p class="card-desc">점선 대각선은 이상적 정확도 기준선, 실선은 실측 적중 비율입니다. 표본이 부족한 구간은 0으로 추정하지 않고 점선으로 분리합니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <span class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/freyr.svg" alt=""><span class="cell-muted" style="font-size:12px">Freyr</span></span>
+                    <span class="cs-badge tone-neutral" id="slForecastCalBadge"><span class="cs-dot"></span>미측정</span>
+                  </div>
+                </div>
+                <div class="sl-legend-row" style="margin-bottom:6px">
+                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span>실선: 실측 적중 비율</span>
+                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>대각 점선: 이상적 기준선</span>
+                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>우측 점선: 표본 부족 (미수집)</span>
+                </div>
+                <svg class="sl-cal-svg" id="slCalSvg" viewBox="0 0 580 248" preserveAspectRatio="xMidYMid meet" role="img" aria-label="예측 정확도 검증 곡선 차트" data-ut-chart-title="예측 정확도 검증 곡선">
+                  <line x1="72" y1="20" x2="548" y2="20" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
+                  <line x1="72" y1="62" x2="548" y2="62" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
+                  <line x1="72" y1="104" x2="548" y2="104" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
+                  <line x1="72" y1="146" x2="548" y2="146" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
+                  <line x1="72" y1="188" x2="548" y2="188" stroke="var(--cs-hairline)" stroke-width="1.2"/>
+                  <line x1="72" y1="20" x2="72" y2="188" stroke="var(--cs-hairline)" stroke-width="1.2"/>
+                  <line x1="72" y1="188" x2="548" y2="20" stroke="var(--cs-text-soft)" stroke-width="1.4" stroke-dasharray="5 4"/>
+                  <text class="sl-cal-ideal-lbl" x="542" y="15" text-anchor="end">이상적 기준선</text>
+                  <line id="slCalCrosshair" x1="72" y1="20" x2="72" y2="188" stroke="var(--cs-text-soft)" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.65" visibility="hidden" pointer-events="none"/>
+                  <circle id="slCalCrosshairDot" cx="72" cy="188" r="9" fill="none" stroke="var(--sig-live)" stroke-width="1.6" opacity="0.7" visibility="hidden" pointer-events="none"/>
+                  <g id="slCalSeriesGroup"></g>
+                  <text class="sl-cal-axis-title" x="16" y="104" text-anchor="middle" transform="rotate(-90 16 104)">예측 정확도 · 통과율</text>
+                  <text class="sl-cal-axis-title" x="310" y="240" text-anchor="middle">예측 신뢰도 · 검증 구간</text>
+                  <text x="62" y="24" text-anchor="end">1.0</text>
+                  <text x="62" y="108" text-anchor="end">0.5</text>
+                  <text x="62" y="192" text-anchor="end">0.0</text>
+                  <text x="78" y="212" text-anchor="middle">0.0</text>
+                  <text x="191" y="212" text-anchor="middle">0.25</text>
+                  <text x="310" y="212" text-anchor="middle">0.50</text>
+                  <text x="429" y="212" text-anchor="middle">0.75</text>
+                  <text x="544" y="212" text-anchor="middle">1.0</text>
+                </svg>
+                <div class="hm-readout" id="slCalReadout">보정 데이터를 불러오는 중입니다...</div>
+              </div>
+              <aside class="insp-card cs-sticky-aside" id="slForecastInspector" data-no-float-open="true">
+                <div class="card-head">
+                  <div class="insp-title">예측 분석 · 에피소드 및 커버리지 요약</div>
+                  <span class="cs-status-inline tone-neutral" id="slForecastActiveSource"><span class="cs-dot"></span>전체 요약</span>
+                </div>
+                <p class="drawer-summary-card" id="slForecastSummary">보정 곡선의 점이나 아래 히트맵 시간대를 클릭하면 해당 구간의 예측 정확도와 커버리지 해석을 표시합니다.</p>
+                <dl class="drawer-kv-grid">
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel1">전환 완전성</dt><dd id="slDebtCompleteness">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel2">커버리지 총계</dt><dd id="slDebtOverdue">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel3">초기 상태 한정</dt><dd id="slDebtOutbox">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel5">벤치마크 검증</dt><dd id="slDebtLead">미측정</dd></div>
+                </dl>
+                <details class="drawer-tech-details">
+                  <summary><span>기술 상세 (저장소 · 부채 · 원본 키)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+                  <div class="drawer-tech-list" hidden>
+                    <div class="drawer-tech-row"><span>저장소 내구성</span><code class="cell-mono" id="slDebtStore">미측정</code></div>
+                    <div class="drawer-tech-row"><span id="slDebtLabel4">보관 만료 부채</span><code class="cell-mono" id="slDebtRetention">미측정</code></div>
+                    <div class="drawer-tech-row"><span>미수집 구간 처리</span><code class="cell-mono" id="slDebtUnmeasured">데이터 없음 (미수집)</code></div>
+                    <div class="drawer-tech-row"><span>선택 구간 기술 키</span><code class="cell-mono" id="slForecastTechKey">—</code></div>
+                  </div>
+                </details>
+                <div class="sl-insp-actions">
+                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastCopyLinkBtn">고유 링크 복사</button>
+                  <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology">온톨로지 보기 →</a>
+                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slForecastLiveLink" href="/operations/live">실시간 관측 보기 →</a>
+                </div>
+              </aside>
+            </section>
+            <section class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title" id="slForecastHmTitle">요일 × 시간대별 관측 커버리지 히트맵 (KST)</h3>
+                  <p class="card-desc" id="slForecastHmDesc">셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 실측 관측 밀도와 미수집 구간을 확인할 수 있습니다.</p>
+                </div>
+                <div class="sl-legend-row">
+                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span id="slHmLegend1">&lt;250건 관측</span></span>
+                  <span class="cs-status-inline tone-sre"><span class="cs-dot"></span><span id="slHmLegend2">250~499건 집중</span></span>
+                  <span class="cs-status-inline tone-human"><span class="cs-dot"></span><span id="slHmLegend3">500건+ 고밀도</span></span>
+                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>빗금 예측 +1~2h</span>
+                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>점선 미수집</span>
+                </div>
+              </div>
+              <div class="sl-hm-scroll" role="region" aria-label="요일 및 시간대별 관측 히트맵 스크롤 영역" tabindex="0">
+                <div class="heatmap-grid" id="slForecastHeatmap" role="grid" aria-label="요일 및 시간대별 관측 히트맵 (KST)">
+                  <span></span><span>00h</span><span>02h</span><span>04h</span><span>06h</span><span>08h</span><span>10h</span><span>12h</span><span>14h</span><span>16h</span><span>18h+</span><span>+1h</span><span>+2h</span>
+                </div>
+              </div>
+              <div class="hm-readout" id="slHmReadout" role="status" aria-live="polite">히트맵 데이터를 불러오는 중입니다...</div>
+            </section>
+            <section class="surface-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title" id="slForecastOutcomeTitle">기준선 · 커버리지 결과 분포</h3>
+                  <p class="card-desc">근거가 부족한 구간은 오탐을 강제하지 않고 정직 보류로 분류합니다.</p>
+                </div>
+                <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>원인 분해</span>
+              </div>
+              <div class="sl-ratio-list" id="slForecastOutcomeList">
+                <div class="sl-unmeasured-note">수집된 결과 분포 데이터가 없습니다 (미측정).</div>
+              </div>
+            </section>
+          </section>

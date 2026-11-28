@@ -45,73 +45,82 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn serve_shared_css() -> Response {
+    let body = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        SHARED_CSS,
+        body.into_owned(),
     )
         .into_response()
 }
 
 async fn serve_shared_shell_js() -> Response {
+    let body = crate::template_loader::asset_text("js/fdai-console-shell.js", SHARED_SHELL_JS);
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        SHARED_SHELL_JS,
+        body.into_owned(),
     )
         .into_response()
 }
 
 async fn serve_live_client_js() -> Response {
+    let body = crate::template_loader::asset_text("js/fdai-console-live.js", LIVE_CLIENT_JS);
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        LIVE_CLIENT_JS,
+        body.into_owned(),
     )
         .into_response()
 }
 
 async fn serve_chat_engine_js() -> Response {
+    let body = crate::template_loader::asset_text("js/fdai-chat-engine.js", CHAT_ENGINE_JS);
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        CHAT_ENGINE_JS,
+        body.into_owned(),
     )
         .into_response()
 }
 
 async fn serve_advisor_inline_js() -> Response {
+    let body = crate::template_loader::asset_text("js/fdai-advisor-inline.js", ADVISOR_INLINE_JS);
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        ADVISOR_INLINE_JS,
+        body.into_owned(),
     )
         .into_response()
 }
 
 async fn serve_subscription_shield_inline_js() -> Response {
+    let body = crate::template_loader::asset_text(
+        "js/fdai-subscription-shield-inline.js",
+        SUBSCRIPTION_SHIELD_INLINE_JS,
+    );
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        SUBSCRIPTION_SHIELD_INLINE_JS,
+        body.into_owned(),
     )
         .into_response()
 }

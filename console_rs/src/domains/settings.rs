@@ -28,7 +28,7 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/settings.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_SETTINGS;
 
 const PANELS: [&str; 8] = [
     "settings-general",
@@ -604,8 +604,9 @@ pub fn has_distinct_t2_publishers(primary: &str, secondary: &str) -> bool {
 }
 
 async fn page_settings(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("settings");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "settings",
         "settings-general",
         &state.operator_url,

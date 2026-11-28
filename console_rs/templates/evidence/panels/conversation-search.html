@@ -1,0 +1,80 @@
+<section class="panel-view" data-panel-id="conversation-search" data-hub-root="conversation-search" data-panel-title="대화 이력 검색" data-panel-summary="권한이 승인된 운영자-에이전트 과거 대화 검색, 실시간 하이라이트, 앞뒤 문맥 및 근거 카드 조회" hidden>
+  <section class="wb-3pane" id="evConvWb" aria-label="대화 이력 검색 3단 탐색기">
+    <div class="wb-col-list">
+      <div class="wb-list-head">
+        <div class="search-wrap" style="width:100%">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" style="width:100%" id="evConvSearch" value="" placeholder="대화 내용, 세션 ID, 장애 ID 검색..." aria-label="대화 이력 검색">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <select class="cs-select" id="evConvMode" aria-label="일치 방식" style="height:32px;font-size:12.5px;min-width:0;width:100%">
+            <option value="terms">일치: 전체 단어</option>
+            <option value="phrase">일치: 정확한 구문</option>
+          </select>
+          <select class="cs-select" id="evConvRole" aria-label="발화 역할 필터" style="height:32px;font-size:12.5px;min-width:0;width:100%">
+            <option value="all">역할: 전체</option>
+            <option value="operator">운영자 포함</option>
+            <option value="assistant">에이전트 포함</option>
+          </select>
+        </div>
+        <div class="ev-filter-row">
+          <span id="evConvCount">대화 이력 불러오는 중...</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvClear" data-ut-title="대화 검색 조건 초기화" data-ut-body="입력한 검색어·일치 방식·역할 필터를 초기화하고 전체 대화 목록을 표시합니다." data-ut-tone="neutral">검색 지우기</button>
+        </div>
+      </div>
+      <div class="wb-list-body" id="evConvList"></div>
+    </div>
+
+    <div class="wb-col-center">
+      <div class="wb-center-head">
+        <div>
+          <h3 class="wb-center-title" id="evConvTitle"></h3>
+          <p class="wb-center-sub" id="evConvSub"></p>
+        </div>
+        <div class="toolbar-inline">
+          <span class="cs-badge tone-neutral" id="evConvBadge"><span class="cs-dot"></span>실측 조회 중</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvCopyLink" data-ut-title="대화 이력 고유 링크 복사" data-ut-body="선택한 대화 이력으로 바로 이동하는 딥링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evConvToggleCtx" aria-expanded="false" data-ut-title="앞뒤 문맥 대화 펼치기/접기" data-ut-body="선택된 대화의 이전·이후 턴 문맥을 함께 확인합니다. (읽기 전용)" data-ut-tone="neutral">앞뒤 문맥 펼치기</button>
+        </div>
+      </div>
+      <div class="wb-center-body">
+        <div class="ev-conv-thread">
+          <div class="ev-conv-context-group" id="evConvBefore" hidden aria-label="이전 문맥 대화"></div>
+          <div id="evConvMainTurns" style="display:flex;flex-direction:column;gap:14px"></div>
+          <div class="ev-conv-context-group" id="evConvAfter" hidden aria-label="이후 문맥 대화"></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="wb-col-inspector cs-sticky-inspector" aria-label="대화 참조 근거 및 관련 상태">
+      <div class="insp-card" style="display:grid;gap:10px">
+        <div class="insp-title">대화 요약 정보</div>
+        <dl class="drawer-kv-grid">
+          <div class="drawer-kv-cell"><dt>전달 채널</dt><dd id="evConvMetaChannel">—</dd></div>
+          <div class="drawer-kv-cell"><dt>기록 시각</dt><dd id="evConvMetaTime">—</dd></div>
+          <div class="drawer-kv-cell"><dt>민감정보 보호</dt><dd>비밀값 자동 마스킹</dd></div>
+          <div class="drawer-kv-cell"><dt>전달 상태</dt><dd id="evConvMetaSummary">—</dd></div>
+        </dl>
+        <details class="drawer-tech-details">
+          <summary><span>기술 상세 (세션 ID · 근거 식별자)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+          <div class="drawer-tech-list">
+            <div class="drawer-tech-row"><span>세션 ID</span><code class="cell-mono" id="evConvMetaId">—</code></div>
+            <div style="display:grid;gap:6px;padding-top:4px">
+              <span style="font-size:12px;color:var(--cs-text-soft);font-weight:600">인용된 근거 식별자</span>
+              <div class="ev-ref-chips" id="evConvRefs"></div>
+            </div>
+            <div class="ev-code-host" id="evConvJsonBlock"></div>
+          </div>
+        </details>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title">참조 근거 · 실행 기록</div>
+        <div id="evConvMetaEvidence" style="display:grid;gap:6px"></div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title" id="evConvIncidentTitle">알림 전달 상태</div>
+        <div id="evConvIncidentCard" style="display:grid;gap:6px"></div>
+      </div>
+    </aside>
+  </section>
+</section>

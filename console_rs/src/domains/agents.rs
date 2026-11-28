@@ -27,7 +27,7 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/agents.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_AGENTS;
 
 const PANELS: [&str; 6] = [
     "agents",
@@ -496,8 +496,9 @@ fn org_tree_snapshot() -> Value {
 }
 
 async fn page_agents(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("agents");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "agents",
         "agents",
         &state.operator_url,

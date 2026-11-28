@@ -20,7 +20,7 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/labs.html");
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_LABS;
 
 const PANELS: [&str; 6] = [
     "labs",
@@ -329,8 +329,9 @@ where
 }
 
 async fn page_labs(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("labs");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "labs",
         "labs",
         &state.operator_url,

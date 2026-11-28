@@ -1,0 +1,54 @@
+<section class="panel-view" data-panel-id="capabilities" data-hub-root="skills" data-panel-title="지원 기능 목록" data-panel-summary="에이전트 기능별 5단계 준비·권한 점검(등록·동작·연결·역할·실행) 및 승격 근거 안내" hidden>
+  <div class="ag-notice-bar">
+    <span><strong>5단계 준비 · 권한 분리</strong> · 목록에 등록된 기능이라도 별도 승격 없이는 자동 실행되지 않습니다.</span>
+    <div class="ag-filter-row">
+      <div class="cs-subtabs" role="group" aria-label="변경 영향 빠른 필터">
+        <button type="button" class="cs-subtab is-active" data-cap-effect-tab="all" aria-pressed="true">전체 <span id="capEffAllCnt">—</span></button>
+        <button type="button" class="cs-subtab" data-cap-effect-tab="read-only" aria-pressed="false">읽기 전용 <span id="capEffReadCnt">—</span></button>
+        <button type="button" class="cs-subtab" data-cap-effect-tab="mutating" aria-pressed="false">변경 수반 <span id="capEffMutCnt">—</span></button>
+      </div>
+      <span class="cs-status-inline" id="capLiveBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
+    </div>
+  </div>
+  <section class="ag-catalog-wb" aria-label="지원 기능 2단 마스터-디테일 카탈로그">
+    <aside class="facet-rail" aria-label="기능 분류 패싯 필터">
+      <div class="tree-group-lbl">운영 영역</div>
+      <button type="button" class="tree-node-btn is-active" data-cap-cat="all"><span>전체 영역</span><span class="tab-count" id="capFacetAllCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-cap-cat="resilience"><span>복원력 · 장애 대응</span><span class="tab-count" id="capFacetResCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-cap-cat="security"><span>보안 · 감사 · 분석</span><span class="tab-count" id="capFacetSecCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-cap-cat="cost"><span>비용 · 일정 자동화</span><span class="tab-count" id="capFacetCostCnt">—</span></button>
+      <button type="button" class="tree-node-btn" data-cap-cat="inventory"><span>지식 · 인벤토리</span><span class="tab-count" id="capFacetInvCnt">—</span></button>
+      <div class="tree-group-lbl" style="margin-top:8px">변경 영향</div>
+      <select class="cs-select" id="capEffectFilter" aria-label="변경 영향 필터" style="width:100%">
+        <option value="all">영향: 전체</option>
+        <option value="read-only">읽기 전용</option>
+        <option value="mutating">변경 수반</option>
+      </select>
+      <div class="tree-group-lbl" style="margin-top:6px">필요 권한</div>
+      <select class="cs-select" id="capRoleFilter" aria-label="필요 권한 필터" style="width:100%">
+        <option value="all">권한: 전체</option>
+        <option value="Reader">조회 권한</option>
+        <option value="Approver">승인 권한</option>
+        <option value="Owner">소유자 권한</option>
+      </select>
+    </aside>
+    <div class="ag-catalog-list-col">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">선언된 지원 기능 목록</h3>
+          <p class="card-desc" id="capListCount">실측 확인 중...</p>
+        </div>
+        <div class="ag-filter-row">
+          <button type="button" class="ag-pill-btn" id="capFilterResetBtn" hidden>필터 해제 ×</button>
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="capSearchInput" placeholder="기능명, ID, 태그 검색..." aria-label="지원 기능 검색">
+            <button type="button" class="search-clear" id="capSearchClear" aria-label="검색어 지우기" hidden>×</button>
+          </div>
+        </div>
+      </div>
+      <div id="capListBody" style="display:grid;gap:8px"></div>
+    </div>
+    <aside class="wb-col-inspector" id="capDetailInspector" data-float-scrim="none" aria-label="선택 기능 5-상태 계약 인스펙터"></aside>
+  </section>
+</section>

@@ -1,0 +1,152 @@
+<section class="panel-view" data-panel-id="agent-activity" data-hub-root="agent-activity" data-panel-title="에이전트 작업 이력" data-panel-summary="에이전트 6단계 처리 흐름, 멀티 에이전트 스윔레인 및 이벤트 버스 페이로드 추적" hidden>
+  <div class="ag-act-shell">
+  <div class="ag-unified-bar">
+    <div class="ag-filter-row">
+      <div class="seg-group" role="tablist" aria-label="에이전트 작업 이력 보기 전환">
+        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-act-view="swimlane">작업 흐름</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-act-view="livelog">실시간 로그</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-act-view="heatmap">활동 히트맵</button>
+      </div>
+      <div class="cs-subtabs" role="group" aria-label="작업 단계 필터">
+        <button type="button" class="cs-subtab is-active" data-act-step-mode="all" aria-pressed="true">전체</button>
+        <button type="button" class="cs-subtab" data-act-step-mode="multi" aria-pressed="false">멀티스텝만</button>
+      </div>
+      <select class="cs-select" id="actAgentSelect" aria-label="에이전트 15명 필터"></select>
+      <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden></select>
+      <div class="search-wrap">
+        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+        <input type="search" class="cs-input search-input" id="actSearchInput" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
+        <button type="button" class="search-clear" id="actSearchClear" aria-label="검색어 지우기" hidden>×</button>
+      </div>
+    </div>
+    <div class="ag-filter-row">
+      <button type="button" class="ag-pill-btn" id="actFilterResetBtn" hidden>필터 해제 ×</button>
+      <button type="button" class="ag-pill-btn is-active" id="actHeatmapFilterChip" hidden style="min-height:26px;font-size:12px">시간대 필터 해제 ×</button>
+      <span class="cs-status-inline" id="actViewStatus" role="status" hidden><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
+      <span class="cs-status-inline" id="actLiveBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
+      <span class="ag-live-chip" id="actLivePulseBanner" role="status" aria-live="polite" style="cursor:default">
+        <span class="ag-pulse-dot is-live" id="actLivePulseDot" aria-hidden="true"></span>
+        <span class="ag-live-chip-text" id="actLivePulseText">실시간 스트림</span>
+        <span class="ag-live-chip-meta" id="actLivePulseMeta"></span>
+      </span>
+      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" aria-label="에이전트 작업 이력 수동 새로고침" title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
+    </div>
+  </div>
+
+  <!-- Provenance & Trajectory Count Bar -->
+  <div class="ag-tj-source-bar" id="actSourceBar" role="status" aria-live="polite">
+    <span id="actSourceText">보존된 감사 원장에서 에이전트 작업 흐름을 구성하는 중입니다...</span>
+    <span id="actSourceHint">동일 유형 실행 이력은 자동 통합되어 표시됩니다.</span>
+  </div>
+
+  <!-- Compact 6-Stage Stepper (kept for compatibility, hidden when full circular phases render inside detail) -->
+  <div class="ag-phase-bar cs-stepper" id="actPhaseBar" aria-label="6단계 수명주기 진행 상태" hidden></div>
+
+  <!-- View 1: Elegant 2-Pane Agent Trajectory Workbench (Left Sticky Scrollable List + Right Narrative Detail Card) -->
+  <section class="ag-act-3pane" id="actPaneSwimlane" aria-label="에이전트 작업 흐름(Trajectory) 및 단계별 근거 타임라인">
+    <div class="wb-col-list">
+      <div class="wb-list-head">
+        <strong style="font-size:13px">작업 흐름 목록</strong>
+        <span style="font-size:12px;color:var(--cs-text-soft)" id="actTrajCount">미측정</span>
+      </div>
+      <div class="wb-list-body" id="actTrajList"></div>
+    </div>
+    <article class="ag-swim-wrap" id="actTjDetail" aria-labelledby="actSwimTitle">
+      <header class="ag-tj-hero">
+        <div class="ag-tj-hero-copy">
+          <div class="ag-tj-eyebrow" id="actTjEyebrow">
+            <span>작업 흐름</span>
+            <code id="actTjCorrCode">—</code>
+          </div>
+          <h3 id="actSwimTitle">실측 활동 이력 확인 중...</h3>
+          <p class="ag-tj-hero-sub" id="actSwimSub">좌측 목록에서 작업 묶음을 선택하면 에이전트 협업 경로, 4대 지표, 흐름 맵 및 단계별 입력·출력·판정 근거를 확인할 수 있습니다.</p>
+        </div>
+        <div class="ag-filter-row">
+          <span class="cs-badge tone-neutral" id="actSwimBadge"><span class="cs-dot"></span>미측정</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="actOpenStepDetailBtn">단계 상세 →</button>
+        </div>
+      </header>
+      <div class="ag-tj-occurrences" id="actTjOccurrences" hidden></div>
+      <ol class="ag-tj-route" id="actTjRoute" aria-label="참여 에이전트 협업 경로"></ol>
+      <dl class="ag-tj-metrics" id="actTjMetrics" aria-label="작업 흐름 핵심 지표"></dl>
+      <p class="ag-tj-facts" id="actTjFacts"></p>
+      <ol class="ag-tj-phases" id="actTjPhases" aria-label="6단계 수명 주기"></ol>
+      <figure class="ag-tj-map-box" id="actTjMapBox" style="margin:0">
+        <figcaption class="ag-tj-map-head">
+          <h4>작업 흐름 맵 (Trajectory Map)</h4>
+          <span>에이전트 전환은 곡선으로 연결됩니다 · 막대를 누르면 아래 해당 단계 상세가 열립니다.</span>
+        </figcaption>
+        <div id="actSwimLanes"></div>
+        <div class="ag-swim-axis" id="actSwimAxis"></div>
+      </figure>
+      <section aria-label="단계별 상세 타임라인" style="display:grid;gap:10px">
+        <div class="ag-tj-timeline-head">
+          <div>
+            <h4>단계별 근거 타임라인</h4>
+            <p>시각은 한국 표준시(KST) 기준이며 원장에 기록된 입력·출력·판정·사유 필드만 정직하게 표시합니다.</p>
+          </div>
+          <div class="seg-group" role="group" aria-label="단계 아코디언 일괄 제어">
+            <button type="button" class="seg-btn" id="actStepsExpandAllBtn">모두 펼치기</button>
+            <button type="button" class="seg-btn" id="actStepsCollapseAllBtn">모두 접기</button>
+          </div>
+        </div>
+        <ol class="ag-tj-steps" id="actTjSteps"></ol>
+      </section>
+      <footer class="ag-tj-footer" id="actTjFooter"></footer>
+    </article>
+    <aside class="wb-col-inspector" id="actPayloadInspector" data-float-scrim="none" aria-label="이벤트 버스 페이로드 및 감사 해시 인스펙터"></aside>
+  </section>
+
+  <!-- View 2: Live Activity Log -->
+  <section class="surface-card" id="actPaneLiveLog" aria-label="실시간 에이전트 활동 로그" hidden>
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">실시간 이벤트 버스 활동 로그</h3>
+        <p class="card-desc">운영 레인별 필터와 실시간 스트림 일시정지를 지원합니다. 행을 클릭해 스윔레인과 상세 근거를 확인하세요.</p>
+      </div>
+      <div class="ag-filter-row">
+        <button type="button" class="ag-pill-btn is-active" data-log-lane="all">전체 레인</button>
+        <button type="button" class="ag-pill-btn" data-log-lane="ingest">수집·감지</button>
+        <button type="button" class="ag-pill-btn" data-log-lane="judge">판정·승인</button>
+        <button type="button" class="ag-pill-btn" data-log-lane="audit">실행·감사</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="actExportCsvBtn" aria-label="실시간 작업 로그 CSV 내보내기">CSV 내보내기</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="actLogPauseBtn" aria-pressed="false">스트림 일시정지</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="cs-table ag-log-table" aria-label="실시간 이벤트 버스 로그 표">
+        <thead>
+          <tr>
+            <th data-sortable="time" tabindex="0" aria-sort="descending">발생 시각</th>
+            <th data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
+            <th data-sortable="action" tabindex="0" aria-sort="none">수행 작업</th>
+            <th data-sortable="target" tabindex="0" aria-sort="none">대상 · 사건 요약</th>
+            <th data-sortable="status" tabindex="0" aria-sort="none">상태 · 모드</th>
+            <th data-sortable="corr" tabindex="0" aria-sort="none">작업 묶음</th>
+          </tr>
+        </thead>
+        <tbody id="actLiveLogBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- View 3: Activity Heatmap -->
+  <section class="surface-card" id="actPaneHeatmap" aria-label="에이전트 활동 밀도 히트맵" hidden>
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">최근 7일 × 시간대 에이전트 활동 밀도 히트맵</h3>
+        <p class="card-desc">활성 시간대 셀을 클릭하면 해당 구간의 작업 이력으로 필터링됩니다. 점선 셀은 미수집 구간이며 0건으로 대체하지 않습니다.</p>
+      </div>
+      <div class="ag-filter-row">
+        <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span>● 낮음~보통</span>
+        <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-sre)"></span>▲ 높음</span>
+        <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span>★ 승인 집중</span>
+        <span class="cs-status-inline" style="color:var(--cs-text-soft)">· 0건(측정됨)</span>
+        <span class="cs-status-inline" style="color:var(--cs-text-soft)">◌ 미수집(미측정)</span>
+      </div>
+    </div>
+    <div class="heatmap-grid" id="actHeatmapGrid"></div>
+    <div class="chart-hover-tip" id="actHeatmapTip" role="status">활성 시간대 셀을 클릭하면 해당 구간의 작업 이력을 확인·필터링할 수 있습니다.</div>
+  </section>
+  </div>
+</section>
