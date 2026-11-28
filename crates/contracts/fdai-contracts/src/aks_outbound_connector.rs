@@ -478,6 +478,8 @@ pub struct RuntimeRecommendationResponse {
     pub exposure_reason: String,
     pub recommended_option_id: Option<String>,
     pub options: Vec<DeploymentOptionRecommendation>,
+    #[serde(default)]
+    pub missing_facts: Vec<String>,
     pub warnings: Vec<String>,
     pub execution_authority: bool,
 }
@@ -517,10 +519,95 @@ pub struct ConfiguredDeploymentPlan {
     pub terraform_hcl_plan: String,
     pub rollout_steps: Vec<String>,
     pub rollback_steps: Vec<String>,
+    pub final_spec: ObserverInstallationSpec,
     pub observer_bundle: RenderedManifestBundle,
+    #[serde(default)]
+    pub pending_binding_fields: Vec<String>,
+    pub ready_for_cluster_apply: bool,
     pub plan_digest: String,
     pub execution_authority: bool,
     pub approval_required: bool,
+}
+
+/// Safe identifier check blocking HCL/shell/log injection (`\n`, `"`, `{`, `}`, `$`, whitespace, control chars).
+#[must_use]
+pub fn is_safe_hcl_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && !value.contains("..")
+        && bytes.iter().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b':' | b'/')
+        })
+}
+
+/// Validate observed topology inputs for bounds, HCL safety, and subscription boundary consistency.
+pub fn validate_topology_input(input: &RuntimeClusterTopologyInput) -> Result<(), &'static str> {
+    for id in [
+        input.cluster_ref.as_str(),
+        input.fdai_subscription_id.as_str(),
+        input.target_subscription_id.as_str(),
+        input.target_tenant_id.as_str(),
+        input.target_resource_group.as_str(),
+        input.target_cluster_name.as_str(),
+        input.location.as_str(),
+        input.cni_data_plane.as_str(),
+    ] {
+        if !is_safe_hcl_identifier(id) {
+            return Err("topology identifier contains invalid or unsafe characters");
+        }
+    }
+    if let Some(ref tool) = input.gitops_tool {
+        if tool.len() > 64 || tool.chars().any(|c| c.is_control() || matches!(c, '"' | '{' | '}' | '\\' | '$')) {
+            return Err("gitops_tool contains unsafe characters");
+        }
+    }
+    if let Some(ref acr) = input.private_acr_login_server {
+        if !is_valid_fqdn(acr) {
+            return Err("private_acr_login_server must be a valid FQDN");
+        }
+    }
+    if let Some(ref uami) = input.observer_uami_client_id {
+        if !is_safe_hcl_identifier(uami) {
+            return Err("observer_uami_client_id contains unsafe characters");
+        }
+    }
+    if !is_valid_observer_namespace(&input.observer_namespace) {
+        return Err("observer_namespace must be a dedicated non-system namespace");
+    }
+    if !is_pinned_image_digest(&input.observer_image) {
+        return Err("observer_image must be pinned with @sha256:");
+    }
+    if !is_valid_https_origin(&input.gateway_origin) {
+        return Err("gateway_origin must be a valid https:// origin");
+    }
+    if input.gateway_vnet_cidrs.len() > MAX_CIDRS_PER_LIST
+        || input.observer_vnet_cidrs.len() > MAX_CIDRS_PER_LIST
+        || input.gateway_cidrs.len() > MAX_CIDRS_PER_LIST
+        || input.api_cidrs.len() > MAX_CIDRS_PER_LIST
+        || input.dns_cidrs.len() > MAX_CIDRS_PER_LIST
+        || input.gateway_fqdns.len() > MAX_FQDNS_PER_LIST
+        || input.default_allowed_namespaces.len() > MAX_ALLOWED_NAMESPACES
+    {
+        return Err("topology input exceeds collection size bounds");
+    }
+    match input.subscription_boundary {
+        SubscriptionBoundary::SameSubscription => {
+            if input.fdai_subscription_id != input.target_subscription_id {
+                return Err(
+                    "subscription_boundary=same_subscription requires fdai_subscription_id == target_subscription_id",
+                );
+            }
+        }
+        SubscriptionBoundary::CrossSubscriptionSameTenant | SubscriptionBoundary::CrossTenant => {
+            if input.fdai_subscription_id == input.target_subscription_id {
+                return Err(
+                    "cross-subscription/cross-tenant boundary requires distinct fdai_subscription_id and target_subscription_id",
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

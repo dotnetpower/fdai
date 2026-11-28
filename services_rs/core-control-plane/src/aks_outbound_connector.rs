@@ -19,6 +19,7 @@ use fdai_contracts::aks_outbound_connector::{
 use fdai_domain_core::aks_outbound_connector::{
     admit_event_batch, audit_azure_iam_posture, configure_runtime_deployment,
     evaluate_node_capacity, recommend_runtime_deployment_options, render_observer_bundle,
+    verify_configured_deployment_plan,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -759,6 +760,62 @@ async fn handle_get_runtime_plan(
     }
 }
 
+async fn handle_verify_runtime_plan(
+    State(state): State<ConnectorGatewayState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) =
+        verify_operator_control_auth(&headers, state.operator_control_token.as_deref())
+    {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    let Some(topo_val) = payload.get("topology") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "topology field is required", "execution_authority": false })),
+        );
+    };
+    let Some(plan_val) = payload.get("plan") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "plan field is required", "execution_authority": false })),
+        );
+    };
+    let Ok(topology) = fdai_http_runtime::serde_json::from_value::<RuntimeClusterTopologyInput>(
+        topo_val.clone(),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid topology payload", "execution_authority": false })),
+        );
+    };
+    let Ok(plan) = fdai_http_runtime::serde_json::from_value::<ConfiguredDeploymentPlan>(
+        plan_val.clone(),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid plan payload", "execution_authority": false })),
+        );
+    };
+    match verify_configured_deployment_plan(&plan, &topology) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "verified": true,
+                "plan_digest": plan.plan_digest,
+                "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+                "pending_binding_fields": plan.pending_binding_fields,
+                "execution_authority": false
+            })),
+        ),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "verified": false, "error": msg, "execution_authority": false })),
+        ),
+    }
+}
+
 /// Build the Axum router for the Pure-Rust AKS Outbound Connector Gateway.
 pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
     Router::new()
@@ -767,6 +824,7 @@ pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
         .route("/v1/connector/audit/iam", post(handle_audit_iam))
         .route("/v1/connector/runtime/recommend", post(handle_runtime_recommend))
         .route("/v1/connector/runtime/configure", post(handle_runtime_configure))
+        .route("/v1/connector/runtime/verify-plan", post(handle_verify_runtime_plan))
         .route("/v1/connector/runtime/plans/{cluster_ref}", get(handle_get_runtime_plan))
         .route("/v1/connector/events/cursor", post(handle_acquire_cursor))
         .route("/v1/connector/events", post(handle_submit_events))

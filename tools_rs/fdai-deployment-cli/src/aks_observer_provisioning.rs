@@ -11,22 +11,25 @@
 #![deny(clippy::all)]
 
 use fdai_contracts::aks_outbound_connector::{
-    RuntimeClusterTopologyInput, RuntimeDeploymentSelection,
+    is_safe_hcl_identifier, ConfiguredDeploymentPlan, RuntimeClusterTopologyInput,
+    RuntimeDeploymentSelection, MAX_PLANS_STORED,
 };
 use fdai_domain_core::aks_outbound_connector::{
     configure_runtime_deployment, recommend_runtime_deployment_options,
+    verify_configured_deployment_plan,
 };
 use fdai_http_runtime::axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Path as AxumPath, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use fdai_http_runtime::hub_security::constant_time_eq_str;
 use fdai_http_runtime::serde_json::{self, json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 pub const MAX_PROVISIONING_INPUT_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_PROVISIONING_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -35,6 +38,7 @@ pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
 #[derive(Clone, Default)]
 pub struct ProvisioningRouteState {
     operator_token: Arc<Option<String>>,
+    plans: Arc<RwLock<BTreeMap<String, ConfiguredDeploymentPlan>>>,
 }
 
 impl ProvisioningRouteState {
@@ -46,6 +50,7 @@ impl ProvisioningRouteState {
             .filter(|v| v.len() >= 16);
         Self {
             operator_token: Arc::new(token),
+            plans: Arc::new(RwLock::new(BTreeMap::new())),
         }
     }
 
@@ -55,7 +60,34 @@ impl ProvisioningRouteState {
         }
         Ok(Self {
             operator_token: Arc::new(Some(token)),
+            plans: Arc::new(RwLock::new(BTreeMap::new())),
         })
+    }
+
+    pub fn store_plan(
+        &self,
+        plan: ConfiguredDeploymentPlan,
+    ) -> Result<(), (StatusCode, &'static str)> {
+        if !is_safe_hcl_identifier(&plan.cluster_ref) {
+            return Err((StatusCode::BAD_REQUEST, "invalid cluster_ref"));
+        }
+        let mut guard = self
+            .plans
+            .write()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "provisioning plan store unavailable"))?;
+        if !guard.contains_key(&plan.cluster_ref) && guard.len() >= MAX_PLANS_STORED {
+            return Err((
+                StatusCode::INSUFFICIENT_STORAGE,
+                "provisioning plan store capacity reached",
+            ));
+        }
+        guard.insert(plan.cluster_ref.clone(), plan);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get_plan(&self, cluster_ref: &str) -> Option<ConfiguredDeploymentPlan> {
+        self.plans.read().ok().and_then(|g| g.get(cluster_ref).cloned())
     }
 }
 
@@ -109,11 +141,59 @@ fn read_regular_json_file<T: fdai_http_runtime::serde::de::DeserializeOwned>(
     serde_json::from_str(&raw).map_err(|e| format!("failed to parse JSON from '{path}': {e}"))
 }
 
-/// Handle `fdai-deployment-cli provision aks-observer <recommend|configure> ...`.
+/// Export verified Kubernetes manifests and supporting Terraform HCL to a safe non-symlink directory.
+pub fn export_verified_bundle(
+    plan: &ConfiguredDeploymentPlan,
+    topology: &RuntimeClusterTopologyInput,
+    out_dir: &str,
+) -> Result<String, String> {
+    verify_configured_deployment_plan(plan, topology).map_err(String::from)?;
+    if out_dir.contains("..") {
+        return Err(String::from("output directory must not contain '..'"));
+    }
+    let root = Path::new(out_dir);
+    if root.exists() {
+        let meta = std::fs::symlink_metadata(root)
+            .map_err(|e| format!("failed to inspect output dir '{out_dir}': {e}"))?;
+        if !meta.file_type().is_dir() {
+            return Err(format!("refusing to export into symlink or non-directory '{out_dir}'"));
+        }
+    } else {
+        std::fs::create_dir_all(root)
+            .map_err(|e| format!("failed to create output dir '{out_dir}': {e}"))?;
+    }
+    let k8s_dir = root.join("k8s");
+    let tf_dir = root.join("terraform");
+    std::fs::create_dir_all(&k8s_dir).map_err(|e| format!("create k8s dir failed: {e}"))?;
+    std::fs::create_dir_all(&tf_dir).map_err(|e| format!("create terraform dir failed: {e}"))?;
+
+    let manifests_json = serde_json::to_string_pretty(&plan.observer_bundle.documents)
+        .map_err(|e| format!("serialize manifests failed: {e}"))?;
+    let plan_json = serde_json::to_string_pretty(plan)
+        .map_err(|e| format!("serialize plan failed: {e}"))?;
+
+    std::fs::write(k8s_dir.join("observer-manifests.json"), manifests_json)
+        .map_err(|e| format!("write manifests failed: {e}"))?;
+    std::fs::write(tf_dir.join("supporting-resources.tf"), &plan.terraform_hcl_plan)
+        .map_err(|e| format!("write terraform HCL failed: {e}"))?;
+    std::fs::write(root.join("deployment-plan.json"), plan_json)
+        .map_err(|e| format!("write deployment-plan.json failed: {e}"))?;
+
+    serde_json::to_string_pretty(&json!({
+        "exported": true,
+        "output_dir": out_dir,
+        "plan_digest": plan.plan_digest,
+        "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+        "execution_authority": false
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Handle `fdai-deployment-cli provision aks-observer <recommend|configure|verify-plan|export-bundle> ...`.
 pub fn run_provision_aks_observer_cli(args: &[String]) -> Result<String, String> {
     let Some(action) = args.first().map(String::as_str) else {
         return Err(String::from(
-            "usage: fdai-deployment-cli provision aks-observer <recommend <topology.json> | configure <topology.json> <selection.json>>",
+            "usage: fdai-deployment-cli provision aks-observer <recommend <topology.json> | configure <topology.json> <selection.json> | verify-plan <topology.json> <plan.json> | export-bundle <topology.json> <plan.json> <out-dir>>",
         ));
     };
     match action {
@@ -130,6 +210,29 @@ pub fn run_provision_aks_observer_cli(args: &[String]) -> Result<String, String>
             let sel: RuntimeDeploymentSelection = read_regular_json_file(sel_path)?;
             let plan = configure_runtime_deployment(&topo, &sel).map_err(String::from)?;
             serde_json::to_string_pretty(&plan).map_err(|e| e.to_string())
+        }
+        "verify-plan" => {
+            let topo_path = args.get(1).ok_or_else(|| String::from("missing <topology.json>"))?;
+            let plan_path = args.get(2).ok_or_else(|| String::from("missing <plan.json>"))?;
+            let topo: RuntimeClusterTopologyInput = read_regular_json_file(topo_path)?;
+            let plan: ConfiguredDeploymentPlan = read_regular_json_file(plan_path)?;
+            verify_configured_deployment_plan(&plan, &topo).map_err(String::from)?;
+            serde_json::to_string_pretty(&json!({
+                "verified": true,
+                "plan_digest": plan.plan_digest,
+                "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+                "pending_binding_fields": plan.pending_binding_fields,
+                "execution_authority": false
+            }))
+            .map_err(|e| e.to_string())
+        }
+        "export-bundle" => {
+            let topo_path = args.get(1).ok_or_else(|| String::from("missing <topology.json>"))?;
+            let plan_path = args.get(2).ok_or_else(|| String::from("missing <plan.json>"))?;
+            let out_dir = args.get(3).ok_or_else(|| String::from("missing <out-dir>"))?;
+            let topo: RuntimeClusterTopologyInput = read_regular_json_file(topo_path)?;
+            let plan: ConfiguredDeploymentPlan = read_regular_json_file(plan_path)?;
+            export_verified_bundle(&plan, &topo, out_dir)
         }
         other => Err(format!("unknown aks-observer provisioning action '{other}'")),
     }
@@ -187,10 +290,89 @@ async fn handle_provision_configure(
         );
     };
     match configure_runtime_deployment(&topology, &selection) {
-        Ok(plan) => (StatusCode::CREATED, Json(json!(plan))),
+        Ok(plan) => {
+            if let Err((code, msg)) = state.store_plan(plan.clone()) {
+                return (code, Json(json!({ "error": msg, "execution_authority": false })));
+            }
+            (StatusCode::CREATED, Json(json!(plan)))
+        }
         Err(msg) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": msg, "execution_authority": false })),
+        ),
+    }
+}
+
+async fn handle_provision_get_plan(
+    State(state): State<ProvisioningRouteState>,
+    headers: HeaderMap,
+    AxumPath(cluster_ref): AxumPath<String>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) = verify_provisioning_auth(&headers, state.operator_token.as_deref()) {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    if !is_safe_hcl_identifier(&cluster_ref) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid cluster_ref", "execution_authority": false })),
+        );
+    }
+    match state.get_plan(&cluster_ref) {
+        Some(plan) => (StatusCode::OK, Json(json!(plan))),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no configured provisioning plan found", "execution_authority": false })),
+        ),
+    }
+}
+
+async fn handle_provision_verify_plan(
+    State(state): State<ProvisioningRouteState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) = verify_provisioning_auth(&headers, state.operator_token.as_deref()) {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    let Some(topo_val) = payload.get("topology") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "topology field is required", "execution_authority": false })),
+        );
+    };
+    let Some(plan_val) = payload.get("plan") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "plan field is required", "execution_authority": false })),
+        );
+    };
+    let Ok(topology) = serde_json::from_value::<RuntimeClusterTopologyInput>(topo_val.clone())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid topology payload", "execution_authority": false })),
+        );
+    };
+    let Ok(plan) = serde_json::from_value::<ConfiguredDeploymentPlan>(plan_val.clone()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid plan payload", "execution_authority": false })),
+        );
+    };
+    match verify_configured_deployment_plan(&plan, &topology) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "verified": true,
+                "plan_digest": plan.plan_digest,
+                "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+                "pending_binding_fields": plan.pending_binding_fields,
+                "execution_authority": false
+            })),
+        ),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "verified": false, "error": msg, "execution_authority": false })),
         ),
     }
 }
@@ -200,6 +382,8 @@ pub fn build_provisioning_aks_observer_routes(state: ProvisioningRouteState) -> 
     Router::new()
         .route("/v1/provisioning/aks-observer/recommend", post(handle_provision_recommend))
         .route("/v1/provisioning/aks-observer/configure", post(handle_provision_configure))
+        .route("/v1/provisioning/aks-observer/verify-plan", post(handle_provision_verify_plan))
+        .route("/v1/provisioning/aks-observer/plans/{cluster_ref}", get(handle_provision_get_plan))
         .layer(DefaultBodyLimit::max(MAX_PROVISIONING_BODY_BYTES))
         .with_state(state)
 }
@@ -351,6 +535,60 @@ mod tests {
                 .and_then(Value::as_bool),
             Some(false)
         );
+
+        // 4. Readback stored plan via GET /v1/provisioning/aks-observer/plans/{cluster_ref}
+        let get_req = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "http://{addr}/v1/provisioning/aks-observer/plans/{}",
+                topo.cluster_ref
+            ))
+            .header(HEADER_OPERATOR_TOKEN, TEST_TOKEN)
+            .body(axum::body::Body::empty())
+            .map_err(|e| e.to_string())?;
+        let get_resp = client.request(get_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(get_resp.status(), StatusCode::OK);
+
+        // 5. Independent verify-plan accepts unmodified plan and rejects tampered plan
+        let verify_ok_bytes = serde_json::to_vec(&json!({
+            "topology": topo,
+            "plan": plan_json,
+        }))
+        .map_err(|e| e.to_string())?;
+        let verify_ok_req = Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/v1/provisioning/aks-observer/verify-plan"))
+            .header("content-type", "application/json")
+            .header(HEADER_OPERATOR_TOKEN, TEST_TOKEN)
+            .body(axum::body::Body::from(verify_ok_bytes))
+            .map_err(|e| e.to_string())?;
+        let verify_ok_resp = client.request(verify_ok_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(verify_ok_resp.status(), StatusCode::OK);
+
+        let mut tampered_plan = plan_json;
+        if let Some(obj) = tampered_plan.as_object_mut() {
+            obj.insert(
+                String::from("terraform_hcl_plan"),
+                json!("role_definition_name = \"Owner\""),
+            );
+        }
+        let verify_bad_bytes = serde_json::to_vec(&json!({
+            "topology": topo,
+            "plan": tampered_plan,
+        }))
+        .map_err(|e| e.to_string())?;
+        let verify_bad_req = Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/v1/provisioning/aks-observer/verify-plan"))
+            .header("content-type", "application/json")
+            .header(HEADER_OPERATOR_TOKEN, TEST_TOKEN)
+            .body(axum::body::Body::from(verify_bad_bytes))
+            .map_err(|e| e.to_string())?;
+        let verify_bad_resp = client
+            .request(verify_bad_req)
+            .await
+            .map_err(|e| e.to_string())?;
+        assert_eq!(verify_bad_resp.status(), StatusCode::BAD_REQUEST);
 
         server_handle.abort();
         Ok(())

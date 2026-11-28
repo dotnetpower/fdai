@@ -10,7 +10,7 @@
 
 use fdai_contracts::aks_outbound_connector::{
     is_valid_https_origin, AzureIamBindingObservation, CapacityPreflightRequest,
-    LifecycleEventBatch, LifecycleEventCursor, ObserverInstallationSpec,
+    ConfiguredDeploymentPlan, LifecycleEventBatch, LifecycleEventCursor, ObserverInstallationSpec,
     RuntimeClusterTopologyInput, RuntimeDeploymentSelection,
 };
 use fdai_core_control_plane::aks_outbound_connector::{
@@ -20,6 +20,7 @@ use fdai_core_control_plane::aks_outbound_connector::{
 use fdai_domain_core::aks_outbound_connector::{
     audit_azure_iam_posture, configure_runtime_deployment, evaluate_node_capacity,
     recommend_runtime_deployment_options, render_observer_bundle,
+    verify_configured_deployment_plan,
 };
 use fdai_http_runtime::axum::body::Body;
 use fdai_http_runtime::http_body_util::{BodyExt, Limited};
@@ -254,6 +255,21 @@ async fn run_cli(args: &[String]) -> Result<String, String> {
             let selection: RuntimeDeploymentSelection = read_json_file(sel_path)?;
             let plan = configure_runtime_deployment(&input, &selection).map_err(String::from)?;
             serde_json::to_string_pretty(&plan).map_err(|e| e.to_string())
+        }
+        "verify-plan" => {
+            let topo_path = args.get(1).ok_or_else(|| String::from("missing <topology.json>"))?;
+            let plan_path = args.get(2).ok_or_else(|| String::from("missing <plan.json>"))?;
+            let input: RuntimeClusterTopologyInput = read_json_file(topo_path)?;
+            let plan: ConfiguredDeploymentPlan = read_json_file(plan_path)?;
+            verify_configured_deployment_plan(&plan, &input).map_err(String::from)?;
+            serde_json::to_string_pretty(&json!({
+                "verified": true,
+                "plan_digest": plan.plan_digest,
+                "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+                "pending_binding_fields": plan.pending_binding_fields,
+                "execution_authority": false
+            }))
+            .map_err(|e| e.to_string())
         }
         "push-once" => {
             let gateway_url = args

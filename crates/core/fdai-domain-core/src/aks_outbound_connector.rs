@@ -14,20 +14,21 @@
 #![deny(clippy::all)]
 
 use fdai_contracts::aks_outbound_connector::{
-    is_pinned_image_digest, is_valid_observer_namespace, sha256_hex, AuthProfile,
-    AutoRotatedMtlsConfig, AzureIamAuditFinding, AzureIamAuditReport, AzureIamBindingObservation,
-    CapacityPreflightRequest, CapacityPreflightVerdict, ConfiguredDeploymentPlan,
-    ConnectorEnrollment, DeploymentChannel, DeploymentOptionRecommendation,
-    EntraWorkloadIdentityConfig, EventAckReceipt, GatewayExposureKind, IamFindingSeverity,
-    LifecycleEventBatch, LifecycleEventCursor, NetworkPolicyMode, NodeTaint,
-    ObserverInstallationSpec, PlacementProfile, PodToleration, ProvisioningResourceItem,
-    ProvisioningScope, RbacProfile, RenderedManifestBundle, RuntimeClusterTopologyInput,
-    RuntimeDeploymentSelection, RuntimeRecommendationResponse, SubscriptionBoundary,
-    WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
+    is_pinned_image_digest, is_valid_observer_namespace, sha256_hex, validate_topology_input,
+    AuthProfile, AutoRotatedMtlsConfig, AzureIamAuditFinding, AzureIamAuditReport,
+    AzureIamBindingObservation, CapacityPreflightRequest, CapacityPreflightVerdict,
+    ConfiguredDeploymentPlan, ConnectorEnrollment, DeploymentChannel,
+    DeploymentOptionRecommendation, EntraWorkloadIdentityConfig, EventAckReceipt,
+    GatewayExposureKind, IamFindingSeverity, LifecycleEventBatch, LifecycleEventCursor,
+    NetworkPolicyMode, NodeTaint, ObserverInstallationSpec, PlacementProfile, PodToleration,
+    ProvisioningResourceItem, ProvisioningScope, RbacProfile, RenderedManifestBundle,
+    RuntimeClusterTopologyInput, RuntimeDeploymentSelection, RuntimeRecommendationResponse,
+    SubscriptionBoundary, WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
     CRITICAL_ADDONS_TAINT_KEY, EVENT_API_GROUPS, EXECUTION_AUTHORITY_ANNOTATION,
     FORBIDDEN_OBSERVER_RESOURCES, FORBIDDEN_OBSERVER_WRITE_VERBS, FORBIDDEN_SYSTEM_PRIORITIES,
-    MANAGED_BY_LABEL, MAX_EVENT_OBSERVATIONS_PER_BATCH, MAX_NODES_PREFLIGHT, MAX_PODS_PREFLIGHT,
-    MAX_TOLERATIONS_PREFLIGHT, NAMESPACED_INVENTORY_RESOURCES, OBSERVER_FIELD_MANAGER,
+    MANAGED_BY_LABEL, MAX_ALLOWED_NAMESPACES, MAX_EVENT_OBSERVATIONS_PER_BATCH,
+    MAX_NODES_PREFLIGHT, MAX_PODS_PREFLIGHT, MAX_TOLERATIONS_PREFLIGHT,
+    NAMESPACED_INVENTORY_RESOURCES, OBSERVER_FIELD_MANAGER,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1919,6 +1920,23 @@ fn build_supporting_resources(
             reason: String::from("Keep FDAI observer off the CriticalAddonsOnly System Node Pool"),
             rollback_action: String::from("Drain and delete dedicated ops user node pool"),
         });
+    } else if input.has_user_node_pool
+        && input.user_node_pool_scaled_to_zero
+        && placement_profile != PlacementProfile::ExplicitSystemFallback
+    {
+        resources.push(ProvisioningResourceItem {
+            resource_id: format!("nodepool-mincount-{}", input.target_cluster_name),
+            resource_kind: String::from(
+                "User/Ops Node Pool Autoscaler Floor (min_count = 1 for observer continuity)",
+            ),
+            terraform_type: String::from("azurerm_kubernetes_cluster_node_pool"),
+            scope: ProvisioningScope::TargetSubscription,
+            required: true,
+            reason: String::from(
+                "User pool is scaled to zero; set min_count >= 1 so observer Deployment does not stay Pending",
+            ),
+            rollback_action: String::from("Restore prior min_count = 0 on user node pool"),
+        });
     }
 
     if channel == DeploymentChannel::ManagedDeploymentHost {
@@ -1955,12 +1973,12 @@ fn build_draft_spec(
             client_id: input
                 .observer_uami_client_id
                 .clone()
-                .unwrap_or_else(|| String::from("00000000-0000-0000-0000-pending-uami")),
+                .unwrap_or_else(|| String::from("${azurerm_user_assigned_identity.observer.client_id}")),
             audience: String::from("api://AzureADTokenExchange"),
             issuer: input
                 .oidc_issuer_url
                 .clone()
-                .unwrap_or_else(|| String::from("https://oidc.prod-aks.azure.com/pending/")),
+                .unwrap_or_else(|| String::from("https://oidc.pending-aks-discovery.invalid/")),
         })
     } else {
         None
@@ -2019,16 +2037,26 @@ fn build_draft_spec(
     }
 }
 
+fn sanitize_hcl_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        out.insert_str(0, "r_");
+    }
+    out
+}
+
 /// Analyze real observed topology and return ranked deployment options for runtime/provisioning selection.
 pub fn recommend_runtime_deployment_options(
     input: &RuntimeClusterTopologyInput,
 ) -> Result<RuntimeRecommendationResponse, &'static str> {
-    if input.cluster_ref.trim().is_empty()
-        || input.target_subscription_id.trim().is_empty()
-        || input.target_cluster_name.trim().is_empty()
-    {
-        return Err("cluster_ref, target_subscription_id, and target_cluster_name are required");
-    }
+    validate_topology_input(input)?;
 
     let (exposure, exposure_reason) = decide_gateway_exposure_from_topology(input);
     let auth_profile = if input.subscription_boundary == SubscriptionBoundary::CrossTenant
@@ -2047,6 +2075,22 @@ pub fn recommend_runtime_deployment_options(
     let rbac_profile = RbacProfile::NamespaceScopedAllowlist;
     let workload_shape = WorkloadShape::InformerDeployment;
 
+    let mut missing_facts: Vec<String> = Vec::new();
+    if network_policy_mode == NetworkPolicyMode::StandardNetworkPolicy
+        && input.api_cidrs.is_empty()
+    {
+        missing_facts.push(String::from("api_cidrs"));
+    }
+    if auth_profile == AuthProfile::EntraWorkloadIdentity && input.oidc_issuer_url.is_none() {
+        missing_facts.push(String::from("oidc_issuer_url"));
+    }
+    if input.gateway_cidrs.is_empty()
+        && (network_policy_mode != NetworkPolicyMode::CiliumNetworkPolicy
+            || input.gateway_fqdns.is_empty())
+    {
+        missing_facts.push(String::from("gateway_cidrs_or_fqdns"));
+    }
+
     let mut warnings: Vec<String> = Vec::new();
     if input.subscription_boundary == SubscriptionBoundary::CrossTenant {
         warnings.push(String::from(
@@ -2055,7 +2099,7 @@ pub fn recommend_runtime_deployment_options(
     }
     if !input.has_user_node_pool || input.user_node_pool_scaled_to_zero {
         warnings.push(String::from(
-            "No active User Node Pool detected: provisioning a dedicated Ops User Pool is recommended over ExplicitSystemFallback",
+            "No active User Node Pool detected: provisioning or pinning min_count>=1 on a dedicated Ops User Pool is recommended over ExplicitSystemFallback",
         ));
     }
     if !input.private_acr_available {
@@ -2072,7 +2116,6 @@ pub fn recommend_runtime_deployment_options(
         rbac_profile,
         workload_shape,
     );
-    draft_spec.validate()?;
 
     let channel_defs = [
         (
@@ -2143,7 +2186,11 @@ pub fn recommend_runtime_deployment_options(
     let mut recommended_id: Option<String> = None;
     let mut options: Vec<DeploymentOptionRecommendation> = Vec::with_capacity(channel_defs.len());
 
-    for (opt_id, rank, channel, eligible, blockers, summary, tradeoffs) in channel_defs {
+    for (opt_id, rank, channel, base_eligible, mut blockers, summary, tradeoffs) in channel_defs {
+        for fact in &missing_facts {
+            blockers.push(format!("missing_fact:{fact}"));
+        }
+        let eligible = base_eligible && missing_facts.is_empty();
         let supporting = build_supporting_resources(
             input,
             channel,
@@ -2185,6 +2232,7 @@ pub fn recommend_runtime_deployment_options(
         exposure_reason: String::from(exposure_reason),
         recommended_option_id: recommended_id,
         options,
+        missing_facts,
         warnings,
         execution_authority: false,
     })
@@ -2195,35 +2243,239 @@ fn render_supporting_terraform_hcl(
     resources: &[ProvisioningResourceItem],
 ) -> String {
     if resources.is_empty() {
-        return String::from("# No additional Azure supporting resources required for this topology.\n");
+        return String::from(
+            "# No additional Azure supporting resources required for this topology.\n",
+        );
     }
+    let cluster_label = sanitize_hcl_label(&input.target_cluster_name);
     let mut hcl = format!(
         "# Generated by FDAI Pure-Rust AKS Outbound Connector Planner (execution_authority=false)\n\
-         # Target subscription: {}\n\
-         # Target resource group: {}\n\
-         # Target AKS cluster: {}\n\
-         # Boundary: {}\n\n",
+         # Boundary: {}\n\n\
+         variable \"target_subscription_id\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"target_resource_group\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"target_location\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"target_subnet_id\" {{\n  type = string\n}}\n\n\
+         variable \"aks_cluster_id\" {{\n  type = string\n}}\n\n\
+         variable \"aks_oidc_issuer_url\" {{\n  type    = string\n  default = \"{}\"\n}}\n\n\
+         variable \"aks_kubelet_object_id\" {{\n  type = string\n}}\n\n\
+         variable \"fdai_gateway_lb_frontend_ip_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n\
+         variable \"fdai_pls_id\" {{\n  type    = string\n  default = \"\"\n}}\n\n",
+        input.subscription_boundary.as_str(),
         input.target_subscription_id,
         input.target_resource_group,
-        input.target_cluster_name,
-        input.subscription_boundary.as_str(),
+        input.location,
+        input.oidc_issuer_url.as_deref().unwrap_or(""),
     );
+
     for item in resources {
-        hcl.push_str(&format!(
-            "# [{}] {} — {}\n# Rollback: {}\nresource \"{}\" \"{}\" {{\n  # Bind exact VNet/subnet/cluster IDs from approved deployment variables.\n  # No standing AKS RBAC Cluster Admin or secret export actions are granted.\n}}\n\n",
-            match item.scope {
-                ProvisioningScope::FdaiSubscription => "fdai_subscription",
-                ProvisioningScope::TargetSubscription => "target_subscription",
-                ProvisioningScope::TargetCluster => "target_cluster",
-            },
-            item.resource_kind,
-            item.reason,
-            item.rollback_action,
-            item.terraform_type,
-            item.resource_id.replace('-', "_"),
-        ));
+        let lbl = sanitize_hcl_label(&item.resource_id);
+        match item.terraform_type.as_str() {
+            "azurerm_private_link_service" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_private_link_service\" \"{lbl}\" {{\n\
+                     \x20 name                           = \"pls-fdai-gw-{cluster_label}\"\n\
+                     \x20 resource_group_name            = var.target_resource_group\n\
+                     \x20 location                       = var.target_location\n\
+                     \x20 auto_approval_subscription_ids = [var.target_subscription_id]\n\
+                     \x20 visibility_subscription_ids    = [var.target_subscription_id]\n\
+                     \x20 load_balancer_frontend_ip_configuration_ids = [var.fdai_gateway_lb_frontend_ip_id]\n\
+                     \x20 nat_ip_configuration {{\n\
+                     \x20   name      = \"primary\"\n\
+                     \x20   subnet_id = var.target_subnet_id\n\
+                     \x20   primary   = true\n\
+                     \x20 }}\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-connector\" }}\n\
+                     }}\n\n\
+                     output \"{lbl}_id\" {{\n  value = azurerm_private_link_service.{lbl}.id\n}}\n\n"
+                ));
+            }
+            "azurerm_private_endpoint" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_private_endpoint\" \"{lbl}\" {{\n\
+                     \x20 name                = \"pe-fdai-gw-{cluster_label}\"\n\
+                     \x20 resource_group_name = var.target_resource_group\n\
+                     \x20 location            = var.target_location\n\
+                     \x20 subnet_id           = var.target_subnet_id\n\
+                     \x20 private_service_connection {{\n\
+                     \x20   name                           = \"psc-fdai-gw-{cluster_label}\"\n\
+                     \x20   private_connection_resource_id = var.fdai_pls_id\n\
+                     \x20   is_manual_connection           = true\n\
+                     \x20   request_message                = \"FDAI Private AKS Outbound Observer\"\n\
+                     \x20 }}\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-connector\" }}\n\
+                     }}\n\n\
+                     output \"{lbl}_private_ip\" {{\n  value = azurerm_private_endpoint.{lbl}.private_service_connection[0].private_ip_address\n}}\n\n"
+                ));
+            }
+            "azurerm_virtual_network_peering" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_virtual_network_peering\" \"{lbl}\" {{\n\
+                     \x20 name                      = \"{lbl}\"\n\
+                     \x20 resource_group_name       = var.target_resource_group\n\
+                     \x20 virtual_network_name      = \"vnet-{cluster_label}\"\n\
+                     \x20 remote_virtual_network_id = \"{}\"\n\
+                     \x20 allow_virtual_network_access = true\n\
+                     \x20 allow_forwarded_traffic      = false\n\
+                     \x20 allow_gateway_transit        = false\n\
+                     }}\n\n",
+                    input.gateway_vnet_id
+                ));
+            }
+            "azurerm_user_assigned_identity" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_user_assigned_identity\" \"{lbl}\" {{\n\
+                     \x20 name                = \"id-fdai-obs-{cluster_label}\"\n\
+                     \x20 resource_group_name = var.target_resource_group\n\
+                     \x20 location            = var.target_location\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
+                     }}\n\n\
+                     resource \"azurerm_federated_identity_credential\" \"{lbl}_fic\" {{\n\
+                     \x20 name                = \"fic-fdai-obs-{cluster_label}\"\n\
+                     \x20 resource_group_name = var.target_resource_group\n\
+                     \x20 parent_id           = azurerm_user_assigned_identity.{lbl}.id\n\
+                     \x20 audience            = [\"api://AzureADTokenExchange\"]\n\
+                     \x20 issuer              = var.aks_oidc_issuer_url\n\
+                     \x20 subject             = \"system:serviceaccount:{}:{}\"\n\
+                     }}\n\n\
+                     output \"{lbl}_client_id\" {{\n  value = azurerm_user_assigned_identity.{lbl}.client_id\n}}\n\n",
+                    input.observer_namespace, input.observer_name
+                ));
+            }
+            "azurerm_container_registry" => {
+                let acr_name = format!(
+                    "acrfdai{}",
+                    cluster_label.replace('_', "").chars().take(24).collect::<String>()
+                );
+                hcl.push_str(&format!(
+                    "resource \"azurerm_container_registry\" \"{lbl}\" {{\n\
+                     \x20 name                          = \"{acr_name}\"\n\
+                     \x20 resource_group_name           = var.target_resource_group\n\
+                     \x20 location                      = var.target_location\n\
+                     \x20 sku                           = \"Premium\"\n\
+                     \x20 admin_enabled                 = false\n\
+                     \x20 public_network_access_enabled = false\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
+                     }}\n\n\
+                     resource \"azurerm_role_assignment\" \"{lbl}_acrpull\" {{\n\
+                     \x20 scope                = azurerm_container_registry.{lbl}.id\n\
+                     \x20 role_definition_name = \"AcrPull\"\n\
+                     \x20 principal_id         = var.aks_kubelet_object_id\n\
+                     }}\n\n\
+                     output \"{lbl}_login_server\" {{\n  value = azurerm_container_registry.{lbl}.login_server\n}}\n\n"
+                ));
+            }
+            "azurerm_kubernetes_cluster_node_pool" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_kubernetes_cluster_node_pool\" \"{lbl}\" {{\n\
+                     \x20 name                  = \"fdaiops\"\n\
+                     \x20 kubernetes_cluster_id = var.aks_cluster_id\n\
+                     \x20 vm_size               = \"Standard_D2ds_v5\"\n\
+                     \x20 mode                  = \"User\"\n\
+                     \x20 auto_scaling_enabled  = true\n\
+                     \x20 min_count             = 1\n\
+                     \x20 max_count             = 2\n\
+                     \x20 os_sku                = \"AzureLinux\"\n\
+                     \x20 vnet_subnet_id        = var.target_subnet_id\n\
+                     \x20 node_labels           = {{ \"fdai.io/pool\" = \"ops\" }}\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-observer\" }}\n\
+                     }}\n\n"
+                ));
+            }
+            "azurerm_container_group" => {
+                hcl.push_str(&format!(
+                    "resource \"azurerm_container_group\" \"{lbl}\" {{\n\
+                     \x20 name                = \"aci-fdai-deploy-{cluster_label}\"\n\
+                     \x20 resource_group_name = var.target_resource_group\n\
+                     \x20 location            = var.target_location\n\
+                     \x20 ip_address_type     = \"Private\"\n\
+                     \x20 subnet_ids          = [var.target_subnet_id]\n\
+                     \x20 os_type             = \"Linux\"\n\
+                     \x20 restart_policy      = \"Never\"\n\
+                     \x20 container {{\n\
+                     \x20   name   = \"deployer\"\n\
+                     \x20   image  = \"{}\"\n\
+                     \x20   cpu    = \"0.5\"\n\
+                     \x20   memory = \"0.5\"\n\
+                     \x20 }}\n\
+                     \x20 tags = {{ \"fdai:managed\" = \"true\", \"fdai:component\" = \"aks-outbound-deployer\" }}\n\
+                     }}\n\n",
+                    input.observer_image
+                ));
+            }
+            other => {
+                hcl.push_str(&format!(
+                    "resource \"{other}\" \"{lbl}\" {{\n  # Scoped resource managed under approved plan.\n}}\n\n"
+                ));
+            }
+        }
     }
     hcl
+}
+
+fn compute_configured_plan_digest(plan: &ConfiguredDeploymentPlan) -> String {
+    let payload = serde_json::to_vec(&json!({
+        "cluster_ref": plan.cluster_ref,
+        "target_subscription_id": plan.target_subscription_id,
+        "subscription_boundary": plan.subscription_boundary.as_str(),
+        "selected_option_id": plan.selected_option_id,
+        "channel": plan.channel.as_str(),
+        "exposure": plan.exposure.as_str(),
+        "supporting_resources": plan.supporting_resources,
+        "terraform_hcl_sha256": sha256_hex(plan.terraform_hcl_plan.as_bytes()),
+        "final_spec_digest": plan.final_spec.canonical_recipe_digest_hex(),
+        "observer_manifest_digest": plan.observer_bundle.manifest_digest,
+        "pending_binding_fields": plan.pending_binding_fields,
+        "ready_for_cluster_apply": plan.ready_for_cluster_apply,
+    }))
+    .unwrap_or_default();
+    sha256_hex(&payload)
+}
+
+/// Independent fail-closed verifier for a serialized or stored `ConfiguredDeploymentPlan`.
+pub fn verify_configured_deployment_plan(
+    plan: &ConfiguredDeploymentPlan,
+    topology: &RuntimeClusterTopologyInput,
+) -> Result<(), &'static str> {
+    validate_topology_input(topology)?;
+    if plan.execution_authority || !plan.approval_required {
+        return Err("configured plan must keep execution_authority=false and approval_required=true");
+    }
+    if plan.cluster_ref != topology.cluster_ref
+        || plan.target_subscription_id != topology.target_subscription_id
+        || plan.subscription_boundary != topology.subscription_boundary
+    {
+        return Err("configured plan target binding does not match observed topology");
+    }
+    let expected_digest = compute_configured_plan_digest(plan);
+    if plan.plan_digest != expected_digest {
+        return Err("configured plan SHA-256 plan_digest mismatch (possible tampering)");
+    }
+    verify_rendered_bundle(&plan.observer_bundle, &plan.final_spec)?;
+    if plan.ready_for_cluster_apply && !plan.pending_binding_fields.is_empty() {
+        return Err("plan cannot claim ready_for_cluster_apply=true while pending_binding_fields is non-empty");
+    }
+    let hcl_lower = plan.terraform_hcl_plan.to_ascii_lowercase();
+    for forbidden in [
+        "role_definition_name = \"owner\"",
+        "role_definition_name = \"contributor\"",
+        "role_definition_name = \"user access administrator\"",
+        "rbac cluster admin",
+        "cluster admin role",
+        "listkeys/action",
+        "listsecrets/action",
+        "runcommand/action",
+        "admin_enabled                 = true",
+        "admin_enabled = true",
+    ] {
+        if hcl_lower.contains(forbidden) {
+            return Err("terraform_hcl_plan contains forbidden over-privileged role or secret-export setting");
+        }
+    }
+    // Also check exact casing mention for security audits
+    if plan.terraform_hcl_plan.contains("RBAC Cluster Admin") {
+        return Err("terraform_hcl_plan must never grant standing AKS RBAC Cluster Admin");
+    }
+    Ok(())
 }
 
 /// Validate the operator's runtime/provisioning choice and build a SHA-256-sealed deployment plan.
@@ -2231,6 +2483,7 @@ pub fn configure_runtime_deployment(
     input: &RuntimeClusterTopologyInput,
     selection: &RuntimeDeploymentSelection,
 ) -> Result<ConfiguredDeploymentPlan, &'static str> {
+    validate_topology_input(input)?;
     if selection.cluster_ref != input.cluster_ref {
         return Err("selection cluster_ref does not match observed topology");
     }
@@ -2255,6 +2508,9 @@ pub fn configure_runtime_deployment(
 
     let mut final_spec = chosen.draft_spec.clone();
     if let Some(p) = selection.override_placement_profile {
+        if selection.system_fallback_approved && p != PlacementProfile::ExplicitSystemFallback {
+            return Err("system_fallback_approved=true requires override_placement_profile=explicit_system_fallback");
+        }
         final_spec.placement_profile = p;
         final_spec.system_fallback_approved = selection.system_fallback_approved;
         if p == PlacementProfile::DedicatedOpsPool {
@@ -2263,29 +2519,50 @@ pub fn configure_runtime_deployment(
                 .clone()
                 .or_else(|| Some((String::from("fdai.io/pool"), String::from("ops"))));
         }
+    } else if selection.system_fallback_approved {
+        return Err("system_fallback_approved=true requires override_placement_profile=explicit_system_fallback");
     }
     if let Some(r) = selection.override_rbac_profile {
         final_spec.rbac_profile = r;
     }
     if let Some(ref ns_list) = selection.override_allowed_namespaces {
-        final_spec.allowed_namespaces = ns_list.clone();
+        if final_spec.rbac_profile == RbacProfile::NamespaceScopedAllowlist && ns_list.is_empty() {
+            return Err("override_allowed_namespaces cannot be empty for namespace_scoped_allowlist");
+        }
+        if ns_list.len() > MAX_ALLOWED_NAMESPACES {
+            return Err("override_allowed_namespaces exceeds MAX_ALLOWED_NAMESPACES");
+        }
+        let mut dedup: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for ns in ns_list {
+            if seen.insert(ns.as_str()) {
+                dedup.push(ns.clone());
+            }
+        }
+        final_spec.allowed_namespaces = dedup;
     }
     if let Some(a) = selection.override_auth_profile {
+        if a == AuthProfile::EntraWorkloadIdentity
+            && (input.subscription_boundary == SubscriptionBoundary::CrossTenant
+                || !input.oidc_workload_identity_enabled)
+        {
+            return Err(
+                "cannot override auth_profile to entra_workload_identity on CrossTenant or OIDC-disabled cluster",
+            );
+        }
         final_spec.auth_profile = a;
         match a {
             AuthProfile::EntraWorkloadIdentity => {
                 if final_spec.entra_workload_identity.is_none() {
                     final_spec.entra_workload_identity = Some(EntraWorkloadIdentityConfig {
                         tenant_id: input.target_tenant_id.clone(),
-                        client_id: input
-                            .observer_uami_client_id
-                            .clone()
-                            .unwrap_or_else(|| String::from("00000000-0000-0000-0000-pending-uami")),
+                        client_id: input.observer_uami_client_id.clone().unwrap_or_else(|| {
+                            String::from("${azurerm_user_assigned_identity.observer.client_id}")
+                        }),
                         audience: String::from("api://AzureADTokenExchange"),
-                        issuer: input
-                            .oidc_issuer_url
-                            .clone()
-                            .unwrap_or_else(|| String::from("https://oidc.prod-aks.azure.com/pending/")),
+                        issuer: input.oidc_issuer_url.clone().unwrap_or_else(|| {
+                            String::from("https://oidc.pending-aks-discovery.invalid/")
+                        }),
                     });
                 }
             }
@@ -2331,7 +2608,17 @@ pub fn configure_runtime_deployment(
         );
     }
 
-    // Render and fail-closed verify the final Kubernetes manifest bundle.
+    let mut pending_binding_fields: Vec<String> = Vec::new();
+    if final_spec.auth_profile == AuthProfile::EntraWorkloadIdentity
+        && input.observer_uami_client_id.is_none()
+    {
+        pending_binding_fields.push(String::from("observer_uami_client_id"));
+    }
+    if !supporting.is_empty() {
+        pending_binding_fields.push(String::from("supporting_terraform_apply"));
+    }
+    let ready_for_cluster_apply = pending_binding_fields.is_empty();
+
     let observer_bundle = render_observer_bundle(&final_spec)?;
     let terraform_hcl_plan = render_supporting_terraform_hcl(input, &supporting);
 
@@ -2340,6 +2627,12 @@ pub fn configure_runtime_deployment(
         rollout_steps.push(format!(
             "1. Review and apply {} supporting Azure resource(s) via Terraform plan in target/FDAI subscription(s)",
             supporting.len()
+        ));
+    }
+    if !ready_for_cluster_apply {
+        rollout_steps.push(format!(
+            "1b. Bind post-provisioning outputs ({}) and re-render before cluster apply",
+            pending_binding_fields.join(", ")
         ));
     }
     rollout_steps.push(format!(
@@ -2357,30 +2650,15 @@ pub fn configure_runtime_deployment(
         input.cluster_ref
     ));
 
-    let mut rollback_steps = vec![
-        format!(
-            "1. Remove observer workload/RBAC/policy in namespace '{}' and revoke enrollment on FDAI Gateway",
-            final_spec.namespace
-        ),
-    ];
+    let mut rollback_steps = vec![format!(
+        "1. Remove observer workload/RBAC/policy in namespace '{}' and revoke enrollment on FDAI Gateway",
+        final_spec.namespace
+    )];
     for item in &supporting {
         rollback_steps.push(format!("2. [{}] {}", item.resource_id, item.rollback_action));
     }
 
-    let digest_payload = serde_json::to_vec(&json!({
-        "cluster_ref": input.cluster_ref,
-        "target_subscription_id": input.target_subscription_id,
-        "selected_option_id": selection.selected_option_id,
-        "channel": chosen.channel.as_str(),
-        "exposure": chosen.exposure.as_str(),
-        "supporting_resources": supporting,
-        "terraform_hcl_sha256": sha256_hex(terraform_hcl_plan.as_bytes()),
-        "observer_manifest_digest": observer_bundle.manifest_digest,
-    }))
-    .unwrap_or_default();
-    let plan_digest = sha256_hex(&digest_payload);
-
-    Ok(ConfiguredDeploymentPlan {
+    let mut plan = ConfiguredDeploymentPlan {
         schema_version: String::from("1.0.0"),
         cluster_ref: input.cluster_ref.clone(),
         target_subscription_id: input.target_subscription_id.clone(),
@@ -2392,11 +2670,17 @@ pub fn configure_runtime_deployment(
         terraform_hcl_plan,
         rollout_steps,
         rollback_steps,
+        final_spec,
         observer_bundle,
-        plan_digest,
+        pending_binding_fields,
+        ready_for_cluster_apply,
+        plan_digest: String::new(),
         execution_authority: false,
         approval_required: true,
-    })
+    };
+    plan.plan_digest = compute_configured_plan_digest(&plan);
+    verify_configured_deployment_plan(&plan, input)?;
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -2955,6 +3239,76 @@ mod tests {
             .find(|o| o.option_id == "opt-gitops-pull")
             .ok_or_else(|| String::from("missing gitops option"))?;
         assert_eq!(gitops_opt.auth_profile, AuthProfile::AutoRotatedMtls);
+
+        // RT-25: Terraform HCL injection via target_cluster_name MUST be rejected
+        let mut hcl_inj = cross_tenant.clone();
+        hcl_inj.target_cluster_name =
+            String::from("aks1\nresource \"azurerm_role_assignment\" \"pwn\" {}");
+        assert!(recommend_runtime_deployment_options(&hcl_inj).is_err());
+
+        // RT-26: CrossTenant override to EntraWorkloadIdentity MUST be rejected
+        let bad_auth_override = RuntimeDeploymentSelection {
+            cluster_ref: cross_tenant.cluster_ref.clone(),
+            selected_option_id: String::from("opt-gitops-pull"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: cross_tenant.target_subscription_id.clone(),
+            override_auth_profile: Some(AuthProfile::EntraWorkloadIdentity),
+            ..RuntimeDeploymentSelection::default()
+        };
+        assert!(configure_runtime_deployment(&cross_tenant, &bad_auth_override).is_err());
+
+        // RT-27 & RT-30: verify_configured_deployment_plan rejects tampered Terraform HCL
+        let mut tampered_plan = plan.clone();
+        tampered_plan
+            .terraform_hcl_plan
+            .push_str("\n# role_definition_name = \"Owner\"\n");
+        assert!(verify_configured_deployment_plan(&tampered_plan, &cross_tenant).is_err());
+        assert!(plan.terraform_hcl_plan.contains("variable \"target_subscription_id\""));
+        assert!(plan.terraform_hcl_plan.contains("azurerm_federated_identity_credential"));
+        assert!(plan.terraform_hcl_plan.contains("role_definition_name = \"AcrPull\""));
+        assert!(!plan.ready_for_cluster_apply);
+        assert!(plan
+            .pending_binding_fields
+            .contains(&String::from("observer_uami_client_id")));
+
+        // RT-28: Non-Cilium with missing api_cidrs returns missing_facts gracefully instead of crashing
+        let mut non_cilium = cross_tenant.clone();
+        non_cilium.cni_data_plane = String::from("azure");
+        non_cilium.api_cidrs = vec![];
+        let nc_rec = recommend_runtime_deployment_options(&non_cilium).map_err(String::from)?;
+        assert!(nc_rec.missing_facts.contains(&String::from("api_cidrs")));
+        assert!(nc_rec.recommended_option_id.is_none());
+
+        // RT-31: Contradictory SameSubscription with distinct IDs MUST fail
+        let mut bad_sub = cross_tenant.clone();
+        bad_sub.subscription_boundary = SubscriptionBoundary::SameSubscription;
+        assert!(recommend_runtime_deployment_options(&bad_sub).is_err());
+
+        // RT-32: Scale-to-zero User Node Pool emits explicit min_count supporting resource
+        let mut s2z = cross_tenant.clone();
+        s2z.has_user_node_pool = true;
+        s2z.user_node_pool_scaled_to_zero = true;
+        let s2z_rec = recommend_runtime_deployment_options(&s2z).map_err(String::from)?;
+        let s2z_opt = s2z_rec
+            .options
+            .iter()
+            .find(|o| o.option_id == "opt-gitops-pull")
+            .ok_or_else(|| String::from("missing gitops option"))?;
+        assert!(s2z_opt
+            .supporting_resources
+            .iter()
+            .any(|r| r.resource_id.starts_with("nodepool-mincount-")));
+
+        // RT-33: Empty override_allowed_namespaces MUST be rejected
+        let empty_ns = RuntimeDeploymentSelection {
+            cluster_ref: cross_tenant.cluster_ref.clone(),
+            selected_option_id: String::from("opt-gitops-pull"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: cross_tenant.target_subscription_id.clone(),
+            override_allowed_namespaces: Some(vec![]),
+            ..RuntimeDeploymentSelection::default()
+        };
+        assert!(configure_runtime_deployment(&cross_tenant, &empty_ns).is_err());
         Ok(())
     }
 }
