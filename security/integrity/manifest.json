@@ -43,7 +43,7 @@
     "console_rs/assets/brand/fdai-favicon.svg": "0a447c149226f222a09c941c3b37ab7d565e3195f91c686e2375f4a33d39e0ed",
     "console_rs/assets/brand/fdai-logo.png": "de15361a71c19c408009dfeea006191c28e46d629632372c57986648cbba2ad6",
     "console_rs/assets/brand/logo-lab.html": "d78c7b59923b9e1fe9d62168382015db5856ce30c5437156948090415661c845",
-    "console_rs/assets/css/fdai-console-shared.css": "04344949c192b2a17466d5342e9862d3a4b9e7d4770100b05c82d046683fac06",
+    "console_rs/assets/css/fdai-console-shared.css": "114446c1fb294efedc80701215771ba06506a6df7e276c31408450b0e39aa318",
     "console_rs/assets/js/fdai-advisor-inline.js": "2680c09742baf38b2c6e509166e06069b34b3fba906328b4059d32b455e8bd70",
     "console_rs/assets/js/fdai-chat-engine.js": "2bd582b6890397a7a899ceff52eafd24494914e1243d54bac0124fe4864579da",
     "console_rs/assets/js/fdai-console-live.js": "d7c66f57e6441ed55d8abcc74f5ac6f862f42ce9b092d6d27166f4e12604d530",
@@ -90,7 +90,7 @@
     "console_rs/templates/evidence.html": "21b6167844c36f879461bc97d945181c69cf8f30167e4c09624449d4efcf26c2",
     "console_rs/templates/governance.html": "8becb9d14081406293ae748ad89b08f421a3b9cfa61a5a18eee5a1437bc6086a",
     "console_rs/templates/labs.html": "19b8a2d3575f935752cd00085cd4b137e527568e13ed45069ff144ce93a27af3",
-    "console_rs/templates/operations.html": "1fd28e9066a06366fe5280fc0512381c76681c217c35c27992b4ca3d769f5896",
+    "console_rs/templates/operations.html": "648a8bba0ece0c4e6cc39fd08a98f27b3c5db23f9356137abd3219664c155388",
     "console_rs/templates/overview.html": "b730a9c69e7a46db710968681ee78f21db247649bdf17f6f281b2e1302f1cdeb",
     "console_rs/templates/settings.html": "90424bdc89d4b060a3a5d40e5f96d916bfd97830a2615721fe8598d0a2cf86d6",
     "crates/contracts/fdai-contracts/Cargo.toml": "c9de44bdbccf746602d8799db14ef968b29a9b91171d66cbd447cf96f6c0a5be",
@@ -4337,7 +4337,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-28T07:24:36Z",
+  "generated_at": "2026-11-28T07:36:34Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

@@ -2184,10 +2184,10 @@
             <div class="surface-card" id="hilPrivateAksNotice" style="margin-bottom:12px" hidden>
               <div class="card-head" style="flex-wrap:wrap;gap:8px 12px">
                 <div>
-                  <h3 class="card-title">미관측 Private AKS 클러스터 배포 선택 대기</h3>
-                  <p class="card-desc" id="hilPrivateAksSummary">구독에 Private AKS 클러스터가 탐지되었으나 배포 방식이 아직 선택되지 않아 승인 티켓이 생성되지 않았습니다.</p>
+                  <h3 class="card-title">연결 설정이 필요한 비공개 클러스터가 있습니다</h3>
+                  <p class="card-desc" id="hilPrivateAksSummary">외부에서 직접 접속할 수 없는 클러스터가 발견되었습니다. 연결 방식을 선택해 승인 요청을 보내면 이 목록에 등록됩니다.</p>
                 </div>
-                <a class="seg-btn is-active" href="/operations/provision#privateAksProvisionCard">배포 방식 선택 · 승인 요청 생성 →</a>
+                <a class="seg-btn is-active" href="/operations/provision">연결 방식 선택하러 가기 →</a>
               </div>
             </div>
             <section class="wb-3pane" data-ops-wb="hil-queue" aria-label="승인 요청 3단 워크벤치">
@@ -2607,7 +2607,7 @@
               <span class="ops-muted">조회 전용: 콘솔은 영구 재생 근거만 표시하며 배포를 직접 실행하지 않습니다.</span>
             </div>
 
-            <div class="ops-path-grid" id="provPathGrid" role="radiogroup" aria-label="FDAI 3대 배포 경로">
+            <div class="ops-path-grid ops-prov-path-row" id="provPathGrid" role="radiogroup" aria-label="FDAI 3대 배포 경로">
               <button type="button" class="ops-path-card is-selected" data-prov-path="hub" aria-checked="true" role="radio" data-ut-title="1. Hub 서명 이미지 (기본)" data-ut-val="공개키 서명 + 다이제스트 고정" data-ut-meta="실패 시 임의 소스 빌드 우회 금지" data-ut-tone="live">
                 <div class="ops-inline-flex"><img class="ops-ico" src="/azure-icons/container-apps.svg" alt=""><strong>1. Hub 서명 이미지 (기본)</strong></div>
                 <span class="ops-muted">hub.msfdai.com 공개키 서명 + 다이제스트 고정 이미지 배포</span>
@@ -2625,7 +2625,7 @@
               </button>
             </div>
 
-            <section class="split-2to1" aria-label="배포 단계 위자드 및 준비 상태">
+            <section class="ops-prov-split" aria-label="배포 단계 위자드 및 비공개 클러스터 연결 설정">
               <div class="surface-card">
                 <div class="card-head" style="flex-wrap:wrap;gap:8px 12px">
                   <div style="min-width:0">
@@ -2645,34 +2645,36 @@
                 <div id="provTabBody"></div>
               </div>
 
-              <aside class="surface-card cs-sticky-inspector" id="provSummaryPane" aria-label="배포 요약 및 최근 완료 노드">
-                <div class="card-head"><h3 class="card-title">배포 요약 · 최근 완료 노드</h3></div>
-                <div class="insp-kv"><span>대상 구독</span><strong class="ops-mono">prod-core-kr</strong></div>
-                <div class="insp-kv"><span>체크포인트</span><strong class="ops-mono">18 / 25</strong></div>
-                <div class="insp-kv"><span>시도 횟수</span><strong>1회</strong></div>
-                <div class="insp-kv"><span>콘솔 URL 가드</span><span class="cs-badge tone-live"><span class="cs-dot"></span>HTTPS 검증됨</span></div>
-                <div class="insp-card">
-                  <div class="insp-title">최근 완료 컴포넌트</div>
-                  <div class="insp-kv"><span>core-control-plane</span><span class="cs-badge tone-live">준비됨</span></div>
-                  <div class="insp-kv"><span>operator-service</span><span class="cs-badge tone-live">준비됨</span></div>
-                  <div class="insp-kv"><span>postgres-migrations</span><span class="cs-badge tone-live">완료</span></div>
-                  <div class="insp-kv"><span>k8s-observer-connector</span><span class="cs-badge tone-sre">동기화 중</span></div>
-                </div>
-              </aside>
-            </section>
+              <div style="display:grid;gap:14px;min-width:0">
+                <aside class="surface-card" id="privateAksProvisionCard" aria-label="비공개 클러스터 연결 설정 및 관리자 승인 요청">
+                  <div class="card-head" style="flex-wrap:wrap;gap:8px 10px">
+                    <div style="min-width:0">
+                      <h3 class="card-title">비공개 클러스터 연결 설정</h3>
+                      <p class="card-desc">외부에서 직접 접속할 수 없는 클러스터의 수집 방식을 선택하고 관리자 승인 요청을 보냅니다.</p>
+                    </div>
+                    <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
+                      <span class="cs-badge tone-neutral" id="privAksStatusBadge"><span class="cs-dot"></span>확인 중</span>
+                      <button type="button" class="seg-btn" id="privAksRefreshBtn">새로고침</button>
+                    </div>
+                  </div>
+                  <div id="privAksClusterList" style="display:grid;gap:12px;margin-top:8px"></div>
+                </aside>
 
-            <section class="surface-card" id="privateAksProvisionCard" style="margin-top:16px" aria-label="Private AKS 관측기 배포 추천 및 승인 요청">
-              <div class="card-head" style="flex-wrap:wrap;gap:8px 12px">
-                <div style="min-width:0">
-                  <h3 class="card-title">Private AKS 관측기 배포 추천 · 선택 · 승인 요청</h3>
-                  <p class="card-desc">실제 DB(`ontology_resource`)에서 탐지된 Private AKS 클러스터별 최적 배포 채널과 필요 Azure 보조 리소스를 추천하고, 선택한 플랜을 SHA-256으로 검증해 승인 대기열(`/operations/hil-queue`)에 등록합니다.</p>
-                </div>
-                <div class="toolbar-inline" style="flex-wrap:wrap;gap:8px">
-                  <span class="cs-badge tone-neutral" id="privAksStatusBadge"><span class="cs-dot"></span>탐지 조회 중</span>
-                  <button type="button" class="seg-btn" id="privAksRefreshBtn">다시 조회</button>
-                </div>
+                <aside class="surface-card" id="provSummaryPane" aria-label="배포 요약 및 최근 완료 노드">
+                  <div class="card-head"><h3 class="card-title">배포 요약 · 최근 완료 노드</h3></div>
+                  <div class="insp-kv"><span>대상 구독</span><strong class="ops-mono">prod-core-kr</strong></div>
+                  <div class="insp-kv"><span>체크포인트</span><strong class="ops-mono">18 / 25</strong></div>
+                  <div class="insp-kv"><span>시도 횟수</span><strong>1회</strong></div>
+                  <div class="insp-kv"><span>콘솔 URL 가드</span><span class="cs-badge tone-live"><span class="cs-dot"></span>HTTPS 검증됨</span></div>
+                  <div class="insp-card">
+                    <div class="insp-title">최근 완료 컴포넌트</div>
+                    <div class="insp-kv"><span>core-control-plane</span><span class="cs-badge tone-live">준비됨</span></div>
+                    <div class="insp-kv"><span>operator-service</span><span class="cs-badge tone-live">준비됨</span></div>
+                    <div class="insp-kv"><span>postgres-migrations</span><span class="cs-badge tone-live">완료</span></div>
+                    <div class="insp-kv"><span>k8s-observer-connector</span><span class="cs-badge tone-sre">동기화 중</span></div>
+                  </div>
+                </aside>
               </div>
-              <div id="privAksClusterList" style="display:grid;gap:12px;margin-top:12px"></div>
             </section>
           </section>
 
@@ -13086,11 +13088,54 @@
   <script>
   (function () {
     "use strict";
+    const CHANNEL_LABEL_KO = {
+      git_ops_pull: "GitOps 자동 반영 (Flux · Argo)",
+      existing_vnet_runner: "사내 망 기존 배포 서버 사용",
+      managed_deployment_host: "전용 비공개 배포 도우미 생성",
+      one_shot_run_command: "Azure 원격 명령 1회 설치 (비상용)",
+    };
+    const EXPOSURE_LABEL_KO = {
+      internal_load_balancer: "내부 로드밸런서 (같은 사설망)",
+      vnet_peering_plus_ilb: "사설망 피어링 + 내부 로드밸런서",
+      private_link_service: "Azure Private Link (타 구독·망 분리 안전 연결)",
+    };
+    const POWER_STATE_KO = {
+      Running: "실행 중",
+      Stopped: "중지됨",
+      Unknown: "상태 미확인",
+    };
+
     function el(tag, className, text) {
       const node = document.createElement(tag);
       if (className) node.className = className;
       if (text !== undefined && text !== null) node.textContent = String(text);
       return node;
+    }
+
+    function friendlyChannel(code) {
+      return CHANNEL_LABEL_KO[code] || String(code || "자동 추천");
+    }
+
+    const SUPPORTING_KIND_KO = {
+      vnet_peering: "가상 네트워크 피어링 (사설망 연결)",
+      internal_load_balancer: "내부 로드밸런서 (사설 수집 게이트웨이)",
+      private_link_service: "사설 연결 서비스 (Private Link Service)",
+      private_endpoint: "사설 엔드포인트 (Private Endpoint)",
+      private_dns_zone: "사설 DNS 영역 (내부 주소 해석)",
+      private_dns_a_record: "사설 DNS A 레코드",
+      user_assigned_managed_identity: "관리 ID (비밀번호 없는 Entra 인증)",
+      federated_identity_credential: "워크로드 ID 연동 자격 증명",
+      managed_deployment_host: "전용 비공개 배포 도우미 (단기 배포용)",
+      dedicated_ops_node_pool: "관측 전용 AKS 노드 풀",
+      private_acr_network_rule: "사설 컨테이너 레지스트리(ACR) 접근 설정",
+    };
+
+    function friendlySupportingKind(code) {
+      return SUPPORTING_KIND_KO[code] || String(code || "추가 인프라 리소스");
+    }
+
+    function friendlyExposure(code) {
+      return EXPOSURE_LABEL_KO[code] || String(code || "사설 연결");
     }
 
     async function loadPrivateAksProposals() {
@@ -13110,7 +13155,7 @@
           if (unobserved > 0) {
             hilNotice.hidden = false;
             const names = clusters.map((c) => c.name || c.cluster_ref).join(", ");
-            hilSummary.textContent = `미관측 Private AKS 클러스터 ${unobserved}건 (${names})이 탐지되었습니다. 배포 관리에서 채널·보조 리소스를 선택하면 승인 대기열로 자동 등록됩니다.`;
+            hilSummary.textContent = `연결 설정이 필요한 비공개 클러스터 ${unobserved}개(${names})가 발견되었습니다. 배포 관리에서 연결 방식을 선택해 승인 요청을 보내면 이 목록에 바로 표시됩니다.`;
           } else {
             hilNotice.hidden = true;
           }
@@ -13122,82 +13167,95 @@
         if (payload.measurement_status !== "measured") {
           if (statusBadge) {
             statusBadge.className = "cs-badge tone-neutral";
-            statusBadge.textContent = "DB 미연결 (미측정)";
+            statusBadge.textContent = "연결 대기";
           }
-          listRoot.appendChild(el("p", "ops-muted", "PostgreSQL 연결이 확인되면 구독 내 Private AKS 클러스터를 자동으로 탐지합니다."));
+          listRoot.appendChild(el("p", "ops-muted", "데이터베이스가 연결되면 구독 안의 비공개 클러스터를 자동으로 찾아 보여줍니다."));
           return;
         }
 
         if (statusBadge) {
           statusBadge.className = clusters.length > 0 ? "cs-badge tone-sre" : "cs-badge tone-live";
-          statusBadge.textContent = `Private AKS ${clusters.length}건 · 승인 대기 ${payload.pending_hil_count || 0}건`;
+          statusBadge.textContent = clusters.length > 0
+            ? `${clusters.length}개 발견 · 승인 대기 ${payload.pending_hil_count || 0}건`
+            : "모두 연결됨";
         }
 
         if (clusters.length === 0) {
-          listRoot.appendChild(el("p", "ops-muted", "현재 온톨로지에서 탐지된 Private AKS 클러스터가 없습니다."));
+          listRoot.appendChild(el("p", "ops-muted", "추가 연결 설정이 필요한 비공개 클러스터가 없습니다."));
           return;
         }
 
-        clusters.forEach((cl) => {
-          const card = el("div", "insp-card");
-          card.style.display = "grid";
-          card.style.gap = "10px";
+        clusters.forEach((cl, idx) => {
+          const item = el("div");
+          item.style.display = "grid";
+          item.style.gap = "10px";
+          if (idx > 0) {
+            item.style.borderTop = "1px solid var(--cs-hairline)";
+            item.style.paddingTop = "12px";
+          }
 
           const head = el("div", "card-head");
           head.style.flexWrap = "wrap";
-          head.style.gap = "8px";
+          head.style.gap = "6px 8px";
           const titleBox = el("div");
-          titleBox.appendChild(el("div", "insp-title", `${cl.name} (${cl.resource_group} · ${cl.location})`));
-          const poolCount = Array.isArray(cl.node_pools) ? cl.node_pools.length : 0;
-          const userPoolText = cl.has_user_node_pool ? "User Pool 있음" : "System Pool 단독 (Ops User Pool 권장)";
-          titleBox.appendChild(el("p", "ops-muted", `상태: ${cl.power_state} · 노드풀 ${poolCount}개 · ${userPoolText}`));
+          titleBox.style.minWidth = "0";
+          titleBox.appendChild(el("strong", "", cl.name || cl.cluster_ref));
+          const powerKo = POWER_STATE_KO[cl.power_state] || cl.power_state || "미확인";
+          const poolKo = cl.has_user_node_pool ? "작업 노드 풀 있음" : "시스템 노드만 있음";
+          titleBox.appendChild(
+            el("p", "ops-muted", `${cl.resource_group} · ${cl.location} · ${powerKo} · ${poolKo}`),
+          );
           head.appendChild(titleBox);
 
           const stTone = cl.observation_status === "approval_pending" ? "cs-badge tone-human" : "cs-badge tone-sre";
           const stLabel = cl.observation_status === "approval_pending"
-            ? "승인 대기 등록됨"
+            ? "승인 대기 중"
             : cl.observation_status === "plan_configured"
-              ? "플랜 구성됨"
-              : "배포 방식 선택 필요";
+              ? "설정 저장됨"
+              : "설정 필요";
           head.appendChild(el("span", stTone, stLabel));
-          card.appendChild(head);
+          item.appendChild(head);
 
           const rec = cl.recommendation || {};
           const options = Array.isArray(rec.options) ? rec.options : [];
-          const formGrid = el("div");
-          formGrid.style.display = "grid";
-          formGrid.style.gridTemplateColumns = "repeat(auto-fit, minmax(220px, 1fr))";
-          formGrid.style.gap = "8px";
+          if (rec.detected_exposure) {
+            const expRow = el("div", "insp-kv");
+            expRow.appendChild(el("span", "", "추천 연결 경로"));
+            expRow.appendChild(el("strong", "", friendlyExposure(rec.detected_exposure)));
+            item.appendChild(expRow);
+          }
 
           const chanWrap = el("label");
           chanWrap.style.display = "grid";
           chanWrap.style.gap = "4px";
-          chanWrap.appendChild(el("span", "ops-muted", "배포 방식 선택 (추천 우선)"));
+          chanWrap.appendChild(el("span", "ops-muted", "설치 · 연결 방식"));
           const chanSel = document.createElement("select");
-          chanSel.className = "seg-btn";
-          chanSel.style.textAlign = "left";
+          chanSel.className = "cs-select";
+          chanSel.style.width = "100%";
           options.forEach((opt) => {
             const o = document.createElement("option");
             o.value = opt.option_id;
-            const prefix = opt.recommended ? "[추천] " : opt.eligible ? "" : "[차단] ";
-            o.textContent = `${prefix}${opt.channel} (${opt.supporting_resources ? opt.supporting_resources.length : 0}개 보조 리소스)`;
+            const prefix = opt.recommended ? "[추천] " : opt.eligible ? "" : "[사용 불가] ";
+            const supCount = Array.isArray(opt.supporting_resources) ? opt.supporting_resources.length : 0;
+            o.textContent = `${prefix}${friendlyChannel(opt.channel)} (추가 리소스 ${supCount}개)`;
             o.disabled = !opt.eligible;
             if (opt.option_id === rec.recommended_option_id) o.selected = true;
             chanSel.appendChild(o);
           });
           chanWrap.appendChild(chanSel);
-          formGrid.appendChild(chanWrap);
+          item.appendChild(chanWrap);
 
           const placeWrap = el("label");
           placeWrap.style.display = "grid";
           placeWrap.style.gap = "4px";
-          placeWrap.appendChild(el("span", "ops-muted", "노드 배치 정책"));
+          placeWrap.appendChild(el("span", "ops-muted", "관측기 실행 위치"));
           const placeSel = document.createElement("select");
-          placeSel.className = "seg-btn";
+          placeSel.className = "cs-select";
+          placeSel.style.width = "100%";
           [
-            ["user_or_ops_pool_preferred", "User/Ops Pool 우선 (권장)"],
-            ["dedicated_ops_pool", "전용 Ops User Pool 고정"],
-            ["explicit_system_fallback", "System Pool 예외 폴백 (명시 승인)"],
+            ["user_or_ops_pool_preferred", "일반 작업 노드 우선 배치 (권장)"],
+            ["dedicated_ops_pool", "관측 전용 노드 풀에만 배치"],
+            ["explicit_system_fallback", "시스템 노드에 예외 배치 (별도 승인)"],
           ].forEach(([val, lbl]) => {
             const o = document.createElement("option");
             o.value = val;
@@ -13205,17 +13263,18 @@
             placeSel.appendChild(o);
           });
           placeWrap.appendChild(placeSel);
-          formGrid.appendChild(placeWrap);
+          item.appendChild(placeWrap);
 
           const rbacWrap = el("label");
           rbacWrap.style.display = "grid";
           rbacWrap.style.gap = "4px";
-          rbacWrap.appendChild(el("span", "ops-muted", "Kubernetes RBAC 범위"));
+          rbacWrap.appendChild(el("span", "ops-muted", "클러스터 읽기 권한 범위"));
           const rbacSel = document.createElement("select");
-          rbacSel.className = "seg-btn";
+          rbacSel.className = "cs-select";
+          rbacSel.style.width = "100%";
           [
-            ["namespace_scoped_allowlist", "Namespace Allowlist (최소 Blast Radius)"],
-            ["cluster_wide_read_only", "Cluster-Wide Read-Only"],
+            ["namespace_scoped_allowlist", "선택한 네임스페이스만 읽기 (권장 · 안전)"],
+            ["cluster_wide_read_only", "클러스터 전체 읽기 전용"],
           ].forEach(([val, lbl]) => {
             const o = document.createElement("option");
             o.value = val;
@@ -13223,42 +13282,85 @@
             rbacSel.appendChild(o);
           });
           rbacWrap.appendChild(rbacSel);
-          formGrid.appendChild(rbacWrap);
-          card.appendChild(formGrid);
+          item.appendChild(rbacWrap);
 
           const approveRow = el("label");
           approveRow.style.display = "flex";
-          approveRow.style.alignItems = "center";
+          approveRow.style.alignItems = "flex-start";
           approveRow.style.gap = "8px";
           const approveChk = document.createElement("input");
           approveChk.type = "checkbox";
           approveChk.checked = true;
+          approveChk.style.marginTop = "2px";
+          const approveText = el("span", "ops-muted", "");
           approveRow.appendChild(approveChk);
-          approveRow.appendChild(el("span", "ops-muted", "필요한 Azure 보조 리소스(PLS/PE/Private ACR/Ops Pool/Managed Host) 프로비저닝 계획을 포함해 승인 요청을 생성합니다."));
-          card.appendChild(approveRow);
+          approveRow.appendChild(approveText);
+          item.appendChild(approveRow);
+
+          const supDetails = document.createElement("details");
+          const supSummary = el("summary", "ops-muted", "");
+          supSummary.style.cursor = "pointer";
+          supDetails.appendChild(supSummary);
+          const supUl = document.createElement("ul");
+          supUl.style.margin = "6px 0 0 16px";
+          supUl.style.padding = "0";
+          supUl.style.display = "grid";
+          supUl.style.gap = "4px";
+          supDetails.appendChild(supUl);
+          item.appendChild(supDetails);
+
+          function syncSupportingView() {
+            const currentOpt = options.find((o) => o.option_id === chanSel.value) || options[0];
+            const list = currentOpt && Array.isArray(currentOpt.supporting_resources)
+              ? currentOpt.supporting_resources
+              : [];
+            approveText.textContent = list.length > 0
+              ? `연결에 필요한 Azure 리소스(${list.length}개)를 함께 준비하는 계획으로 승인 요청을 보냅니다.`
+              : "추가 Azure 리소스 생성 없이 바로 연결 승인 요청을 보냅니다.";
+            supDetails.hidden = list.length === 0;
+            supSummary.textContent = `함께 준비할 Azure 리소스 ${list.length}개 보기`;
+            supUl.textContent = "";
+            list.forEach((r) => {
+              supUl.appendChild(el("li", "ops-muted", friendlySupportingKind(r.resource_kind)));
+            });
+          }
+          syncSupportingView();
+          chanSel.addEventListener("change", syncSupportingView);
 
           const actionBar = el("div", "toolbar-inline");
           actionBar.style.flexWrap = "wrap";
           actionBar.style.gap = "8px";
-          const submitBtn = el("button", "seg-btn is-active", "플랜 검증 및 승인 요청(HIL) 생성");
+          const submitBtn = el("button", "cs-btn cs-btn-accent", "관리자 승인 요청 보내기");
           submitBtn.type = "button";
-          const hilLink = el("a", "seg-btn", "승인 대기열 열기 →");
+          const hilLink = el("a", "cs-btn", "승인 요청함 보기 →");
           hilLink.href = "/operations/hil-queue";
           actionBar.appendChild(submitBtn);
           actionBar.appendChild(hilLink);
-          card.appendChild(actionBar);
+          item.appendChild(actionBar);
 
-          const resultBox = el("pre", "ops-mono");
-          resultBox.style.fontSize = "12px";
-          resultBox.style.whiteSpace = "pre-wrap";
-          resultBox.style.margin = "0";
-          resultBox.hidden = true;
-          card.appendChild(resultBox);
+          const resultWrap = el("div");
+          resultWrap.style.display = "grid";
+          resultWrap.style.gap = "6px";
+          resultWrap.hidden = true;
+          const resultSummary = el("p", "ops-muted", "");
+          const techDetails = document.createElement("details");
+          const techSummary = el("summary", "ops-muted", "기술 상세 보기 (무결성 검증 코드 · Terraform)");
+          techSummary.style.cursor = "pointer";
+          const techPre = el("pre", "ops-mono");
+          techPre.style.fontSize = "11px";
+          techPre.style.whiteSpace = "pre-wrap";
+          techPre.style.margin = "6px 0 0";
+          techDetails.appendChild(techSummary);
+          techDetails.appendChild(techPre);
+          resultWrap.appendChild(resultSummary);
+          resultWrap.appendChild(techDetails);
+          item.appendChild(resultWrap);
 
           submitBtn.addEventListener("click", async () => {
             submitBtn.disabled = true;
-            resultBox.hidden = false;
-            resultBox.textContent = "Pure-Rust 검증 및 승인 요청 생성 중...";
+            resultWrap.hidden = false;
+            techDetails.hidden = true;
+            resultSummary.textContent = "설정을 안전하게 검증하고 관리자 승인 요청을 등록하는 중입니다...";
             try {
               const selectedPlacement = placeSel.value;
               const selectedOption = chanSel.value;
@@ -13284,30 +13386,32 @@
               });
               const out = await resp.json();
               if (!resp.ok) {
-                resultBox.textContent = `검증 실패: ${out.error || resp.status}`;
+                resultSummary.textContent = `설정을 저장하지 못했습니다: ${out.error || resp.status}`;
               } else {
-                const lines = [
-                  `plan_digest: ${out.plan && out.plan.plan_digest ? out.plan.plan_digest : "-"}`,
-                  `channel: ${out.plan ? out.plan.channel : "-"} | exposure: ${out.plan ? out.plan.exposure : "-"}`,
-                  `approval_id: ${out.approval_id || "-"}`,
-                  `hil_persisted: ${String(out.hil_persisted)}${out.persist_notice ? ` (${out.persist_notice})` : ""}`,
-                  `supporting_resources: ${out.plan && Array.isArray(out.plan.supporting_resources) ? out.plan.supporting_resources.length : 0}건`,
+                const statusMsg = out.hil_persisted
+                  ? `관리자 승인 요청이 등록되었습니다 (요청 번호: ${out.approval_id}). 위의 '승인 요청함 보기'에서 승인할 수 있습니다.`
+                  : `설정은 검증되었지만 현재 서버가 읽기 전용 모드여서 승인함에 저장되지 않았습니다 (${out.persist_notice || "쓰기 비활성"}).`;
+                resultSummary.textContent = statusMsg;
+                techDetails.hidden = false;
+                techPre.textContent = [
+                  `검증 다이제스트: ${out.plan && out.plan.plan_digest ? out.plan.plan_digest : "-"}`,
+                  `연결 방식: ${out.plan ? friendlyChannel(out.plan.channel) : "-"}`,
+                  `네트워크 경로: ${out.plan ? friendlyExposure(out.plan.exposure) : "-"}`,
                   "",
                   out.plan && out.plan.terraform_hcl_plan ? out.plan.terraform_hcl_plan : "",
-                ];
-                resultBox.textContent = lines.join("\n");
+                ].join("\n");
                 if (out.hil_persisted) {
                   await loadPrivateAksProposals();
                 }
               }
             } catch (_e) {
-              resultBox.textContent = "요청 중 오류가 발생했습니다.";
+              resultSummary.textContent = "요청 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
             } finally {
               submitBtn.disabled = false;
             }
           });
 
-          listRoot.appendChild(card);
+          listRoot.appendChild(item);
         });
       } catch (_err) {
         if (statusBadge) {
