@@ -490,19 +490,32 @@ pub struct RuntimeRecommendationResponse {
 pub struct RuntimeDeploymentSelection {
     pub cluster_ref: String,
     pub selected_option_id: String,
+    #[serde(default)]
     pub approve_supporting_provisioning: bool,
     pub approved_target_subscription_id: String,
+    #[serde(default)]
     pub explicit_run_command_approval: bool,
+    #[serde(default)]
     pub override_placement_profile: Option<PlacementProfile>,
+    #[serde(default)]
     pub system_fallback_approved: bool,
+    #[serde(default)]
     pub override_dedicated_pool_label: Option<(String, String)>,
+    #[serde(default)]
     pub override_rbac_profile: Option<RbacProfile>,
+    #[serde(default)]
     pub override_allowed_namespaces: Option<Vec<String>>,
+    #[serde(default)]
     pub override_auth_profile: Option<AuthProfile>,
+    #[serde(default)]
     pub override_workload_shape: Option<WorkloadShape>,
+    #[serde(default)]
     pub override_storage_class: Option<String>,
+    #[serde(default)]
     pub override_network_policy_mode: Option<NetworkPolicyMode>,
+    #[serde(default)]
     pub static_secret_opt_in: bool,
+    #[serde(default)]
     pub static_secret_name: Option<String>,
 }
 

@@ -13174,9 +13174,15 @@
         }
 
         if (statusBadge) {
-          statusBadge.className = clusters.length > 0 ? "cs-badge tone-sre" : "cs-badge tone-live";
+          const approvedCnt = payload.approved_count || 0;
+          const pendingCnt = payload.pending_hil_count || 0;
+          statusBadge.className = clusters.length > 0 && approvedCnt === clusters.length
+            ? "cs-badge tone-live"
+            : clusters.length > 0
+              ? "cs-badge tone-sre"
+              : "cs-badge tone-live";
           statusBadge.textContent = clusters.length > 0
-            ? `${clusters.length}개 발견 · 승인 대기 ${payload.pending_hil_count || 0}건`
+            ? `${clusters.length}개 발견 · 실행 준비 ${approvedCnt}건 · 승인 대기 ${pendingCnt}건`
             : "모두 연결됨";
         }
 
@@ -13207,12 +13213,18 @@
           );
           head.appendChild(titleBox);
 
-          const stTone = cl.observation_status === "approval_pending" ? "cs-badge tone-human" : "cs-badge tone-sre";
-          const stLabel = cl.observation_status === "approval_pending"
-            ? "승인 대기 중"
-            : cl.observation_status === "plan_configured"
-              ? "설정 저장됨"
-              : "설정 필요";
+          const stTone = cl.observation_status === "approved_for_execution"
+            ? "cs-badge tone-live"
+            : cl.observation_status === "approval_pending"
+              ? "cs-badge tone-human"
+              : "cs-badge tone-sre";
+          const stLabel = cl.observation_status === "approved_for_execution"
+            ? "승인 완료 · 실행 준비됨"
+            : cl.observation_status === "approval_pending"
+              ? "승인 대기 중"
+              : cl.observation_status === "plan_configured"
+                ? "설정 저장됨"
+                : "설정 필요";
           head.appendChild(el("span", stTone, stLabel));
           item.appendChild(head);
 
@@ -13333,19 +13345,58 @@
           const actionBar = el("div", "toolbar-inline");
           actionBar.style.flexWrap = "wrap";
           actionBar.style.gap = "8px";
-          const submitBtn = el("button", "cs-btn cs-btn-accent", "관리자 승인 요청 보내기");
+          const ownerExecBtn = el("button", "cs-btn cs-btn-accent", "관리자 승인 후 즉시 작업 시작");
+          ownerExecBtn.type = "button";
+          const submitBtn = el("button", "cs-btn", "승인 요청함에 등록");
           submitBtn.type = "button";
           const hilLink = el("a", "cs-btn", "승인 요청함 보기 →");
           hilLink.href = "/operations/hil-queue";
+          actionBar.appendChild(ownerExecBtn);
           actionBar.appendChild(submitBtn);
           actionBar.appendChild(hilLink);
           item.appendChild(actionBar);
+
+          const confirmBox = el("div", "ops-proposal-boundary");
+          confirmBox.hidden = true;
+          confirmBox.appendChild(
+            el(
+              "p",
+              "ops-muted",
+              "관리자 권한으로 지금 바로 승인하고 검증된 실행 번들(Terraform · Kubernetes YAML · 무결성 해시)을 준비합니다. 승인자와 실행자 기록은 감사 원장에 분리 저장됩니다.",
+            ),
+          );
+          const reasonInput = document.createElement("input");
+          reasonInput.type = "text";
+          reasonInput.className = "cs-input";
+          reasonInput.style.width = "100%";
+          reasonInput.value = "관리자 직접 확인 후 비공개 클러스터 관측기 실행 번들 준비";
+          reasonInput.setAttribute("aria-label", "관리자 즉시 승인 사유");
+          confirmBox.appendChild(reasonInput);
+          const confirmBtns = el("div", "toolbar-inline");
+          confirmBtns.style.gap = "8px";
+          const confirmGoBtn = el("button", "cs-btn cs-btn-accent", "확인 · 지금 바로 작업 시작");
+          confirmGoBtn.type = "button";
+          const confirmCancelBtn = el("button", "cs-btn", "취소");
+          confirmCancelBtn.type = "button";
+          confirmBtns.appendChild(confirmGoBtn);
+          confirmBtns.appendChild(confirmCancelBtn);
+          confirmBox.appendChild(confirmBtns);
+          item.appendChild(confirmBox);
 
           const resultWrap = el("div");
           resultWrap.style.display = "grid";
           resultWrap.style.gap = "6px";
           resultWrap.hidden = true;
           const resultSummary = el("p", "ops-muted", "");
+          const cmdPre = el("pre", "ops-mono");
+          cmdPre.style.fontSize = "12px";
+          cmdPre.style.whiteSpace = "pre-wrap";
+          cmdPre.style.margin = "4px 0 0";
+          cmdPre.style.padding = "8px 10px";
+          cmdPre.style.border = "1px solid var(--cs-hairline)";
+          cmdPre.style.borderRadius = "var(--cs-radius-sm)";
+          cmdPre.style.background = "var(--cs-shade)";
+          cmdPre.hidden = true;
           const techDetails = document.createElement("details");
           const techSummary = el("summary", "ops-muted", "기술 상세 보기 (무결성 검증 코드 · Terraform)");
           techSummary.style.cursor = "pointer";
@@ -13356,14 +13407,42 @@
           techDetails.appendChild(techSummary);
           techDetails.appendChild(techPre);
           resultWrap.appendChild(resultSummary);
+          resultWrap.appendChild(cmdPre);
           resultWrap.appendChild(techDetails);
           item.appendChild(resultWrap);
 
-          submitBtn.addEventListener("click", async () => {
-            submitBtn.disabled = true;
+          function renderExecutionDetails(execObj) {
+            if (!execObj || typeof execObj !== "object") return;
             resultWrap.hidden = false;
+            const notes = Array.isArray(execObj.preflight_notes) ? execObj.preflight_notes : [];
+            const cmds = Array.isArray(execObj.next_commands) ? execObj.next_commands : [];
+            const dirText = execObj.bundle_dir ? `실행 번들 저장 경로: ${execObj.bundle_dir}` : "";
+            resultSummary.textContent = [
+              `관리자 즉시 승인 완료 (승인 번호: ${execObj.approval_id || "-"})`,
+              dirText,
+              ...notes,
+            ].filter(Boolean).join(" · ");
+            if (cmds.length > 0) {
+              cmdPre.hidden = false;
+              cmdPre.textContent = cmds.join("\n");
+            }
+          }
+
+          if (cl.execution_record && cl.execution_record.execution) {
+            renderExecutionDetails(cl.execution_record.execution);
             techDetails.hidden = true;
-            resultSummary.textContent = "설정을 안전하게 검증하고 관리자 승인 요청을 등록하는 중입니다...";
+          }
+
+          async function dispatchConfigure(immediateApprove) {
+            ownerExecBtn.disabled = true;
+            submitBtn.disabled = true;
+            confirmGoBtn.disabled = true;
+            resultWrap.hidden = false;
+            cmdPre.hidden = true;
+            techDetails.hidden = true;
+            resultSummary.textContent = immediateApprove
+              ? "관리자 승인을 기록하고 실행 번들을 안전하게 생성하는 중입니다..."
+              : "설정을 안전하게 검증하고 승인 요청함에 등록하는 중입니다...";
             try {
               const selectedPlacement = placeSel.value;
               const selectedOption = chanSel.value;
@@ -13378,8 +13457,12 @@
                   override_placement_profile: selectedPlacement,
                   system_fallback_approved: selectedPlacement === "explicit_system_fallback",
                   override_rbac_profile: rbacSel.value,
+                  static_secret_opt_in: false,
                 },
                 submit_hil_approval: true,
+                immediate_owner_approve: immediateApprove,
+                owner_confirmation_reason: immediateApprove ? reasonInput.value.trim() : null,
+                cluster_power_state: cl.power_state || "Unknown",
               };
               const resp = await fetch("/api/v4/operations/private-aks/configure", {
                 method: "POST",
@@ -13387,14 +13470,25 @@
                 credentials: "same-origin",
                 body: JSON.stringify(body),
               });
-              const out = await resp.json();
+              const rawText = await resp.text();
+              let out = {};
+              try {
+                out = rawText ? JSON.parse(rawText) : {};
+              } catch (_parseErr) {
+                out = { error: rawText || `HTTP ${resp.status}` };
+              }
               if (!resp.ok) {
-                resultSummary.textContent = `설정을 저장하지 못했습니다: ${out.error || resp.status}`;
+                resultSummary.textContent = `작업을 완료하지 못했습니다: ${out.error || resp.status}`;
               } else {
-                const statusMsg = out.hil_persisted
-                  ? `관리자 승인 요청이 등록되었습니다 (요청 번호: ${out.approval_id}). 위의 '승인 요청함 보기'에서 승인할 수 있습니다.`
-                  : `설정은 검증되었지만 현재 서버가 읽기 전용 모드여서 승인함에 저장되지 않았습니다 (${out.persist_notice || "쓰기 비활성"}).`;
-                resultSummary.textContent = statusMsg;
+                confirmBox.hidden = true;
+                if (immediateApprove && out.execution) {
+                  renderExecutionDetails(out.execution);
+                } else {
+                  const statusMsg = out.hil_persisted
+                    ? `승인 요청함에 등록되었습니다 (요청 번호: ${out.approval_id}). '승인 요청함 보기'에서 확인할 수 있습니다.`
+                    : `설정은 검증되었지만 현재 서버가 읽기 전용 모드여서 저장되지 않았습니다 (${out.persist_notice || "쓰기 비활성"}).`;
+                  resultSummary.textContent = statusMsg;
+                }
                 techDetails.hidden = false;
                 techPre.textContent = [
                   `검증 다이제스트: ${out.plan && out.plan.plan_digest ? out.plan.plan_digest : "-"}`,
@@ -13403,16 +13497,28 @@
                   "",
                   out.plan && out.plan.terraform_hcl_plan ? out.plan.terraform_hcl_plan : "",
                 ].join("\n");
-                if (out.hil_persisted) {
+                if (out.hil_persisted || out.execution_persisted) {
                   await loadPrivateAksProposals();
                 }
               }
-            } catch (_e) {
-              resultSummary.textContent = "요청 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
+            } catch (e) {
+              resultSummary.textContent = `요청 중 오류가 발생했습니다: ${e && e.message ? e.message : "네트워크 연결을 확인해 주세요."}`;
             } finally {
+              ownerExecBtn.disabled = false;
               submitBtn.disabled = false;
+              confirmGoBtn.disabled = false;
             }
+          }
+
+          ownerExecBtn.addEventListener("click", () => {
+            confirmBox.hidden = !confirmBox.hidden;
+            if (!confirmBox.hidden) reasonInput.focus();
           });
+          confirmCancelBtn.addEventListener("click", () => {
+            confirmBox.hidden = true;
+          });
+          confirmGoBtn.addEventListener("click", () => dispatchConfigure(true));
+          submitBtn.addEventListener("click", () => dispatchConfigure(false));
 
           listRoot.appendChild(item);
         });

@@ -69,6 +69,7 @@ impl Drop for SseLeaseDropGuard {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub workspace_root: PathBuf,
     pub operator_url: String,
     pub upstream: UpstreamClient,
     pub db: DbHandle,
@@ -91,13 +92,15 @@ impl AppState {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
+        let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         Self {
+            workspace_root: repo_root,
             operator_url,
             upstream,
             db,
             active_sse: Arc::new(AtomicUsize::new(0)),
             brand_dir,
-            azure_icons_dir: repo_root.join("tools/architecture-diagrams/assets/azure"),
+            azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
         }
@@ -114,13 +117,15 @@ impl AppState {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
+        let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         Self {
+            workspace_root: repo_root,
             operator_url,
             upstream,
             db,
             active_sse: Arc::new(AtomicUsize::new(0)),
             brand_dir,
-            azure_icons_dir: repo_root.join("tools/architecture-diagrams/assets/azure"),
+            azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
         }

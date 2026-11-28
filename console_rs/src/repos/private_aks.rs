@@ -6,6 +6,9 @@
 #![deny(clippy::all)]
 
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
 
 use fdai_contracts::aks_outbound_connector::{
     ConfiguredDeploymentPlan, RuntimeClusterTopologyInput, RuntimeDeploymentSelection,
@@ -22,6 +25,7 @@ use crate::db::{cell_str, DbHandle};
 
 const DEFAULT_OBSERVER_IMAGE_DIGEST: &str =
     "acrfdai.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const EXECUTOR_IDENTITY: &str = "fdai-aks-observer-provision-executor";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PrivateAksConfigureRequest {
@@ -29,10 +33,99 @@ pub struct PrivateAksConfigureRequest {
     pub selection: RuntimeDeploymentSelection,
     #[serde(default = "default_true")]
     pub submit_hil_approval: bool,
+    /// Single-operator / Owner immediate approval & verified bundle execution dispatch.
+    /// Requires explicit confirmation text (`owner_confirmation_reason`, >= 5 chars);
+    /// preserves distinct human approver vs executor identities and 2-phase audit trail.
+    #[serde(default)]
+    pub immediate_owner_approve: bool,
+    #[serde(default)]
+    pub owner_confirmation_reason: Option<String>,
+    #[serde(default)]
+    pub cluster_power_state: Option<String>,
 }
 
 const fn default_true() -> bool {
     true
+}
+
+fn write_restricted_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("refusing to write symlink path: {}", path.display()));
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    file.write_all(contents)
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("failed to set 0600 on {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn export_verified_execution_bundle(
+    repo_root: &Path,
+    plan: &ConfiguredDeploymentPlan,
+) -> Result<(String, Vec<String>), String> {
+    let safe_ref = sanitize_cluster_ref(&plan.cluster_ref);
+    let base_dir = repo_root.join(".fdai").join("private-aks-bundles");
+    let bundle_dir = base_dir.join(&safe_ref);
+    fs::create_dir_all(&bundle_dir)
+        .map_err(|e| format!("failed to create bundle dir {}: {e}", bundle_dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bundle_dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to set 0700 on {}: {e}", bundle_dir.display()))?;
+    }
+
+    let plan_json = serde_json::to_string_pretty(plan).map_err(|e| e.to_string())?;
+    let mut written = Vec::new();
+
+    let plan_path = bundle_dir.join("plan.json");
+    write_restricted_file(&plan_path, plan_json.as_bytes())?;
+    written.push(String::from("plan.json"));
+
+    let tf_path = bundle_dir.join("supporting_infra.tf");
+    write_restricted_file(&tf_path, plan.terraform_hcl_plan.as_bytes())?;
+    written.push(String::from("supporting_infra.tf"));
+
+    let mut manifests_yaml = String::new();
+    for (idx, doc) in plan.observer_bundle.documents.iter().enumerate() {
+        if idx > 0 {
+            manifests_yaml.push_str("\n---\n");
+        }
+        let doc_str = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
+        manifests_yaml.push_str(&doc_str);
+    }
+    let yaml_path = bundle_dir.join("observer_manifests.yaml");
+    write_restricted_file(&yaml_path, manifests_yaml.as_bytes())?;
+    written.push(String::from("observer_manifests.yaml"));
+
+    let digest_txt = format!(
+        "plan_digest={}\nmanifest_digest={}\nrecipe_digest={}\nready_for_cluster_apply={}\n",
+        plan.plan_digest,
+        plan.observer_bundle.manifest_digest,
+        plan.observer_bundle.recipe_digest,
+        plan.ready_for_cluster_apply,
+    );
+    let digest_path = bundle_dir.join("digests.txt");
+    write_restricted_file(&digest_path, digest_txt.as_bytes())?;
+    written.push(String::from("digests.txt"));
+
+    Ok((bundle_dir.to_string_lossy().to_string(), written))
 }
 
 fn parse_json(raw: &str) -> Value {
@@ -144,6 +237,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
 
     let mut plans_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
     let mut hil_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
+    let mut exec_by_cluster: BTreeMap<String, Value> = BTreeMap::new();
     let mut legacy_proposals: Vec<Value> = Vec::new();
     if let Ok(kr) = kv_res {
         for row in &kr.rows {
@@ -154,6 +248,11 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
                 plans_by_cluster.insert(
                     cref.to_string(),
                     json!({ "key": key, "updated_at": updated_at, "plan": val }),
+                );
+            } else if let Some(cref) = key.strip_prefix("observer-deployment:execution:v1:") {
+                exec_by_cluster.insert(
+                    cref.to_string(),
+                    json!({ "key": key, "updated_at": updated_at, "execution": val }),
                 );
             } else if let Some(cref) = key.strip_prefix("hil_park:aks-observer-") {
                 hil_by_cluster.insert(
@@ -179,6 +278,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     let mut items: Vec<Value> = Vec::new();
     let mut pending_hil_count = 0_usize;
     let mut configured_count = 0_usize;
+    let mut approved_count = 0_usize;
 
     for row in &cl_res.rows {
         let cluster_id = cell_str(row, 0);
@@ -362,14 +462,25 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             .get(&cluster_ref)
             .cloned()
             .unwrap_or(Value::Null);
+        let execution_record = exec_by_cluster
+            .get(&cluster_ref)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let ticket_status = s_ptr(&hil_ticket, "/ticket/status");
+        let is_approved =
+            ticket_status == "approved_ready_to_execute" || !execution_record.is_null();
         if !existing_plan.is_null() {
             configured_count += 1;
         }
-        if !hil_ticket.is_null() {
+        if is_approved {
+            approved_count += 1;
+        } else if !hil_ticket.is_null() {
             pending_hil_count += 1;
         }
 
-        let observation_status = if !hil_ticket.is_null() {
+        let observation_status = if is_approved {
+            "approved_for_execution"
+        } else if !hil_ticket.is_null() {
             "approval_pending"
         } else if !existing_plan.is_null() {
             "plan_configured"
@@ -392,6 +503,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             "recommendation": recommendation,
             "existing_plan": existing_plan,
             "hil_ticket": hil_ticket,
+            "execution_record": execution_record,
         }));
     }
 
@@ -399,22 +511,43 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
         "measurement_status": "measured",
         "source": "postgres-direct",
         "execution_authority": false,
+        "owner_immediate_execution_supported": db.mutations_allowed(),
         "total_private_clusters": items.len(),
-        "unobserved_count": items.len().saturating_sub(pending_hil_count),
+        "unobserved_count": items.len().saturating_sub(pending_hil_count + approved_count),
         "configured_count": configured_count,
         "pending_hil_count": pending_hil_count,
+        "approved_count": approved_count,
         "db_writes_enabled": db.mutations_allowed(),
         "legacy_proposals": legacy_proposals,
         "clusters": items,
     })
 }
 
-/// Configure an operator's runtime selection and optionally park an audited HIL approval ticket.
+/// Configure an operator's runtime selection, optionally park an audited HIL approval ticket,
+/// or execute single-operator Owner immediate approval & verified bundle preparation with
+/// distinct human approver vs executor identities and 2-phase audit logging.
 pub async fn configure_and_submit_private_aks_hil(
     db: &DbHandle,
+    repo_root: &Path,
     req: &PrivateAksConfigureRequest,
     actor: &str,
 ) -> Result<Value, String> {
+    if req.immediate_owner_approve {
+        let reason = req
+            .owner_confirmation_reason
+            .as_deref()
+            .unwrap_or("")
+            .trim();
+        let reason_len = reason.chars().count();
+        if !(5..=500).contains(&reason_len)
+            || reason.chars().any(|c| c.is_control() && c != ' ')
+        {
+            return Err(String::from(
+                "관리자 즉시 승인 사유를 제어문자 없이 5자 이상 500자 이하로 입력해 주세요.",
+            ));
+        }
+    }
+
     let plan: ConfiguredDeploymentPlan =
         configure_runtime_deployment(&req.topology, &req.selection).map_err(String::from)?;
     verify_configured_deployment_plan(&plan, &req.topology).map_err(String::from)?;
@@ -429,16 +562,34 @@ pub async fn configure_and_submit_private_aks_hil(
     let approval_id = format!("aks-observer-{}-{short_digest}", plan.cluster_ref);
     let plan_key = format!("observer-deployment:plan:v1:{}", plan.cluster_ref);
     let hil_key = format!("hil_park:aks-observer-{}", plan.cluster_ref);
+    let exec_key = format!("observer-deployment:execution:v1:{}", plan.cluster_ref);
+
+    let owner_reason = req
+        .owner_confirmation_reason
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let ticket_status = if req.immediate_owner_approve {
+        "approved_ready_to_execute"
+    } else {
+        "pending"
+    };
 
     let hil_payload = json!({
         "approval_id": approval_id,
         "rule_id": "aks-outbound-connector.private-cluster-observer",
         "category": "aks_private_cluster",
         "severity": "high",
-        "status": "pending",
+        "status": ticket_status,
         "action_type": "provision.aks-outbound-observer",
         "correlation_id": format!("aks-obs-{}", plan.cluster_ref),
         "submitter_oid": actor,
+        "approved_by": if req.immediate_owner_approve { Value::String(actor.to_string()) } else { Value::Null },
+        "approval_mode": if req.immediate_owner_approve { "single_operator_owner_immediate" } else { "queued_hil_review" },
+        "approval_reason": if req.immediate_owner_approve { Value::String(owner_reason.clone()) } else { Value::Null },
+        "executor_id": EXECUTOR_IDENTITY,
+        "approver_executor_separated": actor != EXECUTOR_IDENTITY,
         "effective_quorum_required": 1,
         "idempotency_key": plan.plan_digest,
         "action": {
@@ -455,8 +606,9 @@ pub async fn configure_and_submit_private_aks_hil(
         },
         "approval_context": {
             "summary": format!(
-                "Private AKS '{}' 관측기 배포 승인 요청 ({} / {})",
+                "Private AKS '{}' 관측기 배포 {} ({} / {})",
                 req.topology.target_cluster_name,
+                if req.immediate_owner_approve { "관리자 즉시 승인 · 실행 번들 준비" } else { "승인 요청" },
                 plan.channel.as_str(),
                 plan.exposure.as_str(),
             ),
@@ -477,9 +629,75 @@ pub async fn configure_and_submit_private_aks_hil(
 
     let mut plan_persisted = false;
     let mut hil_persisted = false;
+    let mut execution_persisted = false;
     let mut persist_notice: Option<String> = None;
+    let mut execution_summary = Value::Null;
 
-    if req.submit_hil_approval {
+    if req.immediate_owner_approve {
+        let (bundle_dir, files_written) = export_verified_execution_bundle(repo_root, &plan)?;
+        let power_state = req
+            .cluster_power_state
+            .as_deref()
+            .unwrap_or("Unknown")
+            .trim();
+        let is_stopped = power_state.eq_ignore_ascii_case("stopped");
+
+        let mut preflight_notes: Vec<String> = Vec::new();
+        if is_stopped {
+            preflight_notes.push(format!(
+                "대상 클러스터('{}')가 현재 중지(Stopped) 상태입니다. Azure에서 클러스터를 시작한 뒤 아래 실행 명령을 적용하세요.",
+                req.topology.target_cluster_name
+            ));
+        }
+        if !plan.pending_binding_fields.is_empty() {
+            preflight_notes.push(format!(
+                "사전 바인딩 입력이 필요한 항목 {}개({})를 채운 뒤 적용하세요.",
+                plan.pending_binding_fields.len(),
+                plan.pending_binding_fields.join(", ")
+            ));
+        }
+        if preflight_notes.is_empty() {
+            preflight_notes.push(String::from(
+                "사전 점검 통과: 생성된 Terraform 및 Kubernetes 매니페스트 번들을 즉시 적용할 수 있습니다.",
+            ));
+        }
+
+        let mut next_commands: Vec<String> = Vec::new();
+        if is_stopped {
+            next_commands.push(format!(
+                "az aks start --resource-group {} --name {}",
+                req.topology.target_resource_group, req.topology.target_cluster_name
+            ));
+        }
+        if !plan.supporting_resources.is_empty() {
+            next_commands.push(format!(
+                "cd {bundle_dir} && terraform init && terraform plan -out=tfplan && terraform apply tfplan"
+            ));
+        }
+        next_commands.push(format!(
+            "kubectl apply -f {bundle_dir}/observer_manifests.yaml"
+        ));
+
+        execution_summary = json!({
+            "approval_id": approval_id,
+            "status": if is_stopped { "bundle_ready_cluster_stopped" } else { "bundle_ready_to_apply" },
+            "approved_by": actor,
+            "executor_id": EXECUTOR_IDENTITY,
+            "approver_executor_separated": actor != EXECUTOR_IDENTITY,
+            "approval_mode": "single_operator_owner_immediate",
+            "approval_reason": owner_reason,
+            "bundle_dir": bundle_dir,
+            "files_written": files_written,
+            "plan_digest": plan.plan_digest,
+            "manifest_digest": plan.observer_bundle.manifest_digest,
+            "ready_for_cluster_apply": plan.ready_for_cluster_apply && !is_stopped,
+            "cluster_power_state": power_state,
+            "preflight_notes": preflight_notes,
+            "next_commands": next_commands,
+        });
+    }
+
+    if req.submit_hil_approval || req.immediate_owner_approve {
         let plan_json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
         match db
             .execute_audited_kv_mutation(
@@ -493,12 +711,17 @@ pub async fn configure_and_submit_private_aks_hil(
         {
             Ok(_) => {
                 plan_persisted = true;
+                let hil_action = if req.immediate_owner_approve {
+                    "hil.aks_observer.owner_immediate_approve"
+                } else {
+                    "hil.aks_observer.submit"
+                };
                 match db
                     .execute_audited_kv_mutation(
                         &hil_key,
                         &hil_payload.to_string(),
                         actor,
-                        "hil.aks_observer.submit",
+                        hil_action,
                         &format!("hil-{short_digest}"),
                     )
                     .await
@@ -510,6 +733,25 @@ pub async fn configure_and_submit_private_aks_hil(
                         persist_notice = Some(err);
                     }
                 }
+                if req.immediate_owner_approve && !execution_summary.is_null() {
+                    match db
+                        .execute_audited_kv_mutation(
+                            &exec_key,
+                            &execution_summary.to_string(),
+                            EXECUTOR_IDENTITY,
+                            "aks_observer.bundle.prepare_execute",
+                            &format!("exec-{short_digest}"),
+                        )
+                        .await
+                    {
+                        Ok(_) => {
+                            execution_persisted = true;
+                        }
+                        Err(err) => {
+                            persist_notice = Some(err);
+                        }
+                    }
+                }
             }
             Err(err) => {
                 persist_notice = Some(err);
@@ -519,12 +761,15 @@ pub async fn configure_and_submit_private_aks_hil(
 
     Ok(json!({
         "configured": true,
+        "immediate_owner_approved": req.immediate_owner_approve,
         "plan_persisted": plan_persisted,
         "hil_persisted": hil_persisted,
+        "execution_persisted": execution_persisted,
         "persist_notice": persist_notice,
         "hil_key": hil_key,
         "approval_id": approval_id,
         "hil_queue_url": "/operations/hil-queue",
+        "execution": execution_summary,
         "plan": plan,
         "hil_ticket": hil_payload,
         "execution_authority": false,
