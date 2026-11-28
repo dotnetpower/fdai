@@ -436,7 +436,18 @@ pub fn register_candidate_for_governance_workbench(
     {
         return Err("invalid_candidate_identifier");
     }
-    if !candidate.eligible_for_shadow_promotion {
+    if created_at_ms <= 0 {
+        return Err("invalid_created_at_ms");
+    }
+    if candidate.structural_pattern.trim().is_empty() || candidate.structural_pattern.len() > 512 {
+        return Err("invalid_structural_pattern");
+    }
+    if !candidate.eligible_for_shadow_promotion
+        || candidate.backtest_samples < 23
+        || candidate.backtest_precision_bps < 9000
+        || candidate.backtest_precision_bps > 10_000
+        || candidate.backtest_false_positive_bps >= 100
+    {
         return Err("candidate_backtest_gate_not_met");
     }
     if !candidate.requires_hil_approval {

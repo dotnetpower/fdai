@@ -6,10 +6,11 @@
 //! and `not-measured` (never fabricating `0` when offline/uncollected) semantics.
 
 use axum::{
-    extract::{Path as AxumPath, RawQuery, State},
+    extract::{DefaultBodyLimit, Path as AxumPath, RawQuery, State},
+    handler::Handler,
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use serde_json::{json, Value};
@@ -17,6 +18,81 @@ use serde_json::{json, Value};
 const MAX_AUTH_HEADER_BYTES: usize = 4096;
 const MAX_RAW_QUERY_BYTES: usize = 2048;
 const MAX_QUERY_PAIRS: usize = 16;
+const MAX_GOVERNANCE_WRITE_BODY_BYTES: usize = 64 * 1024;
+const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
+
+fn governance_error_payload(code: &str, message: &str) -> Value {
+    json!({
+        "code": code,
+        "message": message
+    })
+}
+
+/// Fail-closed authentication check for governance write routes (`GOV-RT-01`).
+/// Requires a non-empty validated `Authorization` or `x-fdai-operator-token` header.
+fn require_governance_mutation_auth(headers: &HeaderMap) -> Result<String, (StatusCode, Value)> {
+    if let Err(msg) = validate_auth_header_strict(headers) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            governance_error_payload("invalid_authorization_header", msg),
+        ));
+    }
+    let has_bearer = extract_auth(headers).is_some();
+    let has_op_token = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty() && s.len() <= MAX_AUTH_HEADER_BYTES && !s.chars().any(char::is_control));
+    if !has_bearer && !has_op_token {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            governance_error_payload(
+                "unauthorized_mutation_caller",
+                "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.",
+            ),
+        ));
+    }
+    let actor = headers
+        .get("x-fdai-actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 120
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'))
+        })
+        .unwrap_or("authenticated-console-operator")
+        .to_string();
+    Ok(actor)
+}
+
+fn should_fetch_live_shield_outcomes(
+    params: &HashMap<String, String>,
+    rule_id: Option<&str>,
+) -> bool {
+    if let Some(rid) = rule_id {
+        return rid.trim().to_ascii_lowercase().starts_with("sub-shield.")
+            || gov_repo::find_subscription_shield_rule(rid).is_some();
+    }
+    if let Some(cat) = params.get("category") {
+        let c = cat.trim().to_ascii_lowercase();
+        if !c.is_empty() && c != "all" && c != "security" && c != "보안" {
+            return false;
+        }
+    }
+    if let Some(fw) = params.get("framework").or_else(|| params.get("source")) {
+        let f = fw.trim().to_ascii_lowercase();
+        if !f.is_empty()
+            && f != "all"
+            && !f.contains("subscription-shield")
+            && !f.contains("subscription_shield")
+        {
+            return false;
+        }
+    }
+    true
+}
 
 fn is_mandatory_rule_severity(severity: &str) -> bool {
     let norm = severity.trim().to_ascii_lowercase();
@@ -301,15 +377,26 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/exemptions",
-            get(api_governance_exemptions_list).post(api_governance_exemptions_create),
+            get(api_governance_exemptions_list).post(
+                api_governance_exemptions_create
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
+            "/api/v4/governance/exemptions/{exemption_id}",
+            delete(api_governance_exemptions_revoke),
         )
         .route(
             "/api/v4/governance/rules/candidates",
-            get(api_governance_rule_candidates_list).post(api_governance_rule_candidates_register),
+            get(api_governance_rule_candidates_list).post(
+                api_governance_rule_candidates_register
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/rules/candidates/{candidate_id}/promote",
-            post(api_governance_rule_candidates_promote),
+            post(api_governance_rule_candidates_promote)
+                .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
         )
         .route(
             "/api/v4/governance/ontology/graph",
@@ -795,7 +882,11 @@ async fn api_governance_rules(
     );
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
-    let live_outcomes = fetch_live_shield_outcomes(&state, &headers).await;
+    let live_outcomes = if should_fetch_live_shield_outcomes(&params, None) {
+        fetch_live_shield_outcomes(&state, &headers).await
+    } else {
+        None
+    };
     proxy_governance_get_or_db(
         &state,
         &headers,
@@ -861,7 +952,12 @@ async fn api_governance_rule_detail(
             json!({"error": "유효하지 않은 규칙 ID 형식입니다."}),
         );
     }
-    let live_outcomes = fetch_live_shield_outcomes(&state, &headers).await;
+    let empty_params = HashMap::new();
+    let live_outcomes = if should_fetch_live_shield_outcomes(&empty_params, Some(trimmed)) {
+        fetch_live_shield_outcomes(&state, &headers).await
+    } else {
+        None
+    };
     let data =
         gov_repo::fetch_rule_detail_with_outcomes(&state.db, trimmed, live_outcomes.as_ref()).await;
     let mstate = data
@@ -879,12 +975,87 @@ async fn api_governance_rule_detail(
     )
 }
 
+async fn sync_exemption_to_core_gateway(
+    state: &AppState,
+    headers: &HeaderMap,
+    sync_payload: Value,
+) -> Result<&'static str, (StatusCode, Value)> {
+    let auth = extract_auth(headers);
+    let op_token = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = op_token {
+        extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
+    }
+
+    // Direct Core Control Plane sync when FDAI_CORE_URL is configured; otherwise forward via upstream.
+    let sync_outcome = if let Ok(core_base) = std::env::var("FDAI_CORE_URL") {
+        let trimmed_base = core_base.trim().trim_end_matches('/');
+        if trimmed_base.starts_with("http://") || trimmed_base.starts_with("https://") {
+            let core_client = crate::upstream::UpstreamClient::new(trimmed_base.to_string());
+            core_client
+                .post_json_with_headers(
+                    "/api/v1/security/subscription-shield/exemptions/sync",
+                    sync_payload,
+                    auth,
+                    &extra_hdrs,
+                )
+                .await
+        } else {
+            state
+                .upstream
+                .post_json_with_headers(
+                    "/api/v1/security/subscription-shield/exemptions/sync",
+                    sync_payload,
+                    auth,
+                    &extra_hdrs,
+                )
+                .await
+        }
+    } else {
+        state
+            .upstream
+            .post_json_with_headers(
+                "/api/v1/security/subscription-shield/exemptions/sync",
+                sync_payload,
+                auth,
+                &extra_hdrs,
+            )
+            .await
+    };
+    if sync_outcome.reachable {
+        if (200..300).contains(&sync_outcome.status) {
+            return Ok("synced");
+        }
+        if matches!(sync_outcome.status, 400 | 401 | 403 | 409) {
+            let st = StatusCode::from_u16(sync_outcome.status).unwrap_or(StatusCode::CONFLICT);
+            return Err((
+                st,
+                sync_outcome.payload.unwrap_or_else(|| {
+                    governance_error_payload(
+                        "locked_constitutional_floor",
+                        "upstream core-control-plane rejected exemption sync",
+                    )
+                }),
+            ));
+        }
+    }
+    Ok("pending_async_sync")
+}
+
 async fn api_governance_exemptions_list(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(msg) = validate_auth_header_strict(&headers) {
-        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": governance_error_payload("invalid_authorization_header", msg) }),
+        );
     }
     let data = gov_repo::list_governance_exemptions(&state.db).await;
     let mstate = data
@@ -907,47 +1078,60 @@ async fn api_governance_exemptions_create(
     headers: HeaderMap,
     Json(req): Json<gov_repo::GovernanceExemptionCreateReq>,
 ) -> Response {
-    if let Err(msg) = validate_auth_header_strict(&headers) {
-        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
-    }
-    let idem = mutation_idempotency_key(&headers, &format!("gov-ex-{}", req.exemption_id.trim()));
-    match gov_repo::create_governance_exemption(&state.db, &req, "console-v4-operator", &idem).await
-    {
-        Ok(val) => {
-            let auth = extract_auth(&headers);
-            let sync_payload = val.get("sync_payload").cloned().unwrap_or_else(|| json!({}));
-            let sync_outcome = state
-                .upstream
-                .post_json(
-                    "/api/v1/security/subscription-shield/exemptions/sync",
-                    sync_payload,
-                    auth,
-                )
-                .await;
-            if sync_outcome.reachable && sync_outcome.status == 409 {
-                return json_no_store_status(
-                    StatusCode::CONFLICT,
-                    json!({
-                        "domain": "governance",
-                        "endpoint": "/api/v4/governance/exemptions",
-                        "error": sync_outcome.payload.unwrap_or_else(|| json!({
-                            "code": "locked_constitutional_floor",
-                            "message": "upstream core-control-plane rejected exemption for locked rule"
-                        }))
-                    }),
-                );
-            }
-            let core_synced = sync_outcome.reachable && (200..300).contains(&sync_outcome.status);
-            json_no_store_status(
-                StatusCode::OK,
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
                 json!({
                     "domain": "governance",
                     "endpoint": "/api/v4/governance/exemptions",
-                    "core_synced": core_synced,
-                    "data": val
+                    "error": err_val
                 }),
-            )
+            );
         }
+    };
+    let (_, _, sync_payload) = match gov_repo::validate_governance_exemption_request(&req) {
+        Ok(v) => v,
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let core_sync_status = match sync_exemption_to_core_gateway(&state, &headers, sync_payload).await
+    {
+        Ok(st) => st,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "core_sync_status": "upstream_rejected",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-ex-{}", req.exemption_id.trim()));
+    match gov_repo::create_governance_exemption(&state.db, &req, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/exemptions",
+                "core_synced": core_sync_status == "synced",
+                "core_sync_status": core_sync_status,
+                "data": val
+            }),
+        ),
         Err((code, err_val)) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
             json_no_store_status(
@@ -962,12 +1146,57 @@ async fn api_governance_exemptions_create(
     }
 }
 
+async fn api_governance_exemptions_revoke(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(exemption_id): AxumPath<String>,
+) -> Response {
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-ex-rev-{}", exemption_id.trim()));
+    match gov_repo::revoke_governance_exemption(&state.db, &exemption_id, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "domain": "governance",
+                "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "error": err_val
+                }),
+            )
+        }
+    }
+}
+
 async fn api_governance_rule_candidates_list(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(msg) = validate_auth_header_strict(&headers) {
-        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": governance_error_payload("invalid_authorization_header", msg) }),
+        );
     }
     let data = gov_repo::list_candidate_rules(&state.db).await;
     let mstate = data
@@ -990,11 +1219,21 @@ async fn api_governance_rule_candidates_register(
     headers: HeaderMap,
     Json(req): Json<gov_repo::CandidateRuleCreateReq>,
 ) -> Response {
-    if let Err(msg) = validate_auth_header_strict(&headers) {
-        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
-    }
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/rules/candidates",
+                    "error": err_val
+                }),
+            );
+        }
+    };
     let idem = mutation_idempotency_key(&headers, &format!("gov-cand-{}", req.candidate_id.trim()));
-    match gov_repo::register_candidate_rule(&state.db, &req, "norns-mimir-pipeline", &idem).await {
+    match gov_repo::register_candidate_rule(&state.db, &req, &actor, &idem).await {
         Ok(val) => json_no_store_status(
             StatusCode::CREATED,
             json!({
@@ -1023,20 +1262,32 @@ async fn api_governance_rule_candidates_promote(
     AxumPath(candidate_id): AxumPath<String>,
     Json(req): Json<gov_repo::CandidateRulePromoteReq>,
 ) -> Response {
-    if let Err(msg) = validate_auth_header_strict(&headers) {
-        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
-    }
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/rules/candidates/{}/promote", candidate_id.trim()),
+                    "error": err_val
+                }),
+            );
+        }
+    };
     let trimmed = candidate_id.trim();
     if !is_safe_rule_id(trimmed) {
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
-            json!({"error": "유효하지 않은 후보 규칙 ID입니다."}),
+            json!({
+                "domain": "governance",
+                "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                "error": governance_error_payload("invalid_candidate_id", "유효하지 않은 후보 규칙 ID입니다.")
+            }),
         );
     }
     let idem = mutation_idempotency_key(&headers, &format!("gov-cand-prom-{trimmed}"));
-    match gov_repo::promote_candidate_rule(&state.db, trimmed, &req, "var-hil-reviewer", &idem)
-        .await
-    {
+    match gov_repo::promote_candidate_rule(&state.db, trimmed, &req, &actor, &idem).await {
         Ok(val) => json_no_store_status(
             StatusCode::OK,
             json!({
@@ -3501,17 +3752,40 @@ mod tests {
         );
         assert_eq!(off_detail.pointer("/rule/findings_24h"), Some(&Value::Null));
 
-        // Stage 3 [P1 Exemptions + 409 Lock]:
+        // Stage 3 [P1 Exemptions + 409 Lock + Red-Team Auth/Wildcard/Revoke Hardening]:
         let now_real_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         let valid_future_expiry = now_real_ms.saturating_add(7 * 24 * 60 * 60 * 1000);
+
+        // 3.0 GOV-RT-01: Unauthenticated POST MUST return 401 unauthorized_mutation_caller
+        let req_ex_unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-unauth",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "sub-prod-01",
+                    "target_node_id": "aks-prod-01",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Unauthenticated attempt"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_unauth) = app.clone().oneshot(req_ex_unauth).await;
+        assert_eq!(resp_unauth.status(), StatusCode::UNAUTHORIZED);
 
         // 3a. Locked mandatory rule (`sub-shield.ap-13`) MUST return HTTP 409 locked_constitutional_floor
         let req_ex_locked = Request::builder()
             .method("POST")
             .uri("/api/v4/governance/exemptions")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
             .body(Body::from(
                 json!({
                     "exemption_id": "ex-locked-attempt",
@@ -3539,6 +3813,7 @@ mod tests {
             .method("POST")
             .uri("/api/v4/governance/exemptions")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
             .body(Body::from(
                 json!({
                     "exemption_id": "ex-spoof-clock",
@@ -3556,11 +3831,35 @@ mod tests {
         let Ok(resp_spoof) = app.clone().oneshot(req_ex_spoof_clock).await;
         assert_eq!(resp_spoof.status(), StatusCode::BAD_REQUEST);
 
+        // 3b2. GOV-RT-04: Wildcard subscription or target node MUST be rejected with 400 wildcard_exemption_forbidden
+        let req_ex_wc = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-wc-attempt",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "*",
+                    "target_node_id": "*",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Wildcard suppression attempt"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_wc) = app.clone().oneshot(req_ex_wc).await;
+        assert_eq!(resp_wc.status(), StatusCode::BAD_REQUEST);
+
         // 3c. Exemption-allowed rule (`sub-shield.ap-04`) succeeds & forwards sync to core-control-plane
         let req_ex_ok = Request::builder()
             .method("POST")
             .uri("/api/v4/governance/exemptions")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
             .body(Body::from(
                 json!({
                     "exemption_id": "ex-var-ok-04",
@@ -3580,12 +3879,23 @@ mod tests {
             .map_err(|e| format!("json err: {e}"))?;
         assert_eq!(ex_ok_json.get("core_synced"), Some(&Value::Bool(true)));
 
+        // 3d. GOV-RT-17: Emergency kill-switch DELETE /api/v4/governance/exemptions/{id}
+        let req_ex_rev = Request::builder()
+            .method("DELETE")
+            .uri("/api/v4/governance/exemptions/ex-var-ok-04")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::empty())
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_ex_rev) = app.clone().oneshot(req_ex_rev).await;
+        assert_eq!(resp_ex_rev.status(), StatusCode::OK);
+
         // Stage 4 [P1 Self-Evolving Candidate Promotion Closed-Loop]:
         // 4a. Failed backtest rejected with 409
         let req_cand_bad = Request::builder()
             .method("POST")
             .uri("/api/v4/governance/rules/candidates")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
             .body(Body::from(
                 json!({
                     "candidate_id": "rc-unknown-bad",
@@ -3609,6 +3919,7 @@ mod tests {
             .method("POST")
             .uri("/api/v4/governance/rules/candidates")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
             .body(Body::from(
                 json!({
                     "candidate_id": "rc-unknown-ep-2026-01",
@@ -3627,11 +3938,33 @@ mod tests {
         let Ok(resp_cand_ok) = app.clone().oneshot(req_cand_ok).await;
         assert_eq!(resp_cand_ok.status(), StatusCode::CREATED);
 
-        // 4c. Direct enforce without shadow_verified rejected with 409; with shadow_verified=true succeeds
+        // 4c. GOV-RT-02: Self-approval (actor == approved_by) MUST be rejected with 403
+        let req_prom_self = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "var-lead@corp")
+            .body(Body::from(
+                json!({
+                    "approved_by": "var-lead@corp",
+                    "var_approval_id": "VAR-2026-001",
+                    "target_mode": "enforce",
+                    "shadow_verified": true
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_prom_self) = app.clone().oneshot(req_prom_self).await;
+        assert_eq!(resp_prom_self.status(), StatusCode::FORBIDDEN);
+
+        // 4d. Direct enforce without shadow_verified rejected with 409; with shadow_verified=true + distinct Var approver succeeds
         let req_prom_deny = Request::builder()
             .method("POST")
             .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
             .body(Body::from(
                 json!({
                     "approved_by": "var-lead@corp",
@@ -3649,6 +3982,8 @@ mod tests {
             .method("POST")
             .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
             .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
             .body(Body::from(
                 json!({
                     "approved_by": "var-lead@corp",

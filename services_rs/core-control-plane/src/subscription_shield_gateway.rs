@@ -24,7 +24,7 @@ use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use fdai_http_runtime::hub_security::constant_time_eq_str;
@@ -216,6 +216,24 @@ pub struct GovernanceExemptionSyncRequest {
     pub now_ms: Option<i64>,
 }
 
+fn is_valid_var_approval_id(raw: &str) -> bool {
+    let s = raw.trim();
+    is_safe_governance_token(s)
+        && s.len() >= 6
+        && s.len() <= 64
+        && (s.starts_with("VAR-") || s.starts_with("APR-"))
+}
+
+fn is_wildcard_target(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    s.is_empty()
+        || s == "*"
+        || s == "all"
+        || s == "%"
+        || s.contains('*')
+        || s.contains('%')
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CandidateRuleRegisterRequest {
     pub episode_id: String,
@@ -224,7 +242,7 @@ pub struct CandidateRuleRegisterRequest {
     pub replay_true_positives: usize,
     pub replay_false_positives: usize,
     pub replay_total_benign: usize,
-    #[serde(default)]
+    #[serde(skip_deserializing)]
     pub created_at_ms: Option<i64>,
 }
 
@@ -235,7 +253,7 @@ pub struct CandidateRulePromoteRequest {
     pub target_mode: String,
     #[serde(default)]
     pub shadow_verified: bool,
-    #[serde(default)]
+    #[serde(skip_deserializing)]
     pub promoted_at_ms: Option<i64>,
 }
 
@@ -1082,22 +1100,26 @@ async fn handle_taint_check(
 
 impl SubscriptionShieldGatewayState {
     /// Synchronizes a Var-approved time-bounded governance exemption into the live shield ledger.
-    /// Fail-closed: rejects `locked_mandatory=true` rules with `StatusCode::CONFLICT`.
+    /// Fail-closed: rejects `locked_mandatory=true` rules with `StatusCode::CONFLICT` and
+    /// rejects wildcard subscriptions/targets (`wildcard_exemption_forbidden`).
     pub fn sync_governance_exemptions(
         &self,
         req: GovernanceExemptionSyncRequest,
     ) -> Result<Value, (StatusCode, &'static str)> {
         let sub_id = req.subscription_id.trim();
-        if sub_id != "*" && !is_valid_subscription_id(sub_id) {
+        let ex = &req.exemption;
+        if sub_id == "*" || is_wildcard_target(sub_id) || is_wildcard_target(&ex.target_node_id) {
+            return Err((StatusCode::BAD_REQUEST, "wildcard_exemption_forbidden"));
+        }
+        if !is_valid_subscription_id(sub_id) {
             return Err((StatusCode::BAD_REQUEST, "invalid subscription_id"));
         }
-        let ex = &req.exemption;
         if !is_safe_governance_token(&ex.exemption_id)
             || !is_safe_governance_token(&ex.signature_id)
             || !is_safe_governance_token(&ex.approved_by)
-            || ex.target_node_id.trim().is_empty()
             || ex.target_node_id.len() > 256
             || ex.rationale.trim().len() < 8
+            || ex.rationale.len() > 1024
         {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -1155,8 +1177,19 @@ impl SubscriptionShieldGatewayState {
         let Ok(mut guard) = self.ledger.write() else {
             return Err((StatusCode::INTERNAL_SERVER_ERROR, "shield ledger lock poisoned"));
         };
+        if guard.exemptions.len() >= MAX_TRACKED_SUBSCRIPTIONS
+            && !guard.exemptions.contains_key(sub_id)
+        {
+            if let Some(oldest_sub) = guard.exemptions.keys().next().cloned() {
+                guard.exemptions.remove(&oldest_sub);
+            }
+        }
         let list = guard.exemptions.entry(sub_id.to_string()).or_default();
-        list.retain(|item| item.exemption_id != normalized.exemption_id && item.expires_at_ms > now_ms);
+        list.retain(|item| {
+            item.exemption_id != normalized.exemption_id
+                && !(item.signature_id == normalized.signature_id && item.target_node_id == normalized.target_node_id)
+                && item.expires_at_ms > now_ms
+        });
         if list.len() >= MAX_EXEMPTIONS_PER_SUBSCRIPTION {
             list.remove(0);
         }
@@ -1171,6 +1204,25 @@ impl SubscriptionShieldGatewayState {
             "enforced_on_next_evaluation": true
         }))
     }
+
+    /// Emergency kill-switch revocation of a previously synced governance exemption by ID.
+    pub fn revoke_governance_exemption(&self, exemption_id: &str) -> Result<usize, (StatusCode, &'static str)> {
+        let eid = exemption_id.trim();
+        if !is_safe_governance_token(eid) {
+            return Err((StatusCode::BAD_REQUEST, "invalid exemption_id"));
+        }
+        let Ok(mut guard) = self.ledger.write() else {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "shield ledger lock poisoned"));
+        };
+        let mut removed = 0_usize;
+        for items in guard.exemptions.values_mut() {
+            let before = items.len();
+            items.retain(|item| item.exemption_id != eid);
+            removed = removed.saturating_add(before.saturating_sub(items.len()));
+        }
+        guard.exemptions.retain(|_, items| !items.is_empty());
+        Ok(removed)
+    }
 }
 
 async fn handle_list_exemptions(
@@ -1180,6 +1232,9 @@ async fn handle_list_exemptions(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     let Ok(guard) = state.ledger.read() else {
         return json_no_store(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1187,8 +1242,13 @@ async fn handle_list_exemptions(
         );
     };
     let mut all = Vec::new();
+    let mut expired_pruned: usize = 0;
     for (sub_id, items) in &guard.exemptions {
         for ex in items {
+            if ex.expires_at_ms <= now_ms {
+                expired_pruned = expired_pruned.saturating_add(1);
+                continue;
+            }
             all.push(json!({
                 "subscription_id": sub_id,
                 "exemption": ex
@@ -1198,10 +1258,37 @@ async fn handle_list_exemptions(
     json_no_store(
         StatusCode::OK,
         json!({
+            "active_only": true,
+            "expired_pruned": expired_pruned,
             "count": all.len(),
             "exemptions": all
         }),
     )
+}
+
+async fn handle_revoke_exemption(
+    State(state): State<SubscriptionShieldGatewayState>,
+    headers: HeaderMap,
+    Path(exemption_id): Path<String>,
+) -> Response {
+    if let Err((status, msg)) = state.verify_operator_token(&headers) {
+        return json_no_store(status, json!({ "error": msg }));
+    }
+    match state.revoke_governance_exemption(&exemption_id) {
+        Ok(removed) if removed > 0 => json_no_store(
+            StatusCode::OK,
+            json!({
+                "status": "revoked",
+                "exemption_id": exemption_id.trim(),
+                "removed_count": removed
+            }),
+        ),
+        Ok(_) => json_no_store(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "exemption_not_found" }),
+        ),
+        Err((status, msg)) => json_no_store(status, json!({ "error": msg })),
+    }
 }
 
 async fn handle_sync_exemptions(
@@ -1332,11 +1419,11 @@ async fn handle_promote_rule_candidate(
     }
     if !is_safe_governance_token(&candidate_id)
         || !is_safe_governance_token(&req.approved_by)
-        || !is_safe_governance_token(&req.var_approval_id)
+        || !is_valid_var_approval_id(&req.var_approval_id)
     {
         return json_no_store(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "approved_by and var_approval_id are required safe tokens" }),
+            json!({ "error": "approved_by and VAR-/APR- var_approval_id are required safe tokens" }),
         );
     }
     let target_mode = req.target_mode.trim().to_ascii_lowercase();
@@ -1424,6 +1511,10 @@ pub fn build_subscription_shield_routes(state: SubscriptionShieldGatewayState) -
         .route(
             "/api/v1/security/subscription-shield/exemptions/sync",
             post(handle_sync_exemptions),
+        )
+        .route(
+            "/api/v1/security/subscription-shield/exemptions/{exemption_id}",
+            delete(handle_revoke_exemption),
         )
         .route(
             "/api/v1/security/subscription-shield/rule-candidates",
@@ -1730,6 +1821,89 @@ mod tests {
             ),
             Err("candidate_backtest_gate_not_met")
         );
+
+        // Wildcard exemption & emergency revoke kill-switch checks (GOV-RT-04, GOV-RT-17)
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok")));
+        let wc_req = GovernanceExemptionSyncRequest {
+            subscription_id: String::from("*"),
+            rule_id: Some(String::from("sub-shield.ap-04")),
+            exemption: SecurityExemption {
+                exemption_id: String::from("ex-wc"),
+                signature_id: String::from("AP-04"),
+                target_node_id: String::from("*"),
+                expires_at_ms: 1_750_500_000_000,
+                approved_by: String::from("var-owner@corp"),
+                rationale: String::from("Attempting global wildcard bypass"),
+            },
+            now_ms: Some(1_750_000_000_000),
+        };
+        assert_eq!(
+            state.sync_governance_exemptions(wc_req),
+            Err((StatusCode::BAD_REQUEST, "wildcard_exemption_forbidden"))
+        );
+
+        let ok_req = GovernanceExemptionSyncRequest {
+            subscription_id: String::from("sub-customer-prod-01"),
+            rule_id: Some(String::from("sub-shield.ap-04")),
+            exemption: SecurityExemption {
+                exemption_id: String::from("ex-revoke-me"),
+                signature_id: String::from("AP-04"),
+                target_node_id: String::from("aks-prod-01"),
+                expires_at_ms: 1_750_500_000_000,
+                approved_by: String::from("var-owner@corp"),
+                rationale: String::from("Valid maintenance exemption to be revoked"),
+            },
+            now_ms: Some(1_750_000_000_000),
+        };
+        assert!(state.sync_governance_exemptions(ok_req).is_ok());
+        assert_eq!(state.revoke_governance_exemption("ex-revoke-me"), Ok(1));
+        assert_eq!(state.revoke_governance_exemption("ex-revoke-me"), Ok(0));
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_governance_rules_match_revision_identities_and_ruleset() -> Result<(), String> {
+        let policies = embedded_security_rule_policies();
+        assert_eq!(policies.len(), 35);
+        assert_eq!(policies.iter().filter(|p| p.locked_mandatory).count(), 16);
+        assert_eq!(policies.iter().filter(|p| p.exemption_allowed).count(), 19);
+
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .ok_or_else(|| String::from("missing repo root"))?
+            .to_path_buf();
+        let ruleset_yaml = std::fs::read_to_string(
+            repo_root.join("rule-catalog/rule-sets/subscription-security-ironclad.yaml"),
+        )
+        .map_err(|e| e.to_string())?;
+        let rev_raw = std::fs::read_to_string(
+            repo_root.join("rule-catalog/rule-revision-identities.json"),
+        )
+        .map_err(|e| e.to_string())?;
+        let rev_doc: Value = fdai_http_runtime::serde_json::from_str(&rev_raw)
+            .map_err(|e| e.to_string())?;
+        let revisions = rev_doc
+            .get("revisions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| String::from("missing revisions array"))?;
+        for p in policies {
+            assert!(
+                ruleset_yaml.contains(&format!("rule_id: {}", p.rule_id)),
+                "rule `{}` missing from ironclad ruleset",
+                p.rule_id
+            );
+            assert!(
+                revisions.iter().any(|r| {
+                    r.get("rule_id").and_then(Value::as_str) == Some(p.rule_id.as_str())
+                        && r.get("revision_digest")
+                            .and_then(Value::as_str)
+                            .is_some_and(|d| d.starts_with("sha256:") && d.len() == 71)
+                }),
+                "rule `{}` missing valid sha256 revision_digest in rule-revision-identities.json",
+                p.rule_id
+            );
+        }
         Ok(())
     }
 }

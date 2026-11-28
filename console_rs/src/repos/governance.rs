@@ -1770,9 +1770,13 @@ pub fn load_subscription_security_operational_rules() -> &'static [SubscriptionS
 pub fn find_subscription_shield_rule(
     rule_id: &str,
 ) -> Option<&'static SubscriptionShieldOperationalRule> {
+    let key = rule_id.trim();
+    if key.is_empty() {
+        return None;
+    }
     load_subscription_security_operational_rules()
         .iter()
-        .find(|r| r.id.eq_ignore_ascii_case(rule_id) || r.signature_id.eq_ignore_ascii_case(rule_id))
+        .find(|r| r.id.eq_ignore_ascii_case(key) || r.signature_id.eq_ignore_ascii_case(key))
 }
 
 pub fn is_subscription_shield_locked_rule(rule_id: &str) -> bool {
@@ -1897,7 +1901,8 @@ pub fn parse_operator_shield_outcomes(
     let global_obs = payload
         .get("observed_at_ms")
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(0);
 
     if global_evaluated {
         for r in load_subscription_security_operational_rules() {
@@ -1935,14 +1940,15 @@ pub fn parse_operator_shield_outcomes(
                 arr.iter()
                     .filter_map(Value::as_str)
                     .take(5)
-                    .map(String::from)
+                    .map(|s| utf8_truncate(s, 256))
                     .collect()
             })
             .unwrap_or_default();
         let observed_at_ms = val
             .get("observed_at_ms")
             .and_then(Value::as_i64)
-            .unwrap_or(global_obs);
+            .unwrap_or(global_obs)
+            .max(0);
         out.insert(
             sig_id.clone(),
             SubscriptionShieldLiveRuleOutcome {
@@ -2021,7 +2027,7 @@ fn render_subscription_shield_rule_json(
                 "abstained": o.abstained,
                 "total_evaluated": o.total_evaluated,
                 "sample_violated_resources": o.sample_violated_resources,
-                "observed_at_ms": o.observed_at_ms
+                "observed_at_ms": o.observed_at_ms.max(0)
             }),
             json!(o.violated),
         ),
@@ -2445,7 +2451,21 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
         .unwrap_or(page_q.rows.len() as i64)
         .max(0) as u64;
-    let filtered_total = db_filtered_total.saturating_add(sub_shield_matched_cnt);
+    let cand_list: Vec<Value> =
+        if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate")) {
+            let cand_doc = list_candidate_rules(db).await;
+            cand_doc
+                .get("candidates")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+    let candidate_matched_cnt = cand_list.len() as u64;
+    let filtered_total = db_filtered_total
+        .saturating_add(sub_shield_matched_cnt)
+        .saturating_add(candidate_matched_cnt);
 
     let mut rules = Vec::with_capacity(lim);
     if off < sub_shield_matched.len() {
@@ -2457,17 +2477,13 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             ));
         }
     }
-    if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate"))
-        && rules.len() < lim
-    {
-        let cand_doc = list_candidate_rules(db).await;
-        if let Some(cands) = cand_doc.get("candidates").and_then(Value::as_array) {
-            for c in cands {
-                if rules.len() >= lim {
-                    break;
-                }
-                rules.push(c.clone());
+    if rules.len() < lim {
+        let cand_skip = off.saturating_sub(sub_shield_matched.len());
+        for c in cand_list.iter().skip(cand_skip) {
+            if rules.len() >= lim {
+                break;
             }
+            rules.push(c.clone());
         }
     }
     let remaining_slots = lim.saturating_sub(rules.len());
@@ -2675,6 +2691,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             "by_origin": {
                 "active": enabled_total,
                 "collected": disabled_total,
+                "candidate": candidate_matched_cnt,
                 "raw_active": origin_active_raw,
                 "raw_collected": origin_collected_raw
             },
@@ -3012,6 +3029,42 @@ pub async fn enforce_mandatory_rules(
 }
 
 const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+const MIN_CANDIDATE_BACKTEST_SAMPLES: usize = 23;
+const MAX_GOVERNANCE_TEXT_BYTES: usize = 1024;
+const MAX_STRUCTURAL_PATTERN_BYTES: usize = 512;
+
+fn has_forbidden_control_chars(raw: &str) -> bool {
+    raw.chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
+fn is_wildcard_exemption_scope(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    s.is_empty()
+        || s == "*"
+        || s == "all"
+        || s == "%"
+        || s.contains('*')
+        || s.contains('%')
+}
+
+fn is_strict_candidate_id(raw: &str) -> bool {
+    let s = raw.trim();
+    s.starts_with("rc-")
+        && s.len() >= 6
+        && s.len() <= 96
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn is_valid_var_approval_id(raw: &str) -> bool {
+    let s = raw.trim();
+    is_safe_governance_token(s)
+        && s.len() >= 6
+        && s.len() <= 64
+        && (s.starts_with("VAR-") || s.starts_with("APR-"))
+}
 
 fn is_safe_governance_token(raw: &str) -> bool {
     let s = raw.trim();
@@ -3035,29 +3088,42 @@ pub struct GovernanceExemptionCreateReq {
     pub now_ms: Option<i64>,
 }
 
-/// Validates and persists a time-bounded `Var`-approved governance exemption in `state_kv`.
-/// Fail-closed: rejects `locked_mandatory=true` rules with `409 locked_constitutional_floor`.
-pub async fn create_governance_exemption(
-    db: &DbHandle,
+/// Validates a time-bounded `Var`-approved governance exemption request without mutating storage.
+/// Fail-closed: rejects wildcard scope/targets (`wildcard_exemption_forbidden`),
+/// oversized/control-char text, and `locked_mandatory=true` rules (`409 locked_constitutional_floor`).
+pub fn validate_governance_exemption_request(
     req: &GovernanceExemptionCreateReq,
-    actor: &str,
-    idempotency_key: &str,
-) -> Result<Value, (u16, Value)> {
+) -> Result<(String, String, Value), (u16, Value)> {
     let rule_id = req.rule_id.trim();
+    if is_wildcard_exemption_scope(&req.subscription_id)
+        || is_wildcard_exemption_scope(&req.target_node_id)
+    {
+        return Err((
+            400,
+            json!({
+                "error": "wildcard_exemption_forbidden",
+                "code": "wildcard_exemption_forbidden",
+                "message": "와일드카드(*) 구독 또는 전역 대상 노드에 대한 일괄 예외는 허용되지 않습니다."
+            }),
+        ));
+    }
     if !is_safe_governance_token(&req.exemption_id)
         || !is_safe_governance_token(rule_id)
         || !is_safe_governance_token(&req.approved_by)
-        || (req.subscription_id.trim() != "*" && !is_safe_governance_token(&req.subscription_id))
+        || !is_safe_governance_token(&req.subscription_id)
         || req.target_node_id.trim().is_empty()
         || req.target_node_id.len() > 256
         || req.rationale.trim().len() < 8
+        || req.rationale.len() > MAX_GOVERNANCE_TEXT_BYTES
+        || has_forbidden_control_chars(&req.rationale)
+        || has_forbidden_control_chars(&req.target_node_id)
     {
         return Err((
             400,
             json!({
                 "error": "invalid_exemption_request",
                 "code": "invalid_exemption_request",
-                "message": "예외 ID, 규칙 ID, 대상 노드, Var 승인자 및 사유(8자 이상)가 모두 필요합니다."
+                "message": "예외 ID, 규칙 ID, 정확한 구독/대상 노드, Var 승인자 및 사유(8~1024자, 제어문자 금지)가 필요합니다."
             }),
         ));
     }
@@ -3125,17 +3191,31 @@ pub async fn create_governance_exemption(
             "expires_at_ms": req.expires_at_ms,
             "approved_by": req.approved_by.trim(),
             "rationale": req.rationale.trim()
-        },
-        "now_ms": now_ms
+        }
     });
+    Ok((
+        shield_rule.id.clone(),
+        shield_rule.signature_id.clone(),
+        sync_payload,
+    ))
+}
 
+/// Validates and persists a time-bounded `Var`-approved governance exemption in `state_kv`.
+/// Fail-closed: rejects `locked_mandatory=true` rules with `409 locked_constitutional_floor`.
+pub async fn create_governance_exemption(
+    db: &DbHandle,
+    req: &GovernanceExemptionCreateReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let (rule_id, signature_id, sync_payload) = validate_governance_exemption_request(req)?;
     if !db.is_configured() || !db.mutations_allowed() {
         return Ok(json!({
             "status": "validated_pending_persistence",
             "persisted": false,
             "pg_persisted": false,
-            "rule_id": shield_rule.id,
-            "signature_id": shield_rule.signature_id,
+            "rule_id": rule_id,
+            "signature_id": signature_id,
             "sync_payload": sync_payload
         }));
     }
@@ -3155,14 +3235,71 @@ pub async fn create_governance_exemption(
             "status": "persisted",
             "persisted": true,
             "pg_persisted": true,
-            "rule_id": shield_rule.id,
-            "signature_id": shield_rule.signature_id,
+            "rule_id": rule_id,
+            "signature_id": signature_id,
             "sync_payload": sync_payload,
             "receipt": receipt
         })),
         Err(reason_code) => Err((
             503,
             db.not_measured("governance", "/api/v4/governance/exemptions", &reason_code),
+        )),
+    }
+}
+
+/// Records an audited tombstone revoking a previously created governance exemption (`GOV-RT-17`).
+pub async fn revoke_governance_exemption(
+    db: &DbHandle,
+    exemption_id: &str,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let eid = exemption_id.trim();
+    if !is_safe_governance_token(eid) {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_exemption_id",
+                "code": "invalid_exemption_id",
+                "message": "유효하지 않은 예외 ID입니다."
+            }),
+        ));
+    }
+    let tombstone = json!({
+        "schema_version": "1.0.0",
+        "exemption_id": eid,
+        "status": "revoked",
+        "revoked_by": actor
+    });
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "revoked_pending_persistence",
+            "persisted": false,
+            "exemption_id": eid,
+            "record": tombstone
+        }));
+    }
+    let kv_key = format!("operator-state:governance:exemption:{eid}");
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &tombstone.to_string(),
+            actor,
+            "governance.exemption.revoked",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "revoked",
+            "persisted": true,
+            "exemption_id": eid,
+            "record": tombstone,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured("governance", "/api/v4/governance/exemptions/revoke", &reason_code),
         )),
     }
 }
@@ -3232,21 +3369,29 @@ pub async fn register_candidate_rule(
     actor: &str,
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
-    if !is_safe_governance_token(&req.candidate_id)
+    if !is_strict_candidate_id(&req.candidate_id)
+        || find_subscription_shield_rule(&req.candidate_id).is_some()
         || !is_safe_governance_token(&req.episode_id)
         || !is_safe_governance_token(&req.invariant_id)
         || req.structural_pattern.trim().is_empty()
+        || req.structural_pattern.len() > MAX_STRUCTURAL_PATTERN_BYTES
+        || req.reason_ko.len() > MAX_GOVERNANCE_TEXT_BYTES
+        || has_forbidden_control_chars(&req.structural_pattern)
+        || has_forbidden_control_chars(&req.reason_ko)
     {
         return Err((
             400,
             json!({
                 "error": "invalid_candidate_identifier",
-                "code": "invalid_candidate_identifier"
+                "code": "invalid_candidate_identifier",
+                "message": "후보 ID는 `rc-` 접두사(6~96자)여야 하며 패턴(<=512자)·사유(<=1024자)에 제어문자를 포함할 수 없습니다."
             }),
         ));
     }
     if !req.eligible_for_shadow_promotion
+        || req.backtest_samples < MIN_CANDIDATE_BACKTEST_SAMPLES
         || req.backtest_precision_bps < 9000
+        || req.backtest_precision_bps > 10_000
         || req.backtest_false_positive_bps >= 100
     {
         return Err((
@@ -3254,7 +3399,7 @@ pub async fn register_candidate_rule(
             json!({
                 "error": "candidate_backtest_gate_not_met",
                 "code": "candidate_backtest_gate_not_met",
-                "message": "30일 백테스트 기준(정밀도 90% 이상, 오탐률 1% 미만)을 통과한 후보 규칙만 워크벤치에 등록할 수 있습니다."
+                "message": "30일 백테스트 기준(최소 23건, 정밀도 90~100%, 오탐률 1% 미만)을 통과한 후보 규칙만 워크벤치에 등록할 수 있습니다."
             }),
         ));
     }
@@ -3354,6 +3499,8 @@ pub async fn list_candidate_rules(db: &DbHandle) -> Value {
 }
 
 /// Promotes a governance candidate rule (`Shadow` -> `Enforce`) with mandatory `Var` HIL approval.
+/// Fail-closed: enforces strict `rc-` ID, distinct approver (`self_approval_forbidden`),
+/// `VAR-`/`APR-` approval format, registered candidate existence, and `shadow_active` prior state.
 pub async fn promote_candidate_rule(
     db: &DbHandle,
     candidate_id: &str,
@@ -3362,16 +3509,30 @@ pub async fn promote_candidate_rule(
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
     let cid = candidate_id.trim();
-    if !is_safe_governance_token(cid)
+    if !is_strict_candidate_id(cid)
         || !is_safe_governance_token(&req.approved_by)
-        || !is_safe_governance_token(&req.var_approval_id)
+        || !is_valid_var_approval_id(&req.var_approval_id)
+        || req
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.len() > MAX_GOVERNANCE_TEXT_BYTES || has_forbidden_control_chars(r))
     {
         return Err((
             400,
             json!({
                 "error": "invalid_promotion_approval",
                 "code": "invalid_promotion_approval",
-                "message": "후보 ID, 승인자(approved_by), Var 승인 식별자(var_approval_id)가 필요합니다."
+                "message": "유효한 `rc-` 후보 ID, 승인자(approved_by), Var 승인 식별자(`VAR-`/`APR-`)가 필요합니다."
+            }),
+        ));
+    }
+    if req.approved_by.trim().eq_ignore_ascii_case(actor.trim()) {
+        return Err((
+            403,
+            json!({
+                "error": "self_approval_forbidden",
+                "code": "self_approval_forbidden",
+                "message": "요청 실행 주체와 Var 승인 주체는 분리되어야 합니다(자가 승인 불가)."
             }),
         ));
     }
@@ -3410,6 +3571,33 @@ pub async fn promote_candidate_rule(
     } else {
         None
     };
+    if db.is_configured() {
+        let Some(ref existing) = existing_candidate else {
+            return Err((
+                404,
+                json!({
+                    "error": "candidate_not_registered_for_promotion",
+                    "code": "candidate_not_registered_for_promotion",
+                    "message": "사전 백테스트 등록되지 않은 후보는 승격할 수 없습니다."
+                }),
+            ));
+        };
+        let current_status = existing
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending_shadow_review");
+        if target_mode == "enforce" && current_status != "shadow_active" {
+            return Err((
+                409,
+                json!({
+                    "error": "shadow_active_state_required_before_enforce",
+                    "code": "shadow_active_state_required_before_enforce",
+                    "message": "후보 규칙이 shadow_active 상태를 거친 뒤에만 enforce_active로 승격할 수 있습니다.",
+                    "current_status": current_status
+                }),
+            ));
+        }
+    }
     let mut promoted = existing_candidate.unwrap_or_else(|| json!({}));
     if let Some(obj) = promoted.as_object_mut() {
         obj.insert(String::from("schema_version"), json!("1.0.0"));

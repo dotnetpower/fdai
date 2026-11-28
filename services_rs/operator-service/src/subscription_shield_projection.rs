@@ -404,6 +404,9 @@ async fn handle_rule_outcomes(
     }
 
     let mut total_resources: usize = 0;
+    let mut fresh_resources: usize = 0;
+    let mut abstained_resources: usize = 0;
+    let mut clean_subscription_count: usize = 0;
     let mut latest_observed_at_ms: i64 = 0;
     let mut any_stale = false;
     let mut violated_by_sig: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
@@ -415,6 +418,12 @@ async fn handle_rule_outcomes(
         }
         if assessment.stale_evidence_abstained {
             any_stale = true;
+            abstained_resources = abstained_resources.saturating_add(assessment.evaluated_resources);
+            continue;
+        }
+        fresh_resources = fresh_resources.saturating_add(assessment.evaluated_resources);
+        if assessment.attack_paths.is_empty() {
+            clean_subscription_count = clean_subscription_count.saturating_add(1);
         }
         for finding in &assessment.attack_paths {
             let entry = violated_by_sig
@@ -436,18 +445,14 @@ async fn handle_rule_outcomes(
 
     let mut outcomes_by_signature = fdai_http_runtime::serde_json::Map::new();
     for (sig_id, (violated, samples)) in violated_by_sig {
-        let (compliant, abstained) = if any_stale {
-            (0, total_resources)
-        } else {
-            (total_resources.saturating_sub(violated), 0)
-        };
+        let compliant = fresh_resources.saturating_sub(violated);
         outcomes_by_signature.insert(
             sig_id,
             json!({
                 "evaluated": true,
                 "violated": violated,
                 "compliant": compliant,
-                "abstained": abstained,
+                "abstained": abstained_resources,
                 "total_evaluated": total_resources,
                 "sample_violated_resources": samples,
                 "observed_at_ms": latest_observed_at_ms
@@ -461,7 +466,10 @@ async fn handle_rule_outcomes(
             "measurement_status": "measured",
             "evaluated": true,
             "subscription_count": guard.assessments.len(),
+            "clean_subscription_count": clean_subscription_count,
             "total_evaluated_resources": total_resources,
+            "fresh_evaluated_resources": fresh_resources,
+            "abstained_resources": abstained_resources,
             "stale_evidence_abstained": any_stale,
             "observed_at_ms": latest_observed_at_ms,
             "outcomes_by_signature": outcomes_by_signature

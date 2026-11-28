@@ -4985,11 +4985,14 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const railAll = document.getElementById("govRailCountAll");
       const railAct = document.getElementById("govRailCountActive");
       const railCol = document.getElementById("govRailCountCollected");
+      const railSubShield = document.getElementById("govRailCountSubShield");
+      const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesSourceMode === "live" && rulesLiveTotal == null) {
         setBadgeEl(badge, "neutral", rulesLiveStatusText || "실DB 확인 중...", true);
         if (railAll) railAll.textContent = "—";
         if (railAct) railAct.textContent = "—";
         if (railCol) railCol.textContent = "—";
+        if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "35";
         return;
       }
       setBadgeEl(
@@ -5002,10 +5005,12 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (railAll) railAll.textContent = Number(rulesLiveTotal).toLocaleString("ko-KR");
         if (railAct) railAct.textContent = Number(rulesLiveActive != null ? rulesLiveActive : enabledCnt).toLocaleString("ko-KR");
         if (railCol) railCol.textContent = Number(rulesLiveCollected != null ? rulesLiveCollected : disabledCnt).toLocaleString("ko-KR");
+        if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       } else {
         if (railAll) railAll.textContent = String(RULES.length);
         if (railAct) railAct.textContent = String(enabledCnt);
         if (railCol) railCol.textContent = String(disabledCnt);
+        if (railSubShield) railSubShield.textContent = String(subShieldLoadedCnt > 0 ? subShieldLoadedCnt : 35);
       }
     }
 
@@ -5014,7 +5019,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const rule = RULES.find((r) => r.id === ruleId);
       if (!rule || inFlightRuleToggles.has(ruleId)) return;
       if (rule.mandatoryActive && !desiredEnabled) {
-        const msg = `${rule.id} (${rule.severity}) 규칙은 Critical/High 필수 활성화 정책에 따라 비활성화할 수 없습니다.`;
+        const msg = (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor")
+          ? `${rule.id} 규칙은 헌법적 절대 잠금(locked_constitutional_floor) 대상으로 비활성화 및 예외 생성이 영구 차단됩니다.`
+          : `${rule.id} (${rule.severity}) 규칙은 Critical/High 필수 활성화 정책에 따라 비활성화할 수 없습니다.`;
         showRuleToggleToast(msg, "sec");
         const fb = document.getElementById("inspActFeedback");
         if (fb) {
@@ -5227,16 +5234,29 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const quickBtn = document.getElementById("inspQuickToggleBtn");
       const quickHint = document.getElementById("inspQuickToggleHint");
       if (quickBtn) {
-        if (rule.mandatoryActive) {
+        if (rule.origin === "candidate" || String(rule.id || "").startsWith("rc-")) {
+          quickBtn.disabled = false;
+          quickBtn.setAttribute("data-action-id", "govCandidatePromoteBtn");
+          quickBtn.textContent = "Shadow → Enforce 승격 검토 (Var HIL)";
+          quickBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
+        } else if (rule.lockedMandatory || rule.activationPolicy === "locked_constitutional_floor") {
           quickBtn.disabled = true;
-          quickBtn.textContent = "필수 활성 잠금 (비활성화 불가)";
+          quickBtn.removeAttribute("data-action-id");
+          quickBtn.textContent = "헌법적 절대 잠금 (비활성화·예외 불가)";
+          quickBtn.className = "cs-btn cs-btn-sm";
+        } else if (rule.mandatoryActive) {
+          quickBtn.disabled = true;
+          quickBtn.removeAttribute("data-action-id");
+          quickBtn.textContent = "필수 활성 잠금 (기한부 HIL 예외만 허용)";
           quickBtn.className = "cs-btn cs-btn-sm";
         } else if (rule.enabled) {
           quickBtn.disabled = false;
+          quickBtn.removeAttribute("data-action-id");
           quickBtn.textContent = "즉시 비활성화 (OFF)";
           quickBtn.className = "cs-btn cs-btn-sm";
         } else {
           quickBtn.disabled = false;
+          quickBtn.removeAttribute("data-action-id");
           quickBtn.textContent = "즉시 활성화 (ON)";
           quickBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
         }
@@ -5563,7 +5583,15 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; renderRulesTable(); } });
         if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; renderRulesTable(); } });
         if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; renderRulesTable(); } });
-        if (aVal !== "all") chips.push({ label: `활성: ${aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; renderRulesTable(); } });
+        if (aVal !== "all") {
+          const actLabelMap = {
+            enabled: "활성화됨 (ON)",
+            disabled: "비활성화됨 (OFF)",
+            mandatory: "필수 잠금 (Critical·High)",
+            locked_constitutional_floor: "절대 잠금 (16종)"
+          };
+          chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; renderRulesTable(); } });
+        }
         renderActiveFilterBar("govRuleActiveFilters", chips, () => document.getElementById("govRuleReset")?.click());
       }
 
