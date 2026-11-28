@@ -1297,6 +1297,111 @@
       min-width: 0;
     }
 
+    /* Full-width 2-row / flex-wrap header layout: prevent right button clusters from squeezing titles or clipping */
+    .page-head {
+      flex-wrap: wrap;
+      gap: 10px 16px;
+    }
+    .page-head-copy {
+      flex: 1 1 320px;
+      min-width: 0;
+    }
+    .page-head-actions {
+      flex: 0 1 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .panel-view .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px 14px;
+    }
+    .panel-view .card-head > div:first-child {
+      flex: 1 1 320px;
+      min-width: 0;
+    }
+    .panel-view .card-head .card-title,
+    .panel-view .card-head .card-desc {
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      max-width: none;
+    }
+    .panel-view .card-head > .toolbar-inline {
+      flex: 0 1 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .panel-view .chart-panel > .card-head,
+    #ovResourceWorkbench .surface-card > .card-head {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .panel-view .chart-panel > .card-head > div:first-child,
+    #ovResourceWorkbench .surface-card > .card-head > div:first-child {
+      flex: 0 0 auto;
+      width: 100%;
+    }
+    .panel-view .chart-panel > .card-head > .toolbar-inline,
+    #ovResourceWorkbench .surface-card > .card-head > .toolbar-inline {
+      width: 100%;
+      justify-content: flex-start;
+    }
+    #ovResInspector .ov-icon-row {
+      min-width: 0;
+    }
+    #ovResInspector .ov-res-chip-copy {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    #ovResInspector #ovInspName,
+    #ovResInspector #ovInspType {
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
+    .ov-dr-json-details,
+    .ov-insp-code-details {
+      margin-top: 8px;
+      min-width: 0;
+    }
+    .ov-insp-code-host,
+    .ov-dr-code-host {
+      display: grid;
+      gap: 8px;
+      padding-top: 8px;
+      min-width: 0;
+    }
+    #fdaiDrawerPanel .drawer-head.adv-drawer-head {
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+    #fdaiDrawerPanel .adv-drawer-title-block .drawer-title {
+      margin: 0;
+      font-size: 16.5px;
+      line-height: 1.38;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .adv-drawer-title-block .drawer-meta {
+      margin: 4px 0 0;
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
     /* R084 / R085: Dark mode (:root[data-theme="dark"]) surface, contrast & SVG clarity */
     :root[data-theme="dark"] .ov-res-chip,
     :root[data-theme="dark"] .ov-hex-tile,
@@ -1489,7 +1594,7 @@
       <option value="prod-data-platform">구독: prod-data-platform</option>
       <option value="sec-shared-hub">구독: sec-shared-hub</option>
     </select>
-    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
+    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-ut-title="AI 어시스턴트 질문 (조회 전용)" data-ut-body="현재 화면과 선택 스코프를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다. 리소스를 직접 변경하지 않습니다.">이 화면 질문하기</button>
   </div>
 </header>
 <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
@@ -1502,7 +1607,7 @@
     <span class="cell-mono" id="ovLivePulseMeta"></span>
   </div>
   <div class="toolbar-inline">
-    <button type="button" class="cs-btn cs-btn-sm" id="ovLiveRefreshBtn" aria-label="실시간 운영 기록 수동 새로고침">새로고침</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="ovLiveRefreshBtn" aria-label="실시간 운영 기록 수동 새로고침" data-ut-title="실시간 데이터 새로고침 (조회 전용)" data-ut-body="현재 패널의 실측 운영 원장·API 데이터를 다시 조회합니다. 시스템 상태는 변경하지 않습니다.">새로고침</button>
   </div>
 </div>
 <div class="cs-empty-state" id="ovLiveErrorCallout" role="alert" hidden>
@@ -1512,9 +1617,20 @@
   </div>
   <p class="cs-empty-state-desc" id="ovLiveErrorDesc">상위 API 또는 운영 원장에 연결할 수 없어 예제 값이나 0으로 대체하지 않고 미측정 상태로 유지합니다.</p>
   <div class="cs-empty-state-actions">
-    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveRetryBtn" aria-label="실시간 데이터 조회 다시 시도">다시 시도</button>
-    <button type="button" class="cs-btn cs-btn-sm" id="ovLiveSwitchSampleBtn" aria-label="모의 데이터 체험 모드로 전환">모의(Sample) 체험 전환</button>
-    <a class="cs-btn cs-btn-sm" href="/settings/integrations">수집기 연동 설정 →</a>
+    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveRetryBtn" aria-label="실시간 데이터 조회 다시 시도" data-ut-title="실시간 연결 재시도 (조회 전용)" data-ut-body="실시간 운영 원장 조회를 즉시 다시 요청합니다.">다시 시도</button>
+    <button type="button" class="cs-btn cs-btn-sm" id="ovLiveSwitchSampleBtn" aria-label="모의 데이터 체험 모드로 전환" data-ut-title="모의(Sample) 표시 전환 (2단계 확인)" data-ut-body="실측 DB와 격리된 예시 데이터 표시로 전환할지 확인 바를 엽니다. 운영 데이터는 변경되지 않습니다.">모의(Sample) 체험 전환</button>
+    <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-ut-title="수집기 연동 설정 이동" data-ut-body="데이터 수집기 및 연동 상태를 점검할 설정 화면으로 이동합니다.">수집기 연동 설정 →</a>
+  </div>
+  <div class="adv-inline-confirm" id="ovSampleSwitchConfirm" hidden role="region" aria-label="모의 모드 전환 안전 확인">
+    <div class="adv-inline-confirm-head">
+      <strong>모의(Sample) 체험 모드로 화면 표시를 전환할까요?</strong>
+      <span class="cs-badge tone-human">표시 전환 · 실측 DB 무변경</span>
+    </div>
+    <p style="margin:0;color:var(--cs-text-soft);line-height:1.5;">실측 원장과 완전히 격리된 예시 표본으로 화면을 전환합니다. 상단 <strong>Live</strong> 버튼으로 언제든 실측 보기로 되돌릴 수 있습니다.</p>
+    <div class="adv-inline-confirm-actions">
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovSampleConfirmApplyBtn">모의 체험 모드로 전환</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="ovSampleConfirmCancelBtn">취소 (Live 유지)</button>
+    </div>
   </div>
 </div>
 <nav class="hub-tabs" role="tablist" aria-label="전체 현황 메뉴 허브">
@@ -1584,7 +1700,7 @@
           <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="1h">1시간</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-chart-win="24h">24시간</button>
         </div>
-        <button type="button" class="cs-btn cs-btn-sm" data-chart-pause aria-pressed="false">일시정지</button>
+        <button type="button" class="cs-btn cs-btn-sm" data-chart-pause aria-pressed="false" data-ut-title="차트 갱신 일시정지 (표시만 제어)" data-ut-body="실시간 관측 차트의 화면 스크롤·갱신만 잠시 멈춥니다. 백엔드 수집과 감지는 중단되지 않습니다.">일시정지</button>
       </div>
     </div>
     <div class="legend-strip">
@@ -1605,9 +1721,9 @@
         <div class="ov-gl-zoom-hud" aria-label="시간축 확대 및 이동 제어">
           <span class="ov-gl-ctrl-hint"><kbd>Ctrl</kbd> + 스크롤 확대 · 드래그 이동</span>
           <span class="ov-gl-zoom-pill" id="ovGlZoomBadge">1.0×</span>
-          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomOut" aria-label="시간축 축소">−</button>
-          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomIn" aria-label="시간축 확대">+</button>
-          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomReset" aria-label="시간축 1배 초기화" hidden>초기화</button>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomOut" aria-label="시간축 축소" data-ut-title="시간축 축소 (조회 전용)" data-ut-body="관제 흐름 차트의 시간축 확대 배율을 한 단계 줄입니다.">−</button>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomIn" aria-label="시간축 확대" data-ut-title="시간축 확대 (조회 전용)" data-ut-body="관제 흐름 차트의 시간축을 확대해 이벤트 간격을 자세히 봅니다.">+</button>
+          <button type="button" class="ov-gl-zoom-btn" id="ovGlZoomReset" aria-label="시간축 1배 초기화" hidden data-ut-title="확대 배율 초기화 (화면 보기만 복원)" data-ut-body="차트 시간축 확대·이동 상태만 기본 1.0× 보기로 되돌립니다.">초기화</button>
         </div>
         <div class="ov-gl-loading" id="ovGlLoadingOverlay" role="status" aria-live="polite" hidden>
           <span class="ov-gl-spinner" aria-hidden="true"></span>
@@ -1813,12 +1929,12 @@
             <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="list">목록</button>
           </div>
           <div class="cs-action-menu" data-no-float-open>
-            <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false">작업 ▾</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false" data-ut-title="목록 보기 · 내보내기 작업 (조회 전용)" data-ut-body="CSV 내보내기, 그룹 펼치기/접기, 필터 초기화 등 읽기 전용 화면 도구를 엽니다.">작업 ▾</button>
             <div class="cs-action-menu-pop" role="menu" hidden>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvBtn">현재 목록 CSV 내보내기</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResExpandAllBtn">그룹 모두 펼치기</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCollapseAllBtn">그룹 모두 접기</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResResetBtn">필터 초기화</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvBtn" data-ut-title="CSV 다운로드 (조회 전용)" data-ut-body="현재 필터 조건의 리소스 목록을 CSV 파일로 내려받습니다.">현재 목록 CSV 내보내기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResExpandAllBtn" data-ut-title="모든 그룹 펼치기" data-ut-body="접혀 있는 모든 리소스 그룹 섹션을 한 번에 펼칩니다.">그룹 모두 펼치기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCollapseAllBtn" data-ut-title="모든 그룹 접기" data-ut-body="펼쳐진 모든 리소스 그룹 섹션을 한 번에 접습니다.">그룹 모두 접기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResResetBtn" data-ut-title="필터 초기화 (되돌리기 지원)" data-ut-body="구독·유형·상태·검색어 필터만 기본값으로 초기화합니다. 직후 되돌리기 버튼으로 복구할 수 있습니다.">필터 초기화</button>
             </div>
           </div>
         </div>
@@ -1867,8 +1983,8 @@
           <input type="search" class="cs-input search-input" id="ovResSearch" placeholder="리소스명, 그룹, 유형 검색..." aria-label="리소스 검색">
           <button type="button" class="search-clear" id="ovResSearchClear" aria-label="리소스 검색어 지우기" hidden>×</button>
         </div>
-        <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden>필터 0개 · 초기화 ×</button>
-        <button type="button" class="ov-active-filter-chip" id="ovResUndoResetBtn" hidden>방금 초기화함 · 되돌리기 ↩</button>
+        <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden data-ut-title="적용 중인 필터 초기화 (되돌리기 지원)" data-ut-body="현재 적용된 구독·유형·상태·검색어 필터를 모두 해제합니다. 8초 내 되돌리기 버튼으로 복구할 수 있습니다.">필터 0개 · 초기화 ×</button>
+        <button type="button" class="ov-active-filter-chip" id="ovResUndoResetBtn" hidden data-ut-title="방금 초기화한 필터 복원" data-ut-body="직전에 초기화한 리소스 필터 조건을 그대로 다시 적용합니다.">방금 초기화함 · 되돌리기 ↩</button>
       </div>
 
       <div class="ov-evidence-bar" role="status" aria-live="polite" id="ovResResultMeta" data-no-float-open>
@@ -1934,15 +2050,19 @@
       <div class="cs-subpanel">
         <div class="insp-title">관측 근거 및 다음 행동</div>
         <p class="insp-summary" id="ovInspNote">Freyr가 +5분 내 노드 풀 CPU 85% 초과를 예측했습니다. 사전 확장 제안 초안이 승인 요청에 연결되어 있습니다.</p>
+        <details class="cs-disclosure ov-insp-code-details" id="ovInspJsonDetails">
+          <summary><span>IQL 조회식 · 6축 원장 JSON</span><span class="disc-meta">읽기 전용</span></summary>
+          <div class="ov-insp-code-host" id="ovInspCodeHost"></div>
+        </details>
       </div>
       <div class="ov-stack">
-        <div class="toolbar-inline" style="justify-content:space-between">
-          <button type="button" class="cs-btn cs-btn-sm" id="ovInspOpenDrawerBtn" data-drawer-title="prod-aks-02" data-drawer-meta="리소스 현황 · 6축 기록 상태" data-drawer-body="선택한 리소스의 6축 기록 상태와 관측 근거를 확인합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지 관계도 열기 →">상세 드로어</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="ovInspCopyLinkBtn">고유 링크 복사</button>
+        <div class="toolbar-inline" style="justify-content:space-between;flex-wrap:wrap">
+          <button type="button" class="cs-btn cs-btn-sm" id="ovInspOpenDrawerBtn" data-drawer-title="prod-aks-02" data-drawer-meta="리소스 현황 · 6축 기록 상태" data-drawer-body="선택한 리소스의 6축 기록 상태와 관측 근거를 확인합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지 관계도 열기 →" data-ut-title="상세 드로어 열기 (조회 전용)" data-ut-body="선택한 리소스의 6축 상태, 원장 JSON, 연관 화면 링크를 상세 드로어에서 확인합니다.">상세 드로어</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="ovInspCopyLinkBtn" data-ut-title="고유 딥링크 복사 (조회 전용)" data-ut-body="선택한 리소스로 바로 이동할 수 있는 ?item= 공유 링크를 클립보드에 복사합니다.">고유 링크 복사</button>
         </div>
-        <a class="cs-btn cs-btn-sm" id="ovInspOntologyLink" href="/governance/ontology">온톨로지 관계도에서 보기 →</a>
-        <a class="cs-btn cs-btn-sm" id="ovInspActionLink" href="/operations/incidents">관련 장애 · 승인 화면 열기 →</a>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context>이 리소스 AI 질문하기</button>
+        <a class="cs-btn cs-btn-sm" id="ovInspOntologyLink" href="/governance/ontology" data-ut-title="온톨로지 관계도 이동" data-ut-body="선택한 리소스를 중심으로 연결된 의존성 그래프 화면을 엽니다.">온톨로지 관계도에서 보기 →</a>
+        <a class="cs-btn cs-btn-sm" id="ovInspActionLink" href="/operations/incidents" data-ut-title="연관 장애 · 승인 화면 이동" data-ut-body="관련 인시던트 또는 승인 대기열 화면으로 이동해 상세 조치를 검토합니다.">관련 장애 · 승인 화면 열기 →</a>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context data-ut-title="선택 리소스 AI 질문 (조회 전용)" data-ut-body="선택한 리소스의 6축 기록 상태를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다.">이 리소스 AI 질문하기</button>
       </div>
     </aside>
   </div>
@@ -1972,12 +2092,12 @@
         <input type="search" class="cs-input search-input" id="ovOutcomeRuleSearch" placeholder="규칙명 · 리소스 검색..." aria-label="운영 성과 규칙명 또는 리소스 검색">
         <button type="button" class="search-clear" id="ovOutSearchClear" aria-label="운영 성과 검색어 지우기" hidden>×</button>
       </div>
-      <button type="button" class="ov-active-filter-chip" id="ovOutResetFilterBtn" hidden>필터 초기화 ×</button>
+      <button type="button" class="ov-active-filter-chip" id="ovOutResetFilterBtn" hidden data-ut-title="운영 성과 필터 초기화" data-ut-body="영역 필터와 검색어만 기본값으로 되돌립니다.">필터 초기화 ×</button>
       <span id="ovOutcomeEvidenceMeta" style="white-space:nowrap">표본 <strong>1,280건</strong> · 실측 운영 원장</span>
       <div class="cs-action-menu">
-        <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false">더보기 ▾</button>
+        <button type="button" class="cs-btn cs-btn-sm" data-ov-menu-btn aria-haspopup="menu" aria-expanded="false" data-ut-title="운영 성과 추가 작업 (조회 전용)" data-ut-body="CSV 내보내기와 감사 원장·운영 규칙 화면 이동 메뉴를 엽니다.">더보기 ▾</button>
         <div class="cs-action-menu-pop" role="menu" hidden>
-          <button type="button" class="cs-action-menu-item" role="menuitem" data-csv-table="#ovOutcomeRuleTable" data-csv-name="fdai-operating-outcomes.csv">규칙 성과 CSV 내보내기</button>
+          <button type="button" class="cs-action-menu-item" role="menuitem" data-csv-table="#ovOutcomeRuleTable" data-csv-name="fdai-operating-outcomes.csv" data-ut-title="규칙 성과 CSV 다운로드" data-ut-body="현재 기간·필터 기준 규칙 성과 표를 CSV 파일로 내려받습니다.">규칙 성과 CSV 내보내기</button>
           <a class="cs-action-menu-item" role="menuitem" href="/evidence/audit" style="text-decoration:none">감사 원장 열기 →</a>
           <a class="cs-action-menu-item" role="menuitem" href="/governance/rules" style="text-decoration:none">운영 규칙 설정 →</a>
         </div>
@@ -2085,7 +2205,7 @@
         <div class="insp-title">연관 화면 바로가기</div>
         <a class="insp-action-item" href="/governance/rules"><span>운영 규칙 · 조치 권한 설정</span><span>→</span></a>
         <a class="insp-action-item" href="/operations/hil-queue"><span>승인 요청 큐 검토하기</span><span>→</span></a>
-        <button type="button" class="insp-action-item" data-open-chat-context><span>AI에게 기간별 알림 성과 질의</span><span>→</span></button>
+        <button type="button" class="insp-action-item" data-open-chat-context data-ut-title="기간별 알림 성과 AI 질문 (조회 전용)" data-ut-body="현재 선택된 기간과 스코프의 알림 정밀도·자율 해결 성과를 AI 채팅으로 질의합니다."><span>AI에게 기간별 알림 성과 질의</span><span>→</span></button>
       </div>
     </aside>
   </div>
@@ -2688,7 +2808,7 @@
         <span>T0/T1/T2 절감 원리</span>
         <button type="button" class="ov-tip-btn" id="ovLlmTipBtn" aria-label="AI 비용 절감 원리 보기" data-ut-title="AI 모델 비용 절감 원리" data-ut-body="반복 운영 이벤트는 토큰 비용이 들지 않는 규칙 엔진으로 먼저 처리하고, 판단이 애매한 경우에만 AI 모델을 선별 호출해 비용을 줄입니다." data-ut-tone="live">?</button>
       </span>
-      <button type="button" class="cs-btn cs-btn-sm" id="ovLlmCsvBtn">CSV 내보내기</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="ovLlmCsvBtn" data-ut-title="AI 모델 비용 CSV 다운로드 (조회 전용)" data-ut-body="현재 기간의 T0/T1/T2 모델별 호출·토큰·비용 내역을 CSV 파일로 내려받습니다.">CSV 내보내기</button>
       <span class="ov-toast" id="ovLlmCsvNotice" role="status" aria-live="polite" hidden></span>
     </div>
   </div>
@@ -2846,22 +2966,27 @@
   </div>
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head">
-        <div>
-          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
-          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
+      <div class="drawer-head adv-drawer-head">
+        <div class="adv-drawer-head-top">
+          <div class="adv-drawer-badges">
+            <span class="cs-badge tone-neutral">조회 전용 · 상세 근거</span>
+          </div>
+          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기" data-ut-title="드로어 닫기" data-ut-body="상세 보기 드로어를 닫습니다 (Esc).">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-        </button>
+        <div class="adv-drawer-title-block">
+          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
+          <p id="fdaiDrawerMeta" class="drawer-meta adv-drawer-sub"></p>
+        </div>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
         <p id="fdaiDrawerBody" class="drawer-desc"></p>
       </div>
       <div class="drawer-foot">
-        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat">이 항목 채팅으로 질문</button>
-        <button type="button" class="cs-btn" id="fdaiDrawerDismiss">닫기</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="fdaiDrawerAskChat" data-ut-title="이 항목 AI 질문 (조회 전용)" data-ut-body="현재 드로어에 열린 항목의 문맥을 전달해 읽기 전용 AI 채팅을 엽니다. 변경 작업은 실행하지 않습니다.">이 항목 채팅으로 질문</button>
+        <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-ut-title="상세 드로어 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
   </div>
@@ -3256,7 +3381,28 @@
 
       function activeResourceList() {
         if (isLiveModeActive()) {
-          return liveResState.active ? liveResState.items : [];
+          if (!liveResState.active) return [];
+          const items = Array.isArray(liveResState.items) ? liveResState.items : [];
+          const st = normalizeResStatusParam(resState.status);
+          const q = String(resState.query || "").trim().toLowerCase();
+          return items.filter((r) => {
+            if (!r || typeof r !== "object") return false;
+            if (st !== "all") {
+              const rSt = normalizeResStatusParam(r.status);
+              if (rSt !== st) return false;
+            }
+            if (resState.type && resState.type !== "all") {
+              const rCat = String(r.category || r.resource_type || "").toLowerCase();
+              const rType = String(r.type || "").toLowerCase();
+              const wantType = String(resState.type).toLowerCase();
+              if (rCat !== wantType && !rType.includes(wantType)) return false;
+            }
+            if (q) {
+              const hay = `${r.name || ""} ${r.id || ""} ${r.type || ""} ${r.rg || ""} ${r.sub || ""}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          });
         }
         return filteredResources();
       }
@@ -3286,6 +3432,68 @@
         else asideEl.replaceChildren(...items);
       }
 
+      function buildOvCodeBlock(src, langHint, title, maxHeight) {
+        const text = String(src == null ? "" : src);
+        if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function") {
+          return window.fdaiCodeHighlight.createBlock(text, langHint || "json", {
+            title: title || "",
+            maxHeight: maxHeight || "220px",
+          });
+        }
+        const wrap = createEl("div", "cs-code-block");
+        if (title) {
+          const head = createEl("div", "cs-code-head");
+          head.appendChild(createEl("span", "cs-code-title", title));
+          wrap.appendChild(head);
+        }
+        const pre = createEl("pre", "cs-code-pre ed-hl");
+        if (maxHeight) pre.style.maxHeight = String(maxHeight);
+        pre.appendChild(createEl("code", "", text));
+        wrap.appendChild(pre);
+        return wrap;
+      }
+
+      function renderInspectorCodeSnapshot(item) {
+        const host = document.getElementById("ovInspCodeHost");
+        if (!host) return;
+        const frag = document.createDocumentFragment();
+        if (!item) {
+          frag.appendChild(
+            buildOvCodeBlock(
+              JSON.stringify(
+                {
+                  measurement_status: "not-measured",
+                  selected_resource: null,
+                  read_only_boundary: true,
+                },
+                null,
+                2
+              ),
+              "json",
+              "관측 스냅샷 (미측정 · 읽기 전용)",
+              "160px"
+            )
+          );
+          host.replaceChildren(frag);
+          return;
+        }
+        const safeId = String(item.id || item.name || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        const iqlQuery = `ontology_resource\n| where id == '${safeId}'\n| project id, object_type, resource_group, status, updated_at\n| limit 1`;
+        frag.appendChild(buildOvCodeBlock(iqlQuery, "iql", "온톨로지 IQL 조회식 (읽기 전용)", "120px"));
+        const snap = {
+          id: item.id || null,
+          name: item.name || null,
+          resource_type: item.resource_type || item.type || null,
+          scope: item.sub || null,
+          resource_group: item.rg || null,
+          status: item.status || "unknown",
+          axes: item.axes || {},
+          read_only_boundary: true,
+        };
+        frag.appendChild(buildOvCodeBlock(JSON.stringify(snap, null, 2), "json", "6축 원장 스냅샷 (JSON)", "180px"));
+        host.replaceChildren(frag);
+      }
+
       function clearResourceInspector(reasonText) {
         resState.selectedId = "";
         syncResInspectorFloatHead("6축 리소스 기록 상태 · 미측정");
@@ -3306,6 +3514,7 @@
         set("ovInspAxisObs", "미측정");
         set("ovInspNote", reasonText || "현재 조건에 해당하는 실측 리소스가 없습니다. 0이나 예제 리소스로 대체하지 않습니다.");
         setBadgeWithDot(document.getElementById("ovInspBadge"), "cs-badge", "미측정");
+        renderInspectorCodeSnapshot(null);
       }
 
       function humanizeResourceAxis(lens, r) {
@@ -3355,6 +3564,7 @@
         set("ovInspAxisAvail", axes.availability || "—");
         set("ovInspAxisObs", humanizeResourceAxis("observation", item));
         set("ovInspNote", item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "");
+        renderInspectorCodeSnapshot(item);
         const badge = document.getElementById("ovInspBadge");
         setBadgeWithDot(badge, `cs-badge ${item.tone || "tone-neutral"}`, item.statusLabel || "관측");
         const ontLink = document.getElementById("ovInspOntologyLink");
@@ -3914,6 +4124,59 @@
         });
       });
 
+      function normalizeResStatusParam(raw) {
+        const low = String(raw || "").trim().toLowerCase();
+        if (!low || low === "all") return "all";
+        if (low === "unobserved" || low === "uncollected" || low === "neutral" || low === "미관측" || low === "미수집") {
+          return "uncollected";
+        }
+        if (["live", "sre", "sec", "delayed"].includes(low)) return low;
+        return "all";
+      }
+
+      function normalizeResTypeParam(raw) {
+        const low = String(raw || "").trim().toLowerCase();
+        if (!low || low === "all") return "all";
+        const tSel = document.getElementById("ovResTypeFilter");
+        if (tSel) {
+          const hit = Array.from(tSel.options).find((o) => String(o.value || "").toLowerCase() === low);
+          if (hit) return hit.value;
+        }
+        return low;
+      }
+
+      function normalizeResSubParam(raw) {
+        const trimmed = String(raw || "").trim();
+        if (!trimmed || trimmed.toLowerCase() === "all") return "all";
+        const low = trimmed.toLowerCase();
+        const rSel = document.getElementById("ovResSubFilter");
+        if (rSel) {
+          const hit = Array.from(rSel.options).find((o) => String(o.value || "").toLowerCase() === low);
+          if (hit) return hit.value;
+        }
+        const gSel = document.getElementById("ovGlobalSubFilter");
+        if (gSel) {
+          const hit = Array.from(gSel.options).find((o) => String(o.value || "").toLowerCase() === low);
+          if (hit) return hit.value;
+        }
+        return trimmed;
+      }
+
+      function ensureSelectValue(selEl, val, labelPrefix) {
+        if (!selEl) return;
+        const target = String(val || "all");
+        const exists = Array.from(selEl.options).some((o) => o.value === target);
+        if (!exists && target !== "all") {
+          const opt = document.createElement("option");
+          opt.value = target;
+          opt.textContent = labelPrefix ? `${labelPrefix}: ${target}` : target;
+          selEl.appendChild(opt);
+        }
+        if (Array.from(selEl.options).some((o) => o.value === target)) {
+          selEl.value = target;
+        }
+      }
+
       function syncQuickStatusButtons() {
         document.querySelectorAll("[data-res-quick]").forEach((b) => {
           b.setAttribute("aria-pressed", String(b.getAttribute("data-res-quick") === resState.status));
@@ -3922,11 +4185,116 @@
         if (sel) sel.value = resState.status;
       }
 
+      function syncResFiltersToUrl() {
+        if (!window.FdaiUrlState || typeof window.FdaiUrlState.set !== "function") return;
+        const activePanel = resolveActivePanelId();
+        const sp = new URLSearchParams(location.search || "");
+        if (activePanel !== "dashboard-v2") {
+          if (sp.has("sub") || sp.has("subscription") || sp.has("scope")) {
+            window.FdaiUrlState.set({
+              sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
+              subscription: null,
+              scope: null,
+            });
+          }
+          return;
+        }
+        const patch = {
+          status: resState.status && resState.status !== "all" ? resState.status : null,
+          sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
+          type: resState.type && resState.type !== "all" ? resState.type : null,
+          q: resState.query && resState.query.trim() ? resState.query.trim() : null,
+        };
+        if (sp.has("subscription")) patch.subscription = null;
+        if (sp.has("scope")) patch.scope = null;
+        if (sp.has("resource_type")) patch.resource_type = null;
+        if (sp.has("search")) patch.search = null;
+        window.FdaiUrlState.set(patch);
+      }
+
+      function syncResFiltersFromUrl(opts) {
+        const o = opts || {};
+        const resetMissing = Boolean(o.resetMissing);
+        let sp;
+        try {
+          sp = new URLSearchParams(location.search || "");
+        } catch (_e) {
+          return { changed: false, hasUrlFilter: false };
+        }
+
+        const hasStatus = sp.has("status");
+        const hasSub = sp.has("sub") || sp.has("subscription") || sp.has("scope");
+        const hasType = sp.has("type") || sp.has("resource_type");
+        const hasQ = sp.has("q") || sp.has("search");
+        const hasUrlFilter = hasStatus || hasSub || hasType || hasQ;
+
+        let changed = false;
+        if (hasStatus) {
+          const nextStatus = normalizeResStatusParam(sp.get("status"));
+          if (resState.status !== nextStatus) {
+            resState.status = nextStatus;
+            changed = true;
+          }
+        } else if (resetMissing && resState.status !== "all") {
+          resState.status = "all";
+          changed = true;
+        }
+
+        if (hasSub) {
+          const rawSub = sp.get("sub") || sp.get("subscription") || sp.get("scope") || "all";
+          const nextSub = normalizeResSubParam(rawSub);
+          if (resState.sub !== nextSub) {
+            resState.sub = nextSub;
+            changed = true;
+          }
+        } else if (resetMissing && resState.sub !== "all") {
+          resState.sub = "all";
+          changed = true;
+        }
+
+        if (hasType) {
+          const rawType = sp.get("type") || sp.get("resource_type") || "all";
+          const nextType = normalizeResTypeParam(rawType);
+          if (resState.type !== nextType) {
+            resState.type = nextType;
+            changed = true;
+          }
+        } else if (resetMissing && resState.type !== "all") {
+          resState.type = "all";
+          changed = true;
+        }
+
+        if (hasQ) {
+          const nextQ = String(sp.get("q") || sp.get("search") || "").trim();
+          if (resState.query !== nextQ) {
+            resState.query = nextQ;
+            changed = true;
+          }
+        } else if (resetMissing && resState.query !== "") {
+          resState.query = "";
+          changed = true;
+        }
+
+        ensureSelectValue(document.getElementById("ovResSubFilter"), resState.sub, "스코프");
+        const gSub = document.getElementById("ovGlobalSubFilter");
+        if (gSub && Array.from(gSub.options).some((opt) => opt.value === resState.sub)) {
+          gSub.value = resState.sub;
+        }
+        ensureSelectValue(document.getElementById("ovResTypeFilter"), resState.type, "유형");
+        const sInp = document.getElementById("ovResSearch");
+        if (sInp && sInp.value !== resState.query) sInp.value = resState.query;
+        syncQuickStatusButtons();
+        updateResActiveFilterChip();
+        if (changed) liveResState.offset = 0;
+        return { changed, hasUrlFilter };
+      }
+
       document.querySelectorAll("[data-res-quick]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const val = btn.getAttribute("data-res-quick") || "all";
           resState.status = resState.status === val && val !== "all" ? "all" : val;
           syncQuickStatusButtons();
+          syncResFiltersToUrl();
           triggerLiveResourceRefresh(true);
         });
       });
@@ -3951,6 +4319,7 @@
         resState.sub = nextVal;
         saveOvViewPrefs({ sub: nextVal });
         updateResActiveFilterChip();
+        if (!(opts && opts.fromUrl)) syncResFiltersToUrl();
         if (!isLiveModeActive()) {
           const k = SUB_KPI[nextVal] || SUB_KPI.all;
           document.querySelectorAll("[data-ov-kpi]").forEach((el) => {
@@ -3972,11 +4341,13 @@
 
       document.getElementById("ovResTypeFilter")?.addEventListener("change", (ev) => {
         resState.type = ev.target.value;
+        syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
       });
       document.getElementById("ovResStatusFilter")?.addEventListener("change", (ev) => {
-        resState.status = ev.target.value;
+        resState.status = normalizeResStatusParam(ev.target.value);
         syncQuickStatusButtons();
+        syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
       });
       let prevResFilterSnap = null;
@@ -4028,11 +4399,13 @@
         if (sInp) sInp.value = "";
         syncQuickStatusButtons();
         updateResActiveFilterChip();
+        syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
       }
 
       const debouncedResSearch = ovDebounce(() => {
         updateResActiveFilterChip();
+        syncResFiltersToUrl();
         if (isLiveModeActive() && resolveActivePanelId() === "dashboard-v2") {
           triggerLiveResourceRefresh(true);
         } else {
@@ -4049,6 +4422,7 @@
           ev.target.value = "";
           resState.query = "";
           updateResActiveFilterChip();
+          syncResFiltersToUrl();
           triggerLiveResourceRefresh(true);
         }
       });
@@ -4057,6 +4431,7 @@
         if (sInp) { sInp.value = ""; sInp.focus(); }
         resState.query = "";
         updateResActiveFilterChip();
+        syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
       });
       document.getElementById("ovResActiveFilterChip")?.addEventListener("click", resetResourceFiltersWithUndo);
@@ -4068,9 +4443,9 @@
         resState.status = prevResFilterSnap.status || "all";
         resState.query = prevResFilterSnap.query || "";
         if (globalSub) globalSub.value = resState.sub;
-        if (resSub) resSub.value = resState.sub;
+        if (resSub) ensureSelectValue(resSub, resState.sub, "스코프");
         const tSel = document.getElementById("ovResTypeFilter");
-        if (tSel) tSel.value = resState.type;
+        if (tSel) ensureSelectValue(tSel, resState.type, "유형");
         const sInp = document.getElementById("ovResSearch");
         if (sInp) sInp.value = resState.query;
         const undoBtn = document.getElementById("ovResUndoResetBtn");
@@ -4078,6 +4453,7 @@
         prevResFilterSnap = null;
         syncQuickStatusButtons();
         updateResActiveFilterChip();
+        syncResFiltersToUrl();
         triggerLiveResourceRefresh(true);
       });
       let resPagingBusy = false;
@@ -4115,6 +4491,7 @@
           resBandOpenState.set(k, true);
         });
         renderResourceViews();
+        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 펼쳤습니다.");
       });
       document.getElementById("ovResCollapseAllBtn")?.addEventListener("click", () => {
         activeResourceList().forEach((r) => {
@@ -4122,11 +4499,13 @@
           resBandOpenState.set(k, false);
         });
         renderResourceViews();
+        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 접었습니다.");
       });
       document.getElementById("ovResCsvBtn")?.addEventListener("click", () => {
         const tbl = document.getElementById("tbl-ov-resources");
         if (tbl && window.fdaiV4Table?.exportCsv) {
           window.fdaiV4Table.exportCsv(tbl, `fdai-resources-${resState.lens || "resource"}.csv`);
+          if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
           return;
         }
         const items = activeResourceList();
@@ -4151,6 +4530,7 @@
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 저장했습니다.`);
         if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 내보냈습니다.`);
       });
 
@@ -4167,13 +4547,13 @@
         cost: { label: "비용", tone: "live" },
       };
       const OUTCOME_RULES_BASE = [
-        { id: "rule.aks.cpu_saturation", name: "AKS CPU 포화 예측", domain: "sre", auth: "observe", resource: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", d1: 2, d7: 11, d30: 42, d90: 124, a1: 1, a7: 2, a30: 5, a90: 14, auto30: null, ch: "Teams · 확인 완료 (3분)", href: "/incidents", desc: "노드 풀 CPU 사용률이 5분 내 85% 임계치에 도달할 추세를 사전 포착했습니다. 감시 전용 권한이므로 변경 없이 핵심 알림만 발송합니다." },
-        { id: "rule.oom.memory_pressure", name: "컨테이너 메모리 부족 위험", domain: "sre", auth: "observe", resource: "orders-api-pod", icon: "/azure-icons/kubernetes-services.svg", d1: 1, d7: 7, d30: 24, d90: 71, a1: 1, a7: 2, a30: 4, a90: 11, auto30: null, ch: "Teams · 메모리 한도 검토", href: "/incidents", desc: "컨테이너 작업 세트 메모리가 OOM 한도의 88%를 지속 초과해 재시작 위험을 사전에 감지하고 운영자에게 알렸습니다." },
-        { id: "rule.kv.temp_ip_expiry", name: "Key Vault 임시 예외 만료", domain: "sec", auth: "approval", resource: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", d1: 1, d7: 8, d30: 31, d90: 88, a1: 1, a7: 2, a30: 6, a90: 16, auto30: 4, ch: "승인 요청 HIL-8841 대기", href: "/hil-queue", desc: "임시 허용 IP 예외 규칙이 만료 시각을 경과해 보안 노출 위험을 감지하고 승인 후 회수 초안을 생성했습니다." },
-        { id: "rule.pg.pool_exhaustion", name: "PostgreSQL 연결 풀 포화", domain: "sre", auth: "approval", resource: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", d1: 1, d7: 6, d30: 28, d90: 79, a1: 0, a7: 1, a30: 4, a90: 10, auto30: 8, ch: "Pager · 읽기 복제본 분산", href: "/hil-queue", desc: "연결 풀 점유율 92% 급증과 p95 지연 상승을 포착하고 읽기 복제본 분산 조치를 승인 관문으로 전달했습니다." },
-        { id: "rule.redis.latency_spike", name: "Redis 응답 지연 급증", domain: "sre", auth: "auto", resource: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", d1: 3, d7: 14, d30: 52, d90: 158, a1: 0, a7: 0, a30: 1, a90: 3, auto30: 51, ch: "자동 회복 · 알림 억제", href: "/audit", desc: "일시적 응답 지연 급증을 자동 조치 권한으로 즉시 완화하고 반복 알림 51건을 억제했습니다." },
-        { id: "rule.nsg.open_port_drift", name: "방화벽 개방 포트 변경 감지", domain: "cfg", auth: "observe", resource: "nsg-prod-edge", icon: "/azure-icons/network-security-group.svg", d1: 1, d7: 5, d30: 19, d90: 54, a1: 0, a7: 1, a30: 3, a90: 8, auto30: null, ch: "Slack · 변경 담당자 확인", href: "/configuration-baselines", desc: "기준선 외 포트 개방 변경을 즉시 감지해 보안·네트워크 담당자에게 변경 이력과 함께 알렸습니다." },
-        { id: "rule.finops.idle_gpu", name: "유휴 GPU 장기 미사용", domain: "cost", auth: "observe", resource: "kr-batch-gpu01", icon: "/azure-icons/virtual-machine.svg", d1: 0, d7: 4, d30: 14, d90: 41, a1: 0, a7: 1, a30: 2, a90: 5, auto30: null, ch: "Slack · 월 $1,420 절감 후보", href: "/cost-governance", desc: "14일 이상 사용률 5% 미만인 유휴 GPU 노드를 식별해 비용 절감 대상 알림을 전달했습니다." },
+        { id: "rule.aks.cpu_saturation", name: "AKS CPU 포화 예측", domain: "sre", auth: "observe", resource: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", d1: 2, d7: 11, d30: 42, d90: 124, a1: 1, a7: 2, a30: 5, a90: 14, auto30: null, ch: "Teams · 확인 완료 (3분)", href: "/operations/incidents", desc: "노드 풀 CPU 사용률이 5분 내 85% 임계치에 도달할 추세를 사전 포착했습니다. 감시 전용 권한이므로 변경 없이 핵심 알림만 발송합니다." },
+        { id: "rule.oom.memory_pressure", name: "컨테이너 메모리 부족 위험", domain: "sre", auth: "observe", resource: "orders-api-pod", icon: "/azure-icons/kubernetes-services.svg", d1: 1, d7: 7, d30: 24, d90: 71, a1: 1, a7: 2, a30: 4, a90: 11, auto30: null, ch: "Teams · 메모리 한도 검토", href: "/operations/incidents", desc: "컨테이너 작업 세트 메모리가 OOM 한도의 88%를 지속 초과해 재시작 위험을 사전에 감지하고 운영자에게 알렸습니다." },
+        { id: "rule.kv.temp_ip_expiry", name: "Key Vault 임시 예외 만료", domain: "sec", auth: "approval", resource: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", d1: 1, d7: 8, d30: 31, d90: 88, a1: 1, a7: 2, a30: 6, a90: 16, auto30: 4, ch: "승인 요청 HIL-8841 대기", href: "/operations/hil-queue", desc: "임시 허용 IP 예외 규칙이 만료 시각을 경과해 보안 노출 위험을 감지하고 승인 후 회수 초안을 생성했습니다." },
+        { id: "rule.pg.pool_exhaustion", name: "PostgreSQL 연결 풀 포화", domain: "sre", auth: "approval", resource: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", d1: 1, d7: 6, d30: 28, d90: 79, a1: 0, a7: 1, a30: 4, a90: 10, auto30: 8, ch: "Pager · 읽기 복제본 분산", href: "/operations/hil-queue", desc: "연결 풀 점유율 92% 급증과 p95 지연 상승을 포착하고 읽기 복제본 분산 조치를 승인 관문으로 전달했습니다." },
+        { id: "rule.redis.latency_spike", name: "Redis 응답 지연 급증", domain: "sre", auth: "auto", resource: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", d1: 3, d7: 14, d30: 52, d90: 158, a1: 0, a7: 0, a30: 1, a90: 3, auto30: 51, ch: "자동 회복 · 알림 억제", href: "/evidence/audit", desc: "일시적 응답 지연 급증을 자동 조치 권한으로 즉시 완화하고 반복 알림 51건을 억제했습니다." },
+        { id: "rule.nsg.open_port_drift", name: "방화벽 개방 포트 변경 감지", domain: "cfg", auth: "observe", resource: "nsg-prod-edge", icon: "/azure-icons/network-security-group.svg", d1: 1, d7: 5, d30: 19, d90: 54, a1: 0, a7: 1, a30: 3, a90: 8, auto30: null, ch: "Slack · 변경 담당자 확인", href: "/operations/configuration-baselines", desc: "기준선 외 포트 개방 변경을 즉시 감지해 보안·네트워크 담당자에게 변경 이력과 함께 알렸습니다." },
+        { id: "rule.finops.idle_gpu", name: "유휴 GPU 장기 미사용", domain: "cost", auth: "observe", resource: "kr-batch-gpu01", icon: "/azure-icons/virtual-machine.svg", d1: 0, d7: 4, d30: 14, d90: 41, a1: 0, a7: 1, a30: 2, a90: 5, auto30: null, ch: "Slack · 월 $1,420 절감 후보", href: "/overview/cost-governance", desc: "14일 이상 사용률 5% 미만인 유휴 GPU 노드를 식별해 비용 절감 대상 알림을 전달했습니다." },
       ];
       const OUTCOME_PERIODS = {
         "1d": { label: "1일", scale: 0.05, samples: "58건", precision: "100%", validTxt: "유효 3 / 3건 · 오탐 0건", chChat: "2건 (평균 확인 2분)", chHil: "1건 (대기 1)", chPager: "0건", labels: ["00시", "04시", "08시", "12시", "16시", "20시", "현재"], detSeries: [1, 1, 2, 1, 2, 1, 1], alertSeries: [0, 0, 1, 0, 1, 0, 1], auto: { v: "75.0%", w: 75, d: "기준 대비 +27.0%p" }, human: { v: "3.4건", w: 14, d: "-81.1% 감소" }, mttr: { v: "5m 20s", w: 21, d: "-75.8% 단축" } },
@@ -5051,6 +5431,7 @@
           incidents: "/operations/incidents",
           "hil-queue": "/operations/hil-queue",
           "code-security": "/operations/code-security",
+          "configuration-baselines": "/operations/configuration-baselines",
           rules: "/governance/rules",
           ontology: "/governance/ontology",
           "promotion-gates": "/governance/promotion-gates",
@@ -5095,79 +5476,92 @@
       }
 
       let lastAppliedDeepLinkKey = "";
+      const liveHydratedPanels = new Set();
 
-      function applyDeepLinkSelection(panelId) {
+      function applyDeepLinkSelection(panelId, opts) {
         const targetId = ovGetSelectedItem();
-        if (!targetId) return;
+        if (!targetId) return false;
         const activePanel = panelId || resolveActivePanelId();
-        const dedupKey = `${activePanel}::${targetId}`;
-        if (lastAppliedDeepLinkKey === dedupKey) return;
+        const fromHydration = Boolean(opts && opts.fromHydration);
+        const liveMode = isLiveModeActive();
+        if (fromHydration) liveHydratedPanels.add(activePanel);
+        if (liveMode && !fromHydration && !liveHydratedPanels.has(activePanel)) {
+          return false;
+        }
+        const dedupKey = `${activePanel}::${targetId}::${liveMode ? "live" : "sample"}`;
+        if (lastAppliedDeepLinkKey === dedupKey) return true;
 
         if (activePanel === "dashboard-v2") {
           const list = activeResourceList();
-          const matched = list.find((r) => r.id === targetId || r.name === targetId);
-          if (matched) {
-            lastAppliedDeepLinkKey = dedupKey;
-            const grpKey = matched.sub || matched.rg || "default";
-            resBandOpenState.set(grpKey, true);
-            resBandLimitState.set(grpKey, Number.MAX_SAFE_INTEGER);
-            updateResourceInspector(matched, false);
-            renderResourceViews();
-            const bandEl = document.querySelector(`#ovResourceWorkbench details[data-res-band="${CSS.escape ? CSS.escape(grpKey) : grpKey}"]`);
-            if (bandEl) bandEl.open = true;
-            const el = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select], #ovResourceWorkbench [data-res-row-id]"))
-              .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
-            if (el && window.fdaiV4Selection?.focusItemElement) {
-              window.fdaiV4Selection.focusItemElement(el);
-            }
+          const lowTarget = targetId.toLowerCase();
+          const matched = list.find((r) =>
+            r.id === targetId
+            || r.name === targetId
+            || String(r.id || "").toLowerCase() === lowTarget
+            || String(r.name || "").toLowerCase() === lowTarget
+          );
+          if (!matched) {
+            return false;
           }
-          return;
+          const grpKey = matched.sub || matched.rg || "default";
+          resBandOpenState.set(grpKey, true);
+          resBandLimitState.set(grpKey, Number.MAX_SAFE_INTEGER);
+          updateResourceInspector(matched, false);
+          renderResourceViews();
+          const bandEl = document.querySelector(`#ovResourceWorkbench details[data-res-band="${CSS.escape ? CSS.escape(grpKey) : grpKey}"]`);
+          if (bandEl) bandEl.open = true;
+          const el = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select], #ovResourceWorkbench [data-res-row-id]"))
+            .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
+          if (el && window.fdaiV4Selection?.focusItemElement) {
+            window.fdaiV4Selection.focusItemElement(el);
+          }
+          lastAppliedDeepLinkKey = dedupKey;
+          return true;
         }
 
         if (activePanel === "verticals") {
           const vKey = targetId.startsWith("vertical:") ? targetId.slice("vertical:".length) : targetId;
           const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${vKey}"]`);
-          if (cardBtn) {
-            lastAppliedDeepLinkKey = dedupKey;
-            document.querySelectorAll("[data-vert-key]").forEach((b) => {
-              const on = b === cardBtn;
-              b.classList.toggle("is-selected", on);
-              b.setAttribute("aria-selected", String(on));
-              b.setAttribute("aria-pressed", String(on));
-            });
-            renderVerticalDetail(vKey, false);
-            if (window.fdaiV4Selection?.focusItemElement) {
-              window.fdaiV4Selection.focusItemElement(cardBtn);
-            }
-            return;
+          if (!cardBtn) return false;
+          document.querySelectorAll("[data-vert-key]").forEach((b) => {
+            const on = b === cardBtn;
+            b.classList.toggle("is-selected", on);
+            b.setAttribute("aria-selected", String(on));
+            b.setAttribute("aria-pressed", String(on));
+          });
+          renderVerticalDetail(vKey, false);
+          if (window.fdaiV4Selection?.focusItemElement) {
+            window.fdaiV4Selection.focusItemElement(cardBtn);
           }
+          lastAppliedDeepLinkKey = dedupKey;
+          return true;
         }
 
         const sec = document.querySelector(`.panel-view[data-panel-id="${activePanel}"]`);
-        if (!sec) return;
+        if (!sec) return false;
         const matchedEl = Array.from(sec.querySelectorAll("[data-drawer-item-id]"))
           .find((el) => el.getAttribute("data-drawer-item-id") === targetId);
-        if (matchedEl) {
-          lastAppliedDeepLinkKey = dedupKey;
-          const parentDetails = matchedEl.closest("details");
-          if (parentDetails) parentDetails.open = true;
-          const costPane = matchedEl.closest("[data-cost-pane]");
-          if (costPane && costPane.hidden) {
-            const paneKey = costPane.getAttribute("data-cost-pane");
-            document.querySelectorAll("[data-cost-surface]").forEach((b) => {
-              const on = b.getAttribute("data-cost-surface") === paneKey;
-              b.classList.toggle("is-active", on);
-              b.setAttribute("aria-selected", String(on));
-            });
-            document.querySelectorAll("[data-cost-pane]").forEach((p) => {
-              p.hidden = p.getAttribute("data-cost-pane") !== paneKey;
-            });
-          }
-          if (window.fdaiV4Selection?.focusItemElement) {
-            window.fdaiV4Selection.focusItemElement(matchedEl);
-          }
-          matchedEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        if (!matchedEl) return false;
+        const parentDetails = matchedEl.closest("details");
+        if (parentDetails) parentDetails.open = true;
+        const costPane = matchedEl.closest("[data-cost-pane]");
+        if (costPane && costPane.hidden) {
+          const paneKey = costPane.getAttribute("data-cost-pane");
+          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
+            const on = b.getAttribute("data-cost-surface") === paneKey;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-selected", String(on));
+          });
+          document.querySelectorAll("[data-cost-pane]").forEach((p) => {
+            p.hidden = p.getAttribute("data-cost-pane") !== paneKey;
+          });
         }
+        if (window.fdaiV4Selection?.focusItemElement) {
+          window.fdaiV4Selection.focusItemElement(matchedEl);
+        }
+        matchedEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        lastAppliedDeepLinkKey = dedupKey;
+        return true;
       }
 
       function makeDrawerButton(label, opts) {
@@ -5561,6 +5955,8 @@
         liveVertDetails = null;
         liveLlmData = null;
         livePanelResetDone.clear();
+        liveHydratedPanels.clear();
+        lastAppliedDeepLinkKey = "";
         if (typeof drawerLazyCache !== "undefined" && drawerLazyCache) drawerLazyCache.clear();
         lastHydratedUrl = "";
         lastHydratedAt = 0;
@@ -5647,10 +6043,13 @@
             if (el) el.textContent = val;
           });
           restoreSelectOptions(document.getElementById("ovResSubFilter"), s.resSubOpts, resState.sub);
+          syncResFiltersFromUrl({ fromSampleRestore: true });
           restoreChildNodes(resSec.querySelector(".ov-uncollected-copy"), s.uncollectedCopyNodes);
-          updateResourceInspector(RESOURCES[0]);
+          const initResList = activeResourceList();
+          updateResourceInspector(initResList[0] || RESOURCES[0]);
           renderResourceViews();
           updateResViewChrome();
+          applyDeepLinkSelection("dashboard-v2");
         }
 
         // 3. Operating outcomes
@@ -6204,28 +6603,34 @@
         overlay.hidden = !on;
       }
 
+      let dashSlidingLastFrameMs = 0;
       function stopDashSlidingTimer() {
         if (dashSlidingTimer) {
-          window.clearInterval(dashSlidingTimer);
+          window.cancelAnimationFrame(dashSlidingTimer);
           dashSlidingTimer = null;
         }
       }
 
       function startDashSlidingTimer() {
         if (dashSlidingTimer || document.hidden) return;
-        dashSlidingTimer = window.setInterval(() => {
-          if (document.hidden) {
-            stopDashSlidingTimer();
+        dashSlidingLastFrameMs = 0;
+        const step = (ts) => {
+          dashSlidingTimer = null;
+          if (document.hidden || !isLiveModeActive() || dashPulsePaused) {
             return;
           }
-          if (!isLiveModeActive() || dashPulsePaused) {
-            stopDashSlidingTimer();
-            return;
+          // Adaptive 24fps throttle (~42ms) for silky-smooth sliding with minimal CPU/GPU load
+          if (ts - dashSlidingLastFrameMs >= 42) {
+            dashSlidingLastFrameMs = ts;
+            if (resolveActivePanelId() === "dashboard" && liveDashData) {
+              ovScatterGl.tickLiveClock();
+            }
           }
-          if (resolveActivePanelId() !== "dashboard" || !liveDashData) return;
-          ovScatterGl.tickLiveClock();
-        }, 1000);
+          dashSlidingTimer = window.requestAnimationFrame(step);
+        };
+        dashSlidingTimer = window.requestAnimationFrame(step);
       }
+      window.addEventListener("beforeunload", stopDashSlidingTimer);
 
       function windowDurationMs(win) {
         if (win === "1m") return 60 * 1000;
@@ -6324,6 +6729,9 @@
         const PAD_BOTTOM = 50;
         const PAD_RIGHT = 10;
         const MAX_ZOOM = 200;
+        const MAX_GL_POINTS = 2048;
+        const FLOATS_PER_VERT = 11; // x, y, u, v, r, g, b, a, shape, tilt, state
+        const FRESH_SETTLE_MS = 1200;
         const SHAPE_MAP = { auto: 0, sre: 1, sec: 2, human: 3 };
         const SIZE_MAP = { auto: 6.4, sre: 7.4, sec: 7.6, human: 7.8 };
         const TONE_MAP = { auto: "auto", sre: "sre", sec: "sec", human: "human" };
@@ -6333,6 +6741,9 @@
           gl: null,
           program: null,
           buf: null,
+          vertBuf: new Float32Array(MAX_GL_POINTS * 6 * FLOATS_PER_VERT),
+          contextListenersBound: false,
+          hudCleared: true,
           attrs: {},
           uniforms: {},
           width: 820,
@@ -6349,6 +6760,8 @@
           points: [],
           screenPts: [],
           forecastPts: [],
+          freshRipples: new Map(),
+          lastGridTickMs: 0,
           emptyReason: "",
           hoveredIdx: -1,
           selectedId: "",
@@ -6435,7 +6848,7 @@
             varying vec2 vUv;
             varying vec4 vColor;
             varying float vShape;
-            varying float vTilt;
+            varying vec2 vCS;
             varying float vState;
             void main() {
               vec2 zeroToOne = aPos / uRes;
@@ -6444,27 +6857,23 @@
               vUv = aUv;
               vColor = aColor;
               vShape = aShape;
-              vTilt = aTilt;
+              vCS = vec2(cos(aTilt), sin(aTilt));
               vState = aState;
             }
           `;
 
-          // SDF particle shader with physical post-it layered drop shadow, paper bevel highlight & crisp card rim
+          // Pure shadow-layered post-it SDF shader: zero outer rim/ring, 2-tier physical contact + ambient drop shadow, precomputed rotation
           const fsSrc = `
             precision mediump float;
             varying vec2 vUv;
             varying vec4 vColor;
             varying float vShape;
-            varying float vTilt;
+            varying vec2 vCS;
             varying float vState;
-            uniform vec4 uRimColor;
-            uniform vec4 uFocusColor;
             uniform float uShadowAlpha;
 
-            vec2 rot2(vec2 p, float a) {
-              float c = cos(a);
-              float s = sin(a);
-              return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+            vec2 rotCS(vec2 p, vec2 cs) {
+              return vec2(cs.x * p.x - cs.y * p.y, cs.y * p.x + cs.x * p.y);
             }
 
             float sdCircle(vec2 p, float r) {
@@ -6477,7 +6886,7 @@
             }
 
             float sdDiamond(vec2 p, float r) {
-              vec2 rp = rot2(p, 0.78539816);
+              vec2 rp = vec2((p.x - p.y) * 0.70710678, (p.x + p.y) * 0.70710678);
               return sdBox(rp, vec2(r * 0.76), r * 0.16);
             }
 
@@ -6499,46 +6908,47 @@
             }
 
             void main() {
-              float isActive = step(0.5, vState);
-              float baseR = mix(0.42, 0.48, isActive);
-              vec2 shadowShift = mix(vec2(0.085, 0.125), vec2(0.115, 0.175), isActive);
-              vec2 pBody = rot2(vUv, vTilt);
-              vec2 pShad = rot2(vUv - shadowShift, vTilt);
+              // vState: 0.0 = settled post-it, 0.05..0.55 = newly arriving settle lift, 1.0 = hover, 2.0 = selected
+              float lift = clamp(vState * 0.55, 0.0, 1.0);
+              float isElevated = step(0.6, vState);
+              float baseR = mix(0.41, 0.45, isElevated);
+
+              // Lift note slightly toward top-left while shadows cast deeper to bottom-right
+              vec2 bodyShift = vec2(-0.042, -0.052) * lift;
+              vec2 contactShift = vec2(0.030, 0.046) + vec2(0.018, 0.026) * lift;
+              vec2 ambientShift = vec2(0.115, 0.165) + vec2(0.075, 0.105) * lift;
+
+              vec2 pBody = rotCS(vUv - bodyShift, vCS);
+              vec2 pContact = rotCS(vUv - contactShift, vCS);
+              vec2 pAmbient = rotCS(vUv - ambientShift, vCS);
 
               float dBody = evalShape(pBody, vShape, baseR);
-              float dShad = evalShape(pShad, vShape, baseR * 1.02);
+              float dContact = evalShape(pContact, vShape, baseR * 0.99);
+              float dAmbient = evalShape(pAmbient, vShape, baseR * (1.03 + 0.04 * lift));
 
-              // Soft layered post-it drop shadow underneath
-              float shadowSoft = exp(-max(dShad, 0.0) * mix(9.2, 7.2, isActive)) * smoothstep(0.45, -0.04, dShad);
-              float shadowA = shadowSoft * mix(uShadowAlpha, uShadowAlpha * 1.35, isActive);
+              // Tier 1: Tight contact shadow right beneath overlapping paper edge (separates stacked notes naturally without any outline)
+              float contactA = exp(-max(dContact, 0.0) * mix(16.0, 11.5, lift))
+                * smoothstep(0.22, -0.04, dContact)
+                * (uShadowAlpha * mix(0.95, 0.72, lift));
 
-              // Crisp card-colored outer rim so overlapping post-it notes stay distinctly separated
-              float rimWidth = 0.075;
-              float rimMask = smoothstep(0.035, -0.02, dBody - rimWidth);
-              float fillMask = smoothstep(0.028, -0.025, dBody);
+              // Tier 2: Soft diffused ambient drop shadow for 3D sticky-note elevation
+              float ambientA = exp(-max(dAmbient, 0.0) * mix(7.6, 5.4, lift))
+                * smoothstep(0.54, -0.05, dAmbient)
+                * (uShadowAlpha * mix(0.92, 1.38, lift));
 
-              // Subtle top-left paper bevel lighting gradient
-              float shadeGrad = clamp((-pBody.x * 0.35 - pBody.y * 0.55) * 0.22, -0.08, 0.12);
-              vec3 litCol = clamp(vColor.rgb + vec3(shadeGrad), 0.0, 1.0);
+              float shadowA = clamp(contactA + ambientA * (1.0 - contactA * 0.55), 0.0, 0.88);
+              float fillMask = smoothstep(0.024, -0.022, dBody);
 
-              // Hover / Selected outer crisp ring
-              float ringMask = 0.0;
-              if (isActive > 0.5) {
-                float dRing = abs(dBody - 0.145) - 0.032;
-                ringMask = smoothstep(0.03, -0.015, dRing);
-              }
+              // Top-left paper light & bottom-right subtle corner curl shading (pure surface depth, no outer outline)
+              float paperGrad = clamp((-pBody.x * 0.42 - pBody.y * 0.58) * 0.24, -0.10, 0.13);
+              float edgeBevel = smoothstep(-0.09, -0.01, dBody) * (-0.045 + 0.09 * clamp(-pBody.x - pBody.y, 0.0, 1.0));
+              float liftGlow = 0.055 * lift;
+              vec3 litCol = clamp(vColor.rgb + vec3(paperGrad + edgeBevel + liftGlow), 0.0, 1.0);
 
-              // Composite shadow -> rim -> lit body -> hover/selected ring (premultiplied alpha)
-              vec4 outCol = vec4(0.02 * shadowA, 0.04 * shadowA, 0.08 * shadowA, shadowA);
-              vec4 rimLayer = vec4(uRimColor.rgb * rimMask, rimMask);
-              outCol = rimLayer + outCol * (1.0 - rimLayer.a);
+              // Premultiplied alpha composite: deep cool shadow -> lifted post-it paper body
+              vec4 outCol = vec4(0.03 * shadowA, 0.05 * shadowA, 0.11 * shadowA, shadowA);
               vec4 bodyLayer = vec4(litCol * fillMask, fillMask);
               outCol = bodyLayer + outCol * (1.0 - bodyLayer.a);
-              if (ringMask > 0.001) {
-                vec3 rRgb = vState > 1.5 ? uFocusColor.rgb : vColor.rgb;
-                vec4 ringLayer = vec4(rRgb * ringMask * 0.92, ringMask * 0.92);
-                outCol = ringLayer + outCol * (1.0 - ringLayer.a);
-              }
               if (outCol.a < 0.004) discard;
               gl_FragColor = outCol;
             }
@@ -6567,6 +6977,22 @@
           }
           st.program = prog;
           st.buf = gl.createBuffer();
+          // Pre-allocate fixed-capacity GPU VBO once; subsequent frames use zero-alloc bufferSubData.
+          gl.bindBuffer(gl.ARRAY_BUFFER, st.buf);
+          gl.bufferData(gl.ARRAY_BUFFER, st.vertBuf.byteLength, gl.DYNAMIC_DRAW);
+          if (!st.contextListenersBound) {
+            st.contextListenersBound = true;
+            canvas.addEventListener("webglcontextlost", (ev) => {
+              ev.preventDefault();
+              st.gl = null;
+              st.program = null;
+              st.buf = null;
+            }, false);
+            canvas.addEventListener("webglcontextrestored", () => {
+              st.gl = initWebGL(canvas);
+              renderAll(true);
+            }, false);
+          }
           st.attrs = {
             aPos: gl.getAttribLocation(prog, "aPos"),
             aUv: gl.getAttribLocation(prog, "aUv"),
@@ -6577,8 +7003,6 @@
           };
           st.uniforms = {
             uRes: gl.getUniformLocation(prog, "uRes"),
-            uRimColor: gl.getUniformLocation(prog, "uRimColor"),
-            uFocusColor: gl.getUniformLocation(prog, "uFocusColor"),
             uShadowAlpha: gl.getUniformLocation(prog, "uShadowAlpha"),
           };
           gl.enable(gl.BLEND);
@@ -6838,52 +7262,68 @@
 
           if (!st.screenPts.length) return;
 
-          // Draw normal points chronologically, then selected, then hovered on very top
-          const drawOrder = [];
-          const topExtras = [];
-          st.screenPts.forEach((sp, sIdx) => {
-            const isHov = sIdx === st.hoveredIdx;
-            const isSel = Boolean(st.selectedId && sp.pt.itemId === st.selectedId);
-            if (isHov || isSel) topExtras.push({ sp, state: isHov ? 1 : 2 });
-            else drawOrder.push({ sp, state: 0 });
-          });
-          topExtras.sort((a, b) => a.state - b.state);
-          const ordered = drawOrder.concat(topExtras);
-
-          const FLOATS_PER_VERT = 11; // x, y, u, v, r, g, b, a, shape, tilt, state
-          const verts = new Float32Array(ordered.length * 6 * FLOATS_PER_VERT);
+          // Zero-allocation direct write into pre-allocated vertex buffer:
+          // Pass 1: normal & settling notes chronologically; Pass 2: selected, then hovered on top.
+          const verts = st.vertBuf;
           let ptr = 0;
+          let vertCount = 0;
           const dpr = st.dpr;
-          const quadUvs = [
-            [-1, -1], [1, -1], [-1, 1],
-            [-1, 1], [1, -1], [1, 1],
-          ];
+          const totalPts = st.screenPts.length;
+          const startIdx = totalPts > MAX_GL_POINTS ? (totalPts - MAX_GL_POINTS) : 0;
+          const nowMs = st.freshRipples.size > 0 ? Date.now() : 0;
+          if (nowMs > 0) {
+            st.freshRipples.forEach((birthMs, id) => {
+              if (nowMs - birthMs > FRESH_SETTLE_MS) st.freshRipples.delete(id);
+            });
+          }
 
-          ordered.forEach(({ sp, state }) => {
+          const pushQuad = (sp, state) => {
+            if (vertCount >= MAX_GL_POINTS * 6) return;
             const col = pal.seriesRgba[sp.pt.sKey] || pal.seriesRgba.auto;
-            const half = (sp.r * (state > 0 ? 2.45 : 2.15)) * dpr;
+            const half = (sp.r * (state >= 0.6 ? 2.55 : 2.30)) * dpr;
             const cx = sp.cx * dpr;
             const cy = sp.cy * dpr;
-            for (let k = 0; k < 6; k += 1) {
-              const u = quadUvs[k][0];
-              const v = quadUvs[k][1];
-              verts[ptr++] = cx + u * half;
-              verts[ptr++] = cy + v * half;
-              verts[ptr++] = u;
-              verts[ptr++] = v;
-              verts[ptr++] = col[0];
-              verts[ptr++] = col[1];
-              verts[ptr++] = col[2];
-              verts[ptr++] = col[3];
-              verts[ptr++] = sp.shape;
-              verts[ptr++] = sp.tilt;
-              verts[ptr++] = state;
+            const r = col[0], g = col[1], b = col[2], a = col[3];
+            const shape = sp.shape, tilt = sp.tilt;
+            // 2 triangles (6 vertices) unrolled to avoid per-vertex array allocation
+            verts[ptr++] = cx - half; verts[ptr++] = cy - half; verts[ptr++] = -1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx - half; verts[ptr++] = cy + half; verts[ptr++] = -1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy - half; verts[ptr++] =  1; verts[ptr++] = -1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            verts[ptr++] = cx + half; verts[ptr++] = cy + half; verts[ptr++] =  1; verts[ptr++] =  1; verts[ptr++] = r; verts[ptr++] = g; verts[ptr++] = b; verts[ptr++] = a; verts[ptr++] = shape; verts[ptr++] = tilt; verts[ptr++] = state;
+            vertCount += 6;
+          };
+
+          let selIdx = -1;
+          for (let sIdx = startIdx; sIdx < totalPts; sIdx += 1) {
+            const sp = st.screenPts[sIdx];
+            if (sIdx === st.hoveredIdx) continue;
+            if (st.selectedId && sp.pt.itemId === st.selectedId) {
+              selIdx = sIdx;
+              continue;
             }
-          });
+            let settleState = 0;
+            if (nowMs > 0 && st.freshRipples.size > 0) {
+              const birthMs = st.freshRipples.get(sp.pt.itemId);
+              if (birthMs) {
+                const t = Math.max(0, Math.min(1, (nowMs - birthMs) / FRESH_SETTLE_MS));
+                const ease = (1 - t) * (1 - t);
+                settleState = 0.05 + ease * 0.50;
+              }
+            }
+            pushQuad(sp, settleState);
+          }
+          if (selIdx >= 0) pushQuad(st.screenPts[selIdx], 2.0);
+          if (st.hoveredIdx >= startIdx && st.hoveredIdx < totalPts) {
+            pushQuad(st.screenPts[st.hoveredIdx], 1.0);
+          }
+
+          if (vertCount === 0) return;
 
           gl.useProgram(st.program);
           gl.bindBuffer(gl.ARRAY_BUFFER, st.buf);
-          gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts.subarray(0, ptr));
 
           const stride = FLOATS_PER_VERT * 4;
           const bindAttr = (loc, size, offsetFloats) => {
@@ -6899,11 +7339,9 @@
           bindAttr(st.attrs.aState, 1, 10);
 
           gl.uniform2f(st.uniforms.uRes, canvas.width, canvas.height);
-          gl.uniform4f(st.uniforms.uRimColor, pal.rimRgba[0], pal.rimRgba[1], pal.rimRgba[2], 1);
-          gl.uniform4f(st.uniforms.uFocusColor, pal.focusRgba[0], pal.focusRgba[1], pal.focusRgba[2], 1);
-          gl.uniform1f(st.uniforms.uShadowAlpha, pal.isDark ? 0.56 : 0.28);
+          gl.uniform1f(st.uniforms.uShadowAlpha, pal.isDark ? 0.62 : 0.36);
 
-          gl.drawArrays(gl.TRIANGLES, 0, ordered.length * 6);
+          gl.drawArrays(gl.TRIANGLES, 0, vertCount);
         }
 
         function drawParticles2dFallback(canvas) {
@@ -6916,17 +7354,16 @@
           st.screenPts.forEach((sp, sIdx) => {
             const isHov = sIdx === st.hoveredIdx;
             const isSel = Boolean(st.selectedId && sp.pt.itemId === st.selectedId);
-            const r = sp.r * (isHov || isSel ? 1.2 : 1);
+            const elevated = isHov || isSel;
+            const r = sp.r * (elevated ? 1.12 : 1);
             ctx.save();
-            ctx.translate(sp.cx, sp.cy);
+            ctx.translate(sp.cx - (elevated ? 1.1 : 0), sp.cy - (elevated ? 1.3 : 0));
             ctx.rotate(sp.tilt);
-            ctx.shadowColor = pal.isDark ? "rgba(0,0,0,0.55)" : "rgba(15,23,42,0.28)";
-            ctx.shadowBlur = isHov ? 7 : 4;
-            ctx.shadowOffsetX = isHov ? 2.5 : 1.8;
-            ctx.shadowOffsetY = isHov ? 3.5 : 2.4;
+            ctx.shadowColor = pal.isDark ? "rgba(0,0,0,0.62)" : "rgba(15,23,42,0.34)";
+            ctx.shadowBlur = elevated ? 9 : 5;
+            ctx.shadowOffsetX = elevated ? 3.2 : 2.0;
+            ctx.shadowOffsetY = elevated ? 4.4 : 2.8;
             ctx.fillStyle = pal.seriesStr[sp.pt.sKey] || pal.seriesStr.auto;
-            ctx.strokeStyle = pal.cardStr;
-            ctx.lineWidth = 1.4;
             ctx.beginPath();
             if (sp.shape === 0) ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
             else if (sp.shape === 1) {
@@ -6944,8 +7381,6 @@
               ctx.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6);
             }
             ctx.fill();
-            ctx.shadowColor = "transparent";
-            ctx.stroke();
             ctx.restore();
           });
           ctx.restore();
@@ -6954,18 +7389,34 @@
         function drawHudLayer() {
           const canvas = document.getElementById("ovScatterHudCanvas");
           if (!canvas) return;
+          const g = getPlotGeom();
+          const hasEmpty = !st.screenPts.length;
+          const hasCrosshair = st.hoverX !== null && st.hoverX >= g.xLeft && st.hoverX <= g.xDiv;
+          // Dirty-flag fast skip: 0 canvas draws when HUD has nothing active and is already clear
+          if (!hasEmpty && !hasCrosshair) {
+            if (st.hudCleared) return;
+            const ctx0 = canvas.getContext("2d");
+            if (ctx0) {
+              ctx0.save();
+              ctx0.setTransform(1, 0, 0, 1, 0, 0);
+              ctx0.clearRect(0, 0, canvas.width, canvas.height);
+              ctx0.restore();
+            }
+            st.hudCleared = true;
+            return;
+          }
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
           if (!st.palette) refreshPalette();
           const pal = st.palette;
-          const g = getPlotGeom();
+          st.hudCleared = false;
 
           ctx.save();
           ctx.scale(st.dpr, st.dpr);
           ctx.clearRect(0, 0, g.w, g.h);
 
           // Empty state message (distinguish zoomed empty gap vs truly 0 events in window)
-          if (!st.screenPts.length) {
+          if (hasEmpty) {
             const pMid = (g.xLeft + g.xDiv) / 2;
             const midY = (g.yTop + g.yBot) / 2;
             ctx.textAlign = "center";
@@ -6985,7 +7436,7 @@
           }
 
           // Smooth vertical crosshair + exact cursor KST time pill
-          if (st.hoverX !== null && st.hoverX >= g.xLeft && st.hoverX <= g.xDiv) {
+          if (hasCrosshair) {
             const hx = Math.round(st.hoverX) + 0.5;
             ctx.save();
             ctx.strokeStyle = pal.textSoftStr;
@@ -7595,21 +8046,44 @@
           const nowMs = Date.now();
           const prevEnd = st.baseEndMs;
           const delta = nowMs - prevEnd;
-          if (delta < 400) return;
+          if (delta < 36) return;
           st.baseEndMs = nowMs;
           st.baseStartMs = nowMs - st.winMs;
           if (st.zoom <= 1.02) {
             st.viewStartMs = st.baseStartMs;
             st.viewEndMs = st.baseEndMs;
           }
-          st.gridDirty = true;
-          renderAll(true);
+          // Redraw static grid labels at most every 500ms; smoothly slide WebGL particles + HUD every frame
+          const needGrid = (nowMs - st.lastGridTickMs) >= 500 || st.gridDirty;
+          if (needGrid) {
+            st.lastGridTickMs = nowMs;
+            st.gridDirty = false;
+            drawGridLayer();
+          }
+          computeScreenPoints();
+          drawWebglParticles();
+          drawHudLayer();
+          if (needGrid) {
+            drawMinimap();
+            updateOffscreenJumpPills();
+          }
+        }
+
+        function markFreshEvent(itemId) {
+          const key = String(itemId || "").trim();
+          if (!key) return;
+          st.freshRipples.set(key, Date.now());
+          if (st.freshRipples.size > 32) {
+            const oldestKey = st.freshRipples.keys().next().value;
+            if (oldestKey !== undefined) st.freshRipples.delete(oldestKey);
+          }
         }
 
         return {
           setLiveData,
           setSampleData,
           tickLiveClock,
+          markFreshEvent,
           renderAll,
           refreshPalette,
           resetZoom,
@@ -8292,7 +8766,7 @@
               ]),
               body: `실측 보안 스캔에서 코드 보안 이슈 ${fmtNum(codeSecCnt)}건 및 자동 분석기 감지 ${fmtNum(analyzerCnt)}건이 기록되었으며, 안전 정책 우회는 ${policyEsc}건입니다.`,
               itemId: "signal:security",
-              href: "/code-security",
+              href: "/operations/code-security",
               hrefLabel: "보안 취약점 화면 열기 →",
             });
           } else {
@@ -8305,7 +8779,7 @@
               tech: "항목 식별자|signal:security",
               body: "기준선·보안 스캔 실측 항목이 아직 수집되지 않았습니다.",
               itemId: "signal:security",
-              href: "/code-security",
+              href: "/operations/code-security",
               hrefLabel: "보안 화면 확인 →",
             });
           }
@@ -8425,9 +8899,11 @@
           }
         }
         window.fdaiV4Table?.initSortable(document.getElementById("tbl-dashboard"));
-        applyDeepLinkSelection("dashboard");
+        applyDeepLinkSelection("dashboard", { fromHydration: true });
         ovTickerEngine.ingestDashboardData(data);
       }
+
+      let lastLiveResUrlReconcileKey = "";
 
       function applyLiveResources(data) {
         const items = Array.isArray(data.resources) ? data.resources : (Array.isArray(data.items) ? data.items : []);
@@ -8451,7 +8927,35 @@
           rgs.forEach((g) => {
             if (g && g.name) pairs.push([g.name, `${g.name} (${fmtNum(g.count)})`]);
           });
+          if (resState.sub && resState.sub !== "all") {
+            const subLow = String(resState.sub).toLowerCase();
+            const ciHit = pairs.find(([val]) => String(val).toLowerCase() === subLow);
+            if (ciHit) {
+              resState.sub = ciHit[0];
+            } else {
+              pairs.push([resState.sub, `스코프: ${resState.sub}`]);
+            }
+          }
           restoreSelectOptions(resSub, pairs, resState.sub || "all");
+        }
+
+        // Reconcile URL query filters (?status=, ?sub=, ?type=, ?q=) immediately after Live hydration
+        const urlSync = syncResFiltersFromUrl({ fromLiveHydrate: true });
+        if (urlSync.hasUrlFilter && data.filters && typeof data.filters === "object") {
+          const srvStatus = normalizeResStatusParam(data.filters.status || "all");
+          const srvSub = String(data.filters.subscription || "all").toLowerCase();
+          const srvType = String(data.filters.resource_type || "all").toLowerCase();
+          const srvQ = String(data.filters.search || "").trim().toLowerCase();
+          const wantKey = `${resState.status}|${String(resState.sub || "all").toLowerCase()}|${String(resState.type || "all").toLowerCase()}|${String(resState.query || "").trim().toLowerCase()}`;
+          const mismatch = srvStatus !== resState.status
+            || srvSub !== String(resState.sub || "all").toLowerCase()
+            || srvType !== String(resState.type || "all").toLowerCase()
+            || srvQ !== String(resState.query || "").trim().toLowerCase();
+          if (mismatch && lastLiveResUrlReconcileKey !== wantKey) {
+            lastLiveResUrlReconcileKey = wantKey;
+            hydrateActivePanel("dashboard-v2", { force: true });
+            return;
+          }
         }
 
         const unbox = document.querySelector('.panel-view[data-panel-id="dashboard-v2"] .ov-uncollected-copy strong');
@@ -8463,7 +8967,7 @@
 
         renderResourceViews();
         updateResViewChrome();
-        applyDeepLinkSelection("dashboard-v2");
+        applyDeepLinkSelection("dashboard-v2", { fromHydration: true });
       }
 
       function applyLiveOutcomes(data) {
@@ -8901,7 +9405,7 @@
           buildEmptySvgMessage(svg, 880, 198, `선택 기간(${periodLabel}) 실측 평가 추이 데이터가 없습니다`, "다른 기간을 선택해 평가 추이를 확인해 보세요.");
         }
         if (document.getElementById("ovOutResetFilterBtn")) updateOutcomeFilterChrome();
-        applyDeepLinkSelection("operating-outcomes");
+        applyDeepLinkSelection("operating-outcomes", { fromHydration: true });
       }
 
       function applyLiveControlAssurance(data) {
@@ -9125,7 +9629,7 @@
             if (rail) rail.classList.toggle("cs-track-unmeasured", pct === null);
           });
         }
-        applyDeepLinkSelection("control-assurance");
+        applyDeepLinkSelection("control-assurance", { fromHydration: true });
       }
 
       function buildMiniRatioSpark(svgEl, pct, colorVar, label) {
@@ -9396,7 +9900,7 @@
           tbody.replaceChildren(frag);
           window.fdaiV4Table?.initSortable(document.getElementById("tbl-ov-verticals"));
         }
-        applyDeepLinkSelection("verticals");
+        applyDeepLinkSelection("verticals", { fromHydration: true });
       }
 
       function applyLiveCostGovernance(data) {
@@ -9840,7 +10344,7 @@
           outMetrics[2].textContent = collectorUp ? `${fmtNum(sum.rollbacks)}` : "미측정";
           outMetrics[3].textContent = `${fmtNum(sum.disabled_runs)}회 비활성 실행`;
         }
-        applyDeepLinkSelection("cost-governance");
+        applyDeepLinkSelection("cost-governance", { fromHydration: true });
       }
 
       function applyLiveLlmCost(data) {
@@ -10153,7 +10657,7 @@
           tbody.replaceChildren(frag);
           window.fdaiV4Table?.initSortable(document.getElementById("tbl-llm-models"));
         }
-        applyDeepLinkSelection("llm-cost");
+        applyDeepLinkSelection("llm-cost", { fromHydration: true });
       }
 
       const OV_NOT_MEASURED_KO = {
@@ -10195,6 +10699,8 @@
       function hideOvErrorCallout() {
         const box = document.getElementById("ovLiveErrorCallout");
         if (box) box.hidden = true;
+        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
+        if (confirmBar) confirmBar.hidden = true;
       }
 
       function applyLivePanelData(panelId, envelope) {
@@ -10611,17 +11117,118 @@
         if (liveWatchTicks.length > 60) liveWatchTicks.shift();
 
         if (!liveDashData) return false;
-        const latestEv = payload.latest_event && typeof payload.latest_event === "object" ? payload.latest_event : null;
-        if (!latestEv || !latestEv.seq) {
-          if (dashTimelineMode === "live") renderLiveDashboardScatter(liveDashData);
-          return false;
-        }
         const pts = Array.isArray(liveDashData.scatter_points) ? liveDashData.scatter_points : [];
-        const newId = `audit:${latestEv.seq}`;
-        if (pts.some((p) => p && (p.id === newId || Number(p.seq) === Number(latestEv.seq)))) {
-          if (dashTimelineMode === "live") {
-            renderLiveDashboardScatter(liveDashData);
-          } else {
+        const existingIds = new Set();
+        const existingSeqs = new Set();
+        for (let i = 0; i < pts.length; i += 1) {
+          const p = pts[i];
+          if (!p) continue;
+          if (p.id) existingIds.add(String(p.id));
+          if (p.seq != null && Number.isFinite(Number(p.seq))) existingSeqs.add(Number(p.seq));
+        }
+
+        const appended = [];
+
+        // 1. Append new audit_log event if unseen
+        const latestEv = payload.latest_event && typeof payload.latest_event === "object" ? payload.latest_event : null;
+        if (latestEv && latestEv.seq) {
+          const newId = `audit:${latestEv.seq}`;
+          if (!existingIds.has(newId) && !existingSeqs.has(Number(latestEv.seq))) {
+            const cls = classifyPulseEventSeries(latestEv.action_kind);
+            const recAt = String(latestEv.created_at || new Date().toISOString());
+            const parsedMs = Date.parse(recAt);
+            const rawTarget = String(latestEv.target || "").trim();
+            appended.push({
+              id: newId,
+              seq: Number(latestEv.seq),
+              source_table: "audit_log",
+              series: cls.series,
+              risk_score: null,
+              severity: cls.severity,
+              severity_band: cls.severity_band,
+              offset_ratio: 0.99,
+              recorded_at: recAt,
+              recorded_epoch_ms: Number.isNaN(parsedMs) ? nowTick : parsedMs,
+              time_label: ovHumanize.localClock(Number.isNaN(parsedMs) ? nowTick : parsedMs),
+              actor: String(latestEv.actor || "fdai"),
+              action_kind: String(latestEv.action_kind || "audit.record"),
+              target: rawTarget,
+              resource_name: rawTarget,
+              resource_type: rawTarget,
+              rule_id: "",
+              action_type: "",
+              approval_status: String(latestEv.action_kind || "").startsWith("hil.") ? "pending" : null,
+              mode: "shadow",
+              tier: "",
+              deep_link_panel: "audit",
+              deep_link_item: newId,
+              href: ovBuildItemUrl("audit", newId),
+            });
+            existingIds.add(newId);
+            if (ovScatterGl && typeof ovScatterGl.markFreshEvent === "function") {
+              ovScatterGl.markFreshEvent(newId);
+            }
+          }
+        }
+
+        // 2. Append newly observed Azure inventory journal deltas (resource groups, resources, deletions)
+        const journalBatch = Array.isArray(payload.recent_journal_events)
+          ? payload.recent_journal_events
+          : (payload.latest_lineage && payload.latest_lineage.watermark
+              ? [payload.latest_lineage]
+              : []);
+        const winMs = windowDurationMs(activeDashWindow || "15m");
+        const minWindowMs = nowTick - Math.max(winMs, 15 * 60 * 1000);
+        for (let i = 0; i < journalBatch.length; i += 1) {
+          const je = journalBatch[i];
+          if (!je || !je.watermark) continue;
+          const jId = `journal:${je.watermark}`;
+          if (existingIds.has(jId)) continue;
+          const obsAt = String(je.observed_at || new Date().toISOString());
+          const obsMs = Number.isFinite(Number(je.observed_epoch_ms)) && Number(je.observed_epoch_ms) > 0
+            ? Number(je.observed_epoch_ms)
+            : (Number.isNaN(Date.parse(obsAt)) ? nowTick : Date.parse(obsAt));
+          if (obsMs < minWindowMs && Number(payload.delta_watermark || 0) <= 0) continue;
+          const subjRef = String(je.subject_ref || "").trim();
+          const shortSubj = subjRef.split("/").pop() || jId;
+          const subjType = String(je.subject_type || "").trim() || (subjRef.includes("/resource-group/") ? "resource-group" : "resource");
+          const mkind = String(je.mutation_kind || "upsert").trim();
+          const dlItem = subjRef || jId;
+          appended.push({
+            id: jId,
+            seq: null,
+            source_table: "inventory_observation_journal",
+            series: "auto",
+            risk_score: null,
+            severity: "info",
+            severity_band: 0,
+            offset_ratio: 0.99,
+            recorded_at: obsAt,
+            recorded_epoch_ms: obsMs,
+            time_label: ovHumanize.localClock(obsMs),
+            actor: String(je.source_identity || "fdai.delivery.azure_inventory_observer"),
+            action_kind: `inventory.${mkind}`,
+            target: shortSubj,
+            resource_name: shortSubj,
+            resource_ref: subjRef,
+            resource_type: subjType,
+            rule_id: "",
+            action_type: "",
+            approval_status: null,
+            mode: "shadow",
+            tier: "T0",
+            deep_link_panel: "ontology",
+            deep_link_item: dlItem,
+            href: ovBuildItemUrl("ontology", dlItem),
+          });
+          existingIds.add(jId);
+          if (ovScatterGl && typeof ovScatterGl.markFreshEvent === "function") {
+            ovScatterGl.markFreshEvent(dlItem);
+          }
+        }
+
+        if (!appended.length) {
+          if (dashTimelineMode !== "live") {
             const ringGroup = document.getElementById("ovScatterLiveRing");
             if (ringGroup) {
               const clones = Array.from(ringGroup.childNodes).map((n) => n.cloneNode(true));
@@ -10630,39 +11237,17 @@
           }
           return false;
         }
-        const cls = classifyPulseEventSeries(latestEv.action_kind);
-        const recAt = String(latestEv.created_at || new Date().toISOString());
-        const parsedMs = Date.parse(recAt);
-        const rawTarget = String(latestEv.target || "").trim();
-        const newPt = {
-          id: newId,
-          seq: Number(latestEv.seq),
-          source_table: "audit_log",
-          series: cls.series,
-          risk_score: null,
-          severity: cls.severity,
-          severity_band: cls.severity_band,
-          offset_ratio: 0.99,
-          recorded_at: recAt,
-          recorded_epoch_ms: Number.isNaN(parsedMs) ? nowTick : parsedMs,
-          time_label: ovHumanize.localClock(Number.isNaN(parsedMs) ? nowTick : parsedMs),
-          actor: String(latestEv.actor || "fdai"),
-          action_kind: String(latestEv.action_kind || "audit.record"),
-          target: rawTarget,
-          resource_name: rawTarget,
-          resource_type: rawTarget,
-          rule_id: "",
-          action_type: "",
-          approval_status: String(latestEv.action_kind || "").startsWith("hil.") ? "pending" : null,
-          mode: "shadow",
-          tier: "",
-          deep_link_panel: "audit",
-          deep_link_item: newId,
-          href: ovBuildItemUrl("audit", newId),
-        };
-        const nextPts = pts.concat([newPt]);
-        if (nextPts.length > 96) nextPts.shift();
+
+        // Fixed-capacity ring buffer (max 2000 points) to guarantee bounded memory
+        const nextPts = pts.concat(appended);
+        if (nextPts.length > 2000) {
+          nextPts.splice(0, nextPts.length - 2000);
+        }
         liveDashData.scatter_points = nextPts;
+        if (dashTimelineMode === "live" || Number(payload.delta_watermark || 0) > 0 || Number(payload.delta_audit || 0) > 0) {
+          liveDashData.has_recent_events = true;
+          dashTimelineMode = "live";
+        }
         renderLiveDashboardScatter(liveDashData);
         updateDashboardChartSummary();
         return true;
@@ -10731,7 +11316,7 @@
         if (!payload || payload.measurement_status !== "measured") return;
         const dAuditCheck = Number(payload.delta_audit || 0);
         const dWmCheck = Number(payload.delta_watermark || 0);
-        const dashSig = `${payload.ontology_resources_total}:${payload.hil_pending}:${payload.open_incidents}:${payload.audit_latest_seq}:${dAuditCheck}:${dWmCheck}:${dashTimelineMode}`;
+        const dashSig = `${payload.ontology_resources_total}:${payload.azure_resources_total}:${payload.hil_pending}:${payload.open_incidents}:${payload.audit_latest_seq}:${payload.journal_watermark}:${dAuditCheck}:${dWmCheck}:${dashTimelineMode}`;
         if (dAuditCheck === 0 && dWmCheck === 0 && dashTimelineMode !== "live" && dashSig === lastPulseDashSig) {
           return;
         }
@@ -10784,12 +11369,13 @@
         }
 
         const dAudit = Number(payload.delta_audit || 0);
+        const dWm = Number(payload.delta_watermark || 0);
         const streamBadge = sec.querySelector("[data-stream-badge]");
         if (streamBadge) {
           setBadgeWithDot(
             streamBadge,
             dashPulsePaused ? "cs-badge" : "cs-badge tone-live",
-            dashPulsePaused ? "관측 일시정지" : (dAudit > 0 ? "실시간 갱신됨" : "실시간 관측 중")
+            dashPulsePaused ? "관측 일시정지" : ((dAudit > 0 || dWm > 0) ? "실시간 갱신됨" : "실시간 관측 중")
           );
         }
 
@@ -10801,7 +11387,34 @@
           const tBadge = ticker.querySelector(".cs-badge");
           const tText = ticker.querySelector(".ticker-text");
           const tLink = ticker.querySelector("a.cs-btn");
-          if (latestEv) {
+          const linNewer = Boolean(
+            latestLin && latestLin.subject_ref && (
+              dWm > 0 || !latestEv || (
+                latestLin.observed_at && latestEv.created_at
+                && Date.parse(latestLin.observed_at) > Date.parse(latestEv.created_at)
+              )
+            )
+          );
+          if (linNewer && latestLin) {
+            if (tMono && latestLin.observed_at) {
+              tMono.textContent = ovHumanize.timestamp(latestLin.observed_at);
+            }
+            setBadgeWithDot(tBadge, "cs-badge tone-live", dWm > 0 ? "리소스 감지" : "리소스 관측");
+            const subjShort = String(latestLin.subject_ref || "").split("/").pop() || "관측 대상";
+            const verbKo = latestLin.mutation_kind === "delete" ? "삭제 감지" : "실시간 관측";
+            if (tText) {
+              tText.textContent = `Heimdall · Azure ${subjShort} ${verbKo}`;
+            }
+            if (dWm > 0 && typeof ovTickerEngine !== "undefined" && ovTickerEngine && typeof ovTickerEngine.pushRealtimeEvent === "function") {
+              ovTickerEngine.pushRealtimeEvent(
+                { actorKo: "Heimdall", title: `Azure ${subjShort} ${verbKo}` },
+                `wm:${latestLin.watermark || payload.journal_watermark}`
+              );
+            }
+            if (tLink && latestLin.subject_ref) {
+              tLink.setAttribute("href", ovBuildItemUrl("ontology", latestLin.subject_ref));
+            }
+          } else if (latestEv) {
             if (tMono && latestEv.created_at) {
               tMono.textContent = ovHumanize.timestamp(latestEv.created_at);
             }
@@ -11124,6 +11737,25 @@
         return sec;
       }
 
+      function parseKvPairsAttr(raw) {
+        const out = {};
+        String(raw || "")
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((entry) => {
+            const idx = entry.indexOf("|");
+            if (idx > 0) {
+              const k = entry.slice(0, idx).trim();
+              const v = entry.slice(idx + 1).trim();
+              if (k) out[k] = v;
+            }
+          });
+        return out;
+      }
+
+      let lastDrawerTriggerEl = null;
+
       function mountRichDrawerSlot(richRoot, keepDefaultGrid) {
         const factsHost = document.getElementById("fdaiDrawerFacts");
         if (!factsHost) return;
@@ -11133,10 +11765,39 @@
         if (kvGrid) kvGrid.hidden = !keepDefaultGrid;
         const techDetails = factsHost.querySelector(".drawer-tech-details");
         richRoot.id = "ovDrawerRichSlot";
+
+        if (lastDrawerTriggerEl && !richRoot.querySelector(".ov-dr-json-details")) {
+          const trg = lastDrawerTriggerEl;
+          const panelNode = trg.closest(".panel-view[data-panel-id]");
+          const payload = {
+            panel: panelNode ? panelNode.getAttribute("data-panel-id") : resolveActivePanelId(),
+            item_id: (trg.getAttribute("data-drawer-item-id") || "").trim() || null,
+            scope: resState.sub || "all",
+            mode: isLiveModeActive() ? "live" : "sample",
+            read_only_boundary: true,
+            facts: parseKvPairsAttr(trg.getAttribute("data-drawer-facts")),
+            technical_metadata: parseKvPairsAttr(trg.getAttribute("data-drawer-tech")),
+            canonical_href: (trg.getAttribute("data-drawer-href") || "").trim() || null,
+          };
+          const details = createEl("details", "cs-disclosure ov-dr-json-details");
+          const sum = createEl("summary");
+          sum.appendChild(createEl("span", "", "원장 · 기술 근거 스냅샷 (JSON)"));
+          sum.appendChild(createEl("span", "disc-meta", "읽기 전용"));
+          const host = createEl("div", "ov-dr-code-host");
+          host.appendChild(
+            buildOvCodeBlock(JSON.stringify(payload, null, 2), "json", "원장 · 기술 근거 스냅샷 (읽기 전용)", "220px")
+          );
+          details.append(sum, host);
+          richRoot.appendChild(details);
+        }
+
         if (techDetails) {
           factsHost.insertBefore(richRoot, techDetails);
         } else {
           factsHost.appendChild(richRoot);
+        }
+        if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
+          window.fdaiCodeHighlight.enhanceAll(document.getElementById("fdaiDrawerPanel") || richRoot);
         }
       }
 
@@ -11147,6 +11808,7 @@
 
       async function enhanceDashboardDrawer(triggerEl) {
         if (!triggerEl) return;
+        lastDrawerTriggerEl = triggerEl;
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
         const isCtrlGuard = Boolean(triggerEl.closest('.panel-view[data-panel-id="control-assurance"]') && triggerEl.hasAttribute("data-guard-code"));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
@@ -11797,31 +12459,65 @@
         return `[${panelTitle} · ${scopeLabel} · ${modeLabel}] 현재 화면에서 가장 시급한 리스크·승인 대기·운영 근거 상태를 핵심만 요약해 줘.${btnHint && btnHint !== "이 화면 질문하기" ? ` (${btnHint})` : ""}`;
       }
 
-      document.addEventListener("click", (ev) => {
-        if (!(ev.target instanceof Element)) return;
-        const chatBtn = ev.target.closest("[data-open-chat-context]");
-        if (!chatBtn) return;
-        const promptText = buildOverviewChatContextPrompt(chatBtn);
+      function openOverviewChat(promptText) {
+        const clean = String(promptText || "").trim();
+        if (typeof window.fdaiOpenChatWithPrompt === "function") {
+          window.fdaiOpenChatWithPrompt(clean);
+          return;
+        }
         window.setTimeout(() => {
           const inp = document.getElementById("chatInput");
-          if (inp && promptText) {
-            inp.value = promptText;
+          if (inp && clean) {
+            inp.value = clean;
             inp.dispatchEvent(new Event("input", { bubbles: true }));
             inp.focus();
           }
         }, 60);
+      }
+
+      document.addEventListener("click", (ev) => {
+        if (!(ev.target instanceof Element)) return;
+        const chatBtn = ev.target.closest("[data-open-chat-context]");
+        if (!chatBtn) return;
+        ev.preventDefault();
+        openOverviewChat(buildOverviewChatContextPrompt(chatBtn));
       });
 
-      document.getElementById("ovLiveRefreshBtn")?.addEventListener("click", () => {
-        hydrateActivePanel(undefined, { force: true });
+      document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const title = document.getElementById("fdaiDrawerTitle")?.textContent?.trim() || "선택 항목";
+        const meta = document.getElementById("fdaiDrawerMeta")?.textContent?.trim() || "";
+        const panelId = resolveActivePanelId();
+        const prompt = `[전체 현황 · ${panelId}] '${title}'${meta ? ` (${meta})` : ""} 항목의 실측 원장 근거와 권장 다음 점검 사항을 요약해 줘.`;
+        document.getElementById("fdaiDrawerClose")?.click();
+        openOverviewChat(prompt);
+      });
+
+      document.getElementById("ovLiveRefreshBtn")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        await hydrateActivePanel(undefined, { force: true });
+        flashBtnFeedback(btn, "갱신 완료 ✓", 1500);
+        if (window.fdaiShowToast) window.fdaiShowToast("현재 패널의 실시간 운영 기록을 새로고침했습니다.");
       });
       document.querySelectorAll("[data-panel-tab], [data-hub-trigger], [data-jump-panel]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          window.requestAnimationFrame(() => hydrateActivePanel());
+          window.requestAnimationFrame(() => {
+            syncResFiltersFromUrl({ resetMissing: false });
+            hydrateActivePanel();
+          });
         });
       });
       window.addEventListener("fdai:panelchange", () => {
-        window.requestAnimationFrame(() => hydrateActivePanel());
+        lastAppliedDeepLinkKey = "";
+        window.requestAnimationFrame(() => {
+          const syncRes = syncResFiltersFromUrl({ resetMissing: false });
+          hydrateActivePanel(undefined, { force: syncRes.changed });
+          if (!isLiveModeActive()) {
+            renderResourceViews();
+            applyDeepLinkSelection(resolveActivePanelId());
+          }
+        });
       });
       document.querySelectorAll('.panel-view[data-panel-id="dashboard"] [data-chart-mode]').forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -11887,12 +12583,35 @@
         activeCostBudget = ev.target.value || "all";
         applySubFilter(activeCostBudget, { fromCost: true });
       });
-      /* R074 / R075 / R076: Inline retry, 1-click Sample switch, and authoritative fdai:data-mode-change isolation */
-      document.getElementById("ovLiveRetryBtn")?.addEventListener("click", () => {
+      /* R074 / R075 / R076: Inline retry, 2-step Sample switch confirmation, and authoritative fdai:data-mode-change isolation */
+      document.getElementById("ovLiveRetryBtn")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
         hideOvErrorCallout();
-        hydrateActivePanel(undefined, { force: true });
+        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
+        if (confirmBar) confirmBar.hidden = true;
+        await hydrateActivePanel(undefined, { force: true });
+        flashBtnFeedback(btn, "재시도 완료 ✓", 1400);
       });
-      document.getElementById("ovLiveSwitchSampleBtn")?.addEventListener("click", switchToSampleMode);
+      document.getElementById("ovLiveSwitchSampleBtn")?.addEventListener("click", () => {
+        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
+        if (confirmBar) {
+          confirmBar.hidden = !confirmBar.hidden;
+          if (!confirmBar.hidden) document.getElementById("ovSampleConfirmApplyBtn")?.focus();
+        } else {
+          switchToSampleMode();
+        }
+      });
+      document.getElementById("ovSampleConfirmApplyBtn")?.addEventListener("click", () => {
+        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
+        if (confirmBar) confirmBar.hidden = true;
+        switchToSampleMode();
+        if (window.fdaiShowToast) window.fdaiShowToast("모의(Sample) 체험 모드로 전환했습니다.");
+      });
+      document.getElementById("ovSampleConfirmCancelBtn")?.addEventListener("click", () => {
+        const confirmBar = document.getElementById("ovSampleSwitchConfirm");
+        if (confirmBar) confirmBar.hidden = true;
+        document.getElementById("ovLiveSwitchSampleBtn")?.focus();
+      });
 
       let lastSyncedDataMode = null;
       function handleDataModeTransition() {
@@ -11955,8 +12674,11 @@
         window.addEventListener("fdai:theme-change", () => window.requestAnimationFrame(refreshThemeSvgs));
       })();
 
-      window.addEventListener("hashchange", () => window.requestAnimationFrame(() => hydrateActivePanel()));
-      /* R060: Restore panel & ?item= selection cleanly on popstate and fdai:selectionchange */
+      window.addEventListener("hashchange", () => window.requestAnimationFrame(() => {
+        const syncRes = syncResFiltersFromUrl({ resetMissing: false });
+        hydrateActivePanel(undefined, { force: syncRes.changed });
+      }));
+      /* R060: Restore panel, URL query filters & ?item= selection cleanly on popstate and fdai:selectionchange */
       function syncSelectionOnHistoryChange() {
         lastAppliedDeepLinkKey = "";
         const activePanel = resolveActivePanelId();
@@ -11976,7 +12698,12 @@
       window.addEventListener("popstate", () => {
         lastAppliedDeepLinkKey = "";
         window.requestAnimationFrame(() => {
-          hydrateActivePanel();
+          const syncRes = syncResFiltersFromUrl({ resetMissing: true });
+          if (isLiveModeActive()) {
+            hydrateActivePanel(undefined, { force: syncRes.changed });
+          } else {
+            renderResourceViews();
+          }
           syncSelectionOnHistoryChange();
         });
       });
@@ -12034,6 +12761,9 @@
         }
       })();
 
+      /* Initial URL query filters (?status=, ?sub=/subscription/scope, ?type=, ?q=) always override stored session prefs */
+      syncResFiltersFromUrl({ resetMissing: false });
+
       /* Initial render: strictly isolate Live vs Sample from the very first frame */
       ovTickerEngine.init();
       if (isLiveModeActive()) {
@@ -12046,10 +12776,12 @@
           window.fdaiV4Live.onPulse(handleLivePulse);
         }
         window.requestAnimationFrame(() => {
+          syncResFiltersFromUrl({ resetMissing: false });
           if (isLiveModeActive()) {
             hydrateActivePanel();
           } else {
             restoreSampleSnapshot();
+            applyDeepLinkSelection(resolveActivePanelId());
           }
         });
       });

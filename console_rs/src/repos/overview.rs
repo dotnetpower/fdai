@@ -757,7 +757,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
                  OR object_type = 'PolicyArtifact'))"
                     .to_string(),
             ),
-            "neutral" | "uncollected" | "delayed" => clauses.push(
+            "neutral" | "uncollected" | "unobserved" | "delayed" => clauses.push(
                 "(object_type = 'Resource' \
                  AND COALESCE(properties->'properties'->'properties'->>'provisioningState', '') = '' \
                  AND COALESCE(properties->>'type', '') NOT ILIKE '%nsg%' \
@@ -1056,7 +1056,12 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     );
     // Return all real events matching the selected window (capped safely at 2000 for WebGL 60fps rendering)
     let scatter_sql = format!(
-        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
+        "WITH anchor AS ( \
+           SELECT GREATEST( \
+             COALESCE((SELECT max(created_at) FROM audit_log), TIMESTAMPTZ 'epoch'), \
+             COALESCE((SELECT max(observed_at) FROM inventory_observation_journal), TIMESTAMPTZ 'epoch') \
+           ) AS ts \
+         ) \
          SELECT a.seq, COALESCE(a.actor, 'fdai'), COALESCE(a.action_kind, 'audit.record'), \
          COALESCE(a.mode, 'shadow'), \
          COALESCE(a.entry->'payload'->>'resource_id', a.entry->>'resource_id', a.entry->>'target', ''), \
@@ -1078,11 +1083,23 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          WHERE a.created_at >= anchor.ts - CAST({q_win_iv} AS interval) \
          ORDER BY a.seq DESC LIMIT 2000"
     );
-    let journal_sql = "SELECT watermark, COALESCE(subject_ref, ''), \
-         COALESCE(mutation_kind, 'observed'), COALESCE(source_identity, 'inventory'), \
-         EXTRACT(EPOCH FROM observed_at)::double precision, \
-         to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 12";
+    let journal_sql = format!(
+        "WITH anchor AS ( \
+           SELECT GREATEST( \
+             COALESCE((SELECT max(created_at) FROM audit_log), TIMESTAMPTZ 'epoch'), \
+             COALESCE((SELECT max(observed_at) FROM inventory_observation_journal), TIMESTAMPTZ 'epoch') \
+           ) AS ts \
+         ) \
+         SELECT j.watermark, COALESCE(j.subject_ref, ''), \
+         COALESCE(j.mutation_kind, 'observed'), COALESCE(j.source_identity, 'inventory'), \
+         EXTRACT(EPOCH FROM j.observed_at)::double precision, \
+         to_char(j.observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         COALESCE(j.subject_type, ''), \
+         EXTRACT(EPOCH FROM anchor.ts)::double precision \
+         FROM inventory_observation_journal j, anchor \
+         WHERE j.observed_at >= anchor.ts - CAST({q_win_iv} AS interval) \
+         ORDER BY j.watermark DESC LIMIT 300"
+    );
     let hil_park_sql = "SELECT COALESCE(value->>'approval_id', REPLACE(key, 'hil_park:', '')), \
          COALESCE(value->>'correlation_id', ''), \
          COALESCE(value->>'target_resource_ref', ''), \
@@ -1197,7 +1214,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         ),
         db.query_single_readonly("SELECT count(*) FROM ontology_link"),
         db.query_single_readonly(&scatter_sql),
-        db.query_single_readonly(journal_sql),
+        db.query_single_readonly(&journal_sql),
         db.query_single_readonly(hil_park_sql),
     );
 
@@ -1675,7 +1692,6 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
 
     let win_secs = dashboard_window_seconds(window);
     if let Ok(jres) = journal_res {
-        let audit_empty = raw_scatter.is_empty();
         for row in jres.rows.iter().rev() {
             let wm = cell_i64(row, 0).unwrap_or(0);
             let subj = cell_str(row, 1);
@@ -1685,15 +1701,21 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 continue;
             };
             let obs_at = cell_str(row, 5);
+            let raw_subj_type = cell_str(row, 6);
+            if let Some(j_anchor) = cell_f64(row, 7) {
+                if anchor_epoch.is_none_or(|cur| j_anchor > cur) {
+                    anchor_epoch = Some(j_anchor);
+                }
+            }
             let in_window = match anchor_epoch {
-                Some(a_ep) if !audit_empty => ep >= a_ep - win_secs && ep <= a_ep,
-                _ => true,
+                Some(a_ep) => ep >= a_ep - win_secs && ep <= a_ep + 5.0,
+                None => true,
             };
             if !in_window {
                 continue;
             }
             let short_subj = subj.rsplit('/').next().unwrap_or(&subj).to_string();
-            let inferred_rt = infer_resource_type_from_ref(&subj, "");
+            let inferred_rt = infer_resource_type_from_ref(&subj, &raw_subj_type);
             let dl_item = if subj.is_empty() {
                 format!("journal:{wm}")
             } else {

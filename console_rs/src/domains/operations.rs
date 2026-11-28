@@ -3021,6 +3021,82 @@ mod tests {
     }
 
     #[test]
+    fn operations_actions_require_confirmation_before_writes() {
+        for (handler, endpoint) in [
+            (
+                "incInterveneBtn?.addEventListener(\"click\", async",
+                "/api/v4/operations/incidents/intervention",
+            ),
+            (
+                "incCreateForm?.addEventListener(\"submit\", async",
+                "/api/v4/operations/incidents",
+            ),
+            (
+                "const recordDecision = async",
+                "/api/v4/operations/hil-queue/decision",
+            ),
+        ] {
+            let body = TEMPLATE.split(handler).nth(1).expect("action handler");
+            let confirmation = body.find("await confirmOpsAction(").unwrap();
+            let write = body.find(endpoint).unwrap();
+            assert!(
+                confirmation < write,
+                "{endpoint} requires explicit confirmation"
+            );
+            assert!(
+                body[..write].contains("if (isLiveDataMode())"),
+                "missing Live clients must not fall through to Sample writes"
+            );
+            if endpoint.ends_with("/decision") {
+                assert!(
+                    body[confirmation..write].contains("if (hilDecisionInFlight)"),
+                    "pending decisions must be rechecked after asynchronous confirmation"
+                );
+            }
+        }
+        assert!(TEMPLATE.contains("preparedConfigureSignature !== configureSignature()"));
+        assert!(TEMPLATE.contains("window.fdaiOpsSafety?.confirm({"));
+        assert!(!TEMPLATE.contains("저장소 보안 스캔 요청이 큐에 등록되었습니다."));
+        assert!(!TEMPLATE.contains("BG_TASKS.unshift("));
+        assert!(!TEMPLATE.contains("fdaiChatInput"));
+        assert!(TEMPLATE.contains("highlighter.paint(code, source, hint)"));
+        assert!(TEMPLATE.contains("createOpsCodeBlock(cur.before"));
+    }
+
+    #[test]
+    fn operations_url_filters_and_deep_links_survive_live_hydration() {
+        let hydration = TEMPLATE
+            .split("function hydrateOperationsPanel(panelId, envelope) {")
+            .nth(1)
+            .expect("operations hydration callback")
+            .split("function activePanelId()")
+            .next()
+            .expect("hydration callback body");
+        let filters = hydration.find("applyOpsUrlFilters(panelId)").unwrap();
+        let render = hydration.find("switch (panelId)").unwrap();
+        let selection = hydration
+            .find("applyDeepLinkSelection(panelId, deepItem)")
+            .unwrap();
+        assert!(filters < render && render < selection);
+        assert!(
+            !TEMPLATE.contains("lastAppliedOpsDeepLink"),
+            "a previous selection must not suppress reopening after a live render"
+        );
+        for pane in ["incInspectorPane", "hilInspectorPane"] {
+            assert!(
+                TEMPLATE.contains(&format!(
+                    "openInlineInspectorPane(document.getElementById(\"{pane}\"), document.querySelector(sel))"
+                )),
+                "deep links must open the {pane} inspector, not only highlight a row"
+            );
+        }
+        assert!(
+            !TEMPLATE.contains("#tab="),
+            "navigation uses canonical paths"
+        );
+    }
+
+    #[test]
     fn code_security_priority_and_sarif_helpers_are_consistent() {
         use crate::repos::operations as ops_repo;
         assert_eq!(ops_repo::normalize_security_priority("critical"), "P0");

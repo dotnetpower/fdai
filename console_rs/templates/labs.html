@@ -7,6 +7,62 @@
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
     /* Labs domain-scoped styles — shared CSS tokens only, >= 12px, 0 colored left/top bars */
+    body[data-domain="settings_labs"] .page-head,
+    body[data-domain="settings_labs"] .panel-view .card-head:not(.cs-float-inline-head),
+    body[data-domain="settings_labs"] [data-float-inspector="panel"] .card-head:not(.cs-float-inline-head),
+    body[data-domain="settings_labs"] .cs-float-inline-head,
+    body[data-domain="settings_labs"] .sl-panel-toolbar,
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+      align-items: start;
+    }
+    body[data-domain="settings_labs"] .page-head-copy,
+    body[data-domain="settings_labs"] .panel-view .card-head:not(.cs-float-inline-head) > *,
+    body[data-domain="settings_labs"] [data-float-inspector="panel"] .card-head:not(.cs-float-inline-head) > *,
+    body[data-domain="settings_labs"] .cs-float-inline-head > *,
+    body[data-domain="settings_labs"] .sl-panel-toolbar > *,
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-head > * {
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    body[data-domain="settings_labs"] .page-head-actions,
+    body[data-domain="settings_labs"] .toolbar-inline,
+    body[data-domain="settings_labs"] .cs-float-inline-actions,
+    body[data-domain="settings_labs"] .sl-insp-actions,
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-foot {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-width: 0;
+    }
+    body[data-domain="settings_labs"] .page-subtitle,
+    body[data-domain="settings_labs"] .card-desc {
+      max-width: none;
+    }
+    body[data-domain="settings_labs"] .content-wrap > .page-head .page-head-copy {
+      display: grid;
+      gap: 4px;
+    }
+    body[data-domain="settings_labs"] .cs-float-inline-title {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerClose { justify-self: end; }
+    body[data-domain="settings_labs"] .cs-btn,
+    body[data-domain="settings_labs"] .cs-select {
+      max-width: 100%;
+    }
+    body[data-domain="settings_labs"] .cs-btn { white-space: normal; overflow-wrap: anywhere; }
+    body[data-domain="settings_labs"] .drawer-tech-row:has(.cs-code-block),
+    body[data-domain="settings_labs"] .drawer-tech-row:has(pre[data-code-lang]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body[data-domain="settings_labs"] .cs-code-block,
+    body[data-domain="settings_labs"] pre[data-code-lang] { min-width: 0; max-width: 100%; }
     .sl-scope-bar {
       display: flex;
       flex-wrap: wrap;
@@ -845,6 +901,7 @@
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
             </div>
           </header>
+          <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. Live는 기록 조회만, Sample 모의훈련은 브라우저 화면 변경만 수행합니다.</p>
 
           <div class="sample-boundary-bar" id="sampleBoundaryBar" role="note" hidden>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>Sample 모드</span>
@@ -1096,6 +1153,7 @@
                   <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosSwitchSampleBtn">Sample 모드에서 장애 모의훈련 체험하기</button>
                 </div>
                 <div class="sl-chaos-sample-wrap" id="slChaosSampleControls" hidden>
+                  <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. 이 모의훈련은 브라우저의 Sample 화면만 변경하며 Azure 작업이나 에이전트 실행을 요청하지 않습니다.</p>
                   <div class="sl-stepper" id="slChaosStepper" aria-label="장애 모의훈련 진행 단계">
                     <div class="sl-step-pill" id="slStepPill1">1. 사전 검증</div>
                     <div class="sl-step-pill" id="slStepPill2">2. 장애 주입</div>
@@ -1104,12 +1162,12 @@
                   <select class="cs-select" id="slChaosScenario" aria-label="모의훈련 장애 시나리오 선택" disabled>
                     <option value="">Live 읽기 전용 관측 중 (Sample 모드에서 시나리오 선택)</option>
                   </select>
-                  <div class="wb-item-sub">자동 중단 조건: 300초 경과 또는 오류율 &gt; 15% 시 즉시 복구</div>
+                  <div class="wb-item-sub">자동 중단 조건: 300초 경과 시 Sample 화면 복구. 언제든지 [3. 즉시 복구]로 시연을 중단할 수 있습니다.</div>
                   <div class="insp-kv"><span>자동 중단 타이머</span><strong class="cell-mono" id="slChaosTimer">대기 (300초 상한)</strong></div>
                   <div class="sl-step-bar">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep1" disabled>1. 사전 검증</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" disabled>2. 장애 주입</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep3" disabled>3. 즉시 복구</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep1" data-ut-title="Sample 사전 검증" data-ut-body="운영 리소스 무영향 · 샌드박스 전용. 선택한 시나리오의 화면 시연 조건을 확인합니다." disabled>1. 사전 검증</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" data-ut-title="Sample 장애 모의훈련 시작" data-ut-body="사전 검증 후 확인 창에서 동의하면 Sample 화면만 변경합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>2. 장애 주입</button>
+                    <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep3" data-ut-title="Sample 화면 즉시 복구" data-ut-body="진행 중인 시연 타이머를 중단하고 Sample 화면을 기준선으로 복원합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>3. 즉시 복구</button>
                   </div>
                   <div class="insp-summary" id="slChaosLog" role="status" aria-live="polite">1단계 [사전 검증]을 실행해 격리 안전 조건을 먼저 확인하세요.</div>
                 </div>
@@ -1189,7 +1247,7 @@
                 </div>
                 <div class="toolbar-inline">
                   <span class="cs-status-inline tone-neutral cell-mono" id="slTwinRevisionPill"><span class="cs-dot"></span>기준선: 미측정</span>
-                  <select class="cs-select" id="slTwinPrSelect" aria-label="검증할 PR 선택">
+                  <select class="cs-select" id="slTwinPrSelect" aria-label="검증할 PR 선택" data-ut-title="기존 PR 검증 기록 선택" data-ut-body="선택한 리뷰의 기존 검증 결과를 조회합니다. 새 검증 실행이나 PR 변경은 하지 않습니다.">
                     <option value="">수집된 리뷰 조회 중...</option>
                   </select>
                   <span class="cs-badge tone-neutral" id="slTwinVerdict"><span class="cs-dot"></span>미측정</span>
@@ -1283,6 +1341,7 @@
                     </div>
                   </details>
                   <div class="sl-insp-actions">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slTwinReloadBtn" data-ut-title="선택한 PR 검증 기록 다시 조회" data-ut-body="기존 검증 기록만 읽기 전용으로 조회합니다. PR 검증 실행이나 운영 변경을 요청하지 않습니다." disabled>검증 기록 다시 조회</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slTwinCopyLinkBtn">고유 링크 복사</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slTwinCopyHashBtn">해시 복사</button>
                     <a class="cs-btn cs-btn-sm" id="slTwinRulesLink" href="/governance/rules">정책 규칙 보기 →</a>
@@ -1502,6 +1561,7 @@
                     <summary><span>평가 결과 검토 의견 남기기</span><span class="drawer-tech-hint" id="slDisputeSummaryHint">펼쳐서 작성</span></summary>
                     <div class="drawer-tech-list" hidden>
                       <form id="slDisputeForm" style="display:grid;gap:6px">
+                        <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. 의견은 현재 브라우저 세션에만 추가됩니다. 서버 제출이나 평가 결과 변경은 하지 않습니다.</p>
                         <select class="cs-select" id="slDisputeReason" aria-label="검토 의견 사유" style="height:32px;min-height:32px;font-size:12.5px">
                           <option value="missing_evidence">근거 누락</option>
                           <option value="korean_style">한국어 표현 개선 필요</option>
@@ -1511,7 +1571,7 @@
                         <span class="sl-form-hint" id="slDisputeValidationHint" role="status" aria-live="polite">최소 2자 이상 입력하면 등록할 수 있습니다.</span>
                         <div class="card-head" style="align-items:center">
                           <span class="cell-muted" id="slDisputeCharCount" style="font-size:12px">0 / 1000자</span>
-                          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" disabled>검토 의견 등록</button>
+                          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" data-ut-title="브라우저 세션에 검토 의견 추가" data-ut-body="선택한 케이스에 대한 의견을 현재 세션에만 추가합니다. 서버 제출과 운영 변경은 하지 않습니다." disabled>세션 의견 추가</button>
                         </div>
                       </form>
                       <div class="sl-dispute-log" id="slDisputeList" aria-live="polite"></div>
@@ -1519,8 +1579,8 @@
                   </details>
                   <div class="sl-insp-actions">
                     <button type="button" class="cs-btn cs-btn-sm" id="slConvCopyLinkBtn">고유 링크 복사</button>
-                    <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/settings-models">AI 모델 설정 →</a>
-                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversations">대화 이력 보기 →</a>
+                    <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/models">AI 모델 설정 →</a>
+                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversation-search">대화 이력 보기 →</a>
                   </div>
                 </aside>
               </div>
@@ -1583,7 +1643,7 @@
                 </details>
                 <div class="sl-insp-actions" data-no-float-open="true">
                   <button type="button" class="cs-btn cs-btn-sm" id="slAbCopyLinkBtn">고유 링크 복사</button>
-                  <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/settings-models">AI 모델 설정 →</a>
+                  <a class="cs-btn cs-btn-sm" id="slAbModelsLink" href="/settings/models">AI 모델 설정 →</a>
                   <a class="cs-btn cs-btn-sm cs-btn-accent" id="slAbCostLink" href="/overview/llm-cost">AI 비용 분석 보기 →</a>
                 </div>
               </div>
@@ -2064,14 +2124,57 @@
         div.textContent = emptyMsg || "수집된 데이터 없음";
         frag.appendChild(div);
       } else {
-        lines.forEach((line) => {
-          const div = document.createElement("div");
-          div.className = isNeutralDiffLine(line) ? "cs-diff-line-neutral" : cls;
-          div.textContent = String(line);
-          frag.appendChild(div);
-        });
+        frag.appendChild(createLabCodeBlock(lines.map(String).join("\n"), "diff",
+          cls === "diff-line-del" ? "적용 전 기록" : "적용 후 기록"));
       }
       container.replaceChildren(frag);
+    }
+
+    function createLabCodeBlock(src, langHint, title) {
+      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.createBlock === "function") {
+        return window.fdaiCodeHighlight.createBlock(src, langHint, { title, copyable: false });
+      }
+      // Deferred shared scripts enhance this plain-text block once the API is ready.
+      const pre = document.createElement("pre");
+      pre.setAttribute("data-lab-code", "pending");
+      pre.setAttribute("data-code-lang", langHint || "");
+      pre.setAttribute("data-code-title", title || "");
+      pre.textContent = src;
+      return pre;
+    }
+
+    function enhanceLabCode(root) {
+      if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
+        const scope = root || document.getElementById("fdaiMain");
+        scope.querySelectorAll('pre[data-lab-code="pending"]').forEach((pre) => {
+          pre.replaceWith(createLabCodeBlock(pre.textContent, pre.getAttribute("data-code-lang"), pre.getAttribute("data-code-title")));
+        });
+        window.fdaiCodeHighlight.enhanceAll(scope);
+      }
+    }
+
+    function installLabButtonTooltips(root) {
+      document.querySelectorAll('[data-float-open-target]').forEach((button) => {
+        if (!button.closest('[data-float-inspector="panel"]')) return;
+        const panel = Array.from(document.querySelectorAll(".panel-view")).find((section) =>
+          section.dataset.panelId === button.getAttribute("data-float-open-target"));
+        const toolbar = panel && Array.from(panel.querySelectorAll(".card-head .toolbar-inline"))
+          .find((host) => !host.closest('[data-float-inspector="panel"]'));
+        if (toolbar) toolbar.appendChild(button);
+      });
+      (root || document.getElementById("fdaiMain")).querySelectorAll("button").forEach((button) => {
+        const label = button.getAttribute("aria-label") || button.textContent.trim();
+        if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
+        if (button.hasAttribute("data-ut-body")) return;
+        let body = "이 화면의 표시 상태만 변경합니다. 운영 리소스에는 영향을 주지 않습니다.";
+        if (/Reset|ActiveFilter/.test(button.id)) body = "현재 패널의 검색어와 필터만 초기화합니다. 기록과 운영 리소스는 변경하지 않습니다.";
+        else if (/Copy/.test(button.id)) body = "클립보드 권한이 허용되면 현재 항목을 복사합니다. 실패 시 안내하며 서버 기록은 변경하지 않습니다.";
+        else if (/Csv/.test(button.id)) body = "현재 표시된 행만 CSV로 내려받습니다. 서버 기록과 운영 리소스는 변경하지 않습니다.";
+        else if (/Refresh|Retry|Sync/.test(button.id)) body = "읽기 전용 API를 다시 조회합니다. 조회 결과가 없거나 실패하면 해당 상태를 안내합니다.";
+        else if (/More/.test(button.id)) body = "이미 조회한 목록의 표시 개수를 늘리거나 줄입니다. 기록은 변경하지 않습니다.";
+        else if (/Chat/.test(button.id) || button.hasAttribute("data-open-chat-context")) body = "현재 화면이나 항목을 채팅에 전달합니다. 질문 작성만 도우며 자동 제출하지 않습니다.";
+        button.setAttribute("data-ut-body", body);
+      });
     }
 
     function renderTwinResources(container, items, emptyMsg) {
@@ -2276,8 +2379,21 @@
         if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
           return window.fdaiV4Selection.buildItemUrl(panelId, itemId, extra);
         }
-        const base = panelId === "labs" ? "/labs" : `/labs/${encodeURIComponent(panelId)}`;
-        return itemId ? `${base}?item=${encodeURIComponent(itemId)}` : base;
+        const destinations = {
+          "ontology": "/governance/ontology", "rules": "/governance/rules",
+          "architecture": "/governance/architecture", "audit": "/evidence/audit",
+          "conversation-search": "/evidence/conversation-search", "live": "/operations/live",
+          "llm-cost": "/overview/llm-cost", "settings-models": "/settings/models",
+          "settings-general": "/settings/general"
+        };
+        const base = typeof window.fdaiPanelUrl === "function" ? window.fdaiPanelUrl(panelId)
+          : destinations[panelId] || (panelId === "labs" ? "/labs" : `/labs/${encodeURIComponent(panelId)}`);
+        const params = new URLSearchParams();
+        if (itemId) params.set("item", String(itemId));
+        Object.entries(extra || {}).forEach(([key, value]) => {
+          if (value != null && value !== "") params.set(key, String(value));
+        });
+        return params.size ? `${base}?${params}` : base;
       },
       focus(el) {
         if (!el) return;
@@ -2416,47 +2532,134 @@
     }
 
     function getGlobalSubscriptionFilter() {
-      try {
-        if (window.fdaiUrlState && typeof window.fdaiUrlState.getParam === "function") {
-          const s = window.fdaiUrlState.getParam("sub", "") || window.fdaiUrlState.getParam("subscription", "") || window.fdaiUrlState.getParam("scope", "");
-          if (s && s !== "all") return s.trim();
-        }
-        const sp = new URLSearchParams(location.search || "");
-        const s = (sp.get("sub") || sp.get("subscription") || sp.get("scope") || "").trim();
-        return s && s !== "all" ? s : "";
-      } catch (_e) {
-        return "";
+      const s = labUrlParam("scope") || labUrlParam("sub") || labUrlParam("subscription");
+      return s !== "all" ? s : "";
+    }
+
+    function labUrlParam(key) {
+      return String(window.FdaiUrlState && typeof window.FdaiUrlState.getParam === "function"
+        ? window.FdaiUrlState.getParam(key, "")
+        : new URLSearchParams(location.search || "").get(key) || "").trim();
+    }
+
+    function clearLabSearchParam() {
+      if (!new URLSearchParams(location.search).has("q")) return;
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+        window.FdaiUrlState.set({ q: null });
+      } else {
+        const url = new URL(location.href);
+        url.searchParams.delete("q");
+        history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+        window.dispatchEvent(new Event("fdai:urlstatechange"));
       }
     }
 
+    function requestedLabItem(pid) {
+      return labUrlParam("item") || labUrlParam("review") || Sel.get() || "";
+    }
+
     let lastSyncedSubFilter = "";
+    const observedLabScopeSelects = new WeakSet();
+    function restoreLabScopeSelects() {
+      const requested = getGlobalSubscriptionFilter();
+      let changed = false;
+      document.querySelectorAll('select[aria-label="Azure 구독 필터"]').forEach((select) => {
+        if (!observedLabScopeSelects.has(select)) {
+          observedLabScopeSelects.add(select);
+          new MutationObserver(() => {
+            if (restoreLabScopeSelects()) refreshLabScopePanel();
+          }).observe(select, { childList: true, subtree: true });
+          select.addEventListener("change", () => {
+            const value = select.value;
+            const scope = value.startsWith("rg:") || Boolean(select.selectedOptions[0]?.dataset.labRequestedScope);
+            if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+              window.FdaiUrlState.set({
+                scope: scope && value !== "all" ? value : null,
+                sub: !scope && value !== "all" ? value : null,
+                subscription: null
+              });
+            }
+          });
+        }
+        // Shared hydration replaces options asynchronously. Never select a sample option in Live.
+        if (isLabLiveMode() && Array.from(select.options).some((option) =>
+          /조회 중/.test(option.textContent || "") || ["prod-core-kr", "prod-data-platform", "sec-shared-hub"].includes(option.value))) return;
+        const normalize = (value) => String(value || "").replace(/^rg:/i, "").toLowerCase();
+        let option = Array.from(select.options).find((item) => item.value === (requested || "all"))
+          || (requested ? Array.from(select.options).find((item) => normalize(item.value) === normalize(requested)) : null);
+        if (!option && requested) {
+          // This is a requested filter, not an observed subscription or measurement.
+          option = document.createElement("option");
+          option.value = requested;
+          option.textContent = `범위: URL 요청 (${requested})`;
+          option.dataset.labRequestedScope = labUrlParam("scope") ? "1" : "";
+          select.appendChild(option);
+        }
+        if (option && select.value !== option.value) {
+          select.value = option.value;
+          changed = true;
+        }
+      });
+      return changed;
+    }
+
+    function refreshLabScopePanel() {
+      if (isLabLiveMode()) {
+        const pid = getActivePanelId();
+        probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
+      }
+    }
+
     function syncGlobalSubscriptionScope(triggerRefresh) {
       const sub = getGlobalSubscriptionFilter();
+      const signature = [labUrlParam("scope"), labUrlParam("sub"), labUrlParam("subscription")].join("|");
+      const selectionChanged = restoreLabScopeSelects();
       const hintEl = document.getElementById("slScopeHint");
       if (hintEl) {
         hintEl.textContent = sub
-          ? `구독 필터 적용: ${humanizeDisplayText(sub)} · 읽기 전용 실측 원장`
+          ? `범위 요청: ${humanizeDisplayText(sub)} · 실험실 원장은 범위별 필터 미지원`
           : "읽기 전용 실측 원장 · 운영 리소스 무변경";
       }
-      if (triggerRefresh && sub !== lastSyncedSubFilter) {
-        lastSyncedSubFilter = sub;
-        if (isLabLiveMode()) {
-          const pid = getActivePanelId();
-          probePanelApi(pid, buildActiveLabQuery(pid), { force: true, skipDeepLink: true });
+      const changed = signature !== lastSyncedSubFilter;
+      lastSyncedSubFilter = signature;
+      if (triggerRefresh && (changed || selectionChanged)) {
+        refreshLabScopePanel();
+        return isLabLiveMode();
+      }
+      return false;
+    }
+
+    async function copyLabText(text, triggerBtn, successMessage) {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        toast("이 브라우저에서는 클립보드 복사를 사용할 수 없습니다.");
+        return false;
+      }
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.setAttribute("aria-busy", "true");
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "복사됨 ✓", 1800);
+        toast(successMessage);
+        return true;
+      } catch (error) {
+        console.warn("Labs clipboard write failed.", error.name);
+        toast("복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하세요.");
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.removeAttribute("aria-busy");
         }
-      } else {
-        lastSyncedSubFilter = sub;
       }
     }
 
     function copyItemDeepLink(panelId, itemId, triggerBtn) {
       const rel = Sel.buildUrl(panelId, itemId || "");
       const full = new URL(rel, location.origin).href;
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        navigator.clipboard.writeText(full).catch(() => {});
-      }
-      if (triggerBtn) flashButtonMicroFeedback(triggerBtn, "복사됨 ✓", 1800);
-      toast(itemId ? "선택한 항목의 고유 URL을 복사했습니다." : "현재 화면 URL을 복사했습니다.");
+      return copyLabText(full, triggerBtn,
+        itemId ? "선택한 항목의 고유 URL을 복사했습니다." : "현재 화면 URL을 복사했습니다.");
     }
 
     function renderTechList(container, rows) {
@@ -2474,14 +2677,21 @@
         row.append(sp, code);
         frag.appendChild(row);
       } else {
-        valid.forEach(([k, v]) => {
+        valid.forEach(([k, v, langHint]) => {
           const row = document.createElement("div");
           row.className = "drawer-tech-row";
           const sp = document.createElement("span");
           sp.textContent = String(k);
-          const code = document.createElement("code");
-          code.className = "cell-mono";
-          code.textContent = v == null || v === "" ? "—" : String(v);
+          const structured = v !== null && typeof v === "object";
+          const src = structured ? JSON.stringify(v, null, 2) : (v == null || v === "" ? "—" : String(v));
+          const block = structured || langHint || src.includes("\n") || /^\s*[\[{]/.test(src)
+            || /^(?:az|kubectl|terraform|psql|bash)\s/.test(src);
+          const code = block ? createLabCodeBlock(src, structured ? "json" : langHint || "", String(k))
+            : document.createElement("code");
+          if (!block) {
+            code.className = "cell-mono";
+            code.textContent = src;
+          }
           row.append(sp, code);
           frag.appendChild(row);
         });
@@ -2599,6 +2809,8 @@
       }
 
       bd.hidden = false;
+      enhanceLabCode(bd);
+      installLabButtonTooltips(bd);
       updateLabChatContext(
         document.getElementById("activePanelTitle")?.textContent || "실험실",
         cfg.title || labDrawerItemId || "",
@@ -2621,6 +2833,18 @@
     }
     document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeLabDrawerCleanup);
     document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeLabDrawerCleanup);
+    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", (ev) => {
+      ev.stopImmediatePropagation();
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        return;
+      }
+      const title = document.getElementById("fdaiDrawerTitle")?.textContent || "실험실 항목";
+      const summary = document.getElementById("fdaiDrawerBody")?.textContent || "";
+      const prompt = `${title}에 대해 설명해 주세요.\n${summary}\n운영 리소스 무영향 · 샌드박스 전용. 변경 실행이 아닌 근거 설명만 요청합니다.`;
+      closeLabDrawerCleanup();
+      window.fdaiOpenChatWithPrompt(prompt);
+    });
     document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (ev) => {
       if (ev.target === ev.currentTarget) closeLabDrawerCleanup();
     });
@@ -2773,9 +2997,8 @@
 
     document.getElementById("slApiRetryBtn")?.addEventListener("click", (ev) => {
       const pid = getActivePanelId();
-      flashButtonMicroFeedback(ev.currentTarget, "재시도 중...", 900);
       setApiErrorBanner(false);
-      probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
+      refreshLabPanelWithFeedback(ev.currentTarget, pid);
     });
     document.getElementById("slApiSampleBtn")?.addEventListener("click", () => {
       setApiErrorBanner(false);
@@ -2805,12 +3028,8 @@
     }
     window.setInterval(syncLiveFreshnessStale, 15000);
 
-    document.getElementById("slLiveSyncNowBtn")?.addEventListener("click", async (ev) => {
-      const btn = ev.currentTarget;
-      const pid = getActivePanelId();
-      flashButtonMicroFeedback(btn, "동기화 중...", 1200);
-      await probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
-    });
+    document.getElementById("slLiveSyncNowBtn")?.addEventListener("click", (ev) =>
+      refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
 
     window.addEventListener("offline", () => {
       if (!isLabLiveMode()) return;
@@ -2922,17 +3141,19 @@
           try { nextDigest = JSON.stringify(res.data.data); } catch (_e) { nextDigest = String(Date.now()); }
           const unchanged = !(opts && opts.force) && !(opts && opts.skipRebuild) && lastHydratedDigest[digestKey] === nextDigest;
           if (!unchanged && typeof LAB_HYDRATORS[pid] === "function") {
-            const preservedItem = Sel.get()
+            const preservedItem = requestedLabItem(pid)
               || (pid === "assurance-twin" ? activeTwinPrKey : null)
               || (pid === "forecast-learning" ? activeForecastItemId : null)
               || (pid === "conversation-assurance" ? activeConvId : null)
               || (pid === "context-selection-comparisons" ? activeAbRunId : null);
             lastHydratedDigest[digestKey] = nextDigest;
             LAB_HYDRATORS[pid](res.data.data, res.data, opts || {});
-            if (preservedItem && pid === getActivePanelId() && !(opts && opts.skipDeepLink)) {
-              applyDeepLinkForPanel(pid, preservedItem, { skipFocus: Boolean(opts && opts.fromPulse) });
-            } else if (preservedItem && pid === getActivePanelId() && opts && opts.fromPulse) {
-              applyDeepLinkForPanel(pid, preservedItem, { skipFocus: true });
+            enhanceLabCode(activeSection);
+            if (pid === getActivePanelId()) {
+              restoreLabDeepLink(pid, {
+                fallbackItem: preservedItem,
+                skipFocus: Boolean(opts && (opts.fromPulse || opts.skipDeepLink))
+              });
             }
             if (opts && opts.fromPulse) {
               shimmerActivePanelOnPulse(true);
@@ -3033,8 +3254,7 @@
           }
           target.setAttribute("data-live-hydrated", "sample");
         }
-        const deepItem = Sel.get();
-        if (deepItem) applyDeepLinkForPanel(resolvedId, deepItem);
+        restoreLabDeepLink(resolvedId);
         probePanelApi(resolvedId);
       }
     }
@@ -3083,30 +3303,42 @@
       });
     });
 
-    document.getElementById("slLabsRefreshBtn")?.addEventListener("click", async (ev) => {
-      const btn = ev.currentTarget;
-      const pid = getActivePanelId();
-      if (btn && btn.disabled) return;
-      const origTxt = btn ? btn.textContent : "새로고침 ↻";
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "갱신 중...";
-      }
+    async function refreshLabPanelWithFeedback(btn, pid) {
+      if (btn.disabled || btn.hasAttribute("aria-busy")) return;
+      const origTxt = btn.textContent;
+      const mode = isLabLiveMode();
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "조회 중...";
       try {
-        if (!isLabLiveMode()) {
+        if (!mode) {
           if (typeof SAMPLE_RENDERERS[pid] === "function") SAMPLE_RENDERERS[pid]();
-          toast(`${pid} Sample 시연 데이터를 초기화했습니다.`);
+          restoreLabDeepLink(pid);
+          enhanceLabCode(document.querySelector(`.panel-view[data-panel-id="${pid}"]`));
+          toast("Sample 시연 화면을 다시 표시했습니다. 실제 검증 실행이나 운영 변경은 하지 않았습니다.");
           return;
         }
-        await probePanelApi(pid, buildActiveLabQuery(pid), { force: true });
-        toast(`${pid} 실험실 최신 실측 데이터를 다시 불러왔습니다.`);
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = origTxt;
+        const query = new URLSearchParams(buildActiveLabQuery(pid) || "");
+        if (pid === "assurance-twin" && activeTwinPrKey) {
+          const review = activeTwinPrMap[activeTwinPrKey]?.reviewKey;
+          if (review) query.set("review", review);
         }
+        const result = await probePanelApi(pid, query.toString(), { force: true });
+        if (pid !== getActivePanelId() || mode !== isLabLiveMode() || result?.aborted) return;
+        const measured = result?.ok && (result.data?.measurement_status || result.data?.measurement_state) === "measured";
+        toast(measured ? "실측 기록을 다시 조회했습니다. 운영 변경은 하지 않았습니다."
+          : result?.ok ? "조회했지만 실측 기록이 없습니다."
+            : "기록을 조회하지 못했습니다. 연결 상태와 오류 안내를 확인하세요.");
+      } finally {
+        btn.disabled = btn.id === "slTwinReloadBtn" && !activeTwinPrKey;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = origTxt;
       }
-    });
+    }
+    document.getElementById("slLabsRefreshBtn")?.addEventListener("click", (ev) =>
+      refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
+    document.getElementById("slTwinReloadBtn")?.addEventListener("click", (ev) =>
+      refreshLabPanelWithFeedback(ev.currentTarget, "assurance-twin"));
 
     function syncLiveBoundaryBarVisibility() {
       const bar = document.getElementById("slLiveBoundaryBar");
@@ -3133,8 +3365,14 @@
         parts.push(`service_id=${encodeURIComponent(activeAksService || "order-fulfillment")}`);
       }
       const sub = getGlobalSubscriptionFilter();
-      if (sub) {
-        parts.push(`subscription=${encodeURIComponent(sub)}`);
+      const scope = labUrlParam("scope");
+      const subscription = labUrlParam("sub") || labUrlParam("subscription");
+      if (scope && scope !== "all") parts.push(`scope=${encodeURIComponent(scope)}`);
+      if (subscription && subscription !== "all") parts.push(`subscription=${encodeURIComponent(subscription)}`);
+      if (!scope && !subscription && sub) parts.push(`subscription=${encodeURIComponent(sub)}`);
+      if (pid === "assurance-twin") {
+        const review = labUrlParam("review") || requestedLabItem(pid);
+        if (review) parts.push(`review=${encodeURIComponent(review)}`);
       }
       return parts.length ? parts.join("&") : undefined;
     }
@@ -3245,18 +3483,23 @@
     });
 
     const syncLabFromUrl = () => {
+      const scopeRefreshed = syncGlobalSubscriptionScope(true);
       const pid = typeof window.fdaiResolvePanelFromLocation === "function"
         ? window.fdaiResolvePanelFromLocation()
-        : ((location.hash.match(/tab=([a-z0-9-]+)/i) || [])[1] || "labs");
+        : (location.pathname.split("/")[2] || "labs");
       if (pid && pid.startsWith("settings-")) {
         window.location.href = Sel.buildUrl(pid, "");
         return;
       }
       const resolved = LAB_IDS.has(pid) ? pid : "labs";
-      const deepItem = Sel.get();
+      const deepItem = requestedLabItem(resolved);
       if (resolved === getActivePanelId()) {
-        if (deepItem) {
-          applyDeepLinkForPanel(resolved, deepItem);
+        if (deepItem || labUrlParam("q")) {
+          if (isLabLiveMode() && !scopeRefreshed) {
+            probePanelApi(resolved, buildActiveLabQuery(resolved), { force: true });
+          } else if (!isLabLiveMode()) {
+            restoreLabDeepLink(resolved);
+          }
         } else {
           const bd = document.getElementById("fdaiDrawerBackdrop");
           if (bd && !bd.hidden) {
@@ -3271,7 +3514,7 @@
     window.addEventListener("hashchange", syncLabFromUrl);
     window.addEventListener("popstate", syncLabFromUrl);
     window.addEventListener("fdai:panelchange", syncLabFromUrl);
-    window.addEventListener("fdai:urlstatechange", () => syncGlobalSubscriptionScope(true));
+    window.addEventListener("fdai:urlstatechange", syncLabFromUrl);
 
     /* =====================================================================
        SAMPLE-ONLY DATASETS (Strictly isolated — NEVER rendered in Live mode)
@@ -3415,7 +3658,7 @@
         chaosRemainingSec -= 1;
         if (chaosRemainingSec <= 0) {
           stopChaosTimer("0초 도달 · 자동 롤백 완료");
-          performChaosRollback("자동 중단 조건(300초 경과)에 따라 즉시 롤백 및 독립 검증이 완료되었습니다.");
+          performChaosRollback("[Sample 자동 중단] 300초가 지나 시연 화면을 복원했습니다. 실제 리소스 작업이나 독립 검증을 실행하지 않았습니다.");
           return;
         }
         setTxt("slChaosTimer", `${chaosRemainingSec}초 남음 (자동 중단 활성)`);
@@ -3816,6 +4059,10 @@
     }
 
     function performChaosRollback(logMsg) {
+      if (isLabLiveMode()) {
+        toast("Live는 읽기 전용입니다. Sample 모드에서만 시연 화면을 복구할 수 있습니다.");
+        return;
+      }
       stopChaosTimer("롤백 완료 (300초 상한)");
       chaosVerifiedScenario = null;
       setChaosStepProgress(3);
@@ -3825,7 +4072,7 @@
       if (step2) step2.disabled = true;
       if (step3) step3.disabled = true;
       setTxt("slChaosLog", logMsg);
-      toast("3단계 즉시 롤백 및 독립 효과 검증 완료.");
+      toast("Sample 화면 복구 완료. 운영 리소스에는 영향을 주지 않았습니다.");
     }
 
     document.querySelectorAll("[data-aks-service]").forEach((btn) => {
@@ -3846,39 +4093,63 @@
 
     let chaosStepBusy = false;
 
+    function startChaosStepFeedback(button, text) {
+      chaosStepBusy = true;
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = text;
+    }
+
+    function finishChaosStepFeedback(button, text, remainDisabled) {
+      window.setTimeout(() => {
+        chaosStepBusy = false;
+        button.disabled = remainDisabled || isLabLiveMode();
+        button.removeAttribute("aria-busy");
+        button.textContent = text;
+      }, 350);
+    }
+
     chaosScenarioEl?.addEventListener("change", () => {
       if (isLabLiveMode()) return;
       invalidateChaosVerification("장애 시나리오가 변경되었습니다. 안전을 위해 1단계 [사전 검증]을 다시 실행하세요.");
     });
 
     step1?.addEventListener("click", () => {
-      if (chaosStepBusy) return;
+      if (chaosStepBusy) { toast("현재 시연 단계를 처리 중입니다."); return; }
+      if (chaosTimerId !== null) { toast("시연이 진행 중입니다. 먼저 [3. 즉시 복구]로 중단하세요."); return; }
       if (isLabLiveMode()) {
         toast("Live 모드에서는 읽기 전용 관측만 수행합니다. Sample 모드에서 장애 모의훈련을 실행하세요.");
         return;
       }
-      chaosStepBusy = true;
+      startChaosStepFeedback(step1, "시연 조건 확인 중...");
       try {
         const scenarioKey = chaosScenarioEl?.value || "oom";
         const eff = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
         chaosVerifiedScenario = scenarioKey;
         setChaosStepProgress(1);
         if (step2) step2.disabled = false;
-        setTxt("slChaosLog", `[1/3 사전 검증 통과] ${eff.label} — 격리 범위 lab-sandbox · 중단 조건(300초/오류율>15%)·복구 경로 확인 완료.`);
-        toast("1단계 사전 검증 완료 · 2단계 장애 주입이 활성화되었습니다.");
+        if (step3) step3.disabled = true;
+        setTxt("slChaosLog", `[Sample 1/3] ${eff.label} - 화면 시연 조건 확인 완료. 운영 리소스 무영향 · 샌드박스 전용.`);
+        toast("Sample 사전 검증 완료. 장애 모의훈련은 다음 확인 창에서 동의한 뒤 시작합니다.");
       } finally {
-        window.setTimeout(() => { chaosStepBusy = false; }, 350);
+        finishChaosStepFeedback(step1, "1. 사전 검증", false);
       }
     });
 
     step2?.addEventListener("click", () => {
-      if (chaosStepBusy || isLabLiveMode()) return;
+      if (isLabLiveMode()) { toast("Live는 읽기 전용입니다. Sample 모드에서만 모의훈련할 수 있습니다."); return; }
+      if (chaosStepBusy) { toast("현재 시연 단계를 처리 중입니다."); return; }
       const scenarioKey = chaosScenarioEl?.value || "oom";
       if (chaosVerifiedScenario !== scenarioKey) {
         invalidateChaosVerification("사전 검증된 시나리오와 일치하지 않습니다. 1단계 [사전 검증]을 먼저 실행하세요.");
         return;
       }
-      chaosStepBusy = true;
+      const effect = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
+      if (!window.confirm(`Sample 장애 모의훈련: ${effect.label}\n운영 리소스 무영향 · 샌드박스 전용.\n브라우저 화면만 변경하며 300초 후 자동 복구합니다. 시작할까요?`)) {
+        setTxt("slChaosLog", "Sample 모의훈련을 취소했습니다. 화면과 운영 리소스는 변경하지 않았습니다.");
+        return;
+      }
+      startChaosStepFeedback(step2, "Sample 화면 변경 중...");
       try {
         resetSampleAksTopo();
         const eff = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
@@ -3907,16 +4178,21 @@
         if (step3) step3.disabled = false;
         setChaosStepProgress(2);
         startChaosTimer();
-        setTxt("slChaosLog", `[2/3 장애 주입 활성] ${eff.label} — Huginn 감지(4초) · Thor 복구 제안 준비됨 (운영 구독 영향 0건).`);
-        toast(`2단계 장애 주입 완료: ${eff.label}`);
+        setTxt("slChaosLog", `[Sample 2/3] ${eff.label} - 장애 화면 시연 중. 실제 감지·복구 에이전트는 실행하지 않았습니다. 운영 리소스 무영향 · 샌드박스 전용.`);
+        toast(`Sample 장애 화면 시연 시작: ${eff.label}`);
       } finally {
-        window.setTimeout(() => { chaosStepBusy = false; }, 350);
+        finishChaosStepFeedback(step2, "2. 장애 주입", true);
       }
     });
 
     step3?.addEventListener("click", () => {
-      if (isLabLiveMode()) return;
-      performChaosRollback("[3/3 즉시 롤백 완료] Vidar 독립 효과 검증 통과 — 모든 토폴로지 노드가 정상(준비 완료)으로 복원되었습니다.");
+      if (isLabLiveMode()) { toast("Live는 읽기 전용입니다. Sample 모드에서만 시연 화면을 복구할 수 있습니다."); return; }
+      startChaosStepFeedback(step3, "Sample 화면 복구 중...");
+      try {
+        performChaosRollback("[Sample 3/3] 시연 타이머를 중단하고 토폴로지 화면을 기준선으로 복원했습니다. 실제 리소스 복구나 독립 효과 검증을 실행한 결과는 아닙니다.");
+      } finally {
+        finishChaosStepFeedback(step3, "3. 즉시 복구", true);
+      }
     });
 
     /* --- Panel 3: Assurance Twin Before/After Diff --- */
@@ -4046,12 +4322,16 @@
       const d = resolvedKey ? activeTwinPrMap[resolvedKey] : null;
       if (!d) {
         activeTwinPrKey = null;
+        const reloadBtn = document.getElementById("slTwinReloadBtn");
+        if (reloadBtn) reloadBtn.disabled = true;
         if (isLabLiveMode() && typeof LIVE_EMPTY_RENDERERS["assurance-twin"] === "function") {
           LIVE_EMPTY_RENDERERS["assurance-twin"]("수집된 사전 검증 리뷰 없음");
         }
         return;
       }
       activeTwinPrKey = resolvedKey;
+      const reloadBtn = document.getElementById("slTwinReloadBtn");
+      if (reloadBtn) reloadBtn.disabled = reloadBtn.hasAttribute("aria-busy");
       const sel = document.getElementById("slTwinPrSelect");
       if (sel) {
         if (sel.value !== resolvedKey) sel.value = resolvedKey;
@@ -4062,6 +4342,7 @@
       document.querySelectorAll("#slTwinPrTable tbody tr").forEach((tr) => {
         const on = tr.getAttribute("data-twin-pr") === resolvedKey;
         tr.classList.toggle("sl-row-selected", on);
+        tr.classList.toggle("is-selected", on);
         tr.setAttribute("aria-selected", String(on));
         if (on) selectedTr = tr;
       });
@@ -4089,7 +4370,7 @@
       const matched = [];
       rows.forEach((tr) => {
         const v = tr.getAttribute("data-twin-verdict") || "clear";
-        const ok = (!q || (tr.textContent || "").toLowerCase().includes(q))
+        const ok = (!q || `${tr.textContent || ""} ${tr.getAttribute("data-search-text") || ""}`.toLowerCase().includes(q))
           && (activeTwinVerdictFilter === "all" || v === activeTwinVerdictFilter);
         tr.hidden = !ok;
         if (ok) matched.push(tr);
@@ -4130,6 +4411,7 @@
       });
     });
     const resetTwinFilters = () => {
+      clearLabSearchParam();
       const s = document.getElementById("slTwinSearch");
       if (s) s.value = "";
       tableExpandedState.twin = false;
@@ -4140,6 +4422,7 @@
         c.setAttribute("aria-pressed", String(on));
       });
       filterTwinRows();
+      toast("PR 목록의 검색어와 필터를 초기화했습니다.");
     };
     document.getElementById("slTwinResetBtn")?.addEventListener("click", resetTwinFilters);
     document.getElementById("slTwinActiveFilterBtn")?.addEventListener("click", resetTwinFilters);
@@ -4153,15 +4436,11 @@
     });
     document.getElementById("slTwinCopyHashBtn")?.addEventListener("click", (ev) => {
       const hashText = (document.getElementById("slTwinDigest")?.textContent || "").trim();
-      if (!hashText || hashText === "—") {
+      if (!hashText || hashText === "—" || /미측정|미수집|unavailable|not-measured/i.test(hashText)) {
         toast("복사할 무결성 해시가 아직 없습니다.");
         return;
       }
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        navigator.clipboard.writeText(hashText).catch(() => {});
-      }
-      flashButtonMicroFeedback(ev.currentTarget, "복사됨 ✓", 1800);
-      toast("무결성 해시를 복사했습니다.");
+      copyLabText(hashText, ev.currentTarget, "무결성 해시를 복사했습니다.");
     });
 
     /* --- Panel 4: Forecast Learning Calibration SVG + 84-cell 2D Keyboard Heatmap --- */
@@ -4200,8 +4479,12 @@
 
     function selectForecastCalPoint(circleEl, p, opts) {
       if (!circleEl || !p) return;
-      document.querySelectorAll("#slCalSeriesGroup circle").forEach((el) => el.classList.remove("is-selected"));
+      document.querySelectorAll("#slCalSeriesGroup circle").forEach((el) => {
+        el.classList.remove("is-selected");
+        el.setAttribute("aria-selected", "false");
+      });
       circleEl.classList.add("is-selected");
+      circleEl.setAttribute("aria-selected", "true");
       const cx = circleEl.getAttribute("cx");
       const cy = circleEl.getAttribute("cy");
       if (cx) moveCalCrosshair(cx, cy);
@@ -4753,11 +5036,13 @@
     document.getElementById("slConvSearch")?.addEventListener("input", debouncedFilterConv);
     document.getElementById("slConvFilter")?.addEventListener("change", () => { tableExpandedState.conv = false; filterConv(); });
     const resetConvFilters = () => {
+      clearLabSearchParam();
       const s = document.getElementById("slConvSearch"), f = document.getElementById("slConvFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
       tableExpandedState.conv = false;
       filterConv();
+      toast("대화 목록의 검색어와 필터를 초기화했습니다.");
     };
     document.getElementById("slConvResetBtn")?.addEventListener("click", resetConvFilters);
     document.getElementById("slConvActiveFilterBtn")?.addEventListener("click", resetConvFilters);
@@ -4790,6 +5075,7 @@
       document.querySelectorAll("#slConvTable tbody tr").forEach((r) => {
         const on = r === tr;
         r.classList.toggle("sl-row-selected", on);
+        r.classList.toggle("is-selected", on);
         r.setAttribute("aria-selected", String(on));
       });
       const cid = tr.getAttribute("data-conv-id");
@@ -4867,21 +5153,25 @@
       if (text.length < 2) { syncDisputeCharCount(); toast("세부 검토 의견을 2자 이상 입력해 주세요."); return; }
       if (text.length > 1000) { syncDisputeCharCount(); toast("검토 의견은 1000자 이내로 입력해 주세요."); return; }
       disputeSubmitLocked = true;
-      if (disputeSubmitBtn) disputeSubmitBtn.disabled = true;
+      if (disputeSubmitBtn) {
+        disputeSubmitBtn.disabled = true;
+        disputeSubmitBtn.setAttribute("aria-busy", "true");
+      }
       const reasonLabel = reasonSel?.options?.[reasonSel.selectedIndex]?.text || "근거 누락";
       const modeKey = isLabLiveMode() ? "live" : "sample";
       const prefix = modeKey === "live" ? "[세션 메모 · " : "[Sample · ";
       disputesByMode[modeKey].unshift(`${prefix}${activeConvId} · ${reasonLabel}] ${text}`);
       renderDisputeListForCurrentMode();
       if (disputeInp) disputeInp.value = "";
-      flashButtonMicroFeedback(disputeSubmitBtn, "등록됨 ✓", 1200);
+      flashButtonMicroFeedback(disputeSubmitBtn, "세션에 추가됨 ✓", 1200);
       window.setTimeout(() => {
         disputeSubmitLocked = false;
+        disputeSubmitBtn?.removeAttribute("aria-busy");
         syncDisputeCharCount();
       }, 1250);
       toast(modeKey === "live"
-        ? "검토 의견이 현재 세션 목록에 기록되었습니다 (읽기 전용)."
-        : "Sample 모드 검토 의견이 목록에 기록되었습니다.");
+        ? "현재 브라우저 세션에만 의견을 추가했습니다. 서버에 제출하지 않았습니다."
+        : "Sample 세션에만 의견을 추가했습니다. 운영 기록은 변경하지 않았습니다.");
     });
 
     /* --- Panel 6: Context Selection A/B Comparisons --- */
@@ -4926,11 +5216,13 @@
     document.getElementById("slAbSearch")?.addEventListener("input", debouncedFilterAb);
     document.getElementById("slAbFilter")?.addEventListener("change", () => { tableExpandedState.ab = false; filterAbRows(); });
     const resetAbFilters = () => {
+      clearLabSearchParam();
       const s = document.getElementById("slAbSearch"), f = document.getElementById("slAbFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
       tableExpandedState.ab = false;
       filterAbRows();
+      toast("참조 정보 비교 목록의 검색어와 필터를 초기화했습니다.");
     };
     document.getElementById("slAbResetBtn")?.addEventListener("click", resetAbFilters);
     document.getElementById("slAbActiveFilterBtn")?.addEventListener("click", resetAbFilters);
@@ -5031,6 +5323,7 @@
       document.querySelectorAll("#slAbTable tbody tr").forEach((r) => {
         const on = r === tr;
         r.classList.toggle("sl-row-selected", on);
+        r.classList.toggle("is-selected", on);
         r.setAttribute("aria-selected", String(on));
       });
       const rid = tr.getAttribute("data-ab-id");
@@ -5138,6 +5431,7 @@
     });
 
     const resetSummaryRunFilters = () => {
+      clearLabSearchParam();
       tableExpandedState.runs = false;
       activeRunModuleFilter = "all";
       document.querySelectorAll("#slRunsFilterGroup [data-run-filter]").forEach((c) => {
@@ -5146,6 +5440,7 @@
         c.setAttribute("aria-pressed", String(on));
       });
       filterSummaryRuns();
+      toast("실험 실행 목록의 필터를 초기화했습니다.");
     };
     document.getElementById("slRunsResetBtn")?.addEventListener("click", resetSummaryRunFilters);
     document.getElementById("slRunsActiveFilterBtn")?.addEventListener("click", resetSummaryRunFilters);
@@ -5317,6 +5612,8 @@
       const note = reason || "수집된 사전 검증 리뷰 없음";
       activeTwinPrMap = {};
       activeTwinPrKey = null;
+      const reloadBtn = document.getElementById("slTwinReloadBtn");
+      if (reloadBtn) reloadBtn.disabled = true;
       setTxt("slTwinRevisionPill", "온톨로지 기준선: 미측정");
       setTxt("slTwinBeforeTitle", "BEFORE · 현재 운영 포스처");
       setPlainBadge(document.getElementById("slTwinBeforeBadge"), "tone-neutral", "미측정");
@@ -6036,8 +6333,8 @@
           : (fCount === null ? "미측정" : `위반 ${fCount}건`),
         afterCls: rev.verdict_tone || "tone-neutral",
         resTitle: `영향받는 리소스 (${humanResList.length}건)`,
-        before: (Array.isArray(rev.before) ? rev.before : []).map((l) => H.localizeIsoTimestamps(H.humanizeResourceTokens(l))),
-        after: (Array.isArray(rev.after) ? rev.after : []).map((l) => H.localizeIsoTimestamps(H.humanizeResourceTokens(l))),
+        before: (Array.isArray(rev.before) ? rev.before : []).map(String),
+        after: (Array.isArray(rev.after) ? rev.after : []).map(String),
         res: humanResList,
         act: rev.activity_id || "—",
         corr: rev.correlation_id || "—",
@@ -6072,10 +6369,19 @@
         return;
       }
 
-      const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+      const reviews = Array.isArray(data.reviews) ? data.reviews.slice() : [];
+      if (data.detail && typeof data.detail === "object") {
+        const detail = data.detail;
+        const detailKey = mapLiveTwinReview(detail, 0).reviewKey;
+        const index = reviews.findIndex((review, idx) => mapLiveTwinReview(review, idx).reviewKey === detailKey);
+        if (index >= 0) reviews[index] = { ...reviews[index], ...detail };
+        else if (detailKey) reviews.push(detail);
+      }
       if (reviews.length === 0) {
         activeTwinPrMap = {};
         activeTwinPrKey = null;
+        const reloadBtn = document.getElementById("slTwinReloadBtn");
+        if (reloadBtn) reloadBtn.disabled = true;
         const sel = document.getElementById("slTwinPrSelect");
         if (sel) {
           const opt = document.createElement("option");
@@ -6127,6 +6433,7 @@
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
         tr.setAttribute("data-twin-pr", key);
+        tr.setAttribute("data-search-text", [rev.title, mapped.displayRef, mapped.reviewKey].filter(Boolean).join(" "));
         const liveVerdict = rev.verdict === "blocked" ? "blocked" : (rev.verdict === "clear" ? "clear" : (rev.verdict === "unmeasured" ? "unmeasured" : "needs_review"));
         tr.setAttribute("data-twin-verdict", liveVerdict);
         tr.setAttribute("aria-selected", idx === 0 ? "true" : "false");
@@ -6363,8 +6670,79 @@
     };
 
     /* =====================================================================
-       DEEP-LINK AUTO-SELECTION (?item=<id>) ACROSS ALL 6 LABS PANELS
+       DEEP-LINK RESTORATION (?item=<id>, ?review=<id>, ?q=<text>) AFTER HYDRATION
        ===================================================================== */
+    function restoreLabDeepLink(pid, opts) {
+      const query = labUrlParam("q");
+      const searches = {
+        "assurance-twin": ["slTwinSearch", filterTwinRows],
+        "conversation-assurance": ["slConvSearch", filterConv],
+        "context-selection-comparisons": ["slAbSearch", filterAbRows]
+      };
+      const search = searches[pid];
+      if (search && new URLSearchParams(location.search).has("q")) {
+        const input = document.getElementById(search[0]);
+        if (input) input.value = query;
+        search[1]();
+      }
+      const selectors = {
+        "labs": ["#slRecentRunsTable tbody tr[data-run-id]", "data-run-id", ""],
+        "aks-commerce": ["#slAksTransTable tbody tr[data-trans-id]", "data-trans-id", "tr:"],
+        "assurance-twin": ["#slTwinPrTable tbody tr[data-twin-pr]", "data-twin-pr", ""],
+        "forecast-learning": ["#slCalSeriesGroup circle[data-cal-idx]", "data-cal-idx", "bin:"],
+        "conversation-assurance": ["#slConvTable tbody tr[data-conv-id]", "data-conv-id", ""],
+        "context-selection-comparisons": ["#slAbTable tbody tr[data-ab-id]", "data-ab-id", ""]
+      };
+      const candidates = [selectors[pid]];
+      if (pid === "aks-commerce") candidates.push(
+        ["#slAksSignalTable tbody tr[data-sig-name]", "data-sig-name", "sig:"],
+        ["#slAksTopo [data-topo-node]", "data-topo-node", ""]
+      );
+      if (pid === "forecast-learning") candidates.push(
+        ["#slForecastHeatmap .sl-hm-cell", "data-hm-row", "cell:"],
+        ["#slForecastOutcomeList [data-outcome-key]", "data-outcome-key", "out:"]
+      );
+      let item = requestedLabItem(pid);
+      if (!item && query) {
+        for (const [selector, attribute, prefix] of candidates) {
+          const match = Array.from(document.querySelectorAll(selector)).find((element) =>
+            [element.textContent, ...Array.from(element.attributes).filter((attr) =>
+              attr.name.startsWith("data-") || attr.name === "aria-label").map((attr) => attr.value)]
+              .join(" ").toLowerCase().includes(query.toLowerCase()));
+          if (match) {
+            item = prefix + match.getAttribute(attribute);
+            if (prefix === "cell:") item += `-${match.getAttribute("data-hm-col")}`;
+            break;
+          }
+        }
+      }
+      if (!item && !query) item = opts?.fallbackItem || "";
+      if (!item && !query) return false;
+      const selected = Boolean(item && applyDeepLinkForPanel(pid, item, opts));
+      const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+      if (panel) panel.dataset.deepLinkStatus = selected ? "selected" : "not-found";
+      if (selected && (requestedLabItem(pid) || query) && !opts?.skipFocus
+        && typeof window.fdaiOpenInlineInspector === "function") {
+        const inspector = panel?.querySelector('[data-float-inspector="panel"]');
+        if (inspector) window.fdaiOpenInlineInspector(inspector);
+      }
+      if (!selected) {
+        if (panel) panel.querySelectorAll('.is-selected, .sl-row-selected, [aria-selected="true"]').forEach((element) => {
+          element.classList.remove("is-selected", "sl-row-selected");
+          element.setAttribute("aria-selected", "false");
+        });
+        const summaries = {
+          "assurance-twin": "slTwinSummary", "forecast-learning": "slForecastSummary",
+          "conversation-assurance": "slConvDetailMeta", "context-selection-comparisons": "slAbTitle"
+        };
+        if (summaries[pid]) setTxt(summaries[pid], "요청한 항목 또는 검색어에 일치하는 기록이 없습니다.");
+        const backdrop = document.getElementById("fdaiDrawerBackdrop");
+        if (backdrop) backdrop.hidden = true;
+        if (!(opts && opts.skipFocus)) toast("요청한 항목 또는 검색어에 일치하는 실험실 기록이 없습니다.");
+      }
+      return selected;
+    }
+
     function applyDeepLinkForPanel(pid, itemId, opts) {
       const clean = String(itemId || "").trim();
       const doFocus = !(opts && opts.skipFocus);
@@ -6375,9 +6753,11 @@
         const tr = rows.find((r) => r.getAttribute("data-run-id") === clean)
           || rows.find((r) => (r.getAttribute("data-run-id") || "").toLowerCase() === clean.toLowerCase());
         if (!tr) return false;
+        tr.hidden = false;
         rows.forEach((r) => {
           const on = r === tr;
           r.classList.toggle("sl-row-selected", on);
+          r.classList.toggle("is-selected", on);
           r.setAttribute("aria-selected", String(on));
         });
         if (doFocus) Sel.focus(tr);
@@ -6387,8 +6767,8 @@
       }
 
       if (pid === "aks-commerce") {
-        if (clean.startsWith("tr:")) {
-          const tid = clean.slice(3);
+        if (clean.startsWith("tr:") || Object.hasOwn(activeAksTransitionsMap, clean)) {
+          const tid = clean.startsWith("tr:") ? clean.slice(3) : clean;
           const rows = Array.from(document.querySelectorAll("#slAksTransTable tbody tr[data-trans-id]"));
           const tr = rows.find((r) => r.getAttribute("data-trans-id") === tid)
             || rows.find((r) => (r.getAttribute("data-trans-id") || "").toLowerCase() === tid.toLowerCase());
@@ -6396,6 +6776,7 @@
           rows.forEach((r) => {
             const on = r === tr;
             r.classList.toggle("sl-row-selected", on);
+            r.classList.toggle("is-selected", on);
             r.setAttribute("aria-selected", String(on));
           });
           if (doFocus) {
@@ -6405,14 +6786,15 @@
           }
           return true;
         }
-        if (clean.startsWith("sig:")) {
-          const sname = clean.slice(4);
+        if (clean.startsWith("sig:") || Object.hasOwn(activeAksSignalsMap, clean)) {
+          const sname = clean.startsWith("sig:") ? clean.slice(4) : clean;
           const rows = Array.from(document.querySelectorAll("#slAksSignalTable tbody tr[data-sig-name]"));
           const tr = rows.find((r) => r.getAttribute("data-sig-name") === sname);
           if (!tr) return false;
           rows.forEach((r) => {
             const on = r === tr;
             r.classList.toggle("sl-row-selected", on);
+            r.classList.toggle("is-selected", on);
             r.setAttribute("aria-selected", String(on));
           });
           if (doFocus) {
@@ -6426,6 +6808,11 @@
         const nodeEl = nodes.find((n) => n.getAttribute("data-topo-node") === clean)
           || nodes.find((n) => (n.getAttribute("data-topo-node") || "").toLowerCase() === clean.toLowerCase());
         if (!nodeEl) return false;
+        nodes.forEach((node) => {
+          const on = node === nodeEl;
+          node.classList.toggle("is-selected", on);
+          node.setAttribute("aria-selected", String(on));
+        });
         const resolvedNode = nodeEl.getAttribute("data-topo-node") || clean;
         if (doFocus) {
           Sel.focus(nodeEl);
@@ -6439,15 +6826,18 @@
         const matchKey = keys.find((k) => k === clean)
           || keys.find((k) => k.toLowerCase() === clean.toLowerCase() || String(activeTwinPrMap[k]?.reviewKey || "").toLowerCase() === clean.toLowerCase());
         if (!matchKey) return false;
+        const row = Array.from(document.querySelectorAll("#slTwinPrTable tbody tr[data-twin-pr]"))
+          .find((element) => element.getAttribute("data-twin-pr") === matchKey);
+        if (row) row.hidden = false;
         selectTwinPr(matchKey, true, { skipUrl: true, focus: doFocus });
         return true;
       }
 
       if (pid === "forecast-learning") {
-        if (clean.startsWith("bin:")) {
-          const idx = clean.slice(4);
-          const circle = document.querySelector(`#slCalSeriesGroup circle[data-cal-idx="${idx}"]`);
-          if (!circle) return false;
+        const circles = Array.from(document.querySelectorAll("#slCalSeriesGroup circle[data-cal-idx]"));
+        const circle = circles.find((element) => element.getAttribute("data-cal-raw") === clean)
+          || (clean.startsWith("bin:") ? circles.find((element) => element.getAttribute("data-cal-idx") === clean.slice(4)) : null);
+        if (circle) {
           selectForecastCalPoint(circle, {
             rawKey: circle.getAttribute("data-cal-raw") || clean,
             tip: circle.getAttribute("data-cal-tip") || ""
@@ -6457,7 +6847,8 @@
         if (clean.startsWith("cell:")) {
           const parts = clean.slice(5).split("-");
           if (parts.length === 2) {
-            const cell = document.querySelector(`#slForecastHeatmap .sl-hm-cell[data-hm-row="${parts[0]}"][data-hm-col="${parts[1]}"]`);
+            const cell = Array.from(document.querySelectorAll("#slForecastHeatmap .sl-hm-cell"))
+              .find((element) => element.getAttribute("data-hm-row") === parts[0] && element.getAttribute("data-hm-col") === parts[1]);
             if (!cell) return false;
             activateHeatmapCell(cell, false);
             const msg = cell.getAttribute("data-hm-label") || "";
@@ -6465,6 +6856,7 @@
             setTxt("slForecastSummary", msg ? `시간대 ${msg}` : "선택한 히트맵 시간대입니다.");
             setTxt("slForecastTechKey", clean);
             activeForecastItemId = clean;
+            syncForecastInspectorFocus("히트맵 선택", "tone-neutral");
             if (doFocus) Sel.focus(cell);
             return true;
           }
@@ -6477,12 +6869,14 @@
           rows.forEach((r) => {
             const on = r === row;
             r.classList.toggle("is-selected", on);
+            r.setAttribute("aria-selected", String(on));
             const b = r.querySelector(".sl-ratio-active-badge");
             if (b) b.hidden = !on;
           });
           activeForecastItemId = clean;
           setTxt("slForecastSummary", `${row.getAttribute("data-ut-title") || key}: ${row.getAttribute("data-ut-val") || ""} — ${row.getAttribute("data-ut-body") || ""}`);
           setTxt("slForecastTechKey", key);
+          syncForecastInspectorFocus("관측 결과 선택", "tone-neutral");
           if (doFocus) Sel.focus(row);
           return true;
         }
@@ -6552,8 +6946,7 @@
           badge.setAttribute("data-hydrated-panel", activePid);
           badge.setAttribute("data-hydrated-source", "sample");
         }
-        const deepItem = Sel.get();
-        if (deepItem) applyDeepLinkForPanel(activePid, deepItem);
+        restoreLabDeepLink(activePid);
         enhancePanelTips(activePid);
       } else {
         stopChaosTimer("대기 (300초 상한)");
@@ -6682,6 +7075,9 @@
       });
       syncLabTabsChrome();
       applyDataMode(isLabLiveMode() ? "live" : "sample");
+      enhanceLabCode(document.getElementById("fdaiMain"));
+      installLabButtonTooltips(document.getElementById("fdaiMain"));
+      installLabButtonTooltips(document.getElementById("fdaiDrawerBackdrop"));
       window.setTimeout(() => {
         enhancePanelTips();
         syncLabTabsChrome();

@@ -830,7 +830,12 @@ async fn api_chat_stream(
         && upstream_res.status == 200
         && upstream_res.answer.is_some();
 
-    let db_evidence = if !req.mutation_blocked && !upstream_measured && state.db.is_configured() {
+    let conv_kind = classify_conversational_kind(&req.prompt);
+    let should_query_db = !req.mutation_blocked
+        && !upstream_measured
+        && state.db.is_configured()
+        && !conv_kind.skips_db_lookup();
+    let db_evidence = if should_query_db {
         query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
     } else {
         None
@@ -969,7 +974,12 @@ async fn api_chat_messages(
         && upstream_res.status == 200
         && upstream_res.answer.is_some();
 
-    let db_evidence = if !req.mutation_blocked && !upstream_measured && state.db.is_configured() {
+    let conv_kind = classify_conversational_kind(&req.prompt);
+    let should_query_db = !req.mutation_blocked
+        && !upstream_measured
+        && state.db.is_configured()
+        && !conv_kind.skips_db_lookup();
+    let db_evidence = if should_query_db {
         query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
     } else {
         None
@@ -1399,8 +1409,213 @@ struct ChatTurnBundle {
     trajectory: Vec<Value>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConversationalKind {
+    Greeting,
+    ThanksOrAck,
+    IdentityOrCapability,
+    PingOrTest,
+    GeneralOpenEnded,
+    Operational,
+}
+
+impl ConversationalKind {
+    fn skips_db_lookup(self) -> bool {
+        matches!(
+            self,
+            Self::Greeting | Self::ThanksOrAck | Self::IdentityOrCapability | Self::PingOrTest
+        )
+    }
+}
+
+fn is_ascii_english_prompt(prompt: &str) -> bool {
+    let has_alpha = prompt.chars().any(|c| c.is_ascii_alphabetic());
+    let has_hangul = prompt
+        .chars()
+        .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c) || ('\u{3131}'..='\u{318E}').contains(&c));
+    has_alpha && !has_hangul
+}
+
+fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return ConversationalKind::Operational;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    // Operational / infrastructure / FDAI keywords always route to grounded operational analysis
+    const OPS_KO: &[&str] = &[
+        "리소스", "온톨로지", "계통", "인시던트", "장애", "알림", "오류", "에러", "리스크",
+        "위험", "승인", "안전장치", "롤백", "감사", "원장", "추적", "규칙", "정책", "위반",
+        "비용", "예산", "미수집", "미측정", "클러스터", "노드", "파드", "서버", "디스크",
+        "네트워크", "보안", "취약점", "배포", "현황", "상태", "요약", "분석", "점검", "조회",
+        "연결", "목록", "분포", "지표", "메트릭", "예측", "관측", "수집", "토론", "대시보드",
+        "구독", "예외", "만료", "워크플로", "에이전트", "모델", "토큰", "지연", "트래픽", "로그",
+    ];
+    if OPS_KO.iter().any(|k| trimmed.contains(k)) {
+        return ConversationalKind::Operational;
+    }
+
+    const OPS_EN: &[&str] = &[
+        "aks", "vm", "sql", "iql", "db", "postgres", "azure", "k8s", "kubernetes", "pod",
+        "node", "cpu", "memory", "disk", "cost", "rule", "policy", "audit", "incident", "hil",
+        "slo", "sla", "rca", "status", "health", "summary", "grafana", "dashboard", "vault",
+        "storage", "container", "subscription", "focus-cost-export", "mcsb", "wara", "rg-",
+        "inc-", "corr-", "prod-", "dev-", "aks-", "vm-", "kv-", "pg-", "ontology", "lineage",
+        "approval", "risk", "alert", "error", "metric", "trace", "deploy", "rollback",
+        "security", "cluster", "resource",
+    ];
+    let has_ops_en = OPS_EN.iter().any(|k| {
+        if k.ends_with('-') || k.contains('-') || k.len() >= 4 {
+            lower.contains(k)
+        } else {
+            lower
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                .any(|tok| tok == *k)
+        }
+    });
+    if has_ops_en {
+        return ConversationalKind::Operational;
+    }
+
+    let cleaned = lower
+        .trim_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '!' | '?' | '.' | '~' | ',' | '…' | '^' | 'ㅋ' | 'ㅎ')
+        })
+        .trim();
+    let char_count = cleaned.chars().count();
+
+    const GREETING_EXACT_OR_PREFIX: &[&str] = &[
+        "안녕", "안녕하세요", "안녕하십니까", "안녕하셔요", "안뇽", "하이", "헬로", "헬로우",
+        "반가워", "반가워요", "반갑습니다", "좋은 아침", "좋은 오후", "좋은 저녁", "굿모닝",
+        "잘 지내", "잘 지냈어", "잘 있었어", "거기 있어", "hi", "hello", "hey", "howdy",
+        "good morning", "good afternoon", "good evening", "greetings", "how are you",
+    ];
+    if char_count <= 32
+        && GREETING_EXACT_OR_PREFIX
+            .iter()
+            .any(|g| cleaned == *g || cleaned.starts_with(&format!("{g} ")))
+    {
+        return ConversationalKind::Greeting;
+    }
+    if cleaned == "ㅎㅇ" || cleaned == "yo" || cleaned == "sup" || cleaned == "있어" {
+        return ConversationalKind::Greeting;
+    }
+
+    const THANKS_OR_ACK: &[&str] = &[
+        "고마워", "고마워요", "고맙습니다", "감사해", "감사해요", "감사합니다", "땡큐",
+        "오케이", "알겠어", "알겠어요", "알겠습니다", "네", "응", "ㅇㅇ", "좋아", "좋아요",
+        "좋습니다", "수고", "수고해", "수고했어", "수고하세요", "잘가", "바이", "잘자",
+        "다음에 봐", "thanks", "thank you", "thx", "ty", "ok", "okay", "got it", "great",
+        "cool", "nice", "bye", "goodbye", "see you",
+    ];
+    if char_count <= 32
+        && THANKS_OR_ACK
+            .iter()
+            .any(|t| cleaned == *t || cleaned.starts_with(&format!("{t} ")))
+    {
+        return ConversationalKind::ThanksOrAck;
+    }
+
+    const IDENTITY_PATTERNS: &[&str] = &[
+        "너 누구", "넌 누구", "누구야", "누구니", "누구세요", "이름이 뭐", "자기소개",
+        "소개해", "뭐 할 수 있", "무엇을 할 수 있", "뭘 할 수 있", "할 수 있는 일",
+        "할 수 있는 것", "어떻게 쓰", "어떻게 사용", "사용법", "도움말", "who are you",
+        "what are you", "your name", "what can you do", "help me", "how do i use",
+    ];
+    if IDENTITY_PATTERNS.iter().any(|p| cleaned.contains(p)) {
+        return ConversationalKind::IdentityOrCapability;
+    }
+
+    const PING_PATTERNS: &[&str] = &["테스트", "test", "ping", "핑", "잘 들려", "응답 테스트"];
+    if char_count <= 24 && PING_PATTERNS.iter().any(|p| cleaned == *p) {
+        return ConversationalKind::PingOrTest;
+    }
+
+    ConversationalKind::GeneralOpenEnded
+}
+
+fn build_conversational_reply(
+    req: &ParsedStreamRequest,
+    kind: ConversationalKind,
+    history_turns: usize,
+) -> (String, Vec<Value>, Option<Value>, Vec<String>, &'static str) {
+    let english = is_ascii_english_prompt(&req.prompt);
+    let followups = if english {
+        vec![
+            "/risks Summarize active incidents and top risks".to_string(),
+            "/ontology Inspect observed resource topology".to_string(),
+            "/approvals Check pending approvals and safeguards".to_string(),
+        ]
+    } else {
+        vec![
+            "/risks 현재 진행 중인 인시던트와 우선 리스크 요약해 줘".to_string(),
+            "/ontology 관측 중인 리소스 분포와 연결 관계 알려줘".to_string(),
+            "/approvals 승인 대기 항목과 7대 안전장치 확인해 줘".to_string(),
+        ]
+    };
+
+    let answer = match kind {
+        ConversationalKind::Greeting => {
+            if english {
+                if history_turns > 0 {
+                    "Hello again! I'm **Bragi**, your FDAI operations assistant. What would you like to check next — active incidents, resource topology, pending approvals, or recent audit records?".to_string()
+                } else {
+                    "Hello! I'm **Bragi**, the FDAI operational assistant.\n\nFeel free to ask me naturally about your environment, or try a quick command:\n- `/risks` — Active incidents and top operational risks\n- `/approvals` — Pending human approvals and the 7 safeguards\n- `/ontology` — Observed resources and dependency lineage\n- `/trace` — Recent audit ledger and policy activity\n\nWhat can I help you look into today?".to_string()
+                }
+            } else if history_turns > 0 {
+                "안녕하세요! 계속 이어서 도와드릴게요. 현재 진행 중인 인시던트, 리소스 연결 관계, 승인 대기 항목, 최근 감사 기록 중 어떤 내용을 먼저 살펴볼까요?".to_string()
+            } else {
+                "안녕하세요! FDAI 운영 어시스턴트 **Bragi**입니다.\n\n운영 현황이나 궁금한 점을 편하게 말씀해 주세요. 바로 확인하실 수 있는 대표 질문은 다음과 같습니다:\n- `/risks` — 진행 중인 인시던트와 우선 대응 리스크 요약\n- `/approvals` — 승인 대기 항목과 7대 안전장치 상태 점검\n- `/ontology` — 관측 중인 리소스 분포와 연결 계통 조회\n- `/trace` — 최근 감사 원장 활동과 운영 규칙 확인\n\n무엇부터 살펴볼까요?".to_string()
+            }
+        }
+        ConversationalKind::ThanksOrAck => {
+            if english {
+                "You're welcome! Let me know anytime if you want to inspect incidents, resource relationships, approvals, or audit history.".to_string()
+            } else {
+                "네, 도움이 되어 다행입니다! 추가로 점검할 리소스나 인시던트, 감사 기록이 있으면 언제든 편하게 물어봐 주세요.".to_string()
+            }
+        }
+        ConversationalKind::IdentityOrCapability => {
+            if english {
+                "I'm **Bragi**, FDAI's read-only operational explanation assistant.\n\nI can help you inspect live observed resources and topology (`/ontology`), summarize active incidents and risks (`/risks`), check pending approval requests and the 7 safeguards (`/approvals`), and trace audit ledger events (`/trace`). I never mutate infrastructure directly from chat; any change goes through the approval queue (`/operations/hil-queue`).".to_string()
+            } else {
+                "저는 FDAI 자율 운영 제어 평면의 조회 전용 어시스턴트 **Bragi**입니다.\n\n- **리소스 · 계통 조회** (`/ontology`): 실측 온톨로지 리소스와 연결 관계(IQL) 확인\n- **리스크 · 인시던트 요약** (`/risks`): 진행 중인 인시던트와 우선 대응 항목 정리\n- **승인 · 안전장치 확인** (`/approvals`): 7대 안전장치 검증 상태와 승인 대기열 안내\n- **감사 · 실행 추적** (`/trace`): 2단계 감사 원장과 발동된 운영 규칙 요약\n\n채팅에서는 인프라를 직접 변경하지 않으며, 모든 변경은 승인 대기열(`/operations/hil-queue`)의 명시적 승인을 통해서만 실행됩니다.".to_string()
+            }
+        }
+        ConversationalKind::PingOrTest => {
+            if english {
+                "Loud and clear! Bragi chat is responsive and ready. Ask me anything about your operational posture whenever you're ready.".to_string()
+            } else {
+                "잘 들리고 있습니다! Bragi 채팅 응답 채널이 정상 동작 중입니다. 점검하고 싶은 운영 현황이나 질문을 입력해 주세요.".to_string()
+            }
+        }
+        ConversationalKind::GeneralOpenEnded | ConversationalKind::Operational => {
+            let preview: String = req.prompt.trim().chars().take(60).collect();
+            if english {
+                format!(
+                    "I received your message (\"{preview}\").\n\nRight now Console v4 is running in **local operational ledger mode** without an active upstream conversational AI model (`operator-service` LLM), so open-ended general Q&A isn't available in this standalone mode. I can still answer live operational questions about your observed resources, incidents, approvals, policies, and audit records right away!"
+                )
+            } else {
+                format!(
+                    "말씀하신 내용(\"{preview}\")을 확인했습니다.\n\n현재 Console v4는 상위 AI 대화 모델(`operator-service` LLM) 없이 **로컬 운영 원장 조회 모드**로 단독 실행 중이라, 일반적인 자유 주제 대화에는 직접 답하기 어렵습니다.\n\n대신 현재 연결된 실측 운영 데이터를 바탕으로 인시던트, 리소스 연결 관계, 승인 대기, 감사 원장 질문에는 바로 답변해 드릴 수 있습니다. 아래 추천 질문을 눌러보시거나 운영 관련 질문을 입력해 주세요."
+                )
+            }
+        }
+    };
+
+    let topic = if matches!(kind, ConversationalKind::GeneralOpenEnded) {
+        "general_chat"
+    } else {
+        "chitchat"
+    };
+    (answer, Vec::new(), None, followups, topic)
+}
+
 fn intent_label_for_topic(topic: &str) -> &'static str {
     match topic {
+        "chitchat" => "일반 대화 · 인사",
+        "general_chat" => "일반 대화 · 안내",
         "help" => "명령 및 사용 안내",
         "risks" => "리스크 · 인시던트 우선순위 분석",
         "hil" => "승인 요청 · 7대 안전장치 검증",
@@ -1409,6 +1624,47 @@ fn intent_label_for_topic(topic: &str) -> &'static str {
         "unavailable" => "미수집 지표 진단",
         "policy_blocked" => "조회 전용 경계 차단",
         _ => "온톨로지 리소스 · 계통 분석",
+    }
+}
+
+fn iql_quote_literal(raw: &str) -> String {
+    let escaped = raw.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{escaped}'")
+}
+
+fn derive_ontology_iql(q: &crate::repos::chat::ChatExecutedQuery, ev: &ChatDbEvidence) -> String {
+    if q.stage == "ontology_links" {
+        if !ev.matched_resources.is_empty() {
+            let ids: Vec<String> = ev
+                .matched_resources
+                .iter()
+                .take(5)
+                .map(|r| iql_quote_literal(&r.id))
+                .collect();
+            let in_list = ids.join(", ");
+            return format!(
+                "ontology_link\n| where from_id in ({in_list}) or to_id in ({in_list})\n| sort created_at desc\n| limit 8"
+            );
+        }
+        return "ontology_link\n| sort created_at desc\n| limit 6".to_string();
+    }
+    if ev.keywords.is_empty() {
+        "ontology_resource\n| where object_type == 'Resource'\n| sort updated_at desc\n| limit 6"
+            .to_string()
+    } else {
+        let conds: Vec<String> = ev
+            .keywords
+            .iter()
+            .take(4)
+            .map(|kw| {
+                let lit = iql_quote_literal(kw);
+                format!("(name ~ {lit} or object_type ~ {lit} or id ~ {lit})")
+            })
+            .collect();
+        format!(
+            "ontology_resource\n| where {}\n| sort updated_at desc\n| limit 6",
+            conds.join(" or ")
+        )
     }
 }
 
@@ -1424,6 +1680,50 @@ fn build_chat_trajectory(
     chunk_count: usize,
 ) -> Vec<Value> {
     let intent_label = intent_label_for_topic(topic_tag);
+    if topic_tag == "chitchat" || topic_tag == "general_chat" {
+        let mode_label = if source_name == "operator-service" {
+            "운영 AI 서비스 실시간 대화"
+        } else {
+            "Bragi 로컬 대화 응답"
+        };
+        return vec![
+            json!({
+                "step": 1,
+                "total": 2,
+                "phase": "intent",
+                "title": "질문 의도 · 대화 맥락 확인",
+                "status": "done",
+                "duration_ms": 2,
+                "summary": format!("'{intent_label}' 대화 분류 · 이전 대화 {history_turns}건 반영 · 원장 조회 생략"),
+                "details": {
+                    "intent": intent_label,
+                    "topic": topic_tag,
+                    "context": req.context,
+                    "selected_node": req.selected_node,
+                    "mode": req.mode,
+                    "tier": req.tier,
+                    "read_only_boundary": true,
+                    "policy_guard": policy_guard
+                }
+            }),
+            json!({
+                "step": 2,
+                "total": 2,
+                "phase": "generation",
+                "title": "실시간 답변 출력",
+                "status": "done",
+                "duration_ms": 4,
+                "summary": format!("{mode_label} · {chunk_count}개 구간 출력 완료"),
+                "details": {
+                    "measurement_status": measurement_state,
+                    "source": source_name,
+                    "citation_count": citation_count,
+                    "chunk_count": chunk_count
+                }
+            }),
+        ];
+    }
+
     let keywords = db_evidence
         .map(|ev| ev.keywords.clone())
         .unwrap_or_default();
@@ -1433,15 +1733,35 @@ fn build_chat_trajectory(
             let mut oq = Vec::new();
             let mut pq = Vec::new();
             for q in &ev.executed_queries {
-                let obj = json!({
-                    "stage": q.stage,
-                    "title": q.title,
-                    "sql": q.sql,
-                    "row_count": q.row_count,
-                    "duration_ms": q.duration_ms,
-                    "summary": q.summary
-                });
-                if q.stage == "ontology_resources" || q.stage == "ontology_links" {
+                let is_ontology = q.stage == "ontology_resources" || q.stage == "ontology_links";
+                let obj = if is_ontology {
+                    let iql = q
+                        .iql
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| derive_ontology_iql(q, ev));
+                    json!({
+                        "stage": q.stage,
+                        "title": q.title,
+                        "iql": iql,
+                        "sql": q.sql,
+                        "row_count": q.row_count,
+                        "duration_ms": q.duration_ms,
+                        "summary": q.summary
+                    })
+                } else {
+                    json!({
+                        "stage": q.stage,
+                        "title": q.title,
+                        "sql": q.sql,
+                        "row_count": q.row_count,
+                        "duration_ms": q.duration_ms,
+                        "summary": q.summary
+                    })
+                };
+                if is_ontology {
                     oq.push(obj);
                 } else {
                     pq.push(obj);
@@ -1481,9 +1801,9 @@ fn build_chat_trajectory(
 
     let system_prompt = format!(
         "[FDAI Grounded Operations Prompt · Read-Only]\n\
-         - 원칙: 온톨로지·인시던트·감사 원장 실측 근거만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n\
+         - 원칙: 온톨로지·인시던트·감사 원장 실측 자료만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n\
          - 안전 경계: read_only_boundary=true (policy_guard={policy_guard}), 모든 상태 변경은 7대 안전장치 및 승인 요청(/operations/hil-queue) 경로로만 안내한다.\n\
-         - 응답 형식: 핵심 요약 → 근거 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준."
+         - 응답 형식: 핵심 요약 → 참고 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준."
     );
     let grounding_context = if let Some(ev) = db_evidence {
         let res_names: Vec<String> = ev
@@ -1538,7 +1858,7 @@ fn build_chat_trajectory(
     } else if source_name == "operator-service" {
         "운영 AI 서비스 실시간 분석"
     } else if source_name == "postgres-direct" {
-        "결정적 근거 분석 (로컬 실측 원장)"
+        "결정적 데이터 분석 (로컬 실측 원장)"
     } else {
         "조회 전용 안전 안내"
     };
@@ -1588,7 +1908,7 @@ fn build_chat_trajectory(
             "step": 4,
             "total": 5,
             "phase": "prompt_assembly",
-            "title": "근거 정리 · 답변 설계",
+            "title": "자료 정리 · 답변 설계",
             "status": "done",
             "duration_ms": 3,
             "summary": format!("{model_route} · 추정 입력 약 {estimated_tokens} 토큰 · 이전 대화 {history_turns}건 반영"),
@@ -1607,10 +1927,10 @@ fn build_chat_trajectory(
             "step": 5,
             "total": 5,
             "phase": "generation",
-            "title": "근거 검증 · 실시간 답변 출력",
+            "title": "내용 확인 · 실시간 답변 출력",
             "status": "done",
             "duration_ms": 8,
-            "summary": format!("근거 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료"),
+            "summary": format!("참고 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료"),
             "details": {
                 "measurement_status": measurement_state,
                 "source": source_name,
@@ -1627,11 +1947,19 @@ fn build_chat_turn_bundle(
     db_evidence: Option<&ChatDbEvidence>,
     history_turns: usize,
 ) -> ChatTurnBundle {
+    let conv_kind = classify_conversational_kind(&req.prompt);
     let upstream_measured = !req.mutation_blocked
         && upstream.reachable
         && upstream.status == 200
         && upstream.answer.is_some();
-    let db_measured = !req.mutation_blocked && !upstream_measured && db_evidence.is_some();
+    let is_local_conversational = !req.mutation_blocked
+        && !upstream_measured
+        && (conv_kind.skips_db_lookup()
+            || (conv_kind == ConversationalKind::GeneralOpenEnded
+                && !db_evidence.is_some_and(|ev| ev.keyword_matched)));
+
+    let db_measured =
+        !req.mutation_blocked && !upstream_measured && !is_local_conversational && db_evidence.is_some();
     let is_measured = upstream_measured || db_measured;
 
     let measurement_state = if is_measured {
@@ -1641,6 +1969,8 @@ fn build_chat_turn_bundle(
     };
     let source_name = if upstream_measured {
         "operator-service"
+    } else if is_local_conversational {
+        "console-v4-conversation"
     } else if db_measured {
         "postgres-direct"
     } else {
@@ -1655,8 +1985,16 @@ fn build_chat_turn_bundle(
     let (answer_text, citations, proposal_draft, followups, topic_tag) = if req.mutation_blocked {
         build_mutation_blocked_reply(req)
     } else if let Some(up_answer) = &upstream.answer {
-        let (cites, proposal, next_chips, tag) = build_domain_evidence(req, true);
-        (up_answer.clone(), cites, proposal, next_chips, tag)
+        if conv_kind != ConversationalKind::Operational {
+            let (_fallback, _cites, _prop, next_chips, tag) =
+                build_conversational_reply(req, conv_kind, history_turns);
+            (up_answer.clone(), Vec::new(), None, next_chips, tag)
+        } else {
+            let (cites, proposal, next_chips, tag) = build_domain_evidence(req, true);
+            (up_answer.clone(), cites, proposal, next_chips, tag)
+        }
+    } else if is_local_conversational {
+        build_conversational_reply(req, conv_kind, history_turns)
     } else if let Some(db_ev) = db_evidence {
         build_db_grounded_reply(req, db_ev)
     } else {
@@ -1764,71 +2102,88 @@ fn build_chat_sse_events_from_bundle(
         events.push(make_sse_event("trajectory", t_step));
     }
 
-    // 3. step 1..3 (RetrievalTrace parity)
-    let steps = if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
-        [
-            (
-                1_u8,
-                "snapshot",
-                db_ev.step_labels[0].clone(),
-                db_ev.step_durations_ms[0],
-            ),
-            (
-                2_u8,
-                "ontology_policy",
-                db_ev.step_labels[1].clone(),
-                db_ev.step_durations_ms[1],
-            ),
-            (
-                3_u8,
-                "verification",
-                db_ev.step_labels[2].clone(),
-                db_ev.step_durations_ms[2],
-            ),
-        ]
-    } else {
-        [
-            (
-                1_u8,
-                "snapshot",
-                format!("현재 화면 · 선택 리소스({}) 컨텍스트 스냅샷 수집", req.selected_node),
-                if upstream_measured { 92_u64 } else { 42_u64 },
-            ),
-            (
-                2_u8,
-                "ontology_policy",
-                if req.mutation_blocked {
-                    "조회 전용 경계 검사 — 직접 변경/삭제/승인 우회 차단됨".to_string()
-                } else if upstream_measured {
-                    "온톨로지 계통 · 정책 가드 실시간 대조".to_string()
-                } else {
-                    "온톨로지 계통 · 조회 전용 정책 경계 점검 (상위 수집기 미연결 — 미측정)".to_string()
-                },
-                if upstream_measured { 136_u64 } else { 58_u64 },
-            ),
-            (
-                3_u8,
-                "verification",
-                "감사 경계 확인 및 조회 전용 응답·근거 조립".to_string(),
-                if upstream_measured { 114_u64 } else { 36_u64 },
-            ),
-        ]
-    };
-    for (idx, phase, label, duration_ms) in steps {
+    // 3. step 1..3 (RetrievalTrace parity — omitted/simplified for casual conversation turns)
+    if topic_tag == "chitchat" || topic_tag == "general_chat" {
         events.push(make_sse_event(
             "step",
             &json!({
-                "step": idx,
-                "total": 3,
-                "phase": phase,
-                "label": label,
+                "step": 1,
+                "total": 1,
+                "phase": "conversation",
+                "label": format!("{} 응답 준비 완료", intent_label_for_topic(topic_tag)),
                 "status": "done",
-                "duration_ms": duration_ms,
+                "duration_ms": 4,
                 "measurement_status": measurement_state,
                 "measurement_state": measurement_state,
                 "source": source_name
             }),
         ));
+    } else {
+        let steps = if let Some(db_ev) = db_evidence.filter(|_| db_measured) {
+            [
+                (
+                    1_u8,
+                    "snapshot",
+                    db_ev.step_labels[0].clone(),
+                    db_ev.step_durations_ms[0],
+                ),
+                (
+                    2_u8,
+                    "ontology_policy",
+                    db_ev.step_labels[1].clone(),
+                    db_ev.step_durations_ms[1],
+                ),
+                (
+                    3_u8,
+                    "verification",
+                    db_ev.step_labels[2].clone(),
+                    db_ev.step_durations_ms[2],
+                ),
+            ]
+        } else {
+            [
+                (
+                    1_u8,
+                    "snapshot",
+                    format!("현재 화면 · 선택 리소스({}) 컨텍스트 스냅샷 수집", req.selected_node),
+                    if upstream_measured { 92_u64 } else { 42_u64 },
+                ),
+                (
+                    2_u8,
+                    "ontology_policy",
+                    if req.mutation_blocked {
+                        "조회 전용 경계 검사 — 직접 변경/삭제/승인 우회 차단됨".to_string()
+                    } else if upstream_measured {
+                        "온톨로지 계통 · 정책 가드 실시간 대조".to_string()
+                    } else {
+                        "온톨로지 계통 · 조회 전용 정책 경계 점검 (상위 수집기 미연결 — 미측정)".to_string()
+                    },
+                    if upstream_measured { 136_u64 } else { 58_u64 },
+                ),
+                (
+                    3_u8,
+                    "verification",
+                    "감사 경계 확인 및 조회 전용 응답·자료 정리".to_string(),
+                    if upstream_measured { 114_u64 } else { 36_u64 },
+                ),
+            ]
+        };
+        for (idx, phase, label, duration_ms) in steps {
+            events.push(make_sse_event(
+                "step",
+                &json!({
+                    "step": idx,
+                    "total": 3,
+                    "phase": phase,
+                    "label": label,
+                    "status": "done",
+                    "duration_ms": duration_ms,
+                    "measurement_status": measurement_state,
+                    "measurement_state": measurement_state,
+                    "source": source_name
+                }),
+            ));
+        }
     }
 
     // 4. fine-grained delta chunks for ChatGPT-smooth high-speed streaming
@@ -2310,7 +2665,7 @@ fn build_db_grounded_reply(
         )
     } else {
         format!(
-            "### 온톨로지 · 운영 근거 요약\n\n\
+            "### 온톨로지 · 운영 현황 요약\n\n\
              {match_note} 결과, 전체 리소스 **{}건** 중 주요 대상({resource_summary})과 관계 **{}건**을 확인했습니다 [1].\n\n\
              - **온톨로지 계통**: {link_summary} [2]\n\
              - **정책 · 규칙**: 활성 규칙 {}개 · 정책 {}개\n\
@@ -2507,7 +2862,7 @@ fn build_db_pantheon_discussion(
             "role": "운영 요약 · 보고",
             "icon": "/agent-icons/bragi.svg",
             "stance": format!(
-                "감사 원장 {}건의 실측 근거를 포함해 보고하며 미수집 지표는 0으로 대체하지 않습니다.",
+                "감사 원장 {}건의 실측 자료를 포함해 보고하며 미수집 지표는 0으로 대체하지 않습니다.",
                 ev.audits_total
             )
         }),
@@ -2534,7 +2889,7 @@ fn build_offline_read_only_reply(
         )
     } else if lower.starts_with("/ontology") {
         format!(
-            "{prefix} [/ontology] '{target_scope}'의 리소스 연결 관계와 영향 범위는 서비스 또는 DB 연결 후 온톨로지(/governance/ontology)와 변경 영향 분석(/governance/blast-radius)에서 실측 근거로 확인할 수 있습니다."
+            "{prefix} [/ontology] '{target_scope}'의 리소스 연결 관계와 영향 범위는 서비스 또는 DB 연결 후 온톨로지(/governance/ontology)와 변경 영향 분석(/governance/blast-radius)에서 실측 자료로 확인할 수 있습니다."
         )
     } else if lower.contains("focus-cost-export")
         || req.prompt.contains("미수집")
@@ -2579,7 +2934,7 @@ fn build_offline_read_only_reply(
             )
         } else {
             format!(
-                "{prefix} 질문(\"{q_preview}\")에 대해 {} 범위의 조회 전용 안전 경계를 확인했습니다. 운영 서비스 또는 DB가 연결되면 실측 근거로 자동 전환됩니다.",
+                "{prefix} 질문(\"{q_preview}\")에 대해 {} 범위의 조회 전용 안전 경계를 확인했습니다. 운영 서비스 또는 DB가 연결되면 실측 자료로 자동 전환됩니다.",
                 req.context
             )
         }
@@ -2682,7 +3037,7 @@ fn build_lineage_preview(selected_node: &str) -> Value {
 }
 
 fn build_pantheon_discussion(req: &ParsedStreamRequest, measured: bool) -> Vec<Value> {
-    let state_label = if measured { "실측 근거" } else { "미측정(not-measured) 경계" };
+    let state_label = if measured { "실측 자료" } else { "미측정(not-measured) 경계" };
     vec![
         json!({
             "agent": "Muninn",
@@ -2703,7 +3058,7 @@ fn build_pantheon_discussion(req: &ParsedStreamRequest, measured: bool) -> Vec<V
             "agent": "Var",
             "role": "승인 · 위험 평가",
             "icon": "/agent-icons/var.svg",
-            "stance": "A3 고위험 변경은 승인 요청(/operations#tab=hil-queue)으로 초안 전달 후 명시적 운영자 승인을 거쳐야 합니다."
+            "stance": "A3 고위험 변경은 승인 요청(/operations/hil-queue)으로 초안 전달 후 명시적 운영자 승인을 거쳐야 합니다."
         }),
         json!({
             "agent": "Bragi",
@@ -3851,7 +4206,7 @@ mod tests {
             "formatDurationHuman",
             "단일 요약",
             "다중 관점 토론",
-            "자동 (근거 우선)",
+            "자동 (자료 우선)",
             "빠른 요약",
             "심층 분석",
             "완료 후 이어 묻기",
@@ -4091,5 +4446,217 @@ mod tests {
                 "chat.html missing Wave 10 final hardening primitive: {required}"
             );
         }
+    }
+
+    #[test]
+    fn chat_fable52_iql_trajectory_and_editorial_parity_invariants() {
+        use crate::repos::chat::{ChatExecutedQuery, ChatResourceRow};
+
+        let db_ev = ChatDbEvidence {
+            keywords: vec!["aks".to_string()],
+            keyword_matched: true,
+            step_labels: [
+                "스냅샷 수집".to_string(),
+                "온톨로지 관계 대조".to_string(),
+                "감사 이력 요약".to_string(),
+            ],
+            step_durations_ms: [14, 22, 9],
+            resources_total: 42,
+            azure_resources_total: 18,
+            links_total: 64,
+            rules_total: 8,
+            policies_total: 5,
+            audits_total: 120,
+            incidents_total: 1,
+            matched_resources: vec![ChatResourceRow {
+                id: "aks-prod-01".to_string(),
+                object_type: "Resource".to_string(),
+                name: "aks-prod-01".to_string(),
+                location: "koreacentral".to_string(),
+                revision: 2,
+                updated_at: "2026-11-28T10:00:00Z".to_string(),
+            }],
+            executed_queries: vec![
+                ChatExecutedQuery {
+                    stage: "ontology_resources".to_string(),
+                    title: "온톨로지 리소스 · 스냅샷 검색".to_string(),
+                    iql: Some(
+                        "ontology_resource\n| where (name ~ 'aks' or object_type ~ 'aks' or id ~ 'aks')\n| sort updated_at desc\n| limit 6"
+                            .to_string(),
+                    ),
+                    sql: "SELECT id FROM ontology_resource LIMIT 6".to_string(),
+                    row_count: 1,
+                    duration_ms: 14,
+                    summary: "1건 매칭".to_string(),
+                },
+                ChatExecutedQuery {
+                    stage: "ontology_links".to_string(),
+                    title: "온톨로지 관계 · 계통 탐색".to_string(),
+                    iql: None,
+                    sql: "SELECT link_type, from_id, to_id FROM ontology_link LIMIT 8".to_string(),
+                    row_count: 2,
+                    duration_ms: 22,
+                    summary: "2건 매칭".to_string(),
+                },
+                ChatExecutedQuery {
+                    stage: "audit_log".to_string(),
+                    title: "감사 원장 조회".to_string(),
+                    iql: None,
+                    sql: "SELECT seq FROM audit_log LIMIT 5".to_string(),
+                    row_count: 5,
+                    duration_ms: 9,
+                    summary: "5건 검증".to_string(),
+                },
+            ],
+            ..Default::default()
+        };
+
+        let req = parse_stream_request(&json!({ "message": "aks 클러스터 상태 요약해 줘" }));
+        let traj = build_chat_trajectory(
+            &req,
+            "ontology",
+            "measured",
+            "postgres-direct",
+            "read_only_enforced",
+            Some(&db_ev),
+            1,
+            3,
+            5,
+        );
+
+        let ont_step = traj
+            .iter()
+            .find(|s| s["phase"] == "ontology_query")
+            .expect("ontology_query step present");
+        let ont_queries = ont_step["queries"].as_array().expect("ontology queries array");
+        assert_eq!(ont_queries.len(), 2);
+        for q in ont_queries {
+            let iql = q["iql"].as_str().expect("ontology query must include iql");
+            assert!(
+                iql.starts_with("ontology_resource") || iql.starts_with("ontology_link"),
+                "unexpected ontology IQL: {iql}"
+            );
+            assert!(
+                q["sql"].as_str().map(|s| !s.is_empty()).unwrap_or(false),
+                "ontology query must retain auxiliary sql"
+            );
+        }
+
+        let pol_step = traj
+            .iter()
+            .find(|s| s["phase"] == "policy_audit")
+            .expect("policy_audit step present");
+        let pol_queries = pol_step["queries"].as_array().expect("policy queries array");
+        assert!(pol_queries[0].get("iql").is_none());
+
+        let prompt_step = traj
+            .iter()
+            .find(|s| s["phase"] == "prompt_assembly")
+            .expect("prompt_assembly step present");
+        assert_eq!(prompt_step["title"], "자료 정리 · 답변 설계");
+        assert_eq!(
+            prompt_step["prompt"]["model_route"],
+            "결정적 데이터 분석 (로컬 실측 원장)"
+        );
+
+        let gen_step = traj
+            .iter()
+            .find(|s| s["phase"] == "generation")
+            .expect("generation step present");
+        assert_eq!(gen_step["title"], "내용 확인 · 실시간 답변 출력");
+        assert!(
+            gen_step["summary"]
+                .as_str()
+                .unwrap_or("")
+                .contains("참고 출처 3건 연결")
+        );
+
+        // No stiff "근거" left in trajectory step titles, summaries, or route labels
+        for step in &traj {
+            let title = step["title"].as_str().unwrap_or("");
+            let summary = step["summary"].as_str().unwrap_or("");
+            assert!(!title.contains("근거"), "stiff wording in step title: {title}");
+            assert!(!summary.contains("근거"), "stiff wording in step summary: {summary}");
+        }
+
+        // Dedicated /chat page parity with Fable 5.2 editorial baseline
+        for forbidden in [
+            "실측 근거",
+            "근거 요약 · 답변 생성",
+            "자동 (근거 우선)",
+            "답변 근거 · 추론 과정",
+            "인용 출처 · 근거 링크",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "chat.html still contains legacy wording: {forbidden}"
+            );
+        }
+        for required in [
+            "자동 (자료 우선)",
+            "자료 정리 · 답변 설계",
+            "내용 확인 · 실시간 답변 출력",
+            "ontology_resource",
+            ":root[data-fx-paused] .cd-workspace *",
+            "scrollbar-width: thin;",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "chat.html missing Fable 5.2 editorial parity token: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_general_conversation_and_greeting_do_not_dump_ontology_summary() {
+        let offline_upstream = UpstreamStreamResult {
+            reachable: false,
+            status: 0,
+            answer: None,
+            model: None,
+            source: None,
+            verification: None,
+        };
+        let db_ev_no_match = ChatDbEvidence {
+            keyword_matched: false,
+            resources_total: 2213,
+            links_total: 3639,
+            incidents_total: 2,
+            audits_total: 371,
+            ..Default::default()
+        };
+
+        for msg in ["안녕", "안녕하세요!", "hello", "고마워", "너 누구야?", "테스트"] {
+            let req = parse_stream_request(&json!({ "message": msg }));
+            let bundle = build_chat_turn_bundle(&req, &offline_upstream, Some(&db_ev_no_match), 0);
+            assert_eq!(bundle.topic_tag, "chitchat", "expected chitchat for {msg}");
+            assert_eq!(bundle.source_name, "console-v4-conversation");
+            assert!(
+                !bundle.answer_text.contains("온톨로지 · 운영 현황 요약"),
+                "greeting/chitchat leaked ontology dump for {msg}: {}",
+                bundle.answer_text
+            );
+            assert!(bundle.citations.is_empty(), "chitchat must not attach fake citations for {msg}");
+            assert!(bundle.proposal_draft.is_none(), "chitchat must not attach A3 proposal for {msg}");
+            assert_eq!(bundle.trajectory.len(), 2);
+        }
+
+        // Open-ended non-operational prompt with no ontology match must also avoid ontology dump
+        let general_req = parse_stream_request(&json!({ "message": "오늘 점심 뭐 먹을까?" }));
+        let general_bundle =
+            build_chat_turn_bundle(&general_req, &offline_upstream, Some(&db_ev_no_match), 0);
+        assert_eq!(general_bundle.topic_tag, "general_chat");
+        assert!(!general_bundle.answer_text.contains("온톨로지 · 운영 현황 요약"));
+        assert!(general_bundle.citations.is_empty());
+        assert!(general_bundle.proposal_draft.is_none());
+
+        // Operational prompts still route to grounded ontology/DB analysis
+        let ops_req = parse_stream_request(&json!({ "message": "현재 리소스 현황 요약해 줘" }));
+        let ops_bundle =
+            build_chat_turn_bundle(&ops_req, &offline_upstream, Some(&db_ev_no_match), 0);
+        assert_eq!(ops_bundle.topic_tag, "ontology");
+        assert_eq!(ops_bundle.source_name, "postgres-direct");
+        assert!(ops_bundle.answer_text.contains("온톨로지 · 운영 현황 요약"));
+        assert!(!ops_bundle.citations.is_empty());
     }
 }

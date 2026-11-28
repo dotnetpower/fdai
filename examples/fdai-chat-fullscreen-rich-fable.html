@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="ko" data-initial-mode="full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>FDAI 콘솔 채팅 · 전체 화면 시안 (기록 스냅샷)</title>
+<style>
+:root{
+  --bg:#e9edf2; --surface:#ffffff; --pane:#f7f8fa; --tint:#f2f4f7;
+  --ink:#1b2330; --ink2:#414c5c; --muted:#657182;
+  --line:#e0e5eb; --line2:#c9d1db;
+  --accent:#2a59d1; --accent-weak:#edf2fd;
+  --sans:"Pretendard",system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{font:14px/1.6 var(--sans);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.grow{flex:1 1 auto}
+
+/* stage and host placeholder */
+.stage{position:fixed;inset:0;display:flex;min-width:0}
+.host{flex:1 1 0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.host-bar{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--ink2);white-space:nowrap}
+.host-bar strong{color:var(--ink)}
+.host-bar code{font:12px var(--mono);color:var(--muted)}
+.host-body{flex:1;display:grid;place-items:center;padding:24px}
+.host-note{max-width:360px;padding:18px 20px;border:1px dashed var(--line2);border-radius:8px;color:var(--muted);font-size:13px;text-align:center}
+[data-mode="full"] .host{display:none}
+[data-closed="true"] .host{display:flex}
+.launcher{position:fixed;right:20px;bottom:20px;z-index:20;height:40px;padding:0 16px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-weight:600;box-shadow:0 6px 20px rgba(27,35,48,.12)}
+
+/* panel */
+.panel{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
+[data-mode="sidebar"] .panel{flex:none;width:var(--pw,450px);max-width:100vw;border-left:1px solid var(--line2)}
+[data-mode="full"] .panel{flex:1 1 auto}
+.resizer{position:absolute;left:-4px;top:0;bottom:0;width:8px;z-index:12;cursor:col-resize;touch-action:none}
+.resizer:hover,.resizer:focus-visible{background:rgba(42,89,209,.18);outline:none}
+[data-mode="full"] .resizer{display:none}
+
+.bar{height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px 0 14px;border-bottom:1px solid var(--line)}
+.bar h1{margin:0;font-size:14px;font-weight:650;letter-spacing:0;white-space:nowrap}
+.bar .sub{margin-left:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.ib{width:34px;height:34px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:none;color:var(--ink2);flex:none}
+.ib:hover{background:var(--tint)}
+.ib[aria-pressed="true"]{background:var(--accent-weak);border-color:#c9d8f8;color:var(--accent)}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+.snapbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--pane);font-size:12px;color:var(--ink2)}
+.snap-tag{font-weight:650;color:var(--ink);border:1px solid var(--line2);border-radius:4px;padding:0 6px;background:var(--surface);white-space:nowrap}
+.snapbar select,.crow select{height:28px;border:1px solid var(--line2);border-radius:6px;background:var(--surface);padding:0 6px;font-size:12px}
+.snapbar label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn{height:28px;padding:0 10px;border:1px solid var(--line2);border-radius:6px;background:var(--surface);font-size:12px;font-weight:600;white-space:nowrap}
+.btn:hover{background:var(--tint)}
+
+.cols{flex:1;min-height:0;display:flex;position:relative}
+.pane{flex:none;width:272px;display:flex;flex-direction:column;min-height:0;background:var(--pane);border-right:1px solid var(--line)}
+.pane.inspector{width:320px;border-right:0;border-left:1px solid var(--line)}
+[data-layout="narrow"] .pane,[data-layout="mid"] .pane.inspector{position:absolute;top:0;bottom:0;z-index:8;width:min(320px,90%);background:var(--surface);box-shadow:0 0 28px rgba(27,35,48,.16)}
+[data-layout="narrow"] .pane.history{left:0;border-right:1px solid var(--line2)}
+[data-layout="narrow"] .pane.inspector,[data-layout="mid"] .pane.inspector{right:0;border-left:1px solid var(--line2)}
+.pane-head{flex:none;height:40px;display:flex;align-items:center;gap:4px;padding:0 6px 0 14px;border-bottom:1px solid var(--line)}
+.pane-head h2{margin:0;font-size:13px;font-weight:650}
+.pane-body{flex:1;min-height:0;overflow-y:auto}
+.hsearch{padding:10px 12px 6px}
+.hsearch input{width:100%;height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 10px;background:var(--surface);font-size:13px}
+.hcount{padding:0 14px 6px;font-size:12px;color:var(--muted)}
+.hlist{list-style:none;margin:0;padding:0 6px 12px}
+.hrow{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:6px;background:none;padding:8px 8px;word-break:keep-all;overflow-wrap:anywhere}
+.hrow:hover{background:var(--tint)}
+.hrow[aria-current="true"]{background:var(--accent-weak);border-color:#c9d8f8}
+.hrow strong{display:block;font-size:13px;font-weight:600;line-height:1.45}
+.hrow span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.hempty{padding:12px 14px;font-size:13px;color:var(--muted)}
+
+/* conversation column */
+.chat{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+.scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.thread,.preview{max-width:840px;margin:0 auto;padding:20px 24px 32px}
+.turn{word-break:keep-all;overflow-wrap:anywhere}
+.turn + .turn{margin-top:22px}
+
+.u-root > div:first-child{display:flex;gap:8px;align-items:baseline;font-size:12px;color:var(--muted);margin-bottom:6px}
+.u-root > div:first-child > span:first-child{font-weight:650;color:var(--ink2)}
+.u-root > div:last-child{padding:10px 12px;background:var(--tint);border-radius:6px;font-weight:600}
+
+.b-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px}
+.b-name{font-size:14px}
+.b-status,.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);border:1px solid var(--line);border-radius:4px;padding:1px 7px;white-space:nowrap}
+.b-status > span:empty,.badge > span:empty,.traj > summary span:empty{width:6px;height:6px;border-radius:50%;background:#8a96a8;flex:none}
+
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+
+.traj{border:1px solid var(--line);border-radius:6px;margin-bottom:18px}
+.traj > summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 12px;font-size:13px;color:var(--ink2)}
+.traj > summary > span:first-child{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.traj > summary > span:last-child{font:12px var(--mono);white-space:nowrap}
+.traj[open] > summary{border-bottom:1px solid var(--line)}
+.traj-body{padding:2px 12px 6px}
+.step{padding:12px 0}
+.step + .step{border-top:1px solid var(--line)}
+.step-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.step-title{display:flex;align-items:center;gap:10px;min-width:0;font-size:13.5px}
+.step-num{width:20px;height:20px;flex:none;display:grid;place-items:center;border:1px solid var(--line2);border-radius:50%;font:600 11px var(--mono);color:var(--ink2)}
+.step-ms{font:12px var(--mono);color:var(--muted);white-space:nowrap}
+.step-body{margin:6px 0 0 30px}
+.step-body > p{margin:0;font-size:13px;color:var(--ink2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips > span{font-size:12px;color:var(--ink2);background:var(--tint);border-radius:4px;padding:1px 7px}
+
+.codebox{border:1px solid var(--line);border-radius:6px;margin-top:8px;background:var(--surface)}
+.codebox > summary{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 8px 6px 10px;font-size:12.5px}
+.codebox > summary > span:first-child{display:inline-flex;align-items:center;gap:8px;min-width:0;font-weight:600}
+.codebox > summary > span:first-child::before,.sources > summary > span:first-child::before{content:"";flex:none;width:0;height:0;border-left:5px solid var(--muted);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .12s}
+.codebox[open] > summary > span:first-child::before,.sources[open] > summary > span:first-child::before{transform:rotate(90deg)}
+.codebox > summary > span:last-child{display:inline-flex;align-items:center;gap:8px;flex:none;font:12px var(--mono);color:var(--muted)}
+.codebox > summary button{height:24px;padding:0 8px;border:1px solid var(--line2);border-radius:4px;background:var(--surface);font:12px var(--sans);color:var(--ink2)}
+.codebox > summary button:hover{background:var(--tint)}
+.codebox > pre{margin:0;padding:10px 12px;border-top:1px solid var(--line);background:var(--pane);border-radius:0 0 6px 6px;font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.codebox code{font:inherit}
+
+.answer h4{margin:0 0 8px;font-size:16px;font-weight:650;line-height:1.4}
+.answer p{margin:0 0 10px;font-size:14.5px;line-height:1.75;max-width:74ch}
+.answer ul{margin:0 0 4px;padding-left:20px;max-width:74ch}
+.answer li{margin:6px 0;font-size:14.5px;line-height:1.7}
+.cite{display:inline;border:0;background:none;padding:0 1px;margin-left:1px;font:600 12px var(--mono);color:var(--accent);vertical-align:2px}
+.cite:hover{text-decoration:underline}
+.table-cap{margin:20px 0 6px;font-size:12.5px;font-weight:650;color:var(--ink2)}
+.table-wrap{overflow-x:auto;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2)}
+.table-wrap table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.table-wrap th{text-align:left;font-size:12px;font-weight:650;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line2);white-space:nowrap;background:var(--pane)}
+.table-wrap td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.table-wrap tr:last-child td{border-bottom:0}
+.table-wrap td code{font:12.5px var(--mono)}
+
+.evidence{margin-top:22px}
+.proposal{border:1px solid var(--line2);border-radius:8px;padding:14px}
+.prop-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.prop-head > span:first-child{font-weight:650}
+.prop-note{margin-top:6px;font-size:13px;color:var(--ink2)}
+.safeguards{margin-top:12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.safeguards > summary{display:flex;justify-content:space-between;gap:12px;padding:8px 0;font-size:13px;font-weight:600}
+.safeguards > summary > span:last-child{font-weight:400;color:var(--accent);white-space:nowrap}
+.sg-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 12px;padding:2px 0 12px;font-size:13px;color:var(--ink2)}
+.prop-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;font-size:13px;color:var(--ink2)}
+.prop-foot > div{display:flex;gap:14px}
+a[data-offline-target]{color:var(--accent);text-decoration:none;font-weight:600}
+a[data-offline-target]:hover{text-decoration:underline}
+
+.sources{margin-top:14px;border-top:1px solid var(--line)}
+.sources > summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;font-size:13px}
+.sources > summary > span:first-child{display:inline-flex;align-items:center;gap:8px;font-weight:650}
+.sources > summary > span:last-child{font-size:12px;color:var(--ink2);border:1px solid var(--line);border-radius:4px;padding:0 6px;white-space:nowrap}
+.sources ul{list-style:none;margin:0;padding:0 0 6px}
+.sources li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 6px;border-top:1px solid var(--line);font-size:13px;border-radius:4px}
+.sources li > span > strong{margin-right:6px;font:600 12px var(--mono);color:var(--accent)}
+.sources li a{white-space:nowrap;font-size:12.5px}
+.sources li.flash{background:var(--accent-weak);outline:1px solid #c9d8f8}
+
+.suggest{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.suggest button{border:1px solid var(--line2);border-radius:6px;background:var(--surface);padding:6px 10px;font-size:13px;text-align:left;color:var(--ink2)}
+.suggest button:hover{background:var(--tint);color:var(--ink)}
+
+.foot{margin-top:16px;padding-top:8px;border-top:1px solid var(--line)}
+.actions{display:flex;flex-wrap:wrap;gap:2px}
+.actions button{height:30px;padding:0 9px;border:1px solid transparent;border-radius:6px;background:none;font-size:12.5px;color:var(--muted)}
+.actions button:hover{background:var(--tint);color:var(--ink)}
+.actions button[aria-pressed="true"]{background:var(--accent-weak);border-color:#c9d8f8;color:var(--accent)}
+.tech{margin-top:8px;padding:12px;background:var(--pane);border:1px solid var(--line);border-radius:6px}
+.tech > div{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 16px}
+.tech > div > div{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tech span{font-size:12px;color:var(--muted)}
+.tech code{font:12.5px var(--mono);overflow-wrap:anywhere}
+
+/* previews */
+.pv-tag{display:inline-block;margin:0 0 14px;font-size:12px;font-weight:650;color:var(--ink2);border:1px dashed var(--line2);border-radius:4px;padding:1px 8px}
+.pv-title{margin:0 0 6px;font-size:18px;font-weight:650}
+.pv-text{margin:0 0 14px;color:var(--ink2);max-width:62ch}
+.pv-sub{margin:18px 0 0;font-size:12.5px;font-weight:650;color:var(--muted)}
+.pv-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.pv-actions .btn{height:32px;font-size:13px}
+.sk-wrap{max-width:520px;margin:6px 0 4px}
+.sk{height:12px;margin:10px 0;border-radius:4px;background:linear-gradient(90deg,#e6eaf0 25%,#f3f5f8 50%,#e6eaf0 75%);background-size:200% 100%;animation:sk 1.4s linear infinite}
+.sk:nth-child(2){width:86%}.sk:nth-child(3){width:64%}.sk:nth-child(4){width:74%}
+@keyframes sk{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}.codebox > summary > span:first-child::before,.sources > summary > span:first-child::before{transition:none}}
+
+/* offline detail sheet, notice, composer */
+.sheet{flex:none;max-height:44%;overflow-y:auto;border-top:1px solid var(--line2);background:var(--pane);padding:12px 16px 14px}
+.sheet-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.sheet-head h2{margin:0;font-size:13px;font-weight:650}
+.sheet dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0;font-size:13px}
+.sheet dt{color:var(--muted)}
+.sheet dd{margin:0;min-width:0;overflow-wrap:anywhere;word-break:keep-all}
+.sheet dd code{font:12.5px var(--mono)}
+.sheet-note{margin:10px 0 0;font-size:12.5px;color:var(--ink2)}
+.strip{flex:none;padding:6px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink2);background:var(--pane)}
+.strip strong{margin-right:6px}
+.composer{flex:none;border-top:1px solid var(--line2);background:var(--surface);padding:10px 14px 8px;position:relative}
+.composer-in{max-width:812px;margin:0 auto;position:relative}
+.composer textarea{display:block;width:100%;min-height:44px;max-height:168px;resize:none;border:1px solid var(--line2);border-radius:8px;padding:10px 12px;line-height:1.5;background:var(--surface)}
+.composer textarea:focus-visible{outline-offset:0}
+.crow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:8px;font-size:12px;color:var(--ink2)}
+.crow label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.send{height:32px;padding:0 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font-weight:650;font-size:13px}
+.send:disabled{background:var(--tint);border-color:var(--line2);color:var(--muted);cursor:not-allowed}
+.chint{margin:6px 0 0;font-size:11.5px;color:var(--muted)}
+.slash{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:9;border:1px solid var(--line2);border-radius:8px;background:var(--surface);box-shadow:0 8px 24px rgba(27,35,48,.14);padding:4px;max-height:220px;overflow-y:auto}
+.slash p{margin:4px 8px;font-size:11.5px;color:var(--muted)}
+.slash button{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;border:0;border-radius:6px;background:none;padding:7px 8px;font-size:13px}
+.slash button code{font:600 12.5px var(--mono);color:var(--accent);flex:none}
+.slash button span{color:var(--ink2);min-width:0;overflow-wrap:anywhere}
+.slash button[aria-selected="true"],.slash button:hover{background:var(--tint)}
+
+/* inspector */
+.insp-note{margin:0;padding:10px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line);background:var(--surface)}
+.insp-root > div{padding:14px 16px;border-bottom:1px solid var(--line)}
+.insp-root > div > div:first-child{font-size:12px;font-weight:650;color:var(--muted);margin-bottom:6px}
+.insp-root > div > div:not(:first-child){display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px}
+.insp-root > div > div:not(:first-child) > span{color:var(--muted);flex:none}
+.insp-root > div > div:not(:first-child) > strong{font-weight:600;text-align:right}
+.insp-root p{margin:0;font-size:13px;line-height:1.7;word-break:keep-all}
+.insp-root a{display:flex;justify-content:space-between;gap:10px;padding:8px 0;font-size:13px;border-top:1px solid var(--line)}
+.insp-meta{padding:14px 16px}
+.insp-meta h3{margin:0 0 6px;font-size:12px;font-weight:650;color:var(--muted)}
+.insp-meta dl{margin:0;font-size:12.5px}
+.insp-meta dt{color:var(--muted);margin-top:8px}
+.insp-meta dd{margin:0;overflow-wrap:anywhere}
+.insp-meta code{font:12px var(--mono)}
+
+@media (max-width:520px){
+  [data-mode="sidebar"] .panel{width:100vw;border-left:0}
+  .resizer{display:none}
+  .ib{width:40px;height:40px}
+  .bar{padding-left:12px}
+  .bar .sub{display:none}
+  .thread,.preview{padding:16px 14px 28px}
+  .step-body{margin-left:0}
+  .composer{padding:8px 10px 6px}
+  .send,.btn,.snapbar select,.crow select{height:36px}
+  .actions button{height:36px}
+}
+</style>
+</head>
+<body>
+<div class="stage" id="stage" data-mode="full" data-layout="narrow" data-closed="false">
+  <div class="host" id="host">
+    <div class="host-bar"><strong>FDAI Console</strong><span>대화가 열린 화면</span><code id="hostPath"></code></div>
+    <div class="host-body"><p class="host-note">콘솔 본문 영역 자리표시입니다. 이 화면의 본문은 스냅샷에 포함되지 않아 표시하지 않습니다.</p></div>
+  </div>
+  <button class="launcher" id="launcher" type="button" hidden>채팅 열기</button>
+
+  <section class="panel" id="panel" aria-label="FDAI 콘솔 채팅">
+    <div class="resizer" id="resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="사이드바 너비 조절 (좌우 화살표, Home, End, Enter로 기본값)" aria-valuemin="360" aria-valuemax="760" aria-valuenow="450"></div>
+    <header class="bar">
+      <h1>FDAI 콘솔 채팅</h1><span class="sub">Bragi 대화</span>
+      <span class="grow"></span>
+      <button class="ib" id="btnHist" type="button" aria-label="이력" title="이력" aria-pressed="false" aria-controls="history"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg></button>
+      <button class="ib" id="btnNew" type="button" aria-label="새 대화" title="새 대화"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+      <button class="ib" id="btnInsp" type="button" aria-label="인스펙터" title="인스펙터" aria-pressed="false" aria-controls="inspector"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/></svg></button>
+      <button class="ib" id="btnMode" type="button" aria-label="전체 화면으로 전환" title="전체 화면으로 전환"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/></svg></button>
+      <button class="ib" id="btnClose" type="button" aria-label="닫기" title="닫기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </header>
+    <div class="snapbar">
+      <span class="snap-tag">기록 스냅샷</span>
+      <span id="snapMeta"></span>
+      <span class="grow"></span>
+      <button class="btn" id="backBtn" type="button" data-act="back" hidden>원본 대화로</button>
+      <label>상태 프리뷰
+        <select id="pvSel">
+          <option value="original">원본 스냅샷</option>
+          <option value="empty">빈 상태 (새 대화)</option>
+          <option value="offline">미연결</option>
+          <option value="running">진행 중</option>
+          <option value="stopped">중단됨</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="cols">
+      <aside class="pane history" id="history" aria-label="대화 이력" hidden>
+        <div class="pane-head"><h2>이력</h2><span class="grow"></span>
+          <button class="ib" id="histNew" type="button" aria-label="새 대화" title="새 대화"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+          <button class="ib" id="histClose" type="button" aria-label="이력 닫기" title="이력 닫기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+        <div class="pane-body">
+          <div class="hsearch"><input id="histSearch" type="search" placeholder="이력 검색" aria-label="이력 검색" autocomplete="off"></div>
+          <div class="hcount" id="histCount" role="status"></div>
+          <ul class="hlist" id="histList"></ul>
+          <p class="hempty" id="histEmpty" hidden>일치하는 이력이 없습니다.</p>
+        </div>
+      </aside>
+
+      <main class="chat" id="chat">
+        <div class="scroll" id="scroll" tabindex="0" aria-label="대화 내용">
+          <div class="thread" id="thread"></div>
+          <div class="preview" id="preview" hidden></div>
+        </div>
+        <div class="sheet" id="sheet" role="region" aria-label="오프라인 상세" tabindex="-1" hidden></div>
+        <div class="strip" id="connStrip" hidden><strong>미연결 프리뷰</strong>전송할 수 없는 상태의 시안입니다. 기록된 스냅샷은 계속 읽을 수 있고 초안은 유지됩니다.</div>
+        <div class="strip" id="notice" role="status" aria-live="polite" hidden></div>
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-in">
+            <div class="slash" id="slash" role="listbox" aria-label="슬래시 명령" hidden></div>
+            <textarea id="draft" rows="2" aria-label="메시지 입력" placeholder="질문 입력 · / 로 명령 선택"></textarea>
+            <div class="crow">
+              <button class="btn" id="slashBtn" type="button" aria-haspopup="listbox" aria-expanded="false">/ 명령</button>
+              <label>모드
+                <select id="modeSel" title="스냅샷에서 관측된 모드는 운영자뿐입니다"><option value="운영자">운영자 · 관측값</option></select>
+              </label>
+              <label>모델 티어
+                <select id="tierSel"><option value="AUTO">AUTO · 관측값</option><option value="T0">T0</option><option value="T1">T1</option><option value="T2">T2</option></select>
+              </label>
+              <span class="grow"></span>
+              <button class="send" id="send" type="submit">보내기</button>
+            </div>
+            <p class="chint">오프라인 시안입니다. 전송해도 모델과 DB를 호출하지 않으며 새 응답을 만들지 않습니다.</p>
+          </div>
+        </form>
+      </main>
+
+      <aside class="pane inspector" id="inspector" aria-label="인스펙터" hidden>
+        <div class="pane-head"><h2>인스펙터</h2><span class="grow"></span>
+          <button class="ib" id="inspClose" type="button" aria-label="인스펙터 닫기" title="인스펙터 닫기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+        <div class="pane-body">
+          <p class="insp-note">아래 내용은 관측 시점의 화면 문구를 그대로 옮긴 기록입니다. Live, 실시간 표기는 현재 연결 상태를 뜻하지 않습니다.</p>
+          <div id="inspTree"></div>
+          <div class="insp-meta">
+            <h3>스냅샷 메타</h3>
+            <dl id="inspMeta"></dl>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</div>
+
+<script type="application/json" id="snapshot-data">{"version":1,"provenance":"Actual FDAI console selected /risks conversation and its expanded public UI details, not Avatar chat or invented samples","observed_at":"2026-11-27T15:09:52.723Z","source_path":"/overview/dashboard","historical_snapshot_not_live":true,"turns":[{"id":"console-turn-1","role":"user","normalized_text":"운영자00:04 KST/risks 현재 화면 리스크와 진행 인시던트 요약해 줘","content":{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"text":"운영자"}]},{"tag":"span","children":[{"text":"00:04 KST"}]}]},{"tag":"div","children":[{"text":"/risks 현재 화면 리스크와 진행 인시던트 요약해 줘"}]}]}},{"id":"console-turn-2","role":"assistant","normalized_text":"Bragi로컬 DB 실측추론 완료 · 5단계 · SQL 4건 · 프롬프트129ms ⌄1의도 해석 · 스코프 바인딩4ms의도 '리스크 · 인시던트 우선순위 분석' 분류 · 대상 컨텍스트(전체 현황 / 대시보드) · 조회 전용 경계 확인의도: 리스크 · 인시던트 우선순위 분석티어: AUTO모드: 운영자키워드: dashboard정책 가드: 조회 전용2온톨로지 리소스 · 계통 쿼리90ms온톨로지 리소스 2213건(매칭 2건) · 관계 3639건(연관 2건) 조회SQL · 온톨로지 리소스 · 스냅샷 검색2건 · 40ms복사SELECT id, object_type, COALESCE(NULLIF(trim(properties-\u003e\u003e'name'), ''), NULLIF(trim(properties-\u003e\u003e'title'), ''), NULLIF(trim(properties-\u003e\u003e'display_name'), ''), NULLIF(trim(properties-\u003e\u003e'mechanism_id'), ''), NULLIF(trim(properties-\u003e\u003e'semantic_id'), ''), NULLIF(trim(properties-\u003e\u003e'provider_type'), ''), id), COALESCE(properties-\u003e\u003e'location', ''), revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE (id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'mechanism_id', '') ILIKE '%dashboard%' ESCAPE '\\' OR object_type ILIKE '%dashboard%' ESCAPE '\\') ORDER BY (CASE WHEN id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' THEN 0 WHEN object_type = 'Resource' THEN 1 ELSE 2 END), updated_at DESC LIMIT 6SQL · 온톨로지 관계 · 계통 탐색2건 · 50ms복사SELECT link_type, from_id, to_id FROM ontology_link WHERE from_id IN ('observability.dashboard', 'observability.dashboard-service') OR to_id IN ('observability.dashboard', 'observability.dashboard-service') ORDER BY created_at DESC LIMIT 83정책 · 인시던트 · 감사 원장 대조24ms활성 규칙 52개 · 정책 52개 · 인시던트 2건 · 감사 원장 371건 대조SQL · 인시던트 운영 원장 조회2건 · 40ms복사SELECT correlation_id, projected_state, projected_vertical, projected_severity, COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5SQL · 감사 원장 · 무결성 해시 검증5건 · 24ms복사SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), entry_hash, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(entry-\u003e'payload'-\u003e\u003e'resource_id', entry-\u003e\u003e'resource_id', entry-\u003e\u003e'target', entry-\u003e\u003e'resource_type', ''), COALESCE(entry-\u003e\u003e'rule_id', ''), COALESCE(entry-\u003e\u003e'remediation_action', entry-\u003e\u003e'action_type', ''), COALESCE(entry-\u003e\u003e'severity', '') FROM audit_log ORDER BY seq DESC LIMIT 54그라운딩 프롬프트 조립3msT0 결정적 온톨로지 근거 합성 (로컬 DB 실측) · 추정 입력 약 247 토큰 · 이전 턴 0건 반영T0 결정적 온톨로지 근거 합성 (로컬 DB 실측)추정 ~247 토큰이전 대화 0턴System Prompt (안전 경계 · 그라운딩 규칙)system복사[FDAI Grounded Operations Prompt · Read-Only]\n- 원칙: 온톨로지·인시던트·감사 원장 실측 근거만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n- 안전 경계: read_only_boundary=true (policy_guard=read_only_enforced), 모든 상태 변경은 7대 안전장치 및 승인 요청(/operations/hil-queue) 경로로만 안내한다.\n- 응답 형식: 핵심 요약 → 근거 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준.Grounding Context (온톨로지 · 인시던트 실측 주입)context복사scope=전체 현황 / 대시보드 | selected_node=dashboard | resources=2213 (azure=808) | links=3639 | rules=52 | policies=52 | audits=371 (latest_kst=11월 25일 19:34:55 KST)\nmatched_resources=[Microsoft.Portal/dashboards, Microsoft.Dashboard/grafana]\nincidents=[INC-1001 (복원력 · 심각도 높음 · 진행 중), INC-1002 (변경 안전 · 심각도 보통 · 해결됨)]User Prompt (입력 질의)user복사/risks 현재 화면 리스크와 진행 인시던트 요약해 줘5근거 검증 · 고속 스트리밍 응답8ms출처 4건 바인딩 · 66개 스트림 청크 생성 완료리스크 · 인시던트 우선순위 요약인시던트 2건과 온톨로지 리소스 2213건(활성 규칙 52개 · 정책 52개)을 실측 대조했습니다 [1][2].인시던트 요약: INC-1001 · 대상 gpu-validation · 복원력 · 심각도 높음 · 진행 중, INC-1002 · 대상 gpu-validation · 변경 안전 · 심각도 보통 · 해결됨주요 대상: Microsoft.Portal/dashboards(ResourceType · Rev #1), Microsoft.Dashboard/grafana(ResourceType · Rev #1) (추출 키워드(dashboard) 기준 실측 일치)감사 원장: 371건 (11월 25일 19:34:55 KST) [3]실측 인시던트 현황인시던트대상 리소스영역심각도상태INC-1001gpu-validation복원력높음진행 중INC-1002gpu-validation변경 안전보통해결됨조회된 온톨로지 리소스리소스유형리전갱신Microsoft.Portal/dashboardsResourceType미지정1회Microsoft.Dashboard/grafanaResourceType미지정1회조회 전용 검토 초안 (dashboards)조회 전용 · A3AI 채팅은 직접 변경을 실행하지 않으며 Forseti 정책 심사 및 명시적 사람 승인 후에만 실행됩니다.안전장치 7 / 7 항목 확인펼치기 ⌄✓ 중단 조건✓ 롤백 검증✓ 영향 범위 제한✓ 드라이런 통과✓ 논리 타깃 잠금✓ 멱등성 키✓ 2단계 감사검토 번호 INC-1001승인 검토 →계통 →근거 출처 (4건) · 조회 전용실측 검증됨[1] 온톨로지 리소스 실측 (2213건 · 대표 observability.dashboard)원본 보기 →[2] 관계 링크 3639건 · 활성 규칙 52개 · 정책 52개원본 보기 →[3] 감사 원장 기록 (371건 · 무결성 검증됨)원본 보기 →[4] 인시던트 현황 (INC-1001 · 진행 중 · 심각도 높음)원본 보기 →/trace 최신 감사 원장 무결성 검증INC-1001 인시던트 및 승인 안전장치 확인복사도움됨보완 필요다시 질문기술 상세 ⌄요청 IDreq-chat-1795791893223-1세션 IDactive데이터 출처postgres-direct측정 상태measured정책 경계read_only_enforced기록 시각11월 28일 00:04:54 KST","content":{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"strong","children":[{"text":"Bragi"}]}]},{"tag":"span","children":[{"tag":"span","children":[]},{"text":"로컬 DB 실측"}]}]},{"tag":"details","reference_id":"detail-1","children":[{"tag":"summary","children":[{"tag":"span","children":[{"tag":"span","children":[]},{"tag":"span","children":[{"text":"추론 완료 · 5단계 · SQL 4건 · 프롬프트"}]}]},{"tag":"span","children":[{"text":"129ms ⌄"}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"span","children":[{"text":"1"}]},{"tag":"strong","children":[{"text":"의도 해석 · 스코프 바인딩"}]}]},{"tag":"span","children":[{"text":"4ms"}]}]},{"tag":"div","children":[{"tag":"p","children":[{"text":"의도 '리스크 · 인시던트 우선순위 분석' 분류 · 대상 컨텍스트(전체 현황 / 대시보드) · 조회 전용 경계 확인"}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"의도: 리스크 · 인시던트 우선순위 분석"}]},{"tag":"span","children":[{"text":"티어: AUTO"}]},{"tag":"span","children":[{"text":"모드: 운영자"}]},{"tag":"span","children":[{"text":"키워드: dashboard"}]},{"tag":"span","children":[{"text":"정책 가드: 조회 전용"}]}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"span","children":[{"text":"2"}]},{"tag":"strong","children":[{"text":"온톨로지 리소스 · 계통 쿼리"}]}]},{"tag":"span","children":[{"text":"90ms"}]}]},{"tag":"div","children":[{"tag":"p","children":[{"text":"온톨로지 리소스 2213건(매칭 2건) · 관계 3639건(연관 2건) 조회"}]},{"tag":"details","reference_id":"detail-2","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"SQL · 온톨로지 리소스 · 스냅샷 검색"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"2건 · 40ms"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"SELECT id, object_type, COALESCE(NULLIF(trim(properties-\u003e\u003e'name'), ''), NULLIF(trim(properties-\u003e\u003e'title'), ''), NULLIF(trim(properties-\u003e\u003e'display_name'), ''), NULLIF(trim(properties-\u003e\u003e'mechanism_id'), ''), NULLIF(trim(properties-\u003e\u003e'semantic_id'), ''), NULLIF(trim(properties-\u003e\u003e'provider_type'), ''), id), COALESCE(properties-\u003e\u003e'location', ''), revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE (id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'mechanism_id', '') ILIKE '%dashboard%' ESCAPE '\\' OR object_type ILIKE '%dashboard%' ESCAPE '\\') ORDER BY (CASE WHEN id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' THEN 0 WHEN object_type = 'Resource' THEN 1 ELSE 2 END), updated_at DESC LIMIT 6"}]}]}]},{"tag":"details","reference_id":"detail-3","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"SQL · 온톨로지 관계 · 계통 탐색"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"2건 · 50ms"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"SELECT link_type, from_id, to_id FROM ontology_link WHERE from_id IN ('observability.dashboard', 'observability.dashboard-service') OR to_id IN ('observability.dashboard', 'observability.dashboard-service') ORDER BY created_at DESC LIMIT 8"}]}]}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"span","children":[{"text":"3"}]},{"tag":"strong","children":[{"text":"정책 · 인시던트 · 감사 원장 대조"}]}]},{"tag":"span","children":[{"text":"24ms"}]}]},{"tag":"div","children":[{"tag":"p","children":[{"text":"활성 규칙 52개 · 정책 52개 · 인시던트 2건 · 감사 원장 371건 대조"}]},{"tag":"details","reference_id":"detail-4","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"SQL · 인시던트 운영 원장 조회"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"2건 · 40ms"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"SELECT correlation_id, projected_state, projected_vertical, projected_severity, COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5"}]}]}]},{"tag":"details","reference_id":"detail-5","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"SQL · 감사 원장 · 무결성 해시 검증"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"5건 · 24ms"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), entry_hash, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(entry-\u003e'payload'-\u003e\u003e'resource_id', entry-\u003e\u003e'resource_id', entry-\u003e\u003e'target', entry-\u003e\u003e'resource_type', ''), COALESCE(entry-\u003e\u003e'rule_id', ''), COALESCE(entry-\u003e\u003e'remediation_action', entry-\u003e\u003e'action_type', ''), COALESCE(entry-\u003e\u003e'severity', '') FROM audit_log ORDER BY seq DESC LIMIT 5"}]}]}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"span","children":[{"text":"4"}]},{"tag":"strong","children":[{"text":"그라운딩 프롬프트 조립"}]}]},{"tag":"span","children":[{"text":"3ms"}]}]},{"tag":"div","children":[{"tag":"p","children":[{"text":"T0 결정적 온톨로지 근거 합성 (로컬 DB 실측) · 추정 입력 약 247 토큰 · 이전 턴 0건 반영"}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"T0 결정적 온톨로지 근거 합성 (로컬 DB 실측)"}]},{"tag":"span","children":[{"text":"추정 ~247 토큰"}]},{"tag":"span","children":[{"text":"이전 대화 0턴"}]}]},{"tag":"details","reference_id":"detail-6","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"System Prompt (안전 경계 · 그라운딩 규칙)"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"system"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"[FDAI Grounded Operations Prompt · Read-Only]\n- 원칙: 온톨로지·인시던트·감사 원장 실측 근거만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n- 안전 경계: read_only_boundary=true (policy_guard=read_only_enforced), 모든 상태 변경은 7대 안전장치 및 승인 요청(/operations/hil-queue) 경로로만 안내한다.\n- 응답 형식: 핵심 요약 → 근거 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준."}]}]}]},{"tag":"details","reference_id":"detail-7","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"Grounding Context (온톨로지 · 인시던트 실측 주입)"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"context"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"scope=전체 현황 / 대시보드 | selected_node=dashboard | resources=2213 (azure=808) | links=3639 | rules=52 | policies=52 | audits=371 (latest_kst=11월 25일 19:34:55 KST)\nmatched_resources=[Microsoft.Portal/dashboards, Microsoft.Dashboard/grafana]\nincidents=[INC-1001 (복원력 · 심각도 높음 · 진행 중), INC-1002 (변경 안전 · 심각도 보통 · 해결됨)]"}]}]}]},{"tag":"details","reference_id":"detail-8","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"User Prompt (입력 질의)"}]},{"tag":"span","children":[{"tag":"span","children":[{"text":"user"}]},{"tag":"button","children":[{"text":"복사"}]}]}]},{"tag":"pre","children":[{"tag":"code","children":[{"text":"/risks 현재 화면 리스크와 진행 인시던트 요약해 줘"}]}]}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"tag":"span","children":[{"text":"5"}]},{"tag":"strong","children":[{"text":"근거 검증 · 고속 스트리밍 응답"}]}]},{"tag":"span","children":[{"text":"8ms"}]}]},{"tag":"div","children":[{"tag":"p","children":[{"text":"출처 4건 바인딩 · 66개 스트림 청크 생성 완료"}]}]}]}]}]},{"tag":"div","children":[{"tag":"h4","children":[{"text":"리스크 · 인시던트 우선순위 요약"}]},{"tag":"p","children":[{"text":"인시던트 "},{"tag":"strong","children":[{"text":"2건"}]},{"text":"과 온톨로지 리소스 "},{"tag":"strong","children":[{"text":"2213건"}]},{"text":"(활성 규칙 52개 · 정책 52개)을 실측 대조했습니다 "},{"tag":"button","children":[{"text":"[1]"}],"label":"근거 출처 1 보기"},{"tag":"button","children":[{"text":"[2]"}],"label":"근거 출처 2 보기"},{"text":"."}]},{"tag":"ul","children":[{"tag":"li","children":[{"tag":"strong","children":[{"text":"인시던트 요약"}]},{"text":": INC-1001 · 대상 gpu-validation · 복원력 · 심각도 높음 · 진행 중, INC-1002 · 대상 gpu-validation · 변경 안전 · 심각도 보통 · 해결됨"}]},{"tag":"li","children":[{"tag":"strong","children":[{"text":"주요 대상"}]},{"text":": Microsoft.Portal/dashboards(ResourceType · Rev #1), Microsoft.Dashboard/grafana(ResourceType · Rev #1) (추출 키워드(dashboard) 기준 실측 일치)"}]},{"tag":"li","children":[{"tag":"strong","children":[{"text":"감사 원장"}]},{"text":": 371건 (11월 25일 19:34:55 KST) "},{"tag":"button","children":[{"text":"[3]"}],"label":"근거 출처 3 보기"}]}]},{"tag":"div","children":[{"text":"실측 인시던트 현황"}]},{"tag":"div","children":[{"tag":"table","reference_id":"table-1","children":[{"tag":"thead","children":[{"tag":"tr","children":[{"tag":"th","children":[{"text":"인시던트"}]},{"tag":"th","children":[{"text":"대상 리소스"}]},{"tag":"th","children":[{"text":"영역"}]},{"tag":"th","children":[{"text":"심각도"}]},{"tag":"th","children":[{"text":"상태"}]}]}]},{"tag":"tbody","children":[{"tag":"tr","children":[{"tag":"td","children":[{"tag":"strong","children":[{"text":"INC-1001"}]}]},{"tag":"td","children":[{"tag":"code","children":[{"text":"gpu-validation"}]}]},{"tag":"td","children":[{"text":"복원력"}]},{"tag":"td","children":[{"text":"높음"}]},{"tag":"td","children":[{"text":"진행 중"}]}]},{"tag":"tr","children":[{"tag":"td","children":[{"tag":"strong","children":[{"text":"INC-1002"}]}]},{"tag":"td","children":[{"tag":"code","children":[{"text":"gpu-validation"}]}]},{"tag":"td","children":[{"text":"변경 안전"}]},{"tag":"td","children":[{"text":"보통"}]},{"tag":"td","children":[{"text":"해결됨"}]}]}]}]}]},{"tag":"div","children":[{"text":"조회된 온톨로지 리소스"}]},{"tag":"div","children":[{"tag":"table","reference_id":"table-2","children":[{"tag":"thead","children":[{"tag":"tr","children":[{"tag":"th","children":[{"text":"리소스"}]},{"tag":"th","children":[{"text":"유형"}]},{"tag":"th","children":[{"text":"리전"}]},{"tag":"th","children":[{"text":"갱신"}]}]}]},{"tag":"tbody","children":[{"tag":"tr","children":[{"tag":"td","children":[{"tag":"code","children":[{"text":"Microsoft.Portal/dashboards"}]}]},{"tag":"td","children":[{"text":"ResourceType"}]},{"tag":"td","children":[{"text":"미지정"}]},{"tag":"td","children":[{"text":"1회"}]}]},{"tag":"tr","children":[{"tag":"td","children":[{"tag":"code","children":[{"text":"Microsoft.Dashboard/grafana"}]}]},{"tag":"td","children":[{"text":"ResourceType"}]},{"tag":"td","children":[{"text":"미지정"}]},{"tag":"td","children":[{"text":"1회"}]}]}]}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"text":"조회 전용 검토 초안 (dashboards)"}]},{"tag":"span","children":[{"tag":"span","children":[]},{"text":"조회 전용 · A3"}]}]},{"tag":"div","children":[{"text":"AI 채팅은 직접 변경을 실행하지 않으며 Forseti 정책 심사 및 명시적 사람 승인 후에만 실행됩니다."}]},{"tag":"details","reference_id":"detail-9","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"안전장치 7 / 7 항목 확인"}]},{"tag":"span","children":[{"text":"펼치기 ⌄"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"✓ 중단 조건"}]},{"tag":"span","children":[{"text":"✓ 롤백 검증"}]},{"tag":"span","children":[{"text":"✓ 영향 범위 제한"}]},{"tag":"span","children":[{"text":"✓ 드라이런 통과"}]},{"tag":"span","children":[{"text":"✓ 논리 타깃 잠금"}]},{"tag":"span","children":[{"text":"✓ 멱등성 키"}]},{"tag":"span","children":[{"text":"✓ 2단계 감사"}]}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"검토 번호 INC-1001"}]},{"tag":"div","children":[{"tag":"a","children":[{"text":"승인 검토 →"}],"target":"/operations/hil-queue?item=corr-local-incident-001"},{"tag":"a","children":[{"text":"계통 →"}],"target":"/governance/ontology?item=observability.dashboard"}]}]}]},{"tag":"details","reference_id":"detail-10","children":[{"tag":"summary","children":[{"tag":"span","children":[{"text":"근거 출처 (4건) · 조회 전용"}]},{"tag":"span","children":[{"text":"실측 검증됨"}]}]},{"tag":"div","children":[{"tag":"ul","children":[{"tag":"li","children":[{"tag":"span","children":[{"tag":"strong","children":[{"text":"[1]"}]},{"text":" 온톨로지 리소스 실측 (2213건 · 대표 observability.dashboard)"}]},{"tag":"a","children":[{"text":"원본 보기 →"}],"target":"/governance/ontology?item=observability.dashboard"}]},{"tag":"li","children":[{"tag":"span","children":[{"tag":"strong","children":[{"text":"[2]"}]},{"text":" 관계 링크 3639건 · 활성 규칙 52개 · 정책 52개"}]},{"tag":"a","children":[{"text":"원본 보기 →"}],"target":"/governance/rules?item=compute+%C2%B7+vm+%C2%B7+environment-tag+%C2%B7+required"}]},{"tag":"li","children":[{"tag":"span","children":[{"tag":"strong","children":[{"text":"[3]"}]},{"text":" 감사 원장 기록 (371건 · 무결성 검증됨)"}]},{"tag":"a","children":[{"text":"원본 보기 →"}],"target":"/evidence/audit?item=86641"}]},{"tag":"li","children":[{"tag":"span","children":[{"tag":"strong","children":[{"text":"[4]"}]},{"text":" 인시던트 현황 (INC-1001 · 진행 중 · 심각도 높음)"}]},{"tag":"a","children":[{"text":"원본 보기 →"}],"target":"/operations/incidents?item=corr-local-incident-001"}]}]}]}]},{"tag":"div","children":[{"tag":"button","children":[{"text":"/trace 최신 감사 원장 무결성 검증"}]},{"tag":"button","children":[{"text":"INC-1001 인시던트 및 승인 안전장치 확인"}]}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"button","children":[{"text":"복사"}]},{"tag":"button","children":[{"text":"도움됨"}]},{"tag":"button","children":[{"text":"보완 필요"}]},{"tag":"button","children":[{"text":"다시 질문"}]},{"tag":"button","children":[{"text":"기술 상세 ⌄"}]}]},{"tag":"div","children":[{"tag":"div","children":[{"tag":"div","children":[{"tag":"span","children":[{"text":"요청 ID"}]},{"tag":"code","children":[{"text":"req-chat-1795791893223-1"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"세션 ID"}]},{"tag":"code","children":[{"text":"active"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"데이터 출처"}]},{"tag":"code","children":[{"text":"postgres-direct"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"측정 상태"}]},{"tag":"code","children":[{"text":"measured"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"정책 경계"}]},{"tag":"code","children":[{"text":"read_only_enforced"}]}]},{"tag":"div","children":[{"tag":"span","children":[{"text":"기록 시각"}]},{"tag":"code","children":[{"text":"11월 28일 00:04:54 KST"}]}]}]}]}]}]}}],"details":[{"id":"detail-1","title":"추론 완료 · 5단계 · SQL 4건 · 프롬프트129ms ⌄","text":"추론 완료 · 5단계 · SQL 4건 · 프롬프트129ms ⌄1의도 해석 · 스코프 바인딩4ms의도 '리스크 · 인시던트 우선순위 분석' 분류 · 대상 컨텍스트(전체 현황 / 대시보드) · 조회 전용 경계 확인의도: 리스크 · 인시던트 우선순위 분석티어: AUTO모드: 운영자키워드: dashboard정책 가드: 조회 전용2온톨로지 리소스 · 계통 쿼리90ms온톨로지 리소스 2213건(매칭 2건) · 관계 3639건(연관 2건) 조회SQL · 온톨로지 리소스 · 스냅샷 검색2건 · 40ms복사SELECT id, object_type, COALESCE(NULLIF(trim(properties-\u003e\u003e'name'), ''), NULLIF(trim(properties-\u003e\u003e'title'), ''), NULLIF(trim(properties-\u003e\u003e'display_name'), ''), NULLIF(trim(properties-\u003e\u003e'mechanism_id'), ''), NULLIF(trim(properties-\u003e\u003e'semantic_id'), ''), NULLIF(trim(properties-\u003e\u003e'provider_type'), ''), id), COALESCE(properties-\u003e\u003e'location', ''), revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE (id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'mechanism_id', '') ILIKE '%dashboard%' ESCAPE '\\' OR object_type ILIKE '%dashboard%' ESCAPE '\\') ORDER BY (CASE WHEN id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' THEN 0 WHEN object_type = 'Resource' THEN 1 ELSE 2 END), updated_at DESC LIMIT 6SQL · 온톨로지 관계 · 계통 탐색2건 · 50ms복사SELECT link_type, from_id, to_id FROM ontology_link WHERE from_id IN ('observability.dashboard', 'observability.dashboard-service') OR to_id IN ('observability.dashboard', 'observability.dashboard-service') ORDER BY created_at DESC LIMIT 83정책 · 인시던트 · 감사 원장 대조24ms활성 규칙 52개 · 정책 52개 · 인시던트 2건 · 감사 원장 371건 대조SQL · 인시던트 운영 원장 조회2건 · 40ms복사SELECT correlation_id, projected_state, projected_vertical, projected_severity, COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5SQL · 감사 원장 · 무결성 해시 검증5건 · 24ms복사SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), entry_hash, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(entry-\u003e'payload'-\u003e\u003e'resource_id', entry-\u003e\u003e'resource_id', entry-\u003e\u003e'target', entry-\u003e\u003e'resource_type', ''), COALESCE(entry-\u003e\u003e'rule_id', ''), COALESCE(entry-\u003e\u003e'remediation_action', entry-\u003e\u003e'action_type', ''), COALESCE(entry-\u003e\u003e'severity', '') FROM audit_log ORDER BY seq DESC LIMIT 54그라운딩 프롬프트 조립3msT0 결정적 온톨로지 근거 합성 (로컬 DB 실측) · 추정 입력 약 247 토큰 · 이전 턴 0건 반영T0 결정적 온톨로지 근거 합성 (로컬 DB 실측)추정 ~247 토큰이전 대화 0턴System Prompt (안전 경계 · 그라운딩 규칙)system복사[FDAI Grounded Operations Prompt · Read-Only]\n- 원칙: 온톨로지·인시던트·감사 원장 실측 근거만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n- 안전 경계: read_only_boundary=true (policy_guard=read_only_enforced), 모든 상태 변경은 7대 안전장치 및 승인 요청(/operations/hil-queue) 경로로만 안내한다.\n- 응답 형식: 핵심 요약 → 근거 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준.Grounding Context (온톨로지 · 인시던트 실측 주입)context복사scope=전체 현황 / 대시보드 | selected_node=dashboard | resources=2213 (azure=808) | links=3639 | rules=52 | policies=52 | audits=371 (latest_kst=11월 25일 19:34:55 KST)\nmatched_resources=[Microsoft.Portal/dashboards, Microsoft.Dashboard/grafana]\nincidents=[INC-1001 (복원력 · 심각도 높음 · 진행 중), INC-1002 (변경 안전 · 심각도 보통 · 해결됨)]User Prompt (입력 질의)user복사/risks 현재 화면 리스크와 진행 인시던트 요약해 줘5근거 검증 · 고속 스트리밍 응답8ms출처 4건 바인딩 · 66개 스트림 청크 생성 완료"},{"id":"detail-2","title":"SQL · 온톨로지 리소스 · 스냅샷 검색2건 · 40ms복사","text":"SQL · 온톨로지 리소스 · 스냅샷 검색2건 · 40ms복사SELECT id, object_type, COALESCE(NULLIF(trim(properties-\u003e\u003e'name'), ''), NULLIF(trim(properties-\u003e\u003e'title'), ''), NULLIF(trim(properties-\u003e\u003e'display_name'), ''), NULLIF(trim(properties-\u003e\u003e'mechanism_id'), ''), NULLIF(trim(properties-\u003e\u003e'semantic_id'), ''), NULLIF(trim(properties-\u003e\u003e'provider_type'), ''), id), COALESCE(properties-\u003e\u003e'location', ''), revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE (id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'mechanism_id', '') ILIKE '%dashboard%' ESCAPE '\\' OR object_type ILIKE '%dashboard%' ESCAPE '\\') ORDER BY (CASE WHEN id ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'name', '') ILIKE '%dashboard%' ESCAPE '\\' OR COALESCE(properties-\u003e\u003e'title', '') ILIKE '%dashboard%' ESCAPE '\\' THEN 0 WHEN object_type = 'Resource' THEN 1 ELSE 2 END), updated_at DESC LIMIT 6"},{"id":"detail-3","title":"SQL · 온톨로지 관계 · 계통 탐색2건 · 50ms복사","text":"SQL · 온톨로지 관계 · 계통 탐색2건 · 50ms복사SELECT link_type, from_id, to_id FROM ontology_link WHERE from_id IN ('observability.dashboard', 'observability.dashboard-service') OR to_id IN ('observability.dashboard', 'observability.dashboard-service') ORDER BY created_at DESC LIMIT 8"},{"id":"detail-4","title":"SQL · 인시던트 운영 원장 조회2건 · 40ms복사","text":"SQL · 인시던트 운영 원장 조회2건 · 40ms복사SELECT correlation_id, projected_state, projected_vertical, projected_severity, COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5"},{"id":"detail-5","title":"SQL · 감사 원장 · 무결성 해시 검증5건 · 24ms복사","text":"SQL · 감사 원장 · 무결성 해시 검증5건 · 24ms복사SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), entry_hash, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(entry-\u003e'payload'-\u003e\u003e'resource_id', entry-\u003e\u003e'resource_id', entry-\u003e\u003e'target', entry-\u003e\u003e'resource_type', ''), COALESCE(entry-\u003e\u003e'rule_id', ''), COALESCE(entry-\u003e\u003e'remediation_action', entry-\u003e\u003e'action_type', ''), COALESCE(entry-\u003e\u003e'severity', '') FROM audit_log ORDER BY seq DESC LIMIT 5"},{"id":"detail-6","title":"System Prompt (안전 경계 · 그라운딩 규칙)system복사","text":"System Prompt (안전 경계 · 그라운딩 규칙)system복사[FDAI Grounded Operations Prompt · Read-Only]\n- 원칙: 온톨로지·인시던트·감사 원장 실측 근거만 인용하며 미측정 지표는 0이나 예제 값으로 대체하지 않는다.\n- 안전 경계: read_only_boundary=true (policy_guard=read_only_enforced), 모든 상태 변경은 7대 안전장치 및 승인 요청(/operations/hil-queue) 경로로만 안내한다.\n- 응답 형식: 핵심 요약 → 근거 항목(인라인 출처 [1..N]) → 구조화 마크다운 표 · 로컬 시각(KST) 기준."},{"id":"detail-7","title":"Grounding Context (온톨로지 · 인시던트 실측 주입)context복사","text":"Grounding Context (온톨로지 · 인시던트 실측 주입)context복사scope=전체 현황 / 대시보드 | selected_node=dashboard | resources=2213 (azure=808) | links=3639 | rules=52 | policies=52 | audits=371 (latest_kst=11월 25일 19:34:55 KST)\nmatched_resources=[Microsoft.Portal/dashboards, Microsoft.Dashboard/grafana]\nincidents=[INC-1001 (복원력 · 심각도 높음 · 진행 중), INC-1002 (변경 안전 · 심각도 보통 · 해결됨)]"},{"id":"detail-8","title":"User Prompt (입력 질의)user복사","text":"User Prompt (입력 질의)user복사/risks 현재 화면 리스크와 진행 인시던트 요약해 줘"},{"id":"detail-9","title":"안전장치 7 / 7 항목 확인펼치기 ⌄","text":"안전장치 7 / 7 항목 확인펼치기 ⌄✓ 중단 조건✓ 롤백 검증✓ 영향 범위 제한✓ 드라이런 통과✓ 논리 타깃 잠금✓ 멱등성 키✓ 2단계 감사"},{"id":"detail-10","title":"근거 출처 (4건) · 조회 전용실측 검증됨","text":"근거 출처 (4건) · 조회 전용실측 검증됨[1] 온톨로지 리소스 실측 (2213건 · 대표 observability.dashboard)원본 보기 →[2] 관계 링크 3639건 · 활성 규칙 52개 · 정책 52개원본 보기 →[3] 감사 원장 기록 (371건 · 무결성 검증됨)원본 보기 →[4] 인시던트 현황 (INC-1001 · 진행 중 · 심각도 높음)원본 보기 →"}],"tables":[{"id":"table-1","rows":[["인시던트","대상 리소스","영역","심각도","상태"],["INC-1001","gpu-validation","복원력","높음","진행 중"],["INC-1002","gpu-validation","변경 안전","보통","해결됨"]]},{"id":"table-2","rows":[["리소스","유형","리전","갱신"],["Microsoft.Portal/dashboards","ResourceType","미지정","1회"],["Microsoft.Dashboard/grafana","ResourceType","미지정","1회"]]}],"references":[{"text":"승인 검토 →","target":"/operations/hil-queue?item=corr-local-incident-001"},{"text":"계통 →","target":"/governance/ontology?item=observability.dashboard"},{"text":"원본 보기 →","target":"/governance/ontology?item=observability.dashboard"},{"text":"원본 보기 →","target":"/governance/rules?item=compute+%C2%B7+vm+%C2%B7+environment-tag+%C2%B7+required"},{"text":"원본 보기 →","target":"/evidence/audit?item=86641"},{"text":"원본 보기 →","target":"/operations/incidents?item=corr-local-incident-001"}],"history":["/risks 현재 화면 리스크와 진행 인시던트 요약해 줘\n        대화 1턴","INC-1001 · gpu-validation\n        복원력 · 심각도 높음 · 진행 중 · 안 읽음","INC-1002 · gpu-validation\n        변경 안전 · 심각도 보통 · 해결됨","웹 콘솔 · 운영 상태 안내 전달 완료\n        웹 콘솔 · 전달 완료","웹 콘솔 · 운영 상태 안내 전달 완료\n        웹 콘솔 · 전달 완료","웹 콘솔 · 운영 상태 안내 전달 완료\n        웹 콘솔 · 전달 완료"],"inspector":{"tag":"div","children":[{"text":"\n          "},{"tag":"div","children":[{"text":"\n            "},{"tag":"div","children":[{"text":"대화 정보 (Live)"}]},{"text":"\n            "},{"tag":"div","children":[{"tag":"span","children":[{"text":"대상 화면"}]},{"tag":"strong","children":[{"text":"대시보드"}]}]},{"text":"\n            "},{"tag":"div","children":[{"tag":"span","children":[{"text":"관측 리소스"}]},{"tag":"strong","children":[{"text":"2,213개 실측"}]}]},{"text":"\n            "},{"tag":"div","children":[{"tag":"span","children":[{"text":"원장 동기화"}]},{"tag":"strong","children":[{"text":"실시간 연결됨"}]}]},{"text":"\n            "},{"tag":"div","children":[{"tag":"span","children":[{"text":"권한 경계"}]},{"tag":"strong","children":[{"text":"조회 전용 · 실측 기준"}]}]},{"text":"\n          "}]},{"text":"\n          "},{"tag":"div","children":[{"text":"\n            "},{"tag":"div","children":[{"text":"실측 현황 요약"}]},{"text":"\n            "},{"tag":"p","children":[{"text":"로컬 운영 원장 기준 관측 리소스 2,213개 실측, 진행 인시던트 1건, 승인 대기 18건을 관측 중입니다."}]},{"text":"\n          "}]},{"text":"\n          "},{"tag":"div","children":[{"text":"\n            "},{"tag":"div","children":[{"text":"바로 이동"}]},{"text":"\n            "},{"tag":"a","children":[{"tag":"span","children":[{"text":"승인 요청 대기열 열기"}]},{"tag":"span","children":[{"text":"→"}]}],"target":"/operations/hil-queue"},{"text":"\n            "},{"tag":"a","children":[{"tag":"span","children":[{"text":"온톨로지 인스턴스 조회"}]},{"tag":"span","children":[{"text":"→"}]}],"target":"/governance/ontology"},{"text":"\n            "},{"tag":"a","children":[{"tag":"span","children":[{"text":"감사 원장 이력 보기"}]},{"tag":"span","children":[{"text":"→"}]}],"target":"/evidence/audit"},{"text":"\n          "}]},{"text":"\n        "}],"label":"대화 정보 및 AI 요약"}}</script>
+<script>
+(function () {
+  'use strict';
+  const data = JSON.parse(document.getElementById('snapshot-data').textContent);
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const strip = (s) => String(s == null ? '' : s).replace(/\s+/g, '');
+
+  /* ---------- safe tree renderer: whitelist createElement + text nodes only ---------- */
+  const ALLOWED = new Set(['div', 'span', 'p', 'strong', 'h4', 'ul', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'pre', 'code', 'button', 'a']);
+  const REF = /^(detail|table)-[0-9]+$/;
+  function renderNode(n) {
+    if (n == null || typeof n !== 'object') return null;
+    if (typeof n.tag !== 'string') return document.createTextNode(typeof n.text === 'string' ? n.text : '');
+    const tag = ALLOWED.has(n.tag) ? n.tag : 'span';
+    const e = document.createElement(tag);
+    if (tag === 'button') e.type = 'button';
+    if (tag === 'a') {
+      e.setAttribute('href', '#offline-detail');
+      if (typeof n.target === 'string') e.dataset.offlineTarget = n.target;
+    }
+    if (typeof n.label === 'string') e.setAttribute('aria-label', n.label);
+    if (typeof n.reference_id === 'string' && REF.test(n.reference_id)) {
+      if (tag === 'details') e.dataset.referenceDetail = n.reference_id;
+      else if (tag === 'table') e.dataset.referenceTable = n.reference_id;
+    }
+    if (typeof n.text === 'string') e.appendChild(document.createTextNode(n.text));
+    if (Array.isArray(n.children)) for (const c of n.children) { const k = renderNode(c); if (k) e.appendChild(k); }
+    return e;
+  }
+  const cls = (e, c) => { if (e) e.classList.add(c); return e || null; };
+  const kid = (e, ...path) => { for (const i of path) { if (!e) return null; e = e.children[i]; } return e || null; };
+
+  /* ---------- presentation hooks (structure only, no text changes) ---------- */
+  function decorateUser(root) { cls(root, 'u-root'); }
+  function decorateAssistant(root) {
+    cls(root, 'a-root');
+    const c = root.children;
+    cls(c[0], 'b-head'); cls(kid(c[0], 0), 'b-name'); cls(kid(c[0], 1), 'b-status');
+    const traj = c[1] && c[1].tagName === 'DETAILS' ? cls(c[1], 'traj') : null;
+    const body = cls(kid(traj, 1), 'traj-body');
+    if (body) for (const s of body.children) {
+      cls(s, 'step');
+      const h = cls(s.children[0], 'step-head');
+      cls(kid(h, 0), 'step-title'); cls(kid(h, 0, 0), 'step-num'); cls(kid(h, 1), 'step-ms');
+      const b = cls(s.children[1], 'step-body');
+      if (b) for (const x of b.children) if (x.tagName === 'DIV') cls(x, 'chips');
+    }
+    root.querySelectorAll('details').forEach((d) => { if (d.querySelector(':scope > pre')) cls(d, 'codebox'); });
+    const ans = cls(c[2], 'answer');
+    if (ans) {
+      for (const x of ans.children) if (x.tagName === 'DIV') cls(x, x.querySelector('table') ? 'table-wrap' : 'table-cap');
+      ans.querySelectorAll('button[aria-label]').forEach((b) => cls(b, 'cite'));
+    }
+    const ev = cls(c[3], 'evidence');
+    const prop = cls(kid(ev, 0), 'proposal');
+    if (prop) {
+      cls(prop.children[0], 'prop-head'); cls(kid(prop, 0, 1), 'badge'); cls(prop.children[1], 'prop-note');
+      const sg = cls(prop.querySelector(':scope > details'), 'safeguards'); cls(kid(sg, 1), 'sg-list');
+      cls(prop.lastElementChild, 'prop-foot');
+    }
+    if (ev) { cls(ev.querySelector(':scope > details'), 'sources'); if (ev.lastElementChild && ev.lastElementChild.tagName === 'DIV') cls(ev.lastElementChild, 'suggest'); }
+    const foot = cls(c[4], 'foot');
+    const actions = cls(kid(foot, 0), 'actions');
+    const tech = cls(kid(foot, 1), 'tech');
+    if (actions) {
+      const acts = ['copy', 'up', 'down', 'retry', 'tech'];
+      Array.from(actions.children).forEach((b, i) => { if (acts[i]) b.dataset.act = acts[i]; });
+      const up = actions.children[1], down = actions.children[2], tg = actions.children[4];
+      if (up) up.setAttribute('aria-pressed', 'false');
+      if (down) down.setAttribute('aria-pressed', 'false');
+      if (tech && tg) { tech.id = 'tech-detail'; tech.hidden = true; tg.setAttribute('aria-expanded', 'false'); tg.setAttribute('aria-controls', 'tech-detail'); }
+    }
+  }
+
+  /* ---------- elements and state ---------- */
+  const stage = $('stage'), panel = $('panel'), thread = $('thread'), pv = $('preview'), scroll = $('scroll');
+  const draft = $('draft'), sheet = $('sheet'), notice = $('notice'), hist = $('history'), insp = $('inspector');
+  const state = { mode: document.documentElement.dataset.initialMode === 'full' ? 'full' : 'sidebar', preview: 'original', layout: '', historyOpen: false, inspectorOpen: false, width: 450, savedScroll: 0 };
+
+  /* ---------- render turns ---------- */
+  let userQuestion = '';
+  (Array.isArray(data.turns) ? data.turns : []).forEach((t) => {
+    const art = el('article', 'turn turn-' + (t.role === 'user' ? 'user' : 'assistant'));
+    art.dataset.consoleTurnId = String(t.id);
+    art.dataset.role = t.role === 'user' ? 'user' : 'assistant';
+    art.setAttribute('aria-label', t.role === 'user' ? '사용자 턴' : '어시스턴트 턴');
+    const root = renderNode(t.content);
+    if (root) {
+      art.appendChild(root);
+      if (t.role === 'user') { decorateUser(root); if (!userQuestion && root.lastElementChild) userQuestion = root.lastElementChild.textContent.trim(); }
+      else decorateAssistant(root);
+    }
+    thread.appendChild(art);
+  });
+  if (state.mode === 'full') { const tj = thread.querySelector('details.traj'); if (tj) tj.open = true; }
+
+  /* slash commands observed in the snapshot text only */
+  const cmds = []; const seenCmd = new Set();
+  const addCmd = (txt) => { const s = String(txt || '').trim(); const m = /^\/[A-Za-z][\w-]*/.exec(s); if (m && !seenCmd.has(m[0])) { seenCmd.add(m[0]); cmds.push({ cmd: m[0], src: s }); } };
+  addCmd(userQuestion);
+  thread.querySelectorAll('.suggest button').forEach((b) => addCmd(b.textContent));
+
+  /* ---------- snapshot meta ---------- */
+  $('hostPath').textContent = typeof data.source_path === 'string' ? data.source_path : '';
+  $('snapMeta').textContent = '관측 ' + String(data.observed_at || '시각 미상') + ' · 현재 실측·승인·실행 상태가 아닙니다';
+
+  function selfCheck() {
+    const r = { turns: 0, turnTotal: 0, details: 0, detailTotal: 0, tables: 0, tableTotal: 0 };
+    (data.turns || []).forEach((t) => { r.turnTotal++; const e = thread.querySelector('[data-console-turn-id="' + CSS.escape(String(t.id)) + '"]'); if (e && strip(e.textContent) === strip(t.normalized_text)) r.turns++; });
+    (data.details || []).forEach((d) => { r.detailTotal++; const e = thread.querySelector('[data-reference-detail="' + CSS.escape(String(d.id)) + '"]'); if (e && strip(e.textContent) === strip(d.text)) r.details++; });
+    (data.tables || []).forEach((t) => { r.tableTotal++; const e = thread.querySelector('[data-reference-table="' + CSS.escape(String(t.id)) + '"]'); if (e && JSON.stringify(Array.from(e.rows, (row) => Array.from(row.cells, (c) => c.textContent.trim()))) === JSON.stringify(t.rows)) r.tables++; });
+    return r;
+  }
+  window.__fdaiSnapshotCheck = selfCheck;
+
+  /* ---------- inspector ---------- */
+  (function () {
+    const root = renderNode(data.inspector);
+    if (root) { cls(root, 'insp-root'); root.setAttribute('role', 'group'); $('inspTree').appendChild(root); }
+    const dl = $('inspMeta'); const c = selfCheck();
+    const add = (k, v, code) => { dl.appendChild(el('dt', null, k)); const dd = el('dd'); dd.appendChild(code ? el('code', null, v) : document.createTextNode(v)); dl.appendChild(dd); };
+    add('관측 시각', String(data.observed_at || ''), true);
+    add('대화가 열린 화면 경로', String(data.source_path || ''), true);
+    add('스냅샷 출처', String(data.provenance || ''), false);
+    add('성격', data.historical_snapshot_not_live === true ? '과거 기록이며 Live 상태가 아닙니다' : '기록 구분 정보 없음', false);
+    add('원문 대조 (이 페이지의 자체 검사)', '턴 ' + c.turns + '/' + c.turnTotal + ' · 상세 ' + c.details + '/' + c.detailTotal + ' · 표 ' + c.tables + '/' + c.tableTotal + ' 일치', false);
+  })();
+
+  /* ---------- history ---------- */
+  const histItems = (Array.isArray(data.history) ? data.history : []).map((raw) => String(raw).split('\n').map((s) => s.trim()).filter(Boolean));
+  function renderHistory() {
+    const q = $('histSearch').value.trim().toLowerCase();
+    const list = $('histList'); list.replaceChildren(); let shown = 0;
+    histItems.forEach((lines, i) => {
+      if (q && lines.join(' ').toLowerCase().indexOf(q) === -1) return;
+      shown++;
+      const li = el('li'); const b = el('button', 'hrow'); b.type = 'button'; b.dataset.hist = String(i);
+      b.appendChild(el('strong', null, lines[0] || ''));
+      lines.slice(1).forEach((l) => b.appendChild(el('span', null, l)));
+      if (i === 0 && (state.preview === 'original' || state.preview === 'offline')) b.setAttribute('aria-current', 'true');
+      li.appendChild(b); list.appendChild(li);
+    });
+    $('histEmpty').hidden = shown !== 0;
+    $('histCount').textContent = '전체 ' + histItems.length + '건 중 ' + shown + '건 표시';
+  }
+  $('histSearch').addEventListener('input', renderHistory);
+
+  /* ---------- notice, sheet ---------- */
+  let noticeTimer = 0;
+  function say(msg) { notice.textContent = msg; notice.hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { notice.hidden = true; notice.textContent = ''; }, 6000); }
+  let sheetOpener = null;
+  function showSheet(title, rows, note, opener) {
+    sheet.replaceChildren();
+    const head = el('div', 'sheet-head'); head.appendChild(el('h2', null, title)); head.appendChild(el('span', 'grow'));
+    const x = el('button', 'btn', '닫기'); x.type = 'button'; x.dataset.act = 'sheet-close'; head.appendChild(x);
+    const dl = el('dl');
+    rows.forEach((r) => { dl.appendChild(el('dt', null, r[0])); const dd = el('dd'); dd.appendChild(r[2] ? el('code', null, r[1]) : document.createTextNode(r[1])); dl.appendChild(dd); });
+    sheet.appendChild(head); sheet.appendChild(dl); sheet.appendChild(el('p', 'sheet-note', note));
+    sheet.hidden = false; sheetOpener = opener || null; sheet.focus({ preventScroll: true });
+  }
+  function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; if (sheetOpener && sheetOpener.isConnected) sheetOpener.focus(); sheetOpener = null; }
+  function showLink(a) {
+    const target = a.dataset.offlineTarget || '';
+    const qi = target.indexOf('?');
+    const path = qi === -1 ? target : target.slice(0, qi);
+    const rows = [['링크', a.textContent.trim(), false], ['대상 경로', target, true], ['화면', path, true]];
+    if (qi !== -1) new URLSearchParams(target.slice(qi + 1)).forEach((v, k) => rows.push(['파라미터 ' + k, v, true]));
+    const li = a.closest('li'); const prop = a.closest('.proposal');
+    if (li) rows.push(['근거 항목', (li.firstElementChild ? li.firstElementChild.textContent : li.textContent).trim(), false]);
+    else if (prop) { const h = prop.querySelector('.prop-head'); const f = prop.querySelector('.prop-foot > span'); rows.push(['검토 초안', ((h ? h.textContent : '') + ' · ' + (f ? f.textContent : '')).trim(), false]); }
+    let note = '오프라인 시안입니다. 이 링크는 실제 화면으로 이동하지 않고 대상 정보만 보여줍니다.';
+    if (path === '/operations/hil-queue') note += ' 승인 대기열을 열지 않으며 승인·실행을 요청하지 않습니다.';
+    showSheet('오프라인 상세 · 이동하지 않음', rows, note, a);
+  }
+
+  /* ---------- citations ---------- */
+  function openSource(btn) {
+    const m = /[0-9]+/.exec(btn.textContent); const n = m ? parseInt(m[0], 10) : 0;
+    const src = thread.querySelector('details.sources'); if (!src) return;
+    src.open = true;
+    const items = src.querySelectorAll('li'); const li = items[n - 1];
+    src.querySelectorAll('li.flash').forEach((x) => x.classList.remove('flash'));
+    if (!li) { src.scrollIntoView({ block: 'center' }); return; }
+    li.classList.add('flash'); li.tabIndex = -1;
+    li.scrollIntoView({ block: 'center' }); li.focus({ preventScroll: true });
+    setTimeout(() => li.classList.remove('flash'), 4000);
+  }
+
+  /* ---------- copy / draft ---------- */
+  function copyText(text) {
+    const ok = () => say('클립보드에 복사했습니다.'); const no = () => say('이 환경에서는 클립보드에 복사할 수 없습니다.');
+    try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, no); else no(); } catch (err) { no(); }
+  }
+  function autosize() { draft.style.height = 'auto'; draft.style.height = Math.min(168, draft.scrollHeight + 2) + 'px'; }
+  function setDraft(text) {
+    const cur = draft.value.trim();
+    if (cur && cur !== text.trim()) { say('작성 중인 초안이 있어 덮어쓰지 않았습니다.'); draft.focus(); return; }
+    draft.value = text; autosize(); draft.focus(); say('입력창에 넣었습니다. 이 시안은 전송하지 않습니다.');
+  }
+
+  /* ---------- previews ---------- */
+  function buildPreview(p) {
+    pv.replaceChildren();
+    pv.appendChild(el('p', 'pv-tag', '시안 상태 프리뷰 · 실제 상태가 아닙니다'));
+    const actions = el('div', 'pv-actions');
+    const mk = (label, act) => { const b = el('button', 'btn', label); b.type = 'button'; b.dataset.act = act; actions.appendChild(b); };
+    if (p === 'empty') {
+      pv.appendChild(el('h2', 'pv-title', '새 대화'));
+      pv.appendChild(el('p', 'pv-text', '아직 메시지가 없습니다. 아래 입력창에 질문을 작성할 수 있습니다. 이 시안은 메시지를 전송하지 않고 응답을 만들지 않습니다.'));
+      if (cmds.length) {
+        pv.appendChild(el('p', 'pv-sub', '원본 대화에서 관측된 명령'));
+        const box = el('div', 'suggest'); cmds.forEach((c) => { const b = el('button', null, c.src); b.type = 'button'; box.appendChild(b); }); pv.appendChild(box);
+      }
+    } else if (p === 'running') {
+      pv.appendChild(el('h2', 'pv-title', '응답 생성 중'));
+      pv.appendChild(el('p', 'pv-text', '진행 상태의 모양만 보여주는 프리뷰입니다. 실제 요청은 보내지 않았습니다.'));
+      const st = el('div', 'sk-wrap'); st.setAttribute('role', 'status'); st.setAttribute('aria-busy', 'true'); st.setAttribute('aria-label', '응답 생성 중 프리뷰');
+      for (let i = 0; i < 4; i++) { const s = el('div', 'sk'); s.setAttribute('aria-hidden', 'true'); st.appendChild(s); }
+      pv.appendChild(st); mk('중단', 'stop');
+    } else if (p === 'stopped') {
+      pv.appendChild(el('h2', 'pv-title', '응답 생성이 중단됨'));
+      pv.appendChild(el('p', 'pv-text', '중단 상태의 모양만 보여주는 프리뷰입니다. 생성된 응답 내용은 없습니다.'));
+      mk('진행 중 프리뷰 다시 보기', 'rerun');
+    }
+    mk('원본 대화로 돌아가기', 'back');
+    pv.appendChild(actions);
+  }
+  function setPreview(p) {
+    const showsThread = (x) => x === 'original' || x === 'offline';
+    if (showsThread(state.preview)) state.savedScroll = scroll.scrollTop;
+    state.preview = p; $('pvSel').value = p;
+    thread.hidden = !showsThread(p); pv.hidden = showsThread(p);
+    if (!showsThread(p)) { buildPreview(p); scroll.scrollTop = 0; } else scroll.scrollTop = state.savedScroll;
+    $('connStrip').hidden = p !== 'offline';
+    $('backBtn').hidden = p === 'original';
+    const send = $('send'); send.textContent = p === 'running' ? '중단' : '보내기'; send.disabled = p === 'offline';
+    stage.dataset.preview = p; closeSheet(); renderHistory();
+  }
+  $('pvSel').addEventListener('change', (e) => setPreview(e.target.value));
+
+  /* ---------- panes, layout, mode ---------- */
+  function applyPanes() {
+    hist.hidden = !state.historyOpen; insp.hidden = !state.inspectorOpen;
+    $('btnHist').setAttribute('aria-pressed', String(state.historyOpen)); $('btnInsp').setAttribute('aria-pressed', String(state.inspectorOpen));
+  }
+  function computeLayout() {
+    const w = panel.getBoundingClientRect().width;
+    const l = state.mode === 'full' ? (w >= 1180 ? 'wide' : w >= 820 ? 'mid' : 'narrow') : 'narrow';
+    if (l !== state.layout) { state.layout = l; stage.dataset.layout = l; state.historyOpen = l !== 'narrow'; state.inspectorOpen = l === 'wide'; applyPanes(); }
+  }
+  function togglePane(which) {
+    if (which === 'history') { state.historyOpen = !state.historyOpen; if (state.historyOpen && state.layout === 'narrow') state.inspectorOpen = false; }
+    else { state.inspectorOpen = !state.inspectorOpen; if (state.inspectorOpen && state.layout === 'narrow') state.historyOpen = false; }
+    applyPanes();
+    if (which === 'history' && state.historyOpen) $('histSearch').focus();
+    if (which === 'inspector' && state.inspectorOpen) $('inspClose').focus();
+  }
+  function setMode(m) {
+    state.mode = m; stage.dataset.mode = m;
+    const label = m === 'full' ? '사이드바로 전환' : '전체 화면으로 전환';
+    $('btnMode').setAttribute('aria-label', label); $('btnMode').title = label;
+    computeLayout();
+  }
+  function setClosed(c) { stage.dataset.closed = String(c); panel.hidden = c; $('launcher').hidden = !c; if (c) $('launcher').focus(); else { $('btnClose').focus(); computeLayout(); } }
+  $('btnHist').addEventListener('click', () => togglePane('history'));
+  $('btnInsp').addEventListener('click', () => togglePane('inspector'));
+  $('histClose').addEventListener('click', () => { state.historyOpen = false; applyPanes(); $('btnHist').focus(); });
+  $('inspClose').addEventListener('click', () => { state.inspectorOpen = false; applyPanes(); $('btnInsp').focus(); });
+  $('btnMode').addEventListener('click', () => setMode(state.mode === 'full' ? 'sidebar' : 'full'));
+  $('btnClose').addEventListener('click', () => setClosed(true));
+  $('launcher').addEventListener('click', () => setClosed(false));
+  $('btnNew').addEventListener('click', () => setPreview('empty'));
+  $('histNew').addEventListener('click', () => { setPreview('empty'); if (state.layout === 'narrow') { state.historyOpen = false; applyPanes(); } draft.focus(); });
+
+  /* ---------- keyboard and pointer resize ---------- */
+  const rz = $('resizer');
+  function setWidth(w) {
+    const max = Math.min(760, window.innerWidth); const min = Math.min(360, max);
+    state.width = Math.round(Math.max(min, Math.min(max, w)));
+    stage.style.setProperty('--pw', state.width + 'px');
+    rz.setAttribute('aria-valuenow', String(state.width)); rz.setAttribute('aria-valuemin', String(min)); rz.setAttribute('aria-valuemax', String(max));
+  }
+  rz.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 64 : 16; let w = null;
+    if (e.key === 'ArrowLeft') w = state.width + step; else if (e.key === 'ArrowRight') w = state.width - step;
+    else if (e.key === 'Home') w = 760; else if (e.key === 'End') w = 360; else if (e.key === 'Enter') w = 450;
+    if (w != null) { e.preventDefault(); setWidth(w); }
+  });
+  rz.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); rz.setPointerCapture(e.pointerId);
+    const move = (ev) => setWidth(window.innerWidth - ev.clientX);
+    const up = () => { rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', up); rz.removeEventListener('pointercancel', up); };
+    rz.addEventListener('pointermove', move); rz.addEventListener('pointerup', up); rz.addEventListener('pointercancel', up);
+  });
+  window.addEventListener('resize', () => { setWidth(state.width); computeLayout(); });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(computeLayout).observe(panel);
+
+  /* ---------- slash menu and composer ---------- */
+  const slash = $('slash'); let slashIdx = 0; let slashShown = [];
+  function closeSlash() { slash.hidden = true; $('slashBtn').setAttribute('aria-expanded', 'false'); }
+  function openSlash(prefix) {
+    slashShown = cmds.filter((c) => c.cmd.indexOf(prefix) === 0);
+    slash.replaceChildren(); slash.appendChild(el('p', null, '원본 대화에서 관측된 명령만 표시합니다'));
+    if (!slashShown.length) slash.appendChild(el('p', null, '일치하는 명령이 없습니다'));
+    if (slashIdx >= slashShown.length) slashIdx = 0;
+    slashShown.forEach((c, i) => {
+      const b = el('button'); b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === slashIdx)); b.dataset.slash = String(i);
+      b.appendChild(el('code', null, c.cmd)); b.appendChild(el('span', null, c.src)); slash.appendChild(b);
+    });
+    slash.hidden = false; $('slashBtn').setAttribute('aria-expanded', 'true');
+  }
+  function pickSlash(i) { const c = slashShown[i]; if (!c) return; draft.value = c.cmd + ' '; closeSlash(); autosize(); draft.focus(); }
+  draft.addEventListener('input', () => { autosize(); if (/^\/\S*$/.test(draft.value)) openSlash(draft.value); else closeSlash(); });
+  draft.addEventListener('keydown', (e) => {
+    if (!slash.hidden) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = slashShown.length || 1; slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; openSlash(/^\/\S*$/.test(draft.value) ? draft.value : '/'); return; }
+      if ((e.key === 'Enter' || e.key === 'Tab') && slashShown.length) { e.preventDefault(); pickSlash(slashIdx); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
+  });
+  $('slashBtn').addEventListener('click', () => { if (slash.hidden) { slashIdx = 0; openSlash('/'); draft.focus(); } else closeSlash(); });
+  $('composer').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (state.preview === 'running') { setPreview('stopped'); return; }
+    if (state.preview === 'offline') { say('미연결 프리뷰에서는 전송할 수 없습니다. 초안은 그대로 유지됩니다.'); return; }
+    if (!draft.value.trim()) { say('보낼 내용이 없습니다.'); return; }
+    say('오프라인 시안입니다. 모델과 DB를 호출하지 않고 응답을 만들지 않습니다. 초안은 그대로 유지됩니다.');
+  });
+
+  /* ---------- delegated clicks ---------- */
+  document.addEventListener('click', (e) => {
+    const t = e.target instanceof Element ? e.target : null; if (!t) return;
+    const a = t.closest('a[data-offline-target]');
+    if (a) { e.preventDefault(); showLink(a); return; }
+    const b = t.closest('button'); if (!b) return;
+    if (b.dataset.slash != null) { pickSlash(parseInt(b.dataset.slash, 10)); return; }
+    if (b.dataset.hist != null) {
+      const i = parseInt(b.dataset.hist, 10);
+      if (i === 0) { setPreview('original'); if (state.layout === 'narrow') { state.historyOpen = false; applyPanes(); } }
+      else showSheet('이력 항목 · 본문 없음', [['항목', (histItems[i] || []).join(' / '), false]], '이 이력 항목의 대화 본문은 스냅샷에 포함되지 않아 열 수 없습니다. 실제 화면으로 이동하지 않습니다.', b);
+      return;
+    }
+    if (b.classList.contains('cite')) { openSource(b); return; }
+    if (thread.contains(b) && b.closest('summary')) { e.preventDefault(); const pre = b.closest('details').querySelector(':scope > pre'); copyText(pre ? pre.textContent : ''); return; }
+    if (b.closest('.suggest')) { setDraft(b.textContent.trim()); return; }
+    switch (b.dataset.act) {
+      case 'copy': { const ans = thread.querySelector('.answer'); copyText(ans ? ans.innerText : ''); break; }
+      case 'up': case 'down': {
+        const on = b.getAttribute('aria-pressed') !== 'true';
+        b.parentElement.querySelectorAll('[data-act="up"],[data-act="down"]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        b.setAttribute('aria-pressed', String(on));
+        say(on ? '피드백 선택을 표시했습니다. 이 시안에서는 전송·저장되지 않습니다.' : '피드백 선택을 해제했습니다.');
+        break;
+      }
+      case 'retry': setDraft(userQuestion); break;
+      case 'tech': { const tech = $('tech-detail'); if (tech) { tech.hidden = !tech.hidden; b.setAttribute('aria-expanded', String(!tech.hidden)); } break; }
+      case 'back': setPreview('original'); break;
+      case 'stop': setPreview('stopped'); break;
+      case 'rerun': setPreview('running'); break;
+      case 'sheet-close': closeSheet(); break;
+      default: break;
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!slash.hidden) { closeSlash(); return; }
+    if (!sheet.hidden) { closeSheet(); return; }
+    if (state.layout === 'narrow' && (state.historyOpen || state.inspectorOpen)) { state.historyOpen = false; state.inspectorOpen = false; applyPanes(); }
+    else if (state.layout === 'mid' && state.inspectorOpen) { state.inspectorOpen = false; applyPanes(); }
+  });
+
+  /* ---------- init ---------- */
+  setWidth(450); setMode(state.mode); renderHistory(); setPreview('original'); autosize();
+})();
+</script>
+</body>
+</html>

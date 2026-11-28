@@ -218,6 +218,23 @@ fn humanize_action_ko(raw: &str) -> &'static str {
     }
 }
 
+fn fmt_ko_num(n: i64) -> String {
+    let neg = n < 0;
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if neg {
+        out.push('-');
+    }
+    let len = digits.len();
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 #[must_use]
 pub fn humanize_rule_id_ko(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -227,6 +244,8 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
     let low = trimmed.to_ascii_lowercase();
     if low == "compute.vm.environment-tag.required" {
         String::from("가상 머신 필수 environment 태그 기준")
+    } else if low.contains("outbound-connector") || low.contains("private-cluster-observer") || low.contains("private_cluster_observer") {
+        String::from("AKS 아웃바운드 커넥터 비공개 클러스터 관측기")
     } else if low.contains("managed-identity") {
         String::from("가상 머신 관리 ID 할당 기준")
     } else if low.contains("environment-tag") {
@@ -2418,7 +2437,7 @@ pub async fn fetch_reports(
         }
     }
 
-    let mut decisions: Vec<Value> = Vec::new();
+    let mut decisions_ranked: Vec<(u8, i64, Value)> = Vec::new();
     let mut hil_group_vec: Vec<_> = hil_groups.into_iter().collect();
     hil_group_vec.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
     for ((rid, act, sev), (cnt, exp)) in hil_group_vec.into_iter().take(3) {
@@ -2433,19 +2452,31 @@ pub async fn fetch_reports(
             humanize_remediation_action_ko(&act)
         };
         let sev_ko = humanize_severity_ko(&sev);
-        decisions.push(json!({
-            "kind": "승인 대기",
-            "tone": "human",
-            "title": format!("{rule_ko} — {act_ko} ({cnt}건)"),
-            "reason": format!(
-                "심각도 {} · 사람 승인 대기열에 {}건 적체 (침묵은 승인이 아니므로 명시적 승인/반려 필요)",
-                if sev_ko.is_empty() { "미지정" } else { sev_ko },
-                cnt
-            ),
-            "impact": format!("대상 리소스 {cnt}개 (전체 범위 기준)"),
-            "owner": "지정 필요 (운영 승인자)",
-            "due_at": if exp.is_empty() { String::from("만료 시각 미기록") } else { exp }
-        }));
+        let sev_disp = if sev_ko.is_empty() { "미지정" } else { sev_ko };
+        let prio: u8 = match sev.trim().to_ascii_lowercase().as_str() {
+            "critical" | "high" | "a4" | "a3" => 2,
+            "medium" | "moderate" | "a2" => 4,
+            _ => 5,
+        };
+        let cnt_i64 = i64::try_from(cnt).unwrap_or(i64::MAX);
+        decisions_ranked.push((
+            prio,
+            cnt_i64,
+            json!({
+                "kind": "승인 대기",
+                "severity": sev_disp,
+                "tone": if prio <= 2 { "sec" } else { "human" },
+                "title": format!("{rule_ko} — {act_ko} ({}건)", fmt_ko_num(cnt_i64)),
+                "reason": format!(
+                    "심각도 {sev_disp} · 사람 승인 대기열에 {}건 적체*",
+                    fmt_ko_num(cnt_i64)
+                ),
+                "impact": format!("대상 리소스 {}개 (전체 범위 기준)", fmt_ko_num(cnt_i64)),
+                "owner": "운영 승인자 (미지정)",
+                "time_kind": "due",
+                "due_at": if exp.is_empty() { String::from("만료 시각 미기록") } else { exp }
+            }),
+        ));
     }
 
     if let Ok(ir) = inc_list_res {
@@ -2457,35 +2488,54 @@ pub async fn fetch_reports(
             let opened = cell_str(r, 4);
             if st != "resolved" && st != "closed" {
                 let sev_ko = humanize_severity_ko(&sev);
+                let sev_disp = if sev_ko.is_empty() { "높음" } else { sev_ko };
                 let title_ko = humanize_incident_text_ko(&title);
-                decisions.push(json!({
-                    "kind": "검토 권고",
-                    "tone": "sec",
-                    "title": format!("진행 중 장애 {num} 원인 확정 및 대응 점검"),
-                    "reason": format!(
-                        "심각도 {} · {}",
-                        if sev_ko.is_empty() { "미지정" } else { sev_ko },
-                        if title_ko.is_empty() { "운영 이상 대응 진행 중" } else { &title_ko }
-                    ),
-                    "impact": "서비스 회복탄력성 (전체 범위 기준)",
-                    "owner": "지정 필요 (장애 대응 책임자)",
-                    "due_at": if opened.is_empty() { String::from("즉시 검토") } else { opened }
-                }));
+                decisions_ranked.push((
+                    1,
+                    10_000,
+                    json!({
+                        "kind": "검토 권고",
+                        "severity": sev_disp,
+                        "tone": "sec",
+                        "title": format!("진행 중 장애 {num} 원인 확정 및 대응 점검"),
+                        "reason": format!(
+                            "심각도 {sev_disp} · {}",
+                            if title_ko.is_empty() { "운영 이상 대응 진행 중" } else { &title_ko }
+                        ),
+                        "impact": "서비스 회복탄력성 (전체 범위 기준)",
+                        "owner": "장애 대응 책임자 (미지정)",
+                        "time_kind": "opened",
+                        "due_at": if opened.is_empty() { String::from("즉시 검토") } else { opened }
+                    }),
+                ));
             }
         }
     }
 
     if cs_crit_high > 0 {
-        decisions.push(json!({
-            "kind": "검토 권고",
-            "tone": "sec",
-            "title": format!("코드 보안 중요·높음 취약점 {cs_crit_high}건 우선 개선 계획 승인"),
-            "reason": format!("최근 스캔 총 {cs_total}건 중 중요·높음 {cs_crit_high}건 식별 (전체 저장소 기준)"),
-            "impact": "애플리케이션 보안 및 배포 안전성",
-            "owner": "지정 필요 (보안·개발 리드)",
-            "due_at": "차기 스프린트 전 검토"
-        }));
+        decisions_ranked.push((
+            3,
+            cs_crit_high,
+            json!({
+                "kind": "검토 권고",
+                "severity": "높음",
+                "tone": "sec",
+                "title": format!("코드 보안 중요·높음 취약점 {}건 우선 개선 계획 승인", fmt_ko_num(cs_crit_high)),
+                "reason": format!(
+                    "최근 스캔 총 {}건 중 중요·높음 {}건 식별 (전체 저장소 기준)",
+                    fmt_ko_num(cs_total),
+                    fmt_ko_num(cs_crit_high)
+                ),
+                "impact": "애플리케이션 보안 및 배포 안전성",
+                "owner": "보안·개발 리드 (미지정)",
+                "time_kind": "plan",
+                "due_at": "차기 스프린트 전 검토"
+            }),
+        ));
     }
+
+    decisions_ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    let decisions: Vec<Value> = decisions_ranked.into_iter().map(|(_, _, v)| v).collect();
 
     let retention_policies: Vec<Value> = rr
         .rows
@@ -2528,19 +2578,26 @@ pub async fn fetch_reports(
     let exec_highlights = vec![
         format!(
             "자산 · 통제: 현재 {}개 연결 자산(연결 관계 {}건)을 관측 중이며, {} 감사 기록 {}건 중 감시 전용 비중은 {}입니다. ({})",
-            scoped_resources, link_count, win_ko, audit_in_window, shadow_pct, integrity_summary_ko
+            fmt_ko_num(scoped_resources),
+            fmt_ko_num(link_count),
+            win_ko,
+            fmt_ko_num(audit_in_window),
+            shadow_pct,
+            integrity_summary_ko
         ),
         format!(
             "즉시 주목 리스크: 진행 중 장애 {}건(전체 {}건), 사람 승인 대기 {}건, 코드 보안 중요·높음 {}건(전체 {}건)이 식별되어 담당자 검토 및 승인이 필요합니다.",
-            inc_open,
-            inc_total,
-            hil_pending_total,
-            if cs_measured { cs_crit_high.to_string() } else { String::from("미측정") },
-            if cs_measured { cs_total.to_string() } else { String::from("미측정") }
+            fmt_ko_num(inc_open),
+            fmt_ko_num(inc_total),
+            fmt_ko_num(hil_pending_total),
+            if cs_measured { fmt_ko_num(cs_crit_high) } else { String::from("미측정") },
+            if cs_measured { fmt_ko_num(cs_total) } else { String::from("미측정") }
         ),
         format!(
             "관측 사각지대: 외부 과금·청구서 원천은 미연동 상태이며, 탐지 완료 확인은 {} / {}건, 웹 수집 아티팩트는 {}건입니다.",
-            cov_complete, cov_total, browser_total
+            fmt_ko_num(cov_complete),
+            fmt_ko_num(cov_total),
+            fmt_ko_num(browser_total)
         ),
     ];
 
@@ -2573,51 +2630,67 @@ pub async fn fetch_reports(
     let blind_spots = vec![
         json!({
             "area": "클라우드 비용 · 청구서 대조",
+            "priority": "중기 · FinOps 연동",
             "status": "미측정",
             "reason": "외부 클라우드 비용 내보내기 원천이 연결되지 않아 0원으로 대체하지 않았습니다.",
-            "recommendation": "구독별 비용 내보내기 스토리지를 연결해 비용 거버넌스 지표를 활성화하세요."
+            "recommendation": "구독별 비용 내보내기 스토리지를 연결해 비용 거버넌스 지표를 활성화하세요.",
+            "expected_outcome": "구독별 실지출·유휴 절감 가시성 확보"
         }),
         json!({
             "area": "탐지 커버리지 완료도",
-            "status": format!("완료 {cov_complete} / 전체 {cov_total}건"),
+            "priority": "단기 · 즉시 보완",
+            "status": format!("완료 {} / 전체 {}건", fmt_ko_num(cov_complete), fmt_ko_num(cov_total)),
             "reason": "등록된 관측 대상 수와 실제 상태 전이 검증 완료 수를 구분해 집계합니다.",
-            "recommendation": "핵심 운영 리소스 그룹부터 상태 전이 수집 파이프라인의 완전성 검증을 우선 완료하세요."
+            "recommendation": "핵심 운영 리소스 그룹부터 상태 전이 수집 파이프라인의 완전성 검증을 우선 완료하세요.",
+            "expected_outcome": "핵심 워크로드 상태 전이 탐지 완결성 확보"
         }),
         json!({
             "area": "격리 브라우저 웹 수집 증거",
-            "status": format!("보관 {browser_total}건 · 보류 미측정"),
+            "priority": "중기 · 정책 활성화",
+            "status": format!("보관 {}건 · 보류 미측정", fmt_ko_num(browser_total)),
             "reason": "현재 저장된 웹 수집 아티팩트가 없으며 보류 스냅샷 집계 원천이 연결되지 않았습니다.",
-            "recommendation": "외부 웹 근거 수집 정책 활성화 시 3종 지문(화면 구조·텍스트·스크린샷)을 함께 기록하세요."
+            "recommendation": "외부 웹 근거 수집 정책 활성화 시 3종 지문(화면 구조·텍스트·스크린샷)을 함께 기록하세요.",
+            "expected_outcome": "외부 웹 증적 무결성 및 프롬프트 인젝션 격리 검증"
         }),
     ];
 
+    let cs_ratio = if cs_measured && cs_total > 0 {
+        Some((cs_crit_high as f64 / cs_total as f64).clamp(0.0, 1.0))
+    } else {
+        None
+    };
     let exec_scorecards = vec![
         json!({
             "area": "회복탄력성",
-            "headline": format!("진행 중 장애 {inc_open}건"),
-            "detail": format!("전체 장애 {inc_total}건 · 상태 전이 {trans_total}건 · 워크플로 {proc_total}건"),
+            "headline": format!("진행 중 장애 {}건", fmt_ko_num(inc_open)),
+            "detail": format!("전체 장애 {}건 · 상태 전이 {}건 · 워크플로 {}건", fmt_ko_num(inc_total), fmt_ko_num(trans_total), fmt_ko_num(proc_total)),
             "scope_label": "전체 범위 누적",
+            "ratio": Value::Null,
             "tone": if inc_open > 0 { "human" } else { "live" }
         }),
         json!({
             "area": "변경 안전 · 자율 통제",
-            "headline": format!("승인 대기 {hil_pending_total}건"),
-            "detail": format!("{win_ko} 감시 전용 {shadow_pct} · 자동 변경 실행 {action_in_window}건 · {integrity_summary_ko}"),
+            "headline": format!("승인 대기 {}건", fmt_ko_num(hil_pending_total)),
+            "detail": format!("{win_ko} 감시 전용 {shadow_pct} · 자동 변경 실행 {}건 · {integrity_summary_ko}", fmt_ko_num(action_in_window)),
             "scope_label": format!("{win_ko} · 전체 범위"),
+            "ratio": Value::Null,
             "tone": if integrity_alert { "sec" } else if hil_pending_total > 0 { "human" } else { "live" }
         }),
         json!({
             "area": "보안 · 기준선 리스크",
-            "headline": if cs_measured { format!("중요·높음 {cs_crit_high}건") } else { String::from("미측정") },
-            "detail": if cs_measured { format!("코드 보안 총 {cs_total}건 중 중요·높음 {cs_crit_high}건 · 활성 발견 {active_findings}건") } else { String::from("코드 보안 스캔 데이터 미수집") },
+            "headline": if cs_measured { format!("중요·높음 {}건", fmt_ko_num(cs_crit_high)) } else { String::from("미측정") },
+            "detail": if cs_measured { format!("코드 보안 총 {}건 중 중요·높음 {}건 · 활성 발견 {}건", fmt_ko_num(cs_total), fmt_ko_num(cs_crit_high), fmt_ko_num(active_findings)) } else { String::from("코드 보안 스캔 데이터 미수집") },
             "scope_label": "전체 저장소 기준",
+            "ratio": cs_ratio,
+            "ratio_label": cs_ratio.map(|r| format!("전체 {}건 중 {:.1}%", fmt_ko_num(cs_total), r * 100.0)),
             "tone": if cs_crit_high > 0 { "sec" } else { "live" }
         }),
         json!({
             "area": "자산 · 비용 거버넌스",
-            "headline": format!("{scoped_resources}개 자산 관측"),
-            "detail": format!("연결 관계 {link_count}건 · 보존 정책 {}건(안전 보존 {retain_count}건) · 비용: 미측정", retention_policies.len()),
+            "headline": format!("{}개 자산 관측", fmt_ko_num(scoped_resources)),
+            "detail": format!("연결 관계 {}건 · 보존 정책 {}건(안전 보존 {}건) · 비용: 미측정", fmt_ko_num(link_count), retention_policies.len(), retain_count),
             "scope_label": if is_all_scope { String::from("전체 연결 범위") } else { format!("선택 범위: {short_sc}") },
+            "ratio": Value::Null,
             "tone": "auto"
         }),
     ];
@@ -2658,10 +2731,11 @@ pub async fn fetch_reports(
                 { "item": "데이터 보존 정책 · 알림 전달", "owner": "Saga · Bragi", "result": format!("보존 정책 {}건(안전 보존 {retain_count}건) · 알림 전달 {conv_total}건", retention_policies.len()), "as_of": generated_at }
             ],
             "sources": [
-                { "name": "감사 원장", "state": format!("실측 · {win_ko} {audit_in_window}건 / 누적 {audit_total}건"), "tone": "live", "as_of": generated_at },
-                { "name": "온톨로지 자산 인벤토리", "state": format!("실측 · {scoped_resources} / 전체 {ontology_total}개"), "tone": "live", "as_of": generated_at },
-                { "name": "사람 승인 대기열 (HIL)", "state": format!("실측 · 대기 {hil_pending_total}건 (전체 범위)"), "tone": if hil_pending_total > 0 { "human" } else { "live" }, "as_of": generated_at },
-                { "name": "코드 보안 스캔 저장소", "state": if cs_measured { format!("실측 · 중요·높음 {cs_crit_high} / {cs_total}건") } else { String::from("미측정") }, "tone": if cs_crit_high > 0 { "sec" } else if cs_measured { "live" } else { "neutral" }, "as_of": generated_at },
+                { "name": "감사 원장", "state": format!("실측 · {win_ko} {}건 / 누적 {}건", fmt_ko_num(audit_in_window), fmt_ko_num(audit_total)), "tone": "live", "as_of": generated_at },
+                { "name": "온톨로지 자산 인벤토리", "state": format!("실측 · {} / 전체 {}개", fmt_ko_num(scoped_resources), fmt_ko_num(ontology_total)), "tone": "live", "as_of": generated_at },
+                { "name": "사람 승인 대기열 (HIL)", "state": format!("실측 · 대기 {}건 (전체 범위)", fmt_ko_num(hil_pending_total)), "tone": if hil_pending_total > 0 { "human" } else { "live" }, "as_of": generated_at },
+                { "name": "코드 보안 스캔 저장소", "state": if cs_measured { format!("실측 · 중요·높음 {} / {}건", fmt_ko_num(cs_crit_high), fmt_ko_num(cs_total)) } else { String::from("미측정") }, "tone": if cs_crit_high > 0 { "sec" } else if cs_measured { "live" } else { "neutral" }, "as_of": generated_at },
+                { "name": "격리 브라우저 수집 보관소", "state": format!("실측 · 보관 {}건", fmt_ko_num(browser_total)), "tone": if browser_total > 0 { "live" } else { "neutral" }, "as_of": generated_at },
                 { "name": "외부 클라우드 과금 원천", "state": "미수집", "tone": "neutral", "as_of": "미연동" }
             ]
         }),

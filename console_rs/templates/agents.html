@@ -49,6 +49,51 @@
       align-items: center;
       gap: 8px;
     }
+    .panel-view .card-head,
+    .panel-view .ag-unified-bar,
+    .panel-view .ag-notice-bar {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+    .panel-view .card-head > *,
+    .panel-view .ag-unified-bar > *,
+    .panel-view .ag-notice-bar > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .panel-view .card-head > div:first-child { width: 100%; }
+    .panel-view .card-head .ag-filter-row,
+    .panel-view .ag-canvas-head-bar .ag-filter-row {
+      flex-wrap: wrap;
+      white-space: normal;
+      width: 100%;
+    }
+    .panel-view .search-wrap { min-width: 0; max-width: 100%; }
+    .panel-view .ag-filter-row > * { max-width: 100%; }
+    .panel-view .ag-notice-bar .cs-status-inline { white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .panel-view .ag-insp-head > div { flex: 1; min-width: 0; }
+    .panel-view .ag-insp-head h4 { overflow-wrap: anywhere; }
+    .panel-view .cs-float-inline-head {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+    .panel-view .cs-float-inline-title { flex: 0 0 100%; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; }
+    .panel-view .cs-float-inline-actions { margin-left: 0; flex-wrap: wrap; }
+    .panel-view .ag-dr-sec-head:has(button) { flex-direction: column; align-items: stretch; }
+    .panel-view .cs-code-block { min-width: 0; max-width: 100%; }
+    .panel-view .cs-code-pre { font-size: 12px; max-width: 100%; overflow: auto; }
+    .panel-view .cs-code-block .ed-lang,
+    .panel-view .cs-code-block .cs-code-title { font-size: 12px; }
+    .ag-action-pressed { box-shadow: 0 0 0 2px var(--cs-hairline); }
+    .panel-view .ag-canvas-summary { flex-direction: column; align-items: stretch; }
+    .panel-view .ag-canvas-summary-left { flex: 0 1 auto; width: 100%; }
+    .panel-view .ag-canvas-summary-line { white-space: normal; overflow-wrap: anywhere; }
+    #fdaiDrawerPanel .drawer-head { flex-direction: column; align-items: stretch; gap: 8px; }
+    #fdaiDrawerPanel .drawer-head > div { width: 100%; min-width: 0; }
+    #fdaiDrawerPanel .drawer-title, #fdaiDrawerPanel .drawer-meta { white-space: normal; overflow-wrap: anywhere; }
+    #fdaiDrawerPanel .drawer-head > button { align-self: flex-end; }
     .ag-pill-btn {
       display: inline-flex;
       align-items: center;
@@ -1027,7 +1072,7 @@
       font-variant-numeric: tabular-nums;
     }
     .ag-unified-bar .ag-filter-row { min-width: 0; }
-    .ag-canvas-head-bar .ag-filter-row { flex-wrap: nowrap; white-space: nowrap; }
+    .ag-canvas-head-bar .ag-filter-row { flex-wrap: wrap; white-space: normal; }
     #actAgentSelect { max-width: 152px; }
     #actCorrSelect { max-width: 148px; }
     .ag-act-shell .ag-unified-bar .search-input { width: 156px; }
@@ -2662,7 +2707,7 @@
     <details class="drawer-tech-details" id="hoYamlDetails" style="width:100%">
       <summary><span>담당자 변경안 미리보기</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
       <div class="drawer-tech-list">
-        <pre class="ag-pre-json" id="hoYamlPreview"></pre>
+        <div id="hoYamlPreview"></div>
       </div>
     </details>
   </div>
@@ -2717,7 +2762,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <p class="ag-form-error" id="hoEditError" role="alert" hidden></p>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-left:auto">
-            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="hoEditApply">임시 변경 반영</button>
+            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="hoEditApply" data-ut-body="이 브라우저의 미리보기만 저장합니다. 서버의 담당자 매핑이나 실행 권한은 변경하지 않습니다.">미리보기 저장</button>
           </div>
         </div>
       </div>
@@ -2743,7 +2788,7 @@
       <div class="card-head">
         <div>
           <h3 class="card-title">에이전트별 인수인계 체크리스트</h3>
-          <p class="card-desc">선택한 에이전트 기준으로 점검 항목과 교대 메모를 개별 기록합니다.</p>
+          <p class="card-desc">선택한 에이전트의 점검 항목과 교대 메모를 이 브라우저에 기록합니다. 서버 감사 원장에는 저장하지 않습니다.</p>
         </div>
         <span class="cs-status-inline" id="hoChecklistBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>미측정</span>
       </div>
@@ -2766,7 +2811,7 @@
       </label>
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
         <span id="hoLastSaved" style="font-size:12px;color:var(--cs-text-soft)">마지막 기록: 미측정</span>
-        <button type="button" class="cs-btn cs-btn-accent" id="hoSaveBtn">인수인계 확인 기록</button>
+        <button type="button" class="cs-btn cs-btn-accent" id="hoSaveBtn" data-ut-body="교대 확인을 이 브라우저에만 저장합니다. 담당자 권한이나 서버 감사 원장은 변경하지 않습니다.">브라우저에 확인 기록</button>
       </div>
     </aside>
   </section>
@@ -3429,7 +3474,70 @@
         if (ch == null || ch === false) return;
         node.appendChild(typeof ch === "string" || typeof ch === "number" ? document.createTextNode(String(ch)) : ch);
       });
+      if (tag === "button" || node.getAttribute("role") === "button") enhanceAgentAction(node);
       return node;
+    }
+
+    function enhanceAgentAction(button) {
+      const label = button.getAttribute("aria-label") || button.textContent.trim() || button.getAttribute("data-ut-title") || "상세 보기";
+      if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
+      if (!button.hasAttribute("data-ut-body")) {
+        const body = button.matches("[data-ho-edit], #hoResetAllBtn")
+          ? "담당자 변경안을 이 브라우저에서 미리 봅니다. 서버 설정이나 실행 권한은 변경하지 않습니다."
+          : button.matches(".search-clear, [data-ag-status], [data-ag-quick-status], [data-org-branch], [data-skill-facet], [data-skill-kind], [data-cap-cat], [data-cap-effect-tab], [id$='FilterResetBtn']")
+            ? "화면 표시 조건만 변경합니다. 운영 리소스에는 영향을 주지 않습니다."
+            : label.includes("질문") || label.includes("채팅")
+              ? "채팅에 질문 초안을 엽니다. 내용을 확인한 뒤 직접 전송하세요."
+              : label.includes("복사")
+                ? "표시된 텍스트나 고유 링크만 클립보드에 복사합니다. 설정을 적용하지 않습니다."
+                : label.includes("내보내기")
+                  ? "현재 표시 조건에 해당하는 데이터를 파일로 내려받습니다. 운영 리소스는 변경하지 않습니다."
+                  : "화면의 표시 상태만 변경합니다. 운영 리소스를 실행하거나 승인하지 않으며 실행 권한도 변경하지 않습니다.";
+        button.setAttribute("data-ut-body", body);
+      }
+    }
+
+    function createAgentCodeBlock(source, language, title) {
+      const src = String(source ?? "");
+      const highlighter = window.fdaiCodeHighlight;
+      const block = highlighter && typeof highlighter.createBlock === "function"
+        ? highlighter.createBlock(src, language, { title, copyable: false })
+        : createEl("div", { className: "cs-code-block" },
+            createEl("div", { className: "cs-code-head" }, createEl("span", { text: title })),
+            createEl("pre", { className: "ag-pre-json cs-code-pre" }, createEl("code", { text: src })));
+      const code = block.querySelector("code");
+      if (code) {
+        code.setAttribute("data-ag-code-lang", language);
+        if (highlighter && typeof highlighter.createBlock === "function") code.dataset.agCodePainted = "1";
+      }
+      block.querySelector(".cs-code-head")?.appendChild(createEl("button", {
+        type: "button", className: "cs-btn cs-btn-sm",
+        attrs: { "aria-label": `${title} 코드 복사`, "data-ut-body": "표시된 코드만 클립보드에 복사합니다. 코드를 실행하거나 설정을 적용하지 않습니다." },
+        text: "복사",
+        onClick: (ev) => { ev.stopPropagation(); copyText(src, title, ev.currentTarget); }
+      }));
+      return block;
+    }
+
+    function enhanceAgentsSurface(root) {
+      root.querySelectorAll("button, [role='button']").forEach(enhanceAgentAction);
+      const highlighter = window.fdaiCodeHighlight;
+      if (highlighter && typeof highlighter.paint === "function") {
+        root.querySelectorAll("code[data-ag-code-lang]").forEach((code) => {
+          if (code.dataset.agCodePainted === "1") return;
+          highlighter.paint(code, code.textContent, code.getAttribute("data-ag-code-lang"));
+          code.dataset.agCodePainted = "1";
+        });
+      }
+    }
+
+    function setAgentButtonAvailable(id, available, reason) {
+      const button = document.getElementById(id);
+      if (!button) return;
+      enhanceAgentAction(button);
+      if (!button.dataset.agEnabledBody) button.dataset.agEnabledBody = button.getAttribute("data-ut-body");
+      button.disabled = !available;
+      button.setAttribute("data-ut-body", available ? button.dataset.agEnabledBody : reason);
     }
 
     function toneDotColor(tone) {
@@ -4123,16 +4231,14 @@
           : null;
       },
       get() {
-        const api = this.api();
-        if (api && typeof api.getSelectedItem === "function") return api.getSelectedItem();
-        try {
-          const sp = new URLSearchParams(location.search || "");
-          return (sp.get("item") || sp.get("agent") || "").trim();
-        } catch (_e) {
-          return "";
-        }
+        const sp = new URLSearchParams(location.search || "");
+        return (sp.get("item") || sp.get("agent") || "").trim();
       },
       set(itemId, opts) {
+        pendingDeepLinkItem = String(itemId || "");
+        pendingDeepLinkPanel = activePanelId();
+        pendingDeepLinkOpenDrawer = false;
+        pendingDeepLinkNeedsFocus = false;
         const api = this.api();
         if (api && typeof api.setSelectedItem === "function") {
           api.setSelectedItem(itemId, opts || {});
@@ -4152,6 +4258,17 @@
         }
       },
       buildUrl(panelId, itemId, extra) {
+        if (["agents", "pantheon", "handover", "agent-activity", "skills", "capabilities"].includes(panelId)) {
+          const url = new URL(panelId === "agents" ? "/agents" : `/agents/${panelId}`, location.origin);
+          if (itemId) url.searchParams.set("item", String(itemId));
+          const current = new URLSearchParams(location.search);
+          const scope = current.get("sub") || current.get("subscription") || current.get("scope");
+          if (scope) url.searchParams.set("sub", scope);
+          Object.entries(extra || {}).forEach(([key, value]) => {
+            if (value != null && value !== "") url.searchParams.set(key, String(value));
+          });
+          return `${url.pathname}${url.search}`;
+        }
         const api = this.api();
         if (api && typeof api.buildItemUrl === "function") {
           return api.buildItemUrl(panelId, itemId, extra);
@@ -4159,10 +4276,10 @@
         const qs = itemId ? `?item=${encodeURIComponent(String(itemId))}` : "";
         return `/${panelId}${qs}`;
       },
-      copyLink(panelId, itemId, label) {
+      copyLink(panelId, itemId, label, triggerBtn) {
         const rel = this.buildUrl(panelId, itemId);
         const full = new URL(rel, location.origin).href;
-        copyText(full, label || "고유 링크");
+        return copyText(full, label || "고유 링크", triggerBtn);
       },
       focus(el) {
         if (!el) return;
@@ -4191,8 +4308,7 @@
         className: "cs-btn cs-btn-sm",
         text: "고유 링크 복사",
         onClick: (ev) => {
-          Sel.copyLink(panelId, itemId, label);
-          flashButtonFeedback(ev.currentTarget, "복사됨 ✓", 1800);
+          Sel.copyLink(panelId, itemId, label, ev.currentTarget);
         }
       });
     }
@@ -4629,8 +4745,7 @@
         }
         copyBtn.hidden = false;
         copyBtn.onclick = (ev) => {
-          Sel.copyLink("agents", a.id, `${a.name} 고유 링크`);
-          flashButtonFeedback(ev.currentTarget, "복사됨 ✓", 1800);
+          Sel.copyLink("agents", a.id, `${a.name} 고유 링크`, ev.currentTarget);
         };
 
         let jmp = document.getElementById("fdaiDrawerJump");
@@ -4698,12 +4813,13 @@
 
     function flashButtonFeedback(btn, okText = "복사됨 ✓", durationMs = 1800) {
       if (!(btn instanceof HTMLElement)) return;
-      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent || "";
+      if (!btn.__fbOriginalChildren) btn.__fbOriginalChildren = Array.from(btn.childNodes);
       btn.textContent = okText;
       btn.classList.add("is-feedback-ok");
       if (btn.__fbTimer) window.clearTimeout(btn.__fbTimer);
       btn.__fbTimer = window.setTimeout(() => {
-        btn.textContent = btn.dataset.origLabel || "";
+        btn.replaceChildren(...btn.__fbOriginalChildren);
+        btn.__fbOriginalChildren = null;
         btn.classList.remove("is-feedback-ok");
         btn.__fbTimer = null;
       }, durationMs);
@@ -4728,32 +4844,36 @@
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    function copyText(text, label, triggerBtn) {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(() => {});
+    async function copyText(text, label, triggerBtn) {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        showLocalToast("이 브라우저에서는 클립보드에 접근할 수 없습니다. 코드를 선택해 직접 복사하세요.");
+        return false;
+      }
+      try {
+        await navigator.clipboard.writeText(String(text));
+      } catch (_error) {
+        console.warn("FDAI agents clipboard write failed.");
+        showLocalToast(`${label} 복사에 실패했습니다. 브라우저의 클립보드 권한을 확인하세요.`);
+        return false;
       }
       if (triggerBtn) flashButtonFeedback(triggerBtn, "복사됨 ✓", 1800);
-      showLocalToast(`${label} 복사됨: ${text}`);
+      showLocalToast(`${label} 복사 완료`);
+      return true;
     }
 
     function jumpToTab(panelId) {
-      if(window.fdaiNavigatePanel)window.fdaiNavigatePanel(panelId);else location.hash=`tab=${panelId}`;
+      if(window.fdaiNavigatePanel)window.fdaiNavigatePanel(panelId);else location.href=panelId === "agents" ? "/agents" : `/agents/${panelId}`;
       const btn = document.querySelector(`[data-panel-tab="${panelId}"], [data-hub-trigger="${panelId}"]`);
       if (btn) btn.click();
     }
 
     function askInChat(promptText) {
-      const trigger = document.getElementById("fdaiChatTrigger");
-      const sidebar = document.getElementById("fdaiChatSidebar");
-      if (sidebar && sidebar.hidden && trigger) trigger.click();
-      window.setTimeout(() => {
-        const inp = document.getElementById("chatInput");
-        const form = document.getElementById("chatForm");
-        if (inp && form) {
-          inp.value = promptText;
-          form.requestSubmit();
-        }
-      }, 60);
+      if (typeof window.fdaiOpenChatWithPrompt !== "function" || window.fdaiOpenChatWithPrompt(promptText) === false) {
+        showLocalToast("채팅 입력창을 열 수 없습니다. 콘솔의 채팅 연결 상태를 확인하세요.");
+        return false;
+      }
+      showLocalToast("채팅에 질문 초안을 열었습니다. 내용을 확인한 뒤 전송하세요.");
+      return true;
     }
 
     /* =======================================================================
@@ -5166,8 +5286,9 @@
           const cntLabel = evCount != null ? (evCount > 0 ? String(evCount) : "0") : (liveMode ? "—" : "");
           return createEl("button", {
             type: "button",
-            className: `ag-list-btn${a.name === agState.selected ? " is-active" : ""}`,
+            className: `ag-list-btn${a.name === agState.selected ? " is-active is-selected" : ""}`,
             attrs: {
+              "aria-selected": String(a.name === agState.selected),
               "data-ag-pick": a.name,
               "data-no-float-open": "true",
               "data-ut-title": `${a.name} · ${a.shortRole}`,
@@ -5238,6 +5359,7 @@
       document.querySelectorAll("#agConstellationSvg [data-ag-node]").forEach((node) => {
         const nm = node.getAttribute("data-ag-node") || "";
         node.classList.toggle("is-selected", nm === agState.selected);
+        node.setAttribute("aria-selected", String(nm === agState.selected));
         node.classList.toggle("is-dimmed", !visibleSet.has(nm));
       });
       document.querySelectorAll("#agConstellationEdges [data-edge]").forEach((edge) => {
@@ -5331,8 +5453,8 @@
                 )
               );
               const tr = createEl("tr", {
-                className: a.name === agState.selected ? "ag-table-row-active" : "",
-                attrs: { "data-ag-row": a.name },
+                className: a.name === agState.selected ? "ag-table-row-active is-selected" : "",
+                attrs: { "data-ag-row": a.name, "aria-selected": String(a.name === agState.selected) },
                 style: "cursor:pointer",
                 onClick: (ev) => {
                   if (ev.target instanceof Element && ev.target.closest("button")) return;
@@ -5401,7 +5523,7 @@
           const pct = (evCount != null && maxEv > 0) ? Math.round((evCount / maxEv) * 100) : 0;
           return createEl("article", {
             className: `ag-roster-tile is-clickable${!a.observed ? " is-unobserved" : ""}${a.name === agState.selected ? " is-selected" : ""}${a.justPulsed ? " is-pulsing" : ""}`,
-            attrs: { "data-ag-card": a.name },
+            attrs: { "data-ag-card": a.name, "aria-selected": String(a.name === agState.selected) },
             onClick: (ev) => {
               if (ev.target instanceof Element && ev.target.closest("button, a")) return;
               agState.selected = a.name;
@@ -5662,6 +5784,7 @@
         const visible = inBranch && inSearch;
         if (visible && a) matchedAgents.push(a);
         node.classList.toggle("is-selected", nm === name);
+        node.setAttribute("aria-selected", String(nm === name));
         node.classList.toggle("is-dimmed", !visible);
       });
       document.querySelectorAll("#agOrgEdges [data-org-edge]").forEach((edge) => {
@@ -5842,6 +5965,7 @@
     const hoState = {
       q: "",
       filter: "all",
+      agent: "all",
       editing: null,
       target: "Heimdall",
       measured: false,
@@ -5886,7 +6010,12 @@
           lastSaved: hoState.lastSaved,
           revisionLabel: hoState.revisionLabel
         }));
-      } catch (_e) {}
+        return true;
+      } catch (_error) {
+        console.warn("FDAI agents handover browser storage failed.");
+        showLocalToast("브라우저 저장에 실패했습니다. 현재 화면의 내용은 유지되지만 새로고침하면 사라질 수 있습니다.");
+        return false;
+      }
     }
 
     function buildDefaultChecksForAgent(agentName) {
@@ -5945,11 +6074,11 @@
         const lines = ["agents:"];
         entries.forEach(([nm, ov]) => {
           lines.push(`  - name: ${nm}`);
-          lines.push(`    primary: "${ov.primary || ""}"`);
-          if (ov.backup) lines.push(`    backup: "${ov.backup}"`);
-          lines.push(`    escalation: "${ov.sla || ""}"`);
+          lines.push(`    primary: ${JSON.stringify(ov.primary || "")}`);
+          if (ov.backup) lines.push(`    backup: ${JSON.stringify(ov.backup)}`);
+          lines.push(`    escalation: ${JSON.stringify(ov.sla || "")}`);
         });
-        pre.textContent = lines.join("\n");
+        pre.replaceChildren(createAgentCodeBlock(lines.join("\n"), "yaml", "담당자 변경안 미리보기"));
       }
     }
 
@@ -6051,6 +6180,8 @@
       }
 
       const rows = AGENTS.filter((a) => {
+        if (hoState.agent !== "all" && a.name !== hoState.agent) return false;
+        if (!["all", "risk", "safe", "proposal"].includes(hoState.filter) && a.status !== hoState.filter) return false;
         const isRisk = isBusFactorRiskAgent(a);
         if (hoState.filter === "risk" && !isRisk) return false;
         if (hoState.filter === "safe" && (!measured || isRisk || a.name === "Loki" || a.isAutonomousOnly)) return false;
@@ -6074,9 +6205,10 @@
         });
       }
       hoState.lastRenderedRows = rows;
+      setAgentButtonAvailable("hoExportCsvBtn", measured && rows.length > 0, measured ? "현재 필터에 해당하는 담당자 매핑이 없습니다." : "담당자 매핑의 실측 데이터가 없어 내보낼 수 없습니다.");
       const hoResetBtn = document.getElementById("hoFilterResetBtn");
       if (hoResetBtn) {
-        const activeCnt = (hoState.filter !== "all" ? 1 : 0) + (hoState.q.trim() ? 1 : 0);
+        const activeCnt = (hoState.filter !== "all" ? 1 : 0) + (hoState.q.trim() ? 1 : 0) + (hoState.agent !== "all" ? 1 : 0);
         hoResetBtn.hidden = activeCnt === 0;
         if (activeCnt > 0) hoResetBtn.textContent = `필터 ${activeCnt}개 해제 ×`;
       }
@@ -6139,8 +6271,8 @@
           const hasOverride = Boolean(hoState.overrides && hoState.overrides[a.name]);
           const isSelectedRow = hoState.editing === a.name || hoState.target === a.name;
           const tr = createEl("tr", {
-            className: isSelectedRow ? "ag-table-row-active" : "",
-            attrs: { "data-ho-row": a.name, "data-item-id": a.id },
+            className: isSelectedRow ? "ag-table-row-active is-selected" : "",
+            attrs: { "data-ho-row": a.name, "data-item-id": a.id, "aria-selected": String(isSelectedRow) },
             style: "cursor:pointer",
             onClick: (ev) => {
               if (ev.target instanceof Element && ev.target.closest("button")) return;
@@ -6390,11 +6522,11 @@
       hoState.editing = null;
       const box = document.getElementById("hoEditBox");
       if (box) box.hidden = true;
-      saveHoPersistedState();
+      const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
       renderOrgInspector(orgState.selected);
-      showLocalToast(`${a.name} 담당자 임시 변경이 반영되었습니다 (실행 권한 변경 없음).`);
+      if (saved) showLocalToast(`${a.name} 담당자 변경안을 이 브라우저에 저장했습니다. 서버 설정과 실행 권한은 변경하지 않았습니다.`);
     });
     document.getElementById("hoEditBox")?.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -6410,8 +6542,9 @@
       }
     });
     document.getElementById("hoCopyYamlBtn")?.addEventListener("click", (ev) => {
-      const text = document.getElementById("hoYamlPreview")?.textContent || "";
+      const text = document.querySelector("#hoYamlPreview code")?.textContent || "";
       if (text) copyText(text, "담당자 변경안", ev.currentTarget);
+      else showLocalToast("복사할 담당자 변경안이 없습니다.");
     });
     let hoResetArmTimer = null;
     document.getElementById("hoResetAllBtn")?.addEventListener("click", (ev) => {
@@ -6441,11 +6574,11 @@
       });
       hoState.overrides = {};
       hoState.checksByAgent = {};
-      saveHoPersistedState();
+      const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
       renderOrgInspector(orgState.selected);
-      showLocalToast("임시 수정 내역을 모두 원래 상태로 되돌렸습니다.");
+      if (saved) showLocalToast("브라우저의 임시 수정 내역을 원래 상태로 되돌렸습니다. 서버 설정은 변경하지 않았습니다.");
     });
     document.getElementById("hoTargetSelect")?.addEventListener("change", (e) => {
       hoState.target = e.target.value || "Heimdall";
@@ -6456,14 +6589,15 @@
     });
     document.getElementById("hoMemoInput")?.addEventListener("input", (e) => {
       hoState.memos[hoState.target] = e.target.value;
-      saveHoPersistedState();
+      const saved = saveHoPersistedState();
       const stEl = document.getElementById("hoMemoStatus");
       if (stEl) {
         const len = e.target.value.length;
-        stEl.textContent = `자동 저장됨 · ${H.localClock(Date.now())} (${len}자)`;
+        stEl.textContent = saved ? `브라우저에 저장됨 · ${H.localClock(Date.now())} (${len}자)` : "브라우저 저장 실패 · 현재 화면에만 유지";
       }
     });
     document.getElementById("hoSaveBtn")?.addEventListener("click", (ev) => {
+      const previous = { revision: hoState.revision, revisionLabel: hoState.revisionLabel, lastSaved: hoState.lastSaved };
       if (typeof hoState.revision === "number") {
         hoState.revision += 1;
         hoState.revisionLabel = `버전 ${hoState.revision}`;
@@ -6472,10 +6606,14 @@
         hoState.revisionLabel = `로컬 확인 ${hoState.revision}`;
       }
       hoState.lastSaved = `${H.localClock(Date.now())} (${getLocalTzLabel()})`;
-      saveHoPersistedState();
+      if (!saveHoPersistedState()) {
+        Object.assign(hoState, previous);
+        renderHandoverChecklist();
+        return;
+      }
       renderHandoverChecklist();
       flashButtonFeedback(ev.currentTarget, "저장됨 ✓", 1800);
-      showLocalToast(`${hoState.target} 교대 인수인계 확인이 ${hoState.revisionLabel}로 저장되었습니다 (권한 변경 없음).`);
+      showLocalToast(`${hoState.target} 교대 확인을 이 브라우저에 저장했습니다. 서버 감사 원장과 실행 권한은 변경하지 않았습니다.`);
     });
 
     /* =======================================================================
@@ -6654,6 +6792,7 @@
       hmSlotFilter: null,
       agent: "all",
       corrFilter: "all",
+      status: "all",
       selectedCorr: "corr-8a91f",
       q: "",
       selectedStepId: "s4",
@@ -6723,14 +6862,14 @@
 
       const copyHashBtn = createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", text: "감사 해시 복사",
-        onClick: () => copyText(step.hash, "감사 해시")
+        onClick: (ev) => copyText(step.hash, "감사 해시", ev.currentTarget)
       });
       const techDetails = createTechDetailsEl(techRows, [
         createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px" },
           createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "이벤트 버스 페이로드 (JSON)" }),
           copyHashBtn
         ),
-        createEl("pre", { className: "ag-pre-json", text: JSON.stringify(step.payload, null, 2) })
+        createAgentCodeBlock(JSON.stringify(step.payload, null, 2), "json", "이벤트 페이로드")
       ]);
 
       const agentProfileLink = createEl("a", {
@@ -6985,6 +7124,7 @@
         : TRAJECTORIES;
 
       const filteredTrajs = basePool.filter((tr) => {
+        if (!matchesActivityFilters(tr)) return false;
         if (actState.stepMode === "multi" && (!tr.steps || tr.steps.length < 2)) return false;
         if (actState.corrFilter !== "all" && tr.id !== actState.corrFilter) return false;
         if (actState.agent !== "all" && !tr.steps.some((s) => s.agent === actState.agent)) return false;
@@ -6999,6 +7139,9 @@
         ? (activeGroup.members.find((m) => m.id === actState.selectedCorr) || activeGroup.primary)
         : null;
       if (activeTraj) actState.selectedCorr = activeTraj.id;
+      ["actOpenStepDetailBtn", "actStepsExpandAllBtn", "actStepsCollapseAllBtn"].forEach((id) => {
+        setAgentButtonAvailable(id, Boolean(activeTraj && activeTraj.steps.length), "현재 필터에 해당하는 작업 단계가 없어 상세 정보를 열 수 없습니다.");
+      });
 
       // Update Source / Provenance Summary Bar
       const srcTextEl = document.getElementById("actSourceText");
@@ -7416,6 +7559,7 @@
                 attrs: {
                   title: `${idx + 1}단계 · ${s.agent} · ${s.result} (${actionKo})`,
                   "data-pick-step": s.id,
+                  "aria-selected": String(s.id === actState.selectedStepId),
                   "data-item-id": `${activeTraj.id}::${s.id}`,
                   "data-no-float-open": "true",
                   "data-ut-title": `${idx + 1}단계 · ${s.agent} · ${s.result}`,
@@ -7450,11 +7594,18 @@
               const details = document.createElement("details");
               details.className = "ag-tj-step-details";
               if (isOpen) details.open = true;
+              let previousOpen = details.open;
               details.addEventListener("toggle", () => {
+                // Initial/programmatic toggles must not replace the deep-linked step.
+                if (!details.isConnected || details.open === previousOpen) return;
+                previousOpen = details.open;
                 if (!(actState.openSteps instanceof Set)) actState.openSteps = new Set();
                 if (details.open) {
                   actState.openSteps.add(s.id);
                   actState.selectedStepId = s.id;
+                  Sel.syncIfActive("agent-activity", `${activeTraj.id}::${s.id}`);
+                  markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", s.id);
+                  markDeepLinkSelection('[data-panel-id="agent-activity"] [data-step-card]', "data-step-card", s.id);
                   renderPayloadInspector(s, activeTraj);
                 } else {
                   actState.openSteps.delete(s.id);
@@ -7675,6 +7826,7 @@
           logBody.replaceChildren();
         } else {
           const allLogs = TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))
+            .filter((row) => matchesActivityFilters({ ...row.traj, steps: [row] }))
             .filter((row) => actState.agent === "all" || row.agent === actState.agent)
             .filter((row) => actState.logLane === "all" || row.lane === actState.logLane)
             .filter((row) => !actState.hmSlotFilter || matchesHmSlot(row))
@@ -7695,6 +7847,7 @@
             });
           }
           actState.lastRenderedLogs = allLogs;
+          setAgentButtonAvailable("actExportCsvBtn", measured && allLogs.length > 0, measured ? "현재 필터에 해당하는 작업 로그가 없습니다." : "실측 작업 로그가 수집되지 않아 내보낼 수 없습니다.");
           const visibleLogs = allLogs.slice(0, actState.logVisibleLimit);
           const frag = document.createDocumentFragment();
           if (allLogs.length === 0) {
@@ -8283,8 +8436,9 @@
             const catLabel = sk.categoryLabel || H.category(sk.publisher);
 
             const btn = createEl("div", {
-              className: `ag-cat-row ag-cat-row-compact ag-cat-item${sk.id === skillState.selected ? " is-active" : ""}`,
+              className: `ag-cat-row ag-cat-row-compact ag-cat-item${sk.id === skillState.selected ? " is-active is-selected" : ""}`,
               attrs: {
+                "aria-selected": String(sk.id === skillState.selected),
                 role: "button",
                 tabindex: "0",
                 "data-pick-skill": sk.id,
@@ -8381,7 +8535,7 @@
           createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
           copyShaBtn
         ),
-        createEl("pre", { className: "ag-pre-json", text: JSON.stringify(sk.schema, null, 2) }),
+        createAgentCodeBlock(JSON.stringify(sk.schema, null, 2), "json", "스킬 스키마"),
         sk.rules && sk.rules.length ? createCodeChipsEl(sk.rules) : null
       ]);
 
@@ -8567,7 +8721,7 @@
       }
     ];
 
-    const capState = { cat: "all", effect: "all", role: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
+    const capState = { cat: "all", effect: "all", role: "all", agent: "all", status: "all", q: "", selected: CAPABILITIES[0].id, visibleLimit: 10, measured: false };
 
     function renderCapabilitiesPanel() {
       const liveMode = isLiveModeNow();
@@ -8575,6 +8729,7 @@
 
       const q = capState.q.trim().toLowerCase();
       const list = CAPABILITIES.filter((c) => {
+        if (!matchesCapabilityFilters(c)) return false;
         if (capState.cat !== "all" && c.category !== capState.cat) return false;
         if (capState.effect !== "all" && c.effect !== capState.effect) return false;
         if (capState.role !== "all" && c.requiredRole !== capState.role) return false;
@@ -8649,8 +8804,9 @@
             );
             const btn = createEl("button", {
               type: "button",
-              className: `ag-cat-row ag-cat-row-compact ag-cat-item${c.id === capState.selected ? " is-active" : ""}`,
+              className: `ag-cat-row ag-cat-row-compact ag-cat-item${c.id === capState.selected ? " is-active is-selected" : ""}`,
               attrs: {
+                "aria-selected": String(c.id === capState.selected),
                 "data-pick-cap": c.id,
                 "data-item-id": c.id,
                 "data-ut-title": c.name,
@@ -8760,7 +8916,7 @@
           createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-weight:600", text: "입력 형식 명세" }),
           copyIdBtn
         ),
-        createEl("pre", { className: "ag-pre-json", text: JSON.stringify(cap.schema, null, 2) }),
+        createAgentCodeBlock(JSON.stringify(cap.schema, null, 2), "json", "지원 기능 스키마"),
         cap.evidence && cap.evidence.length ? createCodeChipsEl(cap.evidence) : null
       ]);
 
@@ -8866,11 +9022,96 @@
     let pendingDeepLinkItem = "";
     let pendingDeepLinkPanel = "";
     let pendingDeepLinkOpenDrawer = false;
+    let pendingDeepLinkNeedsFocus = false;
 
     function findAgentByToken(raw) {
-      const tok = String(raw || "").trim().toLowerCase();
+      const tok = String(raw || "").trim().replace(/^agent:/i, "").toLowerCase();
       if (!tok) return null;
       return AGENTS.find((a) => a.id === tok || a.name.toLowerCase() === tok) || null;
+    }
+
+    function matchesActivityFilters(tr) {
+      const status = actState.status.toLowerCase();
+      if (status !== "all" && ![tr.status, tr.outcome, ...tr.steps.map((s) => s.outcome)]
+        .some((value) => String(value || "").toLowerCase() === status)) return false;
+      if (globalSubScope === "all") return true;
+      const scope = globalSubScope.toLowerCase().replace(/\/+$/, "");
+      return tr.steps.some((s) => {
+        const ref = String(s.targetRef || s.target || "").toLowerCase().replace(/\/+$/, "");
+        return ref === scope || ref.startsWith(`${scope}/`) || ref.startsWith(`/subscriptions/${scope}/`);
+      });
+    }
+
+    function matchesCapabilityFilters(c) {
+      if (capState.agent !== "all" && !c.agents.includes(capState.agent)) return false;
+      return capState.status === "all" || [c.status, c.lifecycle, c.defaultMode]
+        .some((value) => String(value || "").toLowerCase() === capState.status);
+    }
+
+    function markDeepLinkSelection(selector, attribute, value) {
+      let selected = null;
+      document.querySelectorAll(selector).forEach((el) => {
+        const on = el.getAttribute(attribute) === value;
+        el.classList.toggle("is-selected", on);
+        el.setAttribute("aria-selected", String(on));
+        if (on && !el.closest("[hidden]")) selected = el;
+      });
+      return selected;
+    }
+
+    function syncAgentFilterControls() {
+      const values = {
+        hoSearchInput: hoState.q, hoFilterSelect: hoState.filter,
+        actSearchInput: actState.q, actAgentSelect: actState.agent,
+        skillSearchInput: skillState.q, skillAgentFilter: skillState.agent,
+        capSearchInput: capState.q
+      };
+      Object.entries(values).forEach(([id, value]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value;
+      });
+      [["hoSearchClear", hoState.q], ["actSearchClear", actState.q],
+        ["skillSearchClear", skillState.q], ["capSearchClear", capState.q]].forEach(([id, value]) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = !value;
+      });
+      document.querySelectorAll("[data-skill-facet]").forEach((el) => {
+        el.classList.toggle("is-active", el.getAttribute("data-skill-facet") === skillState.facet);
+      });
+    }
+
+    function syncAgentFiltersToUrl(clearItem) {
+      const panel = activePanelId();
+      const state = {
+        handover: [hoState.agent, hoState.q, hoState.filter],
+        "agent-activity": [actState.agent, actState.q, actState.status],
+        skills: [skillState.agent, skillState.q, skillState.facet],
+        capabilities: [capState.agent, capState.q, capState.status]
+      }[panel];
+      if (!state) return;
+      const url = new URL(location.href);
+      ["agent", "q", "status"].forEach((key, i) => {
+        if (state[i] && state[i] !== "all") url.searchParams.set(key, state[i]);
+        else url.searchParams.delete(key);
+      });
+      const itemAgent = findAgentByToken(url.searchParams.get("item"));
+      if (clearItem || (itemAgent && state[0] !== "all" && itemAgent.name !== state[0])) url.searchParams.delete("item");
+      url.pathname = `/agents/${panel}`;
+      url.hash = "";
+      history.replaceState(history.state, "", `${url.pathname}${url.search}`);
+      pendingDeepLinkItem = url.searchParams.get("item") || url.searchParams.get("agent") || "";
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = false;
+      pendingDeepLinkNeedsFocus = false;
+    }
+
+    function renderActiveAgentPanel(panel) {
+      if (panel === "agents") renderAgentsPanel();
+      else if (panel === "pantheon") { highlightOrgNode(orgState.selected); renderOrgInspector(orgState.selected); }
+      else if (panel === "handover") { renderHandoverTable(); renderHandoverChecklist(); }
+      else if (panel === "agent-activity") renderActivityPanel();
+      else if (panel === "skills") renderSkillsPanel();
+      else if (panel === "capabilities") renderCapabilitiesPanel();
     }
 
     function applyDeepLinkFromUrl(opts) {
@@ -8880,12 +9121,20 @@
       if (!rawItem) return false;
       const shouldFocus = options.focus !== false;
       const shouldOpenDrawer = Boolean(options.openDrawer);
+      if (pendingDeepLinkItem !== rawItem || pendingDeepLinkPanel !== panel) pendingDeepLinkNeedsFocus = true;
+      pendingDeepLinkItem = rawItem;
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = shouldOpenDrawer;
 
       if (panel === "agents") {
         const found = findAgentByToken(rawItem);
         if (!found) return false;
         agState.selected = found.name;
         renderAgentsPanel();
+        markDeepLinkSelection("#agRosterList [data-ag-pick]", "data-ag-pick", found.name);
+        markDeepLinkSelection("#agConstellationSvg [data-ag-node]", "data-ag-node", found.name);
+        markDeepLinkSelection("#agPaneCards [data-ag-card]", "data-ag-card", found.name);
+        markDeepLinkSelection("#agTableBody [data-ag-row]", "data-ag-row", found.name);
         if (shouldFocus) {
           const targetEl = document.querySelector(`#agRosterList [data-ag-pick="${CSS.escape(found.name)}"]`)
             || document.querySelector(`#agConstellationSvg [data-ag-node="${CSS.escape(found.name)}"]`)
@@ -8895,7 +9144,10 @@
         }
         if (shouldOpenDrawer) {
           openSafeAgentDrawer(found);
+        } else if (shouldFocus) {
+          openDomainInspector("agInspector", document.querySelector("#agRosterList .is-selected"));
         }
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
@@ -8911,13 +9163,16 @@
         if (shouldFocus) {
           const node = document.querySelector(`#agOrgSvg [data-org-node="${CSS.escape(found.name)}"]`);
           Sel.focus(node);
+          openDomainInspector("agOrgInspector", node);
         }
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
       if (panel === "handover") {
         const found = findAgentByToken(rawItem);
         if (!found) return false;
+        hoState.agent = found.name;
         hoState.target = found.name;
         renderHandoverTable();
         renderHandoverChecklist();
@@ -8925,6 +9180,7 @@
           const row = document.querySelector(`#hoTableBody [data-ho-row="${CSS.escape(found.name)}"]`);
           Sel.focus(row);
         }
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
@@ -8932,9 +9188,25 @@
         const agMatch = findAgentByToken(rawItem);
         if (agMatch) {
           actState.agent = agMatch.name;
+          actState.view = "swimlane";
           const sel = document.getElementById("actAgentSelect");
           if (sel) sel.value = agMatch.name;
           renderActivityPanel();
+          const match = TRAJECTORIES.find((tr) => tr.id === actState.selectedCorr
+            && matchesActivityFilters(tr) && tr.steps.some((s) => s.agent === agMatch.name));
+          if (match) {
+            actState.selectedCorr = match.id;
+            const step = match.steps.find((s) => s.id === actState.selectedStepId && s.agent === agMatch.name)
+              || match.steps.find((s) => s.agent === agMatch.name);
+            actState.selectedStepId = step.id;
+          }
+          renderActivityPanel();
+          const selected = markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
+          if (match) renderPayloadInspector(match.steps.find((s) => s.id === actState.selectedStepId), match);
+          else openSafeAgentDrawer(agMatch);
+          if (shouldFocus) Sel.focus(selected);
+          if (shouldFocus && match) openDomainInspector("actPayloadInspector", selected);
+          if (match) pendingDeepLinkNeedsFocus = false;
           return true;
         }
         let targetCorr = rawItem;
@@ -8944,11 +9216,11 @@
           targetCorr = parts[0] || "";
           targetStep = parts.slice(1).join("::");
         }
-        let matchedTraj = TRAJECTORIES.find((tr) => tr.id === targetCorr);
+        let matchedTraj = TRAJECTORIES.find((tr) => tr.id.toLowerCase() === targetCorr.toLowerCase());
         if (!matchedTraj) {
-          matchedTraj = TRAJECTORIES.find((tr) => tr.steps.some((s) => s.id === rawItem || String(s.seq || "") === rawItem));
+          matchedTraj = TRAJECTORIES.find((tr) => tr.steps.some((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem));
           if (matchedTraj && !targetStep) {
-            const hitStep = matchedTraj.steps.find((s) => s.id === rawItem || String(s.seq || "") === rawItem);
+            const hitStep = matchedTraj.steps.find((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem);
             if (hitStep) targetStep = hitStep.id;
           }
         }
@@ -8959,68 +9231,72 @@
           return false;
         }
         actState.selectedCorr = matchedTraj.id;
-        actState.selectedStepId = (targetStep && matchedTraj.steps.some((s) => s.id === targetStep))
-          ? targetStep
+        const matchedStep = targetStep && matchedTraj.steps.find((s) => s.id.toLowerCase() === targetStep.toLowerCase());
+        actState.selectedStepId = matchedStep
+          ? matchedStep.id
           : (matchedTraj.steps[0] ? matchedTraj.steps[0].id : "");
         actState.view = "swimlane";
         renderActivityPanel();
+        markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
         if (shouldFocus) {
           const el = document.querySelector(`#actSwimLanes [data-pick-step="${CSS.escape(actState.selectedStepId)}"]`)
             || document.querySelector(`#actTrajList [data-pick-traj="${CSS.escape(matchedTraj.id)}"]`);
           Sel.focus(el);
+          openDomainInspector("actPayloadInspector", el);
         }
-        pendingDeepLinkItem = "";
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
       if (panel === "skills") {
-        const hit = SKILLS.find((s) => s.id === rawItem || s.id.toLowerCase() === rawItem.toLowerCase());
+        const agent = findAgentByToken(rawItem);
+        if (agent) skillState.agent = agent.name;
+        if (agent) renderSkillsPanel();
+        const token = agent ? skillState.selected : rawItem;
+        const hit = SKILLS.find((s) => s.id.toLowerCase() === token.toLowerCase());
         if (!hit) {
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "skills";
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          if (agent) openSafeAgentDrawer(agent);
           return false;
         }
-        skillState.facet = "all";
-        skillState.kind = "all";
-        skillState.category = "all";
-        skillState.agent = "all";
-        skillState.q = "";
         skillState.selected = hit.id;
         renderSkillsPanel();
+        syncAgentFilterControls();
+        markDeepLinkSelection("#skillListBody [data-pick-skill]", "data-pick-skill", skillState.selected);
         if (shouldFocus) {
           const el = document.querySelector(`#skillListBody [data-pick-skill="${CSS.escape(hit.id)}"]`);
           Sel.focus(el);
+          openDomainInspector("skillDetailInspector", el);
         }
-        pendingDeepLinkItem = "";
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
       if (panel === "capabilities") {
-        const hit = CAPABILITIES.find((c) => c.id === rawItem || c.id.toLowerCase() === rawItem.toLowerCase());
+        const agent = findAgentByToken(rawItem);
+        if (agent) capState.agent = agent.name;
+        if (agent) renderCapabilitiesPanel();
+        const token = agent ? capState.selected : rawItem;
+        const hit = CAPABILITIES.find((c) => c.id.toLowerCase() === token.toLowerCase());
         if (!hit) {
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "capabilities";
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          if (agent) openSafeAgentDrawer(agent);
           return false;
         }
-        capState.cat = "all";
-        capState.effect = "all";
-        capState.role = "all";
-        capState.q = "";
-        syncCapEffectUi("all");
-        const rf = document.getElementById("capRoleFilter");
-        if (rf) rf.value = "all";
-        if (capSearch) capSearch.value = "";
-        if (capClear) capClear.hidden = true;
-        document.querySelectorAll("[data-cap-cat]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-cap-cat") === "all"));
         capState.selected = hit.id;
         renderCapabilitiesPanel();
+        syncAgentFilterControls();
+        markDeepLinkSelection("#capListBody [data-pick-cap]", "data-pick-cap", capState.selected);
         if (shouldFocus) {
           const el = document.querySelector(`#capListBody [data-pick-cap="${CSS.escape(hit.id)}"]`);
           Sel.focus(el);
+          openDomainInspector("capDetailInspector", el);
         }
-        pendingDeepLinkItem = "";
+        pendingDeepLinkNeedsFocus = false;
         return true;
       }
 
@@ -9030,7 +9306,7 @@
     function tryResolvePendingDeepLink(panelId) {
       const targetPanel = activePanelId();
       if (pendingDeepLinkItem && pendingDeepLinkPanel === panelId && targetPanel === panelId) {
-        applyDeepLinkFromUrl({ panel: panelId, item: pendingDeepLinkItem, focus: true, openDrawer: pendingDeepLinkOpenDrawer });
+        applyDeepLinkFromUrl({ panel: panelId, item: pendingDeepLinkItem, focus: pendingDeepLinkNeedsFocus, openDrawer: pendingDeepLinkOpenDrawer });
         return;
       }
       if (targetPanel === panelId) {
@@ -9043,20 +9319,33 @@
 
     function applyInitialAgentContext() {
       const searchParams = new URLSearchParams(location.search || "");
-      const hashQuery = (location.hash || "").replace(/^#/, "");
-      const hashParams = new URLSearchParams(hashQuery);
-      const rawItem = Sel.get() || (searchParams.get("agent") || hashParams.get("agent") || "").trim();
-      if (!rawItem) return;
       const panel = activePanelId();
+      const rawItem = (searchParams.get("item") || searchParams.get("agent") || "").trim();
       const found = findAgentByToken(rawItem);
+      const explicitAgent = findAgentByToken(searchParams.get("agent"));
+      const agent = explicitAgent || found;
+      const name = agent ? agent.name : "all";
+      const q = searchParams.get("q") || "";
+      const status = (searchParams.get("status") || "all").toLowerCase();
+      if (panel === "handover") {
+        hoState.agent = name; hoState.q = q; hoState.filter = status;
+      } else if (panel === "agent-activity") {
+        actState.agent = name; actState.q = q; actState.status = status;
+      } else if (panel === "skills") {
+        skillState.agent = name; skillState.q = q; skillState.facet = status;
+      } else if (panel === "capabilities") {
+        capState.agent = name; capState.q = q; capState.status = status;
+      }
+      syncGlobalSubscriptionScope();
+      syncAgentFilterControls();
+      if (pendingDeepLinkItem !== rawItem || pendingDeepLinkPanel !== panel) pendingDeepLinkNeedsFocus = Boolean(rawItem);
+      pendingDeepLinkItem = rawItem;
+      pendingDeepLinkPanel = panel;
+      pendingDeepLinkOpenDrawer = panel === "agents";
       if (found) {
         agState.selected = found.name;
         orgState.selected = found.name;
         hoState.target = found.name;
-        if (panel === "agent-activity") actState.agent = found.name;
-      } else {
-        pendingDeepLinkItem = rawItem;
-        pendingDeepLinkPanel = panel;
       }
     }
 
@@ -9066,11 +9355,18 @@
       tipEnhanceQueued = true;
       window.requestAnimationFrame(() => {
         tipEnhanceQueued = false;
+        document.querySelectorAll(".panel-view, #fdaiDrawerPanel").forEach(enhanceAgentsSurface);
         if (window.fdaiTip && typeof window.fdaiTip.enhance === "function") {
           window.fdaiTip.enhance(document);
         }
       });
     }
+    document.addEventListener("click", (ev) => {
+      const button = ev.target instanceof Element ? ev.target.closest("button, [role='button']") : null;
+      if (!button || button.disabled || !button.closest(".panel-view, #fdaiDrawerPanel")) return;
+      button.classList.add("ag-action-pressed");
+      window.setTimeout(() => button.classList.remove("ag-action-pressed"), 350);
+    }, { capture: true, passive: true });
 
     // Pure-Rust v4 Live API & SSE Hydration (6 panels PostgreSQL-direct + strict Live/Sample isolation)
     const SAMPLE_TRAJECTORIES_SNAPSHOT = JSON.parse(JSON.stringify(TRAJECTORIES));
@@ -10593,7 +10889,6 @@
       // Always replace SKILLS completely (even when empty) so Sample skills never leak into Live
       SKILLS.splice(0, SKILLS.length, ...mapped);
       skillState.measured = true;
-      skillState.selected = SKILLS[0] ? SKILLS[0].id : "";
       const skAll = document.getElementById("skillFacetAllCnt");
       if (skAll) skAll.textContent = String(SKILLS.length);
       setBadgeTextSafe(
@@ -10644,6 +10939,7 @@
           effectLabel: isMutating ? "변경 수반" : "읽기 전용",
           requiredRole,
           defaultMode: mode,
+          status: String(c.runtime_status || c.lifecycle || "").toLowerCase(),
           promotionStage: `${H.modeShort(mode)} · ${H.category(rawCat)}`,
           summary: cleanParens(koCap.summary),
           agents: inferSkillAgents(`${rawCat} ${c.capability_id || ""}`),
@@ -10674,7 +10970,6 @@
       // Always replace CAPABILITIES completely (even when empty) so Sample capabilities never leak into Live
       CAPABILITIES.splice(0, CAPABILITIES.length, ...mapped);
       capState.measured = true;
-      capState.selected = CAPABILITIES[0] ? CAPABILITIES[0].id : "";
       updateCapFacetCounts();
       const mutCount = Number(data.mutating_count != null ? data.mutating_count : CAPABILITIES.filter((c) => c.effect === "mutating").length);
       setBadgeTextSafe(
@@ -10749,6 +11044,9 @@
       if (!isLiveModeNow()) {
         closeAgentsSse();
         restoreSampleData();
+        applyInitialAgentContext();
+        renderActiveAgentPanel(activePanelId());
+        applyDeepLinkFromUrl({ focus: true });
         updateLiveBoundaryBadge("sample");
         updateLivePulseBanner("sample", "Sample 모드 · 실시간 동기화 일시정지 (표본 데이터 표시)", "Live 전환 시 실시간 운영 원장 동기화가 자동 재개됩니다", false);
         scheduleTipEnhance();
@@ -10758,6 +11056,8 @@
       const mySeq = ++liveHydrateSeq;
       resetToLiveBlankState();
       applyInitialAgentContext();
+      renderActiveAgentPanel(activePanelId());
+      applyDeepLinkFromUrl({ focus: true, openDrawer: activePanelId() === "agents" });
       if (!live || typeof live.fetchJson !== "function") {
         ["agents", "handover", "agent-activity", "skills", "capabilities"].forEach((pid) => {
           applyNotMeasuredPanel(pid, "live_client_unavailable");
@@ -10819,7 +11119,8 @@
     });
 
     function syncGlobalSubscriptionScope(nextSub) {
-      const val = String(nextSub || (window.FdaiUrlState && (window.FdaiUrlState.getParam("sub") || window.FdaiUrlState.getParam("subscription"))) || "all").trim() || "all";
+      const params = new URLSearchParams(location.search);
+      const val = String(nextSub || params.get("sub") || params.get("subscription") || params.get("scope") || "all").trim() || "all";
       if (val === globalSubScope) return;
       globalSubScope = val;
       document.querySelectorAll("[data-sub-filter]").forEach((sel) => {
@@ -10842,6 +11143,7 @@
       const activePid = (ev && ev.detail && ev.detail.panelId && PANEL_API_MAP[ev.detail.panelId])
         ? ev.detail.panelId
         : activePanelId();
+      renderActiveAgentPanel(activePid);
       const deepItem = Sel.get();
       if (deepItem) {
         applyDeepLinkFromUrl({ panel: activePid, item: deepItem, focus: true, openDrawer: false });
@@ -10852,7 +11154,7 @@
       if (isLiveModeNow()) {
         if (activePid === "agent-activity") {
           const lastActAt = panelLastFetchedAt.get("agent-activity") || 0;
-          if (panelMeasurementState["agent-activity"] !== "measured" || (Date.now() - lastActAt) >= PANEL_FRESH_TTL_MS) {
+          if ((ev && ev.type === "popstate") || panelMeasurementState["agent-activity"] !== "measured" || (Date.now() - lastActAt) >= PANEL_FRESH_TTL_MS) {
             probeActivityWithFilters();
           }
         } else {
@@ -10931,7 +11233,7 @@
       const actBtn = document.getElementById("actFilterResetBtn");
       if (actBtn) {
         const n = (actState.agent !== "all" ? 1 : 0) + (actState.corrFilter !== "all" ? 1 : 0)
-          + (actState.stepMode !== "all" ? 1 : 0) + (actState.hmSlotFilter ? 1 : 0) + (actState.q.trim() ? 1 : 0);
+          + (actState.stepMode !== "all" ? 1 : 0) + (actState.hmSlotFilter ? 1 : 0) + (actState.q.trim() ? 1 : 0) + (actState.status !== "all" ? 1 : 0);
         actBtn.hidden = n === 0;
         if (n > 0) actBtn.textContent = `필터 ${n}개 해제 ×`;
       }
@@ -10945,7 +11247,7 @@
       const capBtn = document.getElementById("capFilterResetBtn");
       if (capBtn) {
         const n = (capState.cat !== "all" ? 1 : 0) + (capState.effect !== "all" ? 1 : 0)
-          + (capState.role !== "all" ? 1 : 0) + (capState.q.trim() ? 1 : 0);
+          + (capState.role !== "all" ? 1 : 0) + (capState.q.trim() ? 1 : 0) + (capState.agent !== "all" ? 1 : 0) + (capState.status !== "all" ? 1 : 0);
         capBtn.hidden = n === 0;
         if (n > 0) capBtn.textContent = `필터 ${n}개 해제 ×`;
       }
@@ -10959,7 +11261,7 @@
       syncAgStatusButtons(); renderAgentsPanel(); syncAllFilterResetChips();
     });
     document.getElementById("hoFilterResetBtn")?.addEventListener("click", () => {
-      hoState.filter = "all"; hoState.q = "";
+      hoState.filter = "all"; hoState.q = ""; hoState.agent = "all";
       if (hoSearch) hoSearch.value = "";
       if (hoClear) hoClear.hidden = true;
       const fSel = document.getElementById("hoFilterSelect"); if (fSel) fSel.value = "all";
@@ -10967,6 +11269,7 @@
     });
     document.getElementById("actFilterResetBtn")?.addEventListener("click", () => {
       actState.agent = "all"; actState.corrFilter = "all"; actState.stepMode = "all";
+      actState.status = "all";
       actState.hmSlotFilter = null; actState.q = ""; actState.visibleLimit = 12;
       if (actSearch) actSearch.value = "";
       if (actClear) actClear.hidden = true;
@@ -10992,6 +11295,7 @@
     });
     document.getElementById("capFilterResetBtn")?.addEventListener("click", () => {
       capState.cat = "all"; capState.effect = "all"; capState.role = "all";
+      capState.agent = "all"; capState.status = "all";
       capState.q = ""; capState.visibleLimit = 10;
       if (capSearch) capSearch.value = ""; if (capClear) capClear.hidden = true;
       syncCapEffectUi("all");
@@ -11002,6 +11306,14 @@
     document.addEventListener("click", () => window.setTimeout(syncAllFilterResetChips, 0), { passive: true });
     document.addEventListener("change", () => window.setTimeout(syncAllFilterResetChips, 0), { passive: true });
     document.addEventListener("input", debounce(syncAllFilterResetChips, 240), { passive: true });
+    ["click", "change", "input"].forEach((type) => {
+      document.addEventListener(type, (ev) => {
+        if (!(ev.target instanceof Element) || !ev.target.closest("[data-panel-id]")) return;
+        const clearItem = Boolean(ev.target.closest("#hoFilterResetBtn, #actFilterResetBtn, #skillFilterResetBtn, #capFilterResetBtn, #actAgentSelect, #skillAgentFilter"));
+        syncAgentFiltersToUrl(clearItem);
+        syncAllFilterResetChips();
+      }, { passive: true });
+    });
 
     // Sortable Table Headers (R043)
     function bindSortableTable(tableSelector, getState, setState, onSort) {
@@ -11048,8 +11360,8 @@
     // CSV Export Buttons (R043/R046)
     document.getElementById("hoExportCsvBtn")?.addEventListener("click", (ev) => {
       const rows = (hoState.lastRenderedRows || AGENTS).map((a) => [
-        a.name, a.shortRole, a.primary || "미측정", a.backup || "미지정",
-        isBusFactorRiskAgent(a) ? "단독 위험" : (a.name === "Loki" ? "자율 예외" : "백업 완비"),
+        a.name, a.shortRole, a.primary || "미측정", (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : a.backup || "미지정",
+        (isLiveModeNow() && !a.stewardMeasured) ? "미측정" : isBusFactorRiskAgent(a) ? "단독 위험" : (a.name === "Loki" ? "자율 예외" : "백업 완비"),
         a.sla || "—"
       ]);
       exportCsvSafe("fdai-agents-handover.csv", ["에이전트", "역할", "주 담당자", "백업 담당자", "단독 담당 위험", "에스컬레이션"], rows);
@@ -11057,7 +11369,7 @@
       showLocalToast(`담당자 매핑 ${rows.length}건을 CSV로 내보냈습니다.`);
     });
     document.getElementById("actExportCsvBtn")?.addEventListener("click", (ev) => {
-      const logs = actState.lastRenderedLogs || TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })));
+      const logs = actState.lastRenderedLogs || [];
       const rows = logs.map((r) => [
         r.time || "", r.agent || "", r.headline || r.actionLabel || r.topic || "",
         r.targetLabel || r.target || "", r.result || "", r.traj ? (r.traj.displayLabel || r.traj.id) : ""
@@ -11124,8 +11436,8 @@
     });
     window.addEventListener("fdai:urlstatechange", (ev) => {
       const p = ev && ev.detail && ev.detail.params;
-      if (p && (p.sub != null || p.subscription != null)) {
-        syncGlobalSubscriptionScope(p.sub || p.subscription || "all");
+      if (p && (Object.prototype.hasOwnProperty.call(p, "sub") || Object.prototype.hasOwnProperty.call(p, "subscription") || Object.prototype.hasOwnProperty.call(p, "scope"))) {
+        syncGlobalSubscriptionScope(p.sub || p.subscription || p.scope || "all");
       }
     });
     document.addEventListener("change", (e) => {
@@ -11134,7 +11446,14 @@
       const val = sel.value || "all";
       syncGlobalSubscriptionScope(val);
       if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
-        window.FdaiUrlState.set({ sub: val === "all" ? null : val });
+        window.FdaiUrlState.set({ sub: val === "all" ? null : val, subscription: null, scope: null });
+      } else {
+        const url = new URL(location.href);
+        url.searchParams.delete("subscription");
+        url.searchParams.delete("scope");
+        if (val === "all") url.searchParams.delete("sub");
+        else url.searchParams.set("sub", val);
+        history.replaceState(history.state, "", `${url.pathname}${url.search}`);
       }
     }, { passive: true });
 

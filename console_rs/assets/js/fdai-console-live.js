@@ -215,17 +215,61 @@
 
   const boot = window.__FDAI_V4_BOOTSTRAP__ || {};
 
+  function inferDomainSseSignal(parsed, rawText, frameIndex, lastRaw) {
+    if (frameIndex <= 1) {
+      return { isPing: true, weight: 0.6, count: 1, kind: "snapshot" };
+    }
+    if (typeof rawText === "string" && rawText === lastRaw) {
+      return { isPing: true, weight: 0, count: 0, kind: "keepalive" };
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return { isPing: true, weight: 0, count: 0, kind: "ping" };
+    }
+    const kind = String(parsed.type || parsed.kind || parsed.event || "").toLowerCase();
+    if (kind === "heartbeat" || kind === "keepalive" || kind === "ping") {
+      return { isPing: true, weight: 0, count: 0, kind };
+    }
+    const numDelta = (Number(parsed.delta) || 0)
+      + (Number(parsed.delta_audit) || 0)
+      + (Number(parsed.delta_watermark) || 0);
+    if (
+      parsed.delta != null
+      || parsed.delta_audit != null
+      || parsed.delta_watermark != null
+    ) {
+      const clamped = Math.max(0, Math.min(50, numDelta));
+      return { isPing: true, weight: clamped, count: clamped, kind: kind || "delta" };
+    }
+    if (Array.isArray(parsed.new_events)) {
+      const n = Math.min(20, parsed.new_events.length);
+      return { isPing: true, weight: n, count: n, kind: kind || "events" };
+    }
+    return { isPing: true, weight: 1, count: 1, kind: kind || "frame" };
+  }
+
   function openSseSafe(url, onMessage, onError) {
     if (typeof window.EventSource !== "function") return null;
     try {
       const es = new EventSource(url);
+      let frameIndex = 0;
+      let lastRaw = null;
       if (typeof onMessage === "function") {
         es.onmessage = (ev) => {
+          frameIndex += 1;
+          let parsed = ev.data;
           try {
-            onMessage(JSON.parse(ev.data), ev);
-          } catch (_e) {
-            onMessage(ev.data, ev);
-          }
+            parsed = JSON.parse(ev.data);
+          } catch (_e) {}
+          const sig = inferDomainSseSignal(parsed, ev.data, frameIndex, lastRaw);
+          lastRaw = ev.data;
+          recordSseSignal({
+            weight: sig.weight,
+            count: sig.count,
+            isPing: sig.isPing,
+            source: String(url || "sse"),
+            kind: sig.kind,
+          });
+          onMessage(parsed, ev);
         };
       }
       if (typeof onError === "function") {
@@ -318,18 +362,352 @@
 
   let globalPulseEs = null;
   let globalPulsePaused = false;
+  let globalPulseOffline = false;
+  let globalPulseErrorCount = 0;
   let globalLastPulse = null;
   let globalLastPulseRxAt = 0;
+  let globalLastSignalSec = 0;
   let globalAgeTimer = null;
+  let globalBeatTimer = null;
+  let globalWaveRenderQueued = false;
+  let globalWaveLastRenderMs = 0;
+  let globalWaveRafId = 0;
+  let globalWaveLastRafMs = 0;
+  let globalWaveRenderedSec = 0;
+  let globalLastWavePath = "";
   const pulseListeners = new Set();
 
   const HEARTBEAT_SVG_NS = "http://www.w3.org/2000/svg";
+  const PULSE_WAVE_BUCKETS = 12;
+  const PULSE_WAVE_VB_W = 114;
+  const PULSE_WAVE_VB_H = 28;
+  const PULSE_WAVE_PAD_X = 2;
+  const PULSE_WAVE_MID_Y = 15;
+  const PULSE_WAVE_STEP = (PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2) / PULSE_WAVE_BUCKETS;
+  const PULSE_WAVE_BRIDGE_SEC = 5;
+  const PULSE_WAVE_RAF_MIN_MS = 33;
+  const PULSE_WAVE_STORAGE_KEY = "fdai_v4_live_wave_v1";
+  const pulseWaveMap = new Map();
+
   const HEARTBEAT_PATHS = {
-    live: "M 0 12 L 10 12 L 13 10.2 L 16 12 L 20 12 L 22.5 14.5 L 26 3.5 L 29.5 18.5 L 32.5 12 L 36 12 L 39 9.2 L 42.5 12 L 60 12",
-    connecting: "M 0 12 Q 15 9.5 30 12 T 60 12",
-    paused: "M 0 12 L 23 12 M 37 12 L 60 12",
-    offline: "M 0 12 L 23 12 M 37 12 L 60 12",
+    connecting: "M 2 15 Q 29.5 11 57 15 T 112 15",
+    paused: "M 2 15 L 47 15 M 67 15 L 112 15",
+    offline: "M 2 15 L 47 15 M 67 15 L 112 15",
   };
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function isLiveDataModeActive() {
+    const active = document.querySelector("[data-data-mode].is-active");
+    return !active || active.getAttribute("data-data-mode") === "live";
+  }
+
+  function prunePulseWave(nowSec) {
+    const minSec = nowSec - PULSE_WAVE_BUCKETS - 2;
+    for (const sec of pulseWaveMap.keys()) {
+      if (sec < minSec) pulseWaveMap.delete(sec);
+    }
+  }
+
+  function loadPulseWaveFromSession() {
+    try {
+      const raw = window.sessionStorage && window.sessionStorage.getItem(PULSE_WAVE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const minSec = nowSec - PULSE_WAVE_BUCKETS;
+      for (const item of parsed) {
+        if (!item || typeof item !== "object") continue;
+        const sec = Math.floor(Number(item.sec) || 0);
+        if (sec < minSec || sec > nowSec + 1) continue;
+        pulseWaveMap.set(sec, {
+          sec,
+          connected: Boolean(item.connected),
+          ping: Boolean(item.ping),
+          events: Math.max(0, Number(item.events) || 0),
+          intensity: Math.max(0, Number(item.intensity) || 0),
+        });
+        if (item.connected && sec > globalLastSignalSec) {
+          globalLastSignalSec = sec;
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function savePulseWaveToSession() {
+    try {
+      if (!window.sessionStorage) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      prunePulseWave(nowSec);
+      const rows = Array.from(pulseWaveMap.values())
+        .filter((b) => b.sec >= nowSec - PULSE_WAVE_BUCKETS)
+        .sort((a, b) => a.sec - b.sec)
+        .slice(-PULSE_WAVE_BUCKETS);
+      window.sessionStorage.setItem(PULSE_WAVE_STORAGE_KEY, JSON.stringify(rows));
+    } catch (_e) {}
+  }
+
+  loadPulseWaveFromSession();
+
+  function formatSvgNum(v) {
+    return (Math.round(v * 100) / 100).toString();
+  }
+
+  function triggerBeatFlash(pill, strong) {
+    if (!pill || prefersReducedMotion()) return;
+    pill.classList.add("is-beat");
+    if (strong) {
+      triggerShimmerClass(pill, "fdai-shimmer-pulse", 1150);
+    }
+    if (globalBeatTimer) clearTimeout(globalBeatTimer);
+    globalBeatTimer = setTimeout(() => {
+      pill.classList.remove("is-beat");
+      globalBeatTimer = null;
+    }, strong ? 420 : 280);
+  }
+
+  function markPulseDisconnected(sec) {
+    const s = Math.floor(Number(sec) || Math.floor(Date.now() / 1000));
+    pulseWaveMap.set(s, {
+      sec: s,
+      connected: false,
+      ping: false,
+      events: 0,
+      intensity: 0,
+    });
+    savePulseWaveToSession();
+  }
+
+  function recordSseSignal(opts) {
+    if (globalPulsePaused || !isLiveDataModeActive()) return;
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const weight = Math.max(0, Number(cfg.weight) || 0);
+    const count = Math.max(0, Number(cfg.count != null ? cfg.count : weight) || 0);
+    const isPing = Boolean(cfg.isPing);
+    if (!isPing && weight <= 0 && count <= 0) return;
+
+    prunePulseWave(nowSec);
+    const existing = pulseWaveMap.get(nowSec) || {
+      sec: nowSec,
+      connected: true,
+      ping: false,
+      events: 0,
+      intensity: 0,
+    };
+    existing.connected = true;
+    if (isPing) existing.ping = true;
+    existing.events += count;
+    existing.intensity += weight;
+    pulseWaveMap.set(nowSec, existing);
+    globalLastSignalSec = nowSec;
+    savePulseWaveToSession();
+
+    if (cfg.skipRender) return;
+    const pill = document.getElementById("fdaiGlobalLivePulse");
+    if (!pill || !globalLastPulse || globalLastPulse.measurement_status !== "measured" || globalPulseOffline) {
+      return;
+    }
+    const elapsed = nowMs - globalWaveLastRenderMs;
+    if (elapsed >= 120) {
+      globalWaveLastRenderMs = nowMs;
+      renderGlobalPulsePill();
+      if (weight > 0) triggerBeatFlash(pill, weight >= 1);
+    } else if (!globalWaveRenderQueued) {
+      globalWaveRenderQueued = true;
+      setTimeout(() => {
+        globalWaveRenderQueued = false;
+        globalWaveLastRenderMs = Date.now();
+        renderGlobalPulsePill();
+      }, 120);
+    }
+  }
+
+  function buildHeartbeatWavePath(anchorSec) {
+    const nowSec = Math.floor(Number(anchorSec) || Math.floor(Date.now() / 1000));
+    const startSec = nowSec - (PULSE_WAVE_BUCKETS - 1);
+    const usableW = PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2;
+    const step = usableW / PULSE_WAVE_BUCKETS;
+    const midY = PULSE_WAVE_MID_Y;
+
+    const observedSecs = [];
+    for (let s = startSec - PULSE_WAVE_BRIDGE_SEC; s <= nowSec; s += 1) {
+      const slot = pulseWaveMap.get(s);
+      if (slot && slot.connected) observedSecs.push(s);
+    }
+
+    const isStreamHealthy = Boolean(
+      globalLastPulse && globalLastPulse.measurement_status === "measured" && !globalPulseOffline
+    );
+    const latestObservedSec = observedSecs.length ? observedSecs[observedSecs.length - 1] : 0;
+
+    function isSlotConnected(sec) {
+      const slot = pulseWaveMap.get(sec);
+      if (slot) return Boolean(slot.connected);
+      if (!observedSecs.length) return false;
+      let prev = -1;
+      let next = -1;
+      for (let i = 0; i < observedSecs.length; i += 1) {
+        const obs = observedSecs[i];
+        if (obs < sec) prev = obs;
+        else if (obs > sec) {
+          next = obs;
+          break;
+        }
+      }
+      if (prev >= 0 && next >= 0 && (next - prev) <= PULSE_WAVE_BRIDGE_SEC) {
+        return true;
+      }
+      if (isStreamHealthy && prev >= 0 && (sec - prev) <= PULSE_WAVE_BRIDGE_SEC && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC) {
+        return true;
+      }
+      return false;
+    }
+
+    const slots = [];
+    for (let i = -1; i <= PULSE_WAVE_BUCKETS; i += 1) {
+      const sec = startSec + i;
+      const isFutureLead = i === PULSE_WAVE_BUCKETS;
+      const slot = isFutureLead ? null : pulseWaveMap.get(sec);
+      const connected = isFutureLead
+        ? Boolean(isStreamHealthy && latestObservedSec > 0 && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC)
+        : isSlotConnected(sec);
+      const intensity = slot ? Math.max(0, Number(slot.intensity) || 0) : 0;
+      const events = slot ? Math.max(0, Number(slot.events) || 0) : 0;
+      const ping = Boolean(slot && slot.ping);
+      slots.push({
+        i,
+        sec,
+        inViewport: i >= 0 && i < PULSE_WAVE_BUCKETS,
+        connected,
+        intensity,
+        events,
+        ping,
+        hasBeat: connected && !isFutureLead && (intensity > 0 || ping),
+        x0: PULSE_WAVE_PAD_X + i * step,
+        x1: PULSE_WAVE_PAD_X + (i + 1) * step,
+      });
+    }
+
+    const parts = [];
+    let penDown = false;
+    let cursorX = PULSE_WAVE_PAD_X - step;
+    let hasData = false;
+    let headX = PULSE_WAVE_PAD_X;
+    let headY = midY;
+    let recentEvents = 0;
+    let recentIntensity = 0;
+    let recentPings = 0;
+
+    for (let idx = 0; idx < slots.length; idx += 1) {
+      const s = slots[idx];
+      if (!s.connected) {
+        penDown = false;
+        continue;
+      }
+
+      if (s.inViewport) {
+        hasData = true;
+        if (s.events > 0) recentEvents += s.events;
+        if (s.intensity > 0) recentIntensity += s.intensity;
+        if (s.ping) recentPings += 1;
+      }
+
+      if (!penDown) {
+        parts.push("M " + formatSvgNum(s.x0) + " " + formatSvgNum(midY));
+        cursorX = s.x0;
+        penDown = true;
+      }
+
+      if (s.hasBeat) {
+        const xc = (s.x0 + s.x1) * 0.5;
+        const prevSlot = idx > 0 ? slots[idx - 1] : null;
+        const nextSlot = idx + 1 < slots.length ? slots[idx + 1] : null;
+        const canExpandL = Boolean(prevSlot && prevSlot.connected && !prevSlot.hasBeat);
+        const canExpandR = Boolean(nextSlot && nextSlot.connected && !nextSlot.hasBeat);
+        const halfL = canExpandL ? step * 0.88 : step * 0.48;
+        const halfR = canExpandR ? step * 0.88 : step * 0.48;
+        const minX = Math.max(PULSE_WAVE_PAD_X - step, cursorX);
+        const maxX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X + step, canExpandR ? nextSlot.x1 - step * 0.12 : s.x1);
+        const pStart = Math.max(minX, xc - halfL);
+        const pEnd = Math.max(pStart + 4.5, Math.min(maxX, xc + halfR));
+        const w = pEnd - pStart;
+
+        if (pStart > cursorX + 0.05) {
+          parts.push("L " + formatSvgNum(pStart) + " " + formatSvgNum(midY));
+        }
+
+        const isEvent = s.intensity > 0;
+        const rAmp = isEvent
+          ? Math.min(13.4, 9.8 + 1.65 * Math.log2(1 + s.intensity))
+          : 9.2;
+        const sDip = isEvent
+          ? Math.min(10.4, rAmp * 0.76)
+          : 5.4;
+        const qDip = Math.min(3.6, rAmp * 0.24);
+        const pWave = isEvent ? Math.min(2.2, 1.3 + rAmp * 0.06) : 1.4;
+        const tWave = isEvent ? Math.min(3.2, 1.8 + rAmp * 0.10) : 2.1;
+
+        parts.push(
+          "L " + formatSvgNum(pStart + w * 0.11) + " " + formatSvgNum(midY - pWave),
+          "L " + formatSvgNum(pStart + w * 0.22) + " " + formatSvgNum(midY),
+          "L " + formatSvgNum(pStart + w * 0.34) + " " + formatSvgNum(midY + qDip),
+          "L " + formatSvgNum(pStart + w * 0.48) + " " + formatSvgNum(midY - rAmp),
+          "L " + formatSvgNum(pStart + w * 0.62) + " " + formatSvgNum(midY + sDip),
+          "L " + formatSvgNum(pStart + w * 0.74) + " " + formatSvgNum(midY),
+          "L " + formatSvgNum(pStart + w * 0.87) + " " + formatSvgNum(midY - tWave),
+          "L " + formatSvgNum(pEnd) + " " + formatSvgNum(midY)
+        );
+        cursorX = pEnd;
+        if (s.inViewport) {
+          headX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X, Math.max(s.x1, pEnd));
+        }
+        if (s.x1 > cursorX + 0.05 && !(nextSlot && nextSlot.hasBeat)) {
+          parts.push("L " + formatSvgNum(s.x1) + " " + formatSvgNum(midY));
+          cursorX = s.x1;
+        }
+      } else {
+        const nextSlot = idx + 1 < slots.length ? slots[idx + 1] : null;
+        const targetX = (nextSlot && nextSlot.connected && nextSlot.hasBeat)
+          ? Math.max(cursorX, (nextSlot.x0 + nextSlot.x1) * 0.5 - step * 0.88)
+          : s.x1;
+        if (targetX > cursorX + 0.05) {
+          parts.push("L " + formatSvgNum(targetX) + " " + formatSvgNum(midY));
+          cursorX = targetX;
+        }
+        if (s.inViewport) {
+          headX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X, cursorX);
+        }
+      }
+
+      headY = midY;
+    }
+
+    if (hasData && isStreamHealthy && latestObservedSec > 0 && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC) {
+      headX = PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X;
+    }
+
+    return {
+      path: parts.join(" "),
+      headX,
+      headY,
+      hasData,
+      recentEvents: Math.round(recentEvents),
+      recentIntensity: Math.round(recentIntensity * 10) / 10,
+      recentPings,
+      lastConnectedSec: latestObservedSec,
+    };
+  }
 
   function formatAgeKo(rxMs) {
     if (!rxMs) return "연결 중";
@@ -344,18 +722,36 @@
   function createHeartbeatSvg() {
     const svg = document.createElementNS(HEARTBEAT_SVG_NS, "svg");
     svg.setAttribute("class", "fdai-heartbeat-svg");
-    svg.setAttribute("viewBox", "0 0 60 22");
-    svg.setAttribute("width", "58");
-    svg.setAttribute("height", "22");
+    svg.setAttribute("viewBox", "0 0 " + PULSE_WAVE_VB_W + " " + PULSE_WAVE_VB_H);
+    svg.setAttribute("width", String(PULSE_WAVE_VB_W));
+    svg.setAttribute("height", String(PULSE_WAVE_VB_H));
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
+
+    const defs = document.createElementNS(HEARTBEAT_SVG_NS, "defs");
+    const clip = document.createElementNS(HEARTBEAT_SVG_NS, "clipPath");
+    clip.setAttribute("id", "fdaiHbViewportClip");
+    const clipRect = document.createElementNS(HEARTBEAT_SVG_NS, "rect");
+    clipRect.setAttribute("x", String(PULSE_WAVE_PAD_X));
+    clipRect.setAttribute("y", "0");
+    clipRect.setAttribute("width", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2));
+    clipRect.setAttribute("height", String(PULSE_WAVE_VB_H));
+    clip.appendChild(clipRect);
+    defs.appendChild(clip);
 
     const base = document.createElementNS(HEARTBEAT_SVG_NS, "line");
     base.setAttribute("class", "fdai-heartbeat-baseline");
     base.setAttribute("x1", "0");
-    base.setAttribute("y1", "12");
-    base.setAttribute("x2", "60");
-    base.setAttribute("y2", "12");
+    base.setAttribute("y1", String(PULSE_WAVE_MID_Y));
+    base.setAttribute("x2", String(PULSE_WAVE_VB_W));
+    base.setAttribute("y2", String(PULSE_WAVE_MID_Y));
+
+    const traceGroup = document.createElementNS(HEARTBEAT_SVG_NS, "g");
+    traceGroup.setAttribute("class", "fdai-heartbeat-trace-group");
+    traceGroup.setAttribute("clip-path", "url(#fdaiHbViewportClip)");
+
+    const traceScroll = document.createElementNS(HEARTBEAT_SVG_NS, "g");
+    traceScroll.setAttribute("class", "fdai-heartbeat-trace-scroll");
 
     const traceBg = document.createElementNS(HEARTBEAT_SVG_NS, "path");
     traceBg.setAttribute("class", "fdai-heartbeat-trace-bg");
@@ -367,30 +763,149 @@
     trace.setAttribute("pathLength", "100");
     trace.setAttribute("d", HEARTBEAT_PATHS.connecting);
 
+    traceScroll.append(traceBg, trace);
+    traceGroup.appendChild(traceScroll);
+
+    const headHalo = document.createElementNS(HEARTBEAT_SVG_NS, "circle");
+    headHalo.setAttribute("class", "fdai-heartbeat-head-halo");
+    headHalo.setAttribute("cx", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X));
+    headHalo.setAttribute("cy", String(PULSE_WAVE_MID_Y));
+    headHalo.setAttribute("r", "4");
+    headHalo.setAttribute("hidden", "");
+
+    const head = document.createElementNS(HEARTBEAT_SVG_NS, "circle");
+    head.setAttribute("class", "fdai-heartbeat-head");
+    head.setAttribute("cx", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X));
+    head.setAttribute("cy", String(PULSE_WAVE_MID_Y));
+    head.setAttribute("r", "2.1");
+    head.setAttribute("hidden", "");
+
     const pauseGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
     pauseGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-pause");
-    pauseGlyph.setAttribute("d", "M 27.5 8 L 27.5 16 M 32.5 8 L 32.5 16");
+    pauseGlyph.setAttribute("d", "M 53.5 10 L 53.5 20 M 60.5 10 L 60.5 20");
 
     const offlineGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
     offlineGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-offline");
-    offlineGlyph.setAttribute("d", "M 27 9 L 33 15 M 33 9 L 27 15");
+    offlineGlyph.setAttribute("d", "M 52.5 10.5 L 61.5 19.5 M 61.5 10.5 L 52.5 19.5");
 
-    svg.append(base, traceBg, trace, pauseGlyph, offlineGlyph);
+    svg.append(defs, base, traceGroup, headHalo, head, pauseGlyph, offlineGlyph);
+    svg._hbRefs = { traceBg, trace, traceScroll, head, headHalo };
     return svg;
   }
 
-  function setHeartbeatWaveState(pill, state) {
+  function getHeartbeatRefs(pill) {
+    if (!pill) return null;
+    if (pill._hbRefs) return pill._hbRefs;
+    const svg = pill.querySelector(".fdai-heartbeat-svg");
+    if (svg && svg._hbRefs) {
+      pill._hbRefs = svg._hbRefs;
+      return pill._hbRefs;
+    }
+    const refs = {
+      traceBg: pill.querySelector(".fdai-heartbeat-trace-bg"),
+      trace: pill.querySelector(".fdai-heartbeat-trace"),
+      traceScroll: pill.querySelector(".fdai-heartbeat-trace-scroll"),
+      head: pill.querySelector(".fdai-heartbeat-head"),
+      headHalo: pill.querySelector(".fdai-heartbeat-head-halo"),
+    };
+    pill._hbRefs = refs;
+    return refs;
+  }
+
+  function stopHeartbeatScrollLoop() {
+    if (globalWaveRafId) {
+      try { window.cancelAnimationFrame(globalWaveRafId); } catch (_e) {}
+      globalWaveRafId = 0;
+    }
+  }
+
+  function canRunSmoothHeartbeatLoop() {
+    if (typeof window.requestAnimationFrame !== "function") return false;
+    if (document.visibilityState === "hidden") return false;
+    if (globalPulsePaused || !isLiveDataModeActive() || prefersReducedMotion()) return false;
+    if (!globalLastPulse || globalLastPulse.measurement_status !== "measured" || globalPulseOffline) return false;
+    return Boolean(document.getElementById("fdaiGlobalLivePulse"));
+  }
+
+  function stepHeartbeatScrollFrame(ts) {
+    globalWaveRafId = 0;
+    if (!canRunSmoothHeartbeatLoop()) return;
+    if (ts - globalWaveLastRafMs >= PULSE_WAVE_RAF_MIN_MS) {
+      globalWaveLastRafMs = ts;
+      const nowMs = Date.now();
+      const nowSec = Math.floor(nowMs / 1000);
+      if (nowSec !== globalWaveRenderedSec) {
+        globalWaveRenderedSec = nowSec;
+        renderGlobalPulsePill(nowSec);
+      }
+      const pill = document.getElementById("fdaiGlobalLivePulse");
+      const refs = getHeartbeatRefs(pill);
+      if (refs && refs.traceScroll) {
+        const frac = (nowMs - nowSec * 1000) / 1000;
+        const dx = -(frac * PULSE_WAVE_STEP);
+        refs.traceScroll.style.transform = "translate3d(" + dx.toFixed(2) + "px,0,0)";
+      }
+    }
+    if (canRunSmoothHeartbeatLoop()) {
+      globalWaveRafId = window.requestAnimationFrame(stepHeartbeatScrollFrame);
+    }
+  }
+
+  function syncHeartbeatScrollLoop() {
+    if (!canRunSmoothHeartbeatLoop()) {
+      stopHeartbeatScrollLoop();
+      return;
+    }
+    if (!globalWaveRafId) {
+      globalWaveLastRafMs = 0;
+      globalWaveRafId = window.requestAnimationFrame(stepHeartbeatScrollFrame);
+    }
+  }
+
+  function setHeartbeatWaveState(pill, state, waveSnapshot) {
     if (!pill) return;
     pill.classList.toggle("is-connecting", state === "connecting");
     pill.classList.toggle("is-paused", state === "paused");
     pill.classList.toggle("is-offline", state === "offline");
-    if (pill.dataset.hbState === state) return;
     pill.dataset.hbState = state;
-    const d = HEARTBEAT_PATHS[state] || HEARTBEAT_PATHS.live;
-    const traceBg = pill.querySelector(".fdai-heartbeat-trace-bg");
-    const trace = pill.querySelector(".fdai-heartbeat-trace");
-    if (traceBg) traceBg.setAttribute("d", d);
-    if (trace) trace.setAttribute("d", d);
+    const refs = getHeartbeatRefs(pill);
+    if (!refs) return;
+    const { traceBg, trace, traceScroll, head, headHalo } = refs;
+
+    if (state === "live") {
+      const pathStr = (waveSnapshot && waveSnapshot.path) || "";
+      if (pathStr) globalLastWavePath = pathStr;
+      if (traceBg) traceBg.setAttribute("d", pathStr);
+      if (trace) trace.setAttribute("d", pathStr);
+      if (traceScroll && prefersReducedMotion()) {
+        traceScroll.style.transform = "translate3d(0,0,0)";
+      }
+      const showHead = Boolean(waveSnapshot && waveSnapshot.hasData);
+      for (const dot of [head, headHalo]) {
+        if (!dot) continue;
+        if (showHead) {
+          dot.setAttribute("cx", formatSvgNum(waveSnapshot.headX));
+          dot.setAttribute("cy", formatSvgNum(waveSnapshot.headY));
+          dot.removeAttribute("hidden");
+        } else {
+          dot.setAttribute("hidden", "");
+        }
+      }
+      syncHeartbeatScrollLoop();
+      return;
+    }
+
+    stopHeartbeatScrollLoop();
+    if (head) head.setAttribute("hidden", "");
+    if (headHalo) headHalo.setAttribute("hidden", "");
+    if (traceScroll && state !== "paused") {
+      traceScroll.style.transform = "translate3d(0,0,0)";
+    }
+    const fallbackPath = state === "paused" && globalLastWavePath
+      ? globalLastWavePath
+      : (HEARTBEAT_PATHS[state] || HEARTBEAT_PATHS.connecting);
+    if (traceBg) traceBg.setAttribute("d", fallbackPath);
+    if (trace) trace.setAttribute("d", fallbackPath);
   }
 
   function ensureGlobalPulsePill() {
@@ -885,7 +1400,7 @@
     workflowName: humanizeWorkflowName,
   };
 
-  function renderGlobalPulsePill() {
+  function renderGlobalPulsePill(explicitSec) {
     const pill = ensureGlobalPulsePill();
     if (!pill) return;
     const lbl = document.getElementById("fdaiGlobalLivePulseLabel");
@@ -900,6 +1415,7 @@
       return !active || active.getAttribute("data-data-mode") === "live";
     };
     if (!isLive()) {
+      stopHeartbeatScrollLoop();
       pill.hidden = true;
       return;
     }
@@ -939,7 +1455,7 @@
       refreshTip();
       return;
     }
-    const measured = globalLastPulse.measurement_status === "measured";
+    const measured = globalLastPulse.measurement_status === "measured" && !globalPulseOffline;
     if (!measured) {
       setHeartbeatWaveState(pill, "offline");
       if (deltaDot) deltaDot.hidden = true;
@@ -958,13 +1474,23 @@
       refreshTip();
       return;
     }
-    setHeartbeatWaveState(pill, "live");
+    const anchorSec = prefersReducedMotion() && globalLastSignalSec
+      ? globalLastSignalSec
+      : (explicitSec || Math.floor(Date.now() / 1000));
+    globalWaveRenderedSec = anchorSec;
+    const wave = buildHeartbeatWavePath(anchorSec);
+    setHeartbeatWaveState(pill, "live", wave);
     const seq = globalLastPulse.audit_latest_seq || 0;
     const age = formatAgeKo(globalLastPulseRxAt);
-    const delta = globalLastPulse.delta_audit || 0;
-    if (deltaDot) deltaDot.hidden = !(delta > 0);
+    const deltaAudit = Math.max(0, Number(globalLastPulse.delta_audit) || 0);
+    const deltaWm = Math.max(0, Number(globalLastPulse.delta_watermark) || 0);
+    const delta = deltaAudit + deltaWm;
+    if (deltaDot) deltaDot.hidden = !(delta > 0 || wave.recentEvents > 0);
     const deltaTxt = delta > 0 ? (" · 새 기록 +" + delta + "건") : "";
-    const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt;
+    const recentSseTxt = wave.recentEvents > 0
+      ? (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE " + wave.recentEvents.toLocaleString() + "건")
+      : (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE 0건(연결 핑 정상)");
+    const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt + recentSseTxt;
     if (lbl) lbl.textContent = sr;
     pill.setAttribute("aria-label", sr);
     const lat = globalLastPulse.db_latency_ms != null ? (globalLastPulse.db_latency_ms + "ms") : "—";
@@ -976,7 +1502,7 @@
     pill.setAttribute("data-ut-val", age + " 갱신");
     pill.setAttribute(
       "data-ut-body",
-      age + "에 갱신되었습니다" + deltaTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
+      age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
     );
     pill.setAttribute("data-ut-meta", "원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개");
     pill.setAttribute("data-ut-tone", "live");
@@ -984,6 +1510,7 @@
   }
 
   function stopGlobalLivePulse() {
+    stopHeartbeatScrollLoop();
     if (globalPulseEs) {
       try { globalPulseEs.close(); } catch (_e) {}
       globalPulseEs = null;
@@ -991,6 +1518,10 @@
     if (globalAgeTimer) {
       clearInterval(globalAgeTimer);
       globalAgeTimer = null;
+    }
+    if (globalBeatTimer) {
+      clearTimeout(globalBeatTimer);
+      globalBeatTimer = null;
     }
   }
 
@@ -1014,12 +1545,28 @@
           const payload = JSON.parse(ev.data);
           globalLastPulse = payload;
           globalLastPulseRxAt = Date.now();
+          globalPulseErrorCount = 0;
+          globalPulseOffline = false;
+          const isMeasured = payload && payload.measurement_status === "measured";
+          const deltaAudit = Math.max(0, Number(payload && payload.delta_audit) || 0);
+          const deltaWm = Math.max(0, Number(payload && payload.delta_watermark) || 0);
+          const deltaTotal = deltaAudit + deltaWm;
+          if (isMeasured) {
+            recordSseSignal({
+              weight: deltaTotal,
+              count: deltaTotal,
+              isPing: true,
+              source: "global-pulse",
+              kind: "pulse",
+              skipRender: true,
+            });
+          } else {
+            markPulseDisconnected(Math.floor(Date.now() / 1000));
+          }
           renderGlobalPulsePill();
           const pill = document.getElementById("fdaiGlobalLivePulse");
-          if (pill) {
-            pill.classList.add("is-beat");
-            triggerShimmerClass(pill, "fdai-shimmer-pulse", 1150);
-            setTimeout(() => { pill.classList.remove("is-beat"); }, 360);
+          if (pill && isMeasured) {
+            triggerBeatFlash(pill, deltaTotal > 0);
           }
           window.dispatchEvent(new CustomEvent("fdai:live-pulse", { detail: payload }));
           for (const cb of pulseListeners) {
@@ -1028,11 +1575,20 @@
         } catch (_parseErr) {}
       });
       es.onerror = () => {
+        globalPulseErrorCount += 1;
+        if (es.readyState === EventSource.CLOSED || globalPulseErrorCount >= 2) {
+          globalPulseOffline = true;
+          markPulseDisconnected(Math.floor(Date.now() / 1000));
+        }
         renderGlobalPulsePill();
       };
       globalPulseEs = es;
       if (!globalAgeTimer) {
-        globalAgeTimer = setInterval(renderGlobalPulsePill, 1000);
+        globalAgeTimer = setInterval(() => {
+          if (globalWaveRafId) return;
+          if (document.visibilityState === "hidden") return;
+          renderGlobalPulsePill();
+        }, 1000);
       }
     } catch (_err) {}
   }
@@ -1104,7 +1660,7 @@
     { id: "s27", priority: "info", badge: "이벤트 버스", tone: "auto", text: "권한이 수반되는 에이전트 협업은 직접 함수 호출 없이 스키마 검증된 이벤트 버스 pub/sub으로만 전달됩니다.", href: "/agents/agent-activity", linkText: "에이전트 활동" },
     { id: "s28", priority: "info", badge: "운영 성과", tone: "live", text: "자동 처리율·평균 인지 시간·안전 준수 추이는 운영 성과 화면에서 기간별로 비교할 수 있습니다.", href: "/overview/operating-outcomes", linkText: "운영 성과" },
     { id: "s29", priority: "info", badge: "영역별 현황", tone: "auto", text: "복원력(SRE)·변경 안전·비용 거버넌스·보안 4개 영역의 통합 상태는 영역별 현황에서 한눈에 확인할 수 있습니다.", href: "/overview/verticals", linkText: "영역별 현황" },
-    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권고사항을 어드바이저 허브에서 검토하세요.", href: "/advisor/overview", linkText: "어드바이저" },
+    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권고사항을 어드바이저 허브에서 검토하세요.", href: "/governance/rules?framework=adv-waf", linkText: "어드바이저" },
     { id: "s31", priority: "info", badge: "규칙 카탈로그", tone: "auto", text: "모든 정책 규칙은 조건·위험 등급·롤백 경로와 함께 버전 관리되며 규칙 카탈로그에서 즉시 조회할 수 있습니다.", href: "/governance/rules", linkText: "규칙 카탈로그" },
     { id: "s32", priority: "info", badge: "아키텍처 맵", tone: "auto", text: "서비스 간 의존 관계와 네트워크·데이터 계층 토폴로지는 아키텍처 맵에서 확대·탐색할 수 있습니다.", href: "/governance/architecture", linkText: "아키텍처 맵" },
     { id: "s33", priority: "info", badge: "스코프 경계", tone: "sec", text: "허용된 구독·리소스 그룹 경계 밖의 리소스는 읽기·변경 대상에서 자동 차단됩니다.", href: "/governance/scope", linkText: "스코프 설정" },
@@ -1741,6 +2297,14 @@
       hydrateGlobalSubscriptionSelects().catch(() => {});
       startGlobalLivePulse();
     });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        stopHeartbeatScrollLoop();
+      } else {
+        renderGlobalPulsePill();
+        syncHeartbeatScrollLoop();
+      }
+    });
     window.addEventListener("beforeunload", stopGlobalLivePulse);
     window.addEventListener("pagehide", stopGlobalLivePulse);
   }
@@ -1761,6 +2325,8 @@
     hydratePanel,
     hydrateGlobalSubscriptionSelects,
     onPulse,
+    recordSseSignal,
+    getPulseWaveSnapshot: () => buildHeartbeatWavePath(Math.floor(Date.now() / 1000)),
     getLastPulse: () => globalLastPulse,
     isPulsePaused: () => globalPulsePaused,
     renderSafeTableRows,

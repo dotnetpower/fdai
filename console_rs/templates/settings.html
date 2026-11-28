@@ -421,8 +421,40 @@
     .sl-icon-pair { display: inline-flex; align-items: flex-start; gap: 9px; min-width: 0; }
     .sl-icon-pair > div { min-width: 0; overflow-wrap: anywhere; }
     .sl-az-ico { width: 20px; height: 20px; margin-top: 2px; object-fit: contain; flex: 0 0 auto; }
-    .sl-inline-confirm { display: inline-flex; align-items: center; gap: 6px; }
+    .sl-inline-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
     .sl-inline-confirm[hidden] { display: none; }
+    .sl-action-confirm { display: grid; flex-basis: 100%; width: 100%; padding: 12px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm); font-size: 13px; }
+    .sl-action-confirm p { margin: 0; overflow-wrap: anywhere; }
+    .sl-action-confirm .toolbar-inline { justify-content: flex-start; flex-wrap: wrap; }
+    body[data-domain="settings_labs"] .page-head,
+    .settings-body .card-head,
+    .settings-body .dirty-bar,
+    #slMemoryConfirmModal .card-head,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-inline-head {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+    body[data-domain="settings_labs"] .page-head-copy,
+    .settings-body .card-head > *,
+    body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-inline-head > * {
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .settings-body .card-head > div,
+    .settings-body .card-head > .card-title { width: 100%; }
+    body[data-domain="settings_labs"] .page-head-actions,
+    .settings-body .card-head > .toolbar-inline,
+    .settings-body .dirty-bar > .toolbar-inline {
+      width: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+    .settings-body button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    .settings-body .cs-code-block { min-width: 0; max-width: 100%; }
+    .settings-body .cs-code-pre, .settings-body .cs-code-pre code { font-size: 12px; }
     .sl-url-code {
       font-family: var(--cs-font-mono);
       font-size: 12.5px;
@@ -731,6 +763,7 @@
                     <div class="toolbar-inline">
                       <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsBtn">계정 기본값 복원</button>
                       <span class="sl-inline-confirm" id="slGeneralDefaultsConfirm" hidden>
+                        <span>영향 범위: 계정 설정 입력값만 기본값으로 채웁니다. 서버에는 저장하지 않습니다.</span>
                         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slGeneralDefaultsYesBtn">기본값 적용 확인</button>
                         <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsNoBtn">취소</button>
                       </span>
@@ -790,7 +823,7 @@
                   </div>
                   <div class="toolbar-inline">
                     <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>변경 저장</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>계정 설정 저장 요청</button>
                   </div>
                 </div>
               </div>
@@ -1028,7 +1061,7 @@
                   </div>
                   <div class="toolbar-inline">
                     <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>변경 저장</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>모델 설정 저장 요청</button>
                   </div>
                 </div>
               </div>
@@ -1106,6 +1139,7 @@
                         <button type="button" class="cs-btn cs-btn-sm" id="slFormatJsonBtn">JSON 정렬</button>
                       </div>
                       <textarea class="sl-textarea" id="slRuntimeJson" aria-label="리소스 가용성 탐지 정책 JSON" aria-describedby="slJsonStatus" data-sl-control data-initial-value='{"enabled": true, "window_sec": 120, "max_blast_radius": 3}'>{"enabled": true, "window_sec": 120, "max_blast_radius": 3}</textarea>
+                      <div id="slRuntimeJsonPreview" aria-label="정책 JSON 읽기 전용 미리보기"></div>
                     </div>
                   </details>
                 </div>
@@ -1130,7 +1164,7 @@
                   </div>
                   <div class="toolbar-inline">
                     <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>정책 리비전 저장</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>정책 리비전 저장 요청</button>
                   </div>
                 </div>
               </div>
@@ -1601,7 +1635,7 @@ dev_gateway_executor_iam_group = "operator"
                       <div class="insp-title">관리자 직접 승인 단계 (비밀값 미수집)</div>
                       <div class="wb-item-sub">1. Azure 포털 권한 동의 · Teams 관리 센터 앱 허용</div>
                       <div class="toolbar-inline" style="margin-top:4px">
-                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1PlanBtn">연동 계획 요청</button>
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1PlanBtn">연동 계획 채팅 질문</button>
                         <button type="button" class="cs-btn cs-btn-sm" id="slA1TestBtn">승인 연결 확인</button>
                       </div>
                     </div>
@@ -1682,7 +1716,7 @@ Action boundary: Notification only (approval required in Console)</pre>
                     <p class="card-desc">변경 시 새로 업로드하는 런북·PDF 문서의 텍스트 추출 엔진과 외부 전송 여부가 결정됩니다.</p>
                     <fieldset class="sl-fieldset">
                       <legend class="sl-sr-only">문서 OCR 공급자 선택</legend>
-                      <label class="sl-radio-card is-selected"><input type="radio" name="slOcrProvider" value="local_python" checked data-sl-control data-initial-checked="true"><div><strong>로컬 Python OCR (기본 · 외부 전송 없음)</strong><div class="wb-item-sub" id="slOcrLocalSub">한국어+영어 인식 준비 완료 · 평균 지연 1.2초</div></div></label>
+                      <label class="sl-radio-card is-selected"><input type="radio" name="slOcrProvider" value="local_rust" checked data-sl-control data-initial-checked="true"><div><strong>Rust OCR (기본 · 외부 전송 없음)</strong><div class="wb-item-sub" id="slOcrLocalSub">한국어+영어 인식 준비 완료 · Pure-Rust + Tesseract</div></div></label>
                       <label class="sl-radio-card"><input type="radio" name="slOcrProvider" value="azure_doc_intel" data-sl-control data-initial-checked="false"><div><strong>Azure Document Intelligence</strong><div class="wb-item-sub" id="slOcrAzureSub">리소스 상태: 미생성 · 전환 시 보호 계획 승인이 필요합니다.</div></div></label>
                     </fieldset>
                   </div>
@@ -1695,7 +1729,7 @@ Action boundary: Notification only (approval required in Console)</pre>
                   </div>
                   <div class="toolbar-inline">
                     <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>변경 저장</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>연동 설정 저장 요청</button>
                   </div>
                 </div>
               </div>
@@ -1829,7 +1863,7 @@ Action boundary: Notification only (approval required in Console)</pre>
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
                     <input type="search" class="cs-input search-input" id="slMemorySearch" style="width:100%" placeholder="범위 참조 또는 메모 내용 검색..." aria-label="운영 메모 검색">
                   </div>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn">초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn">필터 초기화</button>
                   <span class="cell-muted sl-count-meta" id="slMemoryCount">표시: 4 / 4건</span>
                 </div>
                 <div class="settings-group" id="slMemoryList">
@@ -1965,6 +1999,142 @@ Action boundary: Notification only (approval required in Console)</pre>
     ]);
     const THEME_STORAGE_KEY = ["fdai", "mockup", "theme"].join("-");
 
+    function enhanceSettingsCode(root = document) {
+      const api = window.fdaiCodeHighlight;
+      if (!api) return;
+      root.querySelectorAll(".settings-body pre, #fdaiFloatDrawer pre").forEach((pre) => {
+        if (pre.closest(".cs-code-block") && pre.querySelector("code")) return;
+        const source = pre.textContent || "";
+        const lang = pre.id === "slIamAzureTfPreview" ? "hcl" : (pre.getAttribute("data-settings-code-lang") || "");
+        if (pre.closest(".cs-code-block")) {
+          const code = document.createElement("code");
+          pre.replaceChildren(code);
+          api.paint(code, source, lang);
+        } else {
+          const block = api.createBlock(source, lang, { copyable: false });
+          block.querySelector("pre").id = pre.id;
+          block.querySelector("pre").setAttribute("data-settings-code-lang", lang);
+          pre.replaceWith(block);
+        }
+      });
+      const json = document.getElementById("slRuntimeJson");
+      const preview = document.getElementById("slRuntimeJsonPreview");
+      if (json && preview) {
+        const code = preview.querySelector("code");
+        if (code) api.paint(code, json.value, "json");
+        else preview.replaceChildren(api.createBlock(json.value, "json", { title: "읽기 전용 정책 미리보기", copyable: false }));
+      }
+    }
+
+    const SETTINGS_ACTION_HELP = [
+      ["[data-sl-save]", "서버 저장 요청", "현재 패널의 설정을 서버에 제출합니다. 영속 저장 여부는 응답으로 확인하며 읽기 전용 검증은 저장 완료가 아닙니다."],
+      ["[data-sl-reset]", "입력 변경 취소", "현재 패널의 저장하지 않은 입력값을 마지막으로 불러온 값으로 되돌립니다. 서버 설정은 변경하지 않습니다."],
+      ["[data-sl-theme], [data-sl-browser-pref]", "브라우저 로컬 설정", "이 브라우저의 표시 환경만 저장합니다. 계정 설정이나 서버 정책은 변경하지 않습니다."],
+      ["#slGeneralDefaultsBtn, #slGeneralDefaultsYesBtn", "계정 설정 기본값 입력", "2단계 확인 후 계정 설정 입력값을 기본값으로 채웁니다. 별도의 서버 저장 요청 전에는 반영되지 않습니다."],
+      ["#slCopyT2DraftBtn, #slIamAzureCopyBtn", "읽기 전용 초안 복사", "클립보드에 초안만 복사합니다. 설정 저장, Terraform 실행 또는 Azure 권한 변경은 하지 않습니다."],
+      ["#slDiagCopyBtn", "마스킹된 진단 요약 복사", "시크릿과 DSN을 제외한 진단 요약을 클립보드에 복사합니다. 시스템 상태는 변경하지 않습니다."],
+      ["#slValidateT2Btn", "T2 정책 검증", "선택한 모델 조합의 서버 안전 규칙을 검사합니다. 모델 호출이나 배포 변경은 하지 않습니다."],
+      ["#slIamAzureSaveBtn", "Azure IAM 초안 저장 요청", "권한 그룹 초안을 검사하고 허용된 경우 감사 기록과 함께 저장합니다. Azure 권한은 직접 변경하지 않습니다."],
+      ["#slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn", "IAM 기록 저장 요청", "입력한 대상과 범위에 대한 역할, 담당자 또는 권한 요청 기록을 서버에 제출합니다. 서버 권한 검증은 그대로 적용됩니다."],
+      ["[data-iam-decide]", "권한 요청 검토 결정", "선택한 권한 요청만 승인 제안하거나 반려합니다. 확인 후 서버에 제출하며 공급자 권한 반영은 별도로 검증해야 합니다."],
+      ["[data-mem-del-ask], [data-mem-del-yes]", "선택한 메모 삭제 요청", "2단계 확인 후 선택한 운영 메모의 삭제 요청을 제출합니다. 다른 메모와 원본 운영 근거는 대상이 아닙니다."],
+      ["[data-mem-extend]", "선택한 메모 기한 연장 요청", "선택한 운영 메모의 보존 기한을 14일 연장하도록 요청합니다. 실제 기한은 다시 불러온 기록으로 확인합니다."],
+      ["#slMemoryResetBtn, #slCollectorResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
+      ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", "연결 안전 경계 검사", "입력한 연결의 안전 경계를 검사합니다. 원격 전송 미측정과 경계 검증 결과를 구분하며 연결 성공을 추정하지 않습니다."],
+      ["#slA1PlanBtn", "승인 연결 계획 질문", "채팅에 보호 계획 작성 요청을 넣습니다. 승인 채널을 활성화하거나 서버에 계획을 저장하지 않습니다."],
+      ["#slFormatJsonBtn", "정책 JSON 입력 정렬", "입력한 JSON의 형식을 정렬합니다. 정책 리비전은 저장하지 않습니다."],
+      ["[data-sl-switch]", "저장 전 설정 입력", "현재 패널의 입력값만 바꿉니다. 별도의 저장 요청과 서버 검증 전에는 계정 또는 운영 정책에 반영하지 않습니다."],
+      ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
+      ["[data-sl-mask-toggle]", "마스킹된 연동 주소 표시", "서버가 제공한 표시용 주소를 잠시 보여 주거나 숨깁니다. 시크릿을 조회하거나 연결 설정을 저장하지 않습니다."],
+      ["[data-email-preview-mode]", "알림 미리보기 표시 형식", "현재 화면의 알림 미리보기를 HTML 또는 텍스트로 전환합니다. 이메일을 발송하지 않습니다."],
+      ["[data-sl-nav], [data-iam-subtab], #slCollectorMoreBtn", "화면 탐색", "설정 패널, 하위 탭 또는 조회 목록의 표시만 바꿉니다. 저장된 설정은 변경하지 않습니다."],
+      ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
+      ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
+      ["#slDiscardAndGoBtn", "입력 변경 취소 후 이동", "현재 패널에서 저장하지 않은 입력값을 되돌린 뒤 선택한 패널로 이동합니다. 서버 설정은 변경하지 않습니다."],
+    ];
+
+    function annotateSettingsActions(root = document) {
+      SETTINGS_ACTION_HELP.forEach(([selector, title, body]) => {
+        root.querySelectorAll(selector).forEach((button) => {
+          button.setAttribute("data-ut-title", title);
+          button.setAttribute("data-ut-body", body);
+          button.setAttribute("data-ut-tone", "neutral");
+        });
+      });
+      root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend], #slIamUserResetBtn, #slGeneralDefaultsBtn, #slIamAzureSaveBtn").forEach((button) => {
+        if (button.getAttribute("aria-busy") === "true") return;
+        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = "연결 경계 검사";
+        else if (button.hasAttribute("data-mem-extend")) button.textContent = "기한 연장 요청 (+14일)";
+        else if (button.id === "slIamUserResetBtn") button.textContent = "필터 초기화";
+        else if (button.id === "slGeneralDefaultsBtn") button.textContent = "계정 기본값 채우기";
+        else if (button.id === "slIamAzureSaveBtn") button.textContent = "IAM 초안 저장 요청";
+      });
+    }
+
+    const confirmedSettingsActions = new WeakSet();
+    let cancelSettingsConfirmation = null;
+    function requestSettingsConfirmation(button) {
+      cancelSettingsConfirmation?.();
+      const box = document.createElement("div");
+      box.className = "sl-inline-confirm sl-action-confirm";
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "설정 변경 영향 확인");
+      const text = document.createElement("p");
+      const row = button.closest("[data-iam-req], [data-mem-row]");
+      const panel = button.closest("[data-panel-id]");
+      text.textContent = `영향 범위: ${row?.getAttribute("data-iam-req") || row?.getAttribute("data-mem-id") || panel?.getAttribute("data-panel-title") || "현재 설정"} · ${button.getAttribute("data-ut-body")}`;
+      const tools = document.createElement("div");
+      tools.className = "toolbar-inline";
+      const yes = document.createElement("button");
+      yes.type = "button";
+      yes.className = "cs-btn cs-btn-sm cs-btn-accent";
+      yes.textContent = "영향 확인 후 요청";
+      const no = document.createElement("button");
+      no.type = "button";
+      no.className = "cs-btn cs-btn-sm";
+      no.textContent = "취소";
+      const close = (restoreFocus = false) => {
+        box.remove();
+        button.hidden = false;
+        cancelSettingsConfirmation = null;
+        if (restoreFocus) button.focus();
+      };
+      cancelSettingsConfirmation = close;
+      no.addEventListener("click", () => close(true));
+      yes.addEventListener("click", () => {
+        close();
+        if (!button.isConnected || button.disabled) {
+          toast("입력 상태가 바뀌었습니다. 값을 확인한 뒤 다시 요청하세요.");
+          return;
+        }
+        confirmedSettingsActions.add(button);
+        button.click();
+      });
+      tools.append(yes, no);
+      box.append(text, tools);
+      button.after(box);
+      button.hidden = true;
+      yes.focus();
+    }
+
+    document.addEventListener("click", (ev) => {
+      const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
+      if (!button || button.disabled) return;
+      if (confirmedSettingsActions.has(button)) {
+        confirmedSettingsActions.delete(button);
+        return;
+      }
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      annotateSettingsActions();
+      requestSettingsConfirmation(button);
+    }, true);
+    document.addEventListener("input", () => cancelSettingsConfirmation?.());
+    document.addEventListener("change", () => cancelSettingsConfirmation?.());
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && cancelSettingsConfirmation) cancelSettingsConfirmation(true);
+    });
+
     function renderStatusBadge(container, tone, label, tipTitle, tipBody) {
       if (!container) return;
       const span = document.createElement("span");
@@ -2007,9 +2177,16 @@ Action boundary: Notification only (approval required in Console)</pre>
       btn.disabled = true;
       try {
         return await fn();
+      } catch (_err) {
+        console.error("Settings action failed before completion.");
+        toast("요청을 완료하지 못했습니다. 입력값은 유지됩니다. 연결 상태를 확인한 뒤 다시 시도하세요.");
       } finally {
         btn.setAttribute("aria-busy", "false");
-        if (!wasDisabled) btn.disabled = false;
+        if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) btn.disabled = false;
+        const form = btn.closest("[data-sl-form-panel]");
+        if (form && btn.hasAttribute("data-sl-save")) evaluateFormPanel(form);
+        enhanceSettingsCode();
+        annotateSettingsActions();
       }
     }
 
@@ -2120,7 +2297,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function callSettingsApi(path, method, payload, extraOpts) {
       try {
         const upper = (method || "GET").toUpperCase();
-        const signal = extraOpts?.signal || (upper === "GET" ? activePanelFetchSignal : null);
+        const signal = extraOpts?.signal || (upper === "GET" && extraOpts?.noPanelAbort !== true ? activePanelFetchSignal : null);
         // Use shared in-flight deduplication & 1.5s cache for un-aborted GET calls when available
         if (upper === "GET" && !signal && !extraOpts?.bypassCache && window.fdaiV4Live && typeof window.fdaiV4Live.fetchJsonSafe === "function") {
           const data = await window.fdaiV4Live.fetchJsonSafe(path);
@@ -2333,8 +2510,8 @@ Action boundary: Notification only (approval required in Console)</pre>
       },
       ocrProvider(raw) {
         const s = String(raw || "").trim().toLowerCase();
-        if (s === "local_python") return "로컬 문서 추출기";
-        if (s === "azure_doc_intel") return "Azure 문서 인텔리전스";
+        if (s === "local_rust" || s === "local_python") return "Rust OCR";
+        if (s === "azure_doc_intel" || s === "azure_document_intelligence") return "Azure Document Intelligence";
         return s ? raw : "미수집";
       },
       scope(raw) {
@@ -2799,9 +2976,17 @@ Action boundary: Notification only (approval required in Console)</pre>
       else body.prepend(banner);
     }
 
-    function copyTextWithFeedback(btn, text, toastMsg) {
-      if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).catch(() => {});
+    async function copyTextWithFeedback(btn, text, toastMsg) {
+      if (!navigator.clipboard?.writeText) {
+        toast("이 브라우저에서는 클립보드를 사용할 수 없습니다. 복사할 내용을 직접 선택하세요.");
+        return false;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (_err) {
+        console.warn("Settings clipboard write was denied.");
+        toast("복사하지 못했습니다. 클립보드 권한을 확인한 뒤 다시 시도하세요.");
+        return false;
       }
       if (btn) {
         if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent || "";
@@ -2813,6 +2998,7 @@ Action boundary: Notification only (approval required in Console)</pre>
         }, 1800);
       }
       if (toastMsg) toast(toastMsg);
+      return true;
     }
 
     const IAM_SUBTAB_STORAGE_KEY = "fdai-settings-iam-subtab";
@@ -3092,6 +3278,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     }
 
     function activateLocalPanel(pid) {
+      cancelSettingsConfirmation?.();
       if (LAB_IDS.has(pid)) {
         routeToLabs(pid);
         return pid;
@@ -3382,7 +3569,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       }
       el.textContent = parts.length > 0
         ? `변경 요약: ${parts.join(" · ")}`
-        : "자율성 프로필 또는 승인 만료 시간 변경은 전체 운영 제어 루프에 영향을 미칩니다.";
+        : "현재 자율성 프로필과 승인 만료 시간도 함께 저장합니다. 고영향 설정이 포함되면 명시적인 확인이 필요합니다.";
     }
 
     function syncNavDirtyIndicator(panelKey, isDirty) {
@@ -3401,6 +3588,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     }
 
     function evaluateFormPanel(panel) {
+      if (panel.getAttribute("data-sl-form-panel") === "settings-runtime") enhanceSettingsCode();
       let dirtyCount = 0;
       let highImpactDirty = false;
       let invalid = false;
@@ -3519,13 +3707,20 @@ Action boundary: Notification only (approval required in Console)</pre>
       syncReadonlyPills();
 
       if (panel.getAttribute("data-sl-requires-risk-ack") === "true") {
+        const profile = document.getElementById("slAutonomyProfile")?.value;
+        const expiry = document.getElementById("slApprovalExpiry")?.value;
+        if (dirtyCount > 0 && profile && expiry) {
+          highImpactDirty = highImpactDirty
+            || !["multi-operator-shadow", "standard-shadow"].includes(profile)
+            || Number(expiry) !== 15;
+        }
         const riskBox = document.getElementById("slRuntimeRiskBox");
         const ack = document.getElementById("slRuntimeRiskAck");
         if (riskBox) riskBox.hidden = !highImpactDirty;
         if (!highImpactDirty && ack) ack.checked = false;
-        if (saveBtn) saveBtn.disabled = invalid || (highImpactDirty && !ack?.checked);
+        if (saveBtn) saveBtn.disabled = dirtyCount === 0 || invalid || (highImpactDirty && !ack?.checked);
       } else if (saveBtn) {
-        saveBtn.disabled = invalid;
+        saveBtn.disabled = dirtyCount === 0 || invalid;
       }
     }
 
@@ -3745,7 +3940,7 @@ Action boundary: Notification only (approval required in Console)</pre>
             toast(errMsg);
             return;
           }
-          commitPanelInitials(panel);
+          if (res.data?.persisted_upstream || res.data?.persisted) commitPanelInitials(panel);
           const suffix = res.data?.persisted_upstream
             ? "서버 반영 완료"
             : (res.data?.persisted ? "PostgreSQL 감사 저장 완료" : "검증 통과 (읽기 전용 보호 모드)");
@@ -3757,9 +3952,11 @@ Action boundary: Notification only (approval required in Console)</pre>
             narrator_deployment: document.getElementById("slNarratorSelect")?.value || "auto",
             deterministic_first: document.getElementById("slDeterministicFirstSwitch")?.getAttribute("aria-checked") === "true"
           };
-          if (isT2PairDirty()) {
-            payload.t2_primary = document.getElementById("slT2Primary")?.value || "";
-            payload.t2_secondary = document.getElementById("slT2Secondary")?.value || "";
+          const primary = document.getElementById("slT2Primary")?.value || "";
+          const secondary = document.getElementById("slT2Secondary")?.value || "";
+          if (isT2PairDirty() || (primary && secondary)) {
+            payload.t2_primary = primary;
+            payload.t2_secondary = secondary;
           }
           const res = await callSettingsApi("/api/v4/settings/models", "PATCH", payload);
           if (!res.ok) {
@@ -3768,7 +3965,7 @@ Action boundary: Notification only (approval required in Console)</pre>
             toast(errMsg);
             return;
           }
-          commitPanelInitials(panel);
+          if (res.data?.persisted) commitPanelInitials(panel);
           const suffix = res.data?.persisted
             ? "PostgreSQL 감사 저장 완료"
             : "안전 규칙 검증 통과 (읽기 전용 보호 · PR 초안 전용)";
@@ -3777,7 +3974,12 @@ Action boundary: Notification only (approval required in Console)</pre>
         }
         if (panelKey === "settings-runtime") {
           let policyObj = {};
-          try { policyObj = JSON.parse(document.getElementById("slRuntimeJson")?.value || "{}"); } catch (_e) { return; }
+          try {
+            policyObj = JSON.parse(document.getElementById("slRuntimeJson")?.value || "{}");
+          } catch (_e) {
+            toast("정책 JSON 형식을 확인하세요. 저장 요청을 보내지 않았습니다.");
+            return;
+          }
           const payload = {
             autonomy_profile: document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow",
             approval_expiry_min: Number(document.getElementById("slApprovalExpiry")?.value || 15),
@@ -3786,6 +3988,8 @@ Action boundary: Notification only (approval required in Console)</pre>
             availability_policy: policyObj,
             risk_acknowledged: Boolean(document.getElementById("slRuntimeRiskAck")?.checked)
           };
+          const revision = panel.getAttribute("data-runtime-revision");
+          if (revision !== null) payload.revision = Number(revision);
           const res = await callSettingsApi("/api/v4/settings/runtime", "PATCH", payload);
           if (!res.ok) {
             const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
@@ -3793,7 +3997,7 @@ Action boundary: Notification only (approval required in Console)</pre>
             toast(errMsg);
             return;
           }
-          commitPanelInitials(panel);
+          if (res.data?.persisted_upstream || res.data?.persisted) commitPanelInitials(panel);
           const suffix = res.data?.persisted_upstream
             ? "정책 리비전 반영 완료"
             : (res.data?.persisted ? "PostgreSQL 정책 리비전 저장 완료" : "불변식·위험확인 검증 통과 (읽기 전용 보호)");
@@ -3802,7 +4006,7 @@ Action boundary: Notification only (approval required in Console)</pre>
         }
         if (panelKey === "settings-integrations") {
           const emailMode = document.querySelector('input[name="slEmailMode"]:checked')?.value || "login";
-          const ocrProvider = document.querySelector('input[name="slOcrProvider"]:checked')?.value || "local_python";
+          const ocrProvider = document.querySelector('input[name="slOcrProvider"]:checked')?.value || "local_rust";
           const payload = {
             email_mode: emailMode,
             custom_email: emailMode === "custom" ? (document.getElementById("slCustomEmailInput")?.value || "").trim() : undefined,
@@ -3815,13 +4019,12 @@ Action boundary: Notification only (approval required in Console)</pre>
             toast(errMsg);
             return;
           }
-          commitPanelInitials(panel);
+          if (res.data?.persisted) commitPanelInitials(panel);
           const suffix = res.data?.persisted ? "PostgreSQL 저장 완료" : "검증 통과 (시크릿 미노출 · 읽기 전용 보호)";
           toast(`${label} ${suffix} · ${nowTime()}`);
           return;
         }
-        commitPanelInitials(panel);
-        toast(`${label} 저장 완료 · ${nowTime()}`);
+        toast(`${label} 저장 경로가 등록되어 있지 않습니다. 요청을 보내지 않았습니다.`);
         } finally {
           panel.setAttribute("aria-busy", "false");
         }
@@ -4083,12 +4286,19 @@ Action boundary: Notification only (approval required in Console)</pre>
           toast(`권한 결정 차단 (${res.status}): ${res.data?.message || "정책 위반"}`);
           return;
         }
+        if (isLiveMode() && !res.data?.persisted) {
+          toast("권한 결정 검증만 통과했습니다. 읽기 전용 모드에서는 결정 기록을 저장하지 않습니다.");
+          return;
+        }
         const badge = box?.querySelector("[data-iam-req-badge]");
         if (badge) {
           badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
-          badge.textContent = decision === "approve" ? "승인 제안 완료 (공급자 반영 별도 확인)" : "반려됨";
+          badge.textContent = decision === "approve" ? "승인 제안 기록 (공급자 반영 별도 확인)" : "반려 결정 기록";
         }
-        box?.querySelectorAll("[data-iam-decide]").forEach((b) => { b.disabled = true; });
+        box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
+          b.setAttribute("data-sl-action-complete", "true");
+          b.disabled = true;
+        });
         const pend = document.getElementById("slIamPendingCount");
         if (pend && !isLiveMode()) pend.textContent = "대기 1건";
         toast(`${reqId} ${decision === "approve" ? "승인 제안이 기록" : "반려 처리"}되었습니다.`);
@@ -4145,9 +4355,11 @@ Action boundary: Notification only (approval required in Console)</pre>
       });
     });
     document.getElementById("slA1PlanBtn")?.addEventListener("click", () => {
-      const b = document.getElementById("slA1StateBadge");
-      setBadgeElement(b, "human", "보호 계획 요청됨");
-      toast("Teams A1 양방향 승인 보호 계획이 요청되었습니다.");
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        toast("채팅을 사용할 수 없습니다. 승인 연결 상태는 변경하지 않았습니다.");
+        return;
+      }
+      window.fdaiOpenChatWithPrompt("현재 설정의 Teams A1 양방향 승인 연결을 위한 보호 계획 초안을 작성해 주세요. 승인과 실행을 분리하고, 서명 검증과 영향 범위를 명시하세요. 설정 변경은 실행하지 마세요.");
     });
     const a1TestBtn = document.getElementById("slA1TestBtn");
     a1TestBtn?.addEventListener("click", () => runWithSubmitLock(a1TestBtn, async () => {
@@ -4155,6 +4367,10 @@ Action boundary: Notification only (approval required in Console)</pre>
         channel: "Microsoft Teams A1 Approval",
         boundary: "a1_approval_callback"
       });
+      if (!res.ok) {
+        toast(`Teams A1 승인 경계 점검 실패 (${res.status || "연결 오류"})`);
+        return;
+      }
       const detail = res.data?.delivery_status === "verified_boundary"
         ? "원격 경계 검증 완료"
         : "SSRF·권한 경계 확인 완료 (원격 전송 미측정)";
@@ -4301,7 +4517,8 @@ Action boundary: Notification only (approval required in Console)</pre>
       } finally {
         if (diagBody) diagBody.setAttribute("aria-busy", "false");
       }
-      if (!isLiveMode() || seq !== diagProbeSeq || res.aborted) return;
+      if (res?.aborted) return null;
+      if (!isLiveMode() || seq !== diagProbeSeq) return null;
       if (!res.ok || !res.data) {
         lastDiagnosticsPayload = null;
         renderDiagnosticsUnmeasured("진단 API 미연결 (미수집)");
@@ -4595,6 +4812,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (s) s.value = "all";
       if (q) q.value = "";
       filterMemory();
+      toast("검색어와 범위 필터를 초기화했습니다. 저장된 메모는 변경하지 않았습니다.");
     });
 
     // Event delegation so both server-hydrated and initial memory rows work identically.
@@ -4603,19 +4821,22 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (extendBtn) {
         runWithSubmitLock(extendBtn, async () => {
           const row = extendBtn.closest("[data-mem-row]");
-          const memId = row?.getAttribute("data-mem-id") || "om-1";
+          const memId = row?.getAttribute("data-mem-id");
+          if (!memId) {
+            toast("운영 메모 식별자가 없습니다. 요청을 보내지 않았습니다.");
+            return;
+          }
           const res = await callSettingsApi("/api/v4/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
           if (!res.ok) {
             toast(`운영 메모 연장 실패 (${res.status})`);
             return;
           }
-          const curAttr = row?.getAttribute("data-mem-days");
-          const curDays = curAttr !== null && curAttr !== "" && Number.isFinite(Number(curAttr)) ? Number(curAttr) : 0;
-          const next = curDays + 14;
-          row?.setAttribute("data-mem-days", String(next));
-          const exp = row?.querySelector("[data-mem-expiry]");
-          if (exp) exp.textContent = `만료 ${next}일 남음`;
-          toast(`운영 메모(${memId}) 만료 기한이 ${next}일로 연장되었습니다.`);
+          if (!res.data?.persisted) {
+            toast("메모 연장 검증만 통과했습니다. 보존 기한은 변경하지 않았습니다.");
+            return;
+          }
+          await hydrateMemoryPanel();
+          toast("메모 연장 요청을 기록했습니다. 실제 기한은 다시 불러온 메모에서 확인하세요.");
         });
         return;
       }
@@ -4623,7 +4844,16 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (delAskBtn) {
         delAskBtn.hidden = true;
         const c = delAskBtn.parentElement?.querySelector("[data-mem-del-confirm]");
-        if (c) c.hidden = false;
+        if (c) {
+          if (!c.querySelector("[data-mem-delete-impact]")) {
+            const scope = document.createElement("span");
+            scope.setAttribute("data-mem-delete-impact", "");
+            scope.textContent = `영향 범위: 운영 메모 ${delAskBtn.closest("[data-mem-row]")?.getAttribute("data-mem-id") || "식별자 없음"}만 삭제 요청합니다. 원본 운영 근거는 보존합니다.`;
+            c.prepend(scope);
+          }
+          c.hidden = false;
+          c.querySelector("[data-mem-del-yes]")?.focus();
+        }
         return;
       }
       const delNoBtn = ev.target?.closest?.("[data-mem-del-no]");
@@ -4638,15 +4868,22 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (delYesBtn) {
         runWithSubmitLock(delYesBtn, async () => {
           const row = delYesBtn.closest("[data-mem-row]");
-          const memId = row?.getAttribute("data-mem-id") || "om-1";
+          const memId = row?.getAttribute("data-mem-id");
+          if (!memId) {
+            toast("운영 메모 식별자가 없습니다. 삭제 요청을 보내지 않았습니다.");
+            return;
+          }
           const res = await callSettingsApi("/api/v4/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
           if (!res.ok) {
             toast(`운영 메모 삭제 실패 (${res.status})`);
             return;
           }
-          row?.remove();
-          filterMemory();
-          toast(`선택한 운영 메모(${memId})가 2단계 확인 후 삭제되었습니다.`);
+          if (!res.data?.persisted) {
+            toast("메모 삭제 검증만 통과했습니다. 저장된 메모는 삭제하지 않았습니다.");
+            return;
+          }
+          await hydrateMemoryPanel();
+          toast("선택한 메모의 삭제 요청을 기록했습니다. 실제 삭제 여부는 다시 불러온 기록으로 확인하세요.");
         });
       }
     });
@@ -5146,6 +5383,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function hydrateGeneralPanel() {
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/general", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderGeneralUnmeasured(res.data?.reason || "서버 미연결");
@@ -5186,6 +5424,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function hydrateEnvironmentPanel() {
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/environment", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderEnvironmentUnmeasured(res.data?.reason || "데이터 소스 미연결");
@@ -5352,6 +5591,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function hydrateModelsPanel() {
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/models", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderModelsUnmeasured(res.data?.reason || "모델 카탈로그 미연결");
@@ -5372,6 +5612,8 @@ Action boundary: Notification only (approval required in Console)</pre>
       const narSel = document.getElementById("slNarratorSelect");
       if (!isFormPanelDirty("settings-models") && narSel) {
         const cands = Array.isArray(d.narrator?.candidates) ? d.narrator.candidates : [];
+        const savedNarrator = typeof savedModelPrefs?.narrator_deployment === "string"
+          ? savedModelPrefs.narrator_deployment : null;
         if (cands.length > 0) {
           const items = [{ value: "auto", label: "자동 (가장 빠른 정상 배포)" }];
           cands.forEach((c) => {
@@ -5380,10 +5622,17 @@ Action boundary: Notification only (approval required in Console)</pre>
               items.push({ value: String(c.deployment), label: `${c.deployment} (${stLabel})` });
             }
           });
-          const eff = savedModelPrefs?.narrator_deployment
-            ? String(savedModelPrefs.narrator_deployment)
+          const eff = savedNarrator !== null
+            ? savedNarrator
             : (d.narrator?.effective ? String(d.narrator.effective) : "auto");
+          if (savedNarrator && !items.some((item) => item.value === savedNarrator)) {
+            items.push({ value: savedNarrator, label: `${savedNarrator} (저장된 초안 · 배포 상태 미확인)` });
+          }
           replaceSelectOptions(narSel, items, eff);
+        } else if (savedNarrator) {
+          replaceSelectOptions(narSel, [
+            { value: savedNarrator, label: `${savedNarrator} (저장된 초안 · 배포 상태 미확인)` }
+          ], savedNarrator);
         } else {
           replaceSelectOptions(narSel, [{ value: "", label: "수집된 내레이터 후보 없음" }], "");
         }
@@ -5398,7 +5647,7 @@ Action boundary: Notification only (approval required in Console)</pre>
             label: `${entry.publisher || "Unknown"} · ${entry.family}`
           };
         };
-        const buildT2Opts = (candList, activeEntry, emptyLabel, allowEmpty) => {
+        const buildT2Opts = (candList, activeEntry, emptyLabel, allowEmpty, savedValue) => {
           const map = new Map();
           if (allowEmpty) map.set("", emptyLabel);
           if (activeEntry) {
@@ -5411,6 +5660,11 @@ Action boundary: Notification only (approval required in Console)</pre>
               if (sp && !map.has(sp.value)) map.set(sp.value, sp.label);
             });
           }
+          if (typeof savedValue === "string" && !map.has(savedValue)) {
+            map.set(savedValue, savedValue
+              ? `${savedValue} (저장된 초안 · 활성화 아님)`
+              : "저장된 초안 · 독립 검증기 미할당");
+          }
           if (map.size === 0) map.set("", emptyLabel);
           return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
         };
@@ -5420,12 +5674,14 @@ Action boundary: Notification only (approval required in Console)</pre>
           policy.primary_candidates,
           policy.active_primary,
           "미구성 (T2 주 추론 모델 후보 없음)",
-          !activePrimary
+          !activePrimary,
+          savedModelPrefs?.t2_primary
         );
         replaceSelectOptions(
           document.getElementById("slT2Primary"),
           primaryOpts,
-          activePrimary ? activePrimary.value : ""
+          typeof savedModelPrefs?.t2_primary === "string"
+            ? savedModelPrefs.t2_primary : (activePrimary ? activePrimary.value : "")
         );
 
         const activeSecondary = formatSpec(policy.active_secondary);
@@ -5433,12 +5689,14 @@ Action boundary: Notification only (approval required in Console)</pre>
           policy.secondary_candidates,
           policy.active_secondary,
           "미구성 (독립 교차 검증기 미할당)",
-          !activeSecondary
+          !activeSecondary,
+          savedModelPrefs?.t2_secondary
         );
         replaceSelectOptions(
           document.getElementById("slT2Secondary"),
           secondaryOpts,
-          activeSecondary ? activeSecondary.value : ""
+          typeof savedModelPrefs?.t2_secondary === "string"
+            ? savedModelPrefs.t2_secondary : (activeSecondary ? activeSecondary.value : "")
         );
       }
       const tbody = document.getElementById("slModelsCatalogBody");
@@ -5531,6 +5789,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function hydrateRuntimePanel() {
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/runtime", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderRuntimeUnmeasured(res.data?.reason || "정책 저장소 미연결");
@@ -5555,7 +5814,14 @@ Action boundary: Notification only (approval required in Console)</pre>
         setControlInitial(document.getElementById("slRuntimeJson"), "{}");
       }
       const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
-      if (panel) evaluateFormPanel(panel);
+      if (panel) {
+        if (Number.isSafeInteger(d.revision) && d.revision >= 0) {
+          panel.setAttribute("data-runtime-revision", String(d.revision));
+        } else {
+          panel.removeAttribute("data-runtime-revision");
+        }
+        evaluateFormPanel(panel);
+      }
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
       return res.data;
     }
@@ -5563,6 +5829,7 @@ Action boundary: Notification only (approval required in Console)</pre>
     async function hydrateIamPanel() {
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/iam", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderIamUnmeasured(res.data?.reason || "IAM 데이터 미연결");
@@ -5964,6 +6231,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
       const res = await callSettingsApi("/api/v4/settings/integrations", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderIntegrationsUnmeasured(res.data?.reason || "연동 상태 미연결");
@@ -6141,11 +6409,14 @@ Action boundary: Notification only (approval required in Console)</pre>
       const ocrLocalSub = document.getElementById("slOcrLocalSub");
       if (ocrLocalSub) {
         if (ocr && typeof ocr === "object") {
-          const readyTxt = ocr.local_python_available === true ? "사용 가능" : (ocr.local_python_available === false ? "미설치" : "미측정");
-          const koTxt = ocr.korean_enabled === true ? "한국어 지원 활성" : (ocr.korean_enabled === false ? "한국어 비활성" : "언어 상태 미측정");
-          ocrLocalSub.textContent = `PostgreSQL 실측: ${readyTxt} · ${koTxt} · 외부 전송 없음`;
+          const isAvail = ocr.local_rust_available ?? ocr.available;
+          const readyTxt = isAvail === true ? "사용 가능" : (isAvail === false ? "미설치" : "미측정");
+          const koTxt = ocr.korean_enabled === true ? "한국어+영어 지원" : (ocr.korean_enabled === false ? "한국어 비활성" : "언어 상태 미측정");
+          const verTxt = ocr.engine_version ? ` · ${ocr.engine_version}` : "";
+          const pdfTxt = ocr.pdf_rasterizer ? ` · PDF(${ocr.pdf_rasterizer})` : "";
+          ocrLocalSub.textContent = `Rust OCR 실측: ${readyTxt} · ${koTxt}${verTxt}${pdfTxt} · 외부 전송 없음`;
         } else {
-          ocrLocalSub.textContent = "미측정 (로컬 OCR 상태 미수집)";
+          ocrLocalSub.textContent = "미측정 (Rust OCR 상태 미수집)";
         }
       }
       const ocrAzureSub = document.getElementById("slOcrAzureSub");
@@ -6170,7 +6441,15 @@ Action boundary: Notification only (approval required in Console)</pre>
           syncCustomEmailVisibility();
         }
         setControlInitial(document.getElementById("slCustomEmailInput"), prefs?.custom_email || "");
-        const effectiveOcr = prefs?.ocr_provider || (ocr?.effective_provider === "azure_doc_intel" ? "azure_doc_intel" : "local_python");
+        const rawPrefOcr = String(prefs?.ocr_provider || "").trim().toLowerCase();
+        const rawEffOcr = String(ocr?.effective_provider || "").trim().toLowerCase();
+        const effectiveOcr = (rawPrefOcr === "azure_doc_intel" || rawPrefOcr === "azure_document_intelligence")
+          ? "azure_doc_intel"
+          : (rawPrefOcr === "local_rust" || rawPrefOcr === "local_python")
+            ? "local_rust"
+            : (rawEffOcr === "azure_doc_intel" || rawEffOcr === "azure_document_intelligence")
+              ? "azure_doc_intel"
+              : "local_rust";
         document.querySelectorAll('input[name="slOcrProvider"]').forEach((r) => {
           const on = r.value === effectiveOcr;
           r.checked = on;
@@ -6187,6 +6466,7 @@ Action boundary: Notification only (approval required in Console)</pre>
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
       const res = await callSettingsApi("/api/v4/settings/memory", "GET");
+      if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res)) {
         renderMemoryUnmeasured(res.data?.reason || "메모 저장소 미연결");
@@ -6518,7 +6798,6 @@ Action boundary: Notification only (approval required in Console)</pre>
       panelAbortControllers.set(pid, ctrl);
 
       const job = (async () => {
-        const prevSignal = activePanelFetchSignal;
         activePanelFetchSignal = ctrl.signal;
         const panelBody = document.querySelector(`.panel-view[data-panel-id="${pid}"] .settings-body`);
         if (panelBody) panelBody.setAttribute("aria-busy", "true");
@@ -6541,14 +6820,16 @@ Action boundary: Notification only (approval required in Console)</pre>
             reapplySelectedHighlight();
           }
         } finally {
-          if (panelBody) panelBody.setAttribute("aria-busy", "false");
+          enhanceSettingsCode();
+          annotateSettingsActions();
           if (activePanelFetchSignal === ctrl.signal) {
-            activePanelFetchSignal = prevSignal;
+            activePanelFetchSignal = null;
           }
           if (panelAbortControllers.get(pid) === ctrl) {
+            if (panelBody) panelBody.setAttribute("aria-busy", "false");
             panelAbortControllers.delete(pid);
           }
-          panelHydrateInflight.delete(pid);
+          if (panelHydrateInflight.get(pid) === job) panelHydrateInflight.delete(pid);
         }
       })();
       panelHydrateInflight.set(pid, job);
@@ -6707,7 +6988,8 @@ Action boundary: Notification only (approval required in Console)</pre>
         bar.hidden = true;
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/summary", "GET");
+      const res = await callSettingsApi("/api/v4/settings/summary", "GET", undefined, { noPanelAbort: true });
+      if (res?.aborted || !isLiveMode()) return;
       const badge = document.getElementById("slLiveBoundaryBadge");
       const text = document.getElementById("slLiveBoundaryText");
       if (!res.ok || !res.data) {
@@ -6858,10 +7140,12 @@ Action boundary: Notification only (approval required in Console)</pre>
         `dev_gateway_executor_iam_group = "${dg}"`,
         scopeLine,
       ].join("\n");
+      enhanceSettingsCode();
     }
 
     async function hydrateAzureIamGroups() {
       const res = await callSettingsApi("/api/v4/settings/iam/azure-groups", "GET");
+      if (res?.aborted || !isLiveMode()) return null;
       const payload = res?.data?.azure_iam_groups;
       if (!payload || !payload.catalog_valid) return;
       const badge = document.getElementById("slIamAzureGroupBadge");
@@ -7190,6 +7474,8 @@ Action boundary: Notification only (approval required in Console)</pre>
       const initialSubtab = getIamSubtabFromUrl();
       if (resolved === "settings-iam" && initialSubtab) activateIamSubtab(initialSubtab, { skipPersist: true });
       window.setTimeout(() => {
+        enhanceSettingsCode();
+        annotateSettingsActions();
         syncScopeChrome();
         syncLiveBoundaryBar().catch(() => {});
         if (isLiveMode()) {

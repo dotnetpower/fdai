@@ -1,4 +1,4 @@
-//! Release Hub Stencils, FDAI Console v4 (8 domains / 65 panels) alignment, feature flags, and decisions.
+//! Release Hub Stencils, FDAI Console v4 (8 domains / 68 panels) alignment, feature flags, and decisions.
 
 use crate::hub_state::{
     canonical_json_bytes, is_hex_len, is_valid_semver, sha256_hex, CatalogError,
@@ -81,7 +81,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "verticals", path: "/overview/verticals", group: "overview", label: "Vertical outcomes", label_ko: "영역별 성과", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.2"] },
     PanelSpec { id: "cost-governance", path: "/overview/cost-governance", group: "overview", label: "Cost governance", label_ko: "비용 거버넌스", locked: false, workloads: &[], loops: &["cost-governance"], addons: &[], features: &["F09.1", "F09.2"] },
     PanelSpec { id: "llm-cost", path: "/overview/llm-cost", group: "overview", label: "AI model cost", label_ko: "AI 모델 비용", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F09.1"] },
-    // 2. Operations (운영 — 18 panels)
+    // 2. Operations (운영 — 20 panels)
     PanelSpec { id: "live", path: "/operations/live", group: "operations", label: "Live monitoring", label_ko: "실시간 모니터링", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F03.1"] },
     PanelSpec { id: "gpu", path: "/operations/gpu", group: "operations", label: "GPU status", label_ko: "GPU 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.3"] },
     PanelSpec { id: "incidents", path: "/operations/incidents", group: "operations", label: "Incident response", label_ko: "장애 대응", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.1", "F08.1"] },
@@ -99,6 +99,8 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "background-tasks", path: "/operations/background-tasks", group: "operations", label: "Background tasks", label_ko: "백그라운드 작업", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.1"] },
     PanelSpec { id: "scheduled-continuations", path: "/operations/scheduled-continuations", group: "operations", label: "Scheduled follow-ups", label_ko: "예약된 후속 점검", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.1"] },
     PanelSpec { id: "provision", path: "/operations/provision", group: "operations", label: "Deployment management", label_ko: "배포 관리", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F15.1"] },
+    PanelSpec { id: "change-requests", path: "/operations/change-requests", group: "operations", label: "Change requests", label_ko: "변경 요청 관리", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F06.1", "F07.1"] },
+    PanelSpec { id: "change-calendar", path: "/operations/change-calendar", group: "operations", label: "Change calendar & freeze", label_ko: "변경 캘린더 · 프리즈", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F06.1"] },
     PanelSpec { id: "onboarding", path: "/operations/onboarding", group: "operations", label: "Initial setup", label_ko: "초기 설정", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
     // 3. Agents (에이전트 — 6 panels)
     PanelSpec { id: "agents", path: "/agents", group: "agents", label: "Agent fleet", label_ko: "에이전트 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1"] },
@@ -107,7 +109,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "agent-activity", path: "/agents/agent-activity", group: "agents", label: "Agent activity log", label_ko: "에이전트 작업 이력", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.1"] },
     PanelSpec { id: "skills", path: "/agents/skills", group: "agents", label: "Agent tools (Skills)", label_ko: "에이전트 도구(스킬)", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F07.1"] },
     PanelSpec { id: "capabilities", path: "/agents/capabilities", group: "agents", label: "Supported capabilities", label_ko: "지원 기능 목록", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F07.1"] },
-    // 4. Governance & Knowledge (거버넌스 · 지식 — 13 panels)
+    // 4. Governance & Knowledge (거버넌스 · 지식 — 14 panels)
     PanelSpec { id: "rules", path: "/governance/rules", group: "governance", label: "Operating rules", label_ko: "운영 규칙", locked: false, workloads: &[], loops: &["anomaly-analyzer"], addons: &[], features: &["F04.1"] },
     PanelSpec { id: "trust-routing", path: "/governance/trust-routing", group: "governance", label: "Auto & AI routing ratio", label_ko: "자동 · AI 처리 비율", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F05.1"] },
     PanelSpec { id: "ontology", path: "/governance/ontology", group: "governance", label: "Ontology", label_ko: "온톨로지", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.2"] },
@@ -115,6 +117,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "architecture", path: "/governance/architecture", group: "governance", label: "System architecture", label_ko: "시스템 구성도", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.2"] },
     PanelSpec { id: "blast-radius", path: "/governance/blast-radius", group: "governance", label: "Change impact analysis", label_ko: "변경 영향 분석", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F06.1"] },
     PanelSpec { id: "promotion-gates", path: "/governance/promotion-gates", group: "governance", label: "Automation promotion gates", label_ko: "자동화 적용 심사", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F06.2"] },
+    PanelSpec { id: "change-policies", path: "/governance/change-policies", group: "governance", label: "Change policies & catalog", label_ko: "변경 정책 · 표준 카탈로그", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F06.1", "F06.2"] },
     PanelSpec { id: "workflow-builder", path: "/governance/workflow-builder", group: "governance", label: "Automation builder", label_ko: "자동화 편집기", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
     PanelSpec { id: "knowledge", path: "/governance/knowledge", group: "governance", label: "Knowledge management", label_ko: "지식 관리", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
     PanelSpec { id: "github", path: "/governance/github", group: "governance", label: "GitHub integration", label_ko: "GitHub 연동", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
@@ -440,7 +443,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             title: "Full Enterprise: Complete Platform, Knowledge & FinOps",
             title_ko: "엔터프라이즈 에디션: 지식베이스·FinOps·코드보안 전체 통합",
             desc: "Enables all workloads, document ingestion, cost governance, code security, and assurance twin.",
-            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 전체 65개 Console v4 메뉴를 활성화합니다.",
+            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 전체 68개 Console v4 메뉴를 활성화합니다.",
             topo: "full-enterprise",
             workloads: ALL_WORKLOADS,
             jobs: ALL_JOBS,
@@ -886,7 +889,7 @@ mod tests {
             .iter()
             .map(|p| (p.group, p.id.to_string()))
             .collect();
-        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v4 8 domains / 65 panels");
+        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v4 8 domains / 68 panels");
 
         let shell_js = fs::read_to_string(root.join("console_rs/assets/js/fdai-console-shell.js"))
             .expect("fdai-console-shell.js");
@@ -921,7 +924,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 65);
+        assert_eq!(panels.len(), 68);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -945,7 +948,7 @@ mod tests {
             vec![
                 ("lite-observe-alert", 17),
                 ("standard-sre", 47),
-                ("full-enterprise", 65),
+                ("full-enterprise", 68),
             ]
         );
     }

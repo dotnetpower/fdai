@@ -644,34 +644,82 @@
     }
     .fdai-heartbeat-indicator {
       appearance: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
-      width: 74px; height: 32px; padding: 0 7px;
+      width: 124px; height: 32px; padding: 0 5px;
       border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm);
       background: var(--cs-card); color: var(--cs-text); cursor: pointer;
       transition: background 120ms ease, border-color 140ms ease, box-shadow 140ms ease;
     }
     .fdai-heartbeat-indicator:hover { background: var(--cs-shade); border-color: var(--cs-hairline-strong); }
     .fdai-heartbeat-indicator:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
-    .fdai-heartbeat-svg { width: 58px; height: 22px; display: block; overflow: visible; pointer-events: none; }
-    .fdai-heartbeat-baseline { stroke: var(--cs-hairline); stroke-width: 1; }
+    .fdai-heartbeat-svg { width: 114px; height: 28px; display: block; overflow: visible; pointer-events: none; }
+    .fdai-heartbeat-indicator:not(.is-connecting):not(.is-paused):not(.is-offline) .fdai-heartbeat-trace-group {
+      -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+      mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+    }
+    .fdai-heartbeat-baseline { stroke: var(--cs-hairline); stroke-width: 1; stroke-dasharray: 2 3; }
     .fdai-heartbeat-trace-bg {
-      fill: none; stroke: var(--sig-live); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.22;
+      fill: none; stroke: var(--sig-live); stroke-width: 4.0; stroke-linecap: round; stroke-linejoin: round; opacity: 0.16;
     }
     .fdai-heartbeat-trace {
-      fill: none; stroke: var(--sig-live); stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
-      stroke-dasharray: 34 66; stroke-dashoffset: 100; animation: fdaiHeartbeatSweep 2.4s linear infinite;
+      fill: none; stroke: var(--sig-live); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: none; stroke-dashoffset: 0; animation: none;
+    }
+    .fdai-heartbeat-head-halo { fill: var(--sig-live); opacity: 0.22; }
+    .fdai-heartbeat-head { fill: var(--sig-live); opacity: 0.98; }
+    .fdai-heartbeat-delta-dot {
+      position: absolute; top: 4px; right: 4px; width: 5px; height: 5px;
+      border-radius: 50%; background: var(--sig-live); pointer-events: none;
     }
     .fdai-heartbeat-glyph { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
     .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.24; stroke-dasharray: 3 3; }
-    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: 22 78; opacity: 0.72; animation-duration: 2.8s; }
-    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.28; }
-    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.62; animation: none; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: 22 78; stroke-dashoffset: 100; opacity: 0.72; animation: fdaiHeartbeatSweep 2.4s linear infinite; }
+    .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-head { opacity: 0; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace-bg { stroke: var(--cs-text-soft); opacity: 0.22; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace { stroke: var(--cs-text-soft); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.48; animation: none; }
+    .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-head { opacity: 0; }
     .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-glyph-pause { stroke: var(--cs-text-soft); opacity: 0.92; }
     .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace-bg { stroke: var(--sig-sre); opacity: 0.24; }
     .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-trace { stroke: var(--sig-sre); stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0.88; animation: none; }
+    .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-head { opacity: 0; }
     .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-glyph-offline { stroke: var(--sig-sre); opacity: 0.96; }
     @media (prefers-reduced-motion: reduce) {
       .fdai-heartbeat-trace { animation: none !important; stroke-dasharray: none !important; stroke-dashoffset: 0 !important; }
     }
+    /* Shared Drawer 2-Row Full-Width Header, 2-Step Safe Confirm & Code Highlighting */
+    .adv-drawer-head { padding: 14px 18px; background: var(--cs-card); display: flex; flex-direction: column; gap: 10px; }
+    .adv-drawer-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; }
+    .adv-drawer-badges { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .adv-drawer-close-btn { flex: 0 0 auto; white-space: nowrap; }
+    .adv-drawer-title-block { width: 100%; min-width: 0; }
+    .adv-drawer-title-block h2 { margin: 0; font-size: 16px; line-height: 1.38; word-break: keep-all; }
+    .adv-drawer-sub { font-size: 12px; color: var(--cs-text-soft); margin-top: 4px; line-height: 1.45; }
+    .adv-drawer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; width: 100%; }
+    .adv-drawer-actions-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .adv-inline-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+    .adv-inline-confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .adv-inline-confirm-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ed-hl { --hl-ink: var(--cs-text); --hl-com: #5c6470; --hl-str: #0b7a5e; --hl-num: #a8520c; --hl-kw: #6b3fc0; --hl-op: #a02a5c; --hl-field: #1c5cb8; --hl-fn: #0c6f86; --hl-punct: #667085; color: var(--hl-ink); font-variant-ligatures: none; }
+    :root[data-theme="dark"] .ed-hl { --hl-com: #94a0b2; --hl-str: #7fdcb6; --hl-num: #f0b46a; --hl-kw: #c3a6ff; --hl-op: #ff9cbf; --hl-field: #8db9ff; --hl-fn: #72d5e6; --hl-punct: #98a2b3; }
+    .ed-hl .hl-com { color: var(--hl-com); font-style: italic; }
+    .ed-hl .hl-str, .ed-hl .hl-val { color: var(--hl-str); }
+    .ed-hl .hl-num, .ed-hl .hl-bool { color: var(--hl-num); }
+    .ed-hl .hl-kw { color: var(--hl-kw); font-weight: 600; }
+    .ed-hl .hl-op { color: var(--hl-op); }
+    .ed-hl .hl-field, .ed-hl .hl-key { color: var(--hl-field); }
+    .ed-hl .hl-fn { color: var(--hl-fn); }
+    .ed-hl .hl-punct { color: var(--hl-punct); }
+    .ed-lang { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); color: var(--cs-text-soft); font: 600 11.5px/1 var(--cs-font-mono); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+    .ed-lang::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cs-text-faint); }
+    .ed-lang[data-lang="bicep"]::before, .ed-lang[data-lang="iql"]::before { background: #1c5cb8; }
+    .ed-lang[data-lang="json"]::before { background: #a8520c; }
+    .ed-lang[data-lang="rego"]::before { background: #6b3fc0; }
+    .ed-lang[data-lang="bash"]::before { background: #0b7a5e; }
+    .cs-code-block { border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card-subtle); overflow: hidden; min-width: 0; }
+    .cs-code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--cs-hairline); background: var(--cs-card); min-height: 32px; }
+    .cs-code-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+    .cs-code-title { font-size: 12px; font-weight: 600; color: var(--cs-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cs-code-copy { flex: 0 0 auto; height: 24px; padding: 0 8px; font-size: 12px; }
+    .cs-code-pre { margin: 0; padding: 10px 12px; overflow: auto; max-height: 240px; font-family: var(--cs-font-mono); font-size: 12px; line-height: 1.62; white-space: pre; color: var(--hl-ink); background: transparent; }
 
     /* Segmented State Switcher */
     .seg-group {
@@ -1216,24 +1264,30 @@
                 <div class="specimen-title"><span>실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)</span><span class="specimen-src">fdai-console-shared.css · fdai-console-live.js</span></div>
                 <div class="pill-row" style="gap:18px;align-items:flex-start;">
                   <div class="hb-specimen-item">
-                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 2초 전에 갱신되었습니다 · 최근 24초 SSE 0건" data-ut-title="실시간 연결됨" data-ut-val="2초 전 갱신" data-ut-body="2초 전에 갱신되었습니다 · 최근 24초 SSE 0건(연결 핑 정상) · 관측 리소스 2,213개" data-ut-meta="원장 #86641 · DB 응답 61ms · 클릭 시 일시정지/재개" data-ut-tone="live">
-                      <svg class="fdai-heartbeat-svg" viewBox="0 0 68 22" width="66" height="22" aria-hidden="true" focusable="false">
-                        <line class="fdai-heartbeat-baseline" x1="0" y1="11" x2="68" y2="11"></line>
-                        <path class="fdai-heartbeat-trace-bg" d="M 1 11 L 12 11 L 13.2 9.2 L 14 12 L 15 11 L 26 11 L 27.2 9.2 L 28 12 L 29 11 L 40 11 L 41.2 9.2 L 42 12 L 43 11 L 54 11 L 55.2 9.2 L 56 12 L 57 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-trace" d="M 1 11 L 12 11 L 13.2 9.2 L 14 12 L 15 11 L 26 11 L 27.2 9.2 L 28 12 L 29 11 L 40 11 L 41.2 9.2 L 42 12 L 43 11 L 54 11 L 55.2 9.2 L 56 12 L 57 11 L 67 11"></path>
-                        <circle class="fdai-heartbeat-head" cx="67" cy="11" r="1.6"></circle>
+                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 2초 전에 갱신되었습니다 · 최근 12초 SSE 0건" data-ut-title="실시간 연결됨" data-ut-val="2초 전 갱신" data-ut-body="2초 전에 갱신되었습니다 · 최근 12초 SSE 0건(연결 핑 정상) · 관측 리소스 2,213개" data-ut-meta="원장 #86641 · DB 응답 61ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <g class="fdai-heartbeat-trace-group">
+                          <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                          <path class="fdai-heartbeat-trace" d="M 2 15 L 14 15 L 15.8 13.6 L 17.6 15 L 19.5 17.2 L 21.8 5.8 L 24.1 20.4 L 26 15 L 28.1 12.9 L 30.2 15 L 50.5 15 L 52.3 13.6 L 54.1 15 L 56.0 17.2 L 58.3 5.8 L 60.6 20.4 L 62.5 15 L 64.6 12.9 L 66.7 15 L 87 15 L 88.8 13.6 L 90.6 15 L 92.5 17.2 L 94.8 5.8 L 97.1 20.4 L 99 15 L 101.1 12.9 L 103.2 15 L 112 15"></path>
+                        </g>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
                       </svg>
                       <span class="cs-sr-only">실시간 연결됨 · 2초 전에 갱신되었습니다</span>
                     </button>
                     <span class="hb-specimen-cap">실시간 · 대기 핑</span>
                   </div>
                   <div class="hb-specimen-item">
-                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 방금 갱신됨 · 새 기록 +7건" data-ut-title="실시간 연결됨" data-ut-val="방금 갱신" data-ut-body="방금 갱신되었습니다 · 새 기록 +7건 · 최근 24초 SSE 12건 · 관측 리소스 2,213개" data-ut-meta="원장 #86648 · DB 응답 54ms · 클릭 시 일시정지/재개" data-ut-tone="live">
-                      <svg class="fdai-heartbeat-svg" viewBox="0 0 68 22" width="66" height="22" aria-hidden="true" focusable="false">
-                        <line class="fdai-heartbeat-baseline" x1="0" y1="11" x2="68" y2="11"></line>
-                        <path class="fdai-heartbeat-trace-bg" d="M 1 11 L 14 11 L 15.2 9.2 L 16 12 L 17 11 L 25 11 L 25.6 12.2 L 26.3 6.2 L 27 13.1 L 27.8 11 L 39 11 L 39.6 12.5 L 40.3 4.8 L 41 13.8 L 41.8 11 L 53 11 L 53.6 13.1 L 54.3 2.8 L 55 14.5 L 55.8 11 L 61 11 L 61.6 12.4 L 62.3 5.4 L 63 13.4 L 63.8 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-trace" d="M 1 11 L 14 11 L 15.2 9.2 L 16 12 L 17 11 L 25 11 L 25.6 12.2 L 26.3 6.2 L 27 13.1 L 27.8 11 L 39 11 L 39.6 12.5 L 40.3 4.8 L 41 13.8 L 41.8 11 L 53 11 L 53.6 13.1 L 54.3 2.8 L 55 14.5 L 55.8 11 L 61 11 L 61.6 12.4 L 62.3 5.4 L 63 13.4 L 63.8 11 L 67 11"></path>
-                        <circle class="fdai-heartbeat-head" cx="67" cy="11" r="1.6"></circle>
+                    <button type="button" class="fdai-heartbeat-indicator" aria-label="실시간 연결됨 · 방금 갱신됨 · 새 기록 +7건" data-ut-title="실시간 연결됨" data-ut-val="방금 갱신" data-ut-body="방금 갱신되었습니다 · 새 기록 +7건 · 최근 12초 SSE 12건 · 관측 리소스 2,213개" data-ut-meta="원장 #86648 · DB 응답 54ms · 클릭 시 일시정지/재개" data-ut-tone="live">
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <g class="fdai-heartbeat-trace-group">
+                          <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                          <path class="fdai-heartbeat-trace" d="M 2 15 L 12 15 L 13.8 13.6 L 15.6 15 L 17.5 17.2 L 19.8 5.8 L 22.1 20.4 L 24 15 L 26.1 12.9 L 28.2 15 L 40 15 L 41.8 13.2 L 43.6 15 L 45.6 17.9 L 47.9 3.6 L 50.2 22.8 L 52.1 15 L 54.2 12.3 L 56.3 15 L 68 15 L 69.8 12.9 L 71.6 15 L 73.6 18.4 L 75.9 1.6 L 78.2 25.4 L 80.1 15 L 82.2 11.8 L 84.3 15 L 91 15 L 92.6 13.2 L 94.2 15 L 96.0 18.1 L 98.0 2.6 L 100.0 24.1 L 101.8 15 L 103.6 12.1 L 105.6 15 L 112 15"></path>
+                        </g>
+                        <circle class="fdai-heartbeat-head-halo" cx="112" cy="15" r="4"></circle>
+                        <circle class="fdai-heartbeat-head" cx="112" cy="15" r="2.1"></circle>
                       </svg>
                       <span class="fdai-heartbeat-delta-dot"></span>
                       <span class="cs-sr-only">실시간 연결됨 · 새 기록 +7건</span>
@@ -1242,10 +1296,10 @@
                   </div>
                   <div class="hb-specimen-item">
                     <button type="button" class="fdai-heartbeat-indicator is-connecting" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신" data-ut-tone="neutral">
-                      <svg class="fdai-heartbeat-svg" viewBox="0 0 68 22" width="66" height="22" aria-hidden="true" focusable="false">
-                        <line class="fdai-heartbeat-baseline" x1="0" y1="11" x2="68" y2="11"></line>
-                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 1 11 Q 17 8.5 34 11 T 67 11"></path>
-                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 1 11 Q 17 8.5 34 11 T 67 11"></path>
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
+                        <path class="fdai-heartbeat-trace" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
                       </svg>
                       <span class="cs-sr-only">실시간 연결 확인 중</span>
                     </button>
@@ -1253,11 +1307,11 @@
                   </div>
                   <div class="hb-specimen-item">
                     <button type="button" class="fdai-heartbeat-indicator is-paused" aria-pressed="true" aria-label="실시간 동기화 일시정지 · 14초 전 마지막 갱신" data-ut-title="실시간 동기화 일시정지" data-ut-val="14초 전 마지막 갱신" data-ut-body="실시간 감지가 일시정지되었습니다. 다시 클릭하면 실시간 동기화를 재개합니다." data-ut-meta="클릭 시 실시간 동기화 재개" data-ut-tone="neutral">
-                      <svg class="fdai-heartbeat-svg" viewBox="0 0 68 22" width="66" height="22" aria-hidden="true" focusable="false">
-                        <line class="fdai-heartbeat-baseline" x1="0" y1="11" x2="68" y2="11"></line>
-                        <path class="fdai-heartbeat-trace-bg" d="M 1 11 L 26 11 M 42 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-trace" d="M 1 11 L 26 11 M 42 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-pause" d="M 31.5 7.5 L 31.5 14.5 M 36.5 7.5 L 36.5 14.5"></path>
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-pause" d="M 53.5 10 L 53.5 20 M 60.5 10 L 60.5 20"></path>
                       </svg>
                       <span class="cs-sr-only">실시간 동기화 일시정지</span>
                     </button>
@@ -1265,18 +1319,18 @@
                   </div>
                   <div class="hb-specimen-item">
                     <button type="button" class="fdai-heartbeat-indicator is-offline" aria-label="실시간 미연결 · 42초 전 확인" data-ut-title="실시간 미연결" data-ut-val="42초 전 확인" data-ut-body="실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요." data-ut-meta="클릭 시 일시정지/재개" data-ut-tone="sre">
-                      <svg class="fdai-heartbeat-svg" viewBox="0 0 68 22" width="66" height="22" aria-hidden="true" focusable="false">
-                        <line class="fdai-heartbeat-baseline" x1="0" y1="11" x2="68" y2="11"></line>
-                        <path class="fdai-heartbeat-trace-bg" d="M 1 11 L 26 11 M 42 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-trace" d="M 1 11 L 26 11 M 42 11 L 67 11"></path>
-                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-offline" d="M 31 8 L 37 14 M 37 8 L 31 14"></path>
+                      <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
+                        <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
+                        <path class="fdai-heartbeat-trace-bg" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-trace" d="M 2 15 L 47 15 M 67 15 L 112 15"></path>
+                        <path class="fdai-heartbeat-glyph fdai-heartbeat-glyph-offline" d="M 52.5 10.5 L 61.5 19.5 M 61.5 10.5 L 52.5 19.5"></path>
                       </svg>
                       <span class="cs-sr-only">실시간 미연결</span>
                     </button>
                     <span class="hb-specimen-cap">미연결</span>
                   </div>
                 </div>
-                <p class="cs-help">상단바 실시간 연결 상태를 고정 패턴 대신 최근 24초 실측 SSE 이벤트 강도(전역 원장 펄스 + 도메인·채팅 스트림)에 비례하는 실시간 오실로스코프 심박 파형으로 표시합니다. 이벤트가 없는 정상 연결 핑은 미세 맥박으로, 미측정·단절 구간은 <code class="inline-code">0</code>으로 대체하지 않고 끊김(gap)으로 표시하며 <code class="inline-code">prefers-reduced-motion</code>에서는 연속 슬라이딩 없이 최신 스냅샷만 갱신합니다.</p>
+                <p class="cs-help">상단바 실시간 연결 상태를 고정 패턴 대신 최근 12초 실측 SSE 이벤트 강도(전역 원장 펄스 + 도메인·채팅 스트림)에 비례하는 심박 진단기(ECG) P-Q-R-S-T 파형과 인광 페이드 트레일로 표시합니다. 이벤트가 없는 정상 연결 핑은 안정 심박으로, 이벤트 발생 시 강도에 비례해 진폭이 커지며, 미측정·단절 구간은 <code class="inline-code">0</code>으로 대체하지 않고 끊김(gap)으로 표시합니다.</p>
               </div>
             </div>
           </section>
@@ -1560,6 +1614,71 @@
                     <span class="status-pill pill-human">Var HIL 승인 대기</span>
                   </div>
                 </div>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>5. 드로어 2단 풀폭 헤더 &amp; 2단계 안전 확인 바</span><span class="specimen-src">.adv-drawer-head · .adv-inline-confirm</span></div>
+                <div class="adv-drawer-head" style="margin-top:8px;border:1px solid var(--cs-hairline);border-radius:8px;">
+                  <div class="adv-drawer-head-top">
+                    <div class="adv-drawer-badges">
+                      <span class="status-pill pill-sre">Medium</span>
+                      <span class="status-pill pill-neutral">performance · networking</span>
+                      <span class="status-pill pill-human">담당: Freyr · 위험 A2</span>
+                      <span class="status-pill pill-live">+29.6%p</span>
+                    </div>
+                    <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn">닫기 (Esc)</button>
+                  </div>
+                  <div class="adv-drawer-title-block">
+                    <h2>가상 머신 네트워크 인터페이스(NIC) Accelerated Networking 활성화</h2>
+                    <div class="adv-drawer-sub">Enable Accelerated Networking on supported VM network interfaces · WAF PE:07 · 전체 폭을 활용해 불필요한 줄바꿈을 방지합니다.</div>
+                  </div>
+                  <div class="adv-drawer-actions">
+                    <div class="adv-drawer-actions-btns">
+                      <button type="button" class="cs-btn cs-btn-sm">Bragi에게 질문</button>
+                      <button type="button" class="cs-btn cs-btn-sm">알림 규칙 만들기</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-primary">사전 검증 · Fix PR 초안</button>
+                    </div>
+                    <span class="status-pill pill-neutral">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
+                  </div>
+                </div>
+                <div class="adv-inline-confirm">
+                  <div class="adv-inline-confirm-head">
+                    <strong>2단계 안전 확인 · 선택 2개 리소스 14일 연기</strong>
+                    <span class="status-pill pill-neutral">Azure 리소스 미변경 · 거버넌스 상태만 기록</span>
+                  </div>
+                  <div style="color:var(--cs-text-soft);">사유: 다음 유지보수 창(ChangeWindow) 승인 반영 예정</div>
+                  <div class="adv-inline-confirm-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-primary">확인 · 기록 적용</button>
+                    <button type="button" class="cs-btn cs-btn-sm">취소</button>
+                  </div>
+                </div>
+              </div>
+              <div class="specimen-box" style="grid-column:1/-1;">
+                <div class="specimen-title"><span>6. 공용 코드 블록 · 구문 하이라이트 (채팅 · IaC · JSON · Rego · CLI 통합)</span><span class="specimen-src">.cs-code-block · .ed-hl · window.fdaiCodeHighlight</span></div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-top:8px;">
+                  <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
+  name: 'nic-prod-vm-01'
+  properties: {
+    enableAcceleratedNetworking: true
+  }
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="json" data-code-title="실측 JSONB 근거">{
+  "resource_id": "vm-prod-01/nic-01",
+  "enableAcceleratedNetworking": false,
+  "measured_latency_ms": 14.2,
+  "downtime_class": "restart_required"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="rego" data-code-title="OPA 정책 규칙 (Rego)">package fdai.governance.network
+default allow := false
+deny[msg] if {
+  input.nic.enableAcceleratedNetworking == false
+  msg := "WAF PE:07 violation: SR-IOV disabled"
+}</pre>
+                  <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+az network nic show --name nic-prod-vm-01 \
+  --resource-group rg-fdai-dev-wus3 --query enableAcceleratedNetworking</pre>
+                </div>
+                <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 언어 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
               </div>
             </div>
           </section>
@@ -2300,6 +2419,81 @@
         document.addEventListener("pointerout", (e) => { if (active && !(e.relatedTarget instanceof Node && active.contains(e.relatedTarget))) { active = null; hide(); } }, true);
         window.addEventListener("scroll", hide, { capture: true, passive: true });
         window.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+      })();
+
+      // Standalone Code Block Specimen Highlighter for Component Catalog (matches window.fdaiCodeHighlight)
+      (function enhanceCatalogCodeSpecimens() {
+        const RULES = {
+          bicep: [[/\s+/y,""],[/\/\/[^\n]*/y,"com"],[/'[^'\n]*'/y,"str"],[/\b(?:resource|param|var|output|true|false)\b/y,"kw"],[/[A-Za-z_][\w-]*(?=\s*:)/y,"field"],[/[{}()=:.]/y,"punct"]],
+          json: [[/\s+/y,""],[/"(?:[^"\\\n]|\\.)*"(?=\s*:)/y,"key"],[/"(?:[^"\\\n]|\\.)*"/y,"str"],[/-?\d+(?:\.\d+)?/y,"num"],[/\b(?:true|false|null)\b/y,"bool"],[/[{}\[\]:,]/y,"punct"]],
+          rego: [[/\s+/y,""],[/#[^\n]*/y,"com"],[/"(?:[^"\\\n]|\\.)*"/y,"str"],[/\b(?:package|default|deny|allow|if|false|true)\b/y,"kw"],[/:=|==/y,"op"],[/[A-Za-z_][\w.]*/y,"field"],[/[{}\[\](),]/y,"punct"]],
+          bash: [[/\s+/y,""],[/#[^\n]*/y,"com"],[/--?[A-Za-z0-9][\w-]*/y,"op"],[/\b(?:az|kubectl|helm|curl|cargo)\b/y,"fn"],[/[\\|]/y,"punct"]]
+        };
+        document.querySelectorAll("pre.cs-code-enhance").forEach((pre) => {
+          const src = pre.textContent || "";
+          const lang = (pre.getAttribute("data-code-lang") || "code").toLowerCase();
+          const title = pre.getAttribute("data-code-title") || "";
+          const wrap = document.createElement("div");
+          wrap.className = "cs-code-block";
+          const head = document.createElement("div");
+          head.className = "cs-code-head";
+          const left = document.createElement("div");
+          left.className = "cs-code-head-left";
+          const badge = document.createElement("span");
+          badge.className = "ed-lang";
+          badge.setAttribute("data-lang", lang);
+          badge.textContent = lang.toUpperCase();
+          left.appendChild(badge);
+          if (title) {
+            const t = document.createElement("span");
+            t.className = "cs-code-title";
+            t.textContent = title;
+            left.appendChild(t);
+          }
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cs-btn cs-btn-sm cs-code-copy";
+          btn.textContent = "복사";
+          btn.addEventListener("click", async () => {
+            try { await navigator.clipboard.writeText(src); btn.textContent = "복사됨 ✓"; setTimeout(() => { btn.textContent = "복사"; }, 1200); } catch (_e) {}
+          });
+          head.append(left, btn);
+          const outPre = document.createElement("pre");
+          outPre.className = "cs-code-pre ed-hl";
+          const code = document.createElement("code");
+          const rules = RULES[lang];
+          if (!rules) {
+            code.textContent = src;
+          } else {
+            const frag = document.createDocumentFragment();
+            let pos = 0;
+            while (pos < src.length) {
+              let hit = false;
+              for (const [re, kind] of rules) {
+                re.lastIndex = pos;
+                const m = re.exec(src);
+                if (m && m[0]) {
+                  if (kind) {
+                    const sp = document.createElement("span");
+                    sp.className = "hl-" + kind;
+                    sp.textContent = m[0];
+                    frag.appendChild(sp);
+                  } else {
+                    frag.appendChild(document.createTextNode(m[0]));
+                  }
+                  pos += m[0].length;
+                  hit = true;
+                  break;
+                }
+              }
+              if (!hit) { frag.appendChild(document.createTextNode(src[pos])); pos += 1; }
+            }
+            code.appendChild(frag);
+          }
+          outPre.appendChild(code);
+          wrap.append(head, outPre);
+          pre.replaceWith(wrap);
+        });
       })();
     })();
   </script>

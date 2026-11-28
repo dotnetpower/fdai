@@ -453,8 +453,11 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
             "SELECT count(*), count(*) FILTER (WHERE object_type = 'Resource') FROM ontology_resource"
         ),
         db.query_single_readonly(
-            "SELECT watermark, subject_ref, mutation_kind, source_identity \
-             FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 1"
+            "SELECT watermark, subject_ref, mutation_kind, source_identity, \
+             COALESCE(subject_type, ''), \
+             EXTRACT(EPOCH FROM observed_at)::double precision, \
+             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+             FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 20"
         ),
         db.query_single_readonly(
             "SELECT count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')), count(*) \
@@ -485,10 +488,30 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
         .ok()
         .and_then(|r| r.rows.into_iter().next())
         .unwrap_or_default();
-    let lr = lin_last
-        .ok()
-        .and_then(|r| r.rows.into_iter().next())
-        .unwrap_or_default();
+    let lin_rows = lin_last.ok().map(|r| r.rows).unwrap_or_default();
+    let recent_journal_events: Vec<serde_json::Value> = lin_rows
+        .iter()
+        .rev()
+        .filter_map(|row| {
+            let wm = cell_i64(row, 0)?;
+            let ep_ms = row
+                .get(5)
+                .and_then(|v| v.as_deref())
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|s| (s * 1000.0).round() as i64)
+                .unwrap_or_else(|| i64::try_from(observed_epoch_ms).unwrap_or(0));
+            Some(json!({
+                "watermark": wm,
+                "subject_ref": cell_str(row, 1),
+                "mutation_kind": cell_str(row, 2),
+                "source_identity": cell_str(row, 3),
+                "subject_type": cell_str(row, 4),
+                "observed_epoch_ms": ep_ms,
+                "observed_at": cell_str(row, 6)
+            }))
+        })
+        .collect();
+    let lr = lin_rows.into_iter().next().unwrap_or_default();
     let ir = inc_agg
         .ok()
         .and_then(|r| r.rows.into_iter().next())
@@ -529,10 +552,14 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
         "journal_watermark": journal_watermark,
         "delta_watermark": delta_watermark,
         "latest_lineage": {
+            "watermark": journal_watermark,
             "subject_ref": cell_str(&lr, 1),
             "mutation_kind": cell_str(&lr, 2),
-            "source_identity": cell_str(&lr, 3)
+            "source_identity": cell_str(&lr, 3),
+            "subject_type": cell_str(&lr, 4),
+            "observed_at": cell_str(&lr, 6)
         },
+        "recent_journal_events": recent_journal_events,
         "open_incidents": cell_i64(&ir, 0).unwrap_or(0),
         "total_incidents": cell_i64(&ir, 1).unwrap_or(0),
         "hil_pending": hil_pending
@@ -768,6 +795,8 @@ mod tests {
         let css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(css.contains(".fdai-heartbeat-indicator"));
         assert!(css.contains(".fdai-heartbeat-svg"));
+        assert!(css.contains(".fdai-heartbeat-head"));
+        assert!(css.contains(".fdai-heartbeat-trace-scroll"));
         assert!(css.contains("@keyframes fdaiHeartbeatSweep"));
         assert!(css.contains(".cs-sr-only"));
 
@@ -778,10 +807,25 @@ mod tests {
         assert_eq!(live_resp.status(), StatusCode::OK);
         let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(live_js.contains("createHeartbeatSvg"));
+        assert!(live_js.contains("buildHeartbeatWavePath"));
+        assert!(live_js.contains("recordSseSignal"));
+        assert!(live_js.contains("fdaiHbViewportClip"));
+        assert!(live_js.contains("stepHeartbeatScrollFrame"));
+        assert!(live_js.contains("visibilitychange"));
         assert!(live_js.contains("fdai-heartbeat-indicator"));
+        assert!(live_js.contains("fdai-heartbeat-head"));
         assert!(live_js.contains("cs-sr-only"));
         assert!(live_js.contains("에 갱신되었습니다"));
+        assert!(live_js.contains("초 SSE "));
         assert!(live_js.contains("window.fdaiTip.refresh"));
+
+        let chat_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-chat-engine.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(chat_resp.status(), StatusCode::OK);
+        let chat_js = String::from_utf8(chat_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(chat_js.contains("recordSseSignal"));
 
         let shell_resp = app
             .clone()
@@ -798,6 +842,63 @@ mod tests {
         assert_eq!(cmp_resp.status(), StatusCode::OK);
         let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(cmp_html.contains("실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)"));
+        assert!(cmp_html.contains("실시간 · 대기 핑"));
+        assert!(cmp_html.contains("실시간 · 이벤트 강도"));
+        assert!(cmp_html.contains("fdai-heartbeat-head"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let shell_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(shell_resp.status(), StatusCode::OK);
+        let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shell_js.contains("const resolvedCurrent = panelFromLocation();"));
+        assert!(shell_js.contains("const preserveSearch = (samePanel || Boolean(replace)) && Boolean(location.search);"));
+
+        let adv_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-advisor-inline.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(adv_resp.status(), StatusCode::OK);
+        let adv_js = String::from_utf8(adv_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(adv_js.contains("hasAdvisorDeepLinkParams"));
+        assert!(adv_js.contains("fdaiActivateGovernanceRulesRail"));
+        assert!(adv_js.contains("advisor_view"));
+        assert!(adv_js.contains("advSharedOpenInRulesBtn"));
+        assert!(adv_js.contains(r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#));
+        assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
+
+        let live_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(live_resp.status(), StatusCode::OK);
+        let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(!live_js.contains(r#"href: "/advisor/overview""#));
+        assert!(live_js.contains(r#"href: "/governance/rules?framework=adv-waf""#));
+
+        assert!(shell_js.contains("window.fdaiCodeHighlight"));
+        assert!(shell_js.contains("window.fdaiOpenChatWithPrompt"));
+        assert!(adv_js.contains("adv-drawer-title-block"));
+        assert!(adv_js.contains("adv-inline-confirm"));
+        assert!(adv_js.contains("사전 검증 · Fix PR 초안"));
+        assert!(adv_js.contains("window.fdaiCodeHighlight"));
+
+        let cmp_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/components").body(Body::empty())?)
+            .await?;
+        assert_eq!(cmp_resp.status(), StatusCode::OK);
+        let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(cmp_html.contains("공용 코드 블록 · 구문 하이라이트"));
+        assert!(cmp_html.contains("드로어 2단 풀폭 헤더"));
         Ok(())
     }
 }

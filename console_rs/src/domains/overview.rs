@@ -87,9 +87,14 @@ struct DashboardQuery {
 #[derive(Debug, Default, Deserialize)]
 struct ResourcesQuery {
     subscription: Option<String>,
+    sub: Option<String>,
+    scope: Option<String>,
     resource_type: Option<String>,
+    #[serde(rename = "type")]
+    resource_type_alias: Option<String>,
     status: Option<String>,
     search: Option<String>,
+    q: Option<String>,
     lens: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
@@ -752,12 +757,30 @@ async fn api_overview_resources(
     Query(query): Query<ResourcesQuery>,
 ) -> Response {
     let auth = auth_header(&headers);
-    let subscription = sanitize_filter_token(query.subscription.as_deref(), "all");
-    let resource_type = sanitize_filter_token(query.resource_type.as_deref(), "all");
-    let status_filter = sanitize_filter_token(query.status.as_deref(), "all");
+    let subscription = sanitize_filter_token(
+        query
+            .subscription
+            .as_deref()
+            .or(query.sub.as_deref())
+            .or(query.scope.as_deref()),
+        "all",
+    );
+    let resource_type = sanitize_filter_token(
+        query
+            .resource_type
+            .as_deref()
+            .or(query.resource_type_alias.as_deref()),
+        "all",
+    );
+    let raw_status = sanitize_filter_token(query.status.as_deref(), "all");
+    let status_filter = if raw_status.eq_ignore_ascii_case("unobserved") {
+        String::from("uncollected")
+    } else {
+        raw_status
+    };
     let lens = sanitize_lens(query.lens.as_deref());
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
-    let search = sanitize_search_query(query.search.as_deref());
+    let search = sanitize_search_query(query.search.as_deref().or(query.q.as_deref()));
 
     let states_path = match &search {
         Some(q) => format!(
@@ -1533,8 +1556,8 @@ mod tests {
                 "missing canonical live JS path"
             );
             assert!(
-                html.contains("\"/code-security\""),
-                "expected canonical /code-security route"
+                html.contains("\"/operations/code-security\""),
+                "expected canonical /operations/code-security route"
             );
         }
         Ok(())
@@ -2657,5 +2680,54 @@ mod tests {
                 && !live_slice.contains("eval("),
             "Live overview hydration/drawer/ticker code must never use innerHTML or eval"
         );
+    }
+
+    #[test]
+    fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
+        // Zero legacy 308 flat paths or #tab= links inside overview.html
+        for forbidden in [
+            "href: \"/incidents\"",
+            "href: \"/hil-queue\"",
+            "href: \"/audit\"",
+            "href: \"/configuration-baselines\"",
+            "href: \"/cost-governance\"",
+            "href: \"/code-security\"",
+            "#tab=",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "overview.html still contains legacy flat/hash link: {forbidden}"
+            );
+        }
+
+        // Canonical routes & dashboard-v2 URL query filter bidirectional sync + hydration-safe ?item= deep link
+        // + Component-First code highlight, chat handoff, 2-row full-width drawer header & 2-step safety bar
+        for required in [
+            "href: \"/operations/incidents\"",
+            "href: \"/operations/hil-queue\"",
+            "href: \"/evidence/audit\"",
+            "href: \"/operations/configuration-baselines\"",
+            "href: \"/overview/cost-governance\"",
+            "href: \"/operations/code-security\"",
+            "function normalizeResStatusParam(",
+            "function syncResFiltersFromUrl(",
+            "function syncResFiltersToUrl(",
+            "FdaiUrlState",
+            "unobserved",
+            "liveHydratedPanels",
+            "fromHydration",
+            "window.fdaiCodeHighlight",
+            "function buildOvCodeBlock(",
+            "window.fdaiOpenChatWithPrompt",
+            "drawer-head adv-drawer-head",
+            "adv-drawer-title-block",
+            "adv-inline-confirm",
+            "id=\"ovInspCodeHost\"",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "overview.html missing deep-link/filter/UX invariant: {required}"
+            );
+        }
     }
 }

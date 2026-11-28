@@ -50,6 +50,8 @@
         { id: "background-tasks", label: "백그라운드 작업", sub: true },
         { id: "scheduled-continuations", label: "예약된 후속 점검", sub: true },
         { id: "provision", label: "배포 관리" },
+        { id: "change-requests", label: "변경 요청 관리", sub: true },
+        { id: "change-calendar", label: "변경 캘린더 · 프리즈", sub: true },
         { id: "onboarding", label: "초기 설정" }
       ]
     },
@@ -74,6 +76,7 @@
         { id: "architecture", label: "시스템 구성도", sub: true },
         { id: "blast-radius", label: "변경 영향 분석" },
         { id: "promotion-gates", label: "자동화 적용 심사", sub: true },
+        { id: "change-policies", label: "변경 정책 · 표준 카탈로그", sub: true },
         { id: "workflow-builder", label: "자동화 편집기" },
         { id: "knowledge", label: "지식 관리" },
         { id: "github", label: "GitHub 연동", sub: true },
@@ -277,7 +280,8 @@
     const targetUrl = panelUrl(panelId);
     const localEl = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
     if (localEl) {
-      const samePanel = location.pathname === targetUrl;
+      const resolvedCurrent = panelFromLocation();
+      const samePanel = location.pathname === targetUrl || resolvedCurrent === panelId;
       activatePanel(panelId);
       if (IS_STATIC_MOCK) {
         const nextHash = `#tab=${panelId}`;
@@ -287,8 +291,9 @@
             else history.pushState({ panelId }, "", nextHash);
           } catch (_e) { location.hash = nextHash; }
         }
-      } else if (!samePanel || location.hash) {
-        const nextUrl = samePanel && location.search ? `${targetUrl}${location.search}` : targetUrl;
+      } else if (location.pathname !== targetUrl || location.hash) {
+        const preserveSearch = (samePanel || Boolean(replace)) && Boolean(location.search);
+        const nextUrl = preserveSearch ? `${targetUrl}${location.search}` : targetUrl;
         try {
           if (replace) history.replaceState({ panelId }, "", nextUrl);
           else history.pushState({ panelId }, "", nextUrl);
@@ -389,14 +394,14 @@
 
   const CHAT_THREADS = [
     {
-      id: "t-current", title: "현재 화면 리스크·근거 요약", sub: "방금 전 · 근거 3건", unread: false, starred: true,
-      user: "현재 보고 있는 화면에서 가장 시급한 리스크와 근거 상태를 요약해 줘.",
+      id: "t-current", title: "현재 화면 리스크·현황 요약", sub: "방금 전 · 출처 3건", unread: false, starred: true,
+      user: "현재 보고 있는 화면에서 가장 시급한 리스크와 참고 자료 상태를 요약해 줘.",
       agent: "가장 우선 검토가 필요한 항목은 prod-aks-02 CPU 포화 예측(+5m)과 kv-prod-kr 임시 예외 만료 2건입니다. 정책 위반은 0건을 유지 중이며, 수집되지 않은 지표는 0으로 표시하지 않고 별도 상태로 분리했습니다.",
       messages: []
     },
     {
       id: "t-aks", title: "prod-aks-02 CPU 포화 예측", sub: "12분 전 · Freyr 예측", unread: true, starred: false,
-      user: "prod-aks-02 노드 풀 CPU 추세 예측의 산출 근거와 사전 조치안을 알려줘.",
+      user: "prod-aks-02 노드 풀 CPU 추세 예측의 확인 자료와 사전 조치안을 알려줘.",
       agent: "Freyr가 EWMA 추세 기울기와 14일 요일 주기를 대조한 결과 5분 내 85% 도달 가능성이 91%입니다. 조회 전용 정책에 따라 노드 풀 확장 초안을 승인 요청(HIL-8841)에 준비했습니다.",
       messages: []
     },
@@ -874,7 +879,7 @@
       { name: "kv-prod-kr", kind: "Key Vault", icon: "/azure-icons/key-vault.svg", href: panelUrl("code-security") }
     ];
     const followups = opts.followups || [
-      "정책 위반 0건 검증 근거를 보여줘",
+      "정책 위반 0건 확인 자료를 보여줘",
       "변경 영향 2단계 분석 결과 알려줘",
       "비용 거버넌스 예산 초과 위험을 요약해 줘"
     ];
@@ -1759,8 +1764,31 @@
   function setChatFullscreen(fs) {
     chatOpen = true;
     chatFullscreen = fs;
-    if (!fs) dockHistoryOpen = false;
+    if (!fs) {
+      dockHistoryOpen = false;
+    } else if (window.innerWidth <= 780) {
+      fullHistoryOpen = false;
+      document.getElementById("fdaiChatSidebar")?.classList.add("is-insp-hidden");
+    }
     syncChatVisibility();
+  }
+
+  if (window.matchMedia) {
+    const narrowChatMq = window.matchMedia("(max-width: 780px)");
+    const collapseMobileFullscreenDrawers = () => {
+      if (!narrowChatMq.matches) return;
+      if (chatFullscreen) {
+        fullHistoryOpen = false;
+        const aside = document.getElementById("fdaiChatSidebar");
+        if (aside) aside.classList.add("is-insp-hidden");
+        const inspBtn = document.getElementById("chatInspectorToggle");
+        if (inspBtn) inspBtn.setAttribute("aria-pressed", "false");
+        syncChatVisibility();
+      }
+    };
+    if (typeof narrowChatMq.addEventListener === "function") {
+      narrowChatMq.addEventListener("change", collapseMobileFullscreenDrawers);
+    }
   }
 
   const FULLBLEED_PANELS = new Set([
@@ -2203,7 +2231,7 @@
       const t = document.getElementById("fdaiDrawerTitle")?.textContent || currentPanelTitle;
       closeDrawer();
       toggleChatSidebar(true);
-      appendUserAndAgentTurn(`${t} 항목의 상세 근거와 권장 조치를 분석해 줘.`);
+      appendUserAndAgentTurn(`${t} 항목의 상세 자료와 권장 조치를 분석해 줘.`);
     });
     document.querySelectorAll("[data-open-chat-context]").forEach((b) => b.addEventListener("click", () => toggleChatSidebar(true)));
     document.querySelectorAll("[data-open-chat-dock]").forEach((b) => b.addEventListener("click", () => setChatFullscreen(false)));
@@ -3609,7 +3637,7 @@
         : (opts.href ? [{ href: opts.href, label: opts.hrefLabel || "관련 화면 열기 →" }] : []);
       const links = resolvedLinks.map((l) => `<a class="cs-btn cs-btn-sm cs-btn-accent" href="${escapeShellHtml(l.href)}">${escapeShellHtml(l.label)}</a>`).join("");
       const copyBtn = activeFloatItemId ? `<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerCopyLink">링크 복사</button>` : "";
-      const askPrompt = opts.askChatPrompt || (opts.title ? `${opts.title} 항목의 원인 근거와 권장 조치를 설명해 줘.` : "");
+      const askPrompt = opts.askChatPrompt || (opts.title ? `${opts.title} 항목의 원인 자료와 권장 조치를 설명해 줘.` : "");
       const ask = askPrompt ? `<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerAsk">AI 채팅에 묻기</button>` : "";
       footEl.innerHTML = `<div class="toolbar-inline">${links}${copyBtn}</div><div class="toolbar-inline">${ask}<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerDismiss">닫기</button></div>`;
       document.getElementById("fdaiFloatDrawerCopyLink")?.addEventListener("click", () => {
@@ -4445,8 +4473,8 @@
         <div class="settings-overlay-card">
           <strong>문서 OCR 공급자</strong>
           <div style="display:flex;flex-wrap:wrap;gap:14px;">
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="soOcrProvider" value="azure-doc-intel" ${soState.ocrProvider === "azure-doc-intel" ? "checked" : ""}> Azure Document Intelligence (권장)</label>
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="soOcrProvider" value="local-fallback" ${soState.ocrProvider === "local-fallback" ? "checked" : ""}> 로컬 결정론적 텍스트 추출기</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="soOcrProvider" value="azure-doc-intel" ${soState.ocrProvider === "azure-doc-intel" ? "checked" : ""}> Azure Document Intelligence</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="soOcrProvider" value="local-rust" ${soState.ocrProvider === "local-rust" || soState.ocrProvider === "local-fallback" ? "checked" : ""}> Rust OCR (기본 · 외부 전송 없음)</label>
           </div>
         </div>
       `;
@@ -4682,7 +4710,7 @@
             <button type="button" class="cs-switch" role="switch" aria-checked="${reducedMotion}" aria-label="모션 축소" data-so-live-pref="reducedMotion"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
           </div>
           <div class="settings-overlay-row">
-            <div class="settings-overlay-row-meta"><strong>채팅 실행 기록 기본 접힘</strong><span>AI 채팅의 근거 처리 단계를 기본 접힘 상태로 유지합니다.</span></div>
+            <div class="settings-overlay-row-meta"><strong>채팅 실행 기록 기본 접힘</strong><span>AI 채팅의 조회·처리 단계를 기본 접힘 상태로 유지합니다.</span></div>
             <button type="button" class="cs-switch" role="switch" aria-checked="${collapseTrace}" aria-label="채팅 실행 기록 기본 접힘" data-so-live-pref="collapseChatTrace"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
           </div>
           <div class="settings-overlay-row">
@@ -4703,7 +4731,7 @@
             <div class="settings-overlay-row-meta"><strong>답변 상세도</strong><span>AI 응답의 기본 설명 깊이를 지정합니다.</span></div>
             <select class="cs-select" id="soLiveAnswerDetail" aria-label="답변 상세도">
               <option value="concise"${detail === "concise" ? " selected" : ""}>간결 (핵심 요약)</option>
-              <option value="standard"${detail === "standard" ? " selected" : ""}>표준 (근거 포함)</option>
+              <option value="standard"${detail === "standard" ? " selected" : ""}>표준 (참고 자료 포함)</option>
               <option value="detailed"${detail === "detailed" ? " selected" : ""}>상세 (전체 단계·원인)</option>
             </select>
           </div>
@@ -4724,7 +4752,7 @@
             <input type="number" class="cs-input" style="width:88px" id="soLiveBriefHour" min="0" max="23" value="${hr}" aria-label="일일 브리핑 시각">
           </div>
           <div class="settings-overlay-row">
-            <div class="settings-overlay-row-meta"><strong>시작 브리핑 자동 표시</strong><span>세션 시작 시 우선 리스크와 근거 상태를 요약합니다.</span></div>
+            <div class="settings-overlay-row-meta"><strong>시작 브리핑 자동 표시</strong><span>세션 시작 시 우선 리스크와 확인 자료 상태를 요약합니다.</span></div>
             <button type="button" class="cs-switch" role="switch" aria-checked="${openBrief}" id="soLiveOpenBrief" aria-label="시작 브리핑"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
           </div>
           <div class="settings-overlay-row">
@@ -5157,13 +5185,17 @@
 
     if (panelId === "settings-integrations") {
       const webhooks = Array.isArray(payload.channels_boundary?.a2_a4_notifications) ? payload.channels_boundary.a2_a4_notifications : [];
-      const ocrEff = d.document_ocr?.effective_provider === "azure_doc_intel" ? "Azure Document Intelligence" : (d.document_ocr?.effective_provider === "local_python" ? "로컬 Python OCR" : "미측정");
+      const rawOcrEff = String(d.document_ocr?.effective_provider || "").trim().toLowerCase();
+      const ocrEff = (rawOcrEff === "azure_doc_intel" || rawOcrEff === "azure_document_intelligence")
+        ? "Azure Document Intelligence"
+        : ((rawOcrEff === "local_rust" || rawOcrEff === "local_python") ? "Rust OCR" : "미측정");
       const pt = d.channel_links?.primary_transport_configured;
       const ptLabel = pt === true ? "구성됨 (기본 전송)" : (pt === false ? "미구성" : "미측정");
       const lp = d.live_preview || {};
       const prefs = d.preferences?.values || {};
       const emailMode = prefs.email_mode === "custom" ? "custom" : "login";
-      const ocrSel = prefs.ocr_provider === "azure_doc_intel" ? "azure_doc_intel" : "local_python";
+      const rawOcrSel = String(prefs.ocr_provider || "").trim().toLowerCase();
+      const ocrSel = (rawOcrSel === "azure_doc_intel" || rawOcrSel === "azure_document_intelligence") ? "azure_doc_intel" : "local_rust";
       return `
         <div class="settings-overlay-page-head">
           <div>
@@ -5209,7 +5241,7 @@
           <div class="settings-overlay-row">
             <div class="settings-overlay-row-meta"><strong>문서 OCR 공급자</strong><span>첨부 런북·PDF 추출 엔진</span></div>
             <select class="cs-select" id="soLiveOcrSel" aria-label="문서 OCR 공급자">
-              <option value="local_python"${ocrSel === "local_python" ? " selected" : ""}>로컬 Python OCR (외부 전송 없음)</option>
+              <option value="local_rust"${ocrSel === "local_rust" ? " selected" : ""}>Rust OCR (외부 전송 없음)</option>
               <option value="azure_doc_intel"${ocrSel === "azure_doc_intel" ? " selected" : ""}>Azure Document Intelligence</option>
             </select>
           </div>
@@ -5557,7 +5589,7 @@
       const payload = {
         email_mode: emailMode,
         custom_email: emailMode === "custom" ? (document.getElementById("soLiveCustomEmail")?.value || "").trim() : undefined,
-        ocr_provider: document.getElementById("soLiveOcrSel")?.value || "local_python",
+        ocr_provider: document.getElementById("soLiveOcrSel")?.value || "local_rust",
       };
       const resp = await fetch("/api/v4/settings/integrations", {
         method: "PATCH",
@@ -9679,6 +9711,440 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       }
     });
   });
+  /* ==========================================================================
+     Shared Calm Slate Syntax Highlighter & Code Block Component (Component-First)
+     Pure DOM API (createElement + textContent only; zero innerHTML).
+     ========================================================================== */
+  const FDAI_HL_MAX_CHARS = 32000;
+  const FDAI_HL_WORD = /[\w\uAC00-\uD7A3]/;
+
+  function fdaiScanTokens(text, rules) {
+    const out = [];
+    const push = (type, value) => {
+      if (!value) return;
+      const last = out[out.length - 1];
+      if (!type && last && !last[0]) last[1] += value;
+      else out.push([type, value]);
+    };
+    const len = text.length;
+    let pos = 0;
+    while (pos < len) {
+      let consumed = 0;
+      for (let r = 0; r < rules.length && !consumed; r += 1) {
+        const re = rules[r][0];
+        re.lastIndex = pos;
+        const m = re.exec(text);
+        if (!m || !m[0]) continue;
+        const kind = rules[r][1];
+        const res = typeof kind === "function" ? kind(m, text, pos) : kind;
+        if (res === null) continue;
+        if (Array.isArray(res)) res.forEach((part) => push(part[0], part[1]));
+        else push(res, m[0]);
+        consumed = m[0].length;
+      }
+      if (!consumed) {
+        push("", text[pos]);
+        consumed = 1;
+      }
+      pos += consumed;
+    }
+    return out;
+  }
+
+  const FDAI_IQL_KW = new Set(["sort", "where", "limit", "project", "and", "or", "not", "in", "by"]);
+  const FDAI_SQL_LIT = new Set(["TRUE", "FALSE", "NULL"]);
+  const FDAI_SQL_KW = new Set(
+    (
+      "SELECT FROM WHERE AND OR NOT IN IS AS ON JOIN LEFT RIGHT INNER OUTER FULL CROSS GROUP BY ORDER HAVING " +
+      "LIMIT OFFSET ASC DESC DISTINCT CASE WHEN THEN ELSE END LIKE ILIKE ESCAPE BETWEEN EXISTS UNION ALL WITH " +
+      "FILTER OVER PARTITION AT TIME ZONE INTERVAL NULLS FIRST LAST LATERAL USING VALUES"
+    ).split(" ")
+  );
+  const FDAI_BICEP_KW = new Set(
+    "param var resource module output targetScope existing metadata type import func for in if true false null".split(" ")
+  );
+  const FDAI_HCL_KW = new Set(
+    "resource data variable output locals module provider terraform backend lifecycle dynamic for_each count depends_on true false null".split(" ")
+  );
+  const FDAI_REGO_KW = new Set(
+    "package import default allow deny violation warn if contains in every some as with not else true false null".split(" ")
+  );
+  const FDAI_BASH_KW = new Set(
+    "if then else elif fi for do done while case esac function export local set unset echo printf return exit true false".split(" ")
+  );
+  const FDAI_CODE_KW = new Set(
+    "fn pub struct enum impl trait match let mut const use mod async await return if else for while loop in true false None Some Ok Err function var class import from export def pass raise try except finally with as yield lambda".split(" ")
+  );
+
+  const FDAI_HL_RULES = {
+    iql: [
+      [/\s+/y, ""],
+      [/(?:#|\/\/|--)[^\n]*/y, "com"],
+      [/'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?/y, "str"],
+      [/[A-Za-z_][\w.]*/y, (m) => {
+        const w = m[0].toLowerCase();
+        if (FDAI_IQL_KW.has(w)) return "kw";
+        if (w === "asc" || w === "desc") return "dir";
+        if (w === "true" || w === "false" || w === "null") return "bool";
+        return "field";
+      }],
+      [/\d+(?:\.\d+)?/y, "num"],
+      [/\|/y, "pipe"],
+      [/==|!=|>=|<=|=~|!~|~|>|<|=/y, "op"],
+      [/[(),*]/y, "punct"],
+    ],
+    sql: [
+      [/\s+/y, ""],
+      [/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y, "com"],
+      [/'(?:[^']|'')*'?/y, "str"],
+      [/"(?:[^"]|"")*"?/y, "ident"],
+      [/[A-Za-z_][\w$]*/y, (m, text, pos) => {
+        const up = m[0].toUpperCase();
+        if (FDAI_SQL_LIT.has(up)) return "bool";
+        if (FDAI_SQL_KW.has(up)) return "kw";
+        return text[pos + m[0].length] === "(" ? "fn" : "ident";
+      }],
+      [/\d+(?:\.\d+)?/y, "num"],
+      [/->>|->|::|<>|!=|>=|<=|\|\||[=<>+\-*\/%]/y, "op"],
+      [/[(),.;]/y, "punct"],
+    ],
+    json: [
+      [/\s+/y, ""],
+      [/"(?:[^"\\\n]|\\.)*"?/y, (m, text, pos) => (/^\s*:/.test(text.slice(pos + m[0].length, pos + m[0].length + 16)) ? "key" : "str")],
+      [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y, "num"],
+      [/(?:true|false|null)\b/y, "bool"],
+      [/[{}\[\]:,]/y, "punct"],
+    ],
+    bicep: [
+      [/\s+/y, ""],
+      [/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y, "com"],
+      [/@[A-Za-z_][\w.]*/y, "fn"],
+      [/'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?/y, "str"],
+      [/[A-Za-z_][\w-]*/y, (m, text, pos) => {
+        if (FDAI_BICEP_KW.has(m[0])) return m[0] === "true" || m[0] === "false" || m[0] === "null" ? "bool" : "kw";
+        const after = text.slice(pos + m[0].length, pos + m[0].length + 12);
+        if (/^\s*:/.test(after)) return "field";
+        if (text[pos + m[0].length] === "(") return "fn";
+        return "ident";
+      }],
+      [/-?\d+(?:\.\d+)?/y, "num"],
+      [/=>|==|!=|>=|<=|[=?:+\-*]/y, "op"],
+      [/[{}\[\](),.:]/y, "punct"],
+    ],
+    hcl: [
+      [/\s+/y, ""],
+      [/(?:#|\/\/)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y, "com"],
+      [/"(?:[^"\\\n]|\\.)*"?/y, "str"],
+      [/[A-Za-z_][\w-]*/y, (m, text, pos) => {
+        if (FDAI_HCL_KW.has(m[0])) return m[0] === "true" || m[0] === "false" || m[0] === "null" ? "bool" : "kw";
+        const after = text.slice(pos + m[0].length, pos + m[0].length + 12);
+        if (/^\s*=/.test(after)) return "field";
+        if (text[pos + m[0].length] === "(") return "fn";
+        return "ident";
+      }],
+      [/-?\d+(?:\.\d+)?/y, "num"],
+      [/=>|==|!=|>=|<=|[=?:+\-*]/y, "op"],
+      [/[{}\[\](),.:]/y, "punct"],
+    ],
+    yaml: [
+      [/[ \t]+|\n/y, ""],
+      [/#[^\n]*/y, "com"],
+      [/^(\s*)(-\s+)/my, (m) => [["", m[1]], ["bullet", m[2]]]],
+      [/([A-Za-z0-9_.\-/]+)(:)([ \t]|$)/y, (m) => [["key", m[1]], ["punct", m[2]], ["", m[3]]]],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y, "str"],
+      [/\b(?:true|false|null|yes|no)\b/yi, "bool"],
+      [/-?\d+(?:\.\d+)?%?/y, "num"],
+      [/[{}\[\],|>]/y, "punct"],
+    ],
+    bash: [
+      [/\s+/y, ""],
+      [/#[^\n]*/y, "com"],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?/y, "str"],
+      [/\$\{[^}\n]+\}|\$[A-Za-z_]\w*/y, "field"],
+      [/--?[A-Za-z0-9][\w-]*/y, "op"],
+      [/\b(?:az|kubectl|helm|terraform|bicep|curl|jq|git|cargo|docker|gh)\b/y, "fn"],
+      [/[A-Za-z_][\w-]*/y, (m) => (FDAI_BASH_KW.has(m[0]) ? "kw" : "ident")],
+      [/\d+(?:\.\d+)?/y, "num"],
+      [/&&|\|\||>>|>|<|\||=/y, "op"],
+      [/[();\[\]{}\\]/y, "punct"],
+    ],
+    rego: [
+      [/\s+/y, ""],
+      [/#[^\n]*/y, "com"],
+      [/"(?:[^"\\\n]|\\.)*"?|`[^`\n]*`?/y, "str"],
+      [/[A-Za-z_][\w.]*/y, (m, text, pos) => {
+        if (FDAI_REGO_KW.has(m[0])) return m[0] === "true" || m[0] === "false" || m[0] === "null" ? "bool" : "kw";
+        if (text[pos + m[0].length] === "(") return "fn";
+        return "field";
+      }],
+      [/-?\d+(?:\.\d+)?/y, "num"],
+      [/:=|==|!=|>=|<=|[=<>+\-*\/]/y, "op"],
+      [/[{}\[\](),.;]/y, "punct"],
+    ],
+    code: [
+      [/\s+/y, ""],
+      [/(?:\/\/|#)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y, "com"],
+      [/"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|`(?:[^`\\\n]|\\.)*`?/y, "str"],
+      [/[A-Za-z_]\w*/y, (m, text, pos) => {
+        if (FDAI_CODE_KW.has(m[0])) return "kw";
+        if (text[pos + m[0].length] === "(") return "fn";
+        return "ident";
+      }],
+      [/-?\d+(?:\.\d+)?/y, "num"],
+      [/=>|->|::|==|!=|>=|<=|&&|\|\||[=<>+\-*\/!&|]/y, "op"],
+      [/[{}\[\](),.;:]/y, "punct"],
+    ],
+  };
+
+  function fdaiTokenizeDiff(text) {
+    const out = [];
+    const lines = text.split("\n");
+    lines.forEach((line, idx) => {
+      if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) out.push(["head", line]);
+      else if (line.startsWith("+")) out.push(["add", line]);
+      else if (line.startsWith("-")) out.push(["del", line]);
+      else out.push(["", line]);
+      if (idx < lines.length - 1) out.push(["", "\n"]);
+    });
+    return out;
+  }
+
+  function fdaiTokenizePrompt(text) {
+    const notMidWord = (type) => (m, src, pos) => (pos > 0 && FDAI_HL_WORD.test(src[pos - 1]) ? null : type);
+    const inlineRules = [
+      [/\s+/y, ""],
+      [/`[^`\n]+`/y, "code"],
+      [/\[\d{1,3}\]/y, "num"],
+      [/"[^"\n]{1,160}"|'[^'\n]{1,160}'/y, notMidWord("str")],
+      [/([A-Za-z_][\w.\-]*)(=)([^\s,;)\]]*)/y, (m) => [["key", m[1]], ["op", m[2]], ["val", m[3]]]],
+      [/\/[A-Za-z][\w.\-]*(?:\/[\w.\-{}:]+)*\/?/y, notMidWord("path")],
+      [/[A-Za-z][A-Za-z0-9]*(?:[_.][A-Za-z0-9]+)+/y, "code"],
+      [/\d+(?:[.,]\d+)*%?/y, "num"],
+      [/[A-Za-z0-9_\uAC00-\uD7A3]+/y, ""],
+    ];
+    const out = [];
+    const lines = text.split("\n");
+    lines.forEach((line, idx) => {
+      let rest = line;
+      let m = rest.match(/^(\s*)(\[(?!\d+\])[^\]\n]{1,80}\])/);
+      if (m) {
+        if (m[1]) out.push(["", m[1]]);
+        out.push(["head", m[2]]);
+        rest = rest.slice(m[0].length);
+      } else if ((m = rest.match(/^(\s*)(#{1,6}\s.*)$/))) {
+        if (m[1]) out.push(["", m[1]]);
+        out.push(["head", m[2]]);
+        rest = "";
+      } else if ((m = rest.match(/^(\s*)([-*\u2022]|\d{1,2}[.)])(\s+)/))) {
+        if (m[1]) out.push(["", m[1]]);
+        out.push(["bullet", m[2]]);
+        out.push(["", m[3]]);
+        rest = rest.slice(m[0].length);
+      }
+      if (rest) {
+        const lead = rest.match(/^([^\s:=\[`'"\/][^:=\n]{0,27}):(?=\s|$)/);
+        if (lead) {
+          out.push(["key", lead[1]]);
+          out.push(["punct", ":"]);
+          rest = rest.slice(lead[0].length);
+        }
+        fdaiScanTokens(rest, inlineRules).forEach((tok) => out.push(tok));
+      }
+      if (idx < lines.length - 1) out.push(["", "\n"]);
+    });
+    return out;
+  }
+
+  function fdaiResolveCodeLang(hint, text) {
+    const h = String(hint || "").trim().toLowerCase();
+    if (h === "iql" || h === "kql") return { key: "iql", label: h.toUpperCase() };
+    if (/^(sql|psql|pgsql|postgres|postgresql)$/.test(h)) return { key: "sql", label: "SQL" };
+    if (/^(json|jsonc|json5)$/.test(h)) return { key: "json", label: "JSON" };
+    if (h === "prompt") return { key: "prompt", label: "PROMPT" };
+    if (h === "bicep") return { key: "bicep", label: "BICEP" };
+    if (/^(tf|hcl|terraform)$/.test(h)) return { key: "hcl", label: "TERRAFORM" };
+    if (/^(yml|yaml)$/.test(h)) return { key: "yaml", label: "YAML" };
+    if (/^(sh|bash|zsh|shell|cli|az)$/.test(h)) return { key: "bash", label: "BASH" };
+    if (h === "rego") return { key: "rego", label: "REGO" };
+    if (h === "diff" || h === "patch") return { key: "diff", label: "DIFF" };
+    if (/^(rs|rust)$/.test(h)) return { key: "rust", label: "RUST" };
+    if (/^(js|ts|jsx|tsx|javascript|typescript)$/.test(h)) return { key: "js", label: h.toUpperCase() };
+    if (/^(py|python)$/.test(h)) return { key: "py", label: "PYTHON" };
+    if (h && h !== "code" && h !== "text" && h !== "txt" && h !== "plain") {
+      return { key: "plain", label: h.slice(0, 14).toUpperCase() };
+    }
+    const head = String(text || "").trimStart().slice(0, 500);
+    if (/^(?:\+\+\+|---|@@\s)/m.test(head)) return { key: "diff", label: "DIFF" };
+    if (/^[{\[]/.test(head) && /"\s*:|^\[\s*[\[{"\d\]]/.test(head)) return { key: "json", label: "JSON" };
+    if (/^\s*package\s+[a-z0-9_.]+/m.test(head) && /\b(?:allow|deny|violation|default)\b/.test(head)) return { key: "rego", label: "REGO" };
+    if (/^\s*(?:resource|param|targetScope)\s+[A-Za-z_][\w]*\s+'/m.test(head)) return { key: "bicep", label: "BICEP" };
+    if (/^\s*(?:resource|data|variable|terraform|provider|module)\s+"[^"]+"/m.test(head)) return { key: "hcl", label: "TERRAFORM" };
+    if (/^(?:select|with|explain)\b/i.test(head)) return { key: "sql", label: "SQL" };
+    if (/(?:^|\n)\s*(?:\$\s+)?(?:az|kubectl|helm|terraform|curl|gh|cargo)\s+/m.test(head)) return { key: "bash", label: "BASH" };
+    if (/(==|!=)\s*['"\w]|\|\s*sort\b/.test(head)) return { key: "iql", label: "IQL" };
+    if (/^[A-Za-z0-9_.-]+:\s*(?:\S|\n\s+)/m.test(head) && !/[{};]/.test(head.slice(0, 180))) return { key: "yaml", label: "YAML" };
+    if (/^\s*(?:pub\s+)?(?:fn|struct|enum|impl)\b/m.test(head)) return { key: "rust", label: "RUST" };
+    return { key: "plain", label: "CODE" };
+  }
+
+  function fdaiTokenizeByLang(text, langKey) {
+    if (langKey === "diff") return fdaiTokenizeDiff(text);
+    if (langKey === "prompt") return fdaiTokenizePrompt(text);
+    if (langKey === "rust" || langKey === "js" || langKey === "py") return fdaiScanTokens(text, FDAI_HL_RULES.code);
+    const rules = FDAI_HL_RULES[langKey];
+    if (!rules) return null;
+    return fdaiScanTokens(text, rules);
+  }
+
+  function fdaiPaintHighlight(codeEl, text, langHint) {
+    if (!codeEl) return { key: "plain", label: "CODE" };
+    const src = String(text ?? "");
+    const resolved = fdaiResolveCodeLang(langHint, src);
+    if (src.length > FDAI_HL_MAX_CHARS) {
+      codeEl.textContent = src;
+      return resolved;
+    }
+    const tokens = fdaiTokenizeByLang(src, resolved.key);
+    if (!tokens) {
+      codeEl.textContent = src;
+      return resolved;
+    }
+    const frag = document.createDocumentFragment();
+    let plain = "";
+    const flush = () => {
+      if (!plain) return;
+      frag.appendChild(document.createTextNode(plain));
+      plain = "";
+    };
+    tokens.forEach((tok) => {
+      if (!tok[0]) {
+        plain += tok[1];
+        return;
+      }
+      flush();
+      const span = document.createElement("span");
+      span.className = `hl-${tok[0]}`;
+      span.textContent = tok[1];
+      frag.appendChild(span);
+    });
+    flush();
+    codeEl.replaceChildren(frag);
+    return resolved;
+  }
+
+  function fdaiCreateCodeBlock(text, langHint, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const src = String(text ?? "");
+    const resolved = fdaiResolveCodeLang(langHint, src);
+
+    const wrap = document.createElement("div");
+    wrap.className = "cs-code-block";
+    wrap.setAttribute("data-lang", resolved.key);
+
+    const head = document.createElement("div");
+    head.className = "cs-code-head";
+    const left = document.createElement("div");
+    left.className = "cs-code-head-left";
+
+    const badge = document.createElement("span");
+    badge.className = "ed-lang";
+    badge.setAttribute("data-lang", resolved.key);
+    badge.textContent = resolved.label;
+    left.appendChild(badge);
+
+    if (o.title) {
+      const title = document.createElement("span");
+      title.className = "cs-code-title";
+      title.textContent = String(o.title);
+      left.appendChild(title);
+    }
+    head.appendChild(left);
+
+    if (o.copyable !== false) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "cs-btn cs-btn-sm cs-code-copy";
+      copyBtn.textContent = "복사";
+      copyBtn.setAttribute("aria-label", `${o.title || resolved.label} 코드 복사`);
+      copyBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(src);
+          }
+          copyBtn.textContent = "복사됨 ✓";
+          window.setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+        } catch (_e) {
+          copyBtn.textContent = "복사 실패";
+          window.setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+        }
+      });
+      head.appendChild(copyBtn);
+    }
+
+    const pre = document.createElement("pre");
+    pre.className = "cs-code-pre ed-hl";
+    if (o.maxHeight) pre.style.maxHeight = String(o.maxHeight);
+    const code = document.createElement("code");
+    fdaiPaintHighlight(code, src, resolved.key);
+    pre.appendChild(code);
+
+    wrap.append(head, pre);
+    return wrap;
+  }
+
+  function fdaiEnhanceCodeBlocks(root) {
+    const scope = root instanceof Element || root instanceof Document ? root : document;
+    scope.querySelectorAll("pre.adv-code-box, pre[data-code-lang], pre.cs-code-enhance").forEach((pre) => {
+      if (pre.dataset.hlDone === "1") return;
+      const src = pre.textContent || "";
+      if (!src.trim()) return;
+      const hint = pre.getAttribute("data-code-lang") || "";
+      const title = pre.getAttribute("data-code-title") || "";
+      const block = fdaiCreateCodeBlock(src, hint, { title });
+      block.querySelector("pre").dataset.hlDone = "1";
+      pre.replaceWith(block);
+    });
+  }
+
+  window.fdaiCodeHighlight = {
+    resolveLang: fdaiResolveCodeLang,
+    paint: fdaiPaintHighlight,
+    createBlock: fdaiCreateCodeBlock,
+    enhanceAll: fdaiEnhanceCodeBlocks,
+  };
+
+  window.fdaiOpenChatWithPrompt = function fdaiOpenChatWithPrompt(promptText) {
+    const clean = String(promptText || "").trim();
+    const trigger = document.getElementById("fdaiChatTrigger") || document.querySelector("[data-open-chat-context]");
+    if (typeof toggleChatSidebar === "function" && document.getElementById("chatInput")) {
+      toggleChatSidebar(true);
+      window.setTimeout(() => {
+        const input = document.getElementById("chatInput") || document.querySelector("textarea[data-chat-input]");
+        if (input) {
+          if (clean) input.value = clean;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+      }, 90);
+      return true;
+    }
+    if (trigger) {
+      trigger.click();
+      window.setTimeout(() => {
+        const input = document.getElementById("chatInput") || document.querySelector("textarea[data-chat-input]");
+        if (input) {
+          if (clean) input.value = clean;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+      }, 120);
+      return true;
+    }
+    location.href = clean ? `/chat?prompt=${encodeURIComponent(clean)}` : "/chat";
+    return false;
+  };
+
   window.activatePanel = activatePanel;
   if (STENCIL_ACTIVE) {
     document.querySelectorAll(".panel-view[data-panel-id]").forEach((el) => {
@@ -9698,4 +10164,5 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       .find((el) => isStencilPanelEnabled(el.getAttribute("data-panel-id")));
     if (first) navigatePanel(first.getAttribute("data-panel-id"), true);
   }
+  fdaiEnhanceCodeBlocks(document);
 })();

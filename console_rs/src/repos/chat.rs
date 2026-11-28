@@ -54,6 +54,7 @@ pub struct ChatAuditRow {
 pub struct ChatExecutedQuery {
     pub stage: String,
     pub title: String,
+    pub iql: Option<String>,
     pub sql: String,
     pub row_count: usize,
     pub duration_ms: u64,
@@ -325,6 +326,18 @@ fn icon_for_resource(id_or_type: &str) -> &'static str {
     }
 }
 
+fn chat_scope_query_value(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed
+        .get(..3)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("rg:"))
+    {
+        trimmed[3..].trim()
+    } else {
+        trimmed
+    }
+}
+
 fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
     const STOPWORDS: [&str; 24] = [
         "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
@@ -349,7 +362,7 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         }
     }
 
-    let selected_clean = selected_node.trim();
+    let selected_clean = chat_scope_query_value(selected_node);
     if !selected_clean.is_empty() && selected_clean.len() >= 3 {
         push_unique(selected_clean.to_string());
     }
@@ -1000,7 +1013,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     );
 
     let node_filter = selected_node
-        .map(str::trim)
+        .map(chat_scope_query_value)
         .filter(|s| !s.is_empty());
     let resources_sql = if let Some(node) = node_filter {
         let pat = quote_like_contains(node);
@@ -1706,15 +1719,51 @@ pub async fn query_chat_evidence(
             policies_total
         ),
         format!(
-            "감사 이력 근거 요약 — 감사 원장 {}건 무결성 검증 완료",
+            "감사 이력 요약 — 감사 원장 {}건 무결성 검증 완료",
             audits_total
         ),
     ];
+
+    let iql_quote_literal = |raw: &str| -> String {
+        let escaped = raw.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("'{escaped}'")
+    };
+    let match_res_iql = if keywords.is_empty() {
+        "ontology_resource\n| where object_type == 'Resource'\n| sort updated_at desc\n| limit 6"
+            .to_string()
+    } else {
+        let conds: Vec<String> = keywords
+            .iter()
+            .take(4)
+            .map(|kw| {
+                let lit = iql_quote_literal(kw);
+                format!("(name ~ {lit} or object_type ~ {lit} or id ~ {lit})")
+            })
+            .collect();
+        format!(
+            "ontology_resource\n| where {}\n| sort updated_at desc\n| limit 6",
+            conds.join(" or ")
+        )
+    };
+    let links_iql = if !matched_resources.is_empty() {
+        let ids: Vec<String> = matched_resources
+            .iter()
+            .take(5)
+            .map(|r| iql_quote_literal(&r.id))
+            .collect();
+        let in_list = ids.join(", ");
+        format!(
+            "ontology_link\n| where from_id in ({in_list}) or to_id in ({in_list})\n| sort created_at desc\n| limit 8"
+        )
+    } else {
+        "ontology_link\n| sort created_at desc\n| limit 6".to_string()
+    };
 
     let executed_queries = vec![
         ChatExecutedQuery {
             stage: "ontology_resources".to_string(),
             title: "온톨로지 리소스 · 스냅샷 검색".to_string(),
+            iql: Some(match_res_iql),
             sql: match_res_sql.clone(),
             row_count: matched_resources.len(),
             duration_ms: step1_ms,
@@ -1726,6 +1775,7 @@ pub async fn query_chat_evidence(
         ChatExecutedQuery {
             stage: "ontology_links".to_string(),
             title: "온톨로지 관계 · 계통 탐색".to_string(),
+            iql: Some(links_iql),
             sql: links_sql.clone(),
             row_count: matched_links.len(),
             duration_ms: step2_ms,
@@ -1737,6 +1787,7 @@ pub async fn query_chat_evidence(
         ChatExecutedQuery {
             stage: "incidents".to_string(),
             title: "인시던트 운영 원장 조회".to_string(),
+            iql: None,
             sql: inc_sql.to_string(),
             row_count: incidents.len(),
             duration_ms: step1_ms,
@@ -1745,6 +1796,7 @@ pub async fn query_chat_evidence(
         ChatExecutedQuery {
             stage: "audit_log".to_string(),
             title: "감사 원장 · 무결성 해시 검증".to_string(),
+            iql: None,
             sql: recent_audit_sql.to_string(),
             row_count: recent_audits.len(),
             duration_ms: step3_ms,
@@ -1834,4 +1886,29 @@ pub fn short_id_label(raw: &str) -> String {
 
 pub fn short_hash_prefix(raw: &str) -> String {
     hash_prefix(raw)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::{chat_scope_query_value, extract_query_keywords};
+
+    #[test]
+    fn resource_group_scope_prefix_is_not_a_postgres_search_keyword() {
+        for scope in ["rg-example", "rg:rg-example", " RG:rg-example "] {
+            assert_eq!(chat_scope_query_value(scope), "rg-example");
+            assert_eq!(extract_query_keywords("", scope), vec!["rg-example"]);
+        }
+    }
+
+    #[test]
+    fn other_scope_identifiers_are_preserved() {
+        for scope in [
+            "subscription-example",
+            "/subscriptions/example/resourceGroups/rg-example",
+            "구독",
+        ] {
+            assert_eq!(chat_scope_query_value(scope), scope);
+        }
+        assert_eq!(chat_scope_query_value("RG: "), "");
+    }
 }

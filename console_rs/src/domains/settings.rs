@@ -99,6 +99,28 @@ fn diagnostic_semaphore() -> &'static Semaphore {
     DIAG_SEMAPHORE.get_or_init(|| Semaphore::new(MAX_CONCURRENT_DIAGNOSTIC_PROBES))
 }
 
+fn settings_persistence_failure(panel: &str, error: &str) -> Response {
+    let reason = match error {
+        "db_unconfigured"
+        | "runtime_5432_write_guard"
+        | "pg_mutation_timeout"
+        | "db_semaphore_closed" => error,
+        _ => "database_write_failed",
+    };
+    eprintln!("settings_persistence_failed panel={panel} reason={reason}");
+    settings_json_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({
+            "domain": "settings",
+            "panel": panel,
+            "error": "settings_persistence_failed",
+            "message": "Settings were not saved. Check database write guards and retry after recovery.",
+            "reason": reason,
+            "persisted": false
+        }),
+    )
+}
+
 fn settings_json_response(status: StatusCode, payload: Value) -> Response {
     (
         status,
@@ -941,21 +963,7 @@ async fn api_settings_general_patch(
                 );
             }
             Err(err_code) => {
-                return settings_json_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "settings",
-                        "panel": "settings-general",
-                        "measurement_status": "measured",
-                        "measurement_state": "measured",
-                        "validated": true,
-                        "persisted": false,
-                        "persisted_upstream": false,
-                        "reason": err_code,
-                        "normalized": normalized
-                    }),
-                );
+                return settings_persistence_failure("settings-general", &err_code);
             }
         }
     }
@@ -1181,7 +1189,7 @@ async fn api_settings_models_patch(
     let payload = Value::Object(changes);
     if state.db.mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-prefs");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 "settings:models:prefs:v1",
@@ -1192,22 +1200,25 @@ async fn api_settings_models_patch(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-models",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "validated": true,
-                    "persisted": true,
-                    "execution_authority": false,
-                    "console_direct_activation_blocked": true,
-                    "db_receipt": receipt,
-                    "changes": payload
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-models",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "execution_authority": false,
+                        "console_direct_activation_blocked": true,
+                        "db_receipt": receipt,
+                        "changes": payload
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-models", &error),
         }
     }
 
@@ -1279,7 +1290,7 @@ async fn api_settings_models_validate_t2(
 
     if state.db.mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-t2-draft");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 "settings:models:t2-draft:v1",
@@ -1290,23 +1301,26 @@ async fn api_settings_models_validate_t2(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-models",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "distinct_publisher": true,
-                    "enforcement": "pr_artifact_only",
-                    "execution_authority": false,
-                    "persisted": true,
-                    "db_receipt": receipt,
-                    "t2_primary": primary,
-                    "t2_secondary": secondary
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-models",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "distinct_publisher": true,
+                        "enforcement": "pr_artifact_only",
+                        "execution_authority": false,
+                        "persisted": true,
+                        "db_receipt": receipt,
+                        "t2_primary": primary,
+                        "t2_secondary": secondary
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-models", &error),
         }
     }
 
@@ -1585,23 +1599,7 @@ async fn api_settings_runtime_patch(
                 );
             }
             Err(err_code) => {
-                return settings_json_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "settings",
-                        "panel": "settings-runtime",
-                        "measurement_status": "measured",
-                        "measurement_state": "measured",
-                        "validated": true,
-                        "high_impact": high_impact,
-                        "seven_safeguards_required": true,
-                        "persisted": false,
-                        "persisted_upstream": false,
-                        "reason": err_code,
-                        "normalized": upstream_body
-                    }),
-                );
+                return settings_persistence_failure("settings-runtime", &err_code);
             }
         }
     }
@@ -1793,9 +1791,7 @@ async fn api_settings_iam_azure_groups_patch(
     };
 
     if let Err(reason) = fdai_domain_core::azure_iam_catalog::validate_profile_selection(
-        &catalog,
-        &selection,
-        &env_name,
+        &catalog, &selection, &env_name,
     ) {
         return settings_json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1824,7 +1820,7 @@ async fn api_settings_iam_azure_groups_patch(
 
     if state.db.mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-iam-azure-groups");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 "settings:iam:azure-groups:v1",
@@ -1835,21 +1831,24 @@ async fn api_settings_iam_azure_groups_patch(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-iam",
-                    "validated": true,
-                    "persisted": true,
-                    "direct_infra_mutation_blocked": true,
-                    "execution_authority": false,
-                    "active_selection": draft,
-                    "tfvars_preview": tfvars_preview,
-                    "receipt": receipt
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "validated": true,
+                        "persisted": true,
+                        "direct_infra_mutation_blocked": true,
+                        "execution_authority": false,
+                        "active_selection": draft,
+                        "tfvars_preview": tfvars_preview,
+                        "receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
         }
     }
 
@@ -2126,7 +2125,7 @@ async fn api_settings_iam_decision(
         } else {
             effective_actor
         };
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -2137,24 +2136,27 @@ async fn api_settings_iam_decision(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-iam",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "request_id": req_id,
-                    "decision": req.decision,
-                    "authority": "proposal_only",
-                    "execution_authority": false,
-                    "self_approval_blocked": true,
-                    "provider_mutation_required": true,
-                    "persisted": true,
-                    "db_receipt": receipt
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "request_id": req_id,
+                        "decision": req.decision,
+                        "authority": "proposal_only",
+                        "execution_authority": false,
+                        "self_approval_blocked": true,
+                        "provider_mutation_required": true,
+                        "persisted": true,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
         }
     }
 
@@ -2373,7 +2375,7 @@ async fn api_settings_iam_user_assign(
         let key_seg = sanitize_kv_segment(subject_id);
         let kv_key = format!("settings:iam:user:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-user-assign");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -2384,19 +2386,22 @@ async fn api_settings_iam_user_assign(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-iam",
-                    "measurement_status": "measured",
-                    "validated": true,
-                    "persisted": true,
-                    "user": record,
-                    "db_receipt": receipt
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "user": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
         }
     }
 
@@ -2455,7 +2460,10 @@ async fn api_settings_iam_request_create(
         );
     }
     if req.requested_role.trim().eq_ignore_ascii_case("breakglass")
-        || req.requested_role.trim().eq_ignore_ascii_case("break-glass")
+        || req
+            .requested_role
+            .trim()
+            .eq_ignore_ascii_case("break-glass")
     {
         return settings_json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2530,7 +2538,7 @@ async fn api_settings_iam_request_create(
         let key_seg = sanitize_kv_segment(&request_id);
         let kv_key = format!("settings:iam:request:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-request-create");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -2541,19 +2549,22 @@ async fn api_settings_iam_request_create(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-iam",
-                    "measurement_status": "measured",
-                    "validated": true,
-                    "persisted": true,
-                    "request": record,
-                    "db_receipt": receipt
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "request": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
         }
     }
 
@@ -2688,7 +2699,7 @@ async fn api_settings_iam_assignment_upsert(
             duty
         );
         let idem = extract_idempotency_key(&headers, "settings-iam-assignment");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -2699,19 +2710,22 @@ async fn api_settings_iam_assignment_upsert(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-iam",
-                    "measurement_status": "measured",
-                    "validated": true,
-                    "persisted": true,
-                    "assignment": record,
-                    "db_receipt": receipt
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-iam",
+                        "measurement_status": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "assignment": record,
+                        "db_receipt": receipt
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
         }
     }
 
@@ -2891,17 +2905,23 @@ async fn api_settings_integrations_patch(
             }
         }
     }
-    if let Some(ocr) = ocr_provider {
-        if ocr != "local_python" && ocr != "azure_doc_intel" {
-            return settings_json_response(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "error": "invalid_ocr_provider",
-                    "message": "ocr_provider must be 'local_python' or 'azure_doc_intel'"
-                }),
-            );
+    let normalized_ocr = if let Some(ocr) = ocr_provider {
+        match ocr {
+            "local_rust" | "local_python" => Some("local_rust"),
+            "azure_doc_intel" | "azure_document_intelligence" => Some("azure_doc_intel"),
+            _ => {
+                return settings_json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "error": "invalid_ocr_provider",
+                        "message": "ocr_provider must be 'local_rust' or 'azure_doc_intel'"
+                    }),
+                );
+            }
         }
-    }
+    } else {
+        None
+    };
 
     let normalized = json!({
         "email_mode": email_mode.unwrap_or("login"),
@@ -2910,7 +2930,7 @@ async fn api_settings_integrations_patch(
         } else {
             None
         },
-        "ocr_provider": ocr_provider.unwrap_or("local_python"),
+        "ocr_provider": normalized_ocr.unwrap_or("local_rust"),
         "secrets_exposed": false,
         "execution_authority": false
     });
@@ -2946,21 +2966,7 @@ async fn api_settings_integrations_patch(
                 );
             }
             Err(err_code) => {
-                return settings_json_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "settings",
-                        "panel": "settings-integrations",
-                        "measurement_status": "measured",
-                        "measurement_state": "measured",
-                        "validated": true,
-                        "persisted": false,
-                        "secrets_exposed": false,
-                        "reason": err_code,
-                        "normalized": normalized
-                    }),
-                );
+                return settings_persistence_failure("settings-integrations", &err_code);
             }
         }
     }
@@ -3010,6 +3016,40 @@ async fn api_settings_integrations_test(
             json!({
                 "error": "invalid_channel",
                 "message": "channel name is required and must not contain control characters"
+            }),
+        );
+    }
+
+    if channel == "document_ocr" {
+        let probe = tokio::task::spawn_blocking(|| {
+            fdai_http_runtime::local_ocr::probe_local_rust_ocr(
+                &fdai_http_runtime::local_ocr::LocalOcrConfig::default(),
+            )
+        })
+        .await
+        .unwrap_or_default();
+        return settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "local-rust-ocr",
+                "domain": "settings",
+                "panel": "settings-integrations",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "channel": "document_ocr",
+                "provider": probe.provider,
+                "engine": probe.engine,
+                "engine_version": probe.engine_version,
+                "available": probe.available,
+                "korean_enabled": probe.korean_enabled,
+                "english_enabled": probe.english_enabled,
+                "languages": probe.languages,
+                "pdf_rasterizer": probe.pdf_rasterizer,
+                "probe_latency_ms": probe.probe_latency_ms,
+                "reason": probe.reason,
+                "secrets_exposed": false,
+                "execution_authority": false,
+                "persisted": false
             }),
         );
     }
@@ -3069,7 +3109,7 @@ async fn api_settings_integrations_test(
         let seg = sanitize_kv_segment(channel);
         let kv_key = format!("settings:integrations:test:{seg}");
         let idem = extract_idempotency_key(&headers, "settings-integrations-test");
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -3080,25 +3120,28 @@ async fn api_settings_integrations_test(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-integrations",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "channel": channel,
-                    "boundary": boundary,
-                    "url_masked": masked_url,
-                    "secrets_exposed": false,
-                    "ssrf_guard": "enforced",
-                    "delivery_status": "not-measured",
-                    "persisted": true,
-                    "db_receipt": receipt,
-                    "note": "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-integrations",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "channel": channel,
+                        "boundary": boundary,
+                        "url_masked": masked_url,
+                        "secrets_exposed": false,
+                        "ssrf_guard": "enforced",
+                        "delivery_status": "not-measured",
+                        "persisted": true,
+                        "db_receipt": receipt,
+                        "note": "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-integrations", &error),
         }
     }
 
@@ -3505,7 +3548,7 @@ async fn api_settings_memory_extend(
             "extend_days": days,
             "execution_authority": false
         });
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -3516,21 +3559,24 @@ async fn api_settings_memory_extend(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-memory",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "memory_id": mem_id,
-                    "extended_by_days": days,
-                    "persisted": true,
-                    "db_receipt": receipt,
-                    "execution_authority": false
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-memory",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "memory_id": mem_id,
+                        "extended_by_days": days,
+                        "persisted": true,
+                        "db_receipt": receipt,
+                        "execution_authority": false
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-memory", &error),
         }
     }
 
@@ -3615,7 +3661,7 @@ async fn api_settings_memory_delete(
             "confirmed": true,
             "execution_authority": false
         });
-        if let Ok(receipt) = state
+        match state
             .db
             .execute_audited_kv_mutation(
                 &kv_key,
@@ -3626,21 +3672,24 @@ async fn api_settings_memory_delete(
             )
             .await
         {
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "postgres-direct",
-                    "domain": "settings",
-                    "panel": "settings-memory",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "memory_id": mem_id,
-                    "deleted": true,
-                    "persisted": true,
-                    "db_receipt": receipt,
-                    "execution_authority": false
-                }),
-            );
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-memory",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "memory_id": mem_id,
+                        "deleted": true,
+                        "persisted": true,
+                        "db_receipt": receipt,
+                        "execution_authority": false
+                    }),
+                )
+            }
+            Err(error) => return settings_persistence_failure("settings-memory", &error),
         }
     }
 
@@ -3686,6 +3735,30 @@ mod tests {
     async fn read_json(resp: Response) -> Option<Value> {
         let bytes = resp.into_body().collect().await.ok()?.to_bytes();
         serde_json::from_slice::<Value>(&bytes).ok()
+    }
+
+    #[tokio::test]
+    async fn settings_persistence_failure_is_retryable_and_redacts_database_details() {
+        for (error, reason) in [
+            ("runtime_5432_write_guard", "runtime_5432_write_guard"),
+            ("database transport detail fixture", "database_write_failed"),
+        ] {
+            let response = settings_persistence_failure("settings-general", error);
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = read_json(response).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("persisted")),
+                Some(&json!(false))
+            );
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("error")),
+                Some(&json!("settings_persistence_failed"))
+            );
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("reason")),
+                Some(&json!(reason))
+            );
+        }
     }
 
     #[test]
@@ -4189,7 +4262,7 @@ mod tests {
                 json!({
                     "email_mode": "custom",
                     "custom_email": "sre-oncall@org.example",
-                    "ocr_provider": "local_python"
+                    "ocr_provider": "local_rust"
                 })
                 .to_string(),
             ));
@@ -4209,6 +4282,56 @@ mod tests {
             assert_eq!(
                 body.as_ref().and_then(|v| v.get("secrets_exposed")).and_then(Value::as_bool),
                 Some(false)
+            );
+            assert_eq!(
+                body.as_ref().and_then(|v| v.pointer("/normalized/ocr_provider")).and_then(Value::as_str),
+                Some("local_rust")
+            );
+        }
+
+        let legacy_int = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/integrations")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "ocr_provider": "local_python"
+                })
+                .to_string(),
+            ));
+        assert!(legacy_int.is_ok());
+        if let Ok(req) = legacy_int {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.pointer("/normalized/ocr_provider")).and_then(Value::as_str),
+                Some("local_rust")
+            );
+        }
+
+        let ocr_probe = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/integrations/test")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "channel": "document_ocr"
+                })
+                .to_string(),
+            ));
+        assert!(ocr_probe.is_ok());
+        if let Ok(req) = ocr_probe {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("provider")).and_then(Value::as_str),
+                Some("local_rust")
+            );
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("engine")).and_then(Value::as_str),
+                Some("rust-tesseract")
             );
         }
     }

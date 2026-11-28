@@ -234,6 +234,31 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+    .panel-view .card-head,
+    .panel-view .graph-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .panel-view .card-head > :first-child,
+    .panel-view .graph-toolbar > .toolbar-inline {
+      width: 100%;
+      min-width: 0;
+    }
+    .panel-view .card-head .toolbar-inline,
+    .panel-view .graph-toolbar .toolbar-inline {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+    .panel-view .card-head .cs-btn,
+    .panel-view .graph-toolbar .cs-btn,
+    .adv-inline-confirm .cs-btn {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    #wfYamlPreview { white-space: normal !important; min-width: 0; }
+    .gov-code-box code { font: inherit; }
     .gov-chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
     .gov-chip-btn {
       display: inline-flex;
@@ -1339,7 +1364,7 @@
   <div class="gov-note-bar" id="govMandatoryPolicyBanner" style="margin-bottom:10px">
     <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span><strong>Critical · High 필수 잠금</strong><span class="cell-muted">· 긴급/높음 자동 활성 · 보통/낮음 스위치 제어</span></span>
     <div class="toolbar-inline">
-      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="govEnforceMandatoryBtn" data-ut-tip="긴급·높음 규칙을 운영 원장에 필수 활성으로 일괄 반영합니다">필수 규칙 일괄 활성화</button>
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="govEnforceMandatoryBtn" data-ut-title="정책 변경 · 확인 후 일괄 저장" data-ut-body="Live에서는 긴급·높음 규칙의 필수 활성 상태를 운영 원장에 저장합니다. 서버 승인과 저장 확인이 필요하며, Sample에서는 표본만 변경합니다.">필수 규칙 일괄 활성화 검토</button>
       <span class="cs-status-inline" id="govRulePolicySummaryBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>필수 잠금 적용 중</span></span>
     </div>
   </div>
@@ -1679,7 +1704,7 @@
         <details class="cs-disclosure">
           <summary><span id="inspCodeTitle">4. 결정론적 평가 조건 (YAML / Rego)</span></summary>
           <div class="disc-body" style="padding-top:8px">
-            <pre class="gov-code-box" id="inspRuleCondition"></pre>
+            <pre class="gov-code-box ed-hl" id="inspRuleCondition" data-gov-code-lang="auto"></pre>
           </div>
         </details>
       </div>
@@ -1691,8 +1716,8 @@
         <div class="insp-kv"><span>요청자 · 승인자</span><strong id="inspActActors"></strong></div>
         <div class="insp-kv"><span>최근 변경 시각</span><strong id="inspActAt"></strong></div>
         <div class="toolbar-inline" id="inspQuickToggleRow" style="margin-top:8px;justify-content:space-between">
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="inspQuickToggleBtn">활성화 / 비활성화 전환</button>
-          <span class="cell-muted" id="inspQuickToggleHint" style="font-size:12px">원클릭 즉시 반영 (DB 연동 시 자동 저장)</span>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="inspQuickToggleBtn" data-ut-title="탐지 정책 변경 · 별도 확인 필요" data-ut-body="영향을 검토하고 별도 확인 버튼을 눌러야 저장을 요청합니다. 서버 승인·저장·독립 재조회 전에는 활성 표시를 바꾸지 않습니다.">활성화 / 비활성화 전환</button>
+          <span class="cell-muted" id="inspQuickToggleHint" style="font-size:12px">영향 검토 → 별도 확인 → 저장 상태 재조회</span>
         </div>
         <details class="cs-disclosure" style="margin-top:8px">
           <summary><span>변경 사유 제안 · 활성화 감사 이력</span></summary>
@@ -1702,8 +1727,8 @@
               <textarea class="gov-textarea" id="inspActReason" maxlength="1000" placeholder="활성화/비활성화 사유나 운영 근거를 입력하세요 (토글 시 선택, 공식 변경 제안 시 20자 이상)..."></textarea>
             </label>
             <div class="toolbar-inline" style="margin-top:6px;justify-content:space-between">
-              <span class="cell-muted" style="font-size:12px">변경 이력은 감사 원장에 자동 기록됩니다</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="inspActSubmitBtn" disabled>사유 기록 제안</button>
+              <span class="cell-muted" style="font-size:12px">제안 초안 검토는 정책 변경이나 감사 기록을 생성하지 않습니다</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="inspActSubmitBtn" data-ut-title="조회 전용 · 제안 초안" data-ut-body="변경 사유를 채팅 입력에 준비합니다. 자동 전송, PR 생성, 정책 변경은 실행하지 않습니다." disabled>변경 제안 초안 검토</button>
             </div>
             <div id="inspActFeedback" role="status" aria-live="polite" style="font-size:12.5px;color:var(--sig-live-text);margin-top:4px" hidden></div>
             <ul class="gov-timeline-list" id="inspActHistory" style="margin-top:8px"></ul>
@@ -2406,7 +2431,7 @@
         </div>
         <div class="toolbar-inline" style="margin-top:10px">
           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="scopeDraftAddBtn">+ 초안에 추가</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftClearBtn">초안 초기화</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="scopeDraftClearBtn" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 화면에서 작성한 범위 초안만 삭제합니다. 운영 관리 범위나 저장된 정책은 변경하지 않습니다.">로컬 초안 초기화</button>
         </div>
         <div id="scopeDraftFeedback" role="status" aria-live="polite" style="font-size:12.5px;color:var(--cs-text-soft);margin-top:6px" hidden></div>
       </div>
@@ -2420,7 +2445,7 @@
         </ul>
         <details class="drawer-tech-details" style="margin-top:8px">
           <summary><span>기술 상세 · PR 제출용 JSON 초안</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-          <pre class="gov-code-box" id="scopeDraftJson" style="margin-top:8px">{}</pre>
+          <pre class="gov-code-box ed-hl" id="scopeDraftJson" data-gov-code-lang="json" style="margin-top:8px">{}</pre>
         </details>
       </div>
     </aside>
@@ -2724,8 +2749,8 @@
         <div class="insp-title">즉시 회수(Recall) · 강등 제어 (우선 가드)</div>
         <p class="insp-summary" id="promoRecallNote">이상 징후나 회귀가 감지되면 즉시 회수(Recall) 제안으로 Enforce 상태를 중단하고 모의 검증(Shadow)으로 강등합니다. 회수는 모든 예외 승인보다 우선합니다.</p>
         <div class="toolbar-inline" style="margin-top:8px">
-          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn">즉시 회수(Recall) 강등 요청</button>
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn">승격 검토 PR 안내</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="promoRecallBtn" data-ut-title="회수 요청 초안 · 실행 없음" data-ut-body="회수 영향과 대상을 검토한 뒤 채팅 입력에 요청 초안을 준비합니다. 이 콘솔에는 회수 실행 API가 연결되어 있지 않으며, 실제 강등이나 감사 기록을 생성하지 않습니다.">회수(Recall) 요청 초안 검토</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="promoPrBtn" data-ut-title="승격 검토 안내 · 조회 전용" data-ut-body="선택 항목의 근거와 승격 절차를 채팅 초안으로 전달합니다. PR 생성, 승인, Enforce 승격은 실행하지 않습니다.">승격 검토 PR 안내</button>
         </div>
         <div id="promoActionFeedback" role="status" style="font-size:12.5px;color:var(--sig-live-text);margin-top:6px" hidden></div>
       </div>
@@ -2793,7 +2818,7 @@
       <div class="toolbar-inline">
         <strong id="wfActiveName">draft-pg-pool-advisory.yaml</strong>
         <span class="cs-status-inline" id="wfModeBadge"><span class="cs-dot" style="background:var(--sig-human)"></span><span>관찰 전용 잠금</span></span>
-        <span class="cs-status-inline" id="wfDryRunBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>드라이런 통과</span></span>
+        <span class="cs-status-inline" id="wfDryRunBadge"><span>Dry-Run 미측정</span></span>
       </div>
       <div class="toolbar-inline">
         <select class="cs-select" id="wfTemplateSelect" aria-label="워크플로 템플릿 선택" style="height:30px;min-height:30px;font-size:12.5px">
@@ -2801,14 +2826,14 @@
           <option value="aks-scale">템플릿: AKS 노드 풀 예측 확장 (A2)</option>
           <option value="kv-revoke">템플릿: Key Vault 임시 예외 회수 (A3)</option>
         </select>
-        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-drawer-title="모의 실행 검증 결과" data-drawer-meta="관찰 전용 · 리소스 무변경" data-drawer-facts="노드|5단계 순차 통과;예상 롤백|18초 검증;정책 위반|0건;안전장치|7대 요건 충족" data-drawer-body="모든 분기 조건과 7대 안전장치 검증이 리소스 변경 없는 관찰 전용 범위에서 통과했습니다.">모의 실행 검증</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-ut-title="정의 검토 · 읽기 전용" data-ut-body="선택한 YAML 정의와 검토 요건만 확인합니다. 서버 Dry-Run, 리소스 변경, 안전장치 통과 판정은 실행하지 않습니다.">실행 전 정의 검토 (읽기 전용)</button>
         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context>AI 편집 보조</button>
         <details class="gov-filter-popover">
           <summary>도구 ▾</summary>
           <div class="gov-filter-popover-menu">
-            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn">새 초안 만들기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 미리보기를 새 Shadow 초안으로 바꿉니다. 운영 워크플로, 저장소 파일, 배포 상태는 변경하지 않습니다.">새 로컬 초안 만들기</button>
             <button type="button" class="cs-btn cs-btn-sm" data-yaml-toggle>YAML 원문 보기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-drawer-title="검토 PR 제출 안내 (Git 기반 승격)" data-drawer-meta="조회 전용 콘솔 · 직접 프로덕션 반영 차단" data-drawer-facts="대상 경로|rule-catalog/workflows/draft-pg-pool-advisory.yaml;초기 모드|shadow (잠금);필수 리뷰어|SRE Lead + Platform Owner;승격 절차|Shadow 14일 관찰 후 Promotion Gate 통과" data-drawer-body="생성된 YAML 초안을 Git 브랜치에 커밋하고 Pull Request를 열면 CI 정책 검증과 승인자 리뷰를 거쳐 카탈로그에 등록됩니다.">검토 PR 제출 안내</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.">검토 PR 절차 안내</button>
           </div>
         </details>
       </div>
@@ -2909,7 +2934,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           <h3 class="card-title">통합 지식 원본 현황 (4종 · 카드 클릭 시 해당 탭 이동)</h3>
           <p class="card-desc">연결된 저장소와 문서는 리비전·다이제스트를 보존하며, 미연결 커넥터는 0으로 대체하지 않고 설정 필요 상태로 분리합니다.</p>
         </div>
-        <a class="cs-btn cs-btn-sm" href="/settings/settings-integrations">외부 연동 설정 →</a>
+        <a class="cs-btn cs-btn-sm" href="/settings/integrations">외부 연동 설정 →</a>
       </div>
       <div class="gov-source-grid">
         <button type="button" class="gov-source-card" data-jump-panel="documents">
@@ -3016,7 +3041,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       <div class="cs-connector-step"><strong>3. 커밋 SHA 증적 자동 동기화</strong><span class="cell-muted">최신 커밋 다이제스트와 신선도 근거가 자동으로 기록됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/settings-integrations">연동 설정 열기 →</a>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
       <button type="button" class="cs-btn" data-gov-retry-panel="github">연결 상태 다시 확인</button>
       <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
     </div>
@@ -3107,7 +3132,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       <div class="cs-connector-step"><strong>3. 커밋 증적 · 신선도 관측</strong><span class="cell-muted">최초 커밋 해시와 동기화 시각이 자동 기록됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/settings-integrations">연동 설정 열기 →</a>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
       <button type="button" class="cs-btn" data-gov-retry-panel="gitlab">연결 상태 다시 확인</button>
       <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
     </div>
@@ -3131,7 +3156,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       <div class="cs-connector-step"><strong>3. Wiki · 배포 이력 관측</strong><span class="cell-muted">최초 동기화 다이제스트와 신선도 기록이 자동 추적됩니다.</span></div>
     </div>
     <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/settings-integrations">연동 설정 열기 →</a>
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
       <button type="button" class="cs-btn" data-gov-retry-panel="azure-devops">연결 상태 다시 확인</button>
       <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
     </div>
@@ -3235,14 +3260,17 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
   </div>
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head">
-        <div>
+      <div class="drawer-head adv-drawer-head">
+        <div class="adv-drawer-head-top">
+          <span class="cell-muted" style="font-size:12px">상세 정보 · 읽기 전용</span>
+          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
+        </div>
+        <div class="adv-drawer-title-block">
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
           <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-        </button>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
@@ -4010,9 +4038,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       det.appendChild(sum);
       const list = mkEl("div", { className: "drawer-tech-list" });
       valid.forEach(([k, v]) => {
-        const row = mkEl("div", { className: "drawer-tech-row" });
+        const source = String(v);
+        const multiline = source.includes("\n");
+        const row = mkEl("div", { className: "drawer-tech-row", style: multiline ? "grid-template-columns:minmax(0,1fr);gap:8px" : null });
         row.appendChild(mkEl("span", null, k));
-        row.appendChild(mkEl("code", { className: "cell-mono" }, String(v)));
+        row.appendChild(multiline && window.fdaiCodeHighlight
+          ? window.fdaiCodeHighlight.createBlock(source, "")
+          : mkEl("code", { className: "cell-mono" }, source));
         list.appendChild(row);
       });
       det.appendChild(list);
@@ -4026,6 +4058,161 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       } else {
         triggerEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       }
+    }
+
+    let cancelGovernanceConfirmation = null;
+    let governanceConfirmationSerial = 0;
+    function confirmGovernanceAction(trigger, title, impact, isCurrent = () => true) {
+      if (cancelGovernanceConfirmation) cancelGovernanceConfirmation();
+      const panelAtRequest = activeGovernancePanelId();
+      return new Promise((resolve) => {
+        const host = trigger?.closest(".insp-card, .panel-view") || document.querySelector(".panel-view:not([hidden])");
+        if (!host) {
+          showRuleToggleToast("확인 영역을 찾을 수 없어 변경을 중단했습니다.", "sec");
+          resolve(false);
+          return;
+        }
+        const bar = mkEl("div", { className: "adv-inline-confirm", id: `gov-confirm-${++governanceConfirmationSerial}`, role: "group", "aria-label": title });
+        bar.appendChild(mkEl("strong", { className: "adv-inline-confirm-head" }, title));
+        bar.appendChild(mkEl("p", { style: "margin:0;font-size:12.5px;line-height:1.5" }, impact));
+        const actions = mkEl("div", { className: "adv-inline-confirm-actions" });
+        const confirm = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent" }, "영향 확인 후 계속");
+        const cancel = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "취소");
+        actions.append(confirm, cancel);
+        bar.appendChild(actions);
+        let timer = 0;
+        let settled = false;
+        let confirmationRow = null;
+        const finish = (accepted) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          cancelGovernanceConfirmation = null;
+          bar.remove();
+          confirmationRow?.remove();
+          if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+          resolve(accepted);
+        };
+        cancelGovernanceConfirmation = () => finish(false);
+        confirm.addEventListener("click", () => {
+          if (!bar.isConnected || activeGovernancePanelId() !== panelAtRequest || !isCurrent()) {
+            showRuleToggleToast("대상 또는 화면 상태가 바뀌어 확인을 취소했습니다. 다시 검토하세요.", "sre");
+            finish(false);
+            return;
+          }
+          finish(true);
+        });
+        cancel.addEventListener("click", () => finish(false));
+        bar.addEventListener("keydown", (ev) => {
+          if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+        });
+        const row = trigger?.closest("tr");
+        const toolbar = trigger?.closest(".toolbar-inline");
+        if (row) {
+          confirmationRow = mkEl("tr");
+          const cell = mkEl("td", { colspan: String(row.children.length) });
+          cell.appendChild(bar);
+          confirmationRow.appendChild(cell);
+          row.after(confirmationRow);
+        } else if (toolbar && host.contains(toolbar)) {
+          toolbar.after(bar);
+        } else {
+          host.appendChild(bar);
+        }
+        bar.scrollIntoView({ block: "nearest" });
+        confirm.focus({ preventScroll: true });
+        timer = window.setTimeout(() => {
+          showRuleToggleToast("확인 시간이 만료되어 변경을 취소했습니다.", "neutral");
+          finish(false);
+        }, 60000);
+      });
+    }
+
+    function openGovernanceChatDraft(prompt, feedbackId) {
+      const feedback = document.getElementById(feedbackId);
+      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
+        const message = "채팅 연결을 사용할 수 없습니다. 초안은 제출되지 않았습니다.";
+        if (feedback) { feedback.textContent = message; feedback.hidden = false; }
+        showRuleToggleToast(message, "sec");
+        return false;
+      }
+      window.fdaiOpenChatWithPrompt(prompt);
+      if (feedback) {
+        feedback.textContent = "채팅 입력에 검토 초안을 준비했습니다. 아직 전송·제출되지 않았으며 정책과 운영 상태는 변경되지 않았습니다.";
+        feedback.hidden = false;
+      }
+      return true;
+    }
+
+    function governanceMutationPersisted(payload) {
+      const data = payload?.data;
+      return payload?.measurement_state === "measured"
+        && (payload.persisted === true || payload.pg_persisted === true)
+        && payload.read_only_guard !== true && data?.read_only_guard !== true
+        && data?.persisted !== false;
+    }
+
+    const governanceCodeSources = new WeakMap();
+    let governanceHighlightUnavailableReported = false;
+    function getGovernanceCodeSource(el) {
+      if (!el) return "";
+      const code = el.querySelector(":scope > .cs-code-block pre code, :scope > code");
+      return code ? code.textContent || "" : el.textContent || "";
+    }
+    function enhanceGovernanceCode(root) {
+      const api = window.fdaiCodeHighlight;
+      if (!api) {
+        if (!governanceHighlightUnavailableReported) {
+          console.warn("Governance syntax highlighting is unavailable; showing plain source.");
+          governanceHighlightUnavailableReported = true;
+        }
+        return;
+      }
+      const selector = "pre:not(.cs-code-pre), [data-yaml-preview]";
+      const targets = [];
+      if (root instanceof Element && root.matches(selector)) targets.push(root);
+      root.querySelectorAll?.(selector).forEach((el) => targets.push(el));
+      targets.forEach((el) => {
+        const src = getGovernanceCodeSource(el);
+        const hint = el.getAttribute("data-gov-code-lang") || el.getAttribute("data-code-lang") || (el.hasAttribute("data-yaml-preview") ? "yaml" : "");
+        const signature = `${hint}\u0000${src}`;
+        if (governanceCodeSources.get(el) === signature && el.querySelector("code")) return;
+        governanceCodeSources.set(el, signature);
+        if (el.tagName === "PRE") {
+          const code = document.createElement("code");
+          el.classList.add("ed-hl");
+          api.paint(code, src, hint === "auto" ? "" : hint);
+          el.replaceChildren(code);
+        } else {
+          el.replaceChildren(api.createBlock(src, hint, { title: "워크플로 YAML 정의" }));
+        }
+      });
+    }
+    function wireGovernanceCodeHighlight() {
+      enhanceGovernanceCode(document);
+      const pending = new Set();
+      let scheduled = false;
+      const selector = "pre:not(.cs-code-pre), [data-yaml-preview]";
+      const observer = new MutationObserver((records) => {
+        records.forEach((record) => {
+          const target = record.target instanceof Element ? record.target : record.target.parentElement;
+          const codeHost = target?.closest(selector);
+          if (codeHost) pending.add(codeHost);
+          record.addedNodes.forEach((node) => {
+            if (!(node instanceof Element)) return;
+            if (node.matches(selector)) pending.add(node);
+            node.querySelectorAll(selector).forEach((el) => pending.add(el));
+          });
+        });
+        if (!pending.size || scheduled) return;
+        scheduled = true;
+        window.requestAnimationFrame(() => {
+          scheduled = false;
+          pending.forEach((root) => { if (root.isConnected) enhanceGovernanceCode(root); });
+          pending.clear();
+        });
+      });
+      observer.observe(document.body, { childList: true, characterData: true, subtree: true });
     }
 
     function shimmerBorder(el, ms) {
@@ -4760,7 +4947,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     }
 
     const inFlightRuleToggles = new Set();
-    async function toggleRuleActivation(ruleId, desiredEnabled, customReason) {
+    async function toggleRuleActivation(ruleId, desiredEnabled, customReason, trigger) {
       const rule = RULES.find((r) => r.id === ruleId);
       if (!rule || inFlightRuleToggles.has(ruleId)) return;
       if (rule.mandatoryActive && !desiredEnabled) {
@@ -4775,64 +4962,68 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         return;
       }
       inFlightRuleToggles.add(ruleId);
+      const epoch = governanceDataEpoch;
       const prevEnabled = Boolean(rule.enabled);
       const nextMode = desiredEnabled ? (rule.mode === "Shadow" ? "Shadow" : "Enforce") : "Disabled";
-      const reasonText = (customReason || "").trim() || (desiredEnabled ? "관리자 콘솔 원클릭 활성화" : "관리자 콘솔 원클릭 비활성화");
-
-      let persistMsg = "로컬 세션 반영 (Live 연결 시 영속 저장)";
-      let toastTone = "live";
+      const reasonText = (customReason || "").trim() || (desiredEnabled ? "관리자 확인 후 활성화" : "관리자 확인 후 비활성화");
       try {
-        const resp = await fetch(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}/activation`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({
-            enabled: desiredEnabled,
-            mode: nextMode,
-            severity: rule.severity,
-            reason: reasonText
-          })
-        });
-        const payload = await resp.json().catch(() => null);
-        if (!resp.ok) {
-          const errMsg = payload?.error?.message || `활성화 변경이 거부되었습니다 (HTTP ${resp.status})`;
-          showRuleToggleToast(errMsg, "sec");
-          const fb = document.getElementById("inspActFeedback");
-          if (fb) {
-            fb.style.color = "var(--sig-sec-text)";
-            fb.textContent = errMsg;
-            fb.hidden = false;
+        const accepted = await confirmGovernanceAction(
+          trigger || document.getElementById("inspQuickToggleBtn"),
+          `${rule.id} · ${desiredEnabled ? "활성화" : "비활성화"} 검토`,
+          isGovernanceLiveMode()
+            ? `탐지 정책의 활성 상태를 ${desiredEnabled ? "ON" : "OFF"}으로 저장합니다. 비활성화하면 이 규칙의 탐지가 중단될 수 있습니다. 서버 권한 검증과 독립 재조회가 필요합니다. ${reasonText}`
+            : "Sample 표본의 활성 표시만 변경합니다. 운영 원장과 리소스에는 요청을 보내지 않습니다.",
+          () => {
+            const current = RULES.find((r) => r.id === ruleId);
+            return epoch === governanceDataEpoch && current && Boolean(current.enabled) === prevEnabled
+              && (trigger?.id !== "inspQuickToggleBtn" || selectedRuleId === ruleId);
           }
+        );
+        if (!accepted) return;
+        let persistMsg = "Sample 표본 변경 · 운영 요청 없음";
+        if (isGovernanceLiveMode()) {
+          const resp = await fetch(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}/activation`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ enabled: desiredEnabled, mode: nextMode, severity: rule.severity, reason: reasonText })
+          });
+          const payload = await resp.json();
+          if (!resp.ok || !governanceMutationPersisted(payload)) {
+            throw new Error(`Rule activation persistence was not confirmed (HTTP ${resp.status}).`);
+          }
+          const readback = await fetch(`/api/v4/governance/rules?limit=200&view=summary&search=${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+          const observed = await readback.json();
+          const rows = observed?.data?.rules || observed?.data?.items || [];
+          const current = Array.isArray(rows) ? rows.find((r) => (r.id || r.rule_id) === rule.id) : null;
+          if (!readback.ok || observed.measurement_state !== "measured" || !current || current.enabled !== desiredEnabled) {
+            throw new Error("Rule activation readback is unavailable or mismatched.");
+          }
+          persistMsg = "운영 원장 저장 · 독립 재조회 일치";
+        }
+        if (epoch !== governanceDataEpoch) return;
+        const currentRule = RULES.find((r) => r.id === ruleId);
+        if (!currentRule) {
+          showRuleToggleToast("변경 대상이 현재 목록에 없습니다. 원장을 새로 조회하세요.", "sre");
           return;
         }
-        if (payload && payload.measurement_state === "measured") {
-          persistMsg = payload.pg_persisted
-            ? "운영 원장 영속 저장 완료"
-            : (payload.read_only_guard
-              ? "읽기 전용 가드 확인 · 세션 상태 반영"
-              : "상태 저장소 반영 완료");
-        }
-      } catch (_err) {
-        toastTone = "sre";
+        currentRule.enabled = desiredEnabled;
+        currentRule.mode = nextMode;
+        normalizeRuleActivation(currentRule);
+        currentRule.actAt = "방금 전";
+        renderRulesTable();
+        const summaryMsg = `${rule.id} → ${desiredEnabled ? "활성화(ON)" : "비활성화(OFF)"} 확인 · ${persistMsg}`;
+        showRuleToggleToast(summaryMsg, "live", !desiredEnabled && prevEnabled ? () => toggleRuleActivation(rule.id, true, "비활성화 되돌리기 확인") : null);
+        const fb = document.getElementById("inspActFeedback");
+        if (fb) { fb.textContent = summaryMsg; fb.hidden = false; }
+      } catch (error) {
+        console.error("Governance rule activation could not be verified.", error);
+        if (epoch !== governanceDataEpoch) return;
+        const message = "변경 완료를 확인하지 못했습니다. 현재 화면 상태를 유지합니다. 원장을 새로 조회해 저장 여부를 확인하세요.";
+        showRuleToggleToast(message, "sec");
+        const fb = document.getElementById("inspActFeedback");
+        if (fb) { fb.textContent = message; fb.hidden = false; }
       } finally {
         inFlightRuleToggles.delete(ruleId);
-      }
-
-      rule.enabled = desiredEnabled;
-      rule.mode = nextMode;
-      normalizeRuleActivation(rule);
-      rule.actAt = "방금 전";
-      rule.history.unshift({
-        title: desiredEnabled ? "관리자 규칙 활성화 (ON)" : "관리자 규칙 비활성화 (OFF)",
-        meta: `방금 전 · ${reasonText.slice(0, 60)} · ${persistMsg}`
-      });
-      renderRulesTable();
-      const summaryMsg = `${rule.id} → ${desiredEnabled ? "활성화(ON)" : "비활성화(OFF)"} 완료 · ${persistMsg}`;
-      showRuleToggleToast(summaryMsg, toastTone, !desiredEnabled && prevEnabled ? () => toggleRuleActivation(rule.id, true, "비활성화 즉시 되돌리기") : null);
-      const fb = document.getElementById("inspActFeedback");
-      if (fb) {
-        fb.style.color = "var(--sig-live-text)";
-        fb.textContent = summaryMsg;
-        fb.hidden = false;
       }
     }
 
@@ -4883,9 +5074,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         ["원본 변경 주체", rule.actActors || ""]
       ], "inspRuleTechDetails");
       const rulePanel = document.querySelector('.panel-view[data-panel-id="rules"]');
-      const ruleOntoLink = rulePanel?.querySelector('a[href*="#tab=ontology"], a[href*="/governance/ontology"]');
+      const ruleOntoLink = rulePanel?.querySelector('a[href*="/governance/ontology"]');
       if (ruleOntoLink) ruleOntoLink.setAttribute("href", selBuildUrl("ontology", rule.resLabel || rule.id));
-      const ruleBlastLink = rulePanel?.querySelector('a[href*="#tab=blast-radius"], a[href*="/governance/blast-radius"]');
+      const ruleBlastLink = rulePanel?.querySelector('a[href*="/governance/blast-radius"]');
       if (ruleBlastLink) ruleBlastLink.setAttribute("href", selBuildUrl("blast-radius", rule.resLabel || rule.id));
 
       const srcRow = document.getElementById("inspRuleSourceRow");
@@ -4971,7 +5162,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (quickHint) {
         quickHint.textContent = rule.mandatoryActive
           ? "심각도 Critical/High 규칙은 항상 활성 유지"
-          : "원클릭 즉시 반영 (DB 연동 시 자동 저장)";
+          : "영향 검토 → 별도 확인 → 저장 상태 재조회";
       }
 
       const histEl = document.getElementById("inspActHistory");
@@ -5187,6 +5378,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         const tr = mkEl("tr", {
           className: `gov-rule-row${r.id === selectedRuleId ? " is-selected" : ""}`,
           "data-select-rule": r.id,
+          "aria-selected": String(r.id === selectedRuleId),
           tabindex: "0"
         });
         const tdTitle = mkEl("td");
@@ -5250,6 +5442,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           "aria-checked": r.mandatoryActive || r.enabled ? "true" : "false",
           "aria-disabled": r.mandatoryActive ? "true" : null,
           "data-toggle-rule": r.id,
+          "data-ut-title": r.mandatoryActive ? "필수 규칙 · 비활성화 불가" : "탐지 정책 변경 · 별도 확인 필요",
+          "data-ut-body": "확인 전에는 저장 요청을 보내지 않습니다. Live에서는 서버 승인·저장·독립 재조회 후 표시를 바꾸며, Sample에서는 표본만 변경합니다.",
           "aria-label": r.mandatoryActive ? `${r.id} 필수 활성화 잠금` : `${r.id} 활성화 토글`
         });
         const swLbl = mkEl(
@@ -5414,7 +5608,16 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       renderInspectorControl(fwKey, fwSlice[0]);
     }
 
+    function governanceRulesRailKey(rawKey) {
+      const key = String(rawKey || "").trim().toLowerCase().replace(/^fw-/, "");
+      const aliases = { "azure-mcsb": "mcsb", "azure-caf": "caf", "azure-waf": "waf", "best-practice": "waf", best_practice: "waf", bestpractices: "waf", "azure-wara": "wara" };
+      const canonical = aliases[key] || key;
+      return /^(mcsb|caf|waf|wara|msrc)$/.test(canonical) ? `fw-${canonical}` : canonical;
+    }
+
     function activateRulesRail(railKey) {
+      railKey = governanceRulesRailKey(railKey);
+      const railChanged = activeRail !== railKey;
       activeRail = railKey;
       document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
         const on = btn.getAttribute("data-rule-rail") === railKey;
@@ -5425,6 +5628,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const fwPane = document.getElementById("govFrameworkPane");
       const secPane = document.getElementById("govSecurityVulnPane");
       const advPane = document.getElementById("govAdvisorWafPane");
+      const loadAdvisor = railChanged || Boolean(advPane?.hidden);
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
       const isAdv = railKey === "adv-waf";
@@ -5447,7 +5651,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           renderSecurityGovernanceView(railKey);
         }
       } else if (isAdv) {
-        if (window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
+        if (loadAdvisor && window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
           window.fdaiAdvisor.loadRulesPane(advPane);
         }
       } else {
@@ -5467,6 +5671,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     }
 
+    window.fdaiActivateGovernanceRulesRail = activateRulesRail;
     document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
       btn.addEventListener("click", () => {
         selSetItem(null);
@@ -5510,7 +5715,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const rid = toggleBtn.getAttribute("data-toggle-rule") || "";
       const rule = RULES.find((r) => r.id === rid);
       if (rule) {
-        toggleRuleActivation(rid, !rule.enabled, "");
+        toggleRuleActivation(rid, !rule.enabled, "", toggleBtn);
       }
     });
 
@@ -5542,7 +5747,10 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         const rid = ruleRow.getAttribute("data-select-rule");
         const found = RULES.find((r) => r.id === rid);
         if (found) {
-          document.querySelectorAll("#govRulesTbody tr").forEach((tr) => tr.classList.toggle("is-selected", tr === ruleRow));
+          document.querySelectorAll("#govRulesTbody tr").forEach((tr) => {
+            tr.classList.toggle("is-selected", tr === ruleRow);
+            tr.setAttribute("aria-selected", String(tr === ruleRow));
+          });
           renderInspectorRule(found);
           if (activeGovernancePanelId() === "rules") selSetItem(found.id);
         }
@@ -5561,48 +5769,47 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     });
 
-    document.getElementById("inspQuickToggleBtn")?.addEventListener("click", () => {
+    document.getElementById("inspQuickToggleBtn")?.addEventListener("click", (ev) => {
       const rule = RULES.find((r) => r.id === selectedRuleId);
       if (!rule) return;
       const memo = (document.getElementById("inspActReason")?.value || "").trim();
-      toggleRuleActivation(rule.id, !rule.enabled, memo);
+      toggleRuleActivation(rule.id, !rule.enabled, memo, ev.currentTarget);
     });
 
     document.getElementById("govEnforceMandatoryBtn")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       if (btn?.disabled) return;
-      const origTxt = btn?.textContent || "필수 규칙 일괄 활성화";
-      if (btn) { btn.disabled = true; btn.textContent = "동기화 중…"; }
-      let mandatoryCount = 0;
-      RULES.forEach((r) => {
-        if (isMandatorySeverity(r.severity)) {
-          r.enabled = true;
-          normalizeRuleActivation(r);
-          mandatoryCount += 1;
-        }
-      });
-      renderRulesTable();
-      let detail = `긴급·높음 필수 규칙 ${mandatoryCount}건 활성화 확인 완료 (로컬 표본)`;
+      const epoch = governanceDataEpoch;
+      const origTxt = btn.textContent;
+      const accepted = await confirmGovernanceAction(btn, "필수 규칙 일괄 활성화 검토",
+        isGovernanceLiveMode() ? "운영 원장의 긴급·높음 규칙을 일괄 활성화합니다. 서버 권한 검증 후 저장 응답을 확인하고 실측 목록을 다시 조회합니다." : "Sample의 긴급·높음 표본만 활성화합니다. 운영 요청은 보내지 않습니다.",
+        () => epoch === governanceDataEpoch);
+      if (!accepted || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "저장 상태 확인 중...";
       try {
+        if (!isGovernanceLiveMode()) {
+          RULES.forEach((r) => { if (isMandatorySeverity(r.severity)) { r.enabled = true; normalizeRuleActivation(r); } });
+          renderRulesTable();
+          showRuleToggleToast("Sample 필수 규칙 표시 변경 · 운영 요청 없음", "neutral");
+          return;
+        }
         const resp = await fetch("/api/v4/governance/rules/enforce-mandatory", {
           method: "POST",
           headers: { Accept: "application/json" }
         });
-        const data = await resp.json().catch(() => null);
-        if (resp.ok && data && data.measurement_state === "measured") {
-          const totalMand = data.data?.mandatory_rule_count ?? mandatoryCount;
-          const enforced = data.data?.enforced_count ?? 0;
-          detail = `운영 원장 필수 규칙 ${totalMand}건 동기화 완료 (신규 강제 활성 ${enforced}건)`;
-        }
-      } catch (_err) {
-        // keep local summary
+        const data = await resp.json();
+        if (!resp.ok || !governanceMutationPersisted(data)) throw new Error("Mandatory rule persistence was not confirmed.");
+        if (epoch !== governanceDataEpoch) return;
+        await probeGovernanceApi("rules", true);
+        showRuleToggleToast("일괄 저장 응답 수신 · 실측 목록 재조회 요청됨 (전체 적용 판정과 구분)", "neutral");
+      } catch (error) {
+        console.error("Governance mandatory rule synchronization could not be verified.", error);
+        showRuleToggleToast("일괄 변경 완료를 확인하지 못했습니다. 원장을 새로 조회해 저장 여부를 확인하세요.", "sec");
       } finally {
-        if (btn) {
-          btn.textContent = "동기화 완료 ✓";
-          window.setTimeout(() => { btn.textContent = origTxt; btn.disabled = false; }, 1800);
-        }
+        btn.textContent = origTxt;
+        btn.disabled = false;
       }
-      showRuleToggleToast(detail, "live");
     });
 
     const actReason = document.getElementById("inspActReason");
@@ -5622,18 +5829,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (!actReason) return;
       const reason = actReason.value.replace(/\s+/g, " ").trim();
       if (!isValidReason(reason)) return;
-      const rule = RULES.find((r) => r.id === selectedRuleId);
-      if (rule) {
-        rule.history.unshift({ title: "활성화 변경 제안 접수 (PR 검토 대기)", meta: "방금 전 · 사유: " + reason.slice(0, 48) });
-        renderInspectorRule(rule);
-      }
-      actReason.value = "";
-      if (actLen) actLen.textContent = "0";
-      actBtn.disabled = true;
-      if (actFb) {
-        actFb.textContent = "활성화 변경 제안(PR-DRAFT)이 기록되었습니다. 검토 승인 후 반영됩니다.";
-        actFb.hidden = false;
-      }
+      openGovernanceChatDraft(`규칙 ${selectedRuleId}의 활성 상태 변경 제안 초안을 검토해 주세요.\n사유: ${reason}\n실행·제출하지 말고 근거, 영향 범위, 승인 요건과 롤백 절차만 정리해 주세요.`, "inspActFeedback");
     });
 
     bindRowKeyboardActivation("govRulesTbody", "[data-select-rule]");
@@ -5710,7 +5906,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       renderScopeJson();
       setScopeFeedback(`초안에 추가되었습니다 (현재 ${scopeEntries.length}건 · PR 제출 전용).`, false);
     });
-    document.getElementById("scopeDraftClearBtn")?.addEventListener("click", () => {
+    document.getElementById("scopeDraftClearBtn")?.addEventListener("click", async (ev) => {
+      const epoch = governanceDataEpoch;
+      const draft = JSON.stringify(scopeEntries);
+      const accepted = await confirmGovernanceAction(ev.currentTarget, "로컬 범위 초안 초기화",
+        `현재 작성한 ${scopeEntries.length}개 항목을 삭제합니다. 이 화면의 미저장 초안만 바뀌며 운영 범위는 변경되지 않습니다.`,
+        () => epoch === governanceDataEpoch && JSON.stringify(scopeEntries) === draft);
+      if (!accepted) return;
       scopeEntries.length = 0;
       renderScopeJson();
       setScopeFeedback("범위 초안이 초기화되었습니다.", false);
@@ -6107,80 +6309,24 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
     });
     let promoRecallArmKey = "";
-    let promoRecallArmTimer = 0;
-    document.getElementById("promoRecallBtn")?.addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      const fb = document.getElementById("promoActionFeedback");
-      const hist = document.getElementById("promoAuditHistory");
-      const card = document.querySelector(`[data-promo-id="${activePromoId}"]`);
-      const alreadyRecalled = card?.getAttribute("data-promo-state") === "recall";
-      if (alreadyRecalled) {
-        if (fb) {
-          fb.textContent = `${activePromoId} 항목은 이미 즉시 회수되어 관찰 전용 강등 상태가 유지 중입니다.`;
-          fb.hidden = false;
-        }
+    document.getElementById("promoRecallBtn")?.addEventListener("click", async (ev) => {
+      if (promoRecallArmKey) return;
+      const target = activePromoId;
+      const epoch = governanceDataEpoch;
+      if (!PROMOS[target]) {
+        showRuleToggleToast("검토할 실측 항목을 먼저 선택하세요.", "sre");
         return;
       }
-      // Two-step safety confirmation for high-impact Recall action
-      if (promoRecallArmKey !== activePromoId) {
-        promoRecallArmKey = activePromoId;
-        if (promoRecallArmTimer) window.clearTimeout(promoRecallArmTimer);
-        if (btn) btn.textContent = "한 번 더 클릭해 즉시 회수 확정";
-        if (fb) {
-          fb.textContent = "고영향 안전 제어: 4초 이내에 버튼을 한 번 더 클릭하면 즉시 회수 강등이 확정됩니다.";
-          fb.hidden = false;
-        }
-        promoRecallArmTimer = window.setTimeout(() => {
-          promoRecallArmKey = "";
-          if (btn) btn.textContent = "즉시 회수(Recall) 강등 요청";
-        }, 4000);
-        return;
-      }
+      promoRecallArmKey = target;
+      const accepted = await confirmGovernanceAction(ev.currentTarget, `${target} · 회수 요청 초안 검토`,
+        "실제 회수는 Enforce 자동화를 중단하고 Shadow로 강등하는 정책 변경입니다. 이 버튼은 채팅에 검토 초안만 준비하며 실제 강등·제출·감사 기록은 수행하지 않습니다.",
+        () => epoch === governanceDataEpoch && activePromoId === target && promoRecallArmKey === target);
       promoRecallArmKey = "";
-      if (promoRecallArmTimer) window.clearTimeout(promoRecallArmTimer);
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = "즉시 회수 기록됨 ✓";
-        window.setTimeout(() => { btn.textContent = "즉시 회수(Recall) 강등 요청"; btn.disabled = false; }, 1800);
-      }
-      if (card) {
-        card.setAttribute("data-promo-state", "recall");
-        const cBadge = card.querySelector(".cs-badge, .cs-status-inline");
-        if (cBadge) {
-          clearEl(cBadge);
-          cBadge.className = "cs-status-inline";
-          cBadge.appendChild(mkStatusInline("sec", "즉시 회수 활성 (Recall)"));
-        }
-      }
-      if (PROMOS[activePromoId]) {
-        PROMOS[activePromoId].badge = "즉시 회수 활성 (Recall)";
-        PROMOS[activePromoId].tone = "sec";
-        PROMOS[activePromoId].recallNote = "즉시 회수(Recall)가 적용되어 모의 검증(Shadow)으로 강등되었으며 모든 예외 승인보다 우선합니다.";
-        renderPromoDetail(activePromoId);
-      }
-      if (fb) {
-        fb.textContent = `${activePromoId} 즉시 회수(Recall) → Shadow 강등 요청이 감사 이력에 기록되었습니다.`;
-        fb.hidden = false;
-      }
-      if (hist) {
-        const li = document.createElement("li");
-        li.className = "gov-timeline-item";
-        const strong = document.createElement("strong");
-        strong.textContent = `방금 전 · ${activePromoId}`;
-        const span = document.createElement("span");
-        span.className = "cell-muted";
-        span.textContent = "즉시 회수(Recall) 강등 요청 기록 · Saga 감사 연계";
-        li.appendChild(strong);
-        li.appendChild(span);
-        hist.prepend(li);
-      }
+      if (!accepted) return;
+      openGovernanceChatDraft(`조치 ${target}의 Recall 요청 초안을 검토해 주세요.\n실행하거나 제출하지 말고 근거, 자동화 중단 영향, Shadow 강등, 승인 요건, 롤백 및 독립 검증 절차를 정리해 주세요.`, "promoActionFeedback");
     });
     document.getElementById("promoPrBtn")?.addEventListener("click", () => {
-      const fb = document.getElementById("promoActionFeedback");
-      if (fb) {
-        fb.textContent = `${activePromoId} 승격 심사 증적 다이제스트가 준비되었습니다. Git 승격 PR을 통해 최종 적용하세요.`;
-        fb.hidden = false;
-      }
+      openGovernanceChatDraft(`조치 ${activePromoId}의 승격 검토 PR 절차와 부족한 증거를 설명해 주세요. PR 생성, 승인, Enforce 승격은 실행하지 마세요.`, "promoActionFeedback");
     });
     renderPromoDetail("aks-scale");
 
@@ -6213,6 +6359,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     };
     const SAMPLE_WF_TEMPLATES = deepClone(WF_TEMPLATES);
     let LIVE_WF_TEMPLATES = {};
+    let localWorkflowDraftActive = false;
     function showWfValidation(msg) {
       const box = document.getElementById("wfValidationStatus");
       if (!box) return;
@@ -6220,6 +6367,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       box.hidden = !msg;
     }
     function applyWfTemplate(key) {
+      localWorkflowDraftActive = false;
+      const graph = document.querySelector('.panel-view[data-panel-id="workflow-builder"] .graph-canvas');
+      if (graph) graph.hidden = false;
       const pool = isGovernanceLiveMode() ? LIVE_WF_TEMPLATES : SAMPLE_WF_TEMPLATES;
       const tpl = pool[key];
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -6253,18 +6403,14 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         const stepsList = Array.isArray(tpl.steps) ? tpl.steps : [];
         const wfMode = String(tpl.mode || "shadow");
         setBadgeEl(document.getElementById("wfModeBadge"), wfMode === "shadow" ? "human" : "live", wfMode === "shadow" ? "Shadow 잠금" : wfMode, true);
-        setBadgeEl(document.getElementById("wfDryRunBadge"), "live", `실DB 정의 (${stepsList.length}단계)`, true);
+        setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "Dry-Run 미측정", true);
         if (dryBtn) {
-          dryBtn.setAttribute("data-drawer-title", `드라이런 시뮬레이션 · ${wfName}`);
-          dryBtn.setAttribute("data-drawer-meta", `모드: ${wfMode} · PostgreSQL 실DB 정의`);
-          dryBtn.setAttribute("data-drawer-facts", `워크플로|${wfName};단계 수|${stepsList.length}단계;단계|${stepsList.join(" → ") || "미측정"};안전장치|7대 요건 적용`);
-          dryBtn.setAttribute("data-drawer-body", "선택한 PostgreSQL workflow_definition 실측 정의를 Shadow 범위에서 무변경 드라이런으로 점검합니다.");
+          ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => dryBtn.removeAttribute(attr));
+          dryBtn.setAttribute("data-ut-body", `${wfName}의 저장된 정의를 읽기 전용으로 확인합니다. 실제 Dry-Run이나 정책·안전장치 검증은 실행하지 않습니다.`);
         }
         if (prBtn) {
-          prBtn.setAttribute("data-drawer-title", `검토 PR 제출 안내 · ${wfName}`);
-          prBtn.setAttribute("data-drawer-meta", "조회 전용 콘솔 · 직접 프로덕션 반영 차단");
-          prBtn.setAttribute("data-drawer-facts", `워크플로|${wfName};현재 모드|${wfMode};소유자|${tpl.owner || "system"};승격 절차|Shadow 관찰 후 자동화 적용 심사 통과`);
-          prBtn.setAttribute("data-drawer-body", "워크플로 정의 변경은 Git Pull Request와 정책 검증, 자동화 적용 심사를 거쳐 반영됩니다.");
+          ["data-drawer-title", "data-drawer-meta", "data-drawer-facts", "data-drawer-body"].forEach((attr) => prBtn.removeAttribute(attr));
+          prBtn.setAttribute("data-ut-body", `${wfName}의 PR 검토 절차를 채팅 초안에 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.`);
         }
         if (panel) {
           const tree = panel.querySelector(".graph-tree");
@@ -6310,7 +6456,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           ], "wfTechDetails");
         }
       }
-      showWfValidation(hCleanParens(tpl.msg || `템플릿 · ${wfTitleKo} 로드 완료 · Shadow 잠금 확인 · 3단계 Var 승인 관문 필수`));
+      showWfValidation(`템플릿 · ${wfTitleKo} ${isGovernanceLiveMode() ? "저장된" : "샘플"} 정의 조회 · 실행·승인·Dry-Run 미검증`);
     }
     (function wireWorkflowNodeDeepLinks() {
       const wfPanel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
@@ -6346,7 +6492,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         setF("[data-ginsp-lineage]", lineage);
         setF("[data-ginsp-note]", `${note} (안전장치: 중지 조건 · 롤백 · 영향 반경 · 드라이런 · 잠금 · 멱등키 · 2단계 감사 적용)`);
         const noteCard = wfPanel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
-        const yamlTxt = document.getElementById("wfYamlPreview")?.textContent || "";
+        const yamlTxt = getGovernanceCodeSource(document.getElementById("wfYamlPreview"));
         renderInspectorTechDetails(noteCard, [
           ["워크플로 키", curWfKey],
           ["노드 식별자", nodeSlug],
@@ -6362,34 +6508,54 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     })();
     document.getElementById("wfTemplateSelect")?.addEventListener("change", (e) => {
       const val = e.target.value;
+      if (val === "local-draft") return;
       applyWfTemplate(val);
       if (val && activeGovernancePanelId() === "workflow-builder") selSetItem(val);
     });
     document.getElementById("wfDryRunBtn")?.addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      const activeName = document.getElementById("wfActiveName")?.textContent || "draft.yaml";
-      if (btn && !btn.disabled) {
-        const orig = btn.textContent || "모의 실행 검증";
-        btn.disabled = true;
-        btn.textContent = "검증 중…";
-        window.setTimeout(() => {
-          btn.textContent = "검증 통과 ✓";
-          showWfValidation(`모의 실행 검증 통과 (${activeName}) · 5단계 순차 관문 일치 · 관찰 전용 잠금 유지 · 실제 변경 0건`);
-          window.setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1800);
-        }, 220);
-      } else {
-        showWfValidation(`모의 실행 검증 통과 (${activeName}) · 5단계 순차 관문 일치 · 관찰 전용 잠금 유지 · 실제 변경 0건`);
+      const yaml = document.getElementById("wfYamlPreview");
+      if (!yaml || !getGovernanceCodeSource(yaml).trim()) {
+        showWfValidation("선택된 정의가 없습니다. 먼저 워크플로 또는 로컬 초안을 선택하세요.");
+        return;
       }
+      yaml.hidden = false;
+      enhanceGovernanceCode(yaml);
+      setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "Dry-Run 미측정", true);
+      showWfValidation("정의 원문을 읽기 전용으로 표시했습니다. Dry-Run·정책·롤백·7대 안전장치 검증은 실행하지 않았으며 통과 증거가 아닙니다.");
     });
-    document.getElementById("wfNewDraftBtn")?.addEventListener("click", () => {
-      const nameEl = document.getElementById("wfActiveName");
+    document.getElementById("wfNewDraftBtn")?.addEventListener("click", async (ev) => {
+      const epoch = governanceDataEpoch;
       const yamlEl = document.getElementById("wfYamlPreview");
+      const previous = getGovernanceCodeSource(yamlEl);
+      const accepted = await confirmGovernanceAction(ev.currentTarget, "새 로컬 Shadow 초안 만들기",
+        "현재 미리보기를 새 미저장 초안으로 바꿉니다. 운영 워크플로와 저장소 파일은 변경하지 않습니다. 필요한 원문은 먼저 복사하세요.",
+        () => epoch === governanceDataEpoch && getGovernanceCodeSource(yamlEl) === previous);
+      if (!accepted) return;
+      localWorkflowDraftActive = true;
+      const nameEl = document.getElementById("wfActiveName");
       if (nameEl) nameEl.textContent = "draft-untitled-shadow.yaml";
       if (yamlEl) {
         yamlEl.textContent = "name: draft-untitled-shadow\nmode: shadow # 모의 검증(Shadow) 잠금\ntrigger: <조건을 선택하거나 AI 편집 보조로 작성하세요>\nsteps: [Heimdall.detect -> Forseti.guard -> Var.require_human -> Thor.execute -> Vidar.verify]";
         yamlEl.hidden = false;
+        enhanceGovernanceCode(yamlEl);
       }
-      showWfValidation("신규 초안 생성 완료 · mode=shadow 잠금 자동 적용 (프로덕션 반영 전 PR 및 승격 심사 필수)");
+      const select = document.getElementById("wfTemplateSelect");
+      if (select) {
+        if (!select.querySelector('option[value="local-draft"]')) select.appendChild(mkEl("option", { value: "local-draft" }, "로컬 초안 (미저장)"));
+        select.value = "local-draft";
+      }
+      const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
+      const graph = panel?.querySelector(".graph-canvas");
+      if (graph) graph.hidden = true;
+      const tree = panel?.querySelector(".graph-tree");
+      if (tree) tree.replaceChildren(mkEl("p", { className: "cell-muted" }, "로컬 초안은 아직 실행 그래프로 검증되지 않았습니다."));
+      panel?.querySelectorAll("[data-ginsp-name], [data-ginsp-type], [data-ginsp-status], [data-ginsp-lineage], [data-ginsp-note]").forEach((el) => { el.textContent = "로컬 미저장 초안 · 정책 검증 및 승인 전 · 운영 상태 변경 없음"; });
+      setBadgeEl(document.getElementById("wfModeBadge"), "neutral", "로컬 Shadow 초안 (미저장)", true);
+      setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "Dry-Run 미측정", true);
+      showWfValidation("로컬 초안을 만들었습니다. 파일 저장·PR 생성·배포는 실행하지 않았으며 Shadow 설정도 아직 승인·검증되지 않았습니다.");
+    });
+    document.getElementById("wfPrGuideBtn")?.addEventListener("click", () => {
+      openGovernanceChatDraft(`현재 워크플로의 검토 PR 절차를 설명해 주세요.\n${getGovernanceCodeSource(document.getElementById("wfYamlPreview"))}\n파일 저장, PR 생성, 승인, 배포는 실행하지 마세요.`, "wfValidationStatus");
     });
 
     /* ── 7. Documents 3-Pane Live Markdown/OCR Preview ────────────────────── */
@@ -6522,7 +6688,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         ["콘텐츠 해시", doc.hash || "미측정"]
       ], "docTechDetails");
       const docPanel = document.querySelector('.panel-view[data-panel-id="documents"]');
-      const docOntoLink = docPanel?.querySelector('a[href*="#tab=ontology"], a[href*="/governance/ontology"]');
+      const docOntoLink = docPanel?.querySelector('a[href*="/governance/ontology"]');
       if (docOntoLink && doc.onto && doc.onto[0]) {
         docOntoLink.setAttribute("href", selBuildUrl("ontology", doc.onto[0]));
       }
@@ -6913,6 +7079,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           title: titleKo,
           titleKo,
           titleEn,
+          aliases: [raw.rule_id, raw.name, ...(Array.isArray(raw.aliases) ? raw.aliases : [])].filter((v) => typeof v === "string"),
           descriptionKo: descKo,
           origin: enabled ? "active" : "collected",
           enabled,
@@ -6971,9 +7138,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       const byOrigin = payload.facets?.by_origin || {};
       rulesLiveActive = typeof sum.enabled_count === "number" ? sum.enabled_count : (typeof byOrigin.active === "number" ? byOrigin.active : mapped.filter((r) => r.enabled).length);
       rulesLiveCollected = typeof sum.disabled_count === "number" ? sum.disabled_count : (typeof byOrigin.collected === "number" ? byOrigin.collected : mapped.filter((r) => !r.enabled).length);
-      if (!appendMode || !selectedRuleId) {
-        selectedRuleId = RULES.length ? RULES[0].id : "";
-      }
+      const linkedRule = findRuleByDeepLink(selGetItem());
+      if (linkedRule) selectedRuleId = linkedRule.id;
+      else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
       renderRulesTable();
       updateRulesInfiniteBar();
       const badge = document.getElementById("govRulePolicySummaryBadge");
@@ -7054,6 +7221,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
       if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
         hydrateLiveRulesFromApi(res.data.data, !reset);
+        if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
       } else {
         updateRulesInfiniteBar();
       }
@@ -7125,8 +7293,19 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }, 240);
     });
 
-    async function loadLiveFramework(fwKey, countsOnly) {
+    let governanceDataEpoch = 0;
+    const pendingLiveFrameworks = new Map();
+    function loadLiveFramework(fwKey, countsOnly) {
+      const key = `${governanceDataEpoch}:${fwKey}:${Boolean(countsOnly)}`;
+      if (pendingLiveFrameworks.has(key)) return pendingLiveFrameworks.get(key);
+      const request = fetchLiveFramework(fwKey, countsOnly).finally(() => pendingLiveFrameworks.delete(key));
+      pendingLiveFrameworks.set(key, request);
+      return request;
+    }
+
+    async function fetchLiveFramework(fwKey, countsOnly) {
       if (!isGovernanceLiveMode()) return;
+      const epoch = governanceDataEpoch;
       const live = window.fdaiV4Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const apiKey = fwKey.replace(/^fw-/, "");
@@ -7136,7 +7315,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
       const lim = countsOnly ? 1 : 200;
       const res = await live.fetchJson(`/api/v4/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
-      if (!isGovernanceLiveMode()) return;
+      if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
+      if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
           const el = document.getElementById(id);
@@ -7150,8 +7330,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           emptyMessage: "미측정 · 프레임워크 기준 데이터를 불러올 수 없습니다.",
           items: []
         };
-        loadedLiveFrameworks.add(fwKey);
-        if (!countsOnly || activeRail === fwKey) renderFrameworkMatrix(fwKey);
+        if (!countsOnly) loadedLiveFrameworks.add(fwKey);
+        if (activeRail === fwKey) renderFrameworkMatrix(fwKey);
         return;
       }
       const d = res.data.data;
@@ -7243,7 +7423,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (domSel && domSel.getAttribute("data-fw-loaded") === fwKey) {
         domSel.removeAttribute("data-fw-loaded");
       }
-      if (!countsOnly || activeRail === fwKey) {
+      if (activeRail === fwKey) {
         renderFrameworkMatrix(fwKey);
       }
     }
@@ -8403,7 +8583,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       ], "ontoInstTechDetails");
 
       // Add/update "이 리소스를 중심으로 관계 탐색" button when selecting a side neighbor node
-      const drillCard = ontoGrid.querySelector('a[href*="/governance/architecture"], a[href*="#tab=architecture"]')?.closest(".insp-card");
+      const drillCard = ontoGrid.querySelector('a[href*="/governance/architecture"]')?.closest(".insp-card");
       if (drillCard) {
         let pivotBtn = drillCard.querySelector("#ontoPivotCenterBtn");
         if (!isCenter && nodeObj.id && isGovernanceLiveMode()) {
@@ -8423,9 +8603,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         }
       }
 
-      const archLink = ontoGrid.querySelector('a[href*="#tab=architecture"], a[href*="/governance/architecture"]');
+      const archLink = ontoGrid.querySelector('a[href*="/governance/architecture"]');
       if (archLink && nodeObj.id) archLink.setAttribute("href", selBuildUrl("architecture", nodeObj.id));
-      const blastLink = ontoGrid.querySelector('a[href*="#tab=blast-radius"], a[href*="/governance/blast-radius"]');
+      const blastLink = ontoGrid.querySelector('a[href*="/governance/blast-radius"]');
       if (blastLink && nodeObj.id) blastLink.setAttribute("href", selBuildUrl("blast-radius", nodeObj.id));
 
       shimmerBorder(ontoGrid.querySelector("aside.wb-col-inspector .insp-card"), 900);
@@ -11687,8 +11867,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         };
         if (panel && !panel.dataset.scopeFiltersWired) {
           panel.dataset.scopeFiltersWired = "1";
-          document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => { window.__govScopeLimit = 12; renderScopeRows(); }, 220));
-          document.getElementById("govScopeActionFilter")?.addEventListener("change", () => { window.__govScopeLimit = 12; renderScopeRows(); });
+          document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => { window.__govScopeLimit = 12; window.__govRenderScopeRows?.(); }, 220));
+          document.getElementById("govScopeActionFilter")?.addEventListener("change", () => { window.__govScopeLimit = 12; window.__govRenderScopeRows?.(); });
         }
         window.__govRenderScopeRows = renderScopeRows;
         renderScopeRows();
@@ -12660,9 +12840,9 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         ["원본 리소스 유형", targetType],
         ["위험 등급", rc]
       ], "blastTechDetails");
-      const archLink = panel.querySelector('a[href*="#tab=architecture"], a[href*="/governance/architecture"]');
+      const archLink = panel.querySelector('a[href*="/governance/architecture"]');
       if (archLink && payload.target_id) archLink.setAttribute("href", selBuildUrl("architecture", payload.target_id));
-      const hilLink = panel.querySelector('a[href="/operations#tab=hil-queue"] span');
+      const hilLink = panel.querySelector('a[href="/operations/hil-queue"] span');
       if (hilLink) hilLink.textContent = "관련 승인 대기열(HIL Queue) 보기";
       applyBlastHopSelection(activeHop);
     }
@@ -12922,6 +13102,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
 
     function hydrateLiveWorkflows(payload) {
       if (!isGovernanceLiveMode() || !payload) return;
+      if (localWorkflowDraftActive) return;
       const list = Array.isArray(payload.workflows) ? payload.workflows : (Array.isArray(payload.items) ? payload.items : []);
       const sel = document.getElementById("wfTemplateSelect");
       LIVE_WF_TEMPLATES = {};
@@ -13125,10 +13306,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
               tbody.appendChild(tr);
             }
           };
+          window.__govRenderKnowledgeRows = () => {
+            if (isGovernanceLiveMode()) renderKnowledgeRows();
+          };
           if (!kPanel.dataset.knowledgeFiltersWired) {
             kPanel.dataset.knowledgeFiltersWired = "1";
-            document.getElementById("govKnowledgeSearch")?.addEventListener("input", govDebounce(renderKnowledgeRows, 220));
-            document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", renderKnowledgeRows);
+            document.getElementById("govKnowledgeSearch")?.addEventListener("input", govDebounce(() => window.__govRenderKnowledgeRows?.(), 220));
+            document.getElementById("govKnowledgeSrcFilter")?.addEventListener("change", () => window.__govRenderKnowledgeRows?.());
           }
           renderKnowledgeRows();
         }
@@ -13553,7 +13737,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         });
         const noteEl = panel.querySelector("[data-ginsp-note]");
         if (noteEl) noteEl.textContent = msg;
-        const hilLink = panel.querySelector('a[href="/operations#tab=hil-queue"] span');
+        const hilLink = panel.querySelector('a[href="/operations/hil-queue"] span');
         if (hilLink) hilLink.textContent = "관련 승인 대기열(HIL Queue) 보기";
         const lbl = document.getElementById("govBlastListLabel");
         if (lbl) lbl.textContent = val;
@@ -13594,6 +13778,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
 
       if (panelId === "workflow-builder") {
+        if (localWorkflowDraftActive) return;
         LIVE_WF_TEMPLATES = {};
         const sel = document.getElementById("wfTemplateSelect");
         if (sel) { clearEl(sel); sel.appendChild(mkEl("option", { value: "" }, isNotMeasured ? "미측정 (워크플로 없음)" : "실측 워크플로 불러오는 중...")); }
@@ -13869,7 +14054,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
 
       // Workflow Builder
       setBadgeEl(document.getElementById("wfModeBadge"), "human", "Shadow 잠금", true);
-      setBadgeEl(document.getElementById("wfDryRunBadge"), "live", "드라이런 검증 통과", true);
+      setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", "Sample · Dry-Run 미실행", true);
       applyWfTemplate("pg-pool");
       bindLiveGraphTreeClicks(document.querySelector('.panel-view[data-panel-id="workflow-builder"]'));
 
@@ -13904,7 +14089,21 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     /* ── 9d. Universal Deep-Link Selection (?item=<id>) for All 13 Panels ──── */
     let lastPulseGraphRefreshMs = 0;
 
+    function findRuleByDeepLink(rawItemId) {
+      const key = String(rawItemId || "").trim().toLowerCase();
+      if (!key) return null;
+      const exact = RULES.find((r) => String(r.id).toLowerCase() === key);
+      if (exact) return exact;
+      const normalize = (v) => String(v || "").trim().toLowerCase().replace(/^rule[.:]/, "").replace(/[._:-]+/g, ".");
+      const normalized = normalize(key);
+      const matches = RULES.filter((r) => [r.id, r.title, r.titleKo, r.titleEn, ...(r.aliases || [])].some((v) => normalize(v) === normalized));
+      return matches.length === 1 ? matches[0] : null;
+    }
+
+    let governanceSelectionSeq = 0;
     async function applyDeepLinkSelection(panelId, explicitItemId) {
+      const seq = ++governanceSelectionSeq;
+      const epoch = governanceDataEpoch;
       const itemId = explicitItemId != null ? String(explicitItemId).trim() : selGetItem();
       if (!itemId) return;
       const pid = panelId || activeGovernancePanelId();
@@ -13936,38 +14135,71 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         }
         if (itemId.startsWith("fw-") && itemId.includes(":")) {
           const idx = itemId.indexOf(":");
-          const fk = itemId.slice(0, idx);
+          const fk = governanceRulesRailKey(itemId.slice(0, idx));
           const cid = itemId.slice(idx + 1);
           activateRulesRail(fk);
           if (isGovernanceLiveMode() && !loadedLiveFrameworks.has(fk)) {
             await loadLiveFramework(fk, false);
           }
+          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId()) return;
           const fw = FRAMEWORKS[fk];
           const ctrl = fw?.items?.find((it) => it.id === cid);
           if (ctrl) {
+            const search = document.getElementById("govFwSearch");
+            const domain = document.getElementById("govFwDomainFilter");
+            if (search) search.value = "";
+            if (domain) domain.value = "all";
+            renderFrameworkMatrix(fk);
+            window.__govFwLimit = Math.max(window.__govFwLimit || 15, fw.items.indexOf(ctrl) + 1);
+            renderFrameworkMatrix(fk);
             renderInspectorControl(fk, ctrl);
             const row = document.querySelector(`#govFwTbody [data-select-fw-ctrl="${CSS.escape(cid)}"]`);
             if (row) {
-              document.querySelectorAll("#govFwTbody tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
+              document.querySelectorAll("#govFwTbody tr").forEach((tr) => {
+                tr.classList.toggle("is-selected", tr === row);
+                tr.setAttribute("aria-selected", String(tr === row));
+              });
               selFocusEl(row);
+              openStructuredDrawer(row);
             }
           }
           return;
         }
-        let rule = RULES.find((r) => r.id === itemId);
+        let rule = findRuleByDeepLink(itemId);
         if (!rule && isGovernanceLiveMode() && window.fdaiV4Live?.fetchJson) {
-          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules?limit=50&search=${encodeURIComponent(itemId)}`);
-          if (isGovernanceLiveMode() && resp && resp.ok && resp.data?.data) {
+          const search = itemId.replace(/^rule[.:]/i, "");
+          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules?limit=200&search=${encodeURIComponent(search)}`);
+          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || selGetItem() !== itemId || !isGovernanceLiveMode()) return;
+          if (resp && resp.ok && resp.data?.measurement_state === "measured" && resp.data?.data) {
             hydrateLiveRulesFromApi(resp.data.data);
-            rule = RULES.find((r) => r.id === itemId);
+            rule = findRuleByDeepLink(itemId);
+          } else {
+            setGovPanelInlineNotice("rules", "error", "Rule deep link could not be loaded", "Check the rule catalog connection and retry.");
+            return;
           }
         }
         if (rule) {
+          const input = document.getElementById("govRuleSearch");
+          const q = (input?.value || "").trim().toLowerCase();
+          const text = [rule.id, rule.title, rule.resLabel, rule.category, rule.source].join(" ").toLowerCase();
+          if (q && !text.includes(q)) {
+            if (input) input.value = "";
+            window.FdaiUrlState?.set({ q: null });
+          }
+          ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = "all";
+          });
           selectedRuleId = rule.id;
-          if (activeRail.startsWith("fw-")) activateRulesRail("rules-all");
+          if (activeRail !== "rules-all") activateRulesRail("rules-all");
           else renderRulesTable();
           const row = document.querySelector(`#govRulesTbody [data-select-rule="${CSS.escape(rule.id)}"]`);
-          if (row) selFocusEl(row);
+          if (row) {
+            selFocusEl(row);
+            openStructuredDrawer(row);
+          }
+        } else {
+          setGovPanelInlineNotice("rules", "degraded", "Rule deep link has no unique match", "Use a canonical rule ID or a unique catalog name.");
         }
         return;
       }
@@ -14002,6 +14234,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (itemId.startsWith("lin:")) {
           const rid = itemId.slice(4);
           panel?.querySelector('[data-graph-view-btn="lineage"]')?.click();
+          if (isGovernanceLiveMode()) await ensureOntologyTabHydrated("lineage");
           const btn = document.querySelector(`#linInstanceList [data-lin-live-pick="${CSS.escape(rid)}"]`);
           if (btn) {
             btn.click();
@@ -14037,10 +14270,18 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         let row = document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(itemId)}"]`)
           || document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(`scope:${itemId}`)}"]`);
         if (!row && typeof window.__govRenderScopeRows === "function") {
+          const search = document.getElementById("govScopeSearch");
+          const previousSearch = search?.value || "";
+          if (search) search.value = "";
           window.__govScopeLimit = 200;
           window.__govRenderScopeRows();
           row = document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(itemId)}"]`)
             || document.querySelector(`.panel-view[data-panel-id="scope"] [data-scope-item="${CSS.escape(`scope:${itemId}`)}"]`);
+          if (row) window.FdaiUrlState?.set({ q: null });
+          else {
+            if (search) search.value = previousSearch;
+            window.__govRenderScopeRows();
+          }
         }
         if (row) {
           row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("gov-scope-row-selected", tr === row));
@@ -14090,9 +14331,17 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (pid === "promotion-gates") {
         let card = document.querySelector(`#govPromoList [data-promo-id="${CSS.escape(itemId)}"]`);
         if (!card && typeof window.__govRenderPromoRows === "function") {
+          const search = document.getElementById("govPromoSearch");
+          const previousSearch = search?.value || "";
+          if (search) search.value = "";
           window.__govPromoLimit = 200;
           window.__govRenderPromoRows();
           card = document.querySelector(`#govPromoList [data-promo-id="${CSS.escape(itemId)}"]`);
+          if (card) window.FdaiUrlState?.set({ q: null });
+          else {
+            if (search) search.value = previousSearch;
+            window.__govRenderPromoRows();
+          }
         }
         if (card) {
           document.querySelectorAll("#govPromoList [data-promo-id]").forEach((b) => b.classList.toggle("is-active", b === card));
@@ -14103,6 +14352,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
 
       if (pid === "workflow-builder") {
+        if (localWorkflowDraftActive) return;
         const sel = document.getElementById("wfTemplateSelect");
         let wfKey = itemId;
         let nodeSlug = "";
@@ -14136,8 +14386,25 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       }
 
       if (pid === "knowledge") {
-        const row = document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(itemId)}"]`)
+        const findRow = () => document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(itemId)}"]`)
           || document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(`knowledge:${itemId}`)}"]`);
+        let row = findRow();
+        if (!row && typeof window.__govRenderKnowledgeRows === "function") {
+          const search = document.getElementById("govKnowledgeSearch");
+          const source = document.getElementById("govKnowledgeSrcFilter");
+          const previousSearch = search?.value || "";
+          const previousSource = source?.value || "all";
+          if (search) search.value = "";
+          if (source) source.value = "all";
+          window.__govRenderKnowledgeRows();
+          row = findRow();
+          if (row) window.FdaiUrlState?.set({ q: null });
+          else {
+            if (search) search.value = previousSearch;
+            if (source) source.value = previousSource;
+            window.__govRenderKnowledgeRows();
+          }
+        }
         if (row) {
           row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
           selFocusEl(row);
@@ -14168,6 +14435,13 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         if (doc) {
           selectedDocId = doc.id;
           activeDocCol = "all";
+          const search = document.getElementById("govDocSearch");
+          const q = (search?.value || "").trim().toLowerCase();
+          const text = [doc.name, doc.collection, hCollection(doc.collection), ...(doc.onto || [])].join(" ").toLowerCase();
+          if (q && !text.includes(q)) {
+            if (search) search.value = "";
+            window.FdaiUrlState?.set({ q: null });
+          }
           docVisibleLimit = Math.max(docVisibleLimit, DOCS.length);
           renderDocsTable();
           const row = document.querySelector(`#govDocTbody [data-select-doc="${CSS.escape(doc.id)}"]`);
@@ -14177,6 +14451,12 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     }
 
     function resetGovernanceVolatileState() {
+      if (cancelGovernanceConfirmation) cancelGovernanceConfirmation();
+      promoRecallArmKey = "";
+      localWorkflowDraftActive = false;
+      governanceDataEpoch += 1;
+      governanceSelectionSeq += 1;
+      window.__govRenderKnowledgeRows = null;
       // Wave 8 (R075): 100% isolate & wipe all 5-tab caches, center stacks, pulse state & inline notices across mode transitions
       lastArchSignature = "";
       lastOnto3ZoneSig = "";
@@ -14264,7 +14544,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       if (!forceRefresh && panelStates.has(panelId)) {
         updateLiveStatusBadge(panelId, panelStates.get(panelId), panelSources.get(panelId));
         checkGovSnapshotFreshness(panelId, null);
-        if (panelId === activeGovernancePanelId()) applyDeepLinkSelection(panelId);
+        if (panelId === activeGovernancePanelId()) await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
         return;
       }
       if (panel) panel.setAttribute("aria-busy", "true");
@@ -14306,7 +14586,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           else if (panelId === "documents") hydrateLiveDocuments(payload);
           checkGovSnapshotFreshness(panelId, payload);
           if (panelId === activeGovernancePanelId()) {
-            await applyDeepLinkSelection(panelId);
+            await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
           }
         } else {
           applyLiveNeutralState(panelId, true);
@@ -14605,7 +14885,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         retryPanelBtn.textContent = "확인 중...";
         Promise.resolve(probeGovernanceApi(targetPid, true)).finally(() => {
           retryPanelBtn.disabled = false;
-          retryPanelBtn.textContent = "확인 완료 ✓";
+          retryPanelBtn.textContent = panelStates.get(targetPid) === "measured" ? "조회 응답 확인" : "연결·측정 미확인";
           window.setTimeout(() => { retryPanelBtn.textContent = orig; }, 1600);
         });
         return;
@@ -14777,65 +15057,77 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
         syncGovernanceChatContext();
       }, 30);
     });
-    function applyUrlStateToActivePanel(params) {
-      if (!params) return;
+    let applyingGovernanceUrlState = false;
+    function applyUrlStateToActivePanel(params, restoreSelection = true) {
+      if (!params || applyingGovernanceUrlState) return Promise.resolve();
       const pid = activeGovernancePanelId();
       const selItem = selGetItem();
-      if (pid === "architecture") {
-        const desiredScope = params.scope || "all";
-        const targetNode = selItem || params.node || "";
-        if (desiredScope !== archCurrentScope) {
-          archCurrentScope = desiredScope;
-          selectedArchNodeId = targetNode || null;
-          panelStates.delete("architecture");
-          if (isGovernanceLiveMode()) probeGovernanceApi("architecture", true);
-        } else if (targetNode && archNodesById.has(targetNode) && targetNode !== selectedArchNodeId) {
-          selectArchNode(targetNode, { updateUrl: false });
+      applyingGovernanceUrlState = true;
+      try {
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch" }[pid];
+        const searchInput = searchId ? document.getElementById(searchId) : null;
+        if (searchInput && searchInput.value !== (params.q || "")) {
+          searchInput.value = params.q || "";
+          searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        if (params.view === "netpath") {
-          switchArchViewMode("netpath", false);
-          const srcSel = document.getElementById("archPathSrc");
-          const dstSel = document.getElementById("archPathDst");
-          if (srcSel && params.src && archNodesById.has(params.src)) srcSel.value = params.src;
-          if (dstSel && params.dst && archNodesById.has(params.dst)) dstSel.value = params.dst;
-          updateArchPath(false);
-        } else if (params.view === "topology" || params.view === "topo") {
-          switchArchViewMode("topo", false);
-        }
-      } else if (pid === "ontology" && params.tab) {
-        const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
-        const mapped = aliasMap[params.tab] || params.tab;
-        const btn = document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${mapped}"]`);
-        if (btn) btn.click();
-      } else if (pid === "rules") {
-        if (params.q) {
+        if (pid === "architecture") {
+          const desiredScope = params.scope || "all";
+          const targetNode = selItem || params.node || "";
+          if (desiredScope !== archCurrentScope) {
+            archCurrentScope = desiredScope;
+            selectedArchNodeId = targetNode || null;
+            panelStates.delete("architecture");
+            if (isGovernanceLiveMode()) probeGovernanceApi("architecture", true);
+          } else if (targetNode && archNodesById.has(targetNode) && targetNode !== selectedArchNodeId) {
+            selectArchNode(targetNode, { updateUrl: false });
+          }
+          if (params.view === "netpath") {
+            switchArchViewMode("netpath", false);
+            const srcSel = document.getElementById("archPathSrc");
+            const dstSel = document.getElementById("archPathDst");
+            if (srcSel && params.src && archNodesById.has(params.src)) srcSel.value = params.src;
+            if (dstSel && params.dst && archNodesById.has(params.dst)) dstSel.value = params.dst;
+            updateArchPath(false);
+          } else if (params.view === "topology" || params.view === "topo") {
+            switchArchViewMode("topo", false);
+          }
+        } else if (pid === "ontology") {
+          const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
+          const mapped = aliasMap[params.tab] || params.tab || "instance";
+          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+          const btn = panel?.querySelector(`[data-graph-view-btn="${CSS.escape(mapped)}"]`);
+          if (btn && panel.getAttribute("data-active-graph-view") !== mapped) btn.click();
+        } else if (pid === "rules") {
           const inp = document.getElementById("govRuleSearch");
-          if (inp && inp.value !== params.q) inp.value = params.q;
-        }
-        if (params.sec_q) {
-          const sinp = document.getElementById("govSecCveSearch");
-          if (sinp && sinp.value !== params.sec_q) sinp.value = params.sec_q;
-        }
-        if (params.sec_sev) {
-          const ssev = document.getElementById("govSecCveSev");
-          if (ssev && ssev.value !== params.sec_sev) ssev.value = params.sec_sev;
-        }
-        if (params.sec_exp) {
-          const sexp = document.getElementById("govSecCveExploit");
-          if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
-        }
-        if (params.framework) {
-          if (params.framework.startsWith("sec-") || params.framework.startsWith("rules-") || params.framework === "adv-waf") {
-            activateRulesRail(params.framework);
+          if (inp) inp.value = params.q || "";
+          if (params.sec_q) {
+            const sinp = document.getElementById("govSecCveSearch");
+            if (sinp && sinp.value !== params.sec_q) sinp.value = params.sec_q;
+          }
+          if (params.sec_sev) {
+            const ssev = document.getElementById("govSecCveSev");
+            if (ssev && ssev.value !== params.sec_sev) ssev.value = params.sec_sev;
+          }
+          if (params.sec_exp) {
+            const sexp = document.getElementById("govSecCveExploit");
+            if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
+          }
+          const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
+          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
+          const button = document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
+          if (button) {
+            if (advisorLink) activateRulesRail("adv-waf");
+            else if (activeRail !== rail) activateRulesRail(rail);
+            else if (rail.startsWith("rules-")) renderRulesTable();
           } else {
-            const fk = params.framework.startsWith("fw-") ? params.framework : `fw-${params.framework}`;
-            if (FRAMEWORKS[fk]) activateRulesRail(fk);
+            setGovPanelInlineNotice("rules", "degraded", "Unsupported governance framework", "Select a registered framework from the rules rail.");
           }
         }
+      } finally {
+        applyingGovernanceUrlState = false;
       }
-      if (selItem) {
-        applyDeepLinkSelection(pid, selItem);
-      }
+      const targetItem = selItem || (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : "")) || "";
+      return restoreSelection ? applyDeepLinkSelection(pid, targetItem) : Promise.resolve();
     }
 
     /* Immediately neutralize all 13 panels in default Live mode synchronously before first paint */
@@ -14844,6 +15136,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
     }
 
     window.addEventListener("DOMContentLoaded", () => {
+      wireGovernanceCodeHighlight();
       if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
         window.fdaiV4Live.onPulse(handleLivePulse);
       }
@@ -14855,7 +15148,7 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
       window.setTimeout(async () => {
         if (!isGovernanceLiveMode()) {
           restoreAllSampleStates();
-          await applyDeepLinkSelection(activeGovernancePanelId());
+          await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
           return;
         }
         const initParams = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
@@ -14871,8 +15164,8 @@ verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
           const inp = document.getElementById("govRuleSearch");
           if (inp) inp.value = initParams.q;
         }
+        await applyUrlStateToActivePanel(initParams, false);
         await probeGovernanceApi(pid, false);
-        applyUrlStateToActivePanel(initParams);
       }, 80);
     });
   })();

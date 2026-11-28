@@ -2162,5 +2162,29 @@ mod tests {
         assert!(!TEMPLATE.contains("drawRoundRect"), "editorial PDF must not draw rounded boxes");
         assert!(TEMPLATE.contains("renderEditorialCoverPage"), "FDAI brand full-bleed cover page missing");
         assert!(TEMPLATE.contains("/brand/fdai-logo.png"), "FDAI brand logo loader missing");
+
+        // Canonical deep-link & query-filter contract across all 6 evidence panels
+        assert!(!TEMPLATE.contains("#tab="), "legacy #tab= hash links must be normalized to canonical paths");
+        assert!(TEMPLATE.contains("function applyUrlQueryFiltersForPanel("), "URL query filter applier missing");
+        assert!(TEMPLATE.contains("function setPanelDeepLinkNotice("), "deep-link honest notice banner helper missing");
+        assert!(TEMPLATE.contains("\"aria-selected\": String("), "canonical aria-selected state missing");
+        assert!(TEMPLATE.contains("is-active is-selected"), "canonical is-selected state missing on workbench items");
+
+        // Component-First code highlighting, shared chat handoff, and 2-tier full-width headers
+        assert!(TEMPLATE.contains("window.fdaiCodeHighlight"), "shared window.fdaiCodeHighlight integration missing");
+        assert!(TEMPLATE.contains("window.fdaiOpenChatWithPrompt"), "shared window.fdaiOpenChatWithPrompt integration missing");
+        assert!(TEMPLATE.contains("function createHighlightedCodeBlock("), "evidence code block wrapper missing");
+        assert!(TEMPLATE.contains("aud-drawer-head-top"), "2-tier full-width audit drawer header missing");
+
+        // Gartner 28-item Editorial PDF contract: 300 DPI, monochrome double rules, honest ratio-only meters, PDF outlines
+        assert!(TEMPLATE.contains("var SCALE = 2;"), "300 DPI 2x PDF canvas scale missing");
+        assert!(TEMPLATE.contains("function drawDoubleRule("), "monochrome double editorial rule helper missing");
+        assert!(TEMPLATE.contains("function drawTrackedText("), "editorial tracked kicker typography helper missing");
+        assert!(TEMPLATE.contains("function fmtPdfDateTime("), "full-year PDF timestamp formatter missing");
+        assert!(TEMPLATE.contains("function extractScorecardRatio("), "honest ratio-only scorecard extractor missing");
+        assert!(TEMPLATE.contains("function sortEditorialDecisions("), "priority-sorted decisions helper missing");
+        assert!(TEMPLATE.contains("function humanizePdfAgentOwner("), "agent role humanization helper missing");
+        assert!(TEMPLATE.contains("/Type /Outlines"), "clickable PDF bookmarks/outlines missing");
+        assert!(!TEMPLATE.contains("sc.tone === \"sec\" ? 0.76"), "hardcoded decorative scorecard ratio must be removed");
     }
 }

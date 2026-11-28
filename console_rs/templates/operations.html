@@ -102,6 +102,29 @@
       overflow-wrap: anywhere;
       font-variant-numeric: tabular-nums;
     }
+    .panel-view .card-head,
+    .panel-view .ops-tile-head,
+    .panel-view .wb-center-head,
+    #fdaiDrawerPanel .drawer-head,
+    .ops-modal-head {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .panel-view .card-head > :first-child,
+    .panel-view .ops-tile-head > :first-child,
+    .panel-view .wb-center-head > :first-child,
+    #fdaiDrawerPanel .adv-drawer-title-block,
+    .ops-modal-head > :first-child {
+      flex: 1 0 100%;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .panel-view .cs-code-pre,
+    .panel-view .cs-code-pre code,
+    .panel-view .cs-source-code,
+    .adv-inline-confirm {
+      font-size: 12px;
+    }
     .panel-view .cs-table td,
     .panel-view .cs-table th,
     .panel-view .ops-matrix-table td,
@@ -1829,7 +1852,7 @@
                 </div>
                 <div class="toolbar-inline">
                   <span class="cs-badge tone-neutral" id="liveTileFreshnessBadge"><span class="cs-dot"></span>관측 대기</span>
-                  <a class="cs-btn cs-btn-sm" href="/evidence#tab=audit">감사 로그 전체 보기 →</a>
+                  <a class="cs-btn cs-btn-sm" href="/evidence/audit">감사 로그 전체 보기 →</a>
                 </div>
               </div>
               <div class="ops-panel-toolbar" aria-label="실시간 타일 필터 및 보기 전환">
@@ -1998,7 +2021,7 @@
                 <option value="payments-gateway">payments-gateway (main · 외부 노출)</option>
               </select>
               <input type="text" class="cs-input" id="codeSecRefInput" placeholder="브랜치 또는 커밋 SHA (기본: HEAD)" aria-label="스캔 대상 참조">
-              <button type="submit" class="cs-btn cs-btn-accent">저장소 보안 스캔 요청</button>
+              <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
               <span class="cs-badge tone-live" id="codeSecWorkerBadge"><span class="cs-dot"></span>워커 정상 · 다음 정기 점검 20:00</span>
             </form>
 
@@ -2319,7 +2342,7 @@
                     <div class="diff-line-del">- rule.redis.transient_latency (현재: 120ms)</div>
                     <div class="diff-line-add">+ rule.redis.transient_latency (제안: 180)</div>
                   </div>
-                  <button type="submit" class="cs-btn cs-btn-accent">모의 실행 개선안 초안 저장</button>
+                  <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="알림 품질 초안 검토" data-ut-body="개선안 초안을 채팅에서 검토합니다. 실제 규칙 변경·큐 등록·알림 전송은 수행하지 않습니다.">개선안 초안 채팅 검토</button>
                 </form>
               </aside>
             </section>
@@ -2566,7 +2589,7 @@
                     <span>대상 리소스</span>
                     <input type="text" class="cs-input" id="bgResourceInput" aria-label="백그라운드 조사 대상 리소스 입력" maxlength="120" placeholder="예: 대상 클러스터 또는 리소스 ID" required>
                   </label>
-                  <button type="submit" class="cs-btn cs-btn-accent" id="bgCreateSubmitBtn">조사 작업 등록 (조회 전용)</button>
+                  <button type="submit" class="cs-btn cs-btn-accent" id="bgCreateSubmitBtn" data-ut-title="조사 요청 초안 검토" data-ut-body="채팅에서 조사 요청 초안을 검토합니다. 실제 백그라운드 작업을 등록하거나 실행하지 않습니다.">조사 요청 초안 채팅 검토</button>
                   <div id="bgFormFeedback" class="ops-muted" role="status" aria-live="polite" hidden></div>
                 </form>
               </aside>
@@ -2786,7 +2809,7 @@
                   <div class="insp-kv"><span>대상 범위</span><strong class="ops-mono">sub/prod-core-kr</strong></div>
                 </div>
                 <div style="display:grid;gap:6px">
-                  <a class="insp-action-item" href="/settings#tab=settings-iam"><span>IAM 접근 권한 요청 열기</span><span>→</span></a>
+                  <a class="insp-action-item" href="/settings/iam"><span>IAM 접근 권한 요청 열기</span><span>→</span></a>
                   <button type="button" class="insp-action-item" data-jump-panel="provision"><span>배포 관리에서 리소스 확인</span><span>→</span></button>
                   <button type="button" class="insp-action-item" data-open-chat-context><span>초기 설정 점검 AI 질문</span><span>→</span></button>
                 </div>
@@ -2806,8 +2829,8 @@
 
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head">
-        <div>
+      <div class="drawer-head adv-drawer-head">
+      <div class="adv-drawer-title-block">
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
           <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
@@ -4045,6 +4068,126 @@
       panel.prepend(banner);
     }
 
+    const opsPendingConfirms = new WeakSet();
+    const opsPendingConfirmScopes = new WeakSet();
+    const opsPaintedCode = new WeakMap();
+
+    function setOpsActionHint(button, kind, impact) {
+      if (!button) return;
+      button.setAttribute("data-ops-action-kind", kind);
+      button.setAttribute("data-ut-title", kind === "write" ? "대상·영향 확인 후 요청" : "조회·초안 검토 (즉시 리소스 변경 없음)");
+      button.setAttribute("data-ut-body", impact);
+      if (kind === "write") button.setAttribute("data-no-float-open", "true");
+    }
+
+    function confirmOpsAction({ button, target, impact, reason = "", snapshot = () => "", liveOnly = false }) {
+      if (!button || opsPendingConfirms.has(button)) return Promise.resolve(false);
+      if (!button.isConnected) {
+        showToast("화면이 갱신되어 요청을 확인할 수 없습니다. 현재 항목에서 다시 검토해 주세요.");
+        return Promise.resolve(false);
+      }
+      if (liveOnly && !isLiveDataMode()) {
+        showToast("Sample 모드에서는 실제 작업을 요청할 수 없습니다.");
+        return Promise.resolve(false);
+      }
+      const panel = button.closest(".panel-view");
+      const scope = button.closest("form") || panel || button.parentElement;
+      if (opsPendingConfirmScopes.has(scope)) {
+        showToast("이 화면에서 다른 요청을 확인 중입니다. 먼저 확인하거나 취소해 주세요.");
+        return Promise.resolve(false);
+      }
+      const initial = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+      const wasDisabled = button.disabled;
+      const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });
+      const title = domEl("strong", { text: `대상 확인: ${target}` });
+      const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}${isLiveDataMode() ? "" : " Sample 시연이며 실제 원장·리소스는 변경하지 않습니다."}` });
+      const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", text: "확인 후 요청" });
+      const cancel = domEl("button", { type: "button", className: "cs-btn", text: "취소" });
+      setOpsActionHint(proceed, "write", impact);
+      const actions = domEl("div", { className: "adv-inline-confirm-actions" }, proceed, cancel);
+      bar.append(domEl("div", { className: "adv-inline-confirm-head" }, title, actions), description);
+      button.parentElement.insertAdjacentElement("afterend", bar);
+      button.disabled = true;
+      opsPendingConfirms.add(button);
+      opsPendingConfirmScopes.add(scope);
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (approved, notice = "") => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          scope.removeEventListener("input", invalidate);
+          scope.removeEventListener("change", invalidate);
+          window.removeEventListener("fdai:panelchange", invalidate);
+          window.removeEventListener("fdai:data-mode-change", invalidate);
+          window.removeEventListener("popstate", invalidate);
+          document.removeEventListener("keydown", cancelOnEscape);
+          bar.remove();
+          opsPendingConfirms.delete(button);
+          opsPendingConfirmScopes.delete(scope);
+          button.disabled = wasDisabled;
+          if (notice) showToast(notice);
+          if (button.isConnected) button.focus();
+          resolve(approved);
+        };
+        const invalidate = () => finish(false, "입력·대상·모드가 변경되어 확인을 취소했습니다.");
+        const cancelOnEscape = (event) => { if (event.key === "Escape") finish(false); };
+        const timer = setTimeout(() => finish(false, "확인 유효 시간이 지났습니다. 대상을 다시 확인해 주세요."), 120000);
+        scope.addEventListener("input", invalidate);
+        scope.addEventListener("change", invalidate);
+        window.addEventListener("fdai:panelchange", invalidate);
+        window.addEventListener("fdai:data-mode-change", invalidate);
+        window.addEventListener("popstate", invalidate);
+        document.addEventListener("keydown", cancelOnEscape);
+        cancel.addEventListener("click", () => finish(false));
+        proceed.addEventListener("click", () => {
+          const current = `${isLiveDataMode()}:${activePanelId()}:${snapshot()}`;
+          if (!button.isConnected || button.closest("[hidden]") || panel?.hidden || current !== initial) {
+            finish(false, "대상이나 입력이 변경되었습니다. 다시 확인해 주세요.");
+            return;
+          }
+          finish(true);
+        });
+        proceed.focus();
+      });
+    }
+
+    function createOpsCodeBlock(source, lang, title) {
+      if (window.fdaiCodeHighlight?.createBlock) return window.fdaiCodeHighlight.createBlock(source, lang, { title });
+      return domEl("div", null, domEl("p", { text: "구문 표시기 미연결: 원본 코드만 표시합니다." }), domEl("pre", { text: source }));
+    }
+
+    function enhanceOpsPresentation(root) {
+      if (!root?.querySelectorAll) return;
+      const highlighter = window.fdaiCodeHighlight;
+      if (highlighter?.paint) {
+        root.querySelectorAll("pre, .cs-source-code, .diff-line-del, .diff-line-add").forEach((node) => {
+          const source = node.textContent || "";
+          if (!source || opsPaintedCode.get(node) === source) return;
+          const hint = node.getAttribute("data-ops-code-lang") || node.getAttribute("data-code-lang")
+            || (node.matches(".diff-line-del, .diff-line-add") ? "diff" : "");
+          if (node.tagName === "PRE") {
+            const code = domEl("code");
+            highlighter.paint(code, source, hint);
+            node.replaceChildren(code);
+            node.classList.add("cs-code-pre", "ed-hl");
+            node.dataset.hlDone = "1";
+          } else {
+            highlighter.paint(node, source, hint);
+            node.classList.add("ed-hl");
+          }
+          opsPaintedCode.set(node, source);
+        });
+      }
+      root.querySelectorAll("button").forEach((button) => {
+        if (!button.hasAttribute("data-ops-action-kind") && !button.hasAttribute("data-ut-body")) {
+          setOpsActionHint(button, "read", "화면 보기·필터·복사·초안 검토 기능입니다. 클릭해도 실제 리소스를 즉시 변경하지 않습니다.");
+        }
+      });
+    }
+
+    window.fdaiOpsSafety = { confirm: confirmOpsAction, hint: setOpsActionHint, isLiveMode: isLiveDataMode };
+
     function openDetailDrawer(title, meta, facts, body, opts = {}) {
       const primaryFacts = [];
       const techFacts = Array.isArray(opts.techFacts) ? [...opts.techFacts] : [];
@@ -4116,7 +4259,7 @@
     });
     document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
       closeLegacyDrawer();
-      document.getElementById("fdaiChatTrigger")?.click();
+      openChatWithPrompt(`${document.getElementById("fdaiDrawerTitle")?.textContent || "선택 항목"}의 현재 상태와 권장 조치를 설명해 줘.`);
     });
 
     /* ---------------- 1. LIVE: GitHub-Style Fine-Grained Heatmap (48 cols × 10px) ---------------- */
@@ -4938,7 +5081,7 @@
             type: "button",
             className: "cs-btn",
             text: "이 GPU 노드 추세 AI 질문하기 →",
-            on: { click: () => document.getElementById("fdaiChatTrigger")?.click() },
+            on: { click: () => openChatWithPrompt(`${selectedGpuId} GPU 노드의 실측 추세와 이상 징후를 설명해 줘.`) },
           })
         );
       }
@@ -5259,8 +5402,8 @@
         const subOk = matchesSub(it.sub);
         const fOk = incFilter === "all"
           || (incFilter === "sre" ? (it.tone === "sre" || it.tone === "sec") : it.tone === incFilter);
-        const qOk = !q || `${it.id} ${it.title} ${it.sub} ${it.resource || ""} ${it.agents.join(" ")} ${it.severity}`.toLowerCase().includes(q);
-        return subOk && fOk && qOk;
+        const qOk = !q || `${it.id} ${it.canonicalId || ""} ${it.correlationId || ""} ${it.rawTitle || ""} ${it.title} ${it.sub} ${it.rawResource || ""} ${it.resource || ""} ${it.agents.join(" ")} ${it.severity}`.toLowerCase().includes(q);
+        return subOk && fOk && qOk && matchesOpsQuery("incidents", it);
       });
     }
 
@@ -5598,8 +5741,8 @@
               badgeText: ev.catLabel || "타임라인 근거",
               badgeTone: ev.tone || "live",
               footerLinks: [
-                { label: "실행 추적 (Trace) →", href: "/evidence#tab=trace" },
-                { label: "감사 로그 (Audit) →", href: "/evidence#tab=audit" },
+                { label: "실행 추적 (Trace) →", href: "/evidence/trace" },
+                { label: "감사 로그 (Audit) →", href: "/evidence/audit" },
               ],
             }
           );
@@ -5609,6 +5752,7 @@
       let incInterveneInFlight = false;
       const incReasonEl = document.getElementById("incInterveneReason");
       const incInterveneBtn = document.getElementById("incInterveneBtn");
+      setOpsActionHint(incInterveneBtn, "write", "대상 장애와 사유 확인 후 운영 원장에 개입 요청을 기록합니다. 이 버튼은 클라우드 리소스를 직접 변경하지 않습니다.");
       const syncIncInterveneState = () => {
         if (!incInterveneBtn || !incReasonEl) return;
         incInterveneBtn.disabled = incInterveneInFlight || incReasonEl.value.trim().length < 5;
@@ -5625,13 +5769,19 @@
           incReasonEl?.focus();
           return;
         }
+        if (!await confirmOpsAction({
+          button: btn, target: `${cur.id} · ${cur.title}`,
+          impact: `개입 요청(${action})을 운영 원장에 기록합니다. 종결 요청은 장애 상태에 영향을 줄 수 있으며 클라우드 변경 권한은 부여하지 않습니다.`,
+          reason, snapshot: () => JSON.stringify([selectedIncId, incReasonEl?.value.trim(), document.getElementById("incInterveneAction")?.value]),
+        })) return;
         incInterveneInFlight = true;
         const prevBtnTxt = btn ? btn.textContent : "";
         if (btn) { btn.disabled = true; btn.textContent = "기록 중…"; }
         const actionLabels = { guidance: "운영 가이드 메모", dev_exception: "개발 예외 요청", close: "종결 요청" };
         try {
           const live = window.fdaiV4Live;
-          if (live && live.isLiveMode()) {
+          if (isLiveDataMode()) {
+            if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
             const res = await live.fetchJson("/api/v4/operations/incidents/intervention", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -5676,6 +5826,8 @@
             renderIncidents();
             return;
           }
+        } catch (_err) {
+          showToast("운영 개입 기록 결과를 확인하지 못했습니다. 원장에서 저장 여부를 확인해 주세요.");
         } finally {
           incInterveneInFlight = false;
           if (btn) { btn.textContent = prevBtnTxt || "운영 개입 메모 기록 (변경 없음)"; syncIncInterveneState(); }
@@ -5924,6 +6076,10 @@
     });
     document.getElementById("incCreateLocalDraftBtn")?.addEventListener("click", () => {
       if (!pendingDraftPayload) return;
+      if (isLiveDataMode()) {
+        showToast("Live 목록에 로컬 초안을 추가하지 않습니다. Sample 모드에서 미리보기를 사용해 주세요.");
+        return;
+      }
       appendCreatedIncident(pendingDraftPayload, "draft");
       showToast("로컬 초안(원장 미기록)으로 인시던트를 목록에 추가했습니다.");
     });
@@ -5933,20 +6089,27 @@
       const title = (document.getElementById("incNewTitle")?.value || "").trim();
       const severity = document.getElementById("incNewSeverity")?.value || "high";
       const vertical = document.getElementById("incNewVertical")?.value || "sre";
-      const subscription = document.getElementById("incNewSub")?.value || "prod-core-kr";
+      const subscription = document.getElementById("incNewSub")?.value || "";
       const resource = (document.getElementById("incNewResource")?.value || "").trim();
       const summary = (document.getElementById("incNewSummary")?.value || "").trim();
-      if (title.length < 5 || resource.length < 2 || summary.length < 10) {
+      if (!subscription || title.length < 5 || resource.length < 2 || summary.length < 10) {
         showToast("제목(5자+), 대상 리소스(2자+), 초기 상황(10자+)을 모두 입력해 주세요.");
         return;
       }
       const payload = { title, severity, vertical, subscription, resource, summary };
       const submitBtn = document.getElementById("incCreateSubmitBtn");
+      if (!await confirmOpsAction({
+        button: submitBtn, target: `${subscription} · ${resource}`,
+        impact: `새 인시던트 '${title}'를 운영 원장에 등록하고 조사를 시작합니다. 실제 리소스를 즉시 변경하지 않습니다.`,
+        snapshot: () => JSON.stringify(Array.from(incCreateForm.querySelectorAll("input, select, textarea"), (input) => input.value)),
+      })) return;
+      const previousLabel = submitBtn?.textContent;
       incCreateInFlight = true;
-      if (submitBtn) submitBtn.disabled = true;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "인시던트 등록 중..."; }
       try {
         const live = window.fdaiV4Live;
-        if (live && live.isLiveMode()) {
+        if (isLiveDataMode()) {
+          if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
           const res = await live.fetchJson("/api/v4/operations/incidents", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -5965,9 +6128,11 @@
         }
         appendCreatedIncident(payload, "sample");
         showToast("새 인시던트가 생성되어 타임라인 추적을 시작했습니다 (Sample 모드).");
+      } catch (_err) {
+        showToast("인시던트 등록 결과를 확인하지 못했습니다. 원장에서 등록 여부를 확인해 주세요.");
       } finally {
         incCreateInFlight = false;
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = previousLabel; }
       }
     });
 
@@ -6098,8 +6263,8 @@
           || (hilFilter === "pending" && !done)
           || (hilFilter === "urgent" && !done && it.urgent)
           || (hilFilter === "done" && done);
-        const qOk = !q || `${it.id} ${it.title} ${it.action} ${it.sub}`.toLowerCase().includes(q);
-        return subOk && fOk && qOk;
+        const qOk = !q || `${it.id} ${it.rawKey || ""} ${it.rawTarget || ""} ${it.rawRuleId || ""} ${it.title} ${it.action} ${it.sub}`.toLowerCase().includes(q);
+        return subOk && fOk && qOk && matchesOpsQuery("hil-queue", it);
       });
     }
 
@@ -6334,12 +6499,19 @@
           </div>
         </div>`;
 
+      centerEl.appendChild(createOpsCodeBlock(JSON.stringify({
+        approval_id: cur.id, action_type: cur.rawAction || cur.action,
+        target_resource_ref: cur.rawTarget || cur.targetHuman,
+        mode: cur.mode,
+      }, null, 2), "json", "승인 요청 페이로드 (조회 전용)"));
       const reasonInp = document.getElementById("hilReasonInput");
       const countTxt = document.getElementById("hilReasonCount");
       const hintTxt = document.getElementById("hilReasonHint");
       const previewEl = document.getElementById("hilDecisionPreview");
       const approveBtn = document.getElementById("hilApproveBtn");
       const rejectBtn = document.getElementById("hilRejectBtn");
+      setOpsActionHint(approveBtn, "write", "대상·영향·사유 확인 후 승인 결정을 기록합니다. 유효한 승인 뒤 격리 실행기가 승인 범위의 조치를 수행할 수 있습니다.");
+      setOpsActionHint(rejectBtn, "write", "대상과 사유 확인 후 거절 결정을 기록하고 해당 요청의 실행을 차단합니다.");
       let hilDecisionInFlight = false;
       reasonInp?.addEventListener("input", () => {
         const len = reasonInp.value.trim().length;
@@ -6356,13 +6528,24 @@
       const recordDecision = async (kind) => {
         if (hilDecisionInFlight) return;
         const reason = (reasonInp?.value || "").trim();
-        if (reason.length < 5) return;
+        if (reason.length < 5) { showToast("결정 사유를 5자 이상 입력해 주세요."); return; }
+        if (!await confirmOpsAction({
+          button: kind === "approve" ? approveBtn : rejectBtn,
+          target: `${cur.id} · ${hilHeading}`,
+          impact: kind === "approve" ? `승인 결정을 기록합니다. 승인 범위: ${cur.action} · ${cur.rawTarget || cur.targetHuman || cur.title}. 격리 실행기가 유효한 승인 범위에서 실행할 수 있습니다.` : "거절 결정을 기록하고 해당 승인 요청의 실행을 차단합니다.",
+          reason, snapshot: () => JSON.stringify([selectedHilId, reasonInp?.value.trim(), kind]),
+        })) return;
+        if (hilDecisionInFlight) {
+          showToast("이미 다른 결정을 기록 중입니다. 원장 결과를 확인해 주세요.");
+          return;
+        }
         hilDecisionInFlight = true;
         if (approveBtn) { approveBtn.disabled = true; if (kind === "approve") approveBtn.textContent = "승인 기록 중…"; }
         if (rejectBtn) { rejectBtn.disabled = true; if (kind === "reject") rejectBtn.textContent = "거절 기록 중…"; }
         try {
           const live = window.fdaiV4Live;
-          if (live && live.isLiveMode()) {
+          if (isLiveDataMode()) {
+            if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
             const res = await live.fetchJson("/api/v4/operations/hil-queue/decision", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -6380,6 +6563,8 @@
           hilDecisions[cur.id] = { kind, reason };
           showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 감사 원장 시안에 기록되었습니다 (Sample 모드).`);
           renderHilQueue();
+        } catch (_err) {
+          showToast("승인·거절 결정 결과를 확인하지 못했습니다. 결정이 저장되었는지 원장에서 확인해 주세요.");
         } finally {
           hilDecisionInFlight = false;
           const ok = (reasonInp?.value || "").trim().length >= 5;
@@ -6618,16 +6803,12 @@
       return m[String(fact || "").toLowerCase()] || String(fact || "");
     }
     function openChatWithPrompt(questionText) {
-      const trigger = document.getElementById("fdaiChatTrigger");
-      if (trigger) trigger.click();
-      window.setTimeout(() => {
-        const input = document.getElementById("fdaiChatInput") || document.querySelector("#fdaiChatSidebar textarea, #fdaiChatSidebar input[type='text']");
-        if (input && questionText) {
-          input.value = questionText;
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          input.focus();
-        }
-      }, 120);
+      if (typeof window.fdaiOpenChatWithPrompt === "function") {
+        window.fdaiOpenChatWithPrompt(questionText);
+        return true;
+      }
+      showToast("채팅 연동이 준비되지 않았습니다. 채팅 패널 연결 상태를 확인해 주세요.");
+      return false;
     }
 
     const CS_ISSUES = [
@@ -6794,7 +6975,7 @@
             "div",
             { className: `cs-source-line${hitCls}` },
             domEl("span", { className: "cs-source-ln", text: String(ln.number ?? "") }),
-            domEl("span", { className: "cs-source-code", text: String(ln.text ?? "") })
+            domEl("span", { className: "cs-source-code", text: String(ln.text ?? ""), attrs: { "data-ops-code-lang": cur.lang } })
           );
         });
         codeCard = domEl(
@@ -6825,8 +7006,7 @@
           "div",
           { className: "insp-card" },
           domEl("div", { className: "insp-title", text: "취약 코드 → 권장 패치 Diff" }),
-          domEl("div", { className: "diff-line-del", text: `- ${cur.del}` }),
-          domEl("div", { className: "diff-line-add", text: `+ ${cur.add}` })
+          createOpsCodeBlock(`- ${cur.del}\n+ ${cur.add}`, "diff", "권장 패치 Diff")
         );
       } else {
         codeCard = domEl(
@@ -7013,7 +7193,7 @@
         const sOk = csSev === "all" || it.sev === csSev;
         const lOk = csLang === "all" || it.lang === csLang;
         const qOk = !q || `${it.id} ${it.humanTitle || ""} ${it.title} ${it.repo} ${it.filePath || ""} ${it.path} ${it.packageName || ""} ${it.tool} ${(it.advisoryIds || []).join(" ")}`.toLowerCase().includes(q);
-        return sOk && lOk && qOk;
+        return sOk && lOk && qOk && matchesOpsQuery("code-security", it);
       });
       csVisibleRows = rows;
       if (!rows.length) {
@@ -7165,8 +7345,9 @@
         return;
       }
       const submitBtn = e.currentTarget?.querySelector('button[type="submit"]');
-      flashBtnFeedback(submitBtn, "요청됨 ✓", 1800);
-      showToast(`${repo} (${ref}) 저장소 보안 스캔 요청이 큐에 등록되었습니다.`);
+      if (!openChatWithPrompt(`${repo} 저장소의 ${ref} 참조에 대한 보안 스캔 요청 초안을 검토해 줘. 실제 스캔 등록이나 저장소 변경은 하지 마.`)) return;
+      flashBtnFeedback(submitBtn, "초안 검토", 1800);
+      showToast("스캔 요청 초안을 채팅에서 검토하세요. 스캔 큐 등록이나 실제 실행은 수행하지 않았습니다.");
     });
     /* deferred via registerPanelRenderer("code-security") (Wave 4 R040) */
 
@@ -7357,7 +7538,7 @@
             href: buildPanelItemUrl(cur.nextAction || "code-security", cur.rawTargetId || cur.id),
             text: cur.nextLabel || "상세 화면 열기 →",
           }),
-          domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "이 위험 항목 AI 채팅 질의 →", on: { click: () => document.getElementById("fdaiChatTrigger")?.click() } })
+          domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "이 위험 항목 AI 채팅 질의 →", on: { click: () => openChatWithPrompt(`${cur.id} · ${cur.title} 위험 항목의 근거와 안전한 대응 초안을 검토해 줘.`) } })
         ),
         mkTechDetails([
           ["항목 ID", cur.id],
@@ -7384,7 +7565,7 @@
         const eOk = vrExp === "all" || it.exposure === vrExp;
         const cOk = vrConf === "all" || it.conf === vrConf;
         const qOk = !q || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(q);
-        return tOk && eOk && cOk && qOk;
+        return tOk && eOk && cOk && qOk && matchesOpsQuery("vulnerability-risk", it);
       });
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
@@ -7572,8 +7753,8 @@
           ["기준 세대", cur.ver],
           ["평가 시각", cur.time],
         ]),
-        domEl("div", { className: "insp-card" }, domEl("div", { className: "insp-title", text: "기준선 (Before)" }), domEl("pre", { className: "ops-code-block", text: cur.before })),
-        domEl("div", { className: "insp-card" }, domEl("div", { className: "insp-title", text: "현재 관측 (After)" }), domEl("pre", { className: "ops-code-block", text: cur.after })),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", "기준선 (Before)")),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 관측 (After)")),
         mkTechDetails([
           ["항목 키", cur.id],
           ["원본 규칙", cur.rawRuleRef || "—"],
@@ -7590,7 +7771,7 @@
       const insp = document.getElementById("blInspectorPane");
       const pagerHost = document.getElementById("blTablePager");
       if (!tbody || !insp) return;
-      const rows = BASELINES.filter((b) => blFilter === "all" || b.tone === blFilter);
+      const rows = BASELINES.filter((b) => (blFilter === "all" || b.tone === blFilter) && matchesOpsQuery("configuration-baselines", b));
       if (!rows.length) {
         if (pagerHost) pagerHost.replaceChildren();
         tbody.replaceChildren(
@@ -7720,8 +7901,10 @@
         return;
       }
       const submitBtn = e.currentTarget?.querySelector('button[type="submit"]');
-      flashBtnFeedback(submitBtn, "초안 저장됨 ✓", 1800);
-      showToast("알림 품질 개선 제안 초안이 모의 실행 (Shadow) 검토 큐에 저장되었습니다.");
+      const axis = document.getElementById("aqAxisSelect")?.value || "evaluation";
+      if (!openChatWithPrompt(`${ruleVal} 규칙의 ${axis} 개선안(${propVal})을 모의 검증 초안으로 검토해 줘. 실제 규칙을 변경하거나 큐에 등록하지 마.`)) return;
+      flashBtnFeedback(submitBtn, "초안 검토", 1800);
+      showToast("개선안 초안을 채팅에서 검토하세요. 규칙 변경·초안 저장·큐 등록은 수행하지 않았습니다.");
     });
 
     /* ---------------- 8. DETECTION-READINESS COVERAGE MATRIX ---------------- */
@@ -8634,16 +8817,12 @@
         showToast(msg);
         return;
       }
-      const newId = `bg-${205 + BG_TASKS.length}`;
-      BG_TASKS.unshift({ id: newId, summary: `[${rs}] ${pr}`, agent: "Mimir", tone: "human", status: "대기 등록", step: "1 / 4 계획", time: nowClockStr() });
-      renderBgTasks();
-      if (prEl) prEl.value = "";
-      if (rsEl) rsEl.value = "";
+      if (!openChatWithPrompt(`대상 ${rs}: ${pr}. 조회 전용 조사 요청 초안을 검토해 줘. 백그라운드 작업 등록이나 리소스 변경은 하지 마.`)) return;
       if (fbEl) {
-        fbEl.textContent = `조회 전용 조사 작업(${newId})이 백그라운드 큐에 등록되었습니다 (총 ${BG_TASKS.length}건).`;
+        fbEl.textContent = "조사 요청 초안을 채팅에서 검토하세요. 실제 백그라운드 작업 등록·실행은 수행하지 않았습니다.";
         fbEl.hidden = false;
       }
-      showToast(`조회 전용 백그라운드 조사 작업(${newId})이 큐에 추가되었습니다.`);
+      showToast("조사 요청 초안을 준비했습니다. 작업 큐 등록이나 실제 실행은 수행하지 않았습니다.");
     });
     /* deferred via registerPanelRenderer("background-tasks") (Wave 4 R040) */
 
@@ -8962,7 +9141,7 @@
         cb.checked = Boolean(it.done);
         const actions = [mkStatusInline(it.done ? "live" : "sre", it.done ? "완료" : "보완 필요", true)];
         if (it.link === "iam") {
-          actions.push(domEl("a", { className: "cs-btn cs-btn-sm", href: "/settings#tab=settings-iam", text: "IAM 요청 →" }));
+          actions.push(domEl("a", { className: "cs-btn cs-btn-sm", href: "/settings/iam", text: "IAM 요청 →" }));
         } else if (it.link === "provision") {
           actions.push(domEl("button", {
             type: "button",
@@ -10333,6 +10512,7 @@
           id,
           rawTitle,
           rawSub,
+          filterFacts: { severity: it.severity, status: st, scope: rawSub },
           canonicalId: it.canonical_incident_id || "",
           correlationId: it.correlation_id || "",
           lastSeq: it.last_seq ?? null,
@@ -10421,6 +10601,7 @@
           rawTarget: it.target_resource_ref || "",
           rawSub: defaultSub,
           rawKey: it.key || "",
+          filterFacts: { severity: it.severity, status: st, scope: it.subscription || defaultSub },
           rawIdempotencyKey: it.idempotency_key || "",
           title: `${leafName} · ${ruleKo}`,
           humanTitle: `${leafName} · ${ruleKo}`,
@@ -10519,6 +10700,7 @@
           rawPriority: it.raw_priority || it.priority || "",
           sev: meta.bucket,
           rawSeverity: sevRaw,
+          filterFacts: { severity: sevRaw, status: it.status || it.state, scope: it.subscription || it.scope_ref },
           tone: meta.tone,
           sevLabel: meta.label,
           repo: it.repo || "미확인 저장소",
@@ -10601,6 +10783,7 @@
         vrMapped.push({
           id: adv,
           rawTargetId: it.issue_id || adv,
+          filterFacts: { severity: it.severity, status: it.status || it.state, scope: it.subscription || it.scope_ref },
           tier: isConfirmed ? "confirmed" : "latent",
           tierLabel: isConfirmed ? "확정 · CVE" : "잠재 · 의존성",
           tone: meta.tone,
@@ -10626,6 +10809,7 @@
         vrMapped.push({
           id: String(f.finding_id || `FIND-${idx + 1}`).slice(0, 14),
           rawTargetId: f.resource_ref || f.finding_id || "",
+          filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
           tier: "predictive",
           tierLabel: "실시간 분석 · 신호",
           tone: f.severity === "high" || f.severity === "critical" ? "sre" : "neutral",
@@ -10714,6 +10898,7 @@
           rawRuleRef: it.rule_ref || "",
           rawResourceRef: it.resource_ref || "",
           rawReasonCode: it.reason_code || "",
+          filterFacts: { severity: it.severity, status: out, scope: it.subscription || it.scope_ref },
           icon: iconForResourceType(it.rule_ref || it.resource_ref),
           ver: String(it.generation_id || "미측정").slice(0, 12),
           tone,
@@ -10906,6 +11091,7 @@
     }
 
     function hydrateAlertQualityPanel(d) {
+      opsAlertQualityData = d;
       syncLiveScopeSelects(d?.effective_scope);
       const tbody = document.getElementById("aqFindingsTableBody");
       const reports = Array.isArray(d?.reports) ? d.reports : [];
@@ -10995,6 +11181,7 @@
             const winMin = planEval && planEval.window_seconds ? `${Math.round(planEval.window_seconds / 60)}분 창` : "15분 창";
             rows.push({
               rule: f.rule_ref || "rule:unknown",
+              filterFacts: { severity: f.severity, status: f.status || f.reason, scope: rep?.payload?.assessment?.scope_ref },
               reason: `${hRes(f.reason || "flapping")} · ${hRes(f.guidance || "review-evaluation")}`,
               count: delivTxt,
               rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "—"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
@@ -11009,6 +11196,7 @@
         const obsKo = humanizeIncidentText(f.observation || `${sigKo} 임계 초과 감지`);
         rows.push({
           rule: `analyzer:${f.signal || "signal"}`,
+          filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
           reason: `${obsKo} · 심각도 ${hSev(f.severity || "high")}`,
           count: "억제 미집계 (분석기 신호)",
           rec: `${tgtScope && !/scope[-:\s][0-9a-f]{8,}/i.test(tgtScope) ? tgtScope : "대상 범위"} 평가 창 점검`,
@@ -11017,16 +11205,17 @@
       });
 
       const seen = new Set();
+      opsAlertQualityRows = rows;
       const deduped = rows.filter((r) => {
         const k = `${r.rule}|${r.reason}`;
         if (seen.has(k)) return false;
         seen.add(k);
-        return true;
+        return matchesOpsQuery("alert-quality", r);
       });
 
       if (!deduped.length) {
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: rows.length ? "URL 필터에 일치하는 알림 품질 진단 항목이 없습니다. 필터 조건을 조정하세요." : "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
         );
         const sel = document.getElementById("aqRuleSelect");
         if (sel) setSelectOptions(sel, [], "선택 가능한 규칙 없음");
@@ -11894,7 +12083,169 @@
       }
     }
 
-    let lastAppliedOpsDeepLink = "";
+    const OPS_QUERY_PANELS = new Set(["incidents", "hil-queue", "code-security", "vulnerability-risk", "configuration-baselines", "alert-quality"]);
+    const opsQueryFilters = new Map();
+    const opsQueryLocations = new Map();
+    let opsAlertQualityRows = [];
+    let opsAlertQualityData = null;
+
+    function normalizeOpsFilter(value, kind) {
+      const token = String(value || "").trim().toLowerCase().replace(/^scope:/, "");
+      const aliases = kind === "severity"
+        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "치명": "critical", "높음": "high", "보통": "medium" }
+        : kind === "status"
+          ? { closed: "resolved", "해결됨": "resolved", "조사 중": "in_progress", "대응 중": "in_progress", "조사·대응 중": "in_progress", "승인 대기": "pending", approve: "approved", "승인 기록됨": "approved", "거절/종결": "rejected", "기준 이탈": "violated", "기준 일치": "compliant" }
+          : {};
+      return aliases[token] || token;
+    }
+
+    function matchesOpsQuery(panelId, row) {
+      const filters = opsQueryFilters.get(panelId) || {};
+      const facts = row.filterFacts || {};
+      const values = {
+        severity: facts.severity || row.rawSeverity || row.sev || row.sevCode || row.severity,
+        status: facts.status || row.status || row.state || row.label,
+        scope: facts.scope || row.rawSub || row.sub,
+      };
+      for (const key of ["severity", "status", "scope"]) {
+        const wanted = normalizeOpsFilter(filters[key], key);
+        if (wanted && wanted !== "all" && normalizeOpsFilter(values[key], key) !== wanted) return false;
+      }
+      const q = String(filters.q || "").trim().toLowerCase();
+      return !q || [row.id, row.canonicalId, row.correlationId, row.rawTitle, row.title, row.humanTitle,
+        row.resource, row.rawResource, row.rawResourceRef, row.repo, row.filePath, row.path,
+        row.rule, row.reason, row.rec, row.rawRuleRef, row.rawRuleId, row.rawKey, row.rawTarget, row.action, row.sub,
+        row.rawAdv, row.tool, row.packageName, row.tierLabel, row.confLabel, row.severity,
+        (row.agents || []).join(" "), (row.advisoryIds || []).join(" ")]
+        .some((value) => String(value || "").toLowerCase().includes(q));
+    }
+
+    function renderOpsQueryPanel(panelId) {
+      if (isLiveDataMode() && !hydratedPanels.has(panelId)) return;
+      if (panelId === "alert-quality") {
+        if (isLiveDataMode() && opsAlertQualityData) hydrateAlertQualityPanel(opsAlertQualityData);
+        else if (!isLiveDataMode()) {
+          document.querySelectorAll("#aqFindingsTableBody tr[data-aq-rule]").forEach((row) => {
+            row.hidden = !matchesOpsQuery(panelId, { rule: row.getAttribute("data-aq-rule"), title: row.textContent });
+          });
+        }
+      } else {
+        OPS_PANEL_RENDERERS.get(panelId)?.();
+      }
+    }
+
+    function writeOpsQueryFilters(panelId, changes) {
+      const url = new URL(location.href);
+      for (const [key, value] of Object.entries(changes)) {
+        if (key === "scope") {
+          url.searchParams.delete("sub");
+          url.searchParams.delete("subscription");
+        }
+        if (value && value !== "all") url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      opsQueryLocations.set(panelId, `${url.pathname}${url.search}`);
+      applyOpsUrlFilters(panelId);
+      renderOpsQueryPanel(panelId);
+    }
+
+    function syncOpsFilterControls(panelId) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel) return;
+      let bar = panel.querySelector("[data-ops-query-filters]");
+      if (!bar) {
+        bar = domEl("div", { className: "ops-inline-bar", style: "flex-wrap:wrap;font-size:12px",
+          attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
+        const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
+          "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
+        for (const [key, label] of [["severity", "심각도"], ["status", "상태"], ["scope", "범위"], ["q", "검색"]]) {
+          const input = key === "q" && nativeSearchId ? document.getElementById(nativeSearchId)
+            : domEl("input", { type: "search", className: "cs-input", style: "width:100%;min-width:0;font-size:12px",
+              attrs: { "aria-label": `${label} 필터`, placeholder: "전체" } });
+          if (!input) continue;
+          input.setAttribute("data-ops-query-key", key);
+          input.addEventListener("input", () => writeOpsQueryFilters(panelId, { [key]: input.value.trim() }));
+          if (!(key === "q" && nativeSearchId)) {
+            bar.appendChild(domEl("label", { style: "flex:1 1 120px;min-width:0" }, document.createTextNode(label), input));
+          }
+        }
+        bar.appendChild(domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "URL 필터 초기화",
+          on: { click: () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }) } }));
+        const clearSearchId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear" }[panelId];
+        if (clearSearchId) document.getElementById(clearSearchId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { q: "" }));
+        const resetId = { "code-security": "csResetFiltersBtn", "vulnerability-risk": "vrResetFiltersBtn" }[panelId];
+        if (resetId) document.getElementById(resetId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }));
+        bar.appendChild(domEl("span", { attrs: { "data-ops-filter-notice": "", role: "status" } }));
+        const host = panel.querySelector(".wb-list-head") || panel;
+        host.prepend(bar);
+      }
+      const filters = opsQueryFilters.get(panelId) || {};
+      panel.querySelectorAll("[data-ops-query-key]").forEach((input) => {
+        input.value = filters[input.getAttribute("data-ops-query-key")] || "";
+      });
+      if (panelId === "incidents") incQuery = filters.q || "";
+      if (panelId === "hil-queue") hilQuery = filters.q || "";
+      if (panelId === "code-security") csQuery = filters.q || "";
+      if (panelId === "vulnerability-risk") vrQuery = filters.q || "";
+      const clearId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear" }[panelId];
+      const clear = clearId ? document.getElementById(clearId) : null;
+      if (clear) clear.hidden = !filters.q;
+    }
+
+    function applyOpsUrlFilters(panelId) {
+      if (!OPS_QUERY_PANELS.has(panelId)) return;
+      const params = new URLSearchParams(location.search);
+      opsQueryFilters.set(panelId, {
+        severity: params.get("severity") || "",
+        status: params.get("status") || "",
+        scope: params.get("scope") || params.get("sub") || params.get("subscription") || "",
+        q: params.get("q") || "",
+      });
+      const route = `${location.pathname}${location.search}`;
+      if (opsQueryLocations.get(panelId) !== route) {
+        opsQueryLocations.set(panelId, route);
+        if (panelId === "incidents") incFilter = "all";
+        if (panelId === "hil-queue") hilFilter = "all";
+        if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
+        if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
+        if (panelId === "configuration-baselines") { blFilter = "all"; blPage = 1; }
+        const scope = opsQueryFilters.get(panelId).scope;
+        if (scope && normalizeOpsFilter(scope, "scope") !== normalizeOpsFilter(currentSub, "scope")) {
+          currentSub = "all";
+          const select = document.getElementById("opsSubFilter");
+          if (select) select.value = "all";
+        }
+        const chipAttrs = { incidents: ["data-inc-filter"], "hil-queue": ["data-hil-filter"],
+          "code-security": ["data-cs-sev", "data-cs-lang"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
+          "configuration-baselines": ["data-bl-filter"] }[panelId] || [];
+        for (const attr of chipAttrs) {
+          document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
+            const active = chip.getAttribute(attr) === "all";
+            chip.classList.toggle("is-active", active);
+            chip.setAttribute("aria-pressed", String(active));
+          });
+        }
+      }
+      syncOpsFilterControls(panelId);
+      const notice = document.querySelector(`[data-panel-id="${panelId}"] [data-ops-filter-notice]`);
+      if (notice) notice.textContent = "";
+    }
+
+    function prepareOpsDeepLink(panelId, hit) {
+      if (!OPS_QUERY_PANELS.has(panelId)) return;
+      if (!matchesOpsQuery(panelId, hit)) {
+        opsQueryFilters.set(panelId, {});
+        syncOpsFilterControls(panelId);
+        const notice = document.querySelector(`[data-panel-id="${panelId}"] [data-ops-filter-notice]`);
+        if (notice) notice.textContent = "딥링크 대상을 표시하기 위해 목록 필터를 완화했습니다. 원래 URL 조건은 유지됩니다.";
+      }
+      if (!matchesSub(hit.sub)) {
+        currentSub = "all";
+        const select = document.getElementById("opsSubFilter");
+        if (select) select.value = "all";
+      }
+    }
 
     function applyDeepLinkSelection(panelId, rawItemId) {
       const targetId = String(rawItemId || "").trim();
@@ -11904,7 +12255,18 @@
       const focusAfter = (selector) => {
         window.requestAnimationFrame(() => {
           const el = document.querySelector(selector);
-          if (el) highlightItemEl(el);
+          if (el) {
+            Array.from(el.parentElement?.children || []).forEach((sibling) => {
+              sibling.classList.remove("is-selected");
+              if (sibling.hasAttribute("aria-selected")) sibling.setAttribute("aria-selected", "false");
+            });
+            el.classList.add("is-selected");
+            el.setAttribute("aria-selected", "true");
+            if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+            highlightItemEl(el);
+            el.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+            el.focus({ preventScroll: true });
+          }
         });
       };
 
@@ -11957,6 +12319,7 @@
           });
           if (hit) {
             matched = true;
+            prepareOpsDeepLink(panelId, hit);
             if (!matchesSub(hit.sub)) currentSub = "all";
             incFilter = "all";
             incQuery = "";
@@ -11969,7 +12332,9 @@
             });
             selectedIncId = hit.id;
             renderIncidents();
-            focusAfter(`[data-inc-id="${CSS.escape(hit.id)}"]`);
+            const sel = `[data-inc-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("incInspectorPane"), document.querySelector(sel));
           }
           break;
         }
@@ -11978,6 +12343,7 @@
           if (hitIdx >= 0) {
             const hit = HIL_ITEMS[hitIdx];
             matched = true;
+            prepareOpsDeepLink(panelId, hit);
             if (!matchesSub(hit.sub)) currentSub = "all";
             hilFilter = "all";
             hilQuery = "";
@@ -11991,7 +12357,9 @@
             });
             selectedHilId = hit.id;
             renderHilQueue();
-            focusAfter(`[data-hil-id="${CSS.escape(hit.id)}"]`);
+            const sel = `[data-hil-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("hilInspectorPane"), document.querySelector(sel));
           }
           break;
         }
@@ -12000,10 +12368,11 @@
           if (hitIdx >= 0) {
             const hit = CS_ISSUES[hitIdx];
             matched = true;
+            prepareOpsDeepLink(panelId, hit);
             csSev = "all";
             csLang = "all";
             csQuery = "";
-            csPage = Math.floor(hitIdx / CS_PAGE_SIZE) + 1;
+            csPage = Math.floor(CS_ISSUES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / CS_PAGE_SIZE) + 1;
             const csInp = document.getElementById("csSearchInput");
             if (csInp) csInp.value = "";
             document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
@@ -12021,11 +12390,12 @@
           if (hitIdx >= 0) {
             const hit = VR_ITEMS[hitIdx];
             matched = true;
+            prepareOpsDeepLink(panelId, hit);
             vrTier = "all";
             vrExp = "all";
             vrConf = "all";
             vrQuery = "";
-            vrPage = Math.floor(hitIdx / VR_PAGE_SIZE) + 1;
+            vrPage = Math.floor(VR_ITEMS.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / VR_PAGE_SIZE) + 1;
             const vrInp = document.getElementById("vrSearchInput");
             if (vrInp) vrInp.value = "";
             selectedVrId = hit.id;
@@ -12041,8 +12411,9 @@
           if (hitIdx >= 0) {
             const hit = BASELINES[hitIdx];
             matched = true;
+            prepareOpsDeepLink(panelId, hit);
             blFilter = "all";
-            blPage = Math.floor(hitIdx / BL_PAGE_SIZE) + 1;
+            blPage = Math.floor(BASELINES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / BL_PAGE_SIZE) + 1;
             selectedBlId = hit.id;
             renderBaselines();
             const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
@@ -12052,12 +12423,22 @@
           break;
         }
         case "alert-quality": {
+          const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
+          if (target) {
+            prepareOpsDeepLink(panelId, target);
+            renderOpsQueryPanel(panelId);
+          }
           const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
           const hit = rows.find((tr) => matchesDeepLinkToken(targetId, [tr.getAttribute("data-aq-rule"), tr.querySelector("[data-aq-pick]")?.getAttribute("data-aq-pick"), tr.textContent]));
           if (hit) {
+            if (hit.hidden) {
+              prepareOpsDeepLink(panelId, { rule: hit.getAttribute("data-aq-rule"), title: hit.textContent });
+              renderOpsQueryPanel(panelId);
+            }
             matched = true;
             highlightItemEl(hit);
             hit.click();
+            focusAfter(`#aqFindingsTableBody tr[data-aq-rule="${CSS.escape(hit.getAttribute("data-aq-rule"))}"]`);
           }
           break;
         }
@@ -12218,6 +12599,7 @@
       if (!matched) {
         showDeepLinkNotFound(panelId, targetId);
       }
+      if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
       return matched;
     }
 
@@ -12239,6 +12621,7 @@
         clearPanelForLive(panelId, "수집된 데이터 없음 (미측정)");
         return;
       }
+      applyOpsUrlFilters(panelId);
       hydratedPanels.add(panelId);
       if (panelId === "code-security" || panelId === "vulnerability-risk") {
         hydratedPanels.add("code-security");
@@ -12267,12 +12650,9 @@
       }
       const deepItem = getUrlSelectedItem();
       if (deepItem && panelId === activePanelId() && Date.now() - opsDrawerDismissedAt > 3000) {
-        const dlKey = `${panelId}:${deepItem}`;
-        if (lastAppliedOpsDeepLink !== dlKey) {
-          lastAppliedOpsDeepLink = dlKey;
-          applyDeepLinkSelection(panelId, deepItem);
-        }
+        applyDeepLinkSelection(panelId, deepItem);
       }
+      if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
       triggerActivePanelShimmer(panelId, false);
       window.fdaiTip?.enhance?.(document);
     }
@@ -12698,10 +13078,12 @@
     const onOpsPanelChange = (ev) => {
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
       const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
+      applyOpsUrlFilters(nextPanelId);
       ensurePanelRendered(nextPanelId);
       if (isLiveDataMode() && !hydratedPanels.has(nextPanelId)) {
         clearPanelForLive(nextPanelId, "실측 데이터 조회 중");
       } else {
+        renderOpsQueryPanel(nextPanelId);
         const deepItem = getUrlSelectedItem();
         if (deepItem) applyDeepLinkSelection(nextPanelId, deepItem);
       }
@@ -12731,7 +13113,9 @@
       lastProcDagSig = "";
       lastSchedSig = "";
       lastLiveSseFrameSig = "";
-      lastAppliedOpsDeepLink = "";
+      opsAlertQualityData = null;
+      opsAlertQualityRows = [];
+      applyOpsUrlFilters(activePanelId());
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer(true);
       if (nextMode === "sample") {
         stopLiveSse();
@@ -12884,14 +13268,7 @@
       const chatBtn = ev.target.closest("[data-open-chat-context]");
       if (!chatBtn) return;
       const prompt = buildActiveOpsChatContextPrompt();
-      window.setTimeout(() => {
-        const input = document.getElementById("fdaiChatInput") || document.querySelector("#fdaiChatSidebar textarea, #fdaiChatSidebar input[type='text']");
-        if (input && prompt) {
-          input.value = prompt;
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          input.focus();
-        }
-      }, 140);
+      openChatWithPrompt(prompt);
     });
 
     window.addEventListener("fdai:selectionchange", (ev) => {
@@ -12900,7 +13277,6 @@
       const nextId = ev.detail.itemId ? ev.detail.itemId : getUrlSelectedItem();
       if (!nextId) {
         opsDrawerDismissedAt = Date.now();
-        lastAppliedOpsDeepLink = "";
         clearDeepLinkNotFound(pid);
         if (ev.detail.source === "popstate" && typeof window.fdaiCloseFloatingDrawer === "function") {
           window.fdaiCloseFloatingDrawer(true);
@@ -12909,7 +13285,6 @@
       }
       if (ev.detail.source !== "popstate") return;
       ensurePanelRendered(pid);
-      lastAppliedOpsDeepLink = `${pid}:${nextId}`;
       applyDeepLinkSelection(pid, nextId);
     });
 
@@ -12933,6 +13308,7 @@
     registerPanelRenderer("onboarding", renderOnboarding);
 
     /* Immediately clear ONLY the active panel before first paint in Live mode (lazy hydration for remaining 17 panels) */
+    applyOpsUrlFilters(activePanelId());
     if (isLiveDataMode()) {
       clearPanelForLive(activePanelId(), "초기 Live 데이터 조회 중");
     } else {
@@ -12974,6 +13350,32 @@
       const subCnt = Math.max(0, (e.currentTarget.options?.length || 1) - 1);
       showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독 필터 적용: ${hSub(currentSub)}`);
     });
+    setOpsActionHint(document.getElementById("incCreateOpenBtn"), "read", "등록 양식만 엽니다. 대상·영향 확인 후 등록 버튼에서 원장 기록을 요청합니다.");
+    setOpsActionHint(document.getElementById("incCreateSubmitBtn"), "write", "대상·초기 상황 확인 후 새 인시던트를 원장에 등록합니다. 실제 리소스를 즉시 변경하지 않습니다.");
+    setOpsActionHint(document.getElementById("incCreateLocalDraftBtn"), "read", "Sample 모드에서 로컬 초안을 미리봅니다. 실제 운영 원장에 기록하지 않습니다.");
+    let opsPresentationFrame = 0;
+    const opsPresentationRoots = new Set();
+    const scheduleOpsPresentation = () => {
+      if (opsPresentationFrame) return;
+      opsPresentationFrame = requestAnimationFrame(() => {
+        opsPresentationFrame = 0;
+        for (const root of opsPresentationRoots) enhanceOpsPresentation(root);
+        opsPresentationRoots.clear();
+      });
+    };
+    const opsPresentationObserver = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        const root = target?.closest(".panel-view, #fdaiDrawerPanel");
+        if (root) opsPresentationRoots.add(root);
+      }
+      if (opsPresentationRoots.size) scheduleOpsPresentation();
+    });
+    document.querySelectorAll(".panel-view, #fdaiDrawerPanel").forEach((root) => {
+      opsPresentationObserver.observe(root, { childList: true, subtree: true, characterData: true });
+      opsPresentationRoots.add(root);
+    });
+    scheduleOpsPresentation();
   })();
   </script>
   <script>
@@ -13016,9 +13418,17 @@
 
     const dryRunBtn = document.getElementById("chgDryRunBtn");
     if (dryRunBtn) {
+      dryRunBtn.textContent = "예시 입력으로 5대 게이트 사전 검증";
+      dryRunBtn.setAttribute("data-ut-title", "조회 전용 예시 사전 검증");
+      dryRunBtn.setAttribute("data-ut-body", "예시 입력으로 게이트 판정을 확인합니다. 실제 승인·배포·리소스 변경을 수행하지 않으며 운영 승인 근거로 사용하지 않습니다.");
       dryRunBtn.addEventListener("click", async () => {
+        if (dryRunBtn.disabled) return;
         const box = document.getElementById("chgDryRunResultBox");
         const pre = document.getElementById("chgDryRunResultPre");
+        const previousLabel = dryRunBtn.textContent;
+        dryRunBtn.disabled = true;
+        dryRunBtn.textContent = "예시 사전 검증 중...";
+        if (pre) pre.setAttribute("data-ops-code-lang", "json");
         try {
           const res = await fetch("/api/v4/changes/evaluate", {
             method: "POST",
@@ -13057,7 +13467,8 @@
               },
             }),
           });
-          if (res.ok && box && pre) {
+          if (!res.ok) throw new Error(`Dry-run evaluation failed: HTTP ${res.status}`);
+          if (box && pre) {
             const payload = await res.json();
             box.hidden = false;
             pre.textContent = JSON.stringify(
@@ -13077,6 +13488,9 @@
             box.hidden = false;
             pre.textContent = "Dry-run evaluation unavailable (not_measured)";
           }
+        } finally {
+          dryRunBtn.disabled = false;
+          dryRunBtn.textContent = previousLabel;
         }
       });
     }
@@ -13087,6 +13501,12 @@
   </script>
   <script>
   (function () {
+    const invalidateExecutionConfirmations = () => {
+      document.querySelectorAll("[data-ops-execution-confirm]").forEach((box) => { box.hidden = true; });
+    };
+    window.addEventListener("fdai:panelchange", invalidateExecutionConfirmations);
+    window.addEventListener("fdai:data-mode-change", invalidateExecutionConfirmations);
+    window.addEventListener("popstate", invalidateExecutionConfirmations);
     "use strict";
     const CHANNEL_LABEL_KO = {
       git_ops_pull: "GitOps 자동 반영 (Flux · Argo)",
@@ -13345,7 +13765,7 @@
           const actionBar = el("div", "toolbar-inline");
           actionBar.style.flexWrap = "wrap";
           actionBar.style.gap = "8px";
-          const ownerExecBtn = el("button", "cs-btn cs-btn-accent", "관리자 승인 후 즉시 작업 시작");
+          const ownerExecBtn = el("button", "cs-btn cs-btn-accent", "클러스터 변경 승인 검토");
           ownerExecBtn.type = "button";
           const submitBtn = el("button", "cs-btn", "승인 요청함에 등록");
           submitBtn.type = "button";
@@ -13356,13 +13776,14 @@
           actionBar.appendChild(hilLink);
           item.appendChild(actionBar);
 
-          const confirmBox = el("div", "ops-proposal-boundary");
+          const confirmBox = el("div", "ops-proposal-boundary adv-inline-confirm");
+          confirmBox.setAttribute("data-ops-execution-confirm", "");
           confirmBox.hidden = true;
           confirmBox.appendChild(
             el(
               "p",
               "ops-muted",
-              "로그인된 관리자 Azure 계정으로 FDAI가 직접 사전 점검 → 클러스터 시작 → 배포 → 정상 동작 확인까지 실행하고 진행 상태를 실시간으로 보여줍니다. 승인 기록과 실행 기록은 감사 원장에 분리 저장됩니다.",
+              "FDAI 격리 실행기가 승인된 대상과 범위에서 사전 점검 → 클러스터 시작 → 배포 → 정상 동작 확인을 수행합니다. 승인자와 실행기 신원은 구분되며 승인 기록과 실행 기록은 감사 원장에 분리 저장됩니다.",
             ),
           );
           const autoStartRow = el("label");
@@ -13391,12 +13812,12 @@
           reasonInput.type = "text";
           reasonInput.className = "cs-input";
           reasonInput.style.width = "100%";
-          reasonInput.value = "관리자 직접 확인 후 FDAI에서 비공개 클러스터 연결 작업 즉시 실행";
+          reasonInput.placeholder = "대상과 영향을 확인한 승인 사유를 5자 이상 입력";
           reasonInput.setAttribute("aria-label", "관리자 즉시 실행 승인 사유");
           confirmBox.appendChild(reasonInput);
           const confirmBtns = el("div", "toolbar-inline");
           confirmBtns.style.gap = "8px";
-          const confirmGoBtn = el("button", "cs-btn cs-btn-accent", "확인 · FDAI에서 지금 바로 실행");
+          const confirmGoBtn = el("button", "cs-btn cs-btn-accent", "사유 확인 후 실행 요청");
           confirmGoBtn.type = "button";
           const confirmCancelBtn = el("button", "cs-btn", "취소");
           confirmCancelBtn.type = "button";
@@ -13404,6 +13825,31 @@
           confirmBtns.appendChild(confirmCancelBtn);
           confirmBox.appendChild(confirmBtns);
           item.appendChild(confirmBox);
+          const confirmTarget = el("p", "ops-muted", "");
+          confirmBox.prepend(confirmTarget);
+          let preparedConfigureSignature = "";
+          let configureInFlight = false;
+          let activeJobIdentity = "";
+          const configureSignature = () => JSON.stringify([
+            window.fdaiOpsSafety?.isLiveMode?.(), location.pathname, location.search,
+            cl.cluster_ref, chanSel.value, placeSel.value, rbacSel.value,
+            approveChk.checked, autoStartChk.checked, applyChk.checked,
+          ]);
+          window.fdaiOpsSafety?.hint(ownerExecBtn, "write", "대상·연결 방식·영향·사유 확인 후 격리 실행기에 요청합니다. 승인 범위에서 클러스터 시작·배포가 수행될 수 있습니다.");
+          window.fdaiOpsSafety?.hint(submitBtn, "write", "대상·영향 확인 후 계획 검증과 승인 요청 원장 기록을 요청합니다. 실제 리소스를 즉시 변경하지 않습니다.");
+          window.fdaiOpsSafety?.hint(confirmGoBtn, "write", "표시된 대상과 영향을 확인한 승인 사유로 격리 실행기에 요청합니다. 실제 클러스터 변경이 수행될 수 있습니다.");
+          confirmGoBtn.disabled = true;
+          reasonInput.addEventListener("input", () => {
+            confirmGoBtn.disabled = configureInFlight || reasonInput.value.trim().length < 5;
+          });
+          [chanSel, placeSel, rbacSel, approveChk, autoStartChk, applyChk].forEach((input) => {
+            input.addEventListener("change", () => {
+              preparedConfigureSignature = "";
+              confirmBox.hidden = true;
+              reasonInput.value = "";
+              confirmGoBtn.disabled = true;
+            });
+          });
 
           const resultWrap = el("div");
           resultWrap.style.display = "grid";
@@ -13418,6 +13864,7 @@
           const jobPctText = el("strong", "ops-mono", "0%");
           const jobCancelBtn = el("button", "cs-btn cs-btn-sm", "작업 중지");
           jobCancelBtn.type = "button";
+          window.fdaiOpsSafety?.hint(jobCancelBtn, "write", "대상 작업과 중지 영향을 확인한 뒤 중지를 요청합니다. 완료된 리소스 변경을 자동으로 되돌리지 않습니다.");
           jobCancelBtn.hidden = true;
           const jobHeadLeft = el("div", "toolbar-inline");
           jobHeadLeft.style.gap = "8px";
@@ -13449,7 +13896,8 @@
           const techSummary = el("summary", "ops-muted", "기술 상세 · 무결성 코드 · 수동 참고");
           techSummary.style.cursor = "pointer";
           const techPre = el("pre", "ops-mono");
-          techPre.style.fontSize = "11px";
+          techPre.style.fontSize = "12px";
+          techPre.setAttribute("data-ops-code-lang", "terraform");
           techPre.style.whiteSpace = "pre-wrap";
           techPre.style.margin = "6px 0 0";
           techDetails.appendChild(techSummary);
@@ -13533,16 +13981,17 @@
             const st = String(execObj.status || "");
             const isActive = st === "running" || st === "cancelling";
             const [lbl, tone] = JOB_STATUS_META[st] || [st || "확인 중", "cs-badge tone-neutral"];
-            const pct = typeof execObj.progress_pct === "number" ? execObj.progress_pct : (isActive ? 10 : 100);
+            const pct = typeof execObj.progress_pct === "number" && Number.isFinite(execObj.progress_pct) ? execObj.progress_pct : null;
+            activeJobIdentity = JSON.stringify([execObj.approval_id, execObj.started_unix_s]);
 
             jobHeaderRow.hidden = false;
             jobStateBadge.className = tone;
             jobStateBadge.textContent = lbl;
-            jobPctText.textContent = `${pct}%`;
+            jobPctText.textContent = pct === null ? "진행률 미측정" : `${pct}%`;
             jobCancelBtn.hidden = !isActive;
 
-            meterTrack.hidden = false;
-            meterFill.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+            meterTrack.hidden = pct === null;
+            meterFill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
             meterFill.classList.toggle("is-running", isActive);
 
             if (isActive) {
@@ -13603,7 +14052,8 @@
                   const sum = el("summary", "ops-muted", "실행 로그 보기");
                   sum.style.cursor = "pointer";
                   const pre = el("pre", "ops-mono", s.detail_log);
-                  pre.style.fontSize = "11px";
+                  pre.style.fontSize = "12px";
+                  pre.setAttribute("data-ops-code-lang", "log");
                   pre.style.whiteSpace = "pre-wrap";
                   pre.style.margin = "4px 0 0";
                   det.appendChild(sum);
@@ -13654,15 +14104,26 @@
           }
 
           jobCancelBtn.addEventListener("click", async () => {
+            if (!await window.fdaiOpsSafety?.confirm({
+              button: jobCancelBtn, target: cl.cluster_ref, liveOnly: true,
+              impact: "진행 중인 연결 작업의 중지를 요청합니다. 이미 완료된 리소스 변경은 자동으로 되돌리지 않습니다.",
+              snapshot: () => activeJobIdentity,
+            })) return;
             jobCancelBtn.disabled = true;
+            jobCancelBtn.textContent = "중지 요청 중...";
             try {
-              await fetch(`/api/v4/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}/cancel`, {
+              const response = await fetch(`/api/v4/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}/cancel`, {
                 method: "POST",
                 credentials: "same-origin",
               });
+              if (!response.ok) throw new Error(`Cancel request failed: HTTP ${response.status}`);
+              resultSummary.textContent = "중지 요청이 접수되었습니다. 실제 중지 여부는 실행 상태에서 확인해 주세요.";
               await pollJobOnce();
+            } catch (_err) {
+              resultSummary.textContent = "작업 중지 요청 결과를 확인하지 못했습니다. 실제 실행 상태와 연결을 확인해 주세요.";
             } finally {
               jobCancelBtn.disabled = false;
+              jobCancelBtn.textContent = "작업 중지";
             }
           });
 
@@ -13671,6 +14132,19 @@
           }
 
           async function dispatchConfigure(immediateApprove) {
+            if (configureInFlight) return;
+            if (!window.fdaiOpsSafety?.isLiveMode?.()) {
+              resultWrap.hidden = false;
+              resultSummary.textContent = "Live 연결을 확인해야 실제 작업을 요청할 수 있습니다.";
+              return;
+            }
+            if (immediateApprove && (confirmBox.hidden || !confirmGoBtn.isConnected
+              || preparedConfigureSignature !== configureSignature() || reasonInput.value.trim().length < 5)) {
+              resultWrap.hidden = false;
+              resultSummary.textContent = "대상·영향·사유를 다시 확인한 뒤 실행을 요청해 주세요.";
+              return;
+            }
+            configureInFlight = true;
             ownerExecBtn.disabled = true;
             submitBtn.disabled = true;
             confirmGoBtn.disabled = true;
@@ -13711,13 +14185,9 @@
                 body: JSON.stringify(body),
               });
               const rawText = await resp.text();
-              let out = {};
-              try {
-                out = rawText ? JSON.parse(rawText) : {};
-              } catch (_parseErr) {
-                out = { error: rawText || `HTTP ${resp.status}` };
-              }
-              if (!resp.ok) {
+              const out = rawText ? JSON.parse(rawText) : null;
+              if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("Invalid configure response");
+              if (!resp.ok || out.error) {
                 resultSummary.textContent = `작업을 완료하지 못했습니다: ${out.error || resp.status}`;
               } else {
                 confirmBox.hidden = true;
@@ -13745,21 +14215,33 @@
             } catch (e) {
               resultSummary.textContent = `요청 중 오류가 발생했습니다: ${e && e.message ? e.message : "네트워크 연결을 확인해 주세요."}`;
             } finally {
+              configureInFlight = false;
               ownerExecBtn.disabled = false;
               submitBtn.disabled = false;
-              confirmGoBtn.disabled = false;
+              confirmGoBtn.disabled = reasonInput.value.trim().length < 5;
             }
           }
 
           ownerExecBtn.addEventListener("click", () => {
             confirmBox.hidden = !confirmBox.hidden;
-            if (!confirmBox.hidden) reasonInput.focus();
+            if (!confirmBox.hidden) {
+              preparedConfigureSignature = configureSignature();
+              confirmTarget.textContent = `대상: ${cl.subscription_id} · ${cl.cluster_ref}. 연결: ${chanSel.value}. 클러스터 자동 시작: ${autoStartChk.checked ? "허용" : "금지"}. 실제 배포: ${applyChk.checked ? "허용" : "사전 검증만"}.`;
+              reasonInput.focus();
+            }
           });
           confirmCancelBtn.addEventListener("click", () => {
             confirmBox.hidden = true;
           });
           confirmGoBtn.addEventListener("click", () => dispatchConfigure(true));
-          submitBtn.addEventListener("click", () => dispatchConfigure(false));
+          submitBtn.addEventListener("click", async () => {
+            if (!await window.fdaiOpsSafety?.confirm({
+              button: submitBtn, target: `${cl.subscription_id} · ${cl.cluster_ref}`, liveOnly: true,
+              impact: `연결 방식 ${chanSel.value}의 계획 검증과 승인 요청 원장 기록을 요청합니다. 실제 리소스를 즉시 변경하지 않습니다.`,
+              snapshot: configureSignature,
+            })) return;
+            await dispatchConfigure(false);
+          });
 
           listRoot.appendChild(item);
         });

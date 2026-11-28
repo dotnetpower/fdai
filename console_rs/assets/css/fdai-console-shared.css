@@ -4462,9 +4462,9 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 74px;
+  width: 124px;
   height: 32px;
-  padding: 0 7px;
+  padding: 0 5px;
   border: 1px solid var(--cs-hairline);
   border-radius: var(--cs-radius-sm);
   background: var(--cs-card);
@@ -4489,35 +4489,62 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   box-shadow: 0 0 0 3px var(--cs-focus-ring);
 }
 .fdai-heartbeat-svg {
-  width: 58px;
-  height: 22px;
+  width: 114px;
+  height: 28px;
   display: block;
   overflow: visible;
   pointer-events: none;
 }
+.fdai-heartbeat-indicator:not(.is-connecting):not(.is-paused):not(.is-offline) .fdai-heartbeat-trace-group {
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.82) 48%, #000 100%);
+}
+.fdai-heartbeat-trace-scroll {
+  transform: translate3d(0, 0, 0);
+}
+.fdai-heartbeat-indicator:not(.is-connecting):not(.is-paused):not(.is-offline) .fdai-heartbeat-trace-scroll {
+  will-change: transform;
+}
 .fdai-heartbeat-baseline {
-  stroke: color-mix(in srgb, var(--cs-hairline) 90%, transparent);
+  stroke: color-mix(in srgb, var(--cs-hairline) 92%, transparent);
   stroke-width: 1;
+  stroke-dasharray: 2 3;
 }
 .fdai-heartbeat-trace-bg {
   fill: none;
   stroke: var(--sig-live);
-  stroke-width: 1.5;
+  stroke-width: 4.0;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.22;
+  opacity: 0.16;
   transition: stroke 160ms ease, opacity 180ms ease;
 }
 .fdai-heartbeat-trace {
   fill: none;
   stroke: var(--sig-live);
-  stroke-width: 1.85;
+  stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 34 66;
-  stroke-dashoffset: 100;
-  animation: fdaiHeartbeatSweep 2.4s linear infinite;
+  stroke-dasharray: none;
+  stroke-dashoffset: 0;
+  animation: none;
   transition: stroke 160ms ease, stroke-width 160ms ease, opacity 160ms ease;
+}
+.fdai-heartbeat-head-halo {
+  fill: var(--sig-live);
+  opacity: 0.22;
+  transition: opacity 160ms ease;
+}
+.fdai-heartbeat-head-halo[hidden] {
+  display: none;
+}
+.fdai-heartbeat-head {
+  fill: var(--sig-live);
+  opacity: 0.98;
+  transition: opacity 160ms ease, fill 160ms ease;
+}
+.fdai-heartbeat-head[hidden] {
+  display: none;
 }
 .fdai-heartbeat-glyph {
   fill: none;
@@ -4550,21 +4577,34 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
 .fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-trace {
   stroke: var(--cs-text-soft);
   stroke-dasharray: 22 78;
+  stroke-dashoffset: 100;
   opacity: 0.72;
-  animation-duration: 2.8s;
+  animation: fdaiHeartbeatSweep 2.4s linear infinite;
+}
+.fdai-live-pulse-pill.is-connecting .fdai-heartbeat-head,
+.fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-head,
+.fdai-live-pulse-pill.is-connecting .fdai-heartbeat-head-halo,
+.fdai-heartbeat-indicator.is-connecting .fdai-heartbeat-head-halo {
+  opacity: 0;
 }
 .fdai-live-pulse-pill.is-paused .fdai-heartbeat-trace-bg,
 .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace-bg {
   stroke: var(--cs-text-soft);
-  opacity: 0.28;
+  opacity: 0.22;
 }
 .fdai-live-pulse-pill.is-paused .fdai-heartbeat-trace,
 .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-trace {
   stroke: var(--cs-text-soft);
   stroke-dasharray: none;
   stroke-dashoffset: 0;
-  opacity: 0.62;
+  opacity: 0.48;
   animation: none;
+}
+.fdai-live-pulse-pill.is-paused .fdai-heartbeat-head,
+.fdai-heartbeat-indicator.is-paused .fdai-heartbeat-head,
+.fdai-live-pulse-pill.is-paused .fdai-heartbeat-head-halo,
+.fdai-heartbeat-indicator.is-paused .fdai-heartbeat-head-halo {
+  opacity: 0;
 }
 .fdai-live-pulse-pill.is-paused .fdai-heartbeat-glyph-pause,
 .fdai-heartbeat-indicator.is-paused .fdai-heartbeat-glyph-pause {
@@ -4584,6 +4624,12 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   opacity: 0.88;
   animation: none;
 }
+.fdai-live-pulse-pill.is-offline .fdai-heartbeat-head,
+.fdai-heartbeat-indicator.is-offline .fdai-heartbeat-head,
+.fdai-live-pulse-pill.is-offline .fdai-heartbeat-head-halo,
+.fdai-heartbeat-indicator.is-offline .fdai-heartbeat-head-halo {
+  opacity: 0;
+}
 .fdai-live-pulse-pill.is-offline .fdai-heartbeat-glyph-offline,
 .fdai-heartbeat-indicator.is-offline .fdai-heartbeat-glyph-offline {
   stroke: var(--sig-sre);
@@ -4599,17 +4645,22 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
 }
 .fdai-live-pulse-pill.is-beat .fdai-heartbeat-trace,
 .fdai-heartbeat-indicator.is-beat .fdai-heartbeat-trace {
-  stroke-width: 2.15;
+  stroke-width: 2.0;
   filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--sig-live) 50%, transparent));
+}
+.fdai-live-pulse-pill.is-beat .fdai-heartbeat-head,
+.fdai-heartbeat-indicator.is-beat .fdai-heartbeat-head {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sig-live) 65%, transparent));
 }
 @media (max-width: 520px) {
   .fdai-live-pulse-pill,
   .fdai-heartbeat-indicator {
-    width: 60px;
-    padding: 0 5px;
+    width: 96px;
+    padding: 0 4px;
   }
   .fdai-heartbeat-svg {
-    width: 48px;
+    width: 86px;
   }
 }
 
@@ -5073,13 +5124,99 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   background: var(--cs-card);
   border-bottom: 1px solid var(--cs-hairline);
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.adv-drawer-head-top {
+  display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
+}
+.adv-drawer-badges {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.adv-drawer-close-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.adv-drawer-title-block {
+  width: 100%;
+  min-width: 0;
+}
+.adv-drawer-title-block h2 {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.38;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.adv-drawer-sub {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+  margin-top: 4px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.adv-drawer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-top: 2px;
+}
+.adv-drawer-actions-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
 }
-.adv-drawer-head > div:first-child { flex: 1 1 300px; min-width: 0; }
-.adv-drawer-head > div:last-child { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.adv-inline-confirm {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--cs-hairline-strong, var(--cs-hairline));
+  border-radius: 8px;
+  background: var(--cs-card-subtle, var(--cs-shade));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.adv-inline-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.adv-inline-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.adv-status-banner {
+  padding: 8px 11px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-card-subtle, var(--cs-shade));
+  color: var(--cs-text);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.adv-status-banner[hidden] { display: none; }
 .adv-drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -8365,6 +8502,7 @@ details[open] > summary > .traj-rr-chevron {
 }
 
 :root[data-theme="dark"] {
+  --ed-ink-3: color-mix(in srgb, var(--cs-text-soft) 92%, var(--cs-text));
   --ed-elev-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.4);
   --ed-elev-2: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 22px -10px rgba(0, 0, 0, 0.55), 0 26px 48px -28px rgba(0, 0, 0, 0.7);
   --ed-elev-3: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 14px 30px -12px rgba(0, 0, 0, 0.62), 0 36px 64px -30px rgba(0, 0, 0, 0.8);
@@ -10481,7 +10619,18 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
     max-width: 100%;
   }
 
-  .chat-sidebar .chat-head-left { flex: 1 1 0; min-width: 0; }
+  .chat-sidebar .chat-head-left { flex: 1 1 0; min-width: 0; gap: 6px; }
+  .chat-sidebar.is-fullscreen #chatHistoryToggle,
+  .chat-sidebar.is-fullscreen #chatFullscreenToggle {
+    width: auto;
+    min-width: 30px;
+    padding: 0 8px;
+    gap: 5px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .chat-sidebar.is-fullscreen .chat-head-left .chat-ctx-pill,
+  .chat-sidebar.is-fullscreen .chat-head-left #chatLiveStatusPill { display: none; }
 
   .chat-sidebar .chat-main-col {
     min-width: 0;
@@ -10845,15 +10994,15 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
 
 /* ---- 3. Editorial code theme (light) ---- */
 .ed-hl {
-  --hl-ink: var(--ed-ink);
-  --hl-com: #868b96;
+  --hl-ink: var(--ed-ink, var(--cs-text));
+  --hl-com: #5c6470;
   --hl-str: #0b7a5e;
   --hl-num: #a8520c;
   --hl-kw: #6b3fc0;
   --hl-op: #a02a5c;
   --hl-field: #1c5cb8;
   --hl-fn: #0c6f86;
-  --hl-punct: color-mix(in srgb, var(--cs-text) 52%, transparent);
+  --hl-punct: color-mix(in srgb, var(--cs-text) 56%, transparent);
   --hl-chip: color-mix(in srgb, var(--cs-text) 6%, transparent);
   color: var(--hl-ink);
   font-variant-ligatures: none;
@@ -10862,14 +11011,14 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
 }
 
 :root[data-theme="dark"] .ed-hl {
-  --hl-com: #7c8594;
+  --hl-com: #94a0b2;
   --hl-str: #7fdcb6;
   --hl-num: #f0b46a;
   --hl-kw: #c3a6ff;
   --hl-op: #ff9cbf;
   --hl-field: #8db9ff;
   --hl-fn: #72d5e6;
-  --hl-punct: color-mix(in srgb, var(--cs-text) 56%, transparent);
+  --hl-punct: color-mix(in srgb, var(--cs-text) 60%, transparent);
   --hl-chip: color-mix(in srgb, var(--cs-text) 10%, transparent);
 }
 
@@ -10940,10 +11089,82 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
 .ed-lang[data-lang="sql"]::before { background: #6b3fc0; }
 .ed-lang[data-lang="json"]::before { background: #a8520c; }
 .ed-lang[data-lang="prompt"]::before { background: #0b7a5e; }
-:root[data-theme="dark"] .ed-lang[data-lang="iql"]::before { background: #8db9ff; }
-:root[data-theme="dark"] .ed-lang[data-lang="sql"]::before { background: #c3a6ff; }
-:root[data-theme="dark"] .ed-lang[data-lang="json"]::before { background: #f0b46a; }
-:root[data-theme="dark"] .ed-lang[data-lang="prompt"]::before { background: #7fdcb6; }
+.ed-lang[data-lang="bicep"]::before,
+.ed-lang[data-lang="hcl"]::before { background: #1c5cb8; }
+.ed-lang[data-lang="yaml"]::before { background: #0c6f86; }
+.ed-lang[data-lang="bash"]::before { background: #0b7a5e; }
+.ed-lang[data-lang="rego"]::before { background: #6b3fc0; }
+.ed-lang[data-lang="diff"]::before { background: #a02a5c; }
+.ed-lang[data-lang="rust"]::before,
+.ed-lang[data-lang="js"]::before,
+.ed-lang[data-lang="py"]::before { background: #a8520c; }
+:root[data-theme="dark"] .ed-lang[data-lang="iql"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="bicep"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="hcl"]::before { background: #8db9ff; }
+:root[data-theme="dark"] .ed-lang[data-lang="sql"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="rego"]::before { background: #c3a6ff; }
+:root[data-theme="dark"] .ed-lang[data-lang="json"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="rust"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="js"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="py"]::before { background: #f0b46a; }
+:root[data-theme="dark"] .ed-lang[data-lang="prompt"]::before,
+:root[data-theme="dark"] .ed-lang[data-lang="bash"]::before { background: #7fdcb6; }
+:root[data-theme="dark"] .ed-lang[data-lang="yaml"]::before { background: #72d5e6; }
+:root[data-theme="dark"] .ed-lang[data-lang="diff"]::before { background: #ff9cbf; }
+
+/* Shared Calm Slate Code Block Component (.cs-code-block) — Component-First across all 8 domains */
+.cs-code-block {
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm, 8px);
+  background: var(--cs-card-subtle, var(--cs-shade));
+  overflow: hidden;
+  min-width: 0;
+}
+.cs-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--cs-hairline);
+  background: var(--cs-card);
+  min-height: 32px;
+}
+.cs-code-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cs-code-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-code-copy {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.cs-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  max-height: 340px;
+  font-family: var(--cs-font-mono);
+  font-size: 12px;
+  line-height: 1.62;
+  white-space: pre;
+  color: var(--hl-ink, var(--cs-text));
+  background: transparent;
+}
+.cs-code-pre .hl-add { color: var(--hl-str); font-weight: 600; }
+.cs-code-pre .hl-del { color: var(--hl-op); font-weight: 600; }
 
 .ed-lang[data-lang="iql"] {
   border-color: color-mix(in srgb, #1c5cb8 34%, transparent);
@@ -11033,6 +11254,11 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
 }
 
 /* ---- 6. Motion invariants restated for the refined components ---- */
+:is(.ed-turn, .ed-user)[data-fx-done="true"],
+:is(.ed-turn, .ed-user)[data-fx-done="true"] :is(.chat-turn-meta, .chat-bubble-user, .ed-prose, .ed-reveal, .ed-refs, .ed-chip, .ed-follow-chip, .ed-rr-fact, .ed-rr-stage, .ed-rr-step) {
+  animation: none !important;
+}
+
 :root[data-fx-paused] :is(.ed-code, .ed-hl, .ed-lang),
 :root[data-fx-paused] :is(.ed-code, .ed-hl, .ed-lang) *,
 :root[data-fx-paused] :is(.ed-code, .ed-hl, .ed-lang)::before {

@@ -7,16 +7,30 @@
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
     /* Dedicated /chat Full-Height 3-Pane AI Command Deck (zero colored left/top rails, transparent agent replies) */
+    body[data-domain="chat"] .console-app {
+      grid-template-columns: minmax(0, 1fr);
+      width: 100%;
+      max-width: 100vw;
+    }
+
+    body[data-domain="chat"] .workspace-frame {
+      width: 100%;
+      max-width: 100vw;
+    }
+
     body[data-domain="chat"] .main-canvas {
       padding: 0 !important;
       overflow: hidden !important;
       display: flex;
       flex-direction: column;
+      min-width: 0;
+      max-width: 100%;
     }
 
     body[data-domain="chat"] .content-wrap {
-      max-width: none !important;
+      max-width: 100% !important;
       width: 100%;
+      min-width: 0;
       height: 100%;
       padding: 0 !important;
       margin: 0 !important;
@@ -24,12 +38,16 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
+      overflow: hidden;
     }
 
     .cd-workspace-panel {
       flex: 1 1 auto;
       display: flex !important;
       flex-direction: column;
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
       min-height: 0;
       height: 100%;
       padding: 0 !important;
@@ -44,6 +62,9 @@
       display: grid;
       grid-template-columns: clamp(248px, 18.5vw, 272px) minmax(0, 1fr) clamp(300px, 22vw, 328px);
       flex: 1 1 auto;
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
       min-height: 0;
       height: 100%;
       background: var(--cs-bg);
@@ -442,7 +463,8 @@
       font-size: 12px;
       font-weight: 500;
       box-shadow: var(--cs-shadow-popover);
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
       max-width: min(92%, 420px);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -618,25 +640,32 @@
     }
 
     .cd-stage-header {
-      height: 48px;
+      height: auto;
       min-height: 48px;
       flex: 0 0 auto;
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 0 16px;
+      padding: 8px 16px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       background: var(--cs-card);
     }
 
     .cd-stage-header-left {
-      display: flex;
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
       align-items: center;
       gap: 8px;
       flex: 1 1 auto;
       min-width: 0;
-      overflow: hidden;
+      overflow: visible;
+    }
+
+    .cd-stage-header-left > .cd-status-inline {
+      grid-column: 3;
+      overflow-wrap: anywhere;
     }
 
     .cd-stage-header-left > .cd-icon-toggle,
@@ -658,10 +687,7 @@
       letter-spacing: -0.015em;
       color: var(--cs-text);
       min-width: 0;
-      flex: 0 1 auto;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
 
     .cd-icon-toggle {
@@ -869,33 +895,34 @@
       padding: 0 6px;
       margin: 0 2px;
       border-radius: 999px;
-      border: 1px solid var(--cs-hairline);
-      background: var(--cs-shade);
-      color: var(--cs-text);
+      border: 1px solid var(--ed-line, var(--cs-hairline));
+      background: var(--ed-wash, var(--cs-shade));
+      color: var(--ed-ink-2, var(--cs-text));
       font-family: var(--cs-font-mono);
       font-size: 12px;
       font-weight: 600;
       line-height: 1;
       vertical-align: 1px;
       cursor: pointer;
-      transition: background-color 120ms ease, border-color 120ms ease;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
     }
 
     .cd-stage .cite-chip:hover,
     .cd-stage .cite-chip:focus-visible {
-      background: var(--cs-card);
-      border-color: var(--cs-text-soft);
+      background: var(--ed-accent-wash, var(--cs-card));
+      border-color: var(--ed-accent-line, var(--cs-text-soft));
+      color: var(--ed-accent-ink, var(--cs-text));
       outline: none;
     }
 
     .cd-stage .chat-code-block {
       max-width: 100%;
       min-width: 0;
-      border: 1px solid var(--cs-hairline-soft);
+      border: 1px solid var(--ed-line, var(--cs-hairline-soft));
       border-radius: 10px;
       background: var(--cs-bg);
       overflow: hidden;
-      margin: 4px 0;
+      margin: 6px 0;
     }
 
     .cd-stage .chat-code-head {
@@ -903,11 +930,11 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 6px 10px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      background: var(--cs-shade);
+      padding: 5px 8px 5px 10px;
+      border-bottom: 1px solid var(--ed-line, var(--cs-hairline-soft));
+      background: var(--ed-wash, var(--cs-shade));
       font-size: 12px;
-      color: var(--cs-text-soft);
+      color: var(--ed-ink-2, var(--cs-text-soft));
     }
 
     .cd-stage .chat-code-block pre {
@@ -917,8 +944,8 @@
       max-width: 100%;
       font-family: var(--cs-font-mono);
       font-size: 12.5px;
-      line-height: 1.55;
-      color: var(--cs-text);
+      line-height: 1.65;
+      color: var(--hl-ink, var(--cs-text));
     }
 
     .cd-stage .chat-md-table-wrap {
@@ -1295,9 +1322,10 @@
 
     .cd-welcome-title {
       margin: 0;
-      font-size: 25px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
+      font-size: 17px;
+      font-weight: 680;
+      line-height: 1.38;
+      letter-spacing: -0.016em;
       color: var(--cs-text);
       word-break: keep-all;
     }
@@ -1415,6 +1443,10 @@
     /* Bottom Floating Composer (uses dark/light-safe --cs-surface-fade) */
     .cd-composer-dock {
       flex: 0 0 auto;
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
       padding: 8px 24px 14px;
       background: var(--cs-surface-fade);
       position: relative;
@@ -1429,6 +1461,13 @@
       display: grid;
       gap: 6px;
       min-width: 0;
+    }
+
+    .cd-composer-shell .chat-pill-box {
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
     }
 
     .cd-composer-shell .chat-queue-bar > span {
@@ -1724,16 +1763,23 @@
       justify-content: space-between;
       gap: 8px;
       min-width: 0;
+      flex-wrap: wrap;
     }
 
     .cd-insp-session-name {
       font-size: 12.5px;
       font-weight: 600;
       color: var(--cs-text);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      flex: 1 1 140px;
+      overflow-wrap: anywhere;
       min-width: 0;
+    }
+
+    .cd-insp-session-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-left: auto;
     }
 
     .cd-insp-link-btn {
@@ -1752,6 +1798,43 @@
 
     .cd-insp-link-btn:hover {
       background: var(--cs-shade);
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 12px;
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-head > div {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-title,
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-meta {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-foot {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .drawer-foot .cs-btn {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      min-width: 0;
+      height: auto;
+      min-height: 32px;
+    }
+
+    body[data-domain="chat"] #fdaiDrawerPanel .cs-code-block,
+    #inspTechMetaPre .cs-code-block {
+      min-width: 0;
+      max-width: 100%;
     }
 
     /* Flattened inspector sections: zero nested box-in-box borders */
@@ -2053,11 +2136,94 @@
       .cd-starter-grid {
         grid-template-columns: 1fr;
       }
+      .cd-stage-header {
+        padding: 0 10px;
+        gap: 6px;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .cd-scope-pill {
+        display: none;
+      }
       .cd-transcript,
       .cd-composer-dock {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
       }
+      .cd-composer-shell .chat-pill-bar {
+        flex-wrap: wrap;
+        row-gap: 6px;
+      }
+      .cd-composer-shell .chat-pill-left {
+        flex: 1 1 auto;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+      .cd-composer-shell .chat-pill-right {
+        flex: 0 0 auto;
+        margin-left: auto;
+      }
+      .cd-composer-foot {
+        flex-wrap: wrap;
+        gap: 4px 10px;
+      }
+      .cd-stage .chat-md-table-wrap {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+      }
+    }
+
+    /* Thin, high-visibility custom scrollbars matching Fable 5.2 editorial baseline */
+    .cd-transcript,
+    .cd-session-list,
+    .cd-insp-body {
+      --cd-sb-thumb: color-mix(in srgb, var(--cs-text) 26%, transparent);
+      --cd-sb-thumb-hover: color-mix(in srgb, var(--cs-text) 46%, transparent);
+      --cd-sb-track: color-mix(in srgb, var(--cs-text) 4%, transparent);
+      scrollbar-width: thin;
+      scrollbar-color: var(--cd-sb-thumb) var(--cd-sb-track);
+    }
+
+    :root[data-theme="dark"] .cd-transcript,
+    :root[data-theme="dark"] .cd-session-list,
+    :root[data-theme="dark"] .cd-insp-body {
+      --cd-sb-thumb: color-mix(in srgb, var(--cs-text) 32%, transparent);
+      --cd-sb-thumb-hover: color-mix(in srgb, var(--cs-text) 56%, transparent);
+      --cd-sb-track: color-mix(in srgb, var(--cs-text) 7%, transparent);
+    }
+
+    :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-track {
+      border-radius: 999px;
+      background: var(--cd-sb-track);
+    }
+
+    :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-thumb {
+      min-height: 44px;
+      border: 2px solid transparent;
+      border-radius: 999px;
+      background: var(--cd-sb-thumb);
+      background-clip: padding-box;
+    }
+
+    :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-thumb:hover,
+    :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-thumb:active {
+      background: var(--cd-sb-thumb-hover);
+      background-clip: padding-box;
+    }
+
+    /* Hidden tab: suppress animations cleanly so one-shot entrances never freeze at opacity: 0 */
+    :root[data-fx-paused] .cd-workspace *,
+    :root[data-fx-paused] .cd-workspace *::before,
+    :root[data-fx-paused] .cd-workspace *::after {
+      animation: none !important;
     }
 
     /* R089: Honor both OS prefers-reduced-motion and FDAI Console data-reduced-motion="true" */
@@ -2155,7 +2321,7 @@
             data-panel-id="command-deck-chat"
             data-hub-root="chat"
             data-panel-title="AI 채팅"
-            data-panel-summary="실측 운영 원장을 바탕으로 실시간 답변과 답변 근거 과정을 투명하게 제공하는 AI 운영 어시스턴트입니다."
+            data-panel-summary="실측 운영 원장을 바탕으로 실시간 답변과 조회 과정을 투명하게 제공하는 AI 운영 어시스턴트입니다."
             aria-label="AI 운영 채팅"
           >
             <div class="cd-workspace" id="cdWorkspace">
@@ -2213,7 +2379,7 @@
                     <button type="button" class="cd-icon-toggle is-icon-only" id="cdShareLinkBtn" aria-label="현재 대화 링크 복사" title="대화 링크 복사" data-ut-title="대화 링크 공유" data-ut-body="현재 대화의 고유 주소(?item=...)를 클립보드에 복사합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.8 5.2l1.4-1.4a2.3 2.3 0 0 1 3.25 3.25l-1.4 1.4"/><path d="M7.2 10.8l-1.4 1.4a2.3 2.3 0 0 1-3.25-3.25l1.4-1.4"/></svg>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleRightBtn" aria-pressed="true" aria-label="우측 근거 인스펙터 접기/펼치기" title="근거 패널 접기/펼치기" data-ut-title="근거 패널" data-ut-body="답변 근거, 연결 상태, 리소스 계통과 감사 기록을 접거나 펼칩니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleRightBtn" aria-pressed="true" aria-label="우측 참고 자료 인스펙터 접기/펼치기" title="자료 패널 접기/펼치기" data-ut-title="자료 패널" data-ut-body="참고 출처, 연결 상태, 리소스 계통과 감사 기록을 접거나 펼칩니다.">
                       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
                     </button>
                   </div>
@@ -2222,7 +2388,7 @@
                 <div class="cd-transcript" id="cdTranscript" role="region" aria-label="대화 스레드">
                   <div class="cd-transcript-inner" id="cdTranscriptInner">
                     <div class="cd-sample-bar" id="cdSampleBar" hidden>
-                      <span>예시 모드 활성 · 운영 시나리오와 답변 근거 과정 표본</span>
+                      <span>예시 모드 활성 · 운영 시나리오와 조회 과정 표본</span>
                       <div style="display:flex;gap:6px;flex-wrap:wrap" id="cdSampleScenarioBtns"></div>
                     </div>
 
@@ -2232,7 +2398,7 @@
                           <img src="/agent-icons/bragi.svg" alt="Bragi">
                           <h2 class="cd-welcome-title">무엇을 점검할까요?</h2>
                         </div>
-                        <p class="cd-welcome-sub">실측 운영 원장을 바로 조회해 실시간으로 답변하고, 확인한 쿼리와 근거 과정을 투명하게 보여줍니다.</p>
+                        <p class="cd-welcome-sub">실측 운영 원장을 바로 조회해 실시간으로 답변하고, 확인한 IQL 쿼리와 참고 자료를 투명하게 보여줍니다.</p>
                       </div>
 
                       <div class="cd-live-strip" id="cdWelcomeKpis" aria-label="실시간 원장 요약">
@@ -2265,7 +2431,7 @@
                         </button>
                         <button type="button" class="cd-starter-card" data-starter="/ontology 현재 관측 중인 리소스 계통과 연결 상태를 분석해 줘">
                           <span class="cd-starter-top"><span class="cd-starter-title">리소스 연결 관계 · 계통 살펴보기</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
-                          <span class="cd-starter-desc">실측 리소스 간 의존성 그래프와 연결 상태를 조회 쿼리 근거와 함께 보여줍니다.</span>
+                          <span class="cd-starter-desc">실측 리소스 간 의존성 그래프와 연결 상태를 IQL 조회 결과와 함께 보여줍니다.</span>
                         </button>
                         <button type="button" class="cd-starter-card" data-starter="/trace 최근 감사 원장 기록과 발동된 정책 규칙을 요약해 줘">
                           <span class="cd-starter-top"><span class="cd-starter-title">최근 감사 기록 · 규칙 변화 요약</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
@@ -2345,8 +2511,8 @@
                             <option value="operator">단일 요약</option>
                             <option value="discussion">다중 관점 토론</option>
                           </select>
-                          <select class="chat-ghost-select" id="cdTierSelect" aria-label="분석 깊이" title="자동(근거 우선)은 실측 원장을 먼저 확인하고 필요 시 심층 분석합니다." data-ut-title="분석 깊이" data-ut-body="자동(근거 우선)은 실측 원장 조회를 우선하며, 빠른 요약과 심층 분석을 직접 고를 수 있습니다.">
-                            <option value="auto">자동 (근거 우선)</option>
+                          <select class="chat-ghost-select" id="cdTierSelect" aria-label="분석 깊이" title="자동(자료 우선)은 실측 원장을 먼저 확인하고 필요 시 심층 분석합니다." data-ut-title="분석 깊이" data-ut-body="자동(자료 우선)은 실측 원장 조회를 우선하며, 빠른 요약과 심층 분석을 직접 고를 수 있습니다.">
+                            <option value="auto">자동 (자료 우선)</option>
                             <option value="t1">빠른 요약</option>
                             <option value="t2">심층 분석</option>
                           </select>
@@ -2372,13 +2538,13 @@
               </div>
 
               <!-- Right Pane: 3-Tab Live Evidence Inspector (Flattened 5-Block Hierarchy) -->
-              <aside class="cd-right-rail" id="cdRightRail" aria-label="실측 근거 인스펙터">
+              <aside class="cd-right-rail" id="cdRightRail" aria-label="실측 자료 인스펙터">
                 <div class="cd-rail-overlay-head">
-                  <span>실측 근거 · 추론 패널</span>
-                  <button type="button" class="cd-rail-overlay-close" id="cdCloseRightOverlayBtn" aria-label="근거 패널 닫기" title="패널 접기/닫기 (Esc)" data-ut-title="근거 패널 닫기" data-ut-body="우측 실측 근거 패널을 접거나 닫습니다 (Esc).">×</button>
+                  <span>실측 자료 · 실행 패널</span>
+                  <button type="button" class="cd-rail-overlay-close" id="cdCloseRightOverlayBtn" aria-label="자료 패널 닫기" title="패널 접기/닫기 (Esc)" data-ut-title="자료 패널 닫기" data-ut-body="우측 실측 자료 패널을 접거나 닫습니다 (Esc).">×</button>
                 </div>
-                <div class="cd-insp-tabs" role="tablist" aria-label="근거 패널 탭">
-                  <button type="button" class="cd-insp-tab is-active" role="tab" aria-selected="true" data-insp-tab="evidence">실측 근거</button>
+                <div class="cd-insp-tabs" role="tablist" aria-label="자료 패널 탭">
+                  <button type="button" class="cd-insp-tab is-active" role="tab" aria-selected="true" data-insp-tab="evidence">실측 자료</button>
                   <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="context">연결 · 환경</button>
                   <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="lineage">계통 · 감사</button>
                 </div>
@@ -2392,26 +2558,29 @@
                       </div>
                       <div class="cd-insp-session-row">
                         <span class="cd-insp-session-name" id="inspSessionTitle">새 운영 대화</span>
-                        <button type="button" class="cd-insp-link-btn" id="inspCopyLinkBtn" title="이 대화의 고유 주소 복사">링크 복사</button>
+                        <div class="cd-insp-session-actions">
+                          <button type="button" class="cd-insp-link-btn" id="inspCopyLinkBtn" title="이 대화의 고유 주소 복사">링크 복사</button>
+                          <button type="button" class="cd-insp-link-btn" id="cdExportBtn" data-ut-title="대화 인쇄 · PDF 저장" data-ut-body="현재 화면에 불러온 대화를 브라우저 인쇄 화면에서 인쇄하거나 PDF로 저장합니다. 서버 데이터는 변경하지 않습니다.">인쇄 · PDF</button>
+                        </div>
                       </div>
                     </div>
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
-                        <span>답변 근거 · 추론 과정</span>
+                        <span>실행 과정 · 조회 단계</span>
                         <span class="cd-insp-meta-txt" id="inspTrajBadge">대기 중</span>
                       </div>
                       <div id="inspTrajSummary" style="font-size:12px;color:var(--cs-text-soft);line-height:1.55;word-break:keep-all;">
-                        질문을 보내면 확인한 조회 쿼리 수, 걸린 시간, 근거 요약이 이곳에 실시간 표시됩니다.
+                        질문을 보내면 확인한 IQL·원장 조회 수, 걸린 시간, 처리 요약이 이곳에 실시간 표시됩니다.
                       </div>
-                      <div class="cd-traj-timeline" id="inspTrajTimeline" aria-label="단계별 추론 흐름"></div>
-                      <div class="cd-traj-legend" aria-label="추론 상태 범례">
+                      <div class="cd-traj-timeline" id="inspTrajTimeline" aria-label="단계별 실행 흐름"></div>
+                      <div class="cd-traj-legend" aria-label="실행 상태 범례">
                         <span>✓ 완료 · ◌ 대기 · — 미측정</span>
                         <span>시각 KST</span>
                       </div>
                     </div>
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
-                        <span>인용 출처 · 근거 링크</span>
+                        <span>참고 출처 · 관련 화면</span>
                         <span id="inspCiteCount" class="cd-insp-meta-txt">0건</span>
                       </div>
                       <div class="cd-insp-list" id="inspCiteList">
@@ -2458,10 +2627,10 @@
                       </div>
                       <div class="cd-insp-kv"><span>데이터 출처</span><strong id="inspCtxSource">확인 중</strong></div>
                       <div class="cd-insp-kv"><span>최근 관측 시각 (KST)</span><strong id="inspCtxTime">미측정</strong></div>
-                      <div class="cd-insp-kv"><span>실행 권한</span><strong>조회 전용 · 실측 근거</strong></div>
+                      <div class="cd-insp-kv"><span>실행 권한</span><strong>조회 전용 · 실측 자료</strong></div>
                       <details class="drawer-tech-details" id="inspTechMeta">
                         <summary>기술 메타 보기</summary>
-                        <pre class="traj-code-pre" id="inspTechMetaPre">연결 정보 확인 중...</pre>
+                        <div id="inspTechMetaPre">연결 정보 확인 중...</div>
                       </details>
                     </div>
                   </div>
@@ -2537,11 +2706,29 @@
       if (
         trimmed.startsWith("/") &&
         !trimmed.startsWith("//") &&
+        !/[\\\u0000-\u001f\u007f]/.test(trimmed) &&
         !lower.includes("javascript:") &&
         !lower.includes("data:") &&
         !lower.includes("vbscript:")
       ) {
-        return trimmed;
+        const url = new URL(trimmed, window.location.origin);
+        const routes = {
+          incidents: "/operations/incidents",
+          "hil-queue": "/operations/hil-queue",
+          live: "/operations/live",
+          rules: "/governance/rules",
+          ontology: "/governance/ontology",
+          audit: "/evidence/audit",
+          trace: "/evidence/trace",
+        };
+        const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
+        if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
+          url.pathname = routes[tab];
+          url.hash = "";
+        } else if (routes[url.pathname.slice(1)]) {
+          url.pathname = routes[url.pathname.slice(1)];
+        }
+        return url.pathname + url.search + url.hash;
       }
       return fb;
     }
@@ -2608,22 +2795,27 @@
       return clean.startsWith("session:") ? clean.slice("session:".length).trim() : clean;
     }
 
+    function inboundSessionId() {
+      const params = new URLSearchParams(window.location.search);
+      const selected = window.fdaiV4Selection?.getSelectedItem?.() || "";
+      return decodeSessionDeepId(params.get("item") || params.get("session") || selected);
+    }
+
     function buildCrossUrl(panelId, itemId, fallbackHref) {
       const cleanItem = itemId == null ? "" : String(itemId).trim();
       if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function" && panelId) {
         return safeInternalHref(window.fdaiV4Selection.buildItemUrl(panelId, cleanItem), fallbackHref || "/chat");
       }
-      const base = safeInternalHref(fallbackHref || "/chat");
-      if (cleanItem && cleanItem !== "active-scope" && !base.includes("item=")) {
-        return base + (base.includes("?") ? "&" : "?") + "item=" + encodeURIComponent(cleanItem);
-      }
-      return base;
+      const url = new URL(safeInternalHref(fallbackHref || "/chat"), window.location.origin);
+      if (cleanItem && cleanItem !== "active-scope") url.searchParams.set("item", cleanItem);
+      return url.pathname + url.search + url.hash;
     }
 
     function el(tag, cls, text) {
       const node = document.createElement(tag);
       if (cls) node.className = cls;
       if (text != null) node.textContent = String(text);
+      if (tag === "button") queueMicrotask(() => annotateChatButton(node));
       return node;
     }
 
@@ -2632,6 +2824,10 @@
       activeFilter: "all",
       searchQuery: "",
       selectedNode: "active-scope",
+      selectedScopeLabel: "",
+      scopeOptions: [],
+      scopesError: false,
+      scopesLoadSeq: 0,
       contextLabel: "AI 채팅 · 전체 관측 범위",
       sessions: [],
       sessionsSignature: "",
@@ -2670,6 +2866,76 @@
 
     const MAX_PROMPT_CHARS = 4000;
     const PREFS_STORAGE_KEY = "fdai.chat.prefs.v1";
+    const CHAT_BUTTON_HELP = {
+      cdNewChatBtn: ["새 대화", "저장된 대화는 보관합니다. 작성 중인 질문이나 예약이 있으면 초기화 전에 확인합니다."],
+      cdHeaderNewBtn: ["새 대화", "저장된 대화는 보관합니다. 작성 중인 질문이나 예약이 있으면 초기화 전에 확인합니다."],
+      cdActiveFilterReset: ["검색 · 필터 초기화", "목록의 검색어와 분류만 초기화합니다. 저장된 대화는 삭제하지 않습니다."],
+      cdUndoBtn: ["대화 삭제 실행 취소", "5초 유예 중인 삭제를 취소하고 대화를 목록에 복원합니다."],
+      cdQueueResumeBtn: ["다음 예약 질문 실행", "일시 중지된 예약에서 첫 질문 한 건을 지금 전송합니다."],
+      cdQueueClearBtn: ["예약 질문 전체 취소", "확인 후 아직 전송하지 않은 예약 질문만 제거합니다. 현재 답변은 중지하지 않습니다."],
+      cdInboundContextClear: ["조회 범위 해제", "조회 범위를 전체로 돌립니다. 대화와 작성 중인 질문은 유지합니다."],
+      cdScrollBottomBtn: ["최신 답변으로 이동", "대화 스레드의 맨 아래로 이동합니다."],
+      inspCopyLinkBtn: ["대화 링크 복사", "선택한 대화를 다시 열 수 있는 주소를 클립보드에 복사합니다."],
+      cdAttachBtn: ["참고 파일명 연결", "파일 이름을 질문의 참고 정보로 연결합니다. 파일 내용은 업로드하지 않습니다."],
+      cdAttachmentRemove: ["참고 파일명 제거", "연결한 파일 이름만 제거합니다. 로컬 파일은 삭제하지 않습니다."],
+      fdaiDrawerClose: ["상세 보기 닫기", "변경을 확인하지 않고 상세 드로어를 닫습니다."],
+      fdaiDrawerDismiss: ["상세 보기 닫기", "변경을 확인하지 않고 상세 드로어를 닫습니다."],
+      inspRefreshCtxBtn: ["연결 상태 새로고침", "현재 조회 범위의 데이터 연결 상태를 다시 조회합니다."],
+    };
+
+    function annotateChatButton(button) {
+      const actionHelp = {
+        select: ["대화 열기", "선택한 대화의 이력과 관련 자료를 불러옵니다."],
+        pin: ["대화 고정 전환", "이 브라우저에서 대화를 목록 상단에 고정하거나 해제합니다."],
+        delete: ["대화 삭제 검토", "삭제 확인 화면을 엽니다. 확인 후에도 5초 동안 실행 취소할 수 있습니다."],
+        retry: ["목록 다시 조회", "실패한 대화 목록 조회를 다시 시도합니다."],
+        "reset-filter": ["검색 · 필터 초기화", "목록의 검색어와 분류만 초기화합니다. 대화는 삭제하지 않습니다."],
+        "toggle-more": ["관련 기록 펼치기 · 접기", "관련 운영 기록의 표시 개수만 변경합니다."],
+      };
+      let help = CHAT_BUTTON_HELP[button.id] || actionHelp[button.getAttribute("data-session-action")];
+      const label = (button.getAttribute("aria-label") || button.textContent || "").replace(/\s+/g, " ").trim();
+      if (button.matches(".cs-code-copy, .sse-copy-btn")) {
+        button.disabled = !navigator.clipboard || typeof navigator.clipboard.writeText !== "function";
+        help = [button.classList.contains("cs-code-copy") ? "코드 원문 복사" : "답변 복사", button.disabled ? "클립보드가 지원되지 않습니다. 내용을 직접 선택해 복사해 주세요." : "선택한 내용을 클립보드에 복사합니다."];
+      }
+      if (button.classList.contains("ed-flow-btn")) help = [button.querySelector(".ed-flow-name")?.textContent || "실행 단계", button.disabled ? "이 단계의 이동 가능한 상세 기록이 아직 없어 버튼을 사용할 수 없습니다." : "이 단계에 기록된 자료나 응답 위치로 이동합니다."];
+      if (!help && button.getAttribute("data-ut-title") && button.getAttribute("data-ut-body")) {
+        help = [button.getAttribute("data-ut-title"), button.getAttribute("data-ut-body")];
+      }
+      if (!help && button.hasAttribute("data-filter")) help = [label + " 분류", "선택한 분류로 대화 목록을 조회합니다. 대화는 삭제하지 않습니다."];
+      if (!help && button.hasAttribute("data-insp-tab")) help = [label, "선택한 자료 패널을 표시합니다. 질문을 전송하거나 리소스를 변경하지 않습니다."];
+      if (!help && button.hasAttribute("data-slash")) help = [button.getAttribute("data-cmd"), "이 조회 명령의 질문을 즉시 전송합니다. 리소스 변경은 실행하지 않습니다."];
+      if (!help && button.hasAttribute("data-starter")) help = [label, "표시된 예시 질문을 즉시 전송합니다. 리소스 변경은 실행하지 않습니다."];
+      if (!help && button.hasAttribute("data-queue-remove")) help = [label, "확인 후 이 예약 질문만 취소합니다. 현재 답변은 유지합니다."];
+      if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 자료의 출처와 기술 상세를 드로어에서 확인합니다."];
+      if (!help && button.classList.contains("ed-refs-toggle")) help = ["참조한 내용 펼치기 · 접기", "이 답변에 기록된 조회와 인용 출처를 펼치거나 접습니다."];
+      if (!help && label === "도움됨") help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && label === "보완 필요") help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && label === "다시 질문") help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
+      if (!help && label.startsWith("기술 상세")) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
+      if (!help && /다시 시도/.test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
+      if (help) {
+        button.setAttribute("data-ut-title", help[0]);
+        button.setAttribute("data-ut-body", help[1]);
+      }
+      if (!button.title) button.title = button.getAttribute("data-ut-title") || label;
+    }
+
+    function createChatCodeBlock(source, language, title) {
+      const clean = redactSecretsClient(source);
+      if (window.fdaiCodeHighlight?.createBlock) {
+        const block = window.fdaiCodeHighlight.createBlock(clean, language || "", { title });
+        block.querySelectorAll("button").forEach(annotateChatButton);
+        return block;
+      }
+      console.warn("Chat code highlighter unavailable; displaying plain source");
+      const block = el("div", "cs-code-block");
+      block.appendChild(el("p", "", "구문 강조기 미준비 · 원문 표시"));
+      const pre = el("pre", "cs-code-pre");
+      pre.appendChild(el("code", "", clean));
+      block.appendChild(pre);
+      return block;
+    }
 
     const workspaceEl = document.getElementById("cdWorkspace");
     const mobileScrimEl = document.getElementById("cdMobileScrim");
@@ -2746,6 +3012,8 @@
       if (typeof opts.onSecondary === "function") {
         const secBtn = el("button", "cs-btn cs-btn-sm", opts.secondaryLabel || "새 대화");
         secBtn.type = "button";
+        secBtn.setAttribute("data-ut-title", opts.secondaryLabel || "새 대화");
+        secBtn.setAttribute("data-ut-body", "현재 요청을 다시 실행하지 않고 새 대화 시작을 검토합니다. 작성 내용은 확인 후 초기화합니다.");
         secBtn.addEventListener("click", () => {
           box.remove();
           opts.onSecondary();
@@ -2766,6 +3034,15 @@
     const transcriptEl = document.getElementById("cdTranscript");
     const welcomeHeroEl = document.getElementById("cdWelcomeHero");
     const turnsContainerEl = document.getElementById("cdTurnsContainer");
+    const annotateTurnButtons = () => turnsContainerEl?.querySelectorAll("button").forEach(annotateChatButton);
+    ["pointerover", "focusin"].forEach((eventName) => turnsContainerEl?.addEventListener(eventName, (ev) => {
+      const button = ev.target instanceof Element ? ev.target.closest("button") : null;
+      if (button) annotateChatButton(button);
+    }, true));
+    turnsContainerEl?.addEventListener("click", (ev) => {
+      const button = ev.target instanceof Element ? ev.target.closest(".ed-flow-btn") : null;
+      if (button && !button.hasAttribute("aria-current")) showMicroToast("이 단계의 확인 가능한 기록이 아직 없습니다");
+    });
     const sampleBarEl = document.getElementById("cdSampleBar");
     const sampleScenarioBtnsEl = document.getElementById("cdSampleScenarioBtns");
     const inputEl = document.getElementById("cdInput");
@@ -2819,6 +3096,7 @@
                 {
                   stage: "ontology_resources",
                   title: "온톨로지 리소스 키워드 매칭 조회",
+                  iql: "ontology_resource\n| where name ~ 'aks' or object_type ~ 'kubernetes'\n| sort updated_at desc\n| limit 6",
                   sql: "SELECT name, object_type, resource_group, region, properties\nFROM ontology_resource\nWHERE name ILIKE '%aks%' OR object_type ILIKE '%kubernetes%'\nORDER BY updated_at DESC LIMIT 6;",
                   row_count: 3,
                   duration_ms: 18,
@@ -2826,6 +3104,7 @@
                 {
                   stage: "ontology_links",
                   title: "2-Hop 리소스 의존성 계통 조회",
+                  iql: "ontology_link\n| where from_id in ('aks-prod-02', 'pg-orders-kr') or to_id in ('aks-prod-02', 'pg-orders-kr')\n| sort created_at desc\n| limit 12",
                   sql: "SELECT link_type, from_id, to_id\nFROM ontology_link\nWHERE from_id IN ($matched_ids) OR to_id IN ($matched_ids)\nLIMIT 12;",
                   row_count: 5,
                   duration_ms: 20,
@@ -2836,7 +3115,7 @@
               step: 3,
               total: 5,
               phase: "policy_audit",
-              title: "정책 · 인시던트 · 감사 원장 대조",
+              title: "운영 규칙 · 인시던트 · 감사 기록 대조",
               status: "done",
               duration_ms: 24,
               summary: "7대 안전장치 검증 통과 · 직접 변경 차단 · 승인 대기열 이관 확인",
@@ -2845,12 +3124,12 @@
               step: 4,
               total: 5,
               phase: "prompt_assembly",
-              title: "그라운딩 프롬프트 조립",
+              title: "자료 정리 · 답변 설계",
               status: "done",
               duration_ms: 14,
-              summary: "빠른 근거 분석 · 입력 분량 약 310토큰 · 안전 규칙과 실측 요약 정리 완료",
+              summary: "빠른 데이터 분석 · 입력 분량 약 310토큰 · 안전 규칙과 실측 요약 정리 완료",
               prompt: {
-                model_route: "빠른 근거 분석 (예시)",
+                model_route: "빠른 데이터 분석 (예시)",
                 estimated_tokens: 310,
                 history_turns: 0,
                 system_prompt: "[FDAI Grounded Operations Prompt · Read-Only]\n당신은 FDAI 자율 운영 제어 평면의 설명 에이전트 Bragi입니다. 관측된 사실만 인용하고 미측정 값은 추정하지 마세요. 상태 변경은 7대 안전장치 검증 후 승인 대기열에서만 허용됩니다.",
@@ -2862,10 +3141,10 @@
               step: 5,
               total: 5,
               phase: "generation",
-              title: "근거 검증 · 고속 스트리밍 응답",
+              title: "내용 확인 · 실시간 답변 출력",
               status: "done",
               duration_ms: 106,
-              summary: "출처 3건 바인딩 · 마크다운 표 포함 고속 스트리밍 완료",
+              summary: "참고 출처 3건 연결 · 마크다운 표 포함 고속 스트리밍 완료",
             },
           ],
           answer: [
@@ -2897,7 +3176,7 @@
             secondary_href: "/evidence/audit",
           },
           followups: [
-            "7대 안전장치 검증 상세 근거를 보여줘",
+            "7대 안전장치 검증 상세 내용을 보여줘",
             "연관 데이터베이스 지연 원인을 더 분석해 줘",
           ],
         },
@@ -2910,9 +3189,14 @@
       drawerTitleEl.textContent = opts.title || "상세 정보";
       if (drawerMetaEl) drawerMetaEl.textContent = opts.meta || "";
       drawerBodyEl.textContent = "";
+      const panel = document.getElementById("fdaiDrawerPanel");
+      panel?.setAttribute("role", opts.onConfirmAction ? "alertdialog" : "dialog");
+      panel?.removeAttribute("aria-describedby");
 
       if (opts.summary) {
         const card = el("div", "drawer-summary-card");
+        card.id = "fdaiDrawerSummary";
+        panel?.setAttribute("aria-describedby", card.id);
         card.appendChild(el("p", "", opts.summary));
         drawerBodyEl.appendChild(card);
       }
@@ -2931,6 +3215,8 @@
       if (typeof opts.onResetAction === "function") {
         const resetActionBtn = el("button", "cs-btn cs-btn-sm", opts.resetActionLabel || "전체 관측 범위로 재설정");
         resetActionBtn.type = "button";
+        resetActionBtn.setAttribute("data-ut-title", "조회 범위 재설정");
+        resetActionBtn.setAttribute("data-ut-body", "조회 범위만 전체로 돌립니다. 대화나 질문은 삭제하지 않습니다.");
         resetActionBtn.addEventListener("click", () => {
           opts.onResetAction();
           closeDetailDrawer();
@@ -2938,12 +3224,25 @@
         drawerBodyEl.appendChild(resetActionBtn);
       }
 
+      if (typeof opts.onConfirmAction === "function") {
+        const confirmBtn = el("button", "cs-btn", opts.confirmActionLabel || "확인");
+        confirmBtn.id = "cdConfirmAction";
+        confirmBtn.type = "button";
+        confirmBtn.setAttribute("data-ut-title", opts.confirmActionLabel || "변경 확인");
+        confirmBtn.setAttribute("data-ut-body", "위에 설명된 변경만 확인하고 실행합니다. 닫기나 Esc는 변경을 취소합니다.");
+        confirmBtn.addEventListener("click", () => {
+          confirmBtn.disabled = true;
+          closeDetailDrawer();
+          opts.onConfirmAction();
+        }, { once: true });
+        drawerBodyEl.appendChild(confirmBtn);
+      }
+
       if (opts.techDetails) {
         const det = el("details", "drawer-tech-details");
         det.appendChild(el("summary", "", "기술 상세 보기"));
         const rawTech = typeof opts.techDetails === "string" ? opts.techDetails : JSON.stringify(opts.techDetails, null, 2);
-        const pre = el("pre", "traj-code-pre", redactSecretsClient(rawTech));
-        det.appendChild(pre);
+        det.appendChild(createChatCodeBlock(rawTech, opts.codeLanguage || (typeof opts.techDetails === "string" ? "" : "json"), "기술 상세"));
         drawerBodyEl.appendChild(det);
       }
 
@@ -3058,7 +3357,7 @@
       if (pid === "hil-queue" || href.includes("/hil-queue") || label.includes("승인")) {
         return { text: "승인 대기", symbol: "◇" };
       }
-      return { text: rawTag && rawTag !== "출처" ? rawTag : "운영 근거", symbol: "•" };
+      return { text: rawTag && rawTag !== "출처" ? rawTag : "운영 자료", symbol: "•" };
     }
 
     function cleanParens(raw) {
@@ -3096,9 +3395,9 @@
       if (!Array.isArray(steps) || !steps.length) {
         const preview = [
           { title: "질문 의도 · 조회 범위 확인", summary: "질문 목적과 대상 리소스 범위를 판별합니다." },
-          { title: "실측 원장 조회", summary: "온톨로지 · 인시던트 · 감사 원장에서 근거를 수집합니다." },
+          { title: "온톨로지 IQL · 원장 조회", summary: "온톨로지 IQL과 인시던트 · 감사 원장에서 자료를 수집합니다." },
           { title: "운영 규칙 · 안전 경계 대조", summary: "발동된 정책 규칙과 조회 전용 경계를 확인합니다." },
-          { title: "근거 요약 · 답변 생성", summary: "수집된 출처 번호와 함께 답변을 실시간 스트리밍합니다." },
+          { title: "자료 정리 · 답변 생성", summary: "확인된 출처 번호와 함께 답변을 실시간 스트리밍합니다." },
         ];
         preview.forEach((step) => {
           const row = el("div", "cd-traj-step-row is-idle");
@@ -3125,7 +3424,7 @@
         const qCount = Array.isArray(p?.queries) ? p.queries.length : 0;
         const stepTip = [p?.summary || "", qCount > 0 ? "조회 쿼리 " + qCount + "건" : ""].filter(Boolean).join(" · ");
         row.setAttribute("data-ut-title", stepTitle);
-        row.setAttribute("data-ut-body", stepTip || "실측 근거 수집 및 답변 구성 단계입니다.");
+        row.setAttribute("data-ut-body", stepTip || "실측 자료 수집 및 답변 구성 단계입니다.");
 
         const head = el("div", "cd-traj-step-head");
         const label = el("span", "cd-traj-step-label");
@@ -3141,6 +3440,24 @@
         fill.style.width = pct + "%";
         track.appendChild(fill);
         row.appendChild(track);
+        if (Array.isArray(p?.queries) && p.queries.length) {
+          const details = el("details", "drawer-tech-details");
+          details.appendChild(el("summary", "", "조회 코드 " + p.queries.length + "건 보기"));
+          p.queries.forEach((query, queryIdx) => {
+            const title = query?.label || "조회 " + (queryIdx + 1);
+            if (typeof query === "string") {
+              details.appendChild(createChatCodeBlock(query, "", title));
+              return;
+            }
+            const languages = ["iql", "sql"].filter((lang) => typeof query?.[lang] === "string");
+            if (languages.length) {
+              languages.forEach((lang) => details.appendChild(createChatCodeBlock(query[lang], lang, title)));
+            } else {
+              details.appendChild(createChatCodeBlock(JSON.stringify(query, null, 2), "json", title));
+            }
+          });
+          row.appendChild(details);
+        }
         frag.appendChild(row);
       });
       inspTrajTimelineEl.replaceChildren(frag);
@@ -3149,13 +3466,13 @@
     function syncCitedChipHighlight(targetIdx) {
       if (!turnsContainerEl) return;
       turnsContainerEl.querySelectorAll(".cite-chip").forEach((chip) => {
-        const cNum = String(chip.getAttribute("data-cite") || chip.textContent || "").replace(/[^\d]/g, "");
+        const cNum = String(chip.getAttribute("data-cite-ref") || chip.getAttribute("data-cite") || chip.textContent || "").replace(/[^\d]/g, "");
         chip.classList.toggle("is-cited-active", Boolean(targetIdx) && cNum === String(targetIdx));
       });
     }
 
     function compactCitationTitle(raw) {
-      return shortResourceId(raw || "근거");
+      return shortResourceId(raw || "참고 자료");
     }
 
     function activateInspectorTab(target, skipSave) {
@@ -3370,7 +3687,7 @@
           badgeEl.textContent = steps.length + "단계 · " + (totalMs != null ? formatDurationHuman(totalMs) : "지연 미측정");
         }
         if (summaryEl) {
-          const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건" : "실측 근거 단계 " + steps.length + "건";
+          const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
           const rawTokens = Number(promptStep?.prompt?.estimated_tokens);
           const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
             ? " · 입력 분량 약 " + rawTokens.toLocaleString("ko-KR") + "토큰"
@@ -3378,7 +3695,7 @@
           summaryEl.textContent =
             queryTxt +
             tokTxt +
-            "을 확인했습니다. 답변 위 '추론 완료' 줄을 누르면 실행 쿼리와 근거 정리 과정을 바로 볼 수 있습니다.";
+            "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
         }
       }
 
@@ -3398,7 +3715,7 @@
         if (!cites.length) {
           const emptyMsg = steps.length
             ? "이 답변은 별도 출처 인용 없이 조회 경계 안내로 생성되었습니다."
-            : "아직 수집된 인용 출처가 없습니다. 질문을 보내면 실측 근거가 번호순으로 표시됩니다.";
+            : "아직 수집된 참고 출처가 없습니다. 질문을 보내면 확인 자료가 번호순으로 표시됩니다.";
           frag.appendChild(el("div", "cs-empty-state cd-empty-compact is-left", emptyMsg));
         } else {
           cites.forEach((c, idx) => {
@@ -3406,7 +3723,7 @@
             const btn = el("button", "cd-insp-item-btn");
             btn.type = "button";
             btn.setAttribute("data-cite-index", citeNum);
-            const citeTitle = compactCitationTitle(c.title || c.label || "근거");
+            const citeTitle = compactCitationTitle(c.title || c.label || "참고 자료");
             const badgeInfo = classifyCitationBadge(c);
             const citeDetail = c.detail || c.meta || "";
             btn.setAttribute("data-ut-title", "[" + citeNum + "] " + badgeInfo.text);
@@ -3423,7 +3740,7 @@
               openDetailDrawer({
                 title: citeTitle,
                 meta: badgeInfo.symbol + " " + badgeInfo.text,
-                summary: citeDetail || "실측 운영 원장에서 추출된 근거 항목입니다.",
+                summary: citeDetail || "실측 운영 원장에서 확인한 참고 자료입니다.",
                 kv: [
                   ["출처 분류", badgeInfo.text],
                   ["이동 대상", href],
@@ -3480,12 +3797,11 @@
       if (inspCtxSourceEl) {
         inspCtxSourceEl.textContent = formatSourceScopeKo(ctxData.source, measured);
       }
-      if (scopeLabelEl && (ctxData.selected_node_label || ctxData.scope_label)) {
-        scopeLabelEl.textContent = ctxData.selected_node_label || ctxData.scope_label;
-      }
+      // A context response may describe an earlier scope or the global inventory.
+      setChatScope(state.selectedNode, state.selectedScopeLabel, false);
       if (ctxTime) ctxTime.textContent = formatKstTime(ctxData.observed_at || ctxData.server_time);
       if (techMetaPre) {
-        techMetaPre.textContent = redactSecretsClient(
+        techMetaPre.replaceChildren(createChatCodeBlock(
           JSON.stringify(
             {
               session_id: state.activeSessionId,
@@ -3496,7 +3812,9 @@
             null,
             2,
           ),
-        );
+          "json",
+          "연결 메타데이터",
+        ));
       }
 
       if (ctxData.summary) {
@@ -3542,7 +3860,7 @@
               openDetailDrawer({
                 title: (src.label || src.name || "데이터 소스") + " 준비 상태",
                 meta: isOk ? "실측 연결됨" : "미연결 · 대기",
-                summary: src.detail || src.note || "채팅 근거 조회에 사용되는 운영 데이터 소스입니다.",
+                summary: src.detail || src.note || "채팅 자료 조회에 사용되는 운영 데이터 소스입니다.",
                 kv: [
                   ["상태", isOk ? "정상 응답 중" : "미연결 · 대기"],
                   ["측정 방식", measured ? "실측 원장 조회" : "미측정"],
@@ -3667,7 +3985,12 @@
           pinnedIds: Array.isArray(state.pinnedIds) ? state.pinnedIds.slice(0, 32) : [],
         };
         window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
-      } catch (_e) {}
+        return true;
+      } catch (err) {
+        console.warn("Chat preferences could not be saved:", err);
+        showMicroToast("브라우저 설정을 저장하지 못했습니다");
+        return false;
+      }
     }
 
     function restoreChatPrefs() {
@@ -3709,15 +4032,19 @@
     function togglePinSession(id) {
       const key = String(id || "");
       if (!key) return;
+      const previousPins = state.pinnedIds.slice();
       const idx = state.pinnedIds.indexOf(key);
       if (idx >= 0) {
         state.pinnedIds.splice(idx, 1);
-        showMicroToast("대화 고정을 해제했습니다");
       } else {
         state.pinnedIds.unshift(key);
-        showMicroToast("대화를 상단에 고정했습니다");
       }
-      saveChatPrefs();
+      if (saveChatPrefs()) {
+        showMicroToast(idx >= 0 ? "대화 고정을 해제했습니다" : "대화를 상단에 고정했습니다");
+      } else {
+        state.pinnedIds = previousPins;
+        showMicroToast("대화 고정 변경을 저장하지 못했습니다");
+      }
       state.sessionsSignature = "";
       renderSessionList(isLiveMode() ? state.sessions : getFilteredSampleScenarios(), isLiveMode());
     }
@@ -3766,21 +4093,37 @@
       sessionSearchEl?.focus();
     }
 
-    function flushPendingDelete(useKeepalive) {
+    async function flushPendingDelete(useKeepalive) {
       if (!state.pendingDelete) return;
       const pending = state.pendingDelete;
       state.pendingDelete = null;
       clearTimeout(pending.timer);
       clearInterval(pending.interval);
       if (undoBarEl) undoBarEl.hidden = true;
-      fetch(CHAT_API.sessions + "/" + encodeURIComponent(pending.id), {
-        method: "DELETE",
-        keepalive: Boolean(useKeepalive),
-      })
-        .then(() => {
-          if (!useKeepalive) loadSessions(true);
-        })
-        .catch(() => {});
+      try {
+        const resp = await fetch(CHAT_API.sessions + "/" + encodeURIComponent(pending.id), {
+          method: "DELETE",
+          keepalive: Boolean(useKeepalive),
+        });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const result = await resp.json();
+        if (result?.deleted !== true) throw new Error("Session deletion was not acknowledged");
+        if (!useKeepalive && isLiveMode()) {
+          await loadSessions(true);
+          showMicroToast(state.sessionsError ? "대화는 삭제되었지만 목록을 갱신하지 못했습니다" : "대화 삭제가 완료되었습니다");
+        }
+      } catch (err) {
+        console.error("Chat session deletion failed:", err);
+        if (!useKeepalive && isLiveMode()) {
+          if (!state.sessions.some((s) => String(s.id) === pending.id)) {
+            state.sessions.splice(Math.min(pending.index, state.sessions.length), 0, pending.item);
+          }
+          state.sessionsSignature = "";
+          renderSessionList(state.sessions, true);
+          if (sessionCountEl) sessionCountEl.textContent = state.sessions.length + "건";
+          showMicroToast("삭제하지 못했습니다. 대화를 목록에 복원했습니다");
+        }
+      }
     }
 
     function scheduleSessionDelete(sessionObj) {
@@ -3797,18 +4140,19 @@
       if (sessionCountEl) sessionCountEl.textContent = state.sessions.length + "건";
       const titleShort = String(removed.display_title || removed.title || "대화").slice(0, 16);
       let remainingSec = 5;
-      if (undoTextEl) undoTextEl.textContent = "'" + titleShort + "' 삭제됨 (" + remainingSec + "초)";
+      if (undoTextEl) undoTextEl.textContent = "'" + titleShort + "' 삭제 예약 (" + remainingSec + "초 내 취소 가능)";
       if (undoBarEl) undoBarEl.hidden = false;
       const interval = setInterval(() => {
         remainingSec = Math.max(1, remainingSec - 1);
         if (undoTextEl && state.pendingDelete && state.pendingDelete.id === id) {
-          undoTextEl.textContent = "'" + titleShort + "' 삭제됨 (" + remainingSec + "초)";
+          undoTextEl.textContent = "'" + titleShort + "' 삭제 예약 (" + remainingSec + "초 내 취소 가능)";
         }
       }, 1000);
       const timer = setTimeout(() => {
         flushPendingDelete();
       }, 5000);
       state.pendingDelete = { id, item: removed, index: idx, wasActive, timer, interval };
+      showMicroToast("삭제를 예약했습니다. 5초 안에 실행 취소할 수 있습니다");
     }
 
     undoBtnEl?.addEventListener("click", () => {
@@ -3889,6 +4233,7 @@
         if (!force && sig === state.sessionsSignature) return;
         state.sessionsSignature = sig;
         renderSessionList(filtered, true);
+        await restoreInboundSession();
       } catch (err) {
         if (err && err.name === "AbortError") return;
         state.sessionsError = true;
@@ -4049,7 +4394,20 @@
       if (action === "delete") {
         ev.stopPropagation();
         const found = state.sessions.find((x) => String(x.id) === id);
-        if (found) scheduleSessionDelete(found);
+        if (found) {
+          openDetailDrawer({
+            title: "대화 삭제 확인",
+            summary: "'" + (found.display_title || found.title || "선택한 대화") + "'의 저장된 이력을 삭제합니다. 확인 후 5초 동안 실행 취소할 수 있습니다.",
+            confirmActionLabel: "이 대화 삭제 예약",
+            onConfirmAction: () => {
+              if (!isLiveMode() || !state.sessions.some((s) => String(s.id) === id)) {
+                showMicroToast("선택한 대화 상태가 변경되었습니다. 다시 확인해 주세요");
+                return;
+              }
+              scheduleSessionDelete(found);
+            },
+          });
+        }
         return;
       }
       if (action === "select") {
@@ -4113,7 +4471,7 @@
           syncThreadNotice(0);
           if (welcomeHeroEl) welcomeHeroEl.hidden = false;
           if (sessionObj.record_kind && sessionObj.record_kind !== "user_session" && sessionObj.record_kind !== "user_chat") {
-            const prompt = (sessionObj.display_title || sessionObj.title || "선택 항목") + "의 상세 현황과 관련 감사·온톨로지 근거를 요약해 줘";
+            const prompt = (sessionObj.display_title || sessionObj.title || "선택 항목") + "의 상세 현황과 관련 감사·온톨로지 자료를 요약해 줘";
             submitPrompt(prompt);
           }
           return;
@@ -4130,6 +4488,7 @@
             }
           });
           turnsContainerEl.replaceChildren(frag);
+          annotateTurnButtons();
         }
         syncThreadNotice(turns.length);
         const lastTurn = turns[turns.length - 1];
@@ -4176,12 +4535,12 @@
         badgeEl.textContent = "대기 중";
       }
       if (summaryEl) {
-        summaryEl.textContent = "질문을 전송하면 실행된 온톨로지 SQL 쿼리 수, 단계별 소요 시간, 조합 프롬프트 요약이 이곳에 실시간 표시됩니다.";
+        summaryEl.textContent = "질문을 전송하면 실행된 온톨로지 IQL · 원장 조회 수, 단계별 소요 시간, 조합 프롬프트 요약이 이곳에 실시간 표시됩니다.";
       }
       if (citeCountEl) citeCountEl.textContent = "0건";
       if (citeListEl) {
         citeListEl.replaceChildren(
-          el("div", "cs-empty-state cd-empty-compact is-left", "아직 수집된 인용 출처가 없습니다. 질문을 보내면 실측 근거가 번호순으로 표시됩니다."),
+          el("div", "cs-empty-state cd-empty-compact is-left", "아직 수집된 참고 출처가 없습니다. 질문을 보내면 확인 자료가 번호순으로 표시됩니다."),
         );
       }
       if (inspProposalSlotEl) inspProposalSlotEl.hidden = true;
@@ -4242,6 +4601,8 @@
         const frag = document.createDocumentFragment();
         getSampleScenarios().forEach((sc) => {
           const b = el("button", "cs-btn cs-btn-sm", sc.title);
+          b.setAttribute("data-ut-title", sc.title);
+          b.setAttribute("data-ut-body", "선택한 Sample 시나리오를 표시합니다. Live 요청은 전송하지 않습니다.");
           b.type = "button";
           b.addEventListener("click", () => selectSampleScenario(sc));
           frag.appendChild(b);
@@ -4308,29 +4669,52 @@
       const btn = ev.target instanceof Element ? ev.target.closest("[data-queue-remove]") : null;
       if (!btn) return;
       const qid = btn.getAttribute("data-queue-remove");
-      const before = state.promptQueue.length;
-      state.promptQueue = state.promptQueue.filter((item) => String(item.qid) !== String(qid));
-      if (state.promptQueue.length !== before) {
-        renderQueueBar();
-        showMicroToast("예약 질문을 취소했습니다");
-      }
+      const queued = state.promptQueue.find((item) => String(item.qid) === String(qid));
+      if (!queued) return;
+      openDetailDrawer({
+        title: "예약 질문 취소 확인",
+        summary: queued.text,
+        confirmActionLabel: "이 예약 질문 취소",
+        onConfirmAction: () => {
+          const before = state.promptQueue.length;
+          state.promptQueue = state.promptQueue.filter((item) => String(item.qid) !== String(qid));
+          renderQueueBar();
+          showMicroToast(state.promptQueue.length !== before ? "예약 질문을 취소했습니다" : "예약 상태가 이미 변경되었습니다");
+        },
+      });
     });
 
     queueResumeBtnEl?.addEventListener("click", () => {
-      if (state.streaming || !state.promptQueue.length) return;
+      if (state.streaming || !state.promptQueue.length) {
+        showMicroToast(state.streaming ? "현재 답변이 끝난 뒤 실행할 수 있습니다" : "실행할 예약 질문이 없습니다");
+        return;
+      }
       state.queuePaused = false;
       const nextQueued = state.promptQueue.shift();
       renderQueueBar();
       if (nextQueued) {
+        showMicroToast("다음 예약 질문을 전송합니다");
         submitPrompt(nextQueued.text, { bypassQueue: true, attachments: nextQueued.attachments });
       }
     });
 
     queueClearBtnEl?.addEventListener("click", () => {
-      state.promptQueue = [];
-      state.queuePaused = false;
-      renderQueueBar();
-      showMicroToast("예약된 질문을 모두 취소했습니다");
+      const queuedIds = JSON.stringify(state.promptQueue.map((item) => item.qid));
+      openDetailDrawer({
+        title: "예약 질문 전체 취소 확인",
+        summary: "아직 전송하지 않은 예약 질문 " + state.promptQueue.length + "건을 제거합니다. 현재 답변과 저장된 대화는 유지합니다.",
+        confirmActionLabel: "예약 질문 전체 취소",
+        onConfirmAction: () => {
+          if (queuedIds !== JSON.stringify(state.promptQueue.map((item) => item.qid))) {
+            showMicroToast("예약 목록이 변경되었습니다. 다시 확인해 주세요");
+            return;
+          }
+          state.promptQueue = [];
+          state.queuePaused = false;
+          renderQueueBar();
+          showMicroToast("예약된 질문을 모두 취소했습니다");
+        },
+      });
     });
 
     function selectSampleScenario(sc) {
@@ -4363,6 +4747,7 @@
           sc.trajectory,
         );
         syncInspectorSessionSummary(sc.title, "예시 시나리오");
+        annotateTurnButtons();
       }
     }
 
@@ -4398,6 +4783,7 @@
             },
           );
           renderInspectorEvidence({ citations: sc.citations }, sc.trajectory);
+          annotateTurnButtons();
           if (transcriptEl) transcriptEl.scrollTop = transcriptEl.scrollHeight;
         }
         return;
@@ -4472,7 +4858,7 @@
           throw new Error("채팅 스트리밍 엔진이 로드되지 않았습니다.");
         }
         const liveSteps = [];
-        const res = await window.fdaiChatEngine.streamTurn({
+        const streamingTurn = window.fdaiChatEngine.streamTurn({
           message: text,
           sessionId: state.activeSessionId,
           mode: modeSelectEl ? modeSelectEl.value : "operator",
@@ -4487,6 +4873,7 @@
           onCitationClick: (num) => focusInspectorCitation(num),
           onEvent: (evName, payload) => {
             if (myStreamSeq !== state.streamSeq) return;
+            if (["trajectory", "evidence", "done"].includes(evName)) queueMicrotask(annotateTurnButtons);
             if (evName === "trajectory" && payload) {
               const idx = liveSteps.findIndex((s) => s.phase === payload.phase);
               if (idx >= 0) liveSteps[idx] = payload;
@@ -4503,6 +4890,8 @@
           },
           onQuickAsk: (q) => submitPrompt(q),
         });
+        annotateTurnButtons();
+        const res = await streamingTurn;
         if (myStreamSeq !== state.streamSeq) return;
         if (res && res.sessionId) {
           state.activeSessionId = res.sessionId;
@@ -4541,6 +4930,7 @@
           });
         }
       } finally {
+        annotateTurnButtons();
         turnsContainerEl?.removeAttribute("aria-busy");
         if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
           window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
@@ -4607,11 +4997,12 @@
       if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
       try {
         const fetchOpt = { force: Boolean(forceRefresh) };
+        const requestedNode = state.selectedNode;
         const [hRes, cRes] = await Promise.all([
           fetchJsonDedup(CHAT_API.health, fetchOpt),
-          fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(state.selectedNode), fetchOpt),
+          fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(requestedNode), fetchOpt),
         ]);
-        if (!isLiveMode()) return;
+        if (!isLiveMode() || requestedNode !== state.selectedNode) return;
         if (hRes) {
           const measured = hRes.measurement_state === "measured";
           const label =
@@ -4665,11 +5056,34 @@
     inspRefreshCtxBtnEl?.addEventListener("click", () => refreshHealthAndContext(true));
 
     const handleNewChat = () => {
-      state.promptQueue = [];
-      state.queuePaused = false;
-      state.steerNext = null;
-      renderQueueBar();
-      startNewConversation(false);
+      const snapshot = () => JSON.stringify([state.activeSessionId, inputEl?.value, state.stagedFile, state.promptQueue.map((item) => item.qid)]);
+      const expected = snapshot();
+      const reset = () => {
+        if (snapshot() !== expected) {
+          showMicroToast("작성 내용이나 대화 상태가 변경되었습니다. 다시 확인해 주세요");
+          return;
+        }
+        state.promptQueue = [];
+        state.queuePaused = false;
+        state.steerNext = null;
+        state.stagedFile = null;
+        if (attachmentChipEl) attachmentChipEl.hidden = true;
+        if (inputEl) inputEl.value = "";
+        autoGrowTextarea();
+        syncSendButtonEmptyState();
+        renderQueueBar();
+        startNewConversation(false);
+      };
+      if (state.streaming || state.promptQueue.length || state.stagedFile || inputEl?.value.trim() || turnsContainerEl?.children.length) {
+        openDetailDrawer({
+          title: "새 대화 시작 확인",
+          summary: "저장된 대화는 보관합니다. 현재 답변을 중지하고 작성 중인 질문, 참고 파일명, 예약 질문을 초기화합니다.",
+          confirmActionLabel: "작성 내용 초기화 후 새 대화",
+          onConfirmAction: reset,
+        });
+      } else {
+        reset();
+      }
     };
     document.getElementById("cdNewChatBtn")?.addEventListener("click", handleNewChat);
     document.getElementById("cdHeaderNewBtn")?.addEventListener("click", handleNewChat);
@@ -4681,21 +5095,29 @@
       }
       const textToCopy = url.toString();
       try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          await navigator.clipboard.writeText(textToCopy);
-        }
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
+        await navigator.clipboard.writeText(textToCopy);
         if (triggerBtn) triggerBtn.classList.add("is-active");
         showMicroToast("대화 고유 링크(?item=session:…)를 복사했습니다");
         setTimeout(() => {
           if (triggerBtn) triggerBtn.classList.remove("is-active");
         }, 1600);
-      } catch (_e) {
-        showMicroToast("현재 주소창에서 링크를 복사해 주세요");
+      } catch (err) {
+        console.warn("Chat link copy failed:", err);
+        showMicroToast("링크를 복사하지 못했습니다. 주소창에서 직접 복사해 주세요");
       }
     }
 
     shareLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(shareLinkBtnEl));
     inspCopyLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(inspCopyLinkBtnEl));
+    document.getElementById("cdExportBtn")?.addEventListener("click", () => {
+      if (state.streaming || turnsContainerEl?.getAttribute("aria-busy") === "true" || !turnsContainerEl?.children.length) {
+        showMicroToast("불러온 대화가 있어야 인쇄할 수 있습니다. 답변 생성 중에는 완료 후 다시 시도해 주세요");
+        return;
+      }
+      showMicroToast("브라우저 인쇄 화면에서 인쇄 또는 PDF 저장을 선택해 주세요");
+      window.print();
+    });
 
     modeSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
@@ -4703,7 +5125,7 @@
     });
     tierSelectEl?.addEventListener("change", () => {
       saveChatPrefs();
-      const labels = { auto: "자동 (근거 우선)", t1: "빠른 요약", t2: "심층 분석" };
+      const labels = { auto: "자동 (자료 우선)", t1: "빠른 요약", t2: "심층 분석" };
       showMicroToast("분석 깊이: " + (labels[tierSelectEl.value] || tierSelectEl.value));
     });
     busyModeEl?.addEventListener("change", saveChatPrefs);
@@ -4746,13 +5168,77 @@
 
     mobileScrimEl?.addEventListener("click", () => closeMobileOverlays(true));
 
+    function scopeMatchKey(value) {
+      return String(value || "").trim().replace(/^rg:/i, "").toLowerCase();
+    }
+
+    function resolveChatScope(value) {
+      const clean = String(value || "").trim();
+      const key = scopeMatchKey(clean);
+      const byId = state.scopeOptions.filter((option) => scopeMatchKey(option.id) === key);
+      if (byId.length === 1) return byId[0];
+      const byLabel = state.scopeOptions.filter((option) => scopeMatchKey(option.label) === key);
+      return byLabel.length === 1 ? byLabel[0] : { id: clean, label: clean };
+    }
+
+    async function loadChatScopes() {
+      if (!isLiveMode()) return;
+      const loadSeq = ++state.scopesLoadSeq;
+      try {
+        const resp = await fetch("/api/v4/governance/scope", { headers: { Accept: "application/json" } });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const data = await resp.json();
+        if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+        if (data.measurement_status !== "measured" && data.measurement_state !== "measured") {
+          throw new Error("Scope inventory is not measured");
+        }
+        const scopes = Array.isArray(data.observed_scopes) ? data.observed_scopes : [];
+        const groups = Array.isArray(data.observed_resource_groups) ? data.observed_resource_groups : [];
+        state.scopeOptions = [
+          ...scopes.map((s) => ({ id: String(s.scope || ""), label: String(s.scope || "") })),
+          ...groups.map((g) => ({ id: "rg:" + String(g.resource_group || ""), label: String(g.resource_group || "") })),
+        ].filter((s) => s.label);
+        state.scopesError = false;
+      } catch (err) {
+        if (loadSeq !== state.scopesLoadSeq || !isLiveMode()) return;
+        state.scopesError = true;
+        console.warn("Chat scope inventory unavailable:", err);
+      }
+      if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+      // Resolve the current URL, not the URL captured before the asynchronous load.
+      syncScopeFromUrlOrEvent({ params: Object.fromEntries(new URLSearchParams(window.location.search)) });
+      syncChatScopeSelect();
+    }
+
+    function syncChatScopeSelect() {
+      const select = document.getElementById("cdScopeSelect");
+      if (!select) return;
+      const status = document.getElementById("cdScopeStatus");
+      if (status) {
+        status.hidden = !state.scopesError || !isLiveMode();
+        status.textContent = status.hidden ? "" : "범위 목록을 불러오지 못했습니다. 전달된 조회 범위는 유지됩니다.";
+      }
+      const options = [{ id: "active-scope", label: "전체 관측 범위" }, ...state.scopeOptions];
+      if (!options.some((s) => s.id === state.selectedNode)) {
+        options.push({ id: state.selectedNode, label: state.selectedScopeLabel || state.selectedNode });
+      }
+      select.replaceChildren(...options.map((s) => {
+        const option = el("option", "", s.label);
+        option.value = s.id;
+        return option;
+      }));
+      select.value = state.selectedNode;
+    }
+
     function setChatScope(scopeValue, labelOverride, syncUrl) {
       const clean = String(scopeValue || "").trim();
-      const isAll = !clean || clean === "active-scope" || clean === "all";
-      state.selectedNode = isAll ? "active-scope" : clean;
+      const isAll = !clean || ["active-scope", "all"].includes(clean.toLowerCase());
+      const resolved = isAll ? { id: "active-scope", label: "" } : resolveChatScope(clean);
+      state.selectedNode = resolved.id;
+      state.selectedScopeLabel = isAll ? "" : labelOverride || resolved.label;
       const friendlyLabel = isAll
         ? "전체 관측 범위"
-        : shortResourceId(labelOverride || clean);
+        : shortResourceId(state.selectedScopeLabel);
       state.contextLabel = "AI 채팅 · " + friendlyLabel;
       if (scopeLabelEl) scopeLabelEl.textContent = friendlyLabel;
       if (inboundContextBarEl && inboundContextTextEl) {
@@ -4767,22 +5253,23 @@
         try {
           if (window.fdaiUrlState && typeof window.fdaiUrlState.set === "function") {
             window.fdaiUrlState.set(
-              isAll ? { scope: null, subscription: null, context: null, node: null } : { context: clean },
+              { scope: null, subscription: null, node: null, context: isAll ? null : resolved.id, context_label: null, label: null },
               { push: false },
             );
           } else {
             const u = new URL(window.location.href);
-            if (isAll) {
-              ["scope", "subscription", "context", "node"].forEach((k) => u.searchParams.delete(k));
-            } else {
-              u.searchParams.set("context", clean);
-            }
+            ["scope", "subscription", "context", "node", "context_label", "label"].forEach((k) => u.searchParams.delete(k));
+            if (!isAll) u.searchParams.set("context", resolved.id);
             history.replaceState(history.state, "", u.pathname + u.search + u.hash);
           }
-        } catch (_e) {}
+        } catch (err) {
+          console.warn("Chat scope URL update failed:", err);
+          showMicroToast("조회 범위 주소를 갱신하지 못했습니다");
+        }
       }
       state.contextSignature = "";
       syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      syncChatScopeSelect();
     }
 
     inboundContextClearEl?.addEventListener("click", () => {
@@ -4793,25 +5280,21 @@
     });
 
     function applyInboundQueryParams() {
-      try {
-        const sp = new URLSearchParams(window.location.search || "");
-        const inboundScope =
-          sp.get("context") || sp.get("scope") || sp.get("subscription") || sp.get("node") || "";
-        const inboundLabel = sp.get("context_label") || sp.get("label") || "";
-        if (inboundScope) {
-          setChatScope(inboundScope, inboundLabel, false);
+      const sp = new URLSearchParams(window.location.search || "");
+      const inboundScope =
+        sp.get("context") || sp.get("scope") || sp.get("subscription") || sp.get("node") || "";
+      const inboundLabel = sp.get("context_label") || sp.get("label") || "";
+      setChatScope(inboundScope, inboundLabel, false);
+      const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
+      if (inboundPrompt && inputEl) {
+        inputEl.value = inboundPrompt;
+        autoGrowTextarea();
+        syncSendButtonEmptyState();
+        if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
+          inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
+          inboundContextBarEl.hidden = false;
         }
-        const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
-        if (inboundPrompt && inputEl) {
-          inputEl.value = inboundPrompt;
-          autoGrowTextarea();
-          syncSendButtonEmptyState();
-          if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
-            inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
-            inboundContextBarEl.hidden = false;
-          }
-        }
-      } catch (_e) {}
+      }
     }
 
     function syncScopeFromUrlOrEvent(detail) {
@@ -4819,14 +5302,10 @@
       const params = src.params && typeof src.params === "object" ? src.params : src;
       const nextScope =
         params.context || params.scope || params.subscription || params.node || params.resourceId || params.id || "";
-      const nextLabel = params.label || params.name || "";
-      if (nextScope && nextScope !== state.selectedNode) {
-        setChatScope(nextScope, nextLabel, false);
-        if (isLiveMode()) refreshHealthAndContext();
-      } else if (!nextScope && src.params && state.selectedNode !== "active-scope") {
-        setChatScope("active-scope", "", false);
-        if (isLiveMode()) refreshHealthAndContext();
-      }
+      if (!nextScope && !src.params) return;
+      const previous = state.selectedNode;
+      setChatScope(nextScope, params.context_label || params.label || params.name || "", false);
+      if (previous !== state.selectedNode && isLiveMode()) refreshHealthAndContext();
     }
 
     document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
@@ -4851,6 +5330,20 @@
         resetActionLabel: "전체 관측 범위로 재설정",
         techDetails: ctx.summary || ctx,
       });
+      const label = el("label", "drawer-kv-k", "조회 범위 선택");
+      label.htmlFor = "cdScopeSelect";
+      const select = el("select", "cs-select");
+      select.id = "cdScopeSelect";
+      select.addEventListener("change", () => {
+        setChatScope(select.value, "", true);
+        refreshHealthAndContext();
+      });
+      drawerBodyEl.append(label, select);
+      const status = el("p", "");
+      status.id = "cdScopeStatus";
+      status.setAttribute("role", "status");
+      drawerBodyEl.appendChild(status);
+      syncChatScopeSelect();
     });
 
     // Event delegation for Inspector tabs, Filter pills, Welcome starters, and Slash popover (R039)
@@ -5066,6 +5559,18 @@
     });
 
     document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Tab" && drawerBackdropEl && !drawerBackdropEl.hidden) {
+        const panel = document.getElementById("fdaiDrawerPanel");
+        const focusable = Array.from(panel.querySelectorAll("button:not(:disabled), a[href], select, summary, [tabindex='0']"))
+          .filter((node) => node.getClientRects().length && !node.closest("[hidden]"));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (first && ((!ev.shiftKey && document.activeElement === last) || (ev.shiftKey && document.activeElement === first) || !panel.contains(document.activeElement))) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+        }
+        return;
+      }
       const mod = ev.ctrlKey || ev.metaKey;
       // R047: Ctrl/Cmd+Shift+N starts a fresh conversation
       if (mod && ev.shiftKey && String(ev.key || "").toLowerCase() === "n") {
@@ -5184,6 +5689,11 @@
     window.addEventListener("fdai:data-mode-change", () => {
       // R075: Complete 100% isolation & residue purge on Live <-> Sample switch
       state.sessionLoadSeq += 1;
+      state.scopesLoadSeq += 1;
+      state.scopeOptions = [];
+      state.scopesError = false;
+      applyInboundQueryParams();
+      syncChatScopeSelect();
       state.streamSeq += 1;
       if (state.abortController) {
         state.steerNext = null;
@@ -5214,6 +5724,10 @@
       state.citesSignature = "";
       state.contextSignature = "";
       state.lastContext = null;
+      const techMeta = document.getElementById("inspTechMetaPre");
+      if (techMeta) techMeta.textContent = isLiveMode() ? "연결 정보 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
+      closeDetailDrawer();
+      drawerBodyEl?.replaceChildren();
       if (attachmentChipEl) attachmentChipEl.hidden = true;
       if (stopBtnEl) stopBtnEl.hidden = true;
       if (busyModeEl) busyModeEl.hidden = true;
@@ -5231,31 +5745,34 @@
         syncInspectorSessionSummary("새 운영 대화", "실측 대화");
         refreshHealthAndContext(true);
         loadSessions(true);
+        loadChatScopes();
       } else {
         refreshHealthAndContext(true);
       }
       syncSendButtonEmptyState();
     });
 
-    function handleHistoryRestore() {
-      syncScopeFromUrlOrEvent({ params: Object.fromEntries(new URLSearchParams(window.location.search || "").entries()) });
+    async function restoreInboundSession() {
       if (!isLiveMode()) return;
-      const rawDeep =
-        window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function"
-          ? window.fdaiV4Selection.getSelectedItem()
-          : new URLSearchParams(window.location.search || "").get("item") ||
-            new URLSearchParams(window.location.search || "").get("session") ||
-            "";
-      const targetId = decodeSessionDeepId(rawDeep);
+      const targetId = inboundSessionId();
+      if (!targetId || targetId === state.activeSessionId) return;
+      const match = state.sessions.find((s) => String(s.id) === targetId);
+      await selectLiveSession(match || { id: targetId, title: "복원된 대화", record_kind: "user_chat" }, { fromHistory: true });
+    }
+
+    function handleHistoryRestore() {
+      const previousScope = state.selectedNode;
+      applyInboundQueryParams();
+      if (!isLiveMode()) return;
+      if (previousScope !== state.selectedNode) refreshHealthAndContext();
+      const targetId = inboundSessionId();
       if (!targetId) {
         if (!String(state.activeSessionId || "").startsWith("conv-")) {
           startNewConversation(true, { fromHistory: true });
         }
         return;
       }
-      if (targetId === state.activeSessionId) return;
-      const match = state.sessions.find((s) => String(s.id) === targetId);
-      selectLiveSession(match || { id: targetId, title: "복원된 대화", record_kind: "user_chat" }, { fromHistory: true });
+      restoreInboundSession();
     }
 
     window.addEventListener("popstate", handleHistoryRestore);
@@ -5266,30 +5783,15 @@
     window.addEventListener("fdai:graph-node-select", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
 
     async function boot() {
+      document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);
       restoreChatPrefs();
       applyInboundQueryParams();
       renderInspectorTrajTimeline([]);
       syncOverlayAccessibility();
       syncSendButtonEmptyState();
       syncActiveFilterBar();
-      await Promise.all([refreshHealthAndContext(), loadSessions(true)]);
-      if (isLiveMode()) {
-        const rawDeep =
-          window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function"
-            ? window.fdaiV4Selection.getSelectedItem()
-            : new URLSearchParams(window.location.search || "").get("item") ||
-              new URLSearchParams(window.location.search || "").get("session") ||
-              "";
-        const deepId = decodeSessionDeepId(rawDeep);
-        if (deepId) {
-          const match = state.sessions.find((s) => String(s.id) === deepId);
-          if (match) {
-            selectLiveSession(match, { fromHistory: true });
-          } else {
-            selectLiveSession({ id: deepId, title: "복원된 대화", record_kind: "user_chat" }, { fromHistory: true });
-          }
-        }
-      }
+      await Promise.all([refreshHealthAndContext(), loadSessions(true), loadChatScopes()]);
+      await restoreInboundSession();
       inputEl?.focus();
     }
 

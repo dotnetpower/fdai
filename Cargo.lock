@@ -186,6 +186,7 @@ dependencies = [
  "fdai-adapter-postgres",
  "fdai-contracts",
  "fdai-domain-core",
+ "fdai-http-runtime",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -214,6 +215,7 @@ dependencies = [
  "fdai-domain-core",
  "fdai-http-runtime",
  "fdai-ports",
+ "futures-util",
  "serde",
  "tokio",
 ]
