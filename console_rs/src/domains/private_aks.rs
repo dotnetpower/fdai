@@ -108,6 +108,12 @@ async fn api_private_aks_configure(
     }
 }
 
+async fn api_operations_active_jobs(State(state): State<AppState>) -> Response {
+    let payload =
+        private_aks::fetch_active_operations_jobs(&state.db, &state.private_aks_jobs).await;
+    json_no_store(StatusCode::OK, payload)
+}
+
 async fn api_private_aks_job_status(
     State(state): State<AppState>,
     Path(cluster_ref): Path<String>,
@@ -167,6 +173,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/operations/private-aks/verify-plan",
             post(api_private_aks_verify_plan),
+        )
+        .route(
+            "/api/v4/operations/jobs/active",
+            get(api_operations_active_jobs),
         )
         .route(
             "/api/v4/operations/private-aks/jobs/{cluster_ref}",
@@ -497,6 +507,48 @@ mod tests {
             .join("supporting_infra.tf")
             .is_file());
         let _ = std::fs::remove_dir_all(&tmp_dir);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn active_operations_jobs_endpoint_surfaces_live_registered_jobs() -> Result<(), String> {
+        let state = offline_state();
+        let spec = crate::repos::private_aks_executor::PrivateAksJobSpec {
+            approval_id: String::from("aks-observer-active-1"),
+            approved_by: String::from("local-console-operator"),
+            approval_reason: String::from("관리자 확인 후 전역 모니터 테스트"),
+            cluster_ref: String::from("aks-active-monitor"),
+            cluster_name: String::from("aks-active-monitor"),
+            resource_group: String::from("rg-test"),
+            subscription_id: String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            observer_namespace: String::from("fdai-observer"),
+            observer_name: String::from("fdai-observer-active"),
+            bundle_dir: std::path::PathBuf::from("/tmp/fdai-active-monitor"),
+            files_written: vec![String::from("plan.json")],
+            plan: ConfiguredDeploymentPlan::default(),
+            auto_start_stopped_cluster: true,
+            apply_changes: true,
+        };
+        let _ = state.private_aks_jobs.try_register_job(&spec)?;
+        let app = router().with_state(state);
+        let req = Request::builder()
+            .uri("/api/v4/operations/jobs/active")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(resp) = app.oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        let val: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        assert_eq!(val.get("active_count").and_then(Value::as_u64), Some(1));
+        assert_eq!(
+            val.pointer("/jobs/0/cluster_ref").and_then(Value::as_str),
+            Some("aks-active-monitor")
+        );
         Ok(())
     }
 }

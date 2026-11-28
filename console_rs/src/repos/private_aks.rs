@@ -533,6 +533,94 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     })
 }
 
+/// Fetch all active and recent background operations jobs for the global topbar monitor.
+/// Live in-memory executor state overrides persisted PostgreSQL `state_kv` rows per `cluster_ref`.
+pub async fn fetch_active_operations_jobs(
+    db: &DbHandle,
+    jobs: &PrivateAksJobRegistry,
+) -> Value {
+    let mut by_ref: BTreeMap<String, Value> = BTreeMap::new();
+
+    let kv_sql = "SELECT key, value::text FROM state_kv \
+                  WHERE key LIKE 'observer-deployment:execution:v1:%' \
+                  ORDER BY updated_at DESC LIMIT 16";
+    if let Ok(res) = db.query_single_readonly(kv_sql).await {
+        for row in &res.rows {
+            let key = cell_str(row, 0);
+            if let Some(cref) = key.strip_prefix("observer-deployment:execution:v1:") {
+                let parsed = parse_json(&cell_str(row, 1));
+                if !parsed.is_null() && parsed.get("steps").is_some() {
+                    by_ref.insert(cref.to_string(), parsed);
+                }
+            }
+        }
+    }
+
+    for live in jobs.list_all() {
+        by_ref.insert(live.cluster_ref.clone(), job_to_value(&live));
+    }
+
+    let mut list: Vec<Value> = by_ref
+        .into_iter()
+        .map(|(cref, mut val)| {
+            if let Some(obj) = val.as_object_mut() {
+                obj.entry(String::from("kind"))
+                    .or_insert_with(|| Value::String(String::from("private_aks_provision")));
+                let cname = obj
+                    .get("cluster_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&cref)
+                    .to_string();
+                obj.entry(String::from("title"))
+                    .or_insert_with(|| Value::String(format!("AKS 연결 · {cname}")));
+                obj.entry(String::from("href"))
+                    .or_insert_with(|| Value::String(String::from("/operations/provision")));
+                obj.entry(String::from("cancel_url")).or_insert_with(|| {
+                    Value::String(format!("/api/v4/operations/private-aks/jobs/{cref}/cancel"))
+                });
+            }
+            val
+        })
+        .collect();
+
+    list.sort_by(|a, b| {
+        let a_active = matches!(
+            a.get("status").and_then(Value::as_str),
+            Some("running" | "cancelling")
+        );
+        let b_active = matches!(
+            b.get("status").and_then(Value::as_str),
+            Some("running" | "cancelling")
+        );
+        b_active.cmp(&a_active).then_with(|| {
+            let au = a.get("updated_unix_s").and_then(Value::as_u64).unwrap_or(0);
+            let bu = b.get("updated_unix_s").and_then(Value::as_u64).unwrap_or(0);
+            bu.cmp(&au)
+        })
+    });
+
+    let active_count = list
+        .iter()
+        .filter(|j| {
+            matches!(
+                j.get("status").and_then(Value::as_str),
+                Some("running" | "cancelling")
+            )
+        })
+        .count();
+
+    let server_unix_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+
+    json!({
+        "active_count": active_count,
+        "total_count": list.len(),
+        "server_unix_s": server_unix_s,
+        "jobs": list,
+    })
+}
+
 /// Fetch latest job execution state for one cluster (live in-memory registry preferred, then PostgreSQL `state_kv`).
 pub async fn fetch_private_aks_job_status(
     db: &DbHandle,

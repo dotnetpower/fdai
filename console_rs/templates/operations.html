@@ -13432,6 +13432,13 @@
           meterFill.style.width = "0%";
           meterTrack.appendChild(meterFill);
 
+          const reassureBar = el("div", "cs-job-reassure");
+          reassureBar.hidden = true;
+          const reassureSpin = el("span", "cs-spinner");
+          const reassureTxt = el("span", "", "");
+          reassureBar.appendChild(reassureSpin);
+          reassureBar.appendChild(reassureTxt);
+
           const resultSummary = el("p", "ops-muted", "");
           const stepsList = el("div");
           stepsList.style.display = "grid";
@@ -13451,6 +13458,7 @@
 
           resultWrap.appendChild(jobHeaderRow);
           resultWrap.appendChild(meterTrack);
+          resultWrap.appendChild(reassureBar);
           resultWrap.appendChild(resultSummary);
           resultWrap.appendChild(stepsList);
           resultWrap.appendChild(techDetails);
@@ -13470,7 +13478,7 @@
           };
           const STEP_ICON = {
             completed: "✓",
-            running: "⟳",
+            running: "",
             pending: "○",
             skipped: "–",
             needs_attention: "!",
@@ -13488,11 +13496,35 @@
           };
 
           let pollTimer = null;
+          let elapsedTimer = null;
+          let activeStartedUnixS = 0;
+
+          function fmtMmSs(startS, endS) {
+            if (!startS) return "00:00";
+            const diff = Math.max(0, (endS || Math.floor(Date.now() / 1000)) - startS);
+            const mm = String(Math.floor(diff / 60)).padStart(2, "0");
+            const ss = String(diff % 60).padStart(2, "0");
+            return `${mm}:${ss}`;
+          }
+
           function stopJobPoll() {
             if (pollTimer) {
               clearTimeout(pollTimer);
               pollTimer = null;
             }
+            if (elapsedTimer) {
+              clearInterval(elapsedTimer);
+              elapsedTimer = null;
+            }
+          }
+
+          function syncReassureText() {
+            if (!activeStartedUnixS) return;
+            reassureTxt.textContent = "";
+            reassureTxt.appendChild(el("strong", "", "서버 백그라운드에서 실행 중"));
+            reassureTxt.appendChild(
+              document.createTextNode(` · 새로고침하거나 다른 메뉴로 이동해도 계속 진행됩니다 · 경과 ${fmtMmSs(activeStartedUnixS, 0)}`),
+            );
           }
 
           function renderExecutionDetails(execObj) {
@@ -13511,6 +13543,22 @@
 
             meterTrack.hidden = false;
             meterFill.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+            meterFill.classList.toggle("is-running", isActive);
+
+            if (isActive) {
+              activeStartedUnixS = execObj.started_unix_s || Math.floor(Date.now() / 1000);
+              reassureBar.hidden = false;
+              syncReassureText();
+              if (!elapsedTimer) {
+                elapsedTimer = setInterval(syncReassureText, 1000);
+              }
+            } else {
+              reassureBar.hidden = true;
+              if (elapsedTimer) {
+                clearInterval(elapsedTimer);
+                elapsedTimer = null;
+              }
+            }
 
             resultSummary.textContent = execObj.verification_summary
               || (Array.isArray(execObj.preflight_notes) ? execObj.preflight_notes.join(" · ") : "")
@@ -13521,23 +13569,29 @@
             if (steps.length > 0) {
               stepsList.hidden = false;
               steps.forEach((s) => {
-                const row = el("div");
-                row.style.border = "1px solid var(--cs-hairline-soft)";
-                row.style.borderRadius = "var(--cs-radius-sm)";
-                row.style.padding = "7px 10px";
-                row.style.display = "grid";
-                row.style.gap = "4px";
-                row.style.background = "var(--cs-bg)";
+                const sRunning = s.status === "running";
+                const row = el("div", sRunning ? "cs-step-row is-running" : "cs-step-row");
 
                 const top = el("div");
                 top.style.display = "flex";
                 top.style.justifyContent = "space-between";
                 top.style.alignItems = "center";
                 top.style.gap = "8px";
-                const icon = STEP_ICON[s.status] || "○";
-                top.appendChild(el("strong", "", `${icon} ${s.title || s.id}`));
+
+                const left = el("span");
+                left.style.display = "inline-flex";
+                left.style.alignItems = "center";
+                left.style.gap = "6px";
+                if (sRunning) {
+                  left.appendChild(el("span", "cs-spinner"));
+                } else {
+                  left.appendChild(el("span", "", STEP_ICON[s.status] || "○"));
+                }
+                left.appendChild(el("strong", "", s.title || s.id));
+                top.appendChild(left);
+
                 const rightMeta = el("span", STEP_TONE[s.status] || "cs-badge tone-neutral",
-                  s.duration_ms != null ? `${(s.duration_ms / 1000).toFixed(1)}초` : (s.status === "running" ? "진행 중" : s.status === "pending" ? "대기" : ""));
+                  s.duration_ms != null ? `${(s.duration_ms / 1000).toFixed(1)}초` : (sRunning ? "진행 중" : s.status === "pending" ? "대기" : ""));
                 if (rightMeta.textContent) top.appendChild(rightMeta);
                 row.appendChild(top);
 
@@ -13677,6 +13731,7 @@
                 ].join("\n");
                 if (immediateApprove && out.execution) {
                   renderExecutionDetails(out.execution);
+                  window.dispatchEvent(new CustomEvent("fdai:job-started", { detail: out.execution }));
                 } else {
                   const statusMsg = out.hil_persisted
                     ? `승인 요청함에 등록되었습니다 (요청 번호: ${out.approval_id}). '승인 요청함 보기'에서 확인할 수 있습니다.`

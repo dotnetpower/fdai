@@ -120,6 +120,13 @@ impl PrivateAksJobRegistry {
         guard.get(cluster_ref).cloned()
     }
 
+    pub fn list_all(&self) -> Vec<PrivateAksJobRecord> {
+        let Ok(guard) = self.jobs.lock() else {
+            return Vec::new();
+        };
+        guard.values().cloned().collect()
+    }
+
     pub fn cancel(&self, cluster_ref: &str) -> bool {
         let flag = self
             .cancel_flags

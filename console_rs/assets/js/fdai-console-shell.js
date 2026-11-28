@@ -478,6 +478,13 @@
         </a>
       </div>
       <div class="topbar-right">
+        <button type="button" class="cs-job-pill" id="fdaiGlobalJobPill" hidden aria-label="백그라운드 작업 진행 상태 열기">
+          <span class="cs-spinner" id="fdaiGlobalJobSpinner" aria-hidden="true"></span>
+          <span class="cs-dot" id="fdaiGlobalJobDot" hidden aria-hidden="true"></span>
+          <span class="cs-job-pill-label" id="fdaiGlobalJobLabel">백그라운드 작업</span>
+          <span class="cs-job-pill-meta" id="fdaiGlobalJobMeta"></span>
+          <span class="cs-job-pill-bar"><span class="cs-job-pill-bar-fill" id="fdaiGlobalJobBarFill" style="width:0%"></span></span>
+        </button>
         <button type="button" class="top-pill" id="fdaiQuickJumpBtn" aria-label="전체 메뉴 빠른 검색 (Ctrl+K)"><span>메뉴 검색</span><span class="count-num">⌘K</span></button>
         <div class="seg-group" role="group" aria-label="데이터 모드">
           <button type="button" class="seg-btn is-active" aria-pressed="true" data-data-mode="live">Live</button>
@@ -877,12 +884,12 @@
     const secondaryLabel = opts.secondaryLabel || "감사 원장 보기 →";
 
     return `
-      <div class="chat-kpi-strip" aria-label="핵심 근거 요약">
+      <div class="chat-kpi-strip" aria-label="핵심 지표 요약">
         ${kpis.map(([k, v]) => `<div class="chat-kpi-cell"><span>${k}</span><strong>${v}</strong></div>`).join("")}
       </div>
       <details class="cs-disclosure" style="width:100%">
-        <summary><span>5단계 근거 파이프라인 · 282ms</span><span class="disc-meta">출처 4건 · 정책 위반 0건</span></summary>
-        <div class="disc-body">1. 의도 해석(T0 · 18ms) → 2. 온톨로지 2-Hop 탐색(42ms) → 3. 관측·감사 대조(64ms) → 4. Forseti 7대 안전장치 판정(38ms) → 5. Bragi 근거 요약 생성(120ms)</div>
+        <summary><span>5단계 확인 파이프라인 · 282ms</span><span class="disc-meta">출처 4건 · 정책 위반 0건</span></summary>
+        <div class="disc-body">1. 의도 해석(T0 · 18ms) → 2. 온톨로지 2-Hop 탐색(42ms) → 3. 관측·감사 대조(64ms) → 4. Forseti 7대 안전장치 판정(38ms) → 5. Bragi 요약 생성(120ms)</div>
       </details>
       <div class="agent-prose"><p>${opts.prose}</p></div>
       <section class="deck-agent-discussion" aria-label="에이전트 협력 분석 기록">
@@ -905,7 +912,7 @@
       <div class="chat-impact-row" aria-label="영향 리소스 바로가기">
         ${resources.map((r) => `<a class="chat-impact-chip" href="${r.href}"><img src="${r.icon}" alt=""><span>${r.name}</span><span style="color:var(--cs-text-soft);font-weight:500">${r.kind}</span></a>`).join("")}
       </div>
-      <div class="chat-evidence-strip" aria-label="감사 근거 및 신선도">
+      <div class="chat-evidence-strip" aria-label="감사 자료 및 신선도">
         <span>원장: <code>#86641</code></span>
         <span>해시: <code>sha256:9f4a…c10e</code></span>
         <span>출처: <code>postgres-audit</code></span>
@@ -955,7 +962,7 @@
       btn.addEventListener("click", () => {
         const prose = btn.closest(".chat-turn-agent")?.querySelector(".agent-prose")?.textContent?.trim() || "";
         if (prose && navigator.clipboard?.writeText) navigator.clipboard.writeText(prose).catch(() => {});
-        showToast("에이전트 근거 답변을 클립보드에 복사했습니다.");
+        showToast("에이전트 답변을 클립보드에 복사했습니다.");
       });
     });
     root.querySelectorAll("[data-chat-fb]").forEach((btn) => {
@@ -978,7 +985,7 @@
         const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
         const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
         const statusDesc = (opUp || dbUp)
-          ? "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(SQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다."
+          ? "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(IQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다."
           : "실측 운영 원장 연결을 확인하고 있습니다. 바로 질문하거나 추천 질의를 눌러 점검할 수 있습니다.";
         inner.innerHTML = `
           <div class="chat-welcome-mini" data-chat-welcome="1">
@@ -1000,7 +1007,7 @@
               </button>
               <button type="button" class="chat-starter-pill" data-quick-ask="/ontology 현재 관측 중인 리소스 계통과 연결 상태 분석해 줘">
                 <strong>온톨로지 리소스 · 계통 분석</strong>
-                <span>실측 의존성 그래프와 SQL 근거 조회</span>
+                <span>실측 의존성 그래프와 IQL 조회</span>
               </button>
             </div>
           </div>
@@ -1017,7 +1024,7 @@
     }
     const extraTurns = (thread.messages || []).map((m) => `
       <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${m.ts}</span></div><div class="chat-bubble-user">${m.user}</div></div>
-      <div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>근거 검증됨</span></div>${buildRichAgentReplyHtml({ prose: m.agent })}</div>
+      <div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>출처 확인됨</span></div>${buildRichAgentReplyHtml({ prose: m.agent })}</div>
     `).join("");
     inner.innerHTML = (thread.user ? `
       <div class="chat-turn-user">
@@ -1048,7 +1055,7 @@
         liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp ? "운영 실측" : (dbUp ? "로컬 실측" : "확인 중")}</span>`;
         const wDesc = document.getElementById("chatWelcomeDesc");
         if (wDesc && (opUp || dbUp)) {
-          wDesc.textContent = "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(SQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다.";
+          wDesc.textContent = "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(IQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다.";
         }
       } else {
         liveDotPill.className = "cs-badge tone-human";
@@ -1064,7 +1071,7 @@
         const syncTxt = measured ? "실시간 연결됨" : "미측정";
         const summaryTxt = measured
           ? `로컬 운영 원장 기준 관측 리소스 ${resTxt}, 진행 인시던트 ${pulse.open_incidents ?? "미측정"}건, 승인 대기 ${pulse.hil_pending ?? "미측정"}건을 관측 중입니다.`
-          : "실측 펄스 또는 대화 세션 근거가 아직 수집되지 않았습니다. 미수집 값은 0이나 예제 값으로 대체하지 않습니다.";
+          : "실측 펄스 또는 대화 세션 자료가 아직 수집되지 않았습니다. 미수집 값은 0이나 예제 값으로 대체하지 않습니다.";
         inspPane.innerHTML = `
           <div class="insp-card">
             <div class="insp-title">대화 정보 (Live)</div>
@@ -1114,14 +1121,14 @@
           <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 실측 리스크 요약"><span><strong>/risks</strong> · 현재 화면 실측 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 실측 승인 대기 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> · 실측 리소스 관계 및 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 최신 실행 추적 및 감사 근거 요약</span><span class="cs-badge tone-neutral">감사</span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 최신 실행 추적 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
         `;
       } else {
         slashPop.innerHTML = `
           <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 리스크 요약"><span><strong>/risks</strong> · 현재 화면 핵심 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 승인 대기 12건 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
           <button type="button" class="cmd-row" data-slash-pick="/ontology prod-aks-02 관계 및 데이터 계통"><span><strong>/ontology</strong> · 리소스 관계 및 데이터 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-          <button type="button" class="cmd-row" data-slash-pick="/trace corr-8a91f 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 근거 요약</span><span class="cs-badge tone-neutral">감사</span></button>
+          <button type="button" class="cmd-row" data-slash-pick="/trace corr-8a91f 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
         `;
       }
       slashPop.querySelectorAll("[data-slash-pick]").forEach((btn) => {
@@ -1186,14 +1193,14 @@
                 <button type="button" class="cmd-row" data-slash-pick="/risks 현재 화면 리스크 요약"><span><strong>/risks</strong> · 현재 화면 핵심 리스크 요약</span><span class="cs-badge tone-sre">SRE·보안</span></button>
                 <button type="button" class="cmd-row" data-slash-pick="/approvals 승인 대기 우선순위"><span><strong>/approvals</strong> · 승인 대기 우선순위 정리</span><span class="cs-badge tone-human">승인</span></button>
                 <button type="button" class="cmd-row" data-slash-pick="/ontology 리소스 관계 및 데이터 계통"><span><strong>/ontology</strong> · 리소스 관계 및 데이터 계통 조회</span><span class="cs-badge tone-live">온톨로지</span></button>
-                <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 근거 요약</span><span class="cs-badge tone-neutral">감사</span></button>
+                <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> · 실행 추적 워터폴 및 감사 기록 요약</span><span class="cs-badge tone-neutral">감사</span></button>
               </div>
               <div class="chat-pill-box">
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
                 <textarea class="chat-pill-textarea" id="chatInput" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어)"></textarea>
                 <div class="chat-pill-bar">
                   <div class="chat-pill-left">
-                    <button type="button" class="chat-pill-icon-btn" id="chatAttachBtn" title="근거 첨부" aria-label="근거 첨부">${ICONS.clip}</button>
+                    <button type="button" class="chat-pill-icon-btn" id="chatAttachBtn" title="자료 첨부" aria-label="자료 첨부">${ICONS.clip}</button>
                     <button type="button" class="chat-pill-icon-btn" id="chatSlashTriggerBtn" title="슬래시 명령어" aria-label="슬래시 명령어">/</button>
                     <select class="chat-ghost-select" id="chatModeSelect" aria-label="대화 모드">
                       <option value="operator">운영자</option>
@@ -1269,7 +1276,7 @@
     document.getElementById("chatTierSelect")?.addEventListener("change", (e) => { chatTier = e.target.value; });
     document.getElementById("chatAttachBtn")?.addEventListener("click", () => {
       if (isShellLiveMode()) {
-        showToast("Live 모드에서는 예제 로그 첨부를 삽입하지 않습니다. /chat 전체 화면에서 실제 근거를 연결하세요.");
+        showToast("Live 모드에서는 예제 로그 첨부를 삽입하지 않습니다. /chat 전체 화면에서 실제 자료를 첨부하세요.");
         return;
       }
       stagedFile = "aks-oomkill-snapshot.log (18 KB)";
@@ -1550,7 +1557,7 @@
     if (busy) busy.hidden = false;
     const grounding = document.createElement("div");
     grounding.className = "chat-turn-agent";
-    grounding.innerHTML = `<div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-sre"><span class="cs-dot"></span>관련 정보 확인 중</span></div><div class="agent-prose"><p>1. 현재 화면 스냅샷 수집 → 2. 온톨로지·정책 가드 대조 → 3. 근거 검증 중...</p></div>`;
+    grounding.innerHTML = `<div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-sre"><span class="cs-dot"></span>관련 정보 확인 중</span></div><div class="agent-prose"><p>1. 현재 화면 스냅샷 수집 → 2. 온톨로지·정책 가드 대조 → 3. 내용 확인 중...</p></div>`;
     inner.appendChild(grounding);
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
 
@@ -9301,7 +9308,348 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
     if (scrim && !scrim.hidden) renderSettingsOverlay();
   });
 
+  function initGlobalAsyncJobMonitor() {
+    const pill = document.getElementById("fdaiGlobalJobPill");
+    if (!pill) return;
+    const spinner = document.getElementById("fdaiGlobalJobSpinner");
+    const dot = document.getElementById("fdaiGlobalJobDot");
+    const labelEl = document.getElementById("fdaiGlobalJobLabel");
+    const metaEl = document.getElementById("fdaiGlobalJobMeta");
+    const barFill = document.getElementById("fdaiGlobalJobBarFill");
+
+    const STATUS_KO = {
+      running: ["실행 중", "tone-sre"],
+      cancelling: ["중지 중", "tone-sre"],
+      completed_verified: ["완료 · 동작 확인됨", "tone-live"],
+      completed_dry_run: ["사전 검증 완료", "tone-live"],
+      completed_needs_attention: ["완료 · 확인 필요", "tone-sre"],
+      needs_attention: ["사전 조치 필요", "tone-sre"],
+      failed: ["실행 실패", "tone-sec"],
+      cancelled: ["작업 중지됨", "tone-neutral"],
+    };
+
+    const STEP_ICON = {
+      completed: "✓",
+      running: "",
+      pending: "○",
+      skipped: "–",
+      needs_attention: "!",
+      failed: "✕",
+      cancelled: "■",
+    };
+
+    let latestJobs = [];
+    let pollTimer = null;
+    let tickTimer = null;
+    let drawerOpenForJobs = false;
+    const prevStatusById = new Map();
+    let toastTimer = null;
+
+    function fmtElapsed(startedUnixS, finishedUnixS) {
+      if (!startedUnixS) return "";
+      const endS = finishedUnixS || Math.floor(Date.now() / 1000);
+      const diff = Math.max(0, endS - startedUnixS);
+      const mm = String(Math.floor(diff / 60)).padStart(2, "0");
+      const ss = String(diff % 60).padStart(2, "0");
+      return `${mm}:${ss}`;
+    }
+
+    function isActiveStatus(st) {
+      return st === "running" || st === "cancelling";
+    }
+
+    function mkEl(tag, cls, txt) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (txt !== undefined) n.textContent = txt;
+      return n;
+    }
+
+    function showCompletionToast(job) {
+      let toast = document.getElementById("fdaiGlobalJobToast");
+      if (!toast) {
+        toast = mkEl("div", "cs-job-toast");
+        toast.id = "fdaiGlobalJobToast";
+        toast.setAttribute("role", "status");
+        toast.setAttribute("aria-live", "polite");
+        document.body.appendChild(toast);
+      }
+      toast.textContent = "";
+      const [stText, tone] = STATUS_KO[job.status] || [job.status, "tone-neutral"];
+      const dotSpan = mkEl("span", `cs-badge ${tone}`);
+      const d = mkEl("span", "cs-dot");
+      dotSpan.appendChild(d);
+      dotSpan.appendChild(document.createTextNode(stText));
+      const body = mkEl("div", "cs-job-toast-body");
+      body.appendChild(mkEl("strong", "", job.title || job.cluster_name || "백그라운드 작업"));
+      body.appendChild(mkEl("span", "", job.verification_summary || "작업이 종료되었습니다."));
+      const openBtn = mkEl("button", "cs-btn cs-btn-sm", "상세 보기");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => {
+        toast.hidden = true;
+        openJobMonitorDrawer();
+      });
+      const closeBtn = mkEl("button", "cs-btn cs-btn-sm", "닫기");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => { toast.hidden = true; });
+      toast.appendChild(dotSpan);
+      toast.appendChild(body);
+      toast.appendChild(openBtn);
+      toast.appendChild(closeBtn);
+      toast.hidden = false;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 12000);
+    }
+
+    function renderPill() {
+      const nowS = Math.floor(Date.now() / 1000);
+      const visibleJobs = latestJobs.filter((j) => {
+        if (isActiveStatus(j.status)) return true;
+        const fin = j.finished_unix_s || j.updated_unix_s || 0;
+        return fin > 0 && (nowS - fin) <= 1800;
+      });
+      if (visibleJobs.length === 0) {
+        pill.hidden = true;
+        return;
+      }
+      const primary = visibleJobs[0];
+      const active = isActiveStatus(primary.status);
+      const pct = typeof primary.progress_pct === "number" ? primary.progress_pct : (active ? 10 : 100);
+      const [stText, tone] = STATUS_KO[primary.status] || [primary.status, "tone-neutral"];
+      const elapsed = fmtElapsed(primary.started_unix_s, active ? 0 : primary.finished_unix_s);
+
+      pill.hidden = false;
+      if (spinner) spinner.hidden = !active;
+      if (dot) {
+        dot.hidden = active;
+        dot.className = "cs-dot";
+        dot.style.background = tone === "tone-live"
+          ? "var(--sig-live)"
+          : tone === "tone-sec"
+            ? "var(--sig-sec)"
+            : tone === "tone-sre"
+              ? "var(--sig-sre)"
+              : "var(--cs-text-soft)";
+      }
+      if (labelEl) {
+        const prefix = primary.title || primary.cluster_name || "백그라운드 작업";
+        labelEl.textContent = active
+          ? `${prefix} · ${primary.current_step || 1}/${primary.total_steps || 5}단계`
+          : `${prefix} · ${stText}`;
+      }
+      if (metaEl) {
+        metaEl.textContent = active
+          ? `${pct}% · ${elapsed}`
+          : (elapsed ? `${pct}% · ${elapsed}` : `${pct}%`);
+      }
+      if (barFill) {
+        barFill.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+        barFill.classList.toggle("is-running", active);
+      }
+    }
+
+    function renderJobDrawerContents() {
+      const drawer = document.getElementById("fdaiFloatDrawer");
+      if (!drawer || drawer.hidden || !drawerOpenForJobs) return;
+      const bodyEl = document.getElementById("fdaiFloatDrawerBody");
+      const footEl = document.getElementById("fdaiFloatDrawerFoot");
+      const titleEl = document.getElementById("fdaiFloatDrawerTitle");
+      const subEl = document.getElementById("fdaiFloatDrawerSub");
+      if (!bodyEl) return;
+
+      if (titleEl) titleEl.textContent = "실시간 백그라운드 작업";
+      const activeCnt = latestJobs.filter((j) => isActiveStatus(j.status)).length;
+      if (subEl) {
+        subEl.textContent = activeCnt > 0
+          ? `현재 ${activeCnt}건이 서버에서 실행 중입니다 · 새로고침하거나 다른 화면으로 이동해도 유지됩니다.`
+          : "최근 실행된 자동화 작업 이력과 검증 결과입니다.";
+      }
+
+      bodyEl.textContent = "";
+      if (latestJobs.length === 0) {
+        bodyEl.appendChild(mkEl("p", "ops-muted", "실행 중이거나 최근 완료된 백그라운드 작업이 없습니다."));
+      } else {
+        latestJobs.forEach((job, idx) => {
+          const card = mkEl("div");
+          card.style.display = "grid";
+          card.style.gap = "10px";
+          if (idx > 0) {
+            card.style.borderTop = "1px solid var(--cs-hairline)";
+            card.style.paddingTop = "14px";
+            card.style.marginTop = "14px";
+          }
+
+          const active = isActiveStatus(job.status);
+          const pct = typeof job.progress_pct === "number" ? job.progress_pct : (active ? 10 : 100);
+          const [stText, tone] = STATUS_KO[job.status] || [job.status, "tone-neutral"];
+          const elapsed = fmtElapsed(job.started_unix_s, active ? 0 : job.finished_unix_s);
+
+          const head = mkEl("div", "card-head");
+          head.style.flexWrap = "wrap";
+          head.style.gap = "6px 8px";
+          head.appendChild(mkEl("strong", "", job.title || job.cluster_name || "백그라운드 작업"));
+          const badge = mkEl("span", `cs-badge ${tone}`, `${stText} · ${pct}%`);
+          head.appendChild(badge);
+          card.appendChild(head);
+
+          const track = mkEl("div", "ops-meter-track");
+          const fill = mkEl("div", active ? "ops-meter-fill is-running" : "ops-meter-fill");
+          fill.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+          track.appendChild(fill);
+          card.appendChild(track);
+
+          if (active) {
+            const reass = mkEl("div", "cs-job-reassure");
+            reass.appendChild(mkEl("span", "cs-spinner"));
+            const msg = mkEl("span");
+            msg.appendChild(mkEl("strong", "", "서버 백그라운드 실행 중"));
+            msg.appendChild(document.createTextNode(` · 새로고침·화면 이동해도 유지됩니다 · 경과 ${elapsed}`));
+            reass.appendChild(msg);
+            card.appendChild(reass);
+          } else if (job.verification_summary) {
+            card.appendChild(mkEl("p", "ops-muted", `${job.verification_summary}${elapsed ? ` (총 ${elapsed})` : ""}`));
+          }
+
+          const steps = Array.isArray(job.steps) ? job.steps : [];
+          if (steps.length > 0) {
+            const list = mkEl("div");
+            list.style.display = "grid";
+            list.style.gap = "6px";
+            steps.forEach((s) => {
+              const sRunning = s.status === "running";
+              const row = mkEl("div", sRunning ? "cs-step-row is-running" : "cs-step-row");
+              const top = mkEl("div");
+              top.style.display = "flex";
+              top.style.justifyContent = "space-between";
+              top.style.alignItems = "center";
+              top.style.gap = "8px";
+              const left = mkEl("span");
+              left.style.display = "inline-flex";
+              left.style.alignItems = "center";
+              left.style.gap = "6px";
+              if (sRunning) {
+                left.appendChild(mkEl("span", "cs-spinner"));
+              } else {
+                left.appendChild(mkEl("span", "", STEP_ICON[s.status] || "○"));
+              }
+              left.appendChild(mkEl("strong", "", s.title || s.id));
+              top.appendChild(left);
+              const metaTxt = s.duration_ms != null
+                ? `${(s.duration_ms / 1000).toFixed(1)}초`
+                : (sRunning ? "진행 중" : s.status === "pending" ? "대기" : "");
+              if (metaTxt) top.appendChild(mkEl("span", "ops-mono", metaTxt));
+              row.appendChild(top);
+              if (s.summary) row.appendChild(mkEl("span", "ops-muted", s.summary));
+              if (s.detail_log) {
+                const det = document.createElement("details");
+                const sum = mkEl("summary", "ops-muted", "실행 로그 보기");
+                sum.style.cursor = "pointer";
+                const pre = mkEl("pre", "ops-mono", s.detail_log);
+                pre.style.fontSize = "11px";
+                pre.style.whiteSpace = "pre-wrap";
+                pre.style.margin = "4px 0 0";
+                det.appendChild(sum);
+                det.appendChild(pre);
+                row.appendChild(det);
+              }
+              list.appendChild(row);
+            });
+            card.appendChild(list);
+          }
+
+          if (active && job.cancel_url) {
+            const act = mkEl("div", "toolbar-inline");
+            act.style.gap = "8px";
+            const cancelBtn = mkEl("button", "cs-btn cs-btn-sm", "작업 중지");
+            cancelBtn.type = "button";
+            cancelBtn.addEventListener("click", async () => {
+              cancelBtn.disabled = true;
+              try {
+                await fetch(job.cancel_url, { method: "POST", credentials: "same-origin" });
+                await pollJobs();
+              } finally {
+                cancelBtn.disabled = false;
+              }
+            });
+            act.appendChild(cancelBtn);
+            card.appendChild(act);
+          }
+          bodyEl.appendChild(card);
+        });
+      }
+
+      if (footEl) {
+        footEl.textContent = "";
+        const link = mkEl("a", "cs-btn cs-btn-sm", "운영 · 배포 관리에서 보기 →");
+        link.href = "/operations/provision";
+        footEl.appendChild(link);
+      }
+    }
+
+    function openJobMonitorDrawer() {
+      const { scrim, drawer } = ensureFloatDrawer();
+      drawerOpenForJobs = true;
+      if (scrim) scrim.hidden = false;
+      drawer.hidden = false;
+      renderJobDrawerContents();
+      const closeBtn = document.getElementById("fdaiFloatDrawerClose");
+      if (closeBtn) {
+        closeBtn.addEventListener("click", () => { drawerOpenForJobs = false; }, { once: true });
+      }
+      if (scrim) {
+        scrim.addEventListener("click", () => { drawerOpenForJobs = false; }, { once: true });
+      }
+    }
+
+    function syncTickTimer() {
+      const hasActive = latestJobs.some((j) => isActiveStatus(j.status));
+      if (hasActive && !tickTimer) {
+        tickTimer = setInterval(() => {
+          renderPill();
+          if (drawerOpenForJobs) renderJobDrawerContents();
+        }, 1000);
+      } else if (!hasActive && tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    }
+
+    async function pollJobs() {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      try {
+        const res = await fetch("/api/v4/operations/jobs/active", { credentials: "same-origin" });
+        if (res.ok) {
+          const data = await res.json();
+          const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+          jobs.forEach((j) => {
+            const key = j.job_id || j.cluster_ref;
+            if (!key) return;
+            const prev = prevStatusById.get(key);
+            if (prev && isActiveStatus(prev) && !isActiveStatus(j.status)) {
+              showCompletionToast(j);
+            }
+            prevStatusById.set(key, j.status);
+          });
+          latestJobs = jobs;
+          renderPill();
+          renderJobDrawerContents();
+          syncTickTimer();
+        }
+      } catch (_e) {
+        // silent retry on transient network error
+      }
+      const nextDelay = latestJobs.some((j) => isActiveStatus(j.status)) ? 2000 : 15000;
+      pollTimer = setTimeout(pollJobs, nextDelay);
+    }
+
+    pill.addEventListener("click", openJobMonitorDrawer);
+    window.fdaiOpenJobDrawer = openJobMonitorDrawer;
+    window.addEventListener("fdai:job-started", () => { pollJobs(); });
+    pollJobs();
+  }
+
   renderTopbar();
+  initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();
   wirePageInteractions();
