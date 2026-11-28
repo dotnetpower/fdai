@@ -16,6 +16,8 @@ pub const SHARED_SHELL_JS: &str = include_str!("../assets/js/fdai-console-shell.
 pub const LIVE_CLIENT_JS: &str = include_str!("../assets/js/fdai-console-live.js");
 pub const CHAT_ENGINE_JS: &str = include_str!("../assets/js/fdai-chat-engine.js");
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");
+pub const SUBSCRIPTION_SHIELD_INLINE_JS: &str =
+    include_str!("../assets/js/fdai-subscription-shield-inline.js");
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -29,6 +31,14 @@ pub fn router() -> Router<AppState> {
         .route("/fdai-chat-engine.js", get(serve_chat_engine_js))
         .route("/assets/fdai-advisor-inline.js", get(serve_advisor_inline_js))
         .route("/fdai-advisor-inline.js", get(serve_advisor_inline_js))
+        .route(
+            "/assets/fdai-subscription-shield-inline.js",
+            get(serve_subscription_shield_inline_js),
+        )
+        .route(
+            "/fdai-subscription-shield-inline.js",
+            get(serve_subscription_shield_inline_js),
+        )
         .route("/brand/{*path}", get(serve_brand_asset))
         .route("/azure-icons/{*path}", get(serve_azure_icon))
         .route("/agent-icons/{*path}", get(serve_agent_icon))
@@ -90,6 +100,18 @@ async fn serve_advisor_inline_js() -> Response {
             (header::CACHE_CONTROL, "no-store"),
         ],
         ADVISOR_INLINE_JS,
+    )
+        .into_response()
+}
+
+async fn serve_subscription_shield_inline_js() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        SUBSCRIPTION_SHIELD_INLINE_JS,
     )
         .into_response()
 }
