@@ -1,6 +1,7 @@
 <policies>
   <inbound>
     <base />
+    <rate-limit-by-key calls="120" renewal-period="60" counter-key="@(context.Request.IpAddress)" />
     <cors allow-credentials="false" terminate-unmatched-request="true">
       <allowed-origins>
         <origin>${console_origin}</origin>
@@ -32,6 +33,10 @@
           <audiences>
             <audience>${frontend_audience}</audience>
           </audiences>
+          <issuers>
+            <issuer>https://login.microsoftonline.com/${tenant_id}/v2.0</issuer>
+            <issuer>https://sts.windows.net/${tenant_id}/</issuer>
+          </issuers>
         </validate-jwt>
       </when>
     </choose>
@@ -50,6 +55,20 @@
 %{ endif ~}
   </inbound>
   <backend><base /></backend>
-  <outbound><base /></outbound>
+  <outbound>
+    <set-header name="Strict-Transport-Security" exists-action="override">
+      <value>max-age=63072000; includeSubDomains; preload</value>
+    </set-header>
+    <set-header name="Content-Security-Policy" exists-action="override">
+      <value>default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'</value>
+    </set-header>
+    <set-header name="X-Content-Type-Options" exists-action="override">
+      <value>nosniff</value>
+    </set-header>
+    <set-header name="X-Frame-Options" exists-action="override">
+      <value>DENY</value>
+    </set-header>
+    <base />
+  </outbound>
   <on-error><base /></on-error>
 </policies>

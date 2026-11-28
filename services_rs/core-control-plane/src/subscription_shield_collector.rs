@@ -505,6 +505,308 @@ pub async fn collect_subscription_telemetry_live(
     })
 }
 
+/// Active Read-Only Probe Receipt (`PLAN-015`..`PLAN-019`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadOnlyProbeFinding {
+    pub probe_kind: String,
+    pub target_id: String,
+    pub exposed: bool,
+    pub detail: String,
+}
+
+/// Parse Azure Network Watcher `effectiveSecurityRules` response (`PLAN-015`).
+#[must_use]
+pub fn parse_effective_security_rules(payload: &Value, nic_id: &str) -> Vec<ReadOnlyProbeFinding> {
+    let mut out = Vec::new();
+    let Some(groups) = payload.get("value").and_then(Value::as_array) else {
+        return out;
+    };
+    for grp in groups {
+        let Some(rules) = grp.get("effectiveSecurityRules").and_then(Value::as_array) else {
+            continue;
+        };
+        for rule in rules {
+            let dir = rule.get("direction").and_then(Value::as_str).unwrap_or("");
+            let access = rule.get("access").and_then(Value::as_str).unwrap_or("");
+            let src = rule
+                .get("sourceAddressPrefix")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if dir.eq_ignore_ascii_case("Inbound")
+                && access.eq_ignore_ascii_case("Allow")
+                && matches!(src, "*" | "0.0.0.0/0" | "Internet" | "AzureCloud")
+            {
+                let port = rule
+                    .get("destinationPortRange")
+                    .and_then(Value::as_str)
+                    .unwrap_or("*");
+                out.push(ReadOnlyProbeFinding {
+                    probe_kind: String::from("effectiveSecurityRules"),
+                    target_id: String::from(nic_id),
+                    exposed: true,
+                    detail: format!("Effective inbound Allow from `{src}` to port `{port}`"),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Parse ARM `checkAccess` effective RBAC probe response (`PLAN-016`).
+#[must_use]
+pub fn parse_arm_check_access(payload: &Value, principal_id: &str, scope: &str) -> Vec<ReadOnlyProbeFinding> {
+    let mut out = Vec::new();
+    let Some(items) = payload.as_array().or_else(|| payload.get("value").and_then(Value::as_array)) else {
+        return out;
+    };
+    for item in items {
+        let decision = item
+            .get("accessDecision")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let action = item
+            .pointer("/action/id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if decision.eq_ignore_ascii_case("Allowed")
+            && (action.contains("Authorization/roleAssignments/write")
+                || action.contains("KeyVault/vaults/purge")
+                || action.contains("listKeys")
+                || action.contains("locks/delete"))
+        {
+            out.push(ReadOnlyProbeFinding {
+                probe_kind: String::from("checkAccess"),
+                target_id: format!("{principal_id}@{scope}"),
+                exposed: true,
+                detail: format!("Effective privileged action `{action}` Allowed"),
+            });
+        }
+    }
+    out
+}
+
+/// Parse Kubernetes `SubjectAccessReview` read-only probe response (`PLAN-019`, `HACK-25/31`).
+#[must_use]
+pub fn parse_k8s_subject_access_review(payload: &Value, service_account: &str) -> Option<ReadOnlyProbeFinding> {
+    let allowed = payload
+        .pointer("/status/allowed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !allowed {
+        return None;
+    }
+    let verb = payload
+        .pointer("/spec/resourceAttributes/verb")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let resource = payload
+        .pointer("/spec/resourceAttributes/resource")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    Some(ReadOnlyProbeFinding {
+        probe_kind: String::from("SubjectAccessReview"),
+        target_id: String::from(service_account),
+        exposed: true,
+        detail: format!("ServiceAccount `{service_account}` permitted `{verb}` on `{resource}`"),
+    })
+}
+
+/// Real-time Azure Event Grid subscription change delta parser (`PLAN-041`..`PLAN-046`).
+#[must_use]
+pub fn parse_eventgrid_delta(events: &Value, default_ts_ms: i64) -> Vec<SecurityActivitySignal> {
+    let Some(arr) = events.as_array() else {
+        return Vec::new();
+    };
+    let mut signals = Vec::new();
+    for (idx, ev) in arr.iter().enumerate() {
+        let ev_type = ev
+            .get("eventType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let subject = ev.get("subject").and_then(Value::as_str).unwrap_or("");
+        let op = ev
+            .pointer("/data/operationName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let actor = ev
+            .pointer("/data/claims/upn")
+            .or_else(|| ev.pointer("/data/authorization/action"))
+            .and_then(Value::as_str)
+            .unwrap_or("eventgrid-actor");
+        if subject.is_empty() || !ev_type.contains("resources.resource") {
+            continue;
+        }
+        let kind_opt = if op.contains("logic/workflows/write")
+            || op.contains("automation/automationaccounts/runbooks/write")
+            || op.contains("virtualmachines/runcommand")
+            || op.contains("hybridcompute/machines/extensions/write")
+            || op.contains("storageaccounts/encryptionscopes/write")
+        {
+            Some((ActivitySignalKind::RbacEscalation, 410_u32))
+        } else if op.contains("authorization/locks/delete") {
+            Some((ActivitySignalKind::ResourceLockDeleted, 470_u32))
+        } else if op.contains("authorization/policyassignments/delete") {
+            Some((ActivitySignalKind::PolicyAssignmentDeleted, 470_u32))
+        } else {
+            None
+        };
+        if let Some((kind, score)) = kind_opt {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("eg-delta-{idx}-{default_ts_ms}"),
+                event_time_ms: default_ts_ms,
+                actor_id: String::from(actor),
+                target_node_id: String::from(subject),
+                kind,
+                anomaly_score_x100: score,
+                detail: format!("EventGrid real-time delta: {op}"),
+            });
+        }
+    }
+    signals
+}
+
+/// Parse Entra ID `signInLogs` & Audit logs for Device Code phishing (`HACK-01`),
+/// unauthorized device registration (`HACK-02`), OAuth consent (`HACK-03/05`),
+/// session ASN replay (`HACK-06/07`), MFA reset (`HACK-08`), and federated domain tampering (`HACK-11`).
+#[must_use]
+pub fn parse_entra_signin_and_audit_logs(
+    payload: &Value,
+    default_ts_ms: i64,
+) -> Vec<SecurityActivitySignal> {
+    let rows = payload
+        .get("signInLogs")
+        .or_else(|| payload.get("value"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut signals = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let user = row
+            .get("userPrincipalName")
+            .or_else(|| row.get("actor"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown-user");
+        let auth_proto = row
+            .get("authenticationProtocol")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let activity = row
+            .get("activityDisplayName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let asn_mismatch = row
+            .get("asnMismatch")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let is_break_glass = row
+            .get("isBreakGlass")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let hit = if auth_proto.eq_ignore_ascii_case("deviceCode") {
+            Some((
+                ActivitySignalKind::RbacEscalation,
+                460_u32,
+                "Entra deviceCode authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
+            ))
+        } else if asn_mismatch {
+            Some((
+                ActivitySignalKind::AnomalousOutboundExfiltration,
+                440_u32,
+                "Entra session token/PRT ASN mismatch replay detected (AiTM/Infostealer)",
+            ))
+        } else if activity.contains("set domain authentication")
+            || activity.contains("federated domain")
+        {
+            Some((
+                ActivitySignalKind::PolicyAssignmentDeleted,
+                500_u32,
+                "Entra tenant federated domain modified (Golden SAML backdoor risk)",
+            ))
+        } else if activity.contains("consent to application")
+            || activity.contains("add service principal credentials")
+            || activity.contains("reset user authentication method")
+            || is_break_glass
+        {
+            Some((
+                ActivitySignalKind::RbacEscalation,
+                430_u32,
+                "High-risk Entra identity/OAuth/MFA/Break-Glass event",
+            ))
+        } else {
+            None
+        };
+
+        if let Some((kind, score, msg)) = hit {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-{idx}-{default_ts_ms}"),
+                event_time_ms: default_ts_ms,
+                actor_id: String::from(user),
+                target_node_id: String::from("entra:tenant"),
+                kind,
+                anomaly_score_x100: score,
+                detail: String::from(msg),
+            });
+        }
+    }
+    signals
+}
+
+/// Parse connected systems telemetry: Azure MI `federatedIdentityCredentials` (wildcard OIDC subjects)
+/// and Entra `oauth2PermissionGrants` (3rd-party SaaS OAuth over-privilege, `HACK-51`, `PLAN-071/076/077`).
+#[must_use]
+pub fn parse_connected_systems_telemetry(payload: &Value) -> Vec<ReadOnlyProbeFinding> {
+    let mut findings = Vec::new();
+    if let Some(fics) = payload
+        .get("federatedIdentityCredentials")
+        .and_then(Value::as_array)
+    {
+        for fic in fics {
+            let name = fic.get("name").and_then(Value::as_str).unwrap_or("fic");
+            let subject = fic
+                .pointer("/properties/subject")
+                .or_else(|| fic.get("subject"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if subject.contains('*') || subject.ends_with(":*") || subject.trim().is_empty() {
+                findings.push(ReadOnlyProbeFinding {
+                    probe_kind: String::from("federatedIdentityCredentials"),
+                    target_id: String::from(name),
+                    exposed: true,
+                    detail: format!("Wildcard or unscoped OIDC subject `{subject}`"),
+                });
+            }
+        }
+    }
+    if let Some(grants) = payload
+        .get("oauth2PermissionGrants")
+        .and_then(Value::as_array)
+    {
+        for g in grants {
+            let client = g.get("clientId").and_then(Value::as_str).unwrap_or("app");
+            let scope = g.get("scope").and_then(Value::as_str).unwrap_or("");
+            let scope_low = scope.to_ascii_lowercase();
+            if scope_low.contains("directory.readwrite.all")
+                || scope_low.contains("rolemanagement.readwrite.directory")
+                || scope_low.contains("mail.readwrite")
+                || scope_low.contains("files.readwrite.all")
+            {
+                findings.push(ReadOnlyProbeFinding {
+                    probe_kind: String::from("oauth2PermissionGrants"),
+                    target_id: String::from(client),
+                    exposed: true,
+                    detail: format!("High-risk 3rd-party SaaS OAuth grant scopes `{scope}`"),
+                });
+            }
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,5 +909,45 @@ mod tests {
         assert!(assessment.attack_paths.iter().any(|f| f.signature_id == "AP-02"));
         assert!(assessment.attack_paths.iter().any(|f| f.signature_id == "AP-04"));
         assert!(assessment.attack_paths.iter().any(|f| f.signature_id == "AP-12"));
+    }
+
+    #[test]
+    fn parses_readonly_probes_eventgrid_entra_ueba_and_connected_systems() {
+        let nsg = parse_effective_security_rules(
+            &json!({"value":[{"effectiveSecurityRules":[{"direction":"Inbound","access":"Allow","sourceAddressPrefix":"AzureCloud","destinationPortRange":"80"}]}]}),
+            "nic-web-01",
+        );
+        assert_eq!(nsg.len(), 1);
+
+        let rbac = parse_arm_check_access(
+            &json!({"value":[{"accessDecision":"Allowed","action":{"id":"Microsoft.Authorization/roleAssignments/write"}}]}),
+            "sp-1",
+            "/subscriptions/sub-01",
+        );
+        assert_eq!(rbac.len(), 1);
+
+        let sar = parse_k8s_subject_access_review(
+            &json!({"spec":{"resourceAttributes":{"verb":"list","resource":"secrets"}},"status":{"allowed":true}}),
+            "system:serviceaccount:ingress-nginx:ingress-nginx",
+        );
+        assert!(sar.is_some());
+
+        let eg = parse_eventgrid_delta(
+            &json!([{"eventType":"Microsoft.Resources.ResourceWriteSuccess","subject":"/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Logic/workflows/wf1","data":{"operationName":"Microsoft.Logic/workflows/write","claims":{"upn":"attacker@example.invalid"}}}]),
+            1_760_000_000_000,
+        );
+        assert_eq!(eg.len(), 1);
+
+        let entra = parse_entra_signin_and_audit_logs(
+            &json!({"signInLogs":[{"userPrincipalName":"admin@example.invalid","authenticationProtocol":"deviceCode"},{"userPrincipalName":"ops@example.invalid","asnMismatch":true}]}),
+            1_760_000_000_000,
+        );
+        assert_eq!(entra.len(), 2);
+
+        let conn = parse_connected_systems_telemetry(&json!({
+            "federatedIdentityCredentials":[{"name":"gh-fic","properties":{"subject":"repo:org/repo:*"}}],
+            "oauth2PermissionGrants":[{"clientId":"drift-app","scope":"Directory.ReadWrite.All Mail.ReadWrite"}]
+        }));
+        assert_eq!(conn.len(), 2);
     }
 }

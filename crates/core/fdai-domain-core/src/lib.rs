@@ -1,3 +1,4 @@
+pub mod unknown_vuln_discovery;
 pub mod aks_outbound_connector;
 pub mod change_verification;
 pub mod change_management;

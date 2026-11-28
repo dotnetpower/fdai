@@ -1,6 +1,7 @@
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
+pub mod subscription_defense_bench;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 

@@ -14,6 +14,14 @@ use fdai_contracts::subscription_security::{
 use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub use crate::unknown_vuln_discovery::{
+    correlate_multilayer_weak_signals, detect_silent_disappearance, evaluate_first_seen_novelty,
+    evaluate_security_invariants, simulate_counterfactual_compromise, ActivityFiveTuple,
+    CounterfactualBlastResult, InvariantViolationRecord, NoveltyEvaluation, SecurityInvariantDsl,
+    SensorHeartbeatObservation, SilentDisappearanceFinding, WeakSignalChainVerdict,
+    WeakSignalEvent,
+};
+
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
 pub const ROUTE_POSTURE_DIGEST_DAILY: &str = "digest_subscription_security_posture_daily";
 pub const TRUST_TIER_A2_OPERATIONAL_ALERT: &str = "a2_operational_alert";

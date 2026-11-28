@@ -1,4 +1,5 @@
 pub mod aks_outbound_connector;
+pub mod ai_mcp_and_rule_evolution;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod migrated;

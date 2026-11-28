@@ -1,3 +1,4 @@
+pub mod supply_chain_guard;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;

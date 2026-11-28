@@ -21,16 +21,10 @@ resource "azurerm_postgresql_flexible_server" "primary" {
   delegated_subnet_id           = var.delegated_subnet_id
   private_dns_zone_id           = var.private_dns_zone_id
 
-  # AAD auth is enabled alongside password auth so a fork can rotate the
-  # bootstrap admin to a Managed-Identity-only connection without a
-  # server rebuild (add an `azurerm_postgresql_flexible_server_active_directory_administrator`
-  # resource then disable `password_auth_enabled` in a follow-up apply).
-  # Until then the DSN in outputs.tf carries the admin password; rotate it
-  # by re-applying with a new `administrator_password` and let Container
-  # Apps roll to a new revision to pick up the refreshed Key Vault secret.
+  # Entra ID Managed Identity authentication only (static password auth disabled for zero-trust).
   authentication {
     active_directory_auth_enabled = true
-    password_auth_enabled         = true
+    password_auth_enabled         = false
     tenant_id                     = var.tenant_id
   }
 
@@ -90,15 +84,33 @@ resource "azurerm_postgresql_flexible_server_firewall_rule" "allow_azure_service
   end_ip_address   = "0.0.0.0"
 }
 
-# Search extensions enabled via server-side azure.extensions configuration.
+# Search & security audit extensions enabled via server-side azure.extensions configuration.
 resource "azurerm_postgresql_flexible_server_configuration" "vector_extension" {
   name      = "azure.extensions"
   server_id = azurerm_postgresql_flexible_server.primary.id
-  value     = "VECTOR,PG_TRGM"
+  value     = "VECTOR,PG_TRGM,PGAUDIT"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "pgaudit_log" {
+  name      = "pgaudit.log"
+  server_id = azurerm_postgresql_flexible_server.primary.id
+  value     = "DDL,ROLE,WRITE"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "connection_throttle" {
+  name      = "connection_throttle.enable"
+  server_id = azurerm_postgresql_flexible_server.primary.id
+  value     = "on"
 }
 
 resource "azurerm_postgresql_flexible_server_configuration" "log_connections" {
   name      = "log_connections"
+  server_id = azurerm_postgresql_flexible_server.primary.id
+  value     = "on"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "log_disconnections" {
+  name      = "log_disconnections"
   server_id = azurerm_postgresql_flexible_server.primary.id
   value     = "on"
 }

@@ -106,7 +106,7 @@ resource "azurerm_storage_container_immutability_policy" "case_history" {
 
   storage_container_resource_manager_id = azurerm_storage_container.case_history.resource_manager_id
   immutability_period_in_days           = var.immutability_period_days
-  locked                                = false
+  locked                                = true
 }
 
 resource "azurerm_monitor_diagnostic_setting" "case_history_blob" {
