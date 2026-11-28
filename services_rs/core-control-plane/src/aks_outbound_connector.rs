@@ -11,12 +11,14 @@
 #![deny(clippy::all)]
 
 use fdai_contracts::aks_outbound_connector::{
-    AuthProfile, AzureIamBindingObservation, CapacityPreflightRequest, ConnectorEnrollment,
-    EventAckReceipt, LifecycleCoverageSegment, LifecycleEventBatch, LifecycleEventCursor,
-    ObserverInstallationSpec,
+    AuthProfile, AzureIamBindingObservation, CapacityPreflightRequest, ConfiguredDeploymentPlan,
+    ConnectorEnrollment, EventAckReceipt, LifecycleCoverageSegment, LifecycleEventBatch,
+    LifecycleEventCursor, ObserverInstallationSpec, RuntimeClusterTopologyInput,
+    RuntimeDeploymentSelection, MAX_PLANS_STORED,
 };
 use fdai_domain_core::aks_outbound_connector::{
-    admit_event_batch, audit_azure_iam_posture, evaluate_node_capacity, render_observer_bundle,
+    admit_event_batch, audit_azure_iam_posture, configure_runtime_deployment,
+    evaluate_node_capacity, recommend_runtime_deployment_options, render_observer_bundle,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -47,6 +49,7 @@ struct GatewayLedger {
     cursors: BTreeMap<String, LifecycleEventCursor>,
     coverage_gaps: BTreeMap<String, VecDeque<LifecycleCoverageSegment>>,
     accepted_observations: BTreeMap<String, usize>,
+    configured_plans: BTreeMap<String, ConfiguredDeploymentPlan>,
 }
 
 /// Shared, thread-safe Pure-Rust state for the AKS Outbound Connector Gateway.
@@ -473,6 +476,37 @@ impl ConnectorGatewayState {
         Ok(receipt)
     }
 
+    pub fn store_configured_plan(
+        &self,
+        plan: ConfiguredDeploymentPlan,
+    ) -> Result<(), (StatusCode, &'static str)> {
+        if !is_valid_cluster_ref(&plan.cluster_ref) {
+            return Err((StatusCode::BAD_REQUEST, "invalid cluster_ref"));
+        }
+        let mut guard = self
+            .ledger
+            .write()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "gateway state unavailable"))?;
+        if !guard.configured_plans.contains_key(&plan.cluster_ref)
+            && guard.configured_plans.len() >= MAX_PLANS_STORED
+        {
+            return Err((
+                StatusCode::INSUFFICIENT_STORAGE,
+                "configured deployment plan capacity limit reached",
+            ));
+        }
+        guard.configured_plans.insert(plan.cluster_ref.clone(), plan);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get_configured_plan(&self, cluster_ref: &str) -> Option<ConfiguredDeploymentPlan> {
+        self.ledger
+            .read()
+            .ok()
+            .and_then(|g| g.configured_plans.get(cluster_ref).cloned())
+    }
+
     #[must_use]
     pub fn cluster_status(&self, cluster_ref: &str) -> Value {
         let Ok(guard) = self.ledger.read() else {
@@ -629,12 +663,111 @@ async fn handle_cluster_status(
     (StatusCode::OK, Json(state.cluster_status(&cluster_ref)))
 }
 
+async fn handle_runtime_recommend(
+    State(state): State<ConnectorGatewayState>,
+    headers: HeaderMap,
+    Json(input): Json<RuntimeClusterTopologyInput>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) =
+        verify_operator_control_auth(&headers, state.operator_control_token.as_deref())
+    {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    match recommend_runtime_deployment_options(&input) {
+        Ok(rec) => (StatusCode::OK, Json(json!(rec))),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": msg, "execution_authority": false })),
+        ),
+    }
+}
+
+async fn handle_runtime_configure(
+    State(state): State<ConnectorGatewayState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) =
+        verify_operator_control_auth(&headers, state.operator_control_token.as_deref())
+    {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    let Some(topo_val) = payload.get("topology") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "topology field is required", "execution_authority": false })),
+        );
+    };
+    let Some(sel_val) = payload.get("selection") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "selection field is required", "execution_authority": false })),
+        );
+    };
+    let Ok(topology) = fdai_http_runtime::serde_json::from_value::<RuntimeClusterTopologyInput>(
+        topo_val.clone(),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid topology payload", "execution_authority": false })),
+        );
+    };
+    let Ok(selection) = fdai_http_runtime::serde_json::from_value::<RuntimeDeploymentSelection>(
+        sel_val.clone(),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid selection payload", "execution_authority": false })),
+        );
+    };
+    match configure_runtime_deployment(&topology, &selection) {
+        Ok(plan) => {
+            if let Err((code, msg)) = state.store_configured_plan(plan.clone()) {
+                return (code, Json(json!({ "error": msg, "execution_authority": false })));
+            }
+            (StatusCode::CREATED, Json(json!(plan)))
+        }
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": msg, "execution_authority": false })),
+        ),
+    }
+}
+
+async fn handle_get_runtime_plan(
+    State(state): State<ConnectorGatewayState>,
+    headers: HeaderMap,
+    Path(cluster_ref): Path<String>,
+) -> impl IntoResponse {
+    if let Err((code, msg)) =
+        verify_operator_control_auth(&headers, state.operator_control_token.as_deref())
+    {
+        return (code, Json(json!({ "error": msg, "execution_authority": false })));
+    }
+    if !is_valid_cluster_ref(&cluster_ref) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid cluster_ref", "execution_authority": false })),
+        );
+    }
+    match state.get_configured_plan(&cluster_ref) {
+        Some(plan) => (StatusCode::OK, Json(json!(plan))),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no configured deployment plan found", "execution_authority": false })),
+        ),
+    }
+}
+
 /// Build the Axum router for the Pure-Rust AKS Outbound Connector Gateway.
 pub fn build_connector_gateway_routes(state: ConnectorGatewayState) -> Router {
     Router::new()
         .route("/v1/connector/preflight/capacity", post(handle_capacity_preflight))
         .route("/v1/connector/render", post(handle_render_observer))
         .route("/v1/connector/audit/iam", post(handle_audit_iam))
+        .route("/v1/connector/runtime/recommend", post(handle_runtime_recommend))
+        .route("/v1/connector/runtime/configure", post(handle_runtime_configure))
+        .route("/v1/connector/runtime/plans/{cluster_ref}", get(handle_get_runtime_plan))
         .route("/v1/connector/events/cursor", post(handle_acquire_cursor))
         .route("/v1/connector/events", post(handle_submit_events))
         .route("/v1/connector/status/{cluster_ref}", get(handle_cluster_status))
@@ -886,6 +1019,88 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let auth_resp = client.request(auth_req).await.map_err(|e| e.to_string())?;
         assert_eq!(auth_resp.status(), StatusCode::OK);
+
+        // 5. Runtime recommend -> configure -> plan readback over authenticated HTTP
+        let topo = RuntimeClusterTopologyInput {
+            cluster_ref: String::from("aks-private-01"),
+            target_ref: String::from("aks://sub-2/rg-prod/aks-private-01"),
+            fdai_subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            target_subscription_id: String::from("00000000-0000-0000-0000-000000000002"),
+            target_tenant_id: String::from("tenant-001"),
+            target_resource_group: String::from("rg-prod"),
+            target_cluster_name: String::from("aks-private-01"),
+            location: String::from("koreacentral"),
+            subscription_boundary: fdai_contracts::aks_outbound_connector::SubscriptionBoundary::CrossSubscriptionSameTenant,
+            gateway_vnet_id: String::from("/subscriptions/sub-1/resourceGroups/rg-fdai/providers/Microsoft.Network/virtualNetworks/vnet-fdai"),
+            gateway_vnet_cidrs: vec![String::from("10.10.0.0/16")],
+            observer_vnet_id: Some(String::from("/subscriptions/sub-2/resourceGroups/rg-prod/providers/Microsoft.Network/virtualNetworks/vnet-prod")),
+            observer_vnet_cidrs: vec![String::from("10.10.2.0/24")],
+            vnets_peered: false,
+            gitops_available: true,
+            gitops_tool: Some(String::from("Flux v2")),
+            existing_vnet_runner_available: false,
+            run_command_policy_allowed: false,
+            private_acr_available: true,
+            private_acr_login_server: Some(String::from("acrprod.azurecr.io")),
+            cni_data_plane: String::from("cilium"),
+            oidc_workload_identity_enabled: true,
+            observer_uami_client_id: Some(String::from("client-002")),
+            oidc_issuer_url: Some(String::from("https://koreacentral.oic.prod-aks.azure.com/0001/0002/")),
+            has_user_node_pool: true,
+            user_node_pool_scaled_to_zero: false,
+            system_node_pool_tainted: true,
+            observer_namespace: String::from("fdai-observer"),
+            observer_name: String::from("fdai-observer-prod"),
+            observer_image: String::from("acrprod.azurecr.io/fdai/observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+            gateway_origin: String::from("https://connector-gw.internal.fdai.local:8443"),
+            gateway_port: 8443,
+            gateway_cidrs: vec![String::from("10.240.10.0/24")],
+            gateway_fqdns: vec![String::from("connector-gw.internal.fdai.local")],
+            api_port: 443,
+            api_cidrs: vec![],
+            dns_cidrs: vec![String::from("10.43.0.10/32")],
+            default_allowed_namespaces: vec![String::from("payments")],
+        };
+        let rec_req = Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/v1/connector/runtime/recommend"))
+            .header("content-type", "application/json")
+            .header(HEADER_OPERATOR_TOKEN, TEST_OPERATOR_TOKEN)
+            .body(axum::body::Body::from(
+                serde_json::to_vec(&topo).map_err(|e| e.to_string())?,
+            ))
+            .map_err(|e| e.to_string())?;
+        let rec_resp = client.request(rec_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(rec_resp.status(), StatusCode::OK);
+
+        let selection = RuntimeDeploymentSelection {
+            cluster_ref: String::from("aks-private-01"),
+            selected_option_id: String::from("opt-gitops-pull"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: topo.target_subscription_id.clone(),
+            ..RuntimeDeploymentSelection::default()
+        };
+        let cfg_req = Request::builder()
+            .method("POST")
+            .uri(format!("http://{addr}/v1/connector/runtime/configure"))
+            .header("content-type", "application/json")
+            .header(HEADER_OPERATOR_TOKEN, TEST_OPERATOR_TOKEN)
+            .body(axum::body::Body::from(
+                serde_json::to_vec(&json!({ "topology": topo, "selection": selection }))
+                    .map_err(|e| e.to_string())?,
+            ))
+            .map_err(|e| e.to_string())?;
+        let cfg_resp = client.request(cfg_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(cfg_resp.status(), StatusCode::CREATED);
+
+        let get_plan_req = Request::builder()
+            .method("GET")
+            .uri(format!("http://{addr}/v1/connector/runtime/plans/aks-private-01"))
+            .header(HEADER_OPERATOR_TOKEN, TEST_OPERATOR_TOKEN)
+            .body(axum::body::Body::empty())
+            .map_err(|e| e.to_string())?;
+        let get_plan_resp = client.request(get_plan_req).await.map_err(|e| e.to_string())?;
+        assert_eq!(get_plan_resp.status(), StatusCode::OK);
 
         server_handle.abort();
         Ok(())

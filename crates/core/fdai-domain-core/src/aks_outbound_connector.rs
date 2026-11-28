@@ -15,11 +15,15 @@
 
 use fdai_contracts::aks_outbound_connector::{
     is_pinned_image_digest, is_valid_observer_namespace, sha256_hex, AuthProfile,
-    AzureIamAuditFinding, AzureIamAuditReport, AzureIamBindingObservation,
-    CapacityPreflightRequest, CapacityPreflightVerdict, ConnectorEnrollment, EventAckReceipt,
-    IamFindingSeverity, LifecycleEventBatch, LifecycleEventCursor, NetworkPolicyMode, NodeTaint,
-    ObserverInstallationSpec, PlacementProfile, PodToleration, RbacProfile,
-    RenderedManifestBundle, WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
+    AutoRotatedMtlsConfig, AzureIamAuditFinding, AzureIamAuditReport, AzureIamBindingObservation,
+    CapacityPreflightRequest, CapacityPreflightVerdict, ConfiguredDeploymentPlan,
+    ConnectorEnrollment, DeploymentChannel, DeploymentOptionRecommendation,
+    EntraWorkloadIdentityConfig, EventAckReceipt, GatewayExposureKind, IamFindingSeverity,
+    LifecycleEventBatch, LifecycleEventCursor, NetworkPolicyMode, NodeTaint,
+    ObserverInstallationSpec, PlacementProfile, PodToleration, ProvisioningResourceItem,
+    ProvisioningScope, RbacProfile, RenderedManifestBundle, RuntimeClusterTopologyInput,
+    RuntimeDeploymentSelection, RuntimeRecommendationResponse, SubscriptionBoundary,
+    WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
     CRITICAL_ADDONS_TAINT_KEY, EVENT_API_GROUPS, EXECUTION_AUTHORITY_ANNOTATION,
     FORBIDDEN_OBSERVER_RESOURCES, FORBIDDEN_OBSERVER_WRITE_VERBS, FORBIDDEN_SYSTEM_PRIORITIES,
     MANAGED_BY_LABEL, MAX_EVENT_OBSERVATIONS_PER_BATCH, MAX_NODES_PREFLIGHT, MAX_PODS_PREFLIGHT,
@@ -1724,6 +1728,677 @@ pub fn admit_event_batch(
     ))
 }
 
+fn parse_ipv4_octets(ip_str: &str) -> Result<u32, &'static str> {
+    let mut parts = ip_str.split('.');
+    let o0: u8 = parts
+        .next()
+        .ok_or("invalid IPv4 address")?
+        .parse()
+        .map_err(|_| "invalid IPv4 address")?;
+    let o1: u8 = parts
+        .next()
+        .ok_or("invalid IPv4 address")?
+        .parse()
+        .map_err(|_| "invalid IPv4 address")?;
+    let o2: u8 = parts
+        .next()
+        .ok_or("invalid IPv4 address")?
+        .parse()
+        .map_err(|_| "invalid IPv4 address")?;
+    let o3: u8 = parts
+        .next()
+        .ok_or("invalid IPv4 address")?
+        .parse()
+        .map_err(|_| "invalid IPv4 address")?;
+    if parts.next().is_some() {
+        return Err("invalid IPv4 address");
+    }
+    Ok(u32::from_be_bytes([o0, o1, o2, o3]))
+}
+
+fn parse_ipv4_cidr_range(cidr: &str) -> Result<(u32, u32), &'static str> {
+    let Some((ip_str, prefix_str)) = cidr.split_once('/') else {
+        return Err("invalid IPv4 CIDR syntax");
+    };
+    let ip_u32 = parse_ipv4_octets(ip_str)?;
+    let prefix: u8 = prefix_str.parse().map_err(|_| "invalid IPv4 prefix")?;
+    if prefix > 32 {
+        return Err("IPv4 prefix out of bounds");
+    }
+    let mask = if prefix == 0 {
+        0_u32
+    } else {
+        u32::MAX << (32 - u32::from(prefix))
+    };
+    let start = ip_u32 & mask;
+    let end = start | (!mask);
+    Ok((start, end))
+}
+
+/// Returns true if two IPv4 CIDRs overlap (or conservatively true on malformed CIDR).
+#[must_use]
+pub fn cidr_v4_overlaps(left: &str, right: &str) -> bool {
+    let (Ok((a_start, a_end)), Ok((b_start, b_end))) =
+        (parse_ipv4_cidr_range(left), parse_ipv4_cidr_range(right))
+    else {
+        return true;
+    };
+    a_start <= b_end && b_start <= a_end
+}
+
+fn any_cidr_overlap(left: &[String], right: &[String]) -> bool {
+    if left.is_empty() || right.is_empty() {
+        return true;
+    }
+    left.iter()
+        .any(|a| right.iter().any(|b| cidr_v4_overlaps(a, b)))
+}
+
+/// Determine the safest reachable gateway exposure from observed network topology.
+#[must_use]
+pub fn decide_gateway_exposure_from_topology(
+    input: &RuntimeClusterTopologyInput,
+) -> (GatewayExposureKind, &'static str) {
+    if input.subscription_boundary == SubscriptionBoundary::CrossTenant {
+        return (
+            GatewayExposureKind::PrivateLinkService,
+            "cross_tenant_requires_private_link_service",
+        );
+    }
+    let Some(ref obs_vnet) = input.observer_vnet_id else {
+        return (
+            GatewayExposureKind::PrivateLinkService,
+            "observer_network_unreadable",
+        );
+    };
+    if obs_vnet.eq_ignore_ascii_case(&input.gateway_vnet_id) {
+        return (GatewayExposureKind::InternalLoadBalancer, "same_network");
+    }
+    if input.vnets_peered {
+        return (GatewayExposureKind::InternalLoadBalancer, "peered");
+    }
+    if any_cidr_overlap(&input.gateway_vnet_cidrs, &input.observer_vnet_cidrs) {
+        return (GatewayExposureKind::PrivateLinkService, "address_overlap");
+    }
+    if input.subscription_boundary == SubscriptionBoundary::CrossSubscriptionSameTenant {
+        return (
+            GatewayExposureKind::PrivateLinkService,
+            "cross_subscription_private_link_isolation",
+        );
+    }
+    (GatewayExposureKind::VnetPeeringPlusIlb, "peering_possible")
+}
+
+fn build_supporting_resources(
+    input: &RuntimeClusterTopologyInput,
+    channel: DeploymentChannel,
+    exposure: GatewayExposureKind,
+    auth_profile: AuthProfile,
+    placement_profile: PlacementProfile,
+) -> Vec<ProvisioningResourceItem> {
+    let mut resources: Vec<ProvisioningResourceItem> = Vec::new();
+
+    match exposure {
+        GatewayExposureKind::InternalLoadBalancer => {}
+        GatewayExposureKind::VnetPeeringPlusIlb => {
+            resources.push(ProvisioningResourceItem {
+                resource_id: format!("peering-fdai-to-{}", input.target_cluster_name),
+                resource_kind: String::from("VNet Peering (FDAI -> Target)"),
+                terraform_type: String::from("azurerm_virtual_network_peering"),
+                scope: ProvisioningScope::FdaiSubscription,
+                required: true,
+                reason: String::from("Disjoint VNet address spaces require bidirectional peering to reach Gateway ILB"),
+                rollback_action: String::from("Delete bidirectional VNet peering links"),
+            });
+            resources.push(ProvisioningResourceItem {
+                resource_id: format!("peering-{}-to-fdai", input.target_cluster_name),
+                resource_kind: String::from("VNet Peering (Target -> FDAI)"),
+                terraform_type: String::from("azurerm_virtual_network_peering"),
+                scope: ProvisioningScope::TargetSubscription,
+                required: true,
+                reason: String::from("Target VNet peering peer-back to reach FDAI Gateway ILB"),
+                rollback_action: String::from("Delete target-side VNet peering link"),
+            });
+        }
+        GatewayExposureKind::PrivateLinkService => {
+            resources.push(ProvisioningResourceItem {
+                resource_id: format!("pls-fdai-gw-{}", input.target_cluster_name),
+                resource_kind: String::from("Azure Private Link Service (Gateway)"),
+                terraform_type: String::from("azurerm_private_link_service"),
+                scope: ProvisioningScope::FdaiSubscription,
+                required: true,
+                reason: String::from(
+                    "Cross-subscription, cross-tenant, or overlapping CIDR connectivity without VNet peering",
+                ),
+                rollback_action: String::from("Reject endpoint connection and remove PLS subscription approval"),
+            });
+            resources.push(ProvisioningResourceItem {
+                resource_id: format!("pe-fdai-gw-{}", input.target_cluster_name),
+                resource_kind: String::from("Private Endpoint + Private DNS A Record"),
+                terraform_type: String::from("azurerm_private_endpoint"),
+                scope: ProvisioningScope::TargetSubscription,
+                required: true,
+                reason: String::from("Expose FDAI Gateway privately inside the target AKS VNet"),
+                rollback_action: String::from("Delete Private Endpoint and Private DNS A record"),
+            });
+        }
+    }
+
+    if auth_profile == AuthProfile::EntraWorkloadIdentity && input.observer_uami_client_id.is_none()
+    {
+        resources.push(ProvisioningResourceItem {
+            resource_id: format!("uami-fdai-obs-{}", input.target_cluster_name),
+            resource_kind: String::from("Observer User-Assigned Managed Identity (Zero Azure RBAC) + OIDC Federated Credential"),
+            terraform_type: String::from("azurerm_user_assigned_identity"),
+            scope: ProvisioningScope::TargetSubscription,
+            required: true,
+            reason: String::from("Secretless Microsoft Entra Workload Identity authentication to FDAI Gateway"),
+            rollback_action: String::from("Delete federated credential and UAMI"),
+        });
+    }
+
+    if !input.private_acr_available {
+        resources.push(ProvisioningResourceItem {
+            resource_id: format!("acr-fdai-mirror-{}", input.target_cluster_name),
+            resource_kind: String::from("Private ACR Image Mirror + kubelet AcrPull Role"),
+            terraform_type: String::from("azurerm_container_registry"),
+            scope: ProvisioningScope::TargetSubscription,
+            required: true,
+            reason: String::from("Private AKS clusters without public registry egress need a private ACR mirror"),
+            rollback_action: String::from("Remove AcrPull role assignment and mirror repository"),
+        });
+    }
+
+    if !input.has_user_node_pool && placement_profile != PlacementProfile::ExplicitSystemFallback {
+        resources.push(ProvisioningResourceItem {
+            resource_id: format!("nodepool-ops-{}", input.target_cluster_name),
+            resource_kind: String::from("Dedicated User/Ops AKS Node Pool (mode=User)"),
+            terraform_type: String::from("azurerm_kubernetes_cluster_node_pool"),
+            scope: ProvisioningScope::TargetSubscription,
+            required: true,
+            reason: String::from("Keep FDAI observer off the CriticalAddonsOnly System Node Pool"),
+            rollback_action: String::from("Drain and delete dedicated ops user node pool"),
+        });
+    }
+
+    if channel == DeploymentChannel::ManagedDeploymentHost {
+        resources.push(ProvisioningResourceItem {
+            resource_id: format!("host-fdai-deploy-{}", input.target_cluster_name),
+            resource_kind: String::from("Managed VNet Deployment Host + Private DNS Link"),
+            terraform_type: String::from("azurerm_container_group"),
+            scope: ProvisioningScope::TargetSubscription,
+            required: true,
+            reason: String::from("No GitOps or existing VNet runner available to reach the private Kubernetes API"),
+            rollback_action: String::from("Terminate managed deployment host container group"),
+        });
+    }
+
+    resources
+}
+
+fn build_draft_spec(
+    input: &RuntimeClusterTopologyInput,
+    auth_profile: AuthProfile,
+    network_policy_mode: NetworkPolicyMode,
+    placement_profile: PlacementProfile,
+    rbac_profile: RbacProfile,
+    workload_shape: WorkloadShape,
+) -> ObserverInstallationSpec {
+    let allowed_namespaces = if input.default_allowed_namespaces.is_empty() {
+        vec![String::from("default")]
+    } else {
+        input.default_allowed_namespaces.clone()
+    };
+    let entra_cfg = if auth_profile == AuthProfile::EntraWorkloadIdentity {
+        Some(EntraWorkloadIdentityConfig {
+            tenant_id: input.target_tenant_id.clone(),
+            client_id: input
+                .observer_uami_client_id
+                .clone()
+                .unwrap_or_else(|| String::from("00000000-0000-0000-0000-pending-uami")),
+            audience: String::from("api://AzureADTokenExchange"),
+            issuer: input
+                .oidc_issuer_url
+                .clone()
+                .unwrap_or_else(|| String::from("https://oidc.prod-aks.azure.com/pending/")),
+        })
+    } else {
+        None
+    };
+    let mtls_cfg = if auth_profile == AuthProfile::AutoRotatedMtls {
+        Some(AutoRotatedMtlsConfig {
+            issuer_kind: String::from("spiffe-csi"),
+            spiffe_trust_domain: String::from("fdai.internal"),
+            max_ttl_seconds: 3_600,
+            csi_driver_name: String::from("csi.spiffe.io"),
+        })
+    } else {
+        None
+    };
+    ObserverInstallationSpec {
+        target_ref: input.target_ref.clone(),
+        namespace: input.observer_namespace.clone(),
+        name: input.observer_name.clone(),
+        image: input.observer_image.clone(),
+        placement_profile,
+        system_fallback_approved: placement_profile == PlacementProfile::ExplicitSystemFallback,
+        dedicated_pool_label: if placement_profile == PlacementProfile::DedicatedOpsPool {
+            Some((String::from("fdai.io/pool"), String::from("ops")))
+        } else {
+            None
+        },
+        priority_class_name: None,
+        workload_shape,
+        storage_class: if workload_shape == WorkloadShape::AirgappedStatefulSetPvc {
+            Some(String::from("managed-csi"))
+        } else {
+            None
+        },
+        rbac_profile,
+        allowed_namespaces,
+        include_cluster_node_read: true,
+        auth_profile,
+        entra_workload_identity: entra_cfg,
+        auto_rotated_mtls: mtls_cfg,
+        static_secret_name: None,
+        static_secret_opt_in: false,
+        network_policy_mode,
+        gateway_origin: input.gateway_origin.clone(),
+        gateway_port: input.gateway_port,
+        gateway_cidrs: input.gateway_cidrs.clone(),
+        gateway_peer: None,
+        gateway_fqdns: input.gateway_fqdns.clone(),
+        api_port: input.api_port,
+        api_cidrs: input.api_cidrs.clone(),
+        dns_cidrs: input.dns_cidrs.clone(),
+        cpu_request_millicores: 50,
+        memory_request_mib: 64,
+        cpu_limit_millicores: 200,
+        memory_limit_mib: 128,
+        execution_authority: false,
+    }
+}
+
+/// Analyze real observed topology and return ranked deployment options for runtime/provisioning selection.
+pub fn recommend_runtime_deployment_options(
+    input: &RuntimeClusterTopologyInput,
+) -> Result<RuntimeRecommendationResponse, &'static str> {
+    if input.cluster_ref.trim().is_empty()
+        || input.target_subscription_id.trim().is_empty()
+        || input.target_cluster_name.trim().is_empty()
+    {
+        return Err("cluster_ref, target_subscription_id, and target_cluster_name are required");
+    }
+
+    let (exposure, exposure_reason) = decide_gateway_exposure_from_topology(input);
+    let auth_profile = if input.subscription_boundary == SubscriptionBoundary::CrossTenant
+        || !input.oidc_workload_identity_enabled
+    {
+        AuthProfile::AutoRotatedMtls
+    } else {
+        AuthProfile::EntraWorkloadIdentity
+    };
+    let network_policy_mode = if input.cni_data_plane.eq_ignore_ascii_case("cilium") {
+        NetworkPolicyMode::CiliumNetworkPolicy
+    } else {
+        NetworkPolicyMode::StandardNetworkPolicy
+    };
+    let placement_profile = PlacementProfile::UserOrOpsPoolPreferred;
+    let rbac_profile = RbacProfile::NamespaceScopedAllowlist;
+    let workload_shape = WorkloadShape::InformerDeployment;
+
+    let mut warnings: Vec<String> = Vec::new();
+    if input.subscription_boundary == SubscriptionBoundary::CrossTenant {
+        warnings.push(String::from(
+            "Cross-tenant private cluster detected: Private Link Service + Auto-Rotated mTLS selected; target-subscription resources must be applied inside the customer tenant",
+        ));
+    }
+    if !input.has_user_node_pool || input.user_node_pool_scaled_to_zero {
+        warnings.push(String::from(
+            "No active User Node Pool detected: provisioning a dedicated Ops User Pool is recommended over ExplicitSystemFallback",
+        ));
+    }
+    if !input.private_acr_available {
+        warnings.push(String::from(
+            "No Private ACR reported: mirroring the digest-pinned observer image into a Private ACR is included in supporting resources",
+        ));
+    }
+
+    let draft_spec = build_draft_spec(
+        input,
+        auth_profile,
+        network_policy_mode,
+        placement_profile,
+        rbac_profile,
+        workload_shape,
+    );
+    draft_spec.validate()?;
+
+    let channel_defs = [
+        (
+            "opt-gitops-pull",
+            1_u8,
+            DeploymentChannel::GitOpsPull,
+            input.gitops_available,
+            if input.gitops_available {
+                vec![]
+            } else {
+                vec![String::from("gitops_controller_not_detected")]
+            },
+            format!(
+                "GitOps Pull ({}) — zero inbound private API access and zero standing Cluster Admin",
+                input.gitops_tool.as_deref().unwrap_or("Flux v2 / Argo CD")
+            ),
+            vec![
+                String::from("No inbound access to private kube-apiserver required"),
+                String::from("Git PR provides native human approval, audit, and rollback"),
+            ],
+        ),
+        (
+            "opt-existing-vnet-runner",
+            2_u8,
+            DeploymentChannel::ExistingVnetRunner,
+            input.existing_vnet_runner_available,
+            if input.existing_vnet_runner_available {
+                vec![]
+            } else {
+                vec![String::from("existing_vnet_runner_not_detected")]
+            },
+            String::from("Existing VNet Self-Hosted Runner — server-side kubectl apply from existing private CI runner"),
+            vec![
+                String::from("Reuses existing VNet runner without provisioning a new host"),
+                String::from("Requires time-bounded Entra PIM or scoped runner RBAC"),
+            ],
+        ),
+        (
+            "opt-managed-deployment-host",
+            3_u8,
+            DeploymentChannel::ManagedDeploymentHost,
+            true,
+            vec![],
+            String::from("Managed Deployment Host — provision a scoped private VNet deployment container to install observer"),
+            vec![
+                String::from("Works even when neither GitOps nor an existing VNet runner exists"),
+                String::from("Requires provisioning a temporary or dedicated container group in target VNet"),
+            ],
+        ),
+        (
+            "opt-oneshot-run-command",
+            4_u8,
+            DeploymentChannel::OneShotRunCommand,
+            input.run_command_policy_allowed,
+            if input.run_command_policy_allowed {
+                vec![]
+            } else {
+                vec![String::from("run_command_disabled_by_azure_policy")]
+            },
+            String::from("One-Shot AKS Run Command Bootstrap — break-glass bootstrap only (requires explicit approval)"),
+            vec![
+                String::from("Requires no VNet line-of-sight to private API server"),
+                String::from("High-privilege one-shot bootstrap only; never used as runtime transport"),
+            ],
+        ),
+    ];
+
+    let mut recommended_id: Option<String> = None;
+    let mut options: Vec<DeploymentOptionRecommendation> = Vec::with_capacity(channel_defs.len());
+
+    for (opt_id, rank, channel, eligible, blockers, summary, tradeoffs) in channel_defs {
+        let supporting = build_supporting_resources(
+            input,
+            channel,
+            exposure,
+            auth_profile,
+            placement_profile,
+        );
+        let is_rec = eligible && recommended_id.is_none();
+        if is_rec {
+            recommended_id = Some(String::from(opt_id));
+        }
+        options.push(DeploymentOptionRecommendation {
+            option_id: String::from(opt_id),
+            rank,
+            recommended: is_rec,
+            eligible,
+            requires_supporting_provisioning: !supporting.is_empty(),
+            channel,
+            exposure,
+            auth_profile,
+            network_policy_mode,
+            placement_profile,
+            rbac_profile,
+            workload_shape,
+            summary,
+            tradeoffs,
+            blockers,
+            supporting_resources: supporting,
+            draft_spec: draft_spec.clone(),
+        });
+    }
+
+    Ok(RuntimeRecommendationResponse {
+        schema_version: String::from("1.0.0"),
+        cluster_ref: input.cluster_ref.clone(),
+        target_subscription_id: input.target_subscription_id.clone(),
+        subscription_boundary: input.subscription_boundary,
+        detected_exposure: exposure,
+        exposure_reason: String::from(exposure_reason),
+        recommended_option_id: recommended_id,
+        options,
+        warnings,
+        execution_authority: false,
+    })
+}
+
+fn render_supporting_terraform_hcl(
+    input: &RuntimeClusterTopologyInput,
+    resources: &[ProvisioningResourceItem],
+) -> String {
+    if resources.is_empty() {
+        return String::from("# No additional Azure supporting resources required for this topology.\n");
+    }
+    let mut hcl = format!(
+        "# Generated by FDAI Pure-Rust AKS Outbound Connector Planner (execution_authority=false)\n\
+         # Target subscription: {}\n\
+         # Target resource group: {}\n\
+         # Target AKS cluster: {}\n\
+         # Boundary: {}\n\n",
+        input.target_subscription_id,
+        input.target_resource_group,
+        input.target_cluster_name,
+        input.subscription_boundary.as_str(),
+    );
+    for item in resources {
+        hcl.push_str(&format!(
+            "# [{}] {} — {}\n# Rollback: {}\nresource \"{}\" \"{}\" {{\n  # Bind exact VNet/subnet/cluster IDs from approved deployment variables.\n  # No standing AKS RBAC Cluster Admin or secret export actions are granted.\n}}\n\n",
+            match item.scope {
+                ProvisioningScope::FdaiSubscription => "fdai_subscription",
+                ProvisioningScope::TargetSubscription => "target_subscription",
+                ProvisioningScope::TargetCluster => "target_cluster",
+            },
+            item.resource_kind,
+            item.reason,
+            item.rollback_action,
+            item.terraform_type,
+            item.resource_id.replace('-', "_"),
+        ));
+    }
+    hcl
+}
+
+/// Validate the operator's runtime/provisioning choice and build a SHA-256-sealed deployment plan.
+pub fn configure_runtime_deployment(
+    input: &RuntimeClusterTopologyInput,
+    selection: &RuntimeDeploymentSelection,
+) -> Result<ConfiguredDeploymentPlan, &'static str> {
+    if selection.cluster_ref != input.cluster_ref {
+        return Err("selection cluster_ref does not match observed topology");
+    }
+    if selection.approved_target_subscription_id != input.target_subscription_id {
+        return Err("approved_target_subscription_id must exactly match target_subscription_id");
+    }
+
+    let rec = recommend_runtime_deployment_options(input)?;
+    let chosen = rec
+        .options
+        .iter()
+        .find(|o| o.option_id == selection.selected_option_id)
+        .ok_or("selected_option_id not found in current recommendations")?;
+    if !chosen.eligible {
+        return Err("cannot configure a policy-blocked or ineligible deployment option");
+    }
+    if chosen.channel == DeploymentChannel::OneShotRunCommand
+        && !selection.explicit_run_command_approval
+    {
+        return Err("one_shot_run_command requires explicit_run_command_approval=true");
+    }
+
+    let mut final_spec = chosen.draft_spec.clone();
+    if let Some(p) = selection.override_placement_profile {
+        final_spec.placement_profile = p;
+        final_spec.system_fallback_approved = selection.system_fallback_approved;
+        if p == PlacementProfile::DedicatedOpsPool {
+            final_spec.dedicated_pool_label = selection
+                .override_dedicated_pool_label
+                .clone()
+                .or_else(|| Some((String::from("fdai.io/pool"), String::from("ops"))));
+        }
+    }
+    if let Some(r) = selection.override_rbac_profile {
+        final_spec.rbac_profile = r;
+    }
+    if let Some(ref ns_list) = selection.override_allowed_namespaces {
+        final_spec.allowed_namespaces = ns_list.clone();
+    }
+    if let Some(a) = selection.override_auth_profile {
+        final_spec.auth_profile = a;
+        match a {
+            AuthProfile::EntraWorkloadIdentity => {
+                if final_spec.entra_workload_identity.is_none() {
+                    final_spec.entra_workload_identity = Some(EntraWorkloadIdentityConfig {
+                        tenant_id: input.target_tenant_id.clone(),
+                        client_id: input
+                            .observer_uami_client_id
+                            .clone()
+                            .unwrap_or_else(|| String::from("00000000-0000-0000-0000-pending-uami")),
+                        audience: String::from("api://AzureADTokenExchange"),
+                        issuer: input
+                            .oidc_issuer_url
+                            .clone()
+                            .unwrap_or_else(|| String::from("https://oidc.prod-aks.azure.com/pending/")),
+                    });
+                }
+            }
+            AuthProfile::AutoRotatedMtls => {
+                if final_spec.auto_rotated_mtls.is_none() {
+                    final_spec.auto_rotated_mtls = Some(AutoRotatedMtlsConfig {
+                        issuer_kind: String::from("spiffe-csi"),
+                        spiffe_trust_domain: String::from("fdai.internal"),
+                        max_ttl_seconds: 3_600,
+                        csi_driver_name: String::from("csi.spiffe.io"),
+                    });
+                }
+            }
+            AuthProfile::StaticSecretMtls => {
+                final_spec.static_secret_opt_in = selection.static_secret_opt_in;
+                final_spec.static_secret_name = selection.static_secret_name.clone();
+            }
+        }
+    }
+    if let Some(w) = selection.override_workload_shape {
+        final_spec.workload_shape = w;
+        if w == WorkloadShape::AirgappedStatefulSetPvc {
+            final_spec.storage_class = selection
+                .override_storage_class
+                .clone()
+                .or_else(|| Some(String::from("managed-csi")));
+        }
+    }
+    if let Some(np) = selection.override_network_policy_mode {
+        final_spec.network_policy_mode = np;
+    }
+
+    let supporting = build_supporting_resources(
+        input,
+        chosen.channel,
+        chosen.exposure,
+        final_spec.auth_profile,
+        final_spec.placement_profile,
+    );
+    if !supporting.is_empty() && !selection.approve_supporting_provisioning {
+        return Err(
+            "supporting Azure resource provisioning is required for this option; set approve_supporting_provisioning=true after review",
+        );
+    }
+
+    // Render and fail-closed verify the final Kubernetes manifest bundle.
+    let observer_bundle = render_observer_bundle(&final_spec)?;
+    let terraform_hcl_plan = render_supporting_terraform_hcl(input, &supporting);
+
+    let mut rollout_steps = Vec::new();
+    if !supporting.is_empty() {
+        rollout_steps.push(format!(
+            "1. Review and apply {} supporting Azure resource(s) via Terraform plan in target/FDAI subscription(s)",
+            supporting.len()
+        ));
+    }
+    rollout_steps.push(format!(
+        "2. Enroll observer principal ({}) on FDAI Gateway for cluster '{}'",
+        final_spec.auth_profile.as_str(),
+        input.cluster_ref
+    ));
+    rollout_steps.push(format!(
+        "3. Deliver verified manifest bundle (manifest_digest={}) via '{}'",
+        observer_bundle.manifest_digest,
+        chosen.channel.as_str()
+    ));
+    rollout_steps.push(format!(
+        "4. Verify independent observation via GET /v1/connector/status/{} (sequence > 0)",
+        input.cluster_ref
+    ));
+
+    let mut rollback_steps = vec![
+        format!(
+            "1. Remove observer workload/RBAC/policy in namespace '{}' and revoke enrollment on FDAI Gateway",
+            final_spec.namespace
+        ),
+    ];
+    for item in &supporting {
+        rollback_steps.push(format!("2. [{}] {}", item.resource_id, item.rollback_action));
+    }
+
+    let digest_payload = serde_json::to_vec(&json!({
+        "cluster_ref": input.cluster_ref,
+        "target_subscription_id": input.target_subscription_id,
+        "selected_option_id": selection.selected_option_id,
+        "channel": chosen.channel.as_str(),
+        "exposure": chosen.exposure.as_str(),
+        "supporting_resources": supporting,
+        "terraform_hcl_sha256": sha256_hex(terraform_hcl_plan.as_bytes()),
+        "observer_manifest_digest": observer_bundle.manifest_digest,
+    }))
+    .unwrap_or_default();
+    let plan_digest = sha256_hex(&digest_payload);
+
+    Ok(ConfiguredDeploymentPlan {
+        schema_version: String::from("1.0.0"),
+        cluster_ref: input.cluster_ref.clone(),
+        target_subscription_id: input.target_subscription_id.clone(),
+        subscription_boundary: input.subscription_boundary,
+        selected_option_id: selection.selected_option_id.clone(),
+        channel: chosen.channel,
+        exposure: chosen.exposure,
+        supporting_resources: supporting,
+        terraform_hcl_plan,
+        rollout_steps,
+        rollback_steps,
+        observer_bundle,
+        plan_digest,
+        execution_authority: false,
+        approval_required: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2155,6 +2830,131 @@ mod tests {
         }]);
         assert!(!iam_report.compliant);
         assert_eq!(iam_report.critical_count, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_recommender_and_configurator_adapt_across_subscriptions_and_tenants(
+    ) -> Result<(), String> {
+        // Case 1: Cross-subscription overlapping CIDR, no GitOps, no Private ACR, no User Pool
+        let cross_sub_topology = RuntimeClusterTopologyInput {
+            cluster_ref: String::from("aks-partner-prod-01"),
+            target_ref: String::from("aks://sub-partner/rg-partner/aks-partner-prod-01"),
+            fdai_subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            target_subscription_id: String::from("00000000-0000-0000-0000-000000000099"),
+            target_tenant_id: String::from("00000000-0000-0000-0000-000000000aaa"),
+            target_resource_group: String::from("rg-partner"),
+            target_cluster_name: String::from("aks-partner-prod-01"),
+            location: String::from("koreacentral"),
+            subscription_boundary: SubscriptionBoundary::CrossSubscriptionSameTenant,
+            gateway_vnet_id: String::from("/subscriptions/sub-1/resourceGroups/rg-fdai/providers/Microsoft.Network/virtualNetworks/vnet-fdai"),
+            gateway_vnet_cidrs: vec![String::from("10.10.0.0/16")],
+            observer_vnet_id: Some(String::from("/subscriptions/sub-99/resourceGroups/rg-partner/providers/Microsoft.Network/virtualNetworks/vnet-partner")),
+            observer_vnet_cidrs: vec![String::from("10.10.1.0/24")], // overlaps!
+            vnets_peered: false,
+            gitops_available: false,
+            gitops_tool: None,
+            existing_vnet_runner_available: false,
+            run_command_policy_allowed: true,
+            private_acr_available: false,
+            private_acr_login_server: None,
+            cni_data_plane: String::from("cilium"),
+            oidc_workload_identity_enabled: true,
+            observer_uami_client_id: None,
+            oidc_issuer_url: Some(String::from("https://koreacentral.oic.prod-aks.azure.com/0001/0099/")),
+            has_user_node_pool: false,
+            user_node_pool_scaled_to_zero: false,
+            system_node_pool_tainted: true,
+            observer_namespace: String::from("fdai-observer"),
+            observer_name: String::from("fdai-observer-partner"),
+            observer_image: String::from("acrpartner.azurecr.io/fdai/observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+            gateway_origin: String::from("https://connector-gw.internal.fdai.local:8443"),
+            gateway_port: 8443,
+            gateway_cidrs: vec![String::from("10.240.10.0/24")],
+            gateway_fqdns: vec![String::from("connector-gw.internal.fdai.local")],
+            api_port: 443,
+            api_cidrs: vec![],
+            dns_cidrs: vec![String::from("10.43.0.10/32")],
+            default_allowed_namespaces: vec![String::from("payments")],
+        };
+
+        let rec = recommend_runtime_deployment_options(&cross_sub_topology).map_err(String::from)?;
+        assert_eq!(rec.detected_exposure, GatewayExposureKind::PrivateLinkService);
+        assert_eq!(rec.exposure_reason, "address_overlap");
+        assert_eq!(
+            rec.recommended_option_id.as_deref(),
+            Some("opt-managed-deployment-host")
+        );
+        assert!(!rec.execution_authority);
+
+        // Selecting blocked GitOps option MUST fail
+        let bad_choice = RuntimeDeploymentSelection {
+            cluster_ref: cross_sub_topology.cluster_ref.clone(),
+            selected_option_id: String::from("opt-gitops-pull"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: cross_sub_topology.target_subscription_id.clone(),
+            ..RuntimeDeploymentSelection::default()
+        };
+        assert!(configure_runtime_deployment(&cross_sub_topology, &bad_choice).is_err());
+
+        // Wrong subscription approval MUST fail
+        let wrong_sub = RuntimeDeploymentSelection {
+            cluster_ref: cross_sub_topology.cluster_ref.clone(),
+            selected_option_id: String::from("opt-managed-deployment-host"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: String::from("wrong-sub"),
+            ..RuntimeDeploymentSelection::default()
+        };
+        assert!(configure_runtime_deployment(&cross_sub_topology, &wrong_sub).is_err());
+
+        // Missing supporting provisioning approval MUST fail when supporting infra is required
+        let unapproved_infra = RuntimeDeploymentSelection {
+            cluster_ref: cross_sub_topology.cluster_ref.clone(),
+            selected_option_id: String::from("opt-managed-deployment-host"),
+            approve_supporting_provisioning: false,
+            approved_target_subscription_id: cross_sub_topology.target_subscription_id.clone(),
+            ..RuntimeDeploymentSelection::default()
+        };
+        assert!(configure_runtime_deployment(&cross_sub_topology, &unapproved_infra).is_err());
+
+        // Approved selection produces verified SHA-256 plan + Terraform HCL + verified observer bundle
+        let valid_choice = RuntimeDeploymentSelection {
+            cluster_ref: cross_sub_topology.cluster_ref.clone(),
+            selected_option_id: String::from("opt-managed-deployment-host"),
+            approve_supporting_provisioning: true,
+            approved_target_subscription_id: cross_sub_topology.target_subscription_id.clone(),
+            override_allowed_namespaces: Some(vec![
+                String::from("payments"),
+                String::from("billing"),
+            ]),
+            ..RuntimeDeploymentSelection::default()
+        };
+        let plan = configure_runtime_deployment(&cross_sub_topology, &valid_choice)
+            .map_err(String::from)?;
+        assert!(plan.plan_digest.starts_with("sha256:"));
+        assert!(!plan.execution_authority);
+        assert!(plan.approval_required);
+        assert!(plan.terraform_hcl_plan.contains("azurerm_private_link_service"));
+        assert!(plan.terraform_hcl_plan.contains("azurerm_private_endpoint"));
+        assert!(plan.terraform_hcl_plan.contains("azurerm_container_registry"));
+        assert!(plan.terraform_hcl_plan.contains("azurerm_kubernetes_cluster_node_pool"));
+        assert!(plan.observer_bundle.security_invariants_verified);
+
+        // Case 2: Cross-tenant with GitOps automatically selects PrivateLinkService + AutoRotatedMtls + GitOpsPull
+        let mut cross_tenant = cross_sub_topology;
+        cross_tenant.subscription_boundary = SubscriptionBoundary::CrossTenant;
+        cross_tenant.observer_vnet_id = None;
+        cross_tenant.gitops_available = true;
+        cross_tenant.gitops_tool = Some(String::from("Flux v2"));
+        let ct_rec = recommend_runtime_deployment_options(&cross_tenant).map_err(String::from)?;
+        assert_eq!(ct_rec.detected_exposure, GatewayExposureKind::PrivateLinkService);
+        assert_eq!(ct_rec.recommended_option_id.as_deref(), Some("opt-gitops-pull"));
+        let gitops_opt = ct_rec
+            .options
+            .iter()
+            .find(|o| o.option_id == "opt-gitops-pull")
+            .ok_or_else(|| String::from("missing gitops option"))?;
+        assert_eq!(gitops_opt.auth_profile, AuthProfile::AutoRotatedMtls);
         Ok(())
     }
 }

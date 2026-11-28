@@ -24,6 +24,7 @@ pub const MAX_FQDNS_PER_LIST: usize = 8;
 pub const MAX_NODES_PREFLIGHT: usize = 2_048;
 pub const MAX_PODS_PREFLIGHT: usize = 20_000;
 pub const MAX_TOLERATIONS_PREFLIGHT: usize = 32;
+pub const MAX_PLANS_STORED: usize = 1_024;
 
 pub const FORBIDDEN_OBSERVER_RESOURCES: [&str; 9] = [
     "secrets",
@@ -312,6 +313,214 @@ pub enum IamFindingSeverity {
     High,
     Medium,
     Info,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionBoundary {
+    #[default]
+    SameSubscription,
+    CrossSubscriptionSameTenant,
+    CrossTenant,
+}
+
+impl SubscriptionBoundary {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SameSubscription => "same_subscription",
+            Self::CrossSubscriptionSameTenant => "cross_subscription_same_tenant",
+            Self::CrossTenant => "cross_tenant",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentChannel {
+    #[default]
+    GitOpsPull,
+    ExistingVnetRunner,
+    ManagedDeploymentHost,
+    OneShotRunCommand,
+}
+
+impl DeploymentChannel {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GitOpsPull => "gitops_pull",
+            Self::ExistingVnetRunner => "existing_vnet_runner",
+            Self::ManagedDeploymentHost => "managed_deployment_host",
+            Self::OneShotRunCommand => "one_shot_run_command",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayExposureKind {
+    #[default]
+    InternalLoadBalancer,
+    VnetPeeringPlusIlb,
+    PrivateLinkService,
+}
+
+impl GatewayExposureKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InternalLoadBalancer => "internal_load_balancer",
+            Self::VnetPeeringPlusIlb => "vnet_peering_plus_ilb",
+            Self::PrivateLinkService => "private_link_service",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProvisioningScope {
+    FdaiSubscription,
+    #[default]
+    TargetSubscription,
+    TargetCluster,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvisioningResourceItem {
+    pub resource_id: String,
+    pub resource_kind: String,
+    pub terraform_type: String,
+    pub scope: ProvisioningScope,
+    pub required: bool,
+    pub reason: String,
+    pub rollback_action: String,
+}
+
+/// Observed environment topology fed into provisioning/runtime recommendation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeClusterTopologyInput {
+    pub cluster_ref: String,
+    pub target_ref: String,
+    pub fdai_subscription_id: String,
+    pub target_subscription_id: String,
+    pub target_tenant_id: String,
+    pub target_resource_group: String,
+    pub target_cluster_name: String,
+    pub location: String,
+    pub subscription_boundary: SubscriptionBoundary,
+    pub gateway_vnet_id: String,
+    #[serde(default)]
+    pub gateway_vnet_cidrs: Vec<String>,
+    pub observer_vnet_id: Option<String>,
+    #[serde(default)]
+    pub observer_vnet_cidrs: Vec<String>,
+    pub vnets_peered: bool,
+    pub gitops_available: bool,
+    pub gitops_tool: Option<String>,
+    pub existing_vnet_runner_available: bool,
+    pub run_command_policy_allowed: bool,
+    pub private_acr_available: bool,
+    pub private_acr_login_server: Option<String>,
+    pub cni_data_plane: String,
+    pub oidc_workload_identity_enabled: bool,
+    pub observer_uami_client_id: Option<String>,
+    pub oidc_issuer_url: Option<String>,
+    pub has_user_node_pool: bool,
+    pub user_node_pool_scaled_to_zero: bool,
+    pub system_node_pool_tainted: bool,
+    pub observer_namespace: String,
+    pub observer_name: String,
+    pub observer_image: String,
+    pub gateway_origin: String,
+    pub gateway_port: u16,
+    #[serde(default)]
+    pub gateway_cidrs: Vec<String>,
+    #[serde(default)]
+    pub gateway_fqdns: Vec<String>,
+    pub api_port: u16,
+    #[serde(default)]
+    pub api_cidrs: Vec<String>,
+    #[serde(default)]
+    pub dns_cidrs: Vec<String>,
+    #[serde(default)]
+    pub default_allowed_namespaces: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeploymentOptionRecommendation {
+    pub option_id: String,
+    pub rank: u8,
+    pub recommended: bool,
+    pub eligible: bool,
+    pub requires_supporting_provisioning: bool,
+    pub channel: DeploymentChannel,
+    pub exposure: GatewayExposureKind,
+    pub auth_profile: AuthProfile,
+    pub network_policy_mode: NetworkPolicyMode,
+    pub placement_profile: PlacementProfile,
+    pub rbac_profile: RbacProfile,
+    pub workload_shape: WorkloadShape,
+    pub summary: String,
+    pub tradeoffs: Vec<String>,
+    pub blockers: Vec<String>,
+    pub supporting_resources: Vec<ProvisioningResourceItem>,
+    pub draft_spec: ObserverInstallationSpec,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeRecommendationResponse {
+    pub schema_version: String,
+    pub cluster_ref: String,
+    pub target_subscription_id: String,
+    pub subscription_boundary: SubscriptionBoundary,
+    pub detected_exposure: GatewayExposureKind,
+    pub exposure_reason: String,
+    pub recommended_option_id: Option<String>,
+    pub options: Vec<DeploymentOptionRecommendation>,
+    pub warnings: Vec<String>,
+    pub execution_authority: bool,
+}
+
+/// Operator's explicit choice & overrides at provisioning or runtime.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeDeploymentSelection {
+    pub cluster_ref: String,
+    pub selected_option_id: String,
+    pub approve_supporting_provisioning: bool,
+    pub approved_target_subscription_id: String,
+    pub explicit_run_command_approval: bool,
+    pub override_placement_profile: Option<PlacementProfile>,
+    pub system_fallback_approved: bool,
+    pub override_dedicated_pool_label: Option<(String, String)>,
+    pub override_rbac_profile: Option<RbacProfile>,
+    pub override_allowed_namespaces: Option<Vec<String>>,
+    pub override_auth_profile: Option<AuthProfile>,
+    pub override_workload_shape: Option<WorkloadShape>,
+    pub override_storage_class: Option<String>,
+    pub override_network_policy_mode: Option<NetworkPolicyMode>,
+    pub static_secret_opt_in: bool,
+    pub static_secret_name: Option<String>,
+}
+
+/// Verified, SHA-256-sealed deployment + supporting infrastructure plan ready for human approval.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfiguredDeploymentPlan {
+    pub schema_version: String,
+    pub cluster_ref: String,
+    pub target_subscription_id: String,
+    pub subscription_boundary: SubscriptionBoundary,
+    pub selected_option_id: String,
+    pub channel: DeploymentChannel,
+    pub exposure: GatewayExposureKind,
+    pub supporting_resources: Vec<ProvisioningResourceItem>,
+    pub terraform_hcl_plan: String,
+    pub rollout_steps: Vec<String>,
+    pub rollback_steps: Vec<String>,
+    pub observer_bundle: RenderedManifestBundle,
+    pub plan_digest: String,
+    pub execution_authority: bool,
+    pub approval_required: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
