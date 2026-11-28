@@ -21,7 +21,7 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    let connector_state = aks_outbound_connector::ConnectorGatewayState::new();
+    let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
     fdai_http_runtime::axum::Router::new()
         .route(
             "/migrated/routes",

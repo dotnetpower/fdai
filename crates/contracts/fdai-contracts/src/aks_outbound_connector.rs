@@ -18,6 +18,12 @@ pub const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
 pub const OBSERVER_FIELD_MANAGER: &str = "fdai-observer-install";
 pub const MAX_AUTO_MTLS_TTL_SECONDS: u64 = 86_400;
 pub const MAX_EVENT_OBSERVATIONS_PER_BATCH: usize = 256;
+pub const MAX_ALLOWED_NAMESPACES: usize = 64;
+pub const MAX_CIDRS_PER_LIST: usize = 8;
+pub const MAX_FQDNS_PER_LIST: usize = 8;
+pub const MAX_NODES_PREFLIGHT: usize = 2_048;
+pub const MAX_PODS_PREFLIGHT: usize = 20_000;
+pub const MAX_TOLERATIONS_PREFLIGHT: usize = 32;
 
 pub const FORBIDDEN_OBSERVER_RESOURCES: [&str; 9] = [
     "secrets",
@@ -30,6 +36,108 @@ pub const FORBIDDEN_OBSERVER_RESOURCES: [&str; 9] = [
     "rolebindings",
     "*",
 ];
+
+pub const FORBIDDEN_EVENT_OBJECT_KINDS: [&str; 6] = [
+    "secret",
+    "secrets",
+    "configmap",
+    "configmaps",
+    "tokenrequest",
+    "certificatesigningrequest",
+];
+
+/// Pure-Rust FIPS-180-4 SHA-256 (zero `unsafe`, zero panics, zero external dependencies).
+#[must_use]
+pub fn sha256_bytes(input: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
+        0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
+        0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
+        0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
+        0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
+        0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
+        0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
+        0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(input.len() + 72);
+    padded.extend_from_slice(input);
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0_u32; 64];
+        for (i, slot) in w.iter_mut().enumerate().take(16) {
+            let off = i * 4;
+            *slot = u32::from_be_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = [0_u8; 32];
+    for (idx, word) in h.iter().enumerate() {
+        let bytes = word.to_be_bytes();
+        out[idx * 4..idx * 4 + 4].copy_from_slice(&bytes);
+    }
+    out
+}
+
+#[must_use]
+pub fn sha256_hex(input: &[u8]) -> String {
+    let digest = sha256_bytes(input);
+    let mut s = String::with_capacity(7 + 64);
+    s.push_str("sha256:");
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
 
 pub const FORBIDDEN_OBSERVER_WRITE_VERBS: [&str; 9] = [
     "create",
@@ -371,6 +479,7 @@ pub struct RenderedManifestBundle {
     pub network_policy_mode: NetworkPolicyMode,
     pub documents: Vec<serde_json::Value>,
     pub recipe_digest: String,
+    pub manifest_digest: String,
     pub execution_authority: bool,
     pub approval_required: bool,
     pub warnings: Vec<String>,
@@ -426,6 +535,8 @@ pub struct LifecycleEventCursor {
     pub lease_until_epoch_s: i64,
     pub coverage_started_at_epoch_s: i64,
     pub coverage_through_at_epoch_s: i64,
+    #[serde(default)]
+    pub last_batch_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -534,7 +645,12 @@ pub fn is_valid_bounded_ipv4_cidr(cidr: &str, min_prefix: u8) -> bool {
     let Ok(addr) = ip_part.parse::<std::net::Ipv4Addr>() else {
         return false;
     };
-    if addr.is_loopback() || addr.is_multicast() || addr.is_unspecified() {
+    if addr.is_loopback()
+        || addr.is_multicast()
+        || addr.is_unspecified()
+        || addr.is_link_local()
+        || addr.is_broadcast()
+    {
         return false;
     }
     let host_bits = 32 - u32::from(prefix);
@@ -544,6 +660,93 @@ pub fn is_valid_bounded_ipv4_cidr(cidr: &str, min_prefix: u8) -> bool {
     }
     let mask = if host_bits == 0 { u32::MAX } else { !((1_u32 << host_bits) - 1) };
     (ip_u32 & mask) == ip_u32
+}
+
+/// Strict RFC-1123 FQDN validation: forbids wildcards, whitespace, control chars, and IP literals.
+#[must_use]
+pub fn is_valid_fqdn(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || host.contains('*') || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    labels.iter().all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 63
+            && bytes.first().is_some_and(|b| b.is_ascii_alphanumeric())
+            && bytes.last().is_some_and(|b| b.is_ascii_alphanumeric())
+            && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    })
+}
+
+/// Strict HTTPS origin validation: forbids userinfo (`@`), paths/queries/fragments, control chars,
+/// and link-local/IMDS (`169.254.0.0/16`) hosts.
+#[must_use]
+pub fn is_valid_https_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    if rest.is_empty()
+        || rest.len() > 260
+        || rest.contains('@')
+        || rest.contains('/')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let (host, port_opt) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    if let Some(p) = port_opt {
+        if p.parse::<u16>().ok().filter(|v| *v >= 1).is_none() {
+            return false;
+        }
+    }
+    if host.starts_with("169.254.") {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return !ip.is_link_local() && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast();
+    }
+    is_valid_fqdn(host)
+}
+
+#[must_use]
+pub fn contains_secret_or_control_chars(value: &str) -> bool {
+    if value.chars().any(char::is_control) {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.contains("bearer ")
+        || lower.contains("-----begin ")
+        || lower.contains("password=")
+        || lower.contains("secret=")
+        || value.contains("eyJ")
+}
+
+fn validate_unique_cidrs(cidrs: &[String], min_prefix: u8) -> Result<(), &'static str> {
+    if cidrs.len() > MAX_CIDRS_PER_LIST {
+        return Err("CIDR list exceeds MAX_CIDRS_PER_LIST");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for cidr in cidrs {
+        if !is_valid_bounded_ipv4_cidr(cidr, min_prefix) {
+            return Err("CIDRs must be bounded unicast non-link-local IPv4 CIDRs");
+        }
+        if !seen.insert(cidr.as_str()) {
+            return Err("duplicate CIDR entry is forbidden");
+        }
+    }
+    Ok(())
 }
 
 impl ObserverInstallationSpec {
@@ -566,8 +769,8 @@ impl ObserverInstallationSpec {
         if !is_pinned_image_digest(&self.image) {
             return Err("observer image must be pinned with an immutable @sha256: digest");
         }
-        if !self.gateway_origin.starts_with("https://") {
-            return Err("gateway_origin must use https://");
+        if !is_valid_https_origin(&self.gateway_origin) {
+            return Err("gateway_origin must be a valid https:// origin without credentials, path, query, or IMDS IP");
         }
         if self.gateway_port == 0 || self.api_port == 0 {
             return Err("gateway_port and api_port must be in 1..=65535");
@@ -618,6 +821,9 @@ impl ObserverInstallationSpec {
         if self.rbac_profile == RbacProfile::NamespaceScopedAllowlist {
             if self.allowed_namespaces.is_empty() {
                 return Err("namespace_scoped_allowlist requires at least one allowed namespace");
+            }
+            if self.allowed_namespaces.len() > MAX_ALLOWED_NAMESPACES {
+                return Err("allowed_namespaces exceeds MAX_ALLOWED_NAMESPACES");
             }
             for ns in &self.allowed_namespaces {
                 if !is_valid_k8s_dns_label(ns) {
@@ -670,9 +876,17 @@ impl ObserverInstallationSpec {
         {
             return Err("gateway destination requires bounded CIDRs, in-cluster peer, or Cilium FQDNs");
         }
-        for cidr in &self.gateway_cidrs {
-            if !is_valid_bounded_ipv4_cidr(cidr, 16) {
-                return Err("gateway_cidrs must be bounded unicast IPv4 CIDRs (/16../32)");
+        validate_unique_cidrs(&self.gateway_cidrs, 16)?;
+        if self.gateway_fqdns.len() > MAX_FQDNS_PER_LIST {
+            return Err("gateway_fqdns exceeds MAX_FQDNS_PER_LIST");
+        }
+        let mut seen_fqdns = std::collections::BTreeSet::new();
+        for fqdn in &self.gateway_fqdns {
+            if !is_valid_fqdn(fqdn) {
+                return Err("gateway_fqdns must contain valid RFC-1123 FQDNs without wildcards");
+            }
+            if !seen_fqdns.insert(fqdn.as_str()) {
+                return Err("duplicate gateway_fqdn entry is forbidden");
             }
         }
         if let Some(ref peer) = self.gateway_peer {
@@ -685,42 +899,15 @@ impl ObserverInstallationSpec {
         {
             return Err("standard_network_policy requires api_cidrs (use cilium_network_policy for kube-apiserver entity egress)");
         }
-        for cidr in &self.api_cidrs {
-            if !is_valid_bounded_ipv4_cidr(cidr, 24) {
-                return Err("api_cidrs must be bounded unicast IPv4 CIDRs (/24../32)");
-            }
-        }
-        for cidr in &self.dns_cidrs {
-            if !is_valid_bounded_ipv4_cidr(cidr, 24) {
-                return Err("dns_cidrs must be bounded unicast IPv4 CIDRs (/24../32)");
-            }
-        }
+        validate_unique_cidrs(&self.api_cidrs, 24)?;
+        validate_unique_cidrs(&self.dns_cidrs, 24)?;
         Ok(())
     }
 
     #[must_use]
     pub fn canonical_recipe_digest_hex(&self) -> String {
-        let port_gw = self.gateway_port.to_string();
-        let port_api = self.api_port.to_string();
-        let fallback = if self.system_fallback_approved { "true" } else { "false" };
-        let allowed_ns = self.allowed_namespaces.join(",");
-        let bytes = crate::canonical_kv_jcs_bytes(&[
-            ("allowed_namespaces", &allowed_ns),
-            ("api_port", &port_api),
-            ("auth_profile", self.auth_profile.as_str()),
-            ("gateway_origin", self.gateway_origin.trim()),
-            ("gateway_port", &port_gw),
-            ("image", self.image.trim()),
-            ("name", self.name.trim()),
-            ("namespace", self.namespace.trim()),
-            ("network_policy_mode", self.network_policy_mode.as_str()),
-            ("placement_profile", self.placement_profile.as_str()),
-            ("rbac_profile", self.rbac_profile.as_str()),
-            ("system_fallback_approved", fallback),
-            ("target_ref", self.target_ref.trim()),
-            ("workload_shape", self.workload_shape.as_str()),
-        ]);
-        format!("fnv1a64:{:016x}", crate::canonical_digest_fnv1a64(&bytes))
+        let canonical = serde_json::to_vec(self).unwrap_or_default();
+        sha256_hex(&canonical)
     }
 }
 
@@ -737,12 +924,27 @@ impl LifecycleEventObservation {
         if !EVENT_API_GROUPS.contains(&self.api_group.as_str()) {
             return Err("event api_group must be '' (core v1) or 'events.k8s.io'");
         }
-        if self.reason.len() > 128 || self.action.len() > 128 {
-            return Err("event reason/action exceeds structured field bound");
+        if self.reason.len() > 128 || self.action.len() > 128 || self.namespace.len() > 63 {
+            return Err("event reason/action/namespace exceeds structured field bound");
+        }
+        for field in [
+            self.observation_id.as_str(),
+            self.event_uid.as_str(),
+            self.object_uid.as_str(),
+            self.object_kind.as_str(),
+            self.namespace.as_str(),
+            self.reason.as_str(),
+            self.event_type.as_str(),
+            self.lifecycle_kind.as_str(),
+            self.action.as_str(),
+        ] {
+            if contains_secret_or_control_chars(field) {
+                return Err("event observation contains forbidden control characters or secret-like markers");
+            }
         }
         let lower_kind = self.object_kind.to_ascii_lowercase();
-        if lower_kind == "secret" || lower_kind == "configmap" {
-            return Err("Secret and ConfigMap object events are excluded by privacy boundary");
+        if FORBIDDEN_EVENT_OBJECT_KINDS.contains(&lower_kind.as_str()) {
+            return Err("Secret, ConfigMap, TokenRequest, and CSR events are excluded by privacy boundary");
         }
         if self.occurrence_count == 0 {
             return Err("occurrence_count must be >= 1");
@@ -866,6 +1068,47 @@ mod tests {
 
         spec.static_secret_opt_in = true;
         assert!(spec.validate().is_ok());
+    }
+
+    #[test]
+    fn redteam_sha256_origin_fqdn_cidr_and_privacy_bounds_hold() {
+        // NIST FIPS 180-4 SHA-256("abc")
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // Reject userinfo, path, query, IMDS link-local, wildcards
+        assert!(!is_valid_https_origin("https://user:pass@gw.internal.local:8443"));
+        assert!(!is_valid_https_origin("https://169.254.169.254:443"));
+        assert!(!is_valid_https_origin("https://gw.internal.local/path"));
+        assert!(!is_valid_fqdn("*.internal.local"));
+        assert!(!is_valid_bounded_ipv4_cidr("169.254.169.0/24", 16));
+
+        // Duplicate CIDR rejected
+        let mut spec = sample_spec();
+        spec.gateway_cidrs = vec![String::from("10.240.10.0/24"), String::from("10.240.10.0/24")];
+        assert!(spec.validate().is_err());
+
+        // Privacy / injection rejection on event observation
+        let bad_obs = LifecycleEventObservation {
+            observation_id: String::from("obs-1"),
+            event_uid: String::from("ev-1"),
+            object_uid: String::from("uid-1"),
+            object_kind: String::from("TokenRequest"),
+            namespace: String::from("payments"),
+            owner_uid: None,
+            reason: String::from("Created"),
+            event_type: String::from("Normal"),
+            lifecycle_kind: String::from("token"),
+            action: String::from("Create"),
+            api_group: String::from("events.k8s.io"),
+            occurred_at_epoch_s: 1000,
+            recorded_at_epoch_s: 1001,
+            occurrence_count: 1,
+        };
+        assert!(bad_obs.validate().is_err());
+        assert!(contains_secret_or_control_chars("Bearer abc123"));
+        assert!(contains_secret_or_control_chars("line1\nline2"));
     }
 }
 

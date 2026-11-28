@@ -14,16 +14,16 @@
 #![deny(clippy::all)]
 
 use fdai_contracts::aks_outbound_connector::{
-    is_pinned_image_digest, is_valid_observer_namespace, AuthProfile, AzureIamAuditFinding,
-    AzureIamAuditReport, AzureIamBindingObservation, CapacityPreflightRequest,
-    CapacityPreflightVerdict, ConnectorEnrollment, EventAckReceipt, IamFindingSeverity,
-    LifecycleEventBatch, LifecycleEventCursor, NetworkPolicyMode, NodeTaint,
+    is_pinned_image_digest, is_valid_observer_namespace, sha256_hex, AuthProfile,
+    AzureIamAuditFinding, AzureIamAuditReport, AzureIamBindingObservation,
+    CapacityPreflightRequest, CapacityPreflightVerdict, ConnectorEnrollment, EventAckReceipt,
+    IamFindingSeverity, LifecycleEventBatch, LifecycleEventCursor, NetworkPolicyMode, NodeTaint,
     ObserverInstallationSpec, PlacementProfile, PodToleration, RbacProfile,
     RenderedManifestBundle, WorkloadShape, AKS_POOL_MODE_LABEL, CLUSTER_SCOPED_INVENTORY_RESOURCES,
     CRITICAL_ADDONS_TAINT_KEY, EVENT_API_GROUPS, EXECUTION_AUTHORITY_ANNOTATION,
     FORBIDDEN_OBSERVER_RESOURCES, FORBIDDEN_OBSERVER_WRITE_VERBS, FORBIDDEN_SYSTEM_PRIORITIES,
-    MANAGED_BY_LABEL, MAX_EVENT_OBSERVATIONS_PER_BATCH, NAMESPACED_INVENTORY_RESOURCES,
-    OBSERVER_FIELD_MANAGER,
+    MANAGED_BY_LABEL, MAX_EVENT_OBSERVATIONS_PER_BATCH, MAX_NODES_PREFLIGHT, MAX_PODS_PREFLIGHT,
+    MAX_TOLERATIONS_PREFLIGHT, NAMESPACED_INVENTORY_RESOURCES, OBSERVER_FIELD_MANAGER,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +33,43 @@ const FORBIDDEN_STANDING_AZURE_ROLES: [&str; 3] = [
     "contributor",
     "user access administrator",
 ];
+
+const ALLOWED_RENDERED_KINDS: [&str; 10] = [
+    "Namespace",
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "Deployment",
+    "StatefulSet",
+    "NetworkPolicy",
+    "CiliumNetworkPolicy",
+];
+
+const FORBIDDEN_BOUND_ROLE_NAMES: [&str; 4] = ["cluster-admin", "admin", "edit", "system:masters"];
+
+#[must_use]
+pub fn is_valid_taint_effect(effect: &str) -> bool {
+    matches!(effect, "NoSchedule" | "NoExecute" | "PreferNoSchedule")
+}
+
+#[must_use]
+pub fn is_valid_toleration_operator(operator: &str) -> bool {
+    matches!(operator, "Equal" | "Exists")
+}
+
+#[must_use]
+pub fn compute_manifest_digest(documents: &[Value]) -> String {
+    let bytes = serde_json::to_vec(documents).unwrap_or_default();
+    sha256_hex(&bytes)
+}
+
+#[must_use]
+pub fn batch_content_digest(batch: &LifecycleEventBatch) -> String {
+    let bytes = serde_json::to_vec(batch).unwrap_or_default();
+    sha256_hex(&bytes)
+}
 
 /// Evaluate Kubernetes taint/toleration semantics for one taint.
 ///
@@ -74,13 +111,32 @@ fn is_system_critical_taint(taint: &NodeTaint) -> bool {
 pub fn evaluate_node_capacity(
     req: &CapacityPreflightRequest,
 ) -> Result<CapacityPreflightVerdict, &'static str> {
+    if req.nodes.len() > MAX_NODES_PREFLIGHT
+        || req.pods.len() > MAX_PODS_PREFLIGHT
+        || req.tolerations.len() > MAX_TOLERATIONS_PREFLIGHT
+    {
+        return Err("capacity preflight input exceeds resource bounds");
+    }
     if req.required.cpu_millicores == 0 || req.required.memory_bytes == 0 {
         return Err("required cpu_millicores and memory_bytes must be > 0");
+    }
+    if req.placement_profile == PlacementProfile::DedicatedOpsPool && req.node_selector.is_empty() {
+        return Err("dedicated_ops_pool preflight requires an explicit non-empty node_selector");
     }
     if req.placement_profile == PlacementProfile::ExplicitSystemFallback
         && !req.system_fallback_approved
     {
         return Err("explicit_system_fallback requires system_fallback_approved=true");
+    }
+    for tol in &req.tolerations {
+        if !is_valid_toleration_operator(&tol.operator) {
+            return Err("invalid PodToleration operator (must be Equal or Exists)");
+        }
+        if let Some(ref eff) = tol.effect {
+            if !eff.is_empty() && !is_valid_taint_effect(eff) {
+                return Err("invalid PodToleration effect");
+            }
+        }
     }
 
     let mut effective_tolerations = req.tolerations.clone();
@@ -120,6 +176,11 @@ pub fn evaluate_node_capacity(
         if !seen_nodes.insert(node.node_name.as_str()) {
             return Err("duplicate node in capacity preflight snapshot");
         }
+        for taint in &node.taints {
+            if taint.key.trim().is_empty() || !is_valid_taint_effect(&taint.effect) {
+                return Err("malformed node taint in capacity preflight snapshot");
+            }
+        }
         let is_user_pool = node.pool_mode.eq_ignore_ascii_case("user")
             || node
                 .labels
@@ -151,7 +212,6 @@ pub fn evaluate_node_capacity(
             }
             continue;
         }
-        // Reject untainted system nodes when DedicatedOpsPool is requested.
         if req.placement_profile == PlacementProfile::DedicatedOpsPool && !is_user_pool {
             continue;
         }
@@ -167,6 +227,7 @@ pub fn evaluate_node_capacity(
     }
 
     let mut consumed: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
+    let mut unassigned_pending_pods = 0_usize;
     for pod in &req.pods {
         if pod.phase == "Succeeded" || pod.phase == "Failed" {
             continue;
@@ -178,6 +239,7 @@ pub fn evaluate_node_capacity(
             if pod.phase == "Running" {
                 return Err("Running Pod missing node_name");
             }
+            unassigned_pending_pods += 1;
             continue;
         };
         if !seen_nodes.contains(assigned.as_str()) {
@@ -187,6 +249,9 @@ pub fn evaluate_node_capacity(
         entry.0 = entry.0.saturating_add(pod.cpu_millicores);
         entry.1 = entry.1.saturating_add(pod.memory_bytes);
         entry.2 = entry.2.saturating_add(1);
+    }
+    if unassigned_pending_pods > 0 {
+        return Err("unassigned Pending pods make point-in-time node headroom ambiguous");
     }
 
     let mut eligible_user_nodes: Vec<String> = Vec::new();
@@ -553,6 +618,20 @@ fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) {
                     "memory": format!("{}Mi", spec.memory_limit_mib)
                 }
             },
+            "livenessProbe": {
+                "exec": { "command": ["fdai-aks-observer", "--self-test"] },
+                "initialDelaySeconds": 15,
+                "periodSeconds": 30,
+                "timeoutSeconds": 5,
+                "failureThreshold": 3
+            },
+            "readinessProbe": {
+                "exec": { "command": ["fdai-aks-observer", "--self-test"] },
+                "initialDelaySeconds": 5,
+                "periodSeconds": 15,
+                "timeoutSeconds": 5,
+                "failureThreshold": 2
+            },
             "volumeMounts": volume_mounts
         }]),
     );
@@ -714,6 +793,11 @@ pub fn render_observer_bundle(
     if spec.rbac_profile == RbacProfile::ClusterWideReadOnly {
         warnings.push(String::from(
             "cluster_wide_read_only grants cluster-wide Pod list; consider namespace_scoped_allowlist to minimize Pod spec plaintext env blast radius",
+        ));
+    }
+    if spec.allowed_namespaces.iter().any(|ns| ns == "kube-system") {
+        warnings.push(String::from(
+            "kube-system namespace included in allowed_namespaces; confirm system namespace metadata exposure is approved",
         ));
     }
 
@@ -975,6 +1059,7 @@ pub fn render_observer_bundle(
     // 6. Egress Network Policy (CiliumNetworkPolicy or Standard NetworkPolicy)
     documents.push(build_network_policy_document(spec, &labels, &ann));
 
+    let manifest_digest = compute_manifest_digest(&documents);
     let bundle = RenderedManifestBundle {
         schema_version: String::from("2.0.0"),
         target_ref: spec.target_ref.clone(),
@@ -985,6 +1070,7 @@ pub fn render_observer_bundle(
         network_policy_mode: spec.network_policy_mode,
         documents,
         recipe_digest: spec.canonical_recipe_digest_hex(),
+        manifest_digest,
         execution_authority: false,
         approval_required: true,
         warnings,
@@ -992,6 +1078,45 @@ pub fn render_observer_bundle(
     };
     verify_rendered_bundle(&bundle, spec)?;
     Ok(bundle)
+}
+
+fn verify_container_pss_restricted(c: &Value) -> Result<(), &'static str> {
+    let image = c.get("image").and_then(Value::as_str).unwrap_or("");
+    if !is_pinned_image_digest(image) {
+        return Err("container image must be @sha256: digest-pinned");
+    }
+    let sc = c
+        .get("securityContext")
+        .and_then(Value::as_object)
+        .ok_or("container missing securityContext")?;
+    if sc.get("privileged").and_then(Value::as_bool) != Some(false)
+        || sc.get("allowPrivilegeEscalation").and_then(Value::as_bool) != Some(false)
+        || sc.get("readOnlyRootFilesystem").and_then(Value::as_bool) != Some(true)
+        || sc.get("runAsNonRoot").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("container violates Pod Security Standard 'restricted'");
+    }
+    let uid = sc.get("runAsUser").and_then(Value::as_u64).unwrap_or(0);
+    if uid == 0 {
+        return Err("container runAsUser must be non-zero");
+    }
+    let drops_all = sc
+        .get("capabilities")
+        .and_then(|cap| cap.get("drop"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.len() == 1 && arr.first().and_then(Value::as_str) == Some("ALL"));
+    if !drops_all {
+        return Err("container must drop ALL Linux capabilities");
+    }
+    let seccomp_ok = sc
+        .get("seccompProfile")
+        .and_then(|s| s.get("type"))
+        .and_then(Value::as_str)
+        == Some("RuntimeDefault");
+    if !seccomp_ok {
+        return Err("container must set seccompProfile.type=RuntimeDefault");
+    }
+    Ok(())
 }
 
 /// Independent fail-closed guard verifying rendered manifests before any apply/GitOps export.
@@ -1005,13 +1130,29 @@ pub fn verify_rendered_bundle(
     if bundle.recipe_digest != spec.canonical_recipe_digest_hex() {
         return Err("bundle recipe_digest does not match canonical spec digest");
     }
+    if bundle.manifest_digest != compute_manifest_digest(&bundle.documents) {
+        return Err("bundle manifest_digest does not match rendered documents SHA-256");
+    }
     if bundle.documents.is_empty() {
         return Err("bundle contains no Kubernetes documents");
     }
 
     let lease_role_name = format!("{}-lease", spec.name);
+    let cluster_meta_role_name = format!("{}-cluster-meta", spec.name);
+    let mut allowed_ns_set: BTreeSet<&str> = BTreeSet::new();
+    allowed_ns_set.insert(spec.namespace.as_str());
+    for ns in &spec.allowed_namespaces {
+        allowed_ns_set.insert(ns.as_str());
+    }
+
+    let mut netpol_count = 0_usize;
+    let mut workload_count = 0_usize;
+
     for doc in &bundle.documents {
         let kind = doc.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !ALLOWED_RENDERED_KINDS.contains(&kind) {
+            return Err("rendered document kind is not in ALLOWED_RENDERED_KINDS");
+        }
         let metadata = doc.get("metadata").and_then(Value::as_object);
         let Some(meta) = metadata else {
             return Err("document missing metadata");
@@ -1024,6 +1165,19 @@ pub fn verify_rendered_bundle(
         if auth_flag != Some("false") {
             return Err("every rendered document must annotate fdai.dev/execution-authority=false");
         }
+
+        // Enforce strict namespace isolation on all namespaced documents.
+        if !matches!(kind, "Namespace" | "ClusterRole" | "ClusterRoleBinding") {
+            let doc_ns = meta.get("namespace").and_then(Value::as_str).unwrap_or("");
+            if matches!(kind, "Role" | "RoleBinding") {
+                if !allowed_ns_set.contains(doc_ns) {
+                    return Err("Role/RoleBinding targets a namespace outside observer allowlist");
+                }
+            } else if doc_ns != spec.namespace {
+                return Err("observer workload/SA/policy must live exclusively in spec.namespace");
+            }
+        }
+
         if kind == "Namespace" {
             let ns_name = meta.get("name").and_then(Value::as_str).unwrap_or("");
             if !is_valid_observer_namespace(ns_name) {
@@ -1038,6 +1192,38 @@ pub fn verify_rendered_bundle(
                 return Err("Namespace must enforce Pod Security Standard 'restricted'");
             }
         }
+
+        if kind == "RoleBinding" || kind == "ClusterRoleBinding" {
+            let role_ref = doc
+                .get("roleRef")
+                .and_then(Value::as_object)
+                .ok_or("RBAC binding missing roleRef")?;
+            let bound_role = role_ref.get("name").and_then(Value::as_str).unwrap_or("");
+            if FORBIDDEN_BOUND_ROLE_NAMES.contains(&bound_role) {
+                return Err("RBAC binding must never bind cluster-admin/admin/edit/system:masters");
+            }
+            let expected_role_ok = bound_role == spec.name
+                || bound_role == lease_role_name
+                || bound_role == cluster_meta_role_name;
+            if !expected_role_ok {
+                return Err("RBAC binding references an unexpected role name");
+            }
+            let subjects = doc
+                .get("subjects")
+                .and_then(Value::as_array)
+                .ok_or("RBAC binding missing subjects")?;
+            if subjects.len() != 1 {
+                return Err("RBAC binding must bind exactly one observer ServiceAccount");
+            }
+            let subj = &subjects[0];
+            if subj.get("kind").and_then(Value::as_str) != Some("ServiceAccount")
+                || subj.get("name").and_then(Value::as_str) != Some(spec.name.as_str())
+                || subj.get("namespace").and_then(Value::as_str) != Some(spec.namespace.as_str())
+            {
+                return Err("RBAC binding subject does not match the exact observer ServiceAccount");
+            }
+        }
+
         if kind == "ClusterRole" || kind == "Role" {
             let role_name = meta.get("name").and_then(Value::as_str).unwrap_or("");
             let is_observer_lease_role = kind == "Role"
@@ -1047,6 +1233,10 @@ pub fn verify_rendered_bundle(
                 return Err("RBAC role missing rules array");
             };
             for rule in rules {
+                let api_groups = rule
+                    .get("apiGroups")
+                    .and_then(Value::as_array)
+                    .ok_or("RBAC rule missing apiGroups")?;
                 let resources = rule
                     .get("resources")
                     .and_then(Value::as_array)
@@ -1055,10 +1245,17 @@ pub fn verify_rendered_bundle(
                     .get("verbs")
                     .and_then(Value::as_array)
                     .ok_or("RBAC rule missing verbs")?;
+                for g in api_groups {
+                    if g.as_str() == Some("*") {
+                        return Err("RBAC wildcard apiGroup '*' is forbidden");
+                    }
+                }
                 for r in resources {
                     let r_str = r.as_str().ok_or("RBAC resource must be a string")?;
                     if FORBIDDEN_OBSERVER_RESOURCES.contains(&r_str) {
-                        return Err("RBAC grants forbidden resource (secrets/configmaps/exec/wildcard)");
+                        return Err(
+                            "RBAC grants forbidden resource (secrets/configmaps/exec/wildcard)",
+                        );
                     }
                     if kind == "ClusterRole"
                         && spec.rbac_profile == RbacProfile::NamespaceScopedAllowlist
@@ -1069,23 +1266,89 @@ pub fn verify_rendered_bundle(
                         );
                     }
                 }
-                for v in verbs {
-                    let v_str = v.as_str().ok_or("RBAC verb must be a string")?;
-                    if is_observer_lease_role {
-                        let is_lease_only = resources.len() == 1
-                            && resources.first().and_then(Value::as_str) == Some("leases");
-                        if !is_lease_only || !matches!(v_str, "get" | "create" | "update") {
-                            return Err("leader-election Role may only access coordination leases");
+                if is_observer_lease_role {
+                    let group_ok = api_groups.len() == 1
+                        && api_groups.first().and_then(Value::as_str)
+                            == Some("coordination.k8s.io");
+                    let res_ok = resources.len() == 1
+                        && resources.first().and_then(Value::as_str) == Some("leases");
+                    if !group_ok || !res_ok {
+                        return Err(
+                            "leader-election Role may only access coordination.k8s.io leases",
+                        );
+                    }
+                    let mut has_mutating_existing = false;
+                    for v in verbs {
+                        let v_str = v.as_str().ok_or("RBAC verb must be a string")?;
+                        if !matches!(v_str, "get" | "create" | "update") {
+                            return Err("leader-election Role verb must be get/create/update");
                         }
-                    } else if FORBIDDEN_OBSERVER_WRITE_VERBS.contains(&v_str)
-                        || !matches!(v_str, "get" | "list" | "watch")
-                    {
-                        return Err("observer RBAC must remain strictly read-only (get/list/watch)");
+                        if matches!(v_str, "get" | "update") {
+                            has_mutating_existing = true;
+                        }
+                    }
+                    if has_mutating_existing {
+                        let rn_ok = rule
+                            .get("resourceNames")
+                            .and_then(Value::as_array)
+                            .is_some_and(|arr| {
+                                arr.len() == 1
+                                    && arr.first().and_then(Value::as_str)
+                                        == Some(spec.name.as_str())
+                            });
+                        if !rn_ok {
+                            return Err(
+                                "leader-election get/update must pin resourceNames to observer name",
+                            );
+                        }
+                    }
+                } else {
+                    for v in verbs {
+                        let v_str = v.as_str().ok_or("RBAC verb must be a string")?;
+                        if FORBIDDEN_OBSERVER_WRITE_VERBS.contains(&v_str)
+                            || !matches!(v_str, "get" | "list" | "watch")
+                        {
+                            return Err(
+                                "observer RBAC must remain strictly read-only (get/list/watch)",
+                            );
+                        }
                     }
                 }
             }
         }
+
+        if kind == "NetworkPolicy" || kind == "CiliumNetworkPolicy" {
+            netpol_count += 1;
+            let net_spec = doc
+                .get("spec")
+                .and_then(Value::as_object)
+                .ok_or("network policy missing spec")?;
+            let ingress_empty = net_spec
+                .get("ingress")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty);
+            if !ingress_empty {
+                return Err("observer network policy must deny all ingress (ingress: [])");
+            }
+            let egress_arr = net_spec
+                .get("egress")
+                .and_then(Value::as_array)
+                .ok_or("observer network policy missing egress rules")?;
+            if egress_arr.is_empty() {
+                return Err("observer network policy must declare bounded egress rules");
+            }
+            let egress_text = Value::Array(egress_arr.clone()).to_string();
+            if egress_text.contains("\"0.0.0.0/0\"")
+                || egress_text.contains("\"::/0\"")
+                || egress_text.contains("\"world\"")
+                || egress_text.contains("\"all\"")
+            {
+                return Err("observer network policy forbids wildcard egress (0.0.0.0/0, ::/0, world, all)");
+            }
+        }
+
         if kind == "Deployment" || kind == "StatefulSet" {
+            workload_count += 1;
             let pod_spec = doc
                 .get("spec")
                 .and_then(|s| s.get("template"))
@@ -1103,6 +1366,21 @@ pub fn verify_rendered_bundle(
                 != Some(false)
             {
                 return Err("workload must disable automountServiceAccountToken");
+            }
+            let pod_sc = pod_spec
+                .get("securityContext")
+                .and_then(Value::as_object)
+                .ok_or("pod template missing securityContext")?;
+            let pod_uid = pod_sc.get("runAsUser").and_then(Value::as_u64).unwrap_or(0);
+            if pod_sc.get("runAsNonRoot").and_then(Value::as_bool) != Some(true)
+                || pod_uid == 0
+                || pod_sc
+                    .get("seccompProfile")
+                    .and_then(|s| s.get("type"))
+                    .and_then(Value::as_str)
+                    != Some("RuntimeDefault")
+            {
+                return Err("pod securityContext must enforce runAsNonRoot, non-zero runAsUser, and RuntimeDefault seccomp");
             }
             if let Some(pc) = pod_spec.get("priorityClassName").and_then(Value::as_str) {
                 if FORBIDDEN_SYSTEM_PRIORITIES.contains(&pc) {
@@ -1125,6 +1403,28 @@ pub fn verify_rendered_bundle(
                     "CriticalAddonsOnly toleration detected without approved explicit_system_fallback",
                 );
             }
+            if let Some(ephem) = pod_spec.get("ephemeralContainers").and_then(Value::as_array) {
+                if !ephem.is_empty() {
+                    return Err("ephemeralContainers are forbidden in observer workload");
+                }
+            }
+            if let Some(inits) = pod_spec.get("initContainers").and_then(Value::as_array) {
+                for init_c in inits {
+                    verify_container_pss_restricted(init_c)?;
+                }
+            }
+            if let Some(vols) = pod_spec.get("volumes").and_then(Value::as_array) {
+                for v in vols {
+                    if v.get("hostPath").is_some() {
+                        return Err("hostPath volumes are forbidden in observer workload");
+                    }
+                    if let Some(empty_dir) = v.get("emptyDir").and_then(Value::as_object) {
+                        if empty_dir.get("sizeLimit").and_then(Value::as_str).is_none() {
+                            return Err("emptyDir volumes must declare an explicit sizeLimit");
+                        }
+                    }
+                }
+            }
             let containers = pod_spec
                 .get("containers")
                 .and_then(Value::as_array)
@@ -1133,23 +1433,16 @@ pub fn verify_rendered_bundle(
                 return Err("workload must define at least one container");
             }
             for c in containers {
-                let image = c.get("image").and_then(Value::as_str).unwrap_or("");
-                if !is_pinned_image_digest(image) {
-                    return Err("container image must be @sha256: digest-pinned");
-                }
-                let sc = c
-                    .get("securityContext")
-                    .and_then(Value::as_object)
-                    .ok_or("container missing securityContext")?;
-                if sc.get("privileged").and_then(Value::as_bool) != Some(false)
-                    || sc.get("allowPrivilegeEscalation").and_then(Value::as_bool) != Some(false)
-                    || sc.get("readOnlyRootFilesystem").and_then(Value::as_bool) != Some(true)
-                    || sc.get("runAsNonRoot").and_then(Value::as_bool) != Some(true)
-                {
-                    return Err("container violates Pod Security Standard 'restricted'");
-                }
+                verify_container_pss_restricted(c)?;
             }
         }
+    }
+
+    if netpol_count != 1 {
+        return Err("bundle must contain exactly one NetworkPolicy or CiliumNetworkPolicy");
+    }
+    if workload_count != 1 {
+        return Err("bundle must contain exactly one observer Deployment or StatefulSet");
     }
     Ok(())
 }
@@ -1181,15 +1474,19 @@ pub fn audit_azure_iam_posture(bindings: &[AzureIamBindingObservation]) -> Azure
             });
         }
 
-        if b.standing && is_prod && role_lower == "azure kubernetes service rbac cluster admin" {
+        if b.standing
+            && (role_lower == "azure kubernetes service cluster admin role"
+                || (is_prod && role_lower == "azure kubernetes service rbac cluster admin"))
+        {
             findings.push(AzureIamAuditFinding {
                 code: String::from("IAM-AKS-STANDING-CLUSTER-ADMIN"),
                 severity: IamFindingSeverity::Critical,
                 principal_label: b.principal_label.clone(),
                 role_name: b.role_name.clone(),
                 scope: b.scope.clone(),
-                message: String::from(
-                    "Standing AKS RBAC Cluster Admin on a production target creates full-cluster blast radius",
+                message: format!(
+                    "Standing '{}' creates full-cluster blast radius or admin-kubeconfig bypass",
+                    b.role_name
                 ),
                 remediation: String::from(
                     "Use GitOps PR (Flux/ArgoCD) for observer installation or time-bounded Entra PIM for break-glass bootstrap",
@@ -1199,6 +1496,42 @@ pub fn audit_azure_iam_posture(bindings: &[AzureIamBindingObservation]) -> Azure
 
         for action in &b.actions {
             let act_lower = action.to_ascii_lowercase();
+            if act_lower == "*"
+                || act_lower == "microsoft.containerservice/*"
+                || act_lower == "microsoft.containerservice/managedclusters/*"
+            {
+                findings.push(AzureIamAuditFinding {
+                    code: String::from("IAM-AKS-WILDCARD-ACTION"),
+                    severity: IamFindingSeverity::Critical,
+                    principal_label: b.principal_label.clone(),
+                    role_name: b.role_name.clone(),
+                    scope: b.scope.clone(),
+                    message: format!(
+                        "Wildcard action '{}' implicitly grants runCommand and cluster admin credentials",
+                        action
+                    ),
+                    remediation: String::from(
+                        "Replace wildcard ContainerService action with explicit minimal read actions",
+                    ),
+                });
+            }
+            if act_lower
+                == "microsoft.containerservice/managedclusters/listclusteradmincredential/action"
+            {
+                findings.push(AzureIamAuditFinding {
+                    code: String::from("IAM-AKS-ADMIN-CREDENTIAL-ACTION"),
+                    severity: IamFindingSeverity::Critical,
+                    principal_label: b.principal_label.clone(),
+                    role_name: b.role_name.clone(),
+                    scope: b.scope.clone(),
+                    message: String::from(
+                        "listClusterAdminCredential/action grants cluster-admin certificate bypass",
+                    ),
+                    remediation: String::from(
+                        "Disable AKS local accounts and remove listClusterAdminCredential/action",
+                    ),
+                });
+            }
             if act_lower.ends_with("/listkeys/action") || act_lower.ends_with("/listsecrets/action")
             {
                 findings.push(AzureIamAuditFinding {
@@ -1296,9 +1629,21 @@ pub fn admit_event_batch(
         return Err("future observation timestamp rejected");
     }
 
-    // Validate privacy boundary & namespace allowlist for every observation.
+    let mut seen_obs_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut seen_event_uids: BTreeSet<&str> = BTreeSet::new();
     for obs in &batch.observations {
         obs.validate()?;
+        if !seen_obs_ids.insert(obs.observation_id.as_str()) {
+            return Err("duplicate observation_id within single event batch");
+        }
+        if !seen_event_uids.insert(obs.event_uid.as_str()) {
+            return Err("duplicate event_uid within single event batch");
+        }
+        if obs.occurred_at_epoch_s > obs.recorded_at_epoch_s + 60
+            || obs.recorded_at_epoch_s > now_epoch_s + 60
+        {
+            return Err("observation timestamp causality or future clock bound violated");
+        }
         if !enrollment.allowed_namespaces.is_empty()
             && !obs.namespace.is_empty()
             && !enrollment
@@ -1310,11 +1655,16 @@ pub fn admit_event_batch(
         }
     }
 
-    // Idempotent duplicate detection for lost-response retries.
-    if batch.expected_sequence + 1 == cursor.sequence
+    let incoming_digest = batch_content_digest(batch);
+
+    // Content-bound idempotent duplicate detection for lost-response retries.
+    if batch.expected_sequence.checked_add(1) == Some(cursor.sequence)
         && batch.next_resume_token == cursor.resume_token
         && batch.coverage_through_at_epoch_s == cursor.coverage_through_at_epoch_s
     {
+        if cursor.last_batch_digest.as_deref() != Some(incoming_digest.as_str()) {
+            return Err("same-sequence different-content replay rejected");
+        }
         return Ok((
             cursor.clone(),
             EventAckReceipt {
@@ -1327,6 +1677,13 @@ pub fn admit_event_batch(
                 execution_authority: false,
             },
         ));
+    }
+
+    // Active cursor lease ownership is required for every non-duplicate write.
+    if cursor.lease_holder.as_deref() != Some(principal_ref)
+        || cursor.lease_until_epoch_s <= now_epoch_s
+    {
+        return Err("active cursor lease held by caller is required before submitting events");
     }
 
     if batch.expected_sequence != cursor.sequence {
@@ -1350,6 +1707,7 @@ pub fn admit_event_batch(
             cursor.coverage_started_at_epoch_s
         },
         coverage_through_at_epoch_s: batch.coverage_through_at_epoch_s,
+        last_batch_digest: Some(incoming_digest),
     };
 
     Ok((
@@ -1653,6 +2011,7 @@ mod tests {
             lease_until_epoch_s: 2_060,
             coverage_started_at_epoch_s: 0,
             coverage_through_at_epoch_s: 0,
+            last_batch_digest: None,
         };
         let batch = LifecycleEventBatch {
             cluster_ref: enrollment.cluster_ref.clone(),
@@ -1703,6 +2062,99 @@ mod tests {
         .map_err(String::from)?;
         assert_eq!(retry_cursor.sequence, 1);
         assert!(retry_ack.idempotent_duplicate);
+
+        // Same-sequence DIFFERENT-content replay must be rejected (RT-07)
+        let mut tampered_retry = batch.clone();
+        tampered_retry.observations[0].reason = String::from("TamperedReason");
+        assert!(admit_event_batch(
+            &enrollment,
+            "entra:tenant-1:client-2",
+            &next_cursor,
+            &tampered_retry,
+            2_016,
+        )
+        .is_err());
+
+        // Submitting new sequence without active lease must be rejected (RT-08)
+        let mut next_batch = batch.clone();
+        next_batch.expected_sequence = 1;
+        next_batch.next_resume_token = Some(String::from("rv-190508"));
+        assert!(admit_event_batch(
+            &enrollment,
+            "entra:tenant-1:client-2",
+            &next_cursor,
+            &next_batch,
+            2_017,
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn redteam_guard_blocks_cluster_admin_binding_hostpath_init_and_wildcard_egress(
+    ) -> Result<(), String> {
+        let spec = base_spec();
+        let clean = render_observer_bundle(&spec).map_err(String::from)?;
+        assert!(clean.manifest_digest.starts_with("sha256:"));
+        assert!(clean.recipe_digest.starts_with("sha256:"));
+
+        // RT-02: cluster-admin ClusterRoleBinding injection (even with recomputed manifest_digest)
+        let mut bad_binding = clean.clone();
+        bad_binding.documents.push(json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {
+                "name": "evil-bind",
+                "annotations": { EXECUTION_AUTHORITY_ANNOTATION: "false" }
+            },
+            "roleRef": { "apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin" },
+            "subjects": [{ "kind": "ServiceAccount", "name": spec.name, "namespace": spec.namespace }]
+        }));
+        bad_binding.manifest_digest = compute_manifest_digest(&bad_binding.documents);
+        assert!(verify_rendered_bundle(&bad_binding, &spec).is_err());
+
+        // RT-03: hostPath volume injection
+        let mut bad_vol = clean.clone();
+        for doc in &mut bad_vol.documents {
+            if doc.get("kind").and_then(Value::as_str) == Some("Deployment") {
+                if let Some(vols) = doc
+                    .pointer_mut("/spec/template/spec/volumes")
+                    .and_then(Value::as_array_mut)
+                {
+                    vols.push(json!({ "name": "host-root", "hostPath": { "path": "/" } }));
+                }
+            }
+        }
+        bad_vol.manifest_digest = compute_manifest_digest(&bad_vol.documents);
+        assert!(verify_rendered_bundle(&bad_vol, &spec).is_err());
+
+        // RT-04: deleting NetworkPolicy fails verification
+        let mut no_netpol = clean.clone();
+        no_netpol
+            .documents
+            .retain(|d| d.get("kind").and_then(Value::as_str) != Some("CiliumNetworkPolicy"));
+        no_netpol.manifest_digest = compute_manifest_digest(&no_netpol.documents);
+        assert!(verify_rendered_bundle(&no_netpol, &spec).is_err());
+
+        // RT-10: wildcard ContainerService + AKS Cluster Admin Role + listClusterAdminCredential
+        let iam_report = audit_azure_iam_posture(&[AzureIamBindingObservation {
+            principal_id: String::from("sp-x"),
+            principal_label: String::from("ci-runner"),
+            role_name: String::from("Azure Kubernetes Service Cluster Admin Role"),
+            scope: String::from("/subscriptions/sub-1"),
+            actions: vec![
+                String::from("Microsoft.ContainerService/*"),
+                String::from(
+                    "Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action",
+                ),
+            ],
+            standing: true,
+            environment: String::from("dev"),
+            outbound_connector_only: true,
+            explicit_run_command_pin: false,
+        }]);
+        assert!(!iam_report.compliant);
+        assert_eq!(iam_report.critical_count, 3);
         Ok(())
     }
 }
