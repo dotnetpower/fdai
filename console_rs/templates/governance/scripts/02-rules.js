@@ -708,6 +708,114 @@
       return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : "";
     }
 
+    function renderObservationEvidenceList(findEl, obsEv, opts) {
+      if (!findEl) return false;
+      if (!obsEv || typeof obsEv !== "object") return false;
+      const tier = String(obsEv.observability_tier || "");
+      const agent = hActor(obsEv.observed_by_agent || "fdai.pantheon.huginn");
+      const sum = obsEv.summary || {};
+      const matched = Array.isArray(obsEv.matched_resources) ? obsEv.matched_resources : [];
+      const tierLabelMap = {
+        auto_observed: "에이전트 자동 관측 완료",
+        partially_observed: "리소스 식별 · 일부 속성 관측 대기",
+        unobservable_manual: "자동 관측 불가 · 최소 확인 인터뷰 대상",
+        not_in_scope: "구독 내 해당 리소스 없음"
+      };
+      const tierToneMap = {
+        auto_observed: Number(sum.violated_count || 0) > 0 ? "sec" : "live",
+        partially_observed: "human",
+        unobservable_manual: "human",
+        not_in_scope: "neutral"
+      };
+      const headerLi = mkEl("li", { className: "gov-timeline-item" });
+      const headRow = mkEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" });
+      headRow.appendChild(mkEl("strong", null, `${agent} · ${tierLabelMap[tier] || "관측 결과"}`));
+      headRow.appendChild(mkStatusInline(tierToneMap[tier] || "neutral", `대상 ${Number(sum.matched_total || matched.length)}개`));
+      headerLi.appendChild(headRow);
+      const checkedTxt = obsEv.last_checked_at ? `최근 확인 ${hTimestamp(obsEv.last_checked_at)}` : "인벤토리 스냅샷 기준";
+      headerLi.appendChild(mkEl(
+        "span",
+        { className: "cell-muted" },
+        `위반 ${Number(sum.violated_count || 0)}건 · 준수 ${Number(sum.compliant_count || 0)}건 · 보류 ${Number(sum.abstained_count || 0)}건 · ${checkedTxt}`
+      ));
+      if (opts && opts.ruleId && isGovernanceLiveMode()) {
+        const verifyBtn = mkEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm",
+          style: "margin-top:6px;align-self:flex-start"
+        }, "에이전트 재확인 요청");
+        const verifyFb = mkEl("span", { className: "cell-muted", style: "font-size:12px;margin-top:4px", hidden: true });
+        verifyBtn.addEventListener("click", async () => {
+          verifyBtn.disabled = true;
+          verifyFb.hidden = false;
+          verifyFb.textContent = "에이전트 관측 재확인 요청을 기록하는 중...";
+          try {
+            const headers = { "Idempotency-Key": `gov-rule-verify-${Date.now()}` };
+            if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
+              Object.assign(headers, window.fdaiV4Live.getAuthHeaders() || {});
+            }
+            const resp = await fetch(`/api/v4/governance/rules/${encodeURIComponent(opts.ruleId)}/request-verify`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers
+            });
+            const body = await resp.json().catch(() => ({}));
+            if (resp.status === 401) {
+              verifyFb.textContent = "인증이 필요합니다. 운영자 토큰 또는 로그인 세션을 확인하세요.";
+            } else if (resp.ok && body.persisted) {
+              verifyFb.textContent = `${hActor(body.data?.request?.assigned_agent || obsEv.observed_by_agent)} 관측 재확인 큐에 등록되었습니다 (조회 전용).`;
+            } else {
+              verifyFb.textContent = String(body?.error?.message || "에이전트 재확인 요청 기록에 실패했습니다.");
+            }
+          } catch (_err) {
+            verifyFb.textContent = "네트워크 오류로 재확인 요청을 보내지 못했습니다.";
+          } finally {
+            verifyBtn.disabled = false;
+          }
+        });
+        headerLi.appendChild(verifyBtn);
+        headerLi.appendChild(verifyFb);
+      }
+      findEl.appendChild(headerLi);
+
+      if (matched.length) {
+        const verdictLabel = {
+          violated: ["sec", "위반"],
+          compliant: ["live", "준수"],
+          abstained: ["sre", "보류"],
+          observed: ["neutral", "관측됨"],
+          candidate: ["human", "확인 후보"]
+        };
+        matched.forEach((m) => {
+          const li = mkEl("li", { className: "gov-timeline-item" });
+          const top = mkEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" });
+          const link = mkEl("a", {
+            href: m.ontology_link || `/governance/ontology?item=${encodeURIComponent(m.resource_id || "")}`,
+            className: "gov-source-link",
+            style: "font-weight:600;font-size:12.5px"
+          }, String(m.name || m.resource_id || "—"));
+          top.appendChild(link);
+          const vMeta = verdictLabel[m.verdict] || ["neutral", String(m.verdict || "관측")];
+          top.appendChild(mkStatusInline(vMeta[0], vMeta[1]));
+          li.appendChild(top);
+          const metaParts = [hResourceType(m.resource_type || ""), m.resource_group || "", m.reason_ko || ""].filter(Boolean);
+          li.appendChild(mkEl("span", { className: "cell-muted" }, metaParts.join(" · ")));
+          findEl.appendChild(li);
+        });
+        if (obsEv.truncated) {
+          const moreLi = mkEl("li", { className: "gov-timeline-item" });
+          moreLi.appendChild(mkEl("span", { className: "cell-muted" }, `외 추가 관련 리소스 ${Math.max(0, Number(sum.matched_total || 0) - matched.length)}개는 온톨로지 그래프에서 전체 확인할 수 있습니다.`));
+          findEl.appendChild(moreLi);
+        }
+      } else if (tier === "not_in_scope") {
+        const li = mkEl("li", { className: "gov-timeline-item" });
+        li.appendChild(mkEl("strong", null, "구독 인벤토리 매칭 리소스 0개"));
+        li.appendChild(mkEl("span", { className: "cell-muted" }, "현재 연결된 구독에 해당 리소스 유형이 없어 별도 조치·인터뷰가 필요하지 않습니다."));
+        findEl.appendChild(li);
+      }
+      return true;
+    }
+
     function renderInspectorRule(rule) {
       if (!rule) return;
       selectedRuleId = rule.id;
@@ -911,6 +1019,8 @@
             li.appendChild(mkEl("span", { className: "cell-muted" }, String(f.meta || "")));
             findEl.appendChild(li);
           });
+        } else if (rule.observationEvidence && renderObservationEvidenceList(findEl, rule.observationEvidence, { ruleId: rule.id })) {
+          // Rendered real agent observation & matched ontology resources
         } else if (bo && bo.evaluated) {
           const li0 = mkEl("li", { className: "gov-timeline-item" });
           li0.appendChild(mkEl("strong", null, `실DB 기준선 평가 집계 (${bo.total_evaluated}건)`));
@@ -989,7 +1099,11 @@
 
       const ivCard = document.getElementById("inspAssessmentInterviewCard");
       if (ivCard) {
-        const showInterview = Boolean(ctrl.isCsaAssessment && Array.isArray(ctrl.choices) && ctrl.choices.length);
+        const ivReq = ctrl.interviewRequest || null;
+        const effectiveChoices = (Array.isArray(ctrl.choices) && ctrl.choices.length)
+          ? ctrl.choices
+          : (Array.isArray(ivReq?.choices) ? ivReq.choices : []);
+        const showInterview = Boolean((ctrl.isCsaAssessment || ivReq || ctrl.interview) && effectiveChoices.length);
         ivCard.hidden = !showInterview;
         if (showInterview) {
           const ivBadge = document.getElementById("inspInterviewStatusBadge");
@@ -1003,19 +1117,20 @@
           setBadgeEl(
             ivBadge,
             ctrl.interview ? "live" : (ctrl.assessmentState === "auto_violated" ? "sec" : "human"),
-            ctrl.interview ? "인터뷰 응답 저장됨" : "인터뷰 필요 (미식별)",
+            ctrl.interview ? "인터뷰 응답 저장됨" : "최소 확인 인터뷰 요청",
             true
           );
           if (ivGuide) {
-            ivGuide.textContent = `${dispGuidance || "미식별 항목을 확인해 선택하세요."} (담당: ${ctrl.ownerSlot || "governance-owner"} · 주기 ${ctrl.cadenceDays || 90}일)`;
+            const reasonPrefix = ivReq?.reason_unobservable_ko ? `${ivReq.reason_unobservable_ko} ` : "";
+            ivGuide.textContent = `${reasonPrefix}${dispGuidance || "관측 불가 항목을 확인해 선택하세요."} (담당: ${ctrl.ownerSlot || "governance-owner"} · 주기 ${ctrl.cadenceDays || 90}일)`;
           }
           if (ivChoicesEl) {
             clearEl(ivChoicesEl);
             const inputType = ctrl.questionType === "singleSelect" ? "radio" : "checkbox";
             const groupName = `csa_iv_${ctrl.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-            ctrl.choices.forEach((ch) => {
+            effectiveChoices.forEach((ch) => {
               const lbl = mkEl("label", {
-                style: "display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-bg);font-size:12.5px;line-height:1.45;cursor:pointer"
+                style: "display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--cs-hairline);border-radius:3px;background:var(--cs-bg);font-size:12.5px;line-height:1.45;cursor:pointer"
               });
               const inp = mkEl("input", {
                 type: inputType,
@@ -1049,12 +1164,17 @@
               ivSaveBtn.disabled = true;
               try {
                 const idemKey = `gov-iv-${String(ctrl.assessmentKey || fwKey).replace(/[^a-zA-Z0-9_-]/g, "")}-${String(ctrl.id || "").replace(/[^a-zA-Z0-9:_-]/g, "")}-${Date.now()}`;
+                const headers = {
+                  "Content-Type": "application/json",
+                  "Idempotency-Key": idemKey
+                };
+                if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
+                  Object.assign(headers, window.fdaiV4Live.getAuthHeaders() || {});
+                }
                 const resp = await fetch("/api/v4/governance/assessments/interviews", {
                   method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": idemKey
-                  },
+                  credentials: "same-origin",
+                  headers,
                   body: JSON.stringify({
                     assessment_key: ctrl.assessmentKey || fwKey.replace(/^fw-/, ""),
                     control_id: ctrl.id,
@@ -1066,6 +1186,7 @@
                 const body = await resp.json().catch(() => ({}));
                 if (resp.ok && body.persisted) {
                   ctrl.interview = body.data?.response || { selected_choices: selected, note: noteVal };
+                  if (ctrl.interviewRequest) ctrl.interviewRequest.status = "answered";
                   ctrl.assessmentState = "operator_interviewed";
                   ctrl.status = "인터뷰 응답 완료";
                   ctrl.tone = "live";
@@ -1096,7 +1217,7 @@
           }
           if (ivAskBtn) {
             ivAskBtn.onclick = () => {
-              const optLines = (ctrl.choices || []).map((ch, idx) => `${idx + 1}. [${ch.code}] ${ch.title_ko || ch.title_en}`);
+              const optLines = effectiveChoices.map((ch, idx) => `${idx + 1}. [${ch.code}] ${ch.title_ko || ch.title_en}`);
               const prompt = [
                 `[평가 문항 에이전트 인터뷰 — ${ctrl.id}]`,
                 `평가: ${fwKey.replace(/^fw-/, "").toUpperCase()} / 영역: ${dispDomain}`,
@@ -1116,7 +1237,7 @@
         }
       }
 
-      set("inspCiteTitle", "6. 연결된 탐지 규칙 · 기준 평가 결과");
+      set("inspCiteTitle", "6. 연결된 탐지 규칙 · 에이전트 관측 리소스");
       const citeEl = document.getElementById("inspRuleCitations");
       if (citeEl) {
         clearEl(citeEl);
@@ -1131,10 +1252,12 @@
       const findEl = document.getElementById("inspRuleFindings");
       if (findEl) {
         clearEl(findEl);
-        const li = mkEl("li", { className: "gov-timeline-item" });
-        li.appendChild(mkEl("strong", null, "기준 평가 결과"));
-        li.appendChild(mkEl("span", { className: "cell-muted" }, `${ctrl.status} · 미측정 항목은 0으로 대체하지 않습니다.`));
-        findEl.appendChild(li);
+        if (!ctrl.observationEvidence || !renderObservationEvidenceList(findEl, ctrl.observationEvidence, null)) {
+          const li = mkEl("li", { className: "gov-timeline-item" });
+          li.appendChild(mkEl("strong", null, "기준 평가 결과"));
+          li.appendChild(mkEl("span", { className: "cell-muted" }, `${ctrl.status} · 미측정 항목은 0으로 대체하지 않습니다.`));
+          findEl.appendChild(li);
+        }
       }
     }
 
@@ -1202,7 +1325,7 @@
         "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 보안 규칙 전용 (미측정)"
           : `탐지 규칙 카탈로그 · 보안 규칙 전용 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 철통방어 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 16종)`
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 16종)`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -1272,6 +1395,7 @@
         };
         subId.appendChild(document.createTextNode(`${humanRuleSub(r.id, r.resLabel)} · ${r.source}`));
         const bo = r.baselineOutcomes || null;
+        const oe = r.observationEvidence || null;
         if (bo && bo.evaluated) {
           subId.appendChild(document.createTextNode(" · "));
           if (bo.violated > 0) {
@@ -1281,6 +1405,9 @@
           } else {
             subId.appendChild(mkEl("span", { style: "color:var(--sig-sre-text);font-weight:600" }, `보류 ${bo.abstained}`));
           }
+        } else if (oe && oe.summary && Number(oe.summary.matched_total || 0) > 0) {
+          subId.appendChild(document.createTextNode(" · "));
+          subId.appendChild(mkEl("span", { style: "color:var(--sig-sre-text);font-weight:600" }, `확인 리소스 ${oe.summary.matched_total}개`));
         }
         tdTitle.appendChild(subId);
         tr.appendChild(tdTitle);

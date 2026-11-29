@@ -55,9 +55,12 @@
         const formatSpec = (entry) => {
           if (!entry || !entry.family) return null;
           const pub = String(entry.publisher || "unknown").toLowerCase();
+          const tag = entry.catalog_status === "registered"
+            ? " (등록됨)"
+            : (entry.catalog_status === "approved-catalog" ? " (승인 카탈로그)" : "");
           return {
             value: `${pub}:${entry.family}`,
-            label: `${entry.publisher || "Unknown"} · ${entry.family}`
+            label: `${entry.publisher || "Unknown"} · ${entry.family}${tag}`
           };
         };
         const buildT2Opts = (candList, activeEntry, emptyLabel, allowEmpty, savedValue) => {
@@ -154,10 +157,58 @@
             });
             const tdStatus = document.createElement("td");
             const b = document.createElement("span");
-            const active = cap.status === "resolved";
-            setBadgeElement(b, active ? "live" : "neutral", active ? "활성" : String(cap.status || "미측정"));
+            const active = cap.status === "resolved" || cap.status === "registered";
+            const statusText = cap.status === "registered"
+              ? "등록됨"
+              : (cap.status === "resolved" ? "활성" : String(cap.status || "미측정"));
+            setBadgeElement(b, active ? "live" : "neutral", statusText);
             tdStatus.appendChild(b);
             tr.appendChild(tdStatus);
+
+            const tdAct = document.createElement("td");
+            const actTools = document.createElement("div");
+            actTools.className = "toolbar-inline";
+            const pubLower = String(cap.publisher || "openai").toLowerCase();
+            const famStr = String(cap.family || capKey);
+            const depStr = String(cap.deployment_name || famStr);
+            if (cap.tier === "T1" || capKey === "t1.narrator") {
+              const bT1 = document.createElement("button");
+              bT1.type = "button";
+              bT1.className = "cs-btn cs-btn-sm";
+              bT1.setAttribute("data-model-bind-t1", depStr);
+              bT1.textContent = "T1 적용";
+              actTools.appendChild(bT1);
+            } else if (cap.tier === "T2") {
+              const spec = `${pubLower}:${famStr}`;
+              const bP = document.createElement("button");
+              bP.type = "button";
+              bP.className = "cs-btn cs-btn-sm";
+              bP.setAttribute("data-model-bind-t2p", spec);
+              bP.textContent = "T2 주";
+              const bS = document.createElement("button");
+              bS.type = "button";
+              bS.className = "cs-btn cs-btn-sm";
+              bS.setAttribute("data-model-bind-t2s", spec);
+              bS.textContent = "T2 검증";
+              actTools.append(bP, bS);
+            }
+            if (cap.user_registered && cap.deployment_id) {
+              const bDel = document.createElement("button");
+              bDel.type = "button";
+              bDel.className = "cs-btn cs-btn-sm";
+              bDel.setAttribute("data-model-del", String(cap.deployment_id));
+              bDel.textContent = "삭제";
+              actTools.appendChild(bDel);
+            }
+            if (actTools.childElementCount === 0) {
+              const dash = document.createElement("span");
+              dash.className = "cell-muted";
+              dash.textContent = "—";
+              tdAct.appendChild(dash);
+            } else {
+              tdAct.appendChild(actTools);
+            }
+            tr.appendChild(tdAct);
             frag.appendChild(tr);
 
             slItemRegistry.set(itemId, {
@@ -190,7 +241,7 @@
           });
           tbody.replaceChildren(frag);
         } else {
-          tbody.replaceChildren(createEmptyTableRow(6, "PostgreSQL에 수집된 모델 카탈로그 배포가 없습니다."));
+          tbody.replaceChildren(createEmptyTableRow(7, "PostgreSQL에 수집된 모델 카탈로그 배포가 없습니다."));
         }
       }
       const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
@@ -266,6 +317,22 @@
       const pendingReqs = Array.isArray(d.pending_requests) ? d.pending_requests : [];
       const recDecisions = Array.isArray(d.recorded_decisions) ? d.recorded_decisions : [];
       const pantheonStewards = Array.isArray(d.pantheon_stewards) ? d.pantheon_stewards : [];
+      const availScopes = Array.isArray(d.available_scopes) ? d.available_scopes : [];
+      if (availScopes.length > 0) {
+        const populateScopeSelect = (selId) => {
+          const sel = document.getElementById(selId);
+          if (!sel || sel.tagName !== "SELECT") return;
+          const prev = sel.value || "subscription";
+          const opts = availScopes.map((sc) => ({
+            value: String(sc.value || "subscription"),
+            label: String(sc.label || sc.value || "subscription")
+          }));
+          opts.push({ value: "__custom__", label: "직접 지정 (리소스 그룹명)..." });
+          replaceSelectOptions(sel, opts, opts.some((o) => o.value === prev) ? prev : "subscription");
+        };
+        populateScopeSelect("slIamUserScope");
+        populateScopeSelect("slIamReqScope");
+      }
       const humanLabel = d.human_access_enabled == null ? "미수집" : (d.human_access_enabled ? "활성" : "비활성");
 
       // Update top IAM self & summary strip
@@ -916,6 +983,18 @@
       const compactions = Array.isArray(res.data.compactions) ? res.data.compactions : [];
       const ontoScopes = Array.isArray(res.data.observed_ontology_scopes) ? res.data.observed_ontology_scopes : [];
       const ontoTotal = typeof res.data.ontology_resources_count === "number" ? res.data.ontology_resources_count : ontoScopes.length;
+      const memAvailScopes = Array.isArray(res.data.available_scopes) ? res.data.available_scopes : [];
+      if (memAvailScopes.length > 0) {
+        const memScopeRefSel = document.getElementById("slMemCreateScopeRef");
+        if (memScopeRefSel && memScopeRefSel.tagName === "SELECT") {
+          const prevRef = memScopeRefSel.value || "subscription";
+          const opts = memAvailScopes.map((sc) => ({
+            value: String(sc.value || "subscription"),
+            label: String(sc.label || sc.value || "subscription")
+          }));
+          replaceSelectOptions(memScopeRefSel, opts, opts.some((o) => o.value === prevRef) ? prevRef : "subscription");
+        }
+      }
 
       const retBadge = document.getElementById("slRetentionPolicyCountBadge");
       setBadgeElement(retBadge, "live", `실측 연결됨 · 보존 정책 ${policies.length}건`);

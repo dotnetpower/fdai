@@ -1387,6 +1387,47 @@
       width: 100%;
       justify-content: flex-start;
     }
+    #ovResourceWorkbench .surface-card > .card-head > .cs-float-reopen-btn {
+      align-self: flex-start;
+      width: auto;
+    }
+    /* #ovResInspector is portaled directly under document.body while open, so scope directly to #ovResInspector */
+    #ovResInspector > .cs-float-inline-head {
+      max-width: none;
+      width: calc(100% + 36px);
+      box-sizing: border-box;
+    }
+    #ovResInspector .cs-subpanel {
+      border: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding: 12px 0 0;
+    }
+    #ovResInspector .insp-kv {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    #ovResInspector .insp-kv:last-child {
+      border-bottom: 0;
+    }
+    #ovResInspector .insp-kv > span {
+      flex: 0 0 auto;
+      color: var(--cs-text-soft);
+      font-size: 12px;
+    }
+    #ovResInspector .insp-kv > strong {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      text-align: right;
+      font-size: 13px;
+    }
     #ovResInspector .ov-icon-row {
       min-width: 0;
     }

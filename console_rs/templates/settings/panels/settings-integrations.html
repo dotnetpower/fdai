@@ -1,21 +1,4 @@
           <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기" hidden>
-            <section class="settings-2col" aria-label="외부 연동 워크벤치">
-              <nav class="settings-nav" aria-label="설정 카테고리">
-                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
-                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-sep" aria-hidden="true"></div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
-              </nav>
               <div class="settings-body" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
@@ -30,7 +13,7 @@
                   <div class="sl-venue-item"><span>문서 글자 인식 (OCR)</span><strong id="slIntOcrEffective">로컬 문서 추출기</strong></div>
                   <div class="sl-venue-item"><span>기본 전송 계층</span><strong id="slIntPrimaryTransport">확인 중</strong></div>
                 </div>
-                <div class="settings-group sl-selectable" data-sl-item-id="integration:a1-teams-approval" tabindex="0">
+                <div class="settings-group" data-sl-item-id="integration:a1-teams-approval">
                   <div class="card-head">
                     <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt=""><div><div class="insp-title">승인 전용 양방향 채널 · Microsoft Teams</div><p class="card-desc">운영 조치 승인 카드 발송과 서명 응답 수신 전용 채널입니다. 일반 알림 채널과 분리해 관리합니다.</p></div></div>
                     <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="승인 전용 양방향 경계" data-ut-body="승인 응답 채널은 단방향 알림(웹훅·이메일)과 분리되어 있으며 서명 검증을 통과한 응답만 허용합니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
@@ -88,7 +71,7 @@
                   </details>
                 </div>
                 <div class="sl-2col-cards">
-                  <div class="settings-group sl-selectable" data-sl-item-id="integration:email-advisory" tabindex="0">
+                  <div class="settings-group" data-sl-item-id="integration:email-advisory">
                     <div class="card-head">
                       <div class="insp-title">이메일 수신자 · 알림 템플릿 미리보기</div>
                       <span class="sl-scope-meta" id="slEmailAutoSaveState" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
@@ -124,7 +107,7 @@ Evidence: prom-01, ontology rev #4812
 Action boundary: Notification only (approval required in Console)</pre>
                     </div>
                   </div>
-                  <div class="settings-group sl-selectable" data-sl-item-id="integration:document-ocr" tabindex="0">
+                  <div class="settings-group" data-sl-item-id="integration:document-ocr">
                     <div class="card-head">
                       <div class="insp-title">문서 OCR 공급자 설정</div>
                       <span class="sl-scope-meta" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
@@ -149,5 +132,4 @@ Action boundary: Notification only (approval required in Console)</pre>
                   </div>
                 </div>
               </div>
-            </section>
           </section>

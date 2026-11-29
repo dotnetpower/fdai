@@ -475,6 +475,7 @@
       q: "",
       selectedStepId: "s4",
       logLane: "all",
+      includeScans: true,
       logPaused: false,
       visibleLimit: 12,
       logVisibleLimit: 40,

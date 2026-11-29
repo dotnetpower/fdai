@@ -30,6 +30,8 @@ pub const EMBEDDED_LABS: &str = include_str!(concat!(env!("OUT_DIR"), "/assemble
 pub const EMBEDDED_CHAT: &str = include_str!(concat!(env!("OUT_DIR"), "/assembled_chat.html"));
 pub const EMBEDDED_COMPONENTS: &str =
     include_str!(concat!(env!("OUT_DIR"), "/assembled_components.html"));
+pub const EMBEDDED_COMPONENTS_V2: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/assembled_components_v2.html"));
 
 pub fn dev_reload_enabled() -> bool {
     matches!(
@@ -51,6 +53,7 @@ pub fn embedded_domain_html(domain: &str) -> &'static str {
         "settings" => EMBEDDED_SETTINGS,
         "chat" => EMBEDDED_CHAT,
         "components" => EMBEDDED_COMPONENTS,
+        "components_v2" => EMBEDDED_COMPONENTS_V2,
         _ => EMBEDDED_LABS,
     }
 }
@@ -62,7 +65,7 @@ pub fn domain_html(domain: &str) -> Cow<'static, str> {
     }
     let normalized = match domain {
         "overview" | "operations" | "agents" | "governance" | "evidence" | "settings" | "labs"
-        | "chat" | "components" => domain,
+        | "chat" | "components" | "components_v2" => domain,
         _ => "labs",
     };
     let templates_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
@@ -251,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn all_nine_embedded_templates_match_live_disk_assembly_byte_for_byte() {
+    fn all_ten_embedded_templates_match_live_disk_assembly_byte_for_byte() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
         for domain in [
             "overview",
@@ -263,6 +266,7 @@ mod tests {
             "labs",
             "chat",
             "components",
+            "components_v2",
         ] {
             let embedded = embedded_domain_html(domain);
             let disk = assemble_from_dir(&root, &format!("{domain}.html"), MAX_INCLUDE_DEPTH)
@@ -273,6 +277,23 @@ mod tests {
                 "byte length mismatch for {domain}"
             );
             assert_eq!(embedded, disk, "content mismatch for {domain}");
+        }
+    }
+
+    #[test]
+    fn components_v2_is_a_distinct_embedded_domain_without_include_directives() {
+        let v2 = embedded_domain_html("components_v2");
+        assert_eq!(v2, EMBEDDED_COMPONENTS_V2);
+        assert_ne!(v2, embedded_domain_html("components"));
+        assert_ne!(v2, embedded_domain_html("labs"));
+        assert_eq!(embedded_domain_html("unknown-domain"), EMBEDDED_LABS);
+        assert!(v2.starts_with("<!doctype html>"));
+        assert!(v2.contains("</body>"));
+        // Self-contained single file: nothing for the assembler to expand.
+        assert!(!v2.contains("@include:"));
+        match domain_html("components_v2") {
+            Cow::Borrowed(html) => assert_eq!(html, v2),
+            Cow::Owned(html) => assert_eq!(html, v2),
         }
     }
 }

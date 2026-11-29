@@ -1,0 +1,2270 @@
+<!doctype html>
+<html lang="ko" data-theme="light" data-density="comfortable" data-rail="collapsed" data-mode="sample">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FDAI Control Plane v3 · 시안 1/3 · 대시보드 (산점도 관제 흐름 &amp; Well-Architected)</title>
+<meta name="description" content="FDAI Control Plane v3 시안 1/3. 실제 콘솔 대시보드의 산점도 · 누적 막대 · 도메인 분해 관제 흐름과 Well-Architected 도넛을 그대로 두고 Adaptive Control Plane 셀만 다듬은 시안. 모든 수치는 합성 표본입니다.">
+<link rel="icon" type="image/svg+xml" href="../../console_rs/assets/agent-icons/pantheon.svg">
+<script>
+(function () {
+  try {
+    var d = document.documentElement;
+    var t = localStorage.getItem('fdai-cp3-theme');
+    if (t !== 'dark' && t !== 'light') {
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    d.setAttribute('data-theme', t);
+    var n = localStorage.getItem('fdai-cp3-density');
+    if (n === 'compact' || n === 'comfortable') d.setAttribute('data-density', n);
+  } catch (e) { /* storage unavailable */ }
+})();
+</script>
+<style>
+/* ==========================================================================
+   FDAI Control Plane v3 : Adaptive Control Plane Shell (shared core)
+   Calm Slate: neutral canvas depth + #19 Deep Amethyst & Teal signal dots and badges.
+   Color sits on the status datum only; chrome, chips, and agent avatars stay neutral slate.
+   No colored left or top bars. Type floor 12px, body 14px. Finite motion only.
+   Breakpoints: Desktop >= 1121px, Tablet 768-1120px, Mobile <= 767px (390px safe).
+   ========================================================================== */
+:root {
+  color-scheme: light;
+  /* Porcelain to alabaster canvas, lit from above. White paper cards float on it with a specular top line. */
+  --bg: #f4f5f7; --canvas: linear-gradient(to top, #f4f5f7 0%, #f8f9fb 100%);
+  --glow: radial-gradient(90% 360px at 50% 0, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0) 100%);
+  --surface: #ffffff; --card: #ffffff; --card-2: #fafbfc; --sunken: #f2f4f6; --sunken-2: #e7eaef;
+  --card-grad: linear-gradient(180deg, #ffffff 0%, #fcfcfd 100%);
+  --line: #e3e6eb; --line-soft: #eceef2; --line-strong: #cdd3dc; --edge: rgba(17, 24, 39, 0.085);
+  --tint: rgba(17, 24, 39, 0.03); --tint-2: rgba(17, 24, 39, 0.05); --strip: rgba(74, 37, 116, 0.034);
+  --text: #111827; --text-2: #4b5563; --text-3: #5d6878;
+  --live: #0f766e; --live-text: #0b5d56; --live-soft: rgba(15, 118, 110, 0.085); --live-line: rgba(15, 118, 110, 0.26);
+  --human: #4a2574; --human-text: #4a2574; --human-soft: rgba(74, 37, 116, 0.085); --human-line: rgba(74, 37, 116, 0.26);
+  --sre: #c86d18; --sre-text: #9a4f0a; --sre-soft: rgba(200, 109, 24, 0.09); --sre-line: rgba(200, 109, 24, 0.28);
+  --sec: #a63446; --sec-text: #882233; --sec-soft: rgba(166, 52, 70, 0.09); --sec-line: rgba(166, 52, 70, 0.28);
+  --auto: #9dbdb7; --auto-text: #3f6660; --mist: #64748b;
+  --primary: #0f766e; --primary-hover: #0c635c; --primary-ink: #ffffff;
+  --glass: rgba(255, 255, 255, 0.74); --scrim: rgba(15, 23, 42, 0.44);
+  --av-plate: #f2f4f7; --av-ring: #e0e5eb;
+  --spec: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --sh-ctl: 0 1px 1px rgba(16, 24, 40, 0.04);
+  --sh-1: var(--spec), 0 1px 1px rgba(16, 24, 40, 0.03), 0 2px 4px -1px rgba(16, 24, 40, 0.04), 0 12px 28px -16px rgba(16, 24, 40, 0.12);
+  --sh-2: var(--spec), 0 2px 4px -1px rgba(16, 24, 40, 0.05), 0 8px 18px -6px rgba(16, 24, 40, 0.09), 0 24px 48px -24px rgba(16, 24, 40, 0.18);
+  --sh-3: 0 4px 10px -4px rgba(16, 24, 40, 0.1), 0 18px 44px -10px rgba(16, 24, 40, 0.22), 0 40px 80px -40px rgba(16, 24, 40, 0.2);
+  --focus: rgba(15, 118, 110, 0.28);
+  --font: 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --mono: 'Cascadia Code', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  --top-h: 52px; --rail-w: 56px; --bdock-h: 62px;
+  /* Spacing scale 4 / 8 / 16 / 24. Card padding is 22px 24px. */
+  --gap: 16px; --pad: 24px; --pad-y: 22px; --ctl: 34px;
+  --ease: cubic-bezier(0.22, 0.7, 0.2, 1);
+}
+:root[data-density='compact'] { --gap: 8px; --pad: 16px; --pad-y: 14px; --ctl: 30px; }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  /* Deep obsidian canvas, lit from above. Cards carry a faint glass top line and soft layered shadows. */
+  --bg: #0b0f14; --canvas: linear-gradient(to top, #0b0f14 0%, #11161d 52%, #161d26 100%);
+  --glow: radial-gradient(90% 360px at 50% 0, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 100%);
+  --surface: #121820; --card: #1a212b; --card-2: #171e27; --sunken: #212a35; --sunken-2: #2c3643;
+  --card-grad: linear-gradient(180deg, #1c242e 0%, #19202a 100%);
+  --line: #29323e; --line-soft: #222b36; --line-strong: #3b4757; --edge: rgba(255, 255, 255, 0.07);
+  --tint: rgba(255, 255, 255, 0.035); --tint-2: rgba(255, 255, 255, 0.06); --strip: rgba(167, 139, 250, 0.06);
+  --text: #f1f3f5; --text-2: #a3aebc; --text-3: #8a96a5;
+  --live: #2dd4bf; --live-text: #5eead4; --live-soft: rgba(45, 212, 191, 0.14); --live-line: rgba(45, 212, 191, 0.32);
+  --human: #a78bfa; --human-text: #cbbef9; --human-soft: rgba(167, 139, 250, 0.16); --human-line: rgba(167, 139, 250, 0.34);
+  --sre: #e69545; --sre-text: #f4b272; --sre-soft: rgba(230, 149, 69, 0.14); --sre-line: rgba(230, 149, 69, 0.32);
+  --sec: #d96275; --sec-text: #f08e9d; --sec-soft: rgba(217, 98, 117, 0.15); --sec-line: rgba(217, 98, 117, 0.34);
+  --auto: #3f615d; --auto-text: #9fc7c0; --mist: #8fa3b8;
+  --primary: #2dd4bf; --primary-hover: #5eead4; --primary-ink: #04201d;
+  --glass: rgba(17, 22, 29, 0.74); --scrim: rgba(2, 6, 12, 0.66);
+  --av-plate: #11161c; --av-ring: #2a3340;
+  --spec: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --sh-ctl: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --sh-1: var(--spec), 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 10px -2px rgba(0, 0, 0, 0.26), 0 16px 32px -18px rgba(0, 0, 0, 0.5);
+  --sh-2: var(--spec), 0 2px 6px rgba(0, 0, 0, 0.32), 0 12px 26px -8px rgba(0, 0, 0, 0.42), 0 28px 56px -28px rgba(0, 0, 0, 0.6);
+  --sh-3: 0 6px 14px -4px rgba(0, 0, 0, 0.4), 0 22px 52px -10px rgba(0, 0, 0, 0.62);
+  --focus: rgba(45, 212, 191, 0.32);
+}
+
+/* ---- Base ---- */
+*, *::before, *::after { box-sizing: border-box; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+[hidden], .is-miss { display: none !important; }
+html { overflow-x: clip; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: calc(var(--top-h) + 16px); }
+html[data-lock] body { overflow: hidden; }
+body {
+  margin: 0; min-height: 100dvh; overflow-x: clip; background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
+}
+body:lang(ko) { word-break: keep-all; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, pre { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { touch-action: manipulation; }
+a { color: inherit; }
+code, pre, kbd, samp { font-family: var(--mono); font-size: 12px; }
+img, svg { max-width: 100%; }
+:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
+.cp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.cp-skip { position: fixed; left: 10px; top: -64px; z-index: 200; padding: 8px 14px; border-radius: 7px; background: var(--primary); color: var(--primary-ink); font-size: 13px; font-weight: 700; text-decoration: none; }
+.cp-skip:focus { top: 8px; }
+.cp-i { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Agent avatars (icon set v2.1.0, calm slate duotone): the same SVG file sits on one neutral slate plate in both themes.
+   No CSS filter, mask, or recolor. The plate and its hairline ring are the only surface treatment. */
+.cp-ag { display: block; flex: 0 0 auto; padding: 2px; border-radius: 7px; background: var(--av-plate); box-shadow: inset 0 0 0 1px var(--av-ring); }
+.cp-sm { display: none; }
+.cp-sp { flex: 1 1 0; min-width: 0; }
+:root:not([data-mode='live']) [data-unmeasured] { display: none; }
+:root[data-mode='live'] [data-sample] { display: none; }
+
+/* ---- App grid ---- */
+.cp-app { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; min-height: 100dvh; }
+.cp-proto {
+  grid-column: 1 / -1; position: relative; z-index: 61; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+  min-height: 40px; padding: 4px 14px; border-bottom: 1px solid var(--line-soft); background: var(--sunken);
+}
+.cp-proto-tag { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.cp-tabs { display: inline-flex; gap: 2px; min-width: 0; }
+.cp-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; color: var(--text-2); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.cp-tab b { font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+.cp-tab:hover { background: var(--card); color: var(--text); }
+.cp-tab[aria-current='page'] { border-color: var(--line-strong); background: var(--card); color: var(--text); box-shadow: var(--sh-1); }
+.cp-tab[aria-current='page'] b { color: var(--live-text); }
+.cp-bp { position: relative; flex: 0 0 auto; }
+.cp-bp-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); color: var(--text-2); font-family: var(--mono); font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.cp-bp-btn i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.cp-bp-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 120; display: grid; gap: 10px; width: min(330px, calc(100vw - 24px)); padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--sh-3); animation: cp-rise 0.16s var(--ease) both; }
+.cp-bp-pop h2 { font-size: 13px; font-weight: 700; }
+.cp-bp-pop ul { display: grid; gap: 4px; }
+.cp-bp-pop li { display: grid; gap: 1px; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px; font-size: 12px; color: var(--text-2); }
+.cp-bp-pop li b { font-size: 13px; color: var(--text); }
+.cp-bp-pop li[aria-current='true'] { border-color: var(--line-strong); background: var(--sunken); }
+.cp-bp-pop dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.cp-bp-pop dl div { padding: 6px 8px; border-radius: 7px; background: var(--sunken); }
+.cp-bp-pop dt { font-size: 12px; color: var(--text-3); }
+.cp-bp-pop dd { font-family: var(--mono); font-size: 12px; font-weight: 700; }
+
+/* ---- Slim glass top bar ---- */
+.cp-top {
+  grid-column: 1 / -1; position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 10px; min-width: 0;
+  height: var(--top-h); padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--glass);
+  -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px);
+}
+.cp-brand { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; text-decoration: none; }
+.cp-brand-w { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.cp-brand-p { font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.cp-ver { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--sunken); color: var(--text-2); font-family: var(--mono); font-size: 12px; font-weight: 700; line-height: 1.5; }
+.cp-scope { flex: 0 1 236px; min-width: 0; }
+.cp-select {
+  width: 100%; min-width: 0; height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background-color: var(--card);
+  font-size: 13px; font-weight: 600; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
+.cp-search { position: relative; flex: 1 1 240px; max-width: 400px; min-width: 0; display: flex; align-items: center; }
+.cp-search .cp-i { position: absolute; left: 10px; color: var(--text-3); pointer-events: none; }
+.cp-search input { width: 100%; min-width: 0; height: 34px; padding: 0 10px 0 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); font-size: 14px; }
+.cp-search input::placeholder { color: var(--text-3); opacity: 1; }
+.cp-search input:focus { outline: none; border-color: var(--live); background: var(--card); box-shadow: 0 0 0 3px var(--focus); }
+.cp-search-btn { display: none; }
+.cp-ib { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 auto; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-2); text-decoration: none; cursor: pointer; }
+.cp-ib:hover { background: var(--sunken); color: var(--text); }
+.cp-i-sun { display: none; }
+:root[data-theme='dark'] .cp-i-moon { display: none; }
+:root[data-theme='dark'] .cp-i-sun { display: block; }
+
+/* ---- Adaptive icon rail ---- */
+.cp-rail { grid-column: 1; grid-row: 3 / span 2; position: relative; z-index: 40; min-width: 0; }
+.cp-rail-in { position: sticky; top: var(--top-h); display: flex; flex-direction: column; gap: 4px; width: var(--rail-w); height: calc(100dvh - var(--top-h)); padding: 10px 8px; border-right: 1px solid var(--line); background: var(--surface); overflow: hidden; transition: width 0.2s var(--ease); }
+.cp-rl { display: flex; align-items: center; gap: 11px; flex: 0 0 auto; height: 40px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--text-2); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; overflow: hidden; }
+.cp-rl:hover { background: var(--sunken); color: var(--text); }
+.cp-rl[aria-current='page'] { border-color: var(--line-strong); background: var(--sunken); color: var(--text); }
+.cp-rl-t { opacity: 0; transition: opacity 0.16s ease; }
+.cp-rail-note { margin-top: auto; padding: 0 10px; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+:root[data-rail='expanded'] { --rail-w: 216px; }
+:root[data-rail='expanded'] .cp-rl-t { opacity: 1; }
+
+/* ---- Main, page head ---- */
+.cp-main { grid-column: 2; grid-row: 3; min-width: 0; }
+.cp-wrap { display: grid; gap: var(--gap); min-width: 0; max-width: 1600px; margin: 0 auto; padding: 20px 24px 28px; }
+.cp-pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; min-width: 0; }
+.cp-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.cp-h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; }
+.cp-h1 span { display: inline-block; margin-left: 6px; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--text-2); }
+.cp-sub { max-width: 74ch; font-size: 14px; color: var(--text-2); }
+.cp-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+/* ---- Signals: a quiet 6px dot plus restrained ink. No tinted pill, no border, no colored edge. ---- */
+.cp-badge { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 1.5; letter-spacing: 0.005em; }
+.cp-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--text-3); }
+.t-live { color: var(--live-text); } .t-live .cp-dot { background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); }
+.t-human { color: var(--human-text); } .t-human .cp-dot { background: var(--human); box-shadow: 0 0 0 3px var(--human-soft); }
+.t-sre { color: var(--sre-text); } .t-sre .cp-dot { background: var(--sre); box-shadow: 0 0 0 3px var(--sre-soft); }
+.t-sec { color: var(--sec-text); } .t-sec .cp-dot { background: var(--sec); box-shadow: 0 0 0 3px var(--sec-soft); }
+.t-none { color: var(--text-3); } .t-none .cp-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.cp-btn .cp-badge { padding-left: 8px; border-left: 1px solid var(--line); color: var(--text-3); }
+.cp-tk { display: inline-grid; place-items: center; min-width: 28px; height: 20px; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--text-2); }
+.tk0 { color: var(--live-text); }
+.tk1 { color: var(--auto-text); }
+.tk2 { color: var(--human-text); }
+
+/* ---- Controls ---- */
+.cp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ctl); padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--card); color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; box-shadow: var(--sh-1); transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.18s var(--ease); }
+.cp-btn:hover:not(:disabled) { background: var(--card-2); border-color: var(--text-3); }
+.cp-btn:active:not(:disabled) { transform: scale(0.97); }
+.cp-btn:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.cp-btn[aria-pressed='true'] { background: var(--sunken); border-color: var(--text-3); }
+.cp-btn-p { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.cp-btn-p:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+.cp-btn-s { min-height: 30px; padding: 0 10px; font-size: 12px; }
+.cp-seg { display: inline-flex; gap: 2px; max-width: 100%; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); }
+.cp-seg button { min-height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.cp-seg button:hover { color: var(--text); }
+.cp-seg button[aria-pressed='true'] { background: var(--card); color: var(--text); box-shadow: var(--sh-1); }
+.cp-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.cp-chip[aria-pressed='false'] { border-style: dashed; border-color: var(--line); background: transparent; color: var(--text-3); }
+.cp-chip[aria-pressed='false'] .cp-sw { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.cp-sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; }
+.cp-sw.s-auto { background: var(--auto); } .cp-sw.s-sre { background: var(--sre); } .cp-sw.s-sec { background: var(--sec); } .cp-sw.s-human { background: var(--human); }
+
+/* ---- Cards and drill-down rows ---- */
+.cp-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--sh-1); }
+.cp-card-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 14px var(--pad) 0; }
+.cp-card-t { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; }
+.cp-card-d { max-width: 68ch; margin-top: 2px; font-size: 13px; color: var(--text-2); }
+.cp-card-b { display: grid; gap: 12px; align-content: start; min-width: 0; padding: 12px var(--pad) var(--pad); }
+.cp-rows { display: grid; gap: 6px; min-width: 0; }
+.cp-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); text-align: left; text-decoration: none; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.cp-row:hover { border-color: var(--line-strong); background: var(--card-2); }
+.cp-row[aria-current='true'], .cp-row[aria-pressed='true'] { border-color: var(--text-3); background: var(--sunken); }
+.cp-row-2 { grid-template-columns: minmax(0, 1fr) auto; }
+.cp-row-t { display: block; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.cp-row-s { display: block; font-size: 12px; line-height: 1.45; color: var(--text-3); }
+.cp-row-v { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-row-um { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.cp-meter { position: relative; display: block; height: 6px; margin-top: 6px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.cp-meter i { display: block; height: 100%; border-radius: inherit; background: var(--live); }
+.cp-meter[data-tone='sre'] i { background: var(--sre); }
+.cp-meter[data-tone='human'] i { background: var(--human); }
+.cp-meter[data-none] { height: 5px; border-radius: 0; background: none; border-bottom: 1.5px dashed var(--line-strong); }
+.cp-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+.cp-none { padding: 14px; border: 1px dashed var(--line-strong); border-radius: 8px; font-size: 13px; color: var(--text-2); text-align: center; }
+.cp-sod { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cp-sod-a { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card-2); font-size: 13px; font-weight: 600; }
+.cp-sod-a span { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.cp-ne { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--text-3); }
+
+/* ---- Adaptive inspector ---- */
+.cp-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-items: start; min-width: 0; }
+.cp-insp { display: flex; flex-direction: column; min-width: 0; background: var(--card); }
+.cp-insp:focus { outline: none; }
+.cp-insp-grab { display: none; width: 100%; height: 28px; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: transparent; cursor: pointer; }
+.cp-insp-grab i { display: block; width: 40px; height: 4px; border-radius: 999px; background: var(--line-strong); }
+.cp-insp-go { justify-self: start; }
+.cp-insp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line-soft); }
+.cp-insp-head h2 { margin-top: 6px; font-size: 16px; line-height: 1.35; font-weight: 700; }
+.cp-insp-head p { font-size: 12px; color: var(--text-3); }
+.cp-insp-body { display: grid; gap: 12px; align-content: start; flex: 1 1 auto; min-height: 0; padding: 14px 16px; overflow: auto; }
+.cp-insp-foot { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--line-soft); }
+.cp-facts { border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
+.cp-facts > div { display: grid; grid-template-columns: minmax(84px, 36%) minmax(0, 1fr); gap: 10px; padding: 7px 10px; border-top: 1px solid var(--line-soft); font-size: 13px; }
+.cp-facts > div:first-child { border-top: 0; }
+.cp-facts dt { color: var(--text-3); }
+.cp-facts dd { font-weight: 600; }
+.cp-insp-h { font-size: 13px; font-weight: 700; color: var(--text-2); }
+.cp-insp-note { font-size: 13px; color: var(--text-2); }
+.cp-src { display: grid; gap: 6px; }
+.cp-src li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.cp-src-d { color: var(--text-3); }
+.cp-insp-guard { padding-top: 10px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--text-3); }
+
+/* ---- Collapsible telemetry dock and mobile bottom dock ---- */
+.cp-tele { grid-column: 2; grid-row: 4; position: sticky; bottom: 0; z-index: 30; min-width: 0; border-top: 1px solid var(--line); background: var(--glass); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); }
+.cp-tele-bar { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 14px; }
+.cp-tele-bar .cp-badge { flex: 0 0 auto; white-space: nowrap; }
+.cp-tele-hov { display: flex; flex: 1 1 0; min-width: 0; }
+.cp-tele-msg { flex: 1 1 0; min-width: 0; height: 36px; padding: 0; border: 0; background: transparent; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+/* Hover or keyboard-focus summary: pure CSS, no timer. Touch devices use the list toggle instead. */
+.cp-tele-pop { position: absolute; left: 14px; bottom: calc(100% + 6px); z-index: 2; display: none; gap: 4px; width: min(520px, calc(100% - 28px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--sh-3); font-size: 13px; color: var(--text-2); pointer-events: none; }
+.cp-tele-pop b { font-size: 13px; color: var(--text); }
+.cp-tele-pop em { font-size: 12px; font-style: normal; color: var(--text-3); }
+@media (hover: hover) {
+  .cp-tele[data-open='false'] .cp-tele-hov:hover .cp-tele-pop, .cp-tele[data-open='false'] .cp-tele-hov:focus-within .cp-tele-pop { display: grid; }
+}
+.cp-tele-n { font-family: var(--mono); font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.cp-tele-toggle .cp-i { transition: transform 0.2s var(--ease); }
+.cp-tele[data-open='true'] .cp-tele-toggle .cp-i { transform: rotate(180deg); }
+.cp-tele-list { max-height: 38dvh; padding: 10px 14px 6px; border-bottom: 1px solid var(--line-soft); overflow: auto; animation: cp-rise 0.18s var(--ease) both; }
+.cp-tele-list ul { display: grid; gap: 4px; }
+.cp-tele-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; cursor: pointer; }
+.cp-tele-row .cp-badge { flex: 0 0 auto; white-space: nowrap; }
+.cp-tele-row:hover { background: var(--sunken); }
+li[aria-current='true'] > .cp-tele-row { border-color: var(--line-strong); background: var(--sunken); }
+.cp-bdock {
+  display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px;
+  height: calc(var(--bdock-h) + env(safe-area-inset-bottom, 0px)); padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line); background: var(--glass); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px);
+}
+.cp-bdock > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 0; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 1.2; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.cp-bdock > [aria-current='page'] { border-color: var(--line-strong); background: var(--sunken); color: var(--text); }
+
+/* ==========================================================================
+   Editorial refinement layer (shared by the three studies)
+   Architectural surface depth: a top-lit canvas, specular card tops, soft layered shadows.
+   Inner items are hairline ledger rows with a tint lift and a trailing arrow, not nested boxes.
+   Spacing follows the 4 / 8 / 16 / 24 scale. This layer sits before the responsive rules on purpose,
+   so every breakpoint rule below keeps the last word.
+   ========================================================================== */
+body { background-color: var(--bg); background-image: var(--glow), var(--canvas); background-repeat: no-repeat; background-attachment: fixed; }
+
+/* Chrome: one 36px glass ribbon that flows into the glass top bar. */
+.cp-proto { align-items: stretch; flex-wrap: nowrap; gap: 0 16px; height: 36px; min-height: 36px; padding: 0 16px; border-bottom: 0; background: var(--glass); -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: var(--spec), inset 0 -1px 0 var(--edge); }
+.cp-proto-tag { display: inline-flex; align-items: center; align-self: center; height: 14px; padding-right: 16px; border-right: 1px solid var(--line); font-weight: 650; letter-spacing: 0.1em; line-height: 1; white-space: nowrap; }
+.cp-tabs { align-items: stretch; gap: 0; flex: 0 1 auto; overflow: hidden; }
+.cp-tab { position: relative; height: 100%; padding: 0 10px; border: 0; border-radius: 0; color: var(--text-3); font-size: 12px; letter-spacing: 0.01em; transition: color 0.14s ease; }
+.cp-tab b { font-weight: 600; }
+.cp-tab:hover { background: transparent; color: var(--text); }
+.cp-tab[aria-current='page'] { background: transparent; color: var(--text); box-shadow: none; }
+.cp-tab[aria-current='page']::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 1px; background: var(--text); }
+.cp-tab:focus-visible { outline-offset: -3px; }
+.cp-proto .cp-seg { align-self: center; gap: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.cp-proto .cp-seg button { min-height: 36px; padding: 0 8px; border-radius: 0; color: var(--text-3); letter-spacing: 0.01em; }
+.cp-proto .cp-seg button + button::before { content: '/'; margin-right: 16px; font-weight: 400; color: var(--line-strong); }
+.cp-proto .cp-seg button[aria-pressed='true'] { background: transparent; color: var(--text); box-shadow: none; }
+.cp-bp { display: inline-flex; align-items: center; gap: 16px; align-self: center; }
+.cp-bp::before { content: ''; width: 1px; height: 14px; flex: 0 0 auto; background: var(--line); }
+.cp-bp-btn { gap: 8px; height: 36px; padding: 0; border: 0; border-radius: 0; background: transparent; font-weight: 600; }
+.cp-bp-btn i { width: 6px; height: 6px; background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); }
+.cp-bp-pop { gap: 12px; padding: 16px; border-color: var(--edge); border-radius: 12px; }
+.cp-bp-pop li { padding: 8px; border: 0; }
+.cp-bp-pop li[aria-current='true'] { background: var(--tint-2); }
+.cp-bp-pop dl { gap: 8px; }
+.cp-bp-pop dl div { padding: 8px; background: var(--tint-2); }
+.cp-top { gap: 12px; padding: 0 16px; border-bottom: 0; -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: inset 0 -1px 0 var(--edge), 0 10px 24px -22px rgba(16, 24, 40, 0.32); }
+.cp-brand-w { font-weight: 650; letter-spacing: -0.02em; }
+.cp-brand-p { font-weight: 450; color: var(--text-3); }
+.cp-ver { padding: 0 6px; border-color: var(--line); background: transparent; color: var(--text-3); font-weight: 600; }
+.cp-select { border-color: var(--line); background-color: transparent; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.cp-select:hover { border-color: var(--line-strong); background-color: var(--card); }
+.cp-search input { border-color: transparent; background: var(--tint-2); }
+.cp-ib:hover { background: var(--tint-2); }
+.cp-ag { border-radius: 8px; }
+.cp-rail-in { padding: 12px 8px; border-right: 0; background: var(--glass); -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: inset -1px 0 0 var(--edge); }
+.cp-rl { gap: 12px; border: 0; color: var(--text-3); transition: background-color 0.14s ease, color 0.14s ease; }
+.cp-rl:hover { background: var(--tint-2); }
+.cp-rl[aria-current='page'] { background: var(--tint-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--edge); }
+
+/* Page head rhythm: eyebrow, title, subtitle, meta. */
+.cp-wrap { padding: 24px 24px 32px; }
+.cp-pagehead { gap: 16px 24px; padding-bottom: 8px; }
+.cp-eyebrow { font-weight: 650; letter-spacing: 0.1em; }
+.cp-h1 { margin-top: 8px; font-size: 26px; line-height: 1.2; font-weight: 620; letter-spacing: -0.028em; }
+.cp-h1 span { margin-left: 8px; font-weight: 450; color: var(--text-3); }
+.cp-sub { max-width: 72ch; margin-top: 8px; }
+
+/* Controls */
+.cp-btn { border-color: var(--line); border-radius: 8px; box-shadow: var(--sh-ctl); }
+.cp-btn:hover:not(:disabled) { border-color: var(--line-strong); }
+.cp-btn[aria-pressed='true'] { border-color: var(--line-strong); box-shadow: none; }
+.cp-btn-p { border-color: var(--primary); box-shadow: var(--sh-ctl), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+.cp-btn-p:hover:not(:disabled) { border-color: var(--primary-hover); }
+.cp-seg { border-color: var(--line); background: var(--tint-2); }
+.cp-seg button { transition: color 0.14s ease, background-color 0.14s ease; }
+.cp-seg button[aria-pressed='true'] { box-shadow: var(--sh-ctl), inset 0 0 0 1px var(--edge); }
+.cp-chip { gap: 8px; border-color: var(--line); box-shadow: var(--sh-ctl); transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
+.cp-chip[aria-pressed='false'] { border-style: solid; border-color: transparent; box-shadow: none; }
+
+/* Surfaces: paper cards with a specular top line and layered shadow. */
+.cp-card { border-color: var(--edge); background: var(--card-grad); }
+.cp-card-h { gap: 8px 16px; padding: var(--pad-y) var(--pad) 0; }
+.cp-card-t { font-weight: 620; letter-spacing: -0.015em; }
+.cp-card-d { margin-top: 4px; }
+.cp-card-b { gap: 16px; padding: 16px var(--pad) var(--pad); }
+
+/* Ledger rows: hairline dividers, a tint lift on hover, and a trailing arrow. */
+.cp-rows { gap: 0; border-top: 1px solid var(--line-soft); }
+.cp-row { position: relative; gap: 12px; padding: 12px 32px 12px 8px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: transparent; transition: background-color 0.16s ease; }
+.cp-row:hover { border-color: var(--line-soft); background: var(--tint); }
+.cp-row[aria-current='true'], .cp-row[aria-pressed='true'] { border-color: var(--line-soft); background: var(--tint-2); }
+.cp-row[aria-current='true'] .cp-row-t { font-weight: 650; }
+.cp-row::after, .ov-drow::after, .ov-qw-b::after, .ws-agent-btn::after { content: '→'; position: absolute; right: 10px; top: 50%; font-family: var(--font); font-size: 13px; font-weight: 400; line-height: 1; color: var(--text-3); opacity: 0; transform: translate(-4px, -50%); transition: opacity 0.16s ease, transform 0.2s var(--ease); pointer-events: none; }
+.cp-row:hover::after, .cp-row:focus-visible::after, .cp-row[aria-current='true']::after, .cp-row[aria-pressed='true']::after, .ov-drow:hover::after, .ov-drow:focus-visible::after, .ov-qw-b:hover::after, .ov-qw-b:focus-visible::after, .ws-agent-btn:hover::after, .ws-agent-btn:focus-visible::after, .ws-agent-btn[aria-pressed='true']::after { opacity: 1; transform: translate(0, -50%); }
+.cp-row-t { letter-spacing: -0.005em; }
+.cp-row-v { font-weight: 620; letter-spacing: -0.02em; }
+.cp-meter { height: 4px; margin-top: 8px; background: var(--sunken-2); }
+.cp-none { padding: 16px; border: 0; border-top: 1px dashed var(--line-strong); border-bottom: 1px dashed var(--line-strong); border-radius: 0; color: var(--text-3); }
+.cp-sod { gap: 8px 12px; }
+.cp-sod-a { padding: 0; border: 0; border-radius: 0; background: transparent; font-weight: 620; letter-spacing: -0.005em; }
+.cp-ne { font-size: 13px; font-weight: 500; }
+
+/* Inspector, ticker dock, bottom dock */
+.cp-insp { background: var(--card-grad); }
+.cp-insp-head { gap: 12px; padding: var(--pad-y) var(--pad) 16px; }
+.cp-insp-head h2 { margin-top: 8px; font-size: 17px; font-weight: 620; letter-spacing: -0.02em; }
+.cp-insp-head .cp-badge { color: var(--text-3); letter-spacing: 0.04em; }
+.cp-insp-body { gap: 16px; padding: 16px var(--pad) var(--pad); }
+.cp-insp-foot { padding: 16px var(--pad); }
+.cp-facts { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; }
+.cp-facts > div { gap: 12px; padding: 8px 0; border-top: 0; border-bottom: 1px solid var(--line-soft); }
+.cp-facts dd { font-variant-numeric: tabular-nums; }
+.cp-insp-h { font-size: 12px; font-weight: 650; letter-spacing: 0.06em; color: var(--text-3); }
+.cp-src { gap: 8px; }
+.cp-insp-guard { padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.cp-tele { border-top: 0; -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: inset 0 1px 0 var(--edge); }
+.cp-tele-bar { gap: 12px; padding: 0 16px; }
+.cp-tele-list ul { gap: 0; }
+.cp-tele-row { gap: 12px; padding: 8px; border: 0; border-radius: 6px; transition: background-color 0.16s ease; }
+.cp-tele-row:hover { background: var(--tint); }
+li[aria-current='true'] > .cp-tele-row { background: var(--tint-2); }
+.cp-tele-pop { gap: 4px; padding: 12px 16px; border-color: var(--edge); border-radius: 12px; }
+.cp-bdock { border-top: 0; -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: inset 0 1px 0 var(--edge), 0 -10px 24px -22px rgba(16, 24, 40, 0.32); }
+.cp-bdock > * { border: 0; color: var(--text-3); }
+.cp-bdock > [aria-current='page'] { background: var(--tint-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--edge); }
+
+/* ---- Motion: finite keyframes, reduced motion, background tab ---- */
+@keyframes cp-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cp-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes cp-slide-r { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes cp-slide-u { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+:root[data-fx-paused] *, :root[data-fx-paused] *::before, :root[data-fx-paused] *::after { animation: none !important; }
+
+/* ---- Responsive shell ---- */
+@media (min-width: 1121px) {
+  .cp-work[data-insp='open'] { grid-template-columns: minmax(0, 1fr) 360px; }
+  .cp-layer { display: contents; }
+  .cp-scrim { display: none; }
+  .cp-insp { position: sticky; top: calc(var(--top-h) + 16px); max-height: calc(100dvh - var(--top-h) - 78px); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--sh-1); }
+}
+@media (max-width: 1120px) {
+  :root[data-rail='expanded'] { --rail-w: 56px; }
+  :root[data-rail='expanded'] .cp-rail-in { width: 216px; box-shadow: var(--sh-3); }
+  .cp-brand-p { display: none; }
+  .cp-wrap { padding: 18px 20px 24px; }
+  .cp-layer { position: fixed; inset: 0; z-index: 90; overflow: hidden; }
+  .cp-scrim { position: absolute; inset: 0; background: var(--scrim); animation: cp-fade 0.18s ease both; }
+  .cp-insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); border-left: 1px solid var(--line); background: var(--surface); box-shadow: var(--sh-3); animation: cp-slide-r 0.24s var(--ease) both; }
+}
+@media (max-width: 767px) {
+  :root { --top-h: 50px; }
+  .cp-app { grid-template-columns: minmax(0, 1fr); padding-bottom: calc(var(--bdock-h) + env(safe-area-inset-bottom, 0px)); }
+  .cp-rail, .cp-rail-toggle, .cp-brand-w, .cp-ver, .cp-proto-tag, .cp-top .cp-sp, .cp-lg { display: none; }
+  .cp-sm { display: inline; }
+  .cp-main, .cp-tele { grid-column: 1; }
+  .cp-tele { position: relative; bottom: auto; }
+  .cp-proto { gap: 6px; padding: 4px 10px; }
+  .cp-tab { padding: 0 9px; }
+  .cp-top { gap: 4px; padding: 0 8px; }
+  .cp-scope { flex: 1 1 0; }
+  .cp-ib { width: 44px; height: 44px; }
+  .cp-search { display: none; position: absolute; left: 0; right: 0; top: 100%; max-width: none; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .cp-top[data-search] .cp-search { display: flex; }
+  .cp-search .cp-i { left: 22px; }
+  .cp-search-btn { display: inline-flex; }
+  .cp-wrap { padding: 14px 12px 20px; }
+  .cp-h1 { font-size: 22px; }
+  .cp-h1 span { display: block; margin-left: 0; }
+  .cp-btn, .cp-seg button, .cp-chip { min-height: 36px; }
+  .cp-bdock { display: grid; }
+  .cp-insp { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 64dvh; padding-bottom: env(safe-area-inset-bottom, 0px); border-left: 0; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; overscroll-behavior: contain; animation-name: cp-slide-u; transition: max-height 0.24s var(--ease); }
+  .cp-insp[data-sheet='full'] { max-height: 92dvh; }
+  .cp-insp-grab { display: grid; place-items: center; }
+  .cp-insp-head { padding-top: 4px; }
+  .cp-insp-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .cp-insp-foot .cp-btn { flex: 1 1 0; min-height: 44px; }
+  .cp-tele-bar { flex-wrap: wrap; gap: 0 4px; padding: 4px 6px 8px 12px; }
+  .cp-tele-n { margin-right: auto; padding-left: 4px; }
+  .cp-tele-hov { order: 5; flex: 1 1 100%; }
+  .cp-tele-msg { height: auto; min-height: 36px; padding: 2px 6px 2px 0; white-space: normal; overflow: visible; }
+}
+
+/* ---- Responsive additions for the editorial layer ---- */
+@media (min-width: 1121px) {
+  .cp-insp { border-color: var(--edge); }
+}
+@media (max-width: 1120px) {
+  /* Keep the 36px ribbon on one line at tablet widths: the study tag yields first. */
+  .cp-proto-tag { display: none; }
+}
+@media (max-width: 767px) {
+  :root { --pad: 16px; --pad-y: 16px; }
+  body { background-attachment: scroll; }
+  .cp-proto { gap: 0 8px; padding: 0 8px; }
+  .cp-tab { padding: 0 8px; }
+  .cp-proto .cp-seg button { padding: 0 6px; }
+  .cp-proto .cp-seg button + button::before { margin-right: 12px; }
+  .cp-bp { gap: 8px; }
+  .cp-row { padding: 12px 28px 12px 4px; }
+}
+/* ---- end shared core ---- */
+
+/* ==========================================================================
+   Page 1/3 : Dashboard (scatter-first) on the Adaptive Control Plane shell
+   Inherits console_rs/templates/overview/panels/dashboard.html one to one:
+   four KPI sparklines, scatter / stacked / domain chart, NOW line and forecast
+   band, density minimap, zoom HUD, signal rail, decision strip, audit drill-down,
+   and the Well-Architected six-ring posture. Only the shell, the surfaces, and
+   the responsive behaviour are new. Charts are drawn in pixel units.
+   ========================================================================== */
+/* Data boundary: one quiet editorial strip. Hairlines above and below, a faint sample tint, a precise Live / Sample segment. */
+.cp-boundary { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; min-height: 40px; padding: 6px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: linear-gradient(90deg, var(--strip) 0%, transparent 100%); }
+.cp-boundary .cp-badge { letter-spacing: 0.04em; white-space: nowrap; }
+.cp-boundary-t { flex: 1 1 280px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.cp-boundary .cp-seg, .cp-modeseg { display: inline-flex; gap: 0; flex: 0 0 auto; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: transparent; overflow: hidden; }
+.cp-boundary .cp-seg button, .cp-modeseg span { min-height: 24px; padding: 0 10px; border-radius: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; line-height: 24px; color: var(--text-3); }
+.cp-boundary .cp-seg button + button, .cp-modeseg span + span { box-shadow: inset 1px 0 0 var(--line); }
+.cp-boundary .cp-seg button[aria-pressed='true'], .cp-modeseg span[data-on='true'] { background: var(--tint-2); color: var(--text); }
+.cp-boundary .cp-seg button[aria-pressed='true']:first-child { box-shadow: none; }
+.cp-boundary .cp-seg button:focus-visible { outline-offset: -2px; }
+@media (max-width: 767px) { .cp-boundary-t { flex-basis: 100%; order: 3; padding-left: 0; border-left: 0; } }
+.cp-seg button[aria-selected='true'] { background: var(--card); color: var(--text); box-shadow: var(--sh-1); }
+
+/* Container-query fluid KPI: 4 -> 2x2 -> 1 column from the content width, not the device label. */
+.cp-kpis-wrap { container-type: inline-size; container-name: kpis; min-width: 0; }
+.cp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+@container kpis (max-width: 1040px) { .cp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container kpis (max-width: 560px) { .cp-kpis { grid-template-columns: minmax(0, 1fr); } }
+.cp-kpi { display: grid; grid-template-rows: auto auto auto 1fr; gap: 8px; min-width: 0; padding: 14px var(--pad) 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--sh-1); text-align: left; cursor: pointer; transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.22s var(--ease); }
+.cp-kpi:hover { border-color: var(--line-strong); box-shadow: var(--sh-2); transform: translateY(-1px); }
+.cp-kpi:active { transform: translateY(0) scale(0.995); }
+.cp-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cp-kpi-l { min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.cp-kpi-go { width: 14px; height: 14px; flex: 0 0 auto; color: var(--text-3); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.18s var(--ease), color 0.14s ease; }
+.cp-kpi:hover .cp-kpi-go { color: var(--text); transform: translateX(2px); }
+.cp-kpi-main { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
+.cp-kpi-v { font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-kpi-v.cp-um { font-size: 20px; font-weight: 600; letter-spacing: 0; line-height: 1.5; color: var(--text-3); }
+.cp-kpi-main .cp-badge { white-space: nowrap; }
+.cp-spark { display: block; width: 100%; height: 34px; overflow: visible; }
+.sp-area { stroke: none; fill-opacity: 0.14; }
+.a-live { fill: var(--live); }
+.sp-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.sp-end { fill: none; stroke-width: 6; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.l-live { stroke: var(--live); } .l-human { stroke: var(--human); }
+.b-auto { background: var(--auto); fill: var(--auto); } .b-sre { background: var(--sre); fill: var(--sre); } .b-sec { background: var(--sec); fill: var(--sec); } .b-human { background: var(--human); fill: var(--human); }
+.cp-spark-none { display: block; height: 34px; border-bottom: 1.5px dashed var(--line-strong); }
+.cp-kpi-f { display: flex; justify-content: space-between; align-self: end; gap: 2px 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* Guard line on the governance card: a late or unmeasured span is never drawn as 0. */
+.cp-kpi-guard { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 100%; }
+.cp-kpi-guard i { width: 14px; height: 0; flex: 0 0 auto; border-top: 1.5px dashed var(--text-3); }
+
+/* Bento: chart + right column on desktop, stacked on tablet (right column in two), one column on mobile. */
+.ov-bento-wrap { container-type: inline-size; container-name: bento; min-width: 0; }
+.ov-bento { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); gap: var(--gap); align-items: start; min-width: 0; }
+.ov-right { display: grid; gap: var(--gap); align-content: start; align-items: start; min-width: 0; }
+@container bento (max-width: 1000px) {
+  .ov-bento { grid-template-columns: minmax(0, 1fr); }
+  .ov-right { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container bento (max-width: 680px) { .ov-right { grid-template-columns: minmax(0, 1fr); } }
+
+/* Signature chart card */
+.ov-chart { container-type: inline-size; container-name: chart; }
+.ov-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; min-width: 0; padding: 14px var(--pad) 0; }
+.ov-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+.ov-head-t { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.ov-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ov-body { display: grid; gap: 10px; min-width: 0; padding: 12px var(--pad) var(--pad); }
+.ov-legend { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-width: 0; }
+.ov-glyph { font-size: 12px; line-height: 1; }
+.g-auto { color: var(--auto-text); } .g-sre { color: var(--sre); } .g-sec { color: var(--sec); } .g-human { color: var(--human); }
+.cp-chip[aria-pressed='false'] .ov-glyph { color: var(--text-3); }
+.ov-sum { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ov-view { display: grid; gap: 10px; min-width: 0; }
+
+/* Chart well: a quiet sunken surface, one step below the card. */
+.ov-stage { position: relative; min-width: 0; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--card-2); box-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.05); overflow: hidden; }
+.ov-hud { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line-soft); background: var(--card); }
+.ov-hud-hint { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text-3); }
+.ov-hud kbd { padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--sunken); }
+.ov-zoom { display: inline-grid; place-items: center; min-width: 48px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--sunken); font-family: var(--mono); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ov-zb { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--card); font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer; transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.18s var(--ease); }
+.ov-zb:hover:not(:disabled) { background: var(--card-2); border-color: var(--text-3); }
+.ov-zb:active:not(:disabled) { transform: scale(0.94); }
+.ov-zb:disabled { opacity: 0.45; cursor: not-allowed; }
+.ov-zb-t { width: auto; padding: 0 9px; font-size: 12px; }
+.ov-jump { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ov-jump:hover { background: var(--card-2); border-color: var(--text-3); }
+.ov-plot { display: block; width: 100%; height: 252px; touch-action: pan-y; }
+.ov-plot text { font-family: var(--font); font-size: 12px; fill: var(--text-3); pointer-events: none; }
+.ov-plot text.ov-now-t { fill: var(--live-text); font-weight: 600; }
+.ov-grid { stroke: var(--line); stroke-width: 1; }
+.ov-grid-d { stroke-dasharray: 3 3; }
+.ov-now { stroke: var(--live); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.ov-hatch { stroke: var(--live); stroke-opacity: 0.2; stroke-width: 1.5; }
+.ov-fc { fill: url(#ovHatch); pointer-events: none; }
+.ov-fc-bg { fill: var(--live-soft); pointer-events: none; }
+.ov-cross { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
+.ov-pt { stroke: var(--card-2); stroke-width: 1.5; cursor: pointer; transform-box: fill-box; transform-origin: center; transition: transform 0.16s var(--ease); }
+.ov-pt:hover, .ov-pt.is-hot { transform: scale(1.35); }
+.ov-pt.is-sel { stroke: var(--text); stroke-width: 2; }
+.s-auto { fill: var(--auto); } .s-sre { fill: var(--sre); } .s-sec { fill: var(--sec); } .s-human { fill: var(--human); }
+.ov-fcm:hover, .ov-fcm.is-hot { transform: scale(1.14); }
+.ov-fcm-ring { fill: transparent; stroke-width: 1.4; stroke-dasharray: 3 2; }
+.ov-fcm[data-s='sre'] .ov-fcm-ring { stroke: var(--sre); }
+.ov-fcm[data-s='sec'] .ov-fcm-ring { stroke: var(--sec); }
+.ov-hit { fill: transparent; cursor: pointer; }
+.ov-hit:hover, .ov-hit:focus-visible { fill: var(--sunken-2); }
+.ov-bar { pointer-events: none; }
+.ov-hline { fill: none; stroke: var(--human); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ov-hdot { fill: var(--human); stroke: var(--card-2); stroke-width: 1.5; pointer-events: none; }
+
+/* Density minimap: the brush marks the window the scatter is showing. */
+.ov-mini { display: block; width: 100%; height: 44px; border-top: 1px solid var(--line-soft); background: var(--card); cursor: pointer; touch-action: none; }
+.ov-mini-bar { fill: var(--line-strong); transition: fill 0.14s ease; }
+.ov-mini-bar.is-in { fill: var(--text-3); }
+.ov-brush { fill: var(--live-soft); stroke: var(--live); stroke-width: 1.5; cursor: grab; }
+.ov-brush:active { cursor: grabbing; }
+.ov-mini-cap { display: flex; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; padding: 3px 12px 7px; background: var(--card); font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ov-empty { display: grid; place-items: center; min-height: 252px; }
+
+/* Bottom guide bar */
+.ov-tip { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 6px 8px 6px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card-2); font-size: 13px; color: var(--text-2); transition: border-color 0.14s ease, color 0.14s ease; }
+.ov-tip[data-hot='true'] { border-color: var(--line-strong); color: var(--text); }
+.ov-tip-g { flex: 0 0 auto; font-size: 13px; line-height: 1; }
+.ov-tip-g:empty { display: none; }
+.ov-tip-t { flex: 1 1 0; min-width: 0; font-variant-numeric: tabular-nums; }
+
+/* Domain breakdown */
+.ov-domain { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--card-2); }
+.ov-drow { display: grid; grid-template-columns: minmax(0, 176px) minmax(60px, 1fr) auto; align-items: center; gap: 6px 12px; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; transition: border-color 0.14s ease; }
+.ov-drow:hover { border-color: var(--line-strong); }
+.ov-dname { min-width: 0; }
+.ov-dtrack { display: flex; gap: 2px; height: 12px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.ov-dtrack i { display: block; height: 100%; }
+.ov-dval { font-family: var(--mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Signal rail, decision strip, compact 3-Tier strip */
+.ov-signals { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-width: 0; }
+.ov-cap { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--text-3); }
+.ov-sig { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 30px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.ov-sig:hover { border-color: var(--line-strong); background: var(--card-2); }
+.d-live { background: var(--live); } .d-human { background: var(--human); } .d-sre { background: var(--sre); } .d-sec { background: var(--sec); }
+.ov-strip { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card-2); font-size: 13px; }
+.ov-strip time { font-family: var(--mono); font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.ov-strip .cp-badge { white-space: nowrap; }
+.ov-strip-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-tier { display: grid; grid-template-columns: auto minmax(100px, 1fr); align-items: center; gap: 8px 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; }
+.ov-tier-h { font-size: 12px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
+.cp-tier { display: flex; height: 8px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.cp-tier i { display: block; height: 100%; border-right: 2px solid var(--card); }
+.cp-tier .t0 { background: var(--live); } .cp-tier .t1 { background: var(--auto); } .cp-tier .t2 { background: var(--human); border-right: 0; }
+.ov-tier-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ov-tier-b { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 5px 10px 5px 6px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); text-align: left; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.ov-tier-b:hover { border-color: var(--line-strong); background: var(--card-2); }
+.ov-tier-b > span:nth-child(2) { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--text-2); }
+.ov-tier-b b { font-size: 13px; font-variant-numeric: tabular-nums; }
+@container chart (max-width: 640px) {
+  .ov-strip { grid-template-columns: auto auto minmax(0, 1fr); }
+  .ov-strip-t { grid-column: 1 / -1; white-space: normal; }
+  .ov-strip .cp-btn { grid-column: 1 / -1; justify-self: start; }
+  .ov-tier-list { grid-template-columns: minmax(0, 1fr); }
+  .ov-drow { grid-template-columns: minmax(0, 1fr) auto; }
+  .ov-dtrack { grid-column: 1 / -1; grid-row: 2; }
+  .ov-sum { flex: 1 1 100%; margin-left: 0; }
+}
+
+/* Right column disclosures */
+.ov-disc { container-type: inline-size; container-name: disc; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: var(--sh-1); }
+.ov-disc > summary { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-height: 46px; padding: 8px var(--pad) 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer; list-style: none; border-radius: 10px; }
+.ov-disc > summary::-webkit-details-marker { display: none; }
+.ov-disc > summary::before { content: ''; width: 7px; height: 7px; flex: 0 0 auto; margin: 0 6px 2px 2px; border-right: 1.7px solid var(--text-3); border-bottom: 1.7px solid var(--text-3); transform: rotate(-45deg); transition: transform 0.18s var(--ease); }
+.ov-disc[open] > summary::before { transform: rotate(45deg); }
+.ov-disc[open] > summary { border-bottom: 1px solid var(--line-soft); border-radius: 10px 10px 0 0; }
+.ov-disc-t { flex: 1 1 auto; min-width: 0; }
+.ov-disc-m { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.ov-disc-b { display: grid; gap: 10px; min-width: 0; padding: 12px var(--pad) var(--pad); }
+.ov-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ov-foot-m { font-size: 12px; color: var(--text-3); }
+
+/* Audit drill-down: a real table that folds into stacked rows when its card is narrow. */
+.ov-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ov-table th { padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
+.ov-table td { padding: 8px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.ov-table tbody tr { transition: background-color 0.14s ease; }
+.ov-table tbody tr:hover { background: var(--card-2); }
+.ov-table tbody tr[data-sel='true'] { background: var(--sunken); }
+.ov-table tbody tr:last-child td { border-bottom: 0; }
+.ov-t-name { display: inline-flex; align-items: center; font-weight: 600; white-space: nowrap; }
+.ov-kind { display: inline-grid; place-items: center; min-width: 34px; height: 20px; margin-right: 7px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--sunken); color: var(--text-2); font-family: var(--mono); font-size: 12px; font-weight: 700; }
+.ov-t-why { font-size: 12px; color: var(--text-2); }
+.ov-t-time { font-family: var(--mono); font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.ov-table .cp-badge { white-space: nowrap; }
+@container disc (max-width: 560px) {
+  .ov-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .ov-table, .ov-table tbody { display: block; }
+  .ov-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 10px 6px; border-bottom: 1px solid var(--line-soft); border-radius: 6px; }
+  .ov-table tbody tr:last-child { border-bottom: 0; }
+  .ov-table td { display: block; min-width: 0; padding: 0; border: 0; }
+  .ov-table td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .ov-table td:nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ov-table td:nth-child(4) { grid-column: 1; grid-row: 3; }
+  .ov-table td:nth-child(5) { grid-column: 2; grid-row: 3; justify-self: end; }
+}
+
+/* Well-Architected: six score rings. An unmeasured ring is dashed and is never drawn as 0%. */
+.ov-rings { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+@container disc (max-width: 400px) { .ov-rings { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ov-ring { display: grid; justify-items: center; gap: 4px; min-width: 0; padding: 8px 2px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.ov-ring:hover { border-color: var(--line); background: var(--card-2); }
+.ov-ring-g { position: relative; display: block; width: 52px; height: 52px; }
+.ov-ring-g svg { display: block; width: 52px; height: 52px; transform: rotate(-90deg); }
+.ov-ring-tr { fill: none; stroke: var(--sunken-2); stroke-width: 4; }
+.ov-ring-v { fill: none; stroke: var(--live); stroke-width: 4; stroke-linecap: round; }
+.ov-ring[data-lv='mid'] .ov-ring-v { stroke: var(--auto); }
+.ov-ring[data-lv='low'] .ov-ring-v { stroke: var(--sre); }
+.ov-ring[data-lv='none'] .ov-ring-tr { stroke: var(--line-strong); stroke-width: 3; stroke-dasharray: 3 3; }
+.ov-ring-n { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ov-ring[data-lv='none'] .ov-ring-n { font-weight: 600; color: var(--text-3); }
+.ov-ring-l { font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.ov-qw { display: grid; gap: 6px; }
+.ov-qw-b { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); text-align: left; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+.ov-qw-b:hover { border-color: var(--line-strong); background: var(--card-2); }
+.ov-qw-t { font-size: 13px; font-weight: 600; line-height: 1.4; }
+.ov-qw-m { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ov-delta { padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--sunken); color: var(--text-2); font-family: var(--mono); font-size: 12px; font-weight: 700; white-space: nowrap; }
+
+@media (max-width: 767px) {
+  .ov-plot { height: 224px; }
+  .ov-empty { min-height: 224px; }
+  .ov-zb, .ov-jump, .ov-zoom { height: 36px; }
+  .ov-zb { width: 36px; }
+  .ov-zb-t { width: auto; }
+  .ov-sig { min-height: 36px; }
+  .ov-tier-b { min-height: 44px; }
+  .ov-table .cp-btn { min-width: 56px; }
+}
+
+/* ==========================================================================
+   Page 1/3 editorial refinement
+   Same scatter, minimap, zoom, drill-down and six-ring posture. Only the craft changes:
+   a two-row chart header, hairline grid, a teal to slate forecast mist, halo-ring marks,
+   a quieter minimap, and thin round-capped Well-Architected rings (stroke 3.4).
+   ========================================================================== */
+.cp-seg button[aria-selected='true'] { box-shadow: var(--sh-ctl), inset 0 0 0 1px var(--edge); }
+
+/* KPI ledger: one paper surface. The 1px grid gap shows the hairline color between columns in any column count. */
+.cp-kpis { gap: 1px; border: 1px solid var(--edge); border-radius: 10px; background: var(--line-soft); box-shadow: var(--sh-1); overflow: hidden; }
+.cp-kpi { gap: 8px; padding: 22px 24px; border: 0; border-radius: 0; background: var(--card); box-shadow: var(--spec); transition: background-color 0.16s ease; }
+.cp-kpi:hover { background: var(--card-2); box-shadow: var(--spec); transform: none; }
+.cp-kpi:active { transform: none; }
+.cp-kpi:focus-visible { outline-offset: -3px; }
+:root[data-density='compact'] .cp-kpi { padding: 14px 16px; }
+.cp-kpi-l { font-size: 12px; letter-spacing: 0.02em; color: var(--text-3); }
+.cp-kpi-main { align-items: baseline; gap: 8px 12px; margin-top: 4px; }
+/* Instrument numerals: tabular figures, tight tracking, a calm 600 weight, and a quiet 13px unit. */
+.cp-kpi-v { font-size: 32px; font-weight: 600; line-height: 1.1; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.cp-kpi-u { margin-left: 4px; font-size: 13px; font-weight: 500; font-style: normal; letter-spacing: 0; color: var(--text-3); }
+.cp-kpi-v.cp-um { font-size: 20px; font-weight: 580; letter-spacing: -0.01em; }
+.sp-area { fill-opacity: 0.09; }
+.sp-line { stroke-width: 1.5; }
+.sp-end { stroke-width: 5; }
+.cp-kpi-f { gap: 4px 12px; padding-top: 12px; }
+
+/* Chart card: a two-row editorial header. Row 1 = title, meta, view tabs. Row 2 = series filters, time range, pause. */
+.ov-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: var(--pad-y) var(--pad) 0; }
+.ov-head-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; min-width: 0; }
+.ov-head-main > div:first-child { flex: 1 1 320px; min-width: 0; }
+.ov-head-t { gap: 8px 12px; }
+.ov-sum { display: block; margin: 8px 0 0; }
+.ov-head-ctl { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; min-width: 0; padding: 12px 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+.ov-legend { gap: 4px; }
+.ov-legend .cp-chip { padding: 0 8px; border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
+.ov-legend .cp-chip:hover { background: var(--tint-2); color: var(--text); }
+.ov-legend .cp-chip[aria-pressed='false'] { color: var(--text-3); }
+.ov-body { gap: 16px; padding: 16px var(--pad) var(--pad); }
+
+/* Chart well and the zoom bar that now sits under the minimap. */
+.ov-stage { box-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.04); }
+.ov-hud { gap: 8px; padding: 8px 8px 8px 12px; border-top: 1px solid var(--line-soft); border-bottom: 0; background: transparent; }
+.ov-hud kbd { border-color: var(--line); background: var(--card); }
+.ov-zoom { min-width: 44px; padding: 0 4px; border: 0; background: transparent; font-weight: 600; color: var(--text-2); }
+.ov-zb { border-color: var(--line); border-radius: 6px; font-weight: 500; box-shadow: var(--sh-ctl); }
+.ov-jump { border-color: var(--line); }
+.ov-plot text { font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.ov-grid { stroke: var(--line-strong); shape-rendering: crispEdges; }
+.ov-grid-d { stroke: var(--line); stroke-dasharray: 1 5; stroke-linecap: round; shape-rendering: auto; }
+.ov-now { stroke-width: 1; stroke-dasharray: 2 4; stroke-linecap: round; }
+/* Forecast band: a soft teal to slate mist (gradient built in drawScatter) with the hatch kept only as a whisper. */
+.ov-hatch { stroke: var(--mist); stroke-opacity: 0.1; stroke-width: 1; }
+.ov-fc-bg { fill: url(#ovMist) var(--live-soft); }
+.ov-mini .ov-fc-bg { fill: var(--live-soft); fill-opacity: 0.6; }
+.ov-mist-a { stop-color: var(--live); stop-opacity: 0.17; }
+.ov-mist-b { stop-color: var(--mist); stop-opacity: 0.08; }
+.ov-mist-c { stop-color: var(--mist); stop-opacity: 0.02; }
+.ov-cross { stroke-opacity: 0.6; stroke-dasharray: 1 4; stroke-linecap: round; }
+/* Data marks: a translucent halo ring in the series hue is painted under each mark. */
+.ov-pt { stroke-width: 6; stroke-opacity: 0.16; stroke-linejoin: round; paint-order: stroke; }
+.s-auto { stroke: var(--auto); } .s-sre { stroke: var(--sre); } .s-sec { stroke: var(--sec); } .s-human { stroke: var(--human); }
+.ov-pt:hover, .ov-pt.is-hot { stroke-opacity: 0.3; }
+.ov-pt.is-sel { stroke: var(--text); stroke-width: 1.5; stroke-opacity: 1; paint-order: normal; }
+.ov-fcm-ring { stroke-width: 1; stroke-opacity: 0.9; stroke-dasharray: 2 3; }
+.ov-bar { stroke: none; }
+.ov-hline { stroke-width: 1.75; }
+.ov-mini { height: 40px; background: transparent; }
+.ov-mini-bar.is-in { fill: var(--text-3); }
+.ov-brush { stroke-width: 1; stroke-opacity: 0.7; }
+.ov-mini-cap { padding: 4px 12px 8px; background: transparent; }
+
+/* Guide bar, signal rail, decision strip, tier strip: hairline bands instead of boxes. */
+.ov-tip { padding: 8px 0; border: 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); border-radius: 0; background: transparent; }
+.ov-signals { gap: 4px 8px; }
+.ov-cap { margin-right: 8px; font-weight: 650; letter-spacing: 0.08em; }
+.ov-sig { gap: 8px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); transition: background-color 0.16s ease, color 0.16s ease; }
+.ov-sig:hover { background: var(--tint-2); color: var(--text); }
+.ov-strip { gap: 8px 12px; padding: 16px 0 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: transparent; }
+.ov-tier { gap: 12px 16px; padding: 16px 0 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; }
+.ov-tier-h { font-weight: 650; letter-spacing: 0.02em; }
+.cp-tier { height: 4px; }
+.ov-tier-list { gap: 0 16px; }
+.ov-tier-b { padding: 8px 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: transparent; transition: background-color 0.16s ease; }
+.ov-tier-b:hover { background: var(--tint); }
+.ov-domain { gap: 0; padding: 0; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: transparent; }
+.ov-drow { position: relative; padding: 16px 32px 16px 8px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: transparent; transition: background-color 0.16s ease; }
+.ov-drow:hover { background: var(--tint); }
+.ov-dtrack { height: 6px; }
+.ov-dval { font-weight: 600; }
+
+/* Right column: drill-down ledger and Well-Architected rings. */
+.ov-disc { border-color: var(--edge); background: var(--card-grad); }
+.ov-disc > summary { gap: 4px 12px; min-height: 56px; padding: 12px var(--pad) 12px 20px; font-size: 15px; font-weight: 620; letter-spacing: -0.015em; }
+.ov-disc > summary::before { width: 6px; height: 6px; margin: 0 8px 2px 2px; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+.ov-disc-b { gap: 16px; padding: 16px var(--pad) var(--pad); }
+.ov-table th { letter-spacing: 0.04em; }
+.ov-table tbody tr:hover { background: var(--tint); }
+.ov-table tbody tr[data-sel='true'] { background: var(--tint-2); }
+.ov-kind { min-width: 32px; margin-right: 8px; border-color: var(--line); background: transparent; color: var(--text-3); font-weight: 600; }
+.ov-table .cp-btn { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
+.ov-table .cp-btn::after { content: '→'; font-weight: 400; color: var(--text-3); transition: transform 0.2s var(--ease), color 0.16s ease; }
+.ov-table .cp-btn:hover:not(:disabled) { border-color: transparent; background: var(--tint-2); }
+.ov-table tbody tr:hover .cp-btn::after { color: var(--text); transform: translateX(2px); }
+.ov-ring { gap: 8px; padding: 8px 2px; border: 0; }
+.ov-ring:hover { background: var(--tint); }
+.ov-ring-tr { stroke-width: 3.4; }
+.ov-ring-v { stroke-width: 3.4; stroke-linecap: round; }
+.ov-ring[data-lv='none'] .ov-ring-tr { stroke-width: 1.5; stroke-dasharray: 2 4; stroke-linecap: round; }
+.ov-ring-n { font-weight: 620; letter-spacing: -0.02em; }
+.ov-ring-l { font-weight: 500; color: var(--text-3); }
+.ov-qw { gap: 0; border-top: 1px solid var(--line-soft); }
+.ov-qw-b { position: relative; gap: 4px; padding: 12px 32px 12px 8px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: transparent; transition: background-color 0.16s ease; }
+.ov-qw-b:hover { background: var(--tint); }
+.ov-delta { padding: 0; border: 0; background: transparent; color: var(--live-text); font-weight: 600; }
+@media (max-width: 767px) {
+  .cp-kpi { padding: 16px; }
+  .ov-head-ctl { padding: 8px 0; }
+  .ov-drow, .ov-qw-b { padding-right: 28px; }
+}
+/* Console-parity crisp geometry: matches live Console dashboard (--cs-radius: 4px / 3px) without changing layout. */
+.cp-card, .cp-kpis, .cp-bp-pop, .cp-tele-pop, .cp-insp, .ov-disc, .ov-stage, .ov-domain { border-radius: 4px; }
+.cp-skip, .cp-ag, .cp-tab, .cp-bp-pop li, .cp-bp-pop dl div, .cp-ver, .cp-select, .cp-search input, .cp-ib, .cp-rl, .cp-tk, .cp-btn, .cp-seg, .cp-chip, .cp-row, .cp-none, .cp-sod-a, .cp-facts, .cp-tele-row, .cp-bdock > *, .cp-boundary .cp-seg, .cp-modeseg, .ov-zoom, .ov-zb, .ov-jump, .ov-tip, .ov-drow, .ov-sig, .ov-strip, .ov-tier-b, .ov-kind, .ov-ring, .ov-delta, .ov-table tbody tr { border-radius: 3px; }
+.cp-seg button, .cp-meter, .cp-insp-grab i, .cp-tier, .ov-hud kbd, .ov-dtrack { border-radius: 2px; }
+.ov-disc[open] > summary { border-radius: 4px 4px 0 0; }
+.cp-insp-grab { border-radius: 4px 4px 0 0; }
+@media (max-width: 767px) {
+  .cp-insp { border-radius: 4px 4px 0 0; }
+}
+</style>
+</head>
+<body>
+<a class="cp-skip" href="#cpMain">본문으로 바로가기</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-rail" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="4.5" rx="1.5"/><rect x="13" y="11.5" width="7" height="8.5" rx="1.5"/><rect x="4" y="14" width="7" height="6" rx="1.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.4 7 9 4.1-1.6 7-4.7 7-9V6.2Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
+  <symbol id="i-hex" viewBox="0 0 24 24"><path d="M12 3.5 19.4 7.75v8.5L12 20.5 4.6 16.25v-8.5Z"/><circle cx="12" cy="12" r="2.4"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.2 5.5l-2.4 13"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 6.5h14v9.5h-8l-4 3v-3H5Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 13.2A8 8 0 1 1 10.8 4 6.3 6.3 0 0 0 20 13.2Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5Z"/><path d="M10 20h4"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</svg>
+
+<div class="cp-app" id="cpApp">
+  <div class="cp-proto" role="navigation" aria-label="Control Plane v3 시안 이동">
+    <span class="cp-proto-tag">v3 시안</span>
+    <div class="cp-tabs">
+      <a class="cp-tab" href="control-plane-v3-overview.html" aria-current="page" aria-label="01 Overview"><b>01</b><span class="cp-lg">Overview</span></a>
+      <a class="cp-tab" href="control-plane-v3-operations.html" aria-label="02 Governed Ops"><b>02</b><span class="cp-lg">Governed Ops</span></a>
+      <a class="cp-tab" href="control-plane-v3-workspace.html" aria-label="03 Ontology &amp; Deck"><b>03</b><span class="cp-lg">Ontology &amp; Deck</span></a>
+    </div>
+    <span class="cp-sp"></span>
+    <div class="cp-seg" role="group" aria-label="화면 밀도">
+      <button type="button" data-density-set="comfortable" aria-pressed="true" aria-label="Comfortable 밀도"><span class="cp-lg">Comfortable</span><span class="cp-sm">Comf</span></button>
+      <button type="button" data-density-set="compact" aria-pressed="false" aria-label="Compact 밀도">Compact</button>
+    </div>
+    <div class="cp-bp">
+      <button type="button" class="cp-bp-btn" id="cpBpBtn" aria-expanded="false" aria-controls="cpBpPop" aria-label="브레이크포인트 인스펙터 열기"><i aria-hidden="true"></i><span id="cpBpText">Desktop</span></button>
+      <div class="cp-bp-pop" id="cpBpPop" role="group" aria-label="브레이크포인트 인스펙터" hidden>
+        <h2>브레이크포인트 인스펙터 · 실제 뷰포트 기준</h2>
+        <ul>
+          <li data-bp-row="desktop"><b>Desktop · 1121px 이상</b><span>슬림 상단바 + 확장 레일 + 우측 2열 Bento + 도킹 상세 패널</span></li>
+          <li data-bp-row="tablet"><b>Tablet · 768 ~ 1120px</b><span>2×2 KPI 격자 + 오버레이 레일 + 슬라이드오버 드로어</span></li>
+          <li data-bp-row="mobile"><b>Mobile · 767px 이하</b><span>하단 5-버튼 독 + 컴팩트 헤더 + 바텀시트</span></li>
+        </ul>
+        <dl>
+          <div><dt>뷰포트</dt><dd id="cpBpVw">-</dd></div>
+          <div><dt>본문 컨테이너</dt><dd id="cpBpCw">-</dd></div>
+          <div><dt>KPI 격자</dt><dd id="cpBpCols">-</dd></div>
+          <div><dt>가로 넘침</dt><dd id="cpBpOv">-</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <header class="cp-top" id="cpTop">
+    <button type="button" class="cp-ib cp-rail-toggle" id="cpRailBtn" aria-expanded="false" aria-controls="cpRail" aria-label="탐색 레일 펼치기 / 접기"><svg class="cp-i" aria-hidden="true"><use href="#i-rail"/></svg></button>
+    <a class="cp-brand" href="control-plane-v3-overview.html" aria-label="FDAI Control Plane v3 전체 현황">
+      <img class="cp-ag" src="../../console_rs/assets/agent-icons/pantheon.svg" alt="" width="28" height="28">
+      <span class="cp-brand-w">FDAI</span><span class="cp-brand-p">Control Plane</span><span class="cp-ver"><span>v3</span></span>
+    </a>
+    <div class="cp-scope">
+      <select class="cp-select" id="cpScope" aria-label="구독 스코프">
+        <option value="all">구독: 전체 표본 구독 (3)</option>
+        <option value="core">구독: sample-core</option>
+        <option value="data">구독: sample-data</option>
+        <option value="shared">구독: sample-shared</option>
+      </select>
+    </div>
+    <div class="cp-search" id="cpSearchBox" role="search">
+      <svg class="cp-i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="search" id="cpSearch" placeholder="이 화면에서 찾기" aria-label="이 화면에서 찾기" autocomplete="off" spellcheck="false">
+    </div>
+    <span class="cp-sp"></span>
+    <button type="button" class="cp-ib cp-search-btn" id="cpSearchBtn" aria-expanded="false" aria-controls="cpSearchBox" aria-label="검색 열기 / 닫기"><svg class="cp-i" aria-hidden="true"><use href="#i-search"/></svg></button>
+    <button type="button" class="cp-ib" id="cpThemeBtn" aria-pressed="false" aria-label="라이트 / 다크 테마 전환"><svg class="cp-i cp-i-moon" aria-hidden="true"><use href="#i-moon"/></svg><svg class="cp-i cp-i-sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
+    <a class="cp-ib cp-chat" href="control-plane-v3-workspace.html" aria-label="Bragi Command Deck 채팅 열기"><img class="cp-ag" src="../../console_rs/assets/agent-icons/bragi.svg" alt="" width="22" height="22"></a>
+  </header>
+
+  <nav class="cp-rail" id="cpRail" aria-label="기본 탐색">
+    <div class="cp-rail-in">
+      <a class="cp-rl" href="control-plane-v3-overview.html" aria-current="page" title="전체 현황"><svg class="cp-i" aria-hidden="true"><use href="#i-grid"/></svg><span class="cp-rl-t">전체 현황</span></a>
+      <a class="cp-rl" href="control-plane-v3-operations.html" title="승인 · 운영"><svg class="cp-i" aria-hidden="true"><use href="#i-shield"/></svg><span class="cp-rl-t">승인 · 운영</span></a>
+      <a class="cp-rl" href="control-plane-v3-workspace.html" title="판테온 · 온톨로지"><svg class="cp-i" aria-hidden="true"><use href="#i-hex"/></svg><span class="cp-rl-t">판테온 · 온톨로지</span></a>
+      <a class="cp-rl" href="control-plane-v3-workspace.html#iql" title="IQL 탐색기"><svg class="cp-i" aria-hidden="true"><use href="#i-code"/></svg><span class="cp-rl-t">IQL 탐색기</span></a>
+      <a class="cp-rl" href="control-plane-v3-workspace.html#deck" title="Command Deck"><svg class="cp-i" aria-hidden="true"><use href="#i-chat"/></svg><span class="cp-rl-t">Command Deck</span></a>
+      <span class="cp-rail-note cp-rl-t">표본 시안 · 조회 전용</span>
+    </div>
+  </nav>
+
+  <main class="cp-main" id="cpMain" tabindex="-1">
+    <div class="cp-wrap">
+      <header class="cp-pagehead">
+        <div>
+          <p class="cp-eyebrow">시안 1/3 · 전체 현황</p>
+          <h1 class="cp-h1">대시보드 <span>에이전트 관제 흐름 · 리스크 추이</span></h1>
+          <p class="cp-sub">에이전트 주도 Azure 구독 상시 관측, SRE · 보안 리스크 감지 및 예측, 운영 거버넌스 유지 현황입니다.</p>
+        </div>
+        <div class="cp-toolbar">
+          <button type="button" class="cp-btn" id="cpInspToggle" aria-pressed="false"><svg class="cp-i" aria-hidden="true"><use href="#i-panel"/></svg>상세 패널</button>
+          <a class="cp-btn cp-btn-p" href="control-plane-v3-workspace.html">이 화면 질문하기</a>
+        </div>
+      </header>
+
+      <section class="cp-boundary" role="note" aria-label="데이터 경계">
+        <span class="cp-badge t-human" data-sample><i class="cp-dot"></i>Sample 표본</span>
+        <span class="cp-badge t-none" data-unmeasured><i class="cp-dot"></i>Live · 미측정</span>
+        <p class="cp-boundary-t" data-sample>이 시안의 모든 수치는 합성 표본이며 운영 자료가 아닙니다. 지연 · 미측정 값은 0이나 예제 값으로 바꾸지 않고 상태 그대로 표시합니다.</p>
+        <p class="cp-boundary-t" data-unmeasured>이 시안에는 Live 원천이 연결되어 있지 않습니다. 값을 0이나 예제 값으로 채우지 않고 모두 미측정으로 표시합니다.</p>
+        <div class="cp-seg" role="group" aria-label="표시 모드">
+          <button type="button" data-mode-set="live" aria-pressed="false">Live</button>
+          <button type="button" data-mode-set="sample" aria-pressed="true">Sample</button>
+        </div>
+      </section>
+
+      <!-- Four KPI cards. Sparkline shapes follow dashboard.html: area, mini stacked bars, trend line, step line. -->
+      <section class="cp-kpis-wrap" aria-label="대시보드 핵심 지표">
+        <div class="cp-kpis" data-bp-cols>
+          <button type="button" class="cp-kpi" data-kpi="resources" data-kpi-title="관측 중인 Azure 리소스" data-find>
+            <span class="cp-kpi-top"><span class="cp-kpi-l">관측 중인 Azure 리소스</span><svg class="cp-kpi-go" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></span>
+            <span class="cp-kpi-main" data-sample><span class="cp-kpi-v"><span data-v="resources">2,213</span><i class="cp-kpi-u">개</i></span><span class="cp-badge t-live"><i class="cp-dot"></i><span data-v="cov">커버리지 99.2%</span></span></span>
+            <span class="cp-kpi-main" data-unmeasured><span class="cp-kpi-v cp-um">미측정</span><span class="cp-badge t-none"><i class="cp-dot"></i>Live 원천 미연결</span></span>
+            <svg class="cp-spark" data-sample viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true"><path class="sp-area a-live" d="M4 26 L30 22 L56 24 L82 16 L108 18 L134 11 L160 13 L176 8 L176 32 L4 32 Z"/><polyline class="sp-line l-live" points="4,26 30,22 56,24 82,16 108,18 134,11 160,13 176,8"/></svg>
+            <span class="cp-spark-none" data-unmeasured aria-hidden="true"></span>
+            <span class="cp-kpi-f" data-sample><span data-v="chg">상태 변경 1,284건</span><span data-v="gap">수집 지연 3 · 미관측 14</span></span>
+            <span class="cp-kpi-f" data-unmeasured><span>값 없음</span><span>0으로 대체하지 않음</span></span>
+          </button>
+          <button type="button" class="cp-kpi" data-kpi="risks" data-kpi-title="감지 · 예측된 리스크" data-find>
+            <span class="cp-kpi-top"><span class="cp-kpi-l">감지 · 예측된 리스크</span><svg class="cp-kpi-go" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></span>
+            <span class="cp-kpi-main" data-sample><span class="cp-kpi-v"><span data-v="risks">14</span><i class="cp-kpi-u">건</i></span><span class="cp-badge t-sre"><i class="cp-dot"></i><span data-v="pred">사전 예측 4건</span></span></span>
+            <span class="cp-kpi-main" data-unmeasured><span class="cp-kpi-v cp-um">미측정</span><span class="cp-badge t-none"><i class="cp-dot"></i>Live 원천 미연결</span></span>
+            <svg class="cp-spark" data-sample viewBox="0 0 180 34" preserveAspectRatio="none" role="img" aria-label="감지 · 예측 리스크 미니 누적 막대"><rect class="b-sre" x="6" y="18" width="12" height="12" rx="2"/><rect class="b-sec" x="6" y="12" width="12" height="5" rx="1.5"/><rect class="b-sre" x="26" y="15" width="12" height="15" rx="2"/><rect class="b-sec" x="26" y="9" width="12" height="5" rx="1.5"/><rect class="b-sre" x="46" y="20" width="12" height="10" rx="2"/><rect class="b-sre" x="66" y="13" width="12" height="17" rx="2"/><rect class="b-sec" x="66" y="6" width="12" height="6" rx="1.5"/><rect class="b-sre" x="86" y="16" width="12" height="14" rx="2"/><rect class="b-sre" x="106" y="11" width="12" height="19" rx="2"/><rect class="b-sec" x="106" y="5" width="12" height="5" rx="1.5"/><rect class="b-sre" x="126" y="14" width="12" height="16" rx="2"/><rect class="b-sre" x="146" y="10" width="12" height="20" rx="2"/><rect class="b-sec" x="146" y="4" width="12" height="5" rx="1.5"/></svg>
+            <span class="cp-spark-none" data-unmeasured aria-hidden="true"></span>
+            <span class="cp-kpi-f" data-sample><span data-v="sre">SRE 6건</span><span data-v="sec">보안 취약점 8건</span></span>
+            <span class="cp-kpi-f" data-unmeasured><span>값 없음</span><span>0으로 대체하지 않음</span></span>
+          </button>
+          <button type="button" class="cp-kpi" data-kpi="human" data-kpi-title="사람 확인 필요" data-find>
+            <span class="cp-kpi-top"><span class="cp-kpi-l">사람 확인 필요</span><svg class="cp-kpi-go" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></span>
+            <span class="cp-kpi-main" data-sample><span class="cp-kpi-v"><span data-v="human">12</span><i class="cp-kpi-u">건</i></span><span class="cp-badge t-human"><i class="cp-dot"></i><span data-v="rate">99.1% 자동 처리</span></span></span>
+            <span class="cp-kpi-main" data-unmeasured><span class="cp-kpi-v cp-um">미측정</span><span class="cp-badge t-none"><i class="cp-dot"></i>Live 원천 미연결</span></span>
+            <svg class="cp-spark" data-sample viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true"><polyline class="sp-line l-human" points="4,24 28,22 52,18 76,21 100,14 124,16 148,10 174,12"/><path class="sp-end l-human" d="M174 12h0.01"/></svg>
+            <span class="cp-spark-none" data-unmeasured aria-hidden="true"></span>
+            <span class="cp-kpi-f" data-sample><span data-v="appr">승인 9 · 긴급 3</span><span data-v="auto">자동 1,258건</span></span>
+            <span class="cp-kpi-f" data-unmeasured><span>값 없음</span><span>0으로 대체하지 않음</span></span>
+          </button>
+          <button type="button" class="cp-kpi" data-kpi="governance" data-kpi-title="운영 거버넌스 유지" data-find>
+            <span class="cp-kpi-top"><span class="cp-kpi-l">운영 거버넌스 유지</span><svg class="cp-kpi-go" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg></span>
+            <span class="cp-kpi-main" data-sample><span class="cp-kpi-v">정상 유지</span><span class="cp-badge t-live"><i class="cp-dot"></i>정책 위반 0건</span></span>
+            <span class="cp-kpi-main" data-unmeasured><span class="cp-kpi-v cp-um">미측정</span><span class="cp-badge t-none"><i class="cp-dot"></i>Live 원천 미연결</span></span>
+            <svg class="cp-spark" data-sample viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true"><path class="sp-area a-live" d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12 L176 32 L4 32 Z"/><path class="sp-line l-live" d="M4 28 L44 28 L44 23 L88 23 L88 18 L132 18 L132 12 L176 12"/></svg>
+            <span class="cp-spark-none" data-unmeasured aria-hidden="true"></span>
+            <span class="cp-kpi-f" data-sample><span>활성 규칙 52 · 검증됨</span><span>Enforce 38%</span><span class="cp-kpi-guard"><i aria-hidden="true"></i>지연 · 미측정 구간은 0으로 대체하지 않음</span></span>
+            <span class="cp-kpi-f" data-unmeasured><span>값 없음</span><span>0으로 대체하지 않음</span></span>
+          </button>
+        </div>
+      </section>
+
+      <div class="cp-work" id="cpWork" data-insp="closed" data-insp-auto="off">
+        <div class="ov-bento-wrap">
+          <div class="ov-bento">
+            <!-- Signature chart: scatter (default) / stacked bars / domain breakdown -->
+            <section class="cp-card ov-chart" id="ovChart" aria-labelledby="ovChartT" data-find>
+              <header class="ov-head">
+                <div class="ov-head-main">
+                  <div>
+                    <div class="ov-head-t">
+                      <h2 class="cp-card-t" id="ovChartT">에이전트 관제 흐름 · SRE 및 보안 리스크 추이</h2>
+                      <span class="cp-badge t-human" data-sample><i class="cp-dot"></i>Sample 표본</span>
+                      <span class="cp-badge t-none" data-unmeasured><i class="cp-dot"></i>Live · 미측정</span>
+                      <span class="cp-badge" id="ovPaused" hidden><i class="cp-dot"></i>표시 일시정지</span>
+                    </div>
+                    <p class="cp-card-d">구독 상태 변경 중 SRE 이상과 잠재 보안 취약점을 감지 · 예측하고, 사람에게 꼭 필요한 알림만 전달합니다.</p>
+                    <span class="ov-sum" id="ovSum" data-sample></span>
+                  </div>
+                  <div class="ov-tools">
+                    <div class="cp-seg" role="tablist" aria-label="차트 보기 전환">
+                      <button type="button" role="tab" id="ovTab-scatter" aria-selected="true" aria-controls="ovView-scatter" data-chart-mode="scatter">산점도</button>
+                      <button type="button" role="tab" id="ovTab-stacked" aria-selected="false" aria-controls="ovView-stacked" tabindex="-1" data-chart-mode="stacked">누적 막대</button>
+                      <button type="button" role="tab" id="ovTab-domain" aria-selected="false" aria-controls="ovView-domain" tabindex="-1" data-chart-mode="domain">도메인 분해</button>
+                    </div>
+                  </div>
+                </div>
+                <!-- Header row 2: series filters on the left, time range and pause on the right -->
+                <div class="ov-head-ctl">
+                  <div class="ov-legend" role="group" aria-label="계열 표시 전환">
+                    <button type="button" class="cp-chip" data-series="auto" aria-pressed="true"><span class="ov-glyph g-auto" aria-hidden="true">●</span>상태 변경 · 자동 처리</button>
+                    <button type="button" class="cp-chip" data-series="sre" aria-pressed="true"><span class="ov-glyph g-sre" aria-hidden="true">▲</span>SRE 이상 · 예측</button>
+                    <button type="button" class="cp-chip" data-series="sec" aria-pressed="true"><span class="ov-glyph g-sec" aria-hidden="true">◆</span>잠재 보안 취약점</button>
+                    <button type="button" class="cp-chip" data-series="human" aria-pressed="true"><span class="ov-glyph g-human" aria-hidden="true">■</span>사람에게 알림</button>
+                  </div>
+                  <div class="ov-tools">
+                    <div class="cp-seg" role="group" aria-label="시간 범위">
+                      <button type="button" data-chart-win="1m" aria-pressed="false">1분</button>
+                      <button type="button" data-chart-win="15m" aria-pressed="true">15분</button>
+                      <button type="button" data-chart-win="1h" aria-pressed="false">1시간</button>
+                      <button type="button" data-chart-win="24h" aria-pressed="false">24시간</button>
+                    </div>
+                    <button type="button" class="cp-btn cp-btn-s" id="ovPause" aria-pressed="false" title="화면 표시만 멈춥니다. 수집과 감지는 중단되지 않습니다.">일시정지</button>
+                  </div>
+                </div>
+              </header>
+              <div class="ov-body">
+
+                <div class="ov-view" id="ovView-scatter" role="tabpanel" aria-labelledby="ovTab-scatter" data-chart-view="scatter">
+                  <div class="ov-stage" data-sample>
+                    <svg class="ov-plot" id="ovPlot" role="group" aria-label="실시간 위험도 산점도 및 예측 구간 (표본)"></svg>
+                    <svg class="ov-mini" id="ovMini" role="group" aria-label="전체 시간축 이벤트 밀도 미니맵 (클릭 · 드래그로 구간 이동)"></svg>
+                    <div class="ov-mini-cap"><span>이벤트 밀도 미니맵 · 브러시 = 현재 보는 구간</span><span id="ovMiniRange">전체 구간</span></div>
+                    <!-- Zoom bar under the minimap: same controls and ids as before, moved out of the header stack -->
+                    <div class="ov-hud" role="group" aria-label="시간축 확대 및 이동 제어">
+                      <span class="ov-hud-hint"><span class="cp-lg"><kbd>Ctrl</kbd> + 스크롤 확대 · 드래그 이동</span><span class="cp-sm">미니맵을 끌어 구간 이동</span></span>
+                      <button type="button" class="ov-jump" id="ovJumpL" aria-label="이전 화면 밖 이벤트로 이동" hidden></button>
+                      <button type="button" class="ov-jump" id="ovJumpR" aria-label="최신 화면 밖 이벤트로 이동" hidden></button>
+                      <span class="ov-zoom" id="ovZoom" role="status" aria-label="시간축 확대 배율">1.0×</span>
+                      <button type="button" class="ov-zb" id="ovZoomOut" aria-label="시간축 축소" disabled>−</button>
+                      <button type="button" class="ov-zb" id="ovZoomIn" aria-label="시간축 확대">+</button>
+                      <button type="button" class="ov-zb ov-zb-t" id="ovZoomReset" aria-label="시간축 1배 초기화" hidden>초기화</button>
+                    </div>
+                  </div>
+                  <div class="cp-none ov-empty" data-unmeasured>미측정 · Live 원천이 연결되지 않았습니다. 빈 산점도를 0이나 예제 값으로 채우지 않습니다.</div>
+                </div>
+                <div class="ov-view" id="ovView-stacked" role="tabpanel" aria-labelledby="ovTab-stacked" data-chart-view="stacked" hidden>
+                  <div class="ov-stage" data-sample>
+                    <svg class="ov-plot" id="ovStacked" role="group" aria-label="시간 구간별 세로 누적 막대 및 사람 알림 추이선 (표본)"></svg>
+                  </div>
+                  <div class="cp-none ov-empty" data-unmeasured>미측정 · Live 원천이 연결되지 않았습니다. 빈 막대를 0이나 예제 값으로 채우지 않습니다.</div>
+                </div>
+                <div class="ov-view" id="ovView-domain" role="tabpanel" aria-labelledby="ovTab-domain" data-chart-view="domain" hidden>
+                  <div class="ov-domain" id="ovDomain" data-sample></div>
+                  <div class="cp-none ov-empty" data-unmeasured>미측정 · Live 원천이 연결되지 않았습니다. 도메인 비중을 0%로 표시하지 않습니다.</div>
+                </div>
+
+                <!-- Bottom guide bar: linked to hover, focus, and arrow-key movement on the chart -->
+                <div class="ov-tip" id="ovTip" data-hot="false" data-sample>
+                  <span class="ov-tip-g" id="ovTipG" aria-hidden="true"></span>
+                  <span class="ov-tip-t" id="ovTipT" role="status" aria-live="polite"></span>
+                  <button type="button" class="cp-btn cp-btn-s" id="ovTipOpen" hidden>상세</button>
+                </div>
+
+                <div class="ov-signals" data-sample>
+                  <span class="ov-cap">실시간 시그널</span>
+                  <button type="button" class="ov-sig" data-insp-title="승인 요청 12건 · HIL-8841 외" data-insp-meta="사람 확인 필요 · 표본" data-insp-facts="고위험 A3 변경|9건;긴급 SRE 조치|3건;자동 처리율|99.1%" data-insp-note="pg-orders-kr 연결 풀 증설, kv-prod-kr 방화벽 예외 회수 등 12건이 담당자 승인을 기다리고 있습니다. 침묵은 승인이 아닙니다." data-insp-src="human|승인 대기함|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="승인 요청 12건 검토"><i class="cp-dot d-human"></i>승인 요청 12건</button>
+                  <button type="button" class="ov-sig" data-insp-title="prod-aks-02 CPU 포화 예측 (+5m)" data-insp-meta="SRE 예측 4건 중 최우선 · 표본" data-insp-facts="대상|prod-aks-02;산출 방식|EWMA 최근 추세 가중 + 14일 주기;선행 시간|+5분" data-insp-note="노드 풀 CPU 85% 초과가 예상됩니다. 사전 자동 확장 기준을 검토할 수 있습니다." data-insp-src="sre|Heimdall 관측|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="장애 대응 워크벤치에서 확인"><i class="cp-dot d-sre"></i>prod-aks-02 CPU 예측 (+5m)</button>
+                  <button type="button" class="ov-sig" data-insp-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-insp-meta="잠재 보안 취약점 8건 · 표본" data-insp-facts="치명|1건;높음|7건;정책 위반|0건" data-insp-note="권한 과다 부여와 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-insp-src="sec|Forseti 판정|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="보안 취약점 목록 보기"><i class="cp-dot d-sec"></i>kv-prod-kr 예외 만료 (보안 8건)</button>
+                </div>
+
+                <!-- Latest observation / decision strip (one row) -->
+                <div class="ov-strip" data-sample role="group" aria-label="최근 관측 · 판단 이력">
+                  <img class="cp-ag" src="../../console_rs/assets/agent-icons/heimdall.svg" alt="" width="26" height="26">
+                  <time datetime="19:41:12">19:41:12</time>
+                  <span class="cp-badge t-live"><i class="cp-dot"></i>자동 처리</span>
+                  <span class="ov-strip-t">Heimdall(실시간 감시) · kr-central-redis 일시적 응답 지연 급증(142ms) → 자동 회복 확인, 알림 생략</span>
+                  <a class="cp-btn cp-btn-s" href="control-plane-v3-workspace.html">판단 이력 →</a>
+                </div>
+
+                <!-- 3-Tier trust router folded into one compact strip under the chart -->
+                <div class="ov-tier" data-sample role="group" aria-label="3-Tier 신뢰 라우터 요약">
+                  <span class="ov-tier-h">3-Tier 신뢰 라우터</span>
+                  <div class="cp-tier" role="img" aria-label="T0 76%, T1 16%, T2 8% 처리 비중 (표본)"><i class="t0" style="width:76%"></i><i class="t1" style="width:16%"></i><i class="t2" style="width:8%"></i></div>
+                  <div class="ov-tier-list">
+                    <button type="button" class="ov-tier-b" data-insp-title="T0 · 규칙 기반 판정" data-insp-meta="3-Tier 신뢰 라우터 · 표본" data-insp-facts="처리 방식|정책 평가 · 체크리스트 · 사전 시뮬레이션;모델 사용|없음 · 토큰 0;지연 예산|밀리초 ~ 초;목표 비중|70 ~ 80%" data-insp-note="정규화된 이벤트가 규칙이나 정책과 일치하면 여기에서 끝납니다. 반복되는 판단에 모델을 쓰지 않습니다." data-insp-src="live|규칙 카탈로그|활성 규칙 52개"><span class="cp-tk tk0">T0</span><span>규칙 기반 · 토큰 0</span><b>76%</b></button>
+                    <button type="button" class="ov-tier-b" data-insp-title="T1 · 검증된 유사 재사용" data-insp-meta="3-Tier 신뢰 라우터 · 표본" data-insp-facts="처리 방식|해결된 과거 사례와 유사도 비교;모델 사용|임베딩 + 소형 모델 · 최소 비용;진입 조건|유사도 임계 통과 + 검증된 조치 존재;목표 비중|15 ~ 20%" data-insp-note="규칙이 일치하지 않아도 검증된 과거 조치와 충분히 비슷하면 그 조치를 재사용합니다." data-insp-src="live|Muninn 사례 색인|표본"><span class="cp-tk tk1">T1</span><span>검증된 유사 재사용</span><b>16%</b></button>
+                    <button type="button" class="ov-tier-b" data-insp-title="T2 · 출처 검증 AI + 품질 게이트" data-insp-meta="3-Tier 신뢰 라우터 · 표본" data-insp-facts="처리 방식|출처를 인용하는 추론 + 규칙 기반 검증기;품질 게이트|모델 2종 교차 확인 · 정책 재검증 · 사전 시뮬레이션;불일치 시|담당자 확인으로 전환 (자동 해소 없음);목표 비중|5 ~ 10%" data-insp-note="T2 결과는 품질 게이트를 통과해야만 위험 게이트로 넘어갑니다. 실행 자격은 모델이 아니라 검증이 부여합니다." data-insp-src="human|품질 게이트 기록|표본;live|Saga 운영 이력|표본"><span class="cp-tk tk2">T2</span><span>출처 검증 AI + 품질 게이트</span><b>8%</b></button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Right column: desktop second bento column; two columns on tablet; one column on mobile -->
+            <div class="ov-right" id="ovRight">
+              <details class="ov-disc" id="ovAudit" open data-find>
+                <summary><span class="ov-disc-t">실측 주요 관측 항목 및 감사 드릴다운 <span data-sample>(4건)</span></span><span class="ov-disc-m" data-sample>조회 전용 · 정책 위반 0건</span><span class="ov-disc-m" data-unmeasured>조회 전용 · 미측정</span></summary>
+                <div class="ov-disc-b" data-sample>
+                  <table class="ov-table">
+                    <thead><tr><th scope="col">대상 · 식별자</th><th scope="col">분류 · 근거</th><th scope="col">상태</th><th scope="col">최근 관측</th><th scope="col">상세</th></tr></thead>
+                    <tbody>
+                      <tr data-find>
+                        <td><span class="ov-t-name"><span class="ov-kind">AKS</span>prod-aks-02</span></td>
+                        <td class="ov-t-why">노드 풀 CPU 추세 +5m 임계 도달 예측 (EWMA 가중 추세)</td>
+                        <td><span class="cp-badge t-sre"><i class="cp-dot"></i>SRE 예측</span></td>
+                        <td class="ov-t-time">19:41:08</td>
+                        <td><button type="button" class="cp-btn cp-btn-s" data-row-open aria-label="prod-aks-02 상세" data-insp-title="prod-aks-02" data-insp-meta="대시보드 · SRE 예측 · 19:41:08" data-insp-facts="대상|prod-aks-02 (AKS);구독|sample-core;상태|SRE 예측 (+5m);정책 위반|0건" data-insp-note="노드 풀 CPU 추세가 +5m 안에 임계에 도달할 것으로 예측되었습니다. 사전 확장 초안을 검토할 수 있습니다." data-insp-src="sre|Heimdall 관측|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="장애 대응 화면 보기">상세</button></td>
+                      </tr>
+                      <tr data-find>
+                        <td><span class="ov-t-name"><span class="ov-kind">KV</span>kv-prod-kr</span></td>
+                        <td class="ov-t-why">방화벽 예외 규칙 만료 지연 감지 · 승인 요청 연결</td>
+                        <td><span class="cp-badge t-sec"><i class="cp-dot"></i>보안 취약점</span></td>
+                        <td class="ov-t-time">19:40:44</td>
+                        <td><button type="button" class="cp-btn cp-btn-s" data-row-open aria-label="kv-prod-kr 상세" data-insp-title="kv-prod-kr" data-insp-meta="대시보드 · 보안 취약점 · 19:40:44" data-insp-facts="대상|kv-prod-kr (Key Vault);구독|sample-shared;상태|보안 취약점;정책 위반|0건" data-insp-note="임시 IP 방화벽 예외 규칙의 만료 지연이 감지되어 승인 요청에 연결되었습니다." data-insp-src="sec|Forseti 판정|표본;human|승인 대기함|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="승인 요청 검토하기">상세</button></td>
+                      </tr>
+                      <tr data-find>
+                        <td><span class="ov-t-name"><span class="ov-kind">PG</span>pg-orders-kr</span></td>
+                        <td class="ov-t-why">연결 풀 78% 접근 · 읽기 복제본 분산 제안 초안 생성</td>
+                        <td><span class="cp-badge t-human"><i class="cp-dot"></i>사람 확인</span></td>
+                        <td class="ov-t-time">19:39:51</td>
+                        <td><button type="button" class="cp-btn cp-btn-s" data-row-open aria-label="pg-orders-kr 상세" data-insp-title="pg-orders-kr" data-insp-meta="대시보드 · 사람 확인 · 19:39:51" data-insp-facts="대상|pg-orders-kr (PostgreSQL);구독|sample-core;상태|사람 확인 필요;정책 위반|0건" data-insp-note="연결 풀이 78%에 접근했습니다. 읽기 복제본 분산 제안 초안을 검토해 주세요." data-insp-src="human|승인 대기함|표본" data-insp-href="control-plane-v3-operations.html" data-insp-go="승인 요청 검토하기">상세</button></td>
+                      </tr>
+                      <tr data-find>
+                        <td><span class="ov-t-name"><span class="ov-kind">Redis</span>kr-central-redis</span></td>
+                        <td class="ov-t-why">일시적 응답 지연(142ms) 자동 회복 확인 · 알림 억제</td>
+                        <td><span class="cp-badge t-live"><i class="cp-dot"></i>자동 처리</span></td>
+                        <td class="ov-t-time">19:39:12</td>
+                        <td><button type="button" class="cp-btn cp-btn-s" data-row-open aria-label="kr-central-redis 상세" data-insp-title="kr-central-redis" data-insp-meta="대시보드 · 자동 처리 · 19:39:12" data-insp-facts="대상|kr-central-redis (Redis);구독|sample-core;상태|자동 처리 완료;정책 위반|0건" data-insp-note="일시적 응답 지연(142ms)이 자동 회복되어 운영자 알림을 생략했습니다." data-insp-src="live|Saga 운영 이력|표본" data-insp-href="control-plane-v3-workspace.html" data-insp-go="운영 이력에서 보기">상세</button></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <div class="ov-foot">
+                    <span class="ov-foot-m">4 / 4건 표시 · 최근 관측순</span>
+                    <a class="cp-btn cp-btn-s" href="control-plane-v3-workspace.html">전체 이력 →</a>
+                  </div>
+                </div>
+                <div class="ov-disc-b" data-unmeasured><p class="cp-none">미측정 · Live 원천 미연결. 관측 항목을 0건으로 표시하지 않습니다.</p></div>
+              </details>
+
+              <details class="ov-disc" id="ovWa" open data-find>
+                <summary><span class="ov-disc-t">Well-Architected 개선 권장</span><span class="ov-disc-m" data-sample>74% · 활성 31건 · 표본</span><span class="ov-disc-m" data-unmeasured>미측정</span></summary>
+                <div class="ov-disc-b" data-sample>
+                  <div class="ov-rings" id="ovRings" role="group" aria-label="Well-Architected 6대 영역 원형 점수"></div>
+                  <div class="ov-qw" id="ovQw" role="group" aria-label="상위 개선 권장 3건"></div>
+                  <div class="ov-foot">
+                    <a class="cp-btn cp-btn-s" href="control-plane-v3-operations.html">점수 · What-If →</a>
+                    <a class="cp-btn cp-btn-s" href="control-plane-v3-workspace.html#iql">전체 32규칙 →</a>
+                  </div>
+                </div>
+                <div class="ov-disc-b" data-unmeasured><p class="cp-none">미측정 · Live 원천 미연결. 점수를 0%로 표시하지 않습니다.</p></div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <div class="cp-layer" id="cpInspLayer" hidden>
+          <div class="cp-scrim" data-insp-close></div>
+          <aside class="cp-insp" id="cpInsp" aria-labelledby="cpInspTitle" tabindex="-1" data-sheet="half">
+            <button type="button" class="cp-insp-grab" id="cpInspGrab" aria-pressed="false" aria-label="시트 높이 전환"><i aria-hidden="true"></i></button>
+            <header class="cp-insp-head">
+              <div><span class="cp-badge" id="cpInspBadge">조회 전용 · 상세</span><h2 id="cpInspTitle">상세 보기</h2><p id="cpInspMeta"></p></div>
+              <button type="button" class="cp-ib" data-insp-close aria-label="상세 닫기"><svg class="cp-i" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <div class="cp-insp-body" id="cpInspBody"></div>
+            <footer class="cp-insp-foot">
+              <a class="cp-btn cp-btn-p cp-btn-s" href="control-plane-v3-workspace.html">이 항목 질문하기</a>
+              <button type="button" class="cp-btn cp-btn-s" data-insp-close>닫기</button>
+            </footer>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Operations ticker dock: stepped by hand (previous / next), hover or focus shows a summary. No timer. -->
+  <footer class="cp-tele" id="cpTele" data-open="false" aria-label="운영 안내 티커 독">
+    <div class="cp-tele-list" id="cpTeleList" hidden></div>
+    <div class="cp-tele-bar">
+      <span class="cp-badge t-human"><i class="cp-dot"></i>표본 안내</span>
+      <div class="cp-tele-hov">
+        <button type="button" class="cp-tele-msg" id="cpTeleMsg" aria-describedby="cpTelePop" title="누르면 안내 목록을 펼칩니다"></button>
+        <div class="cp-tele-pop" id="cpTelePop" role="tooltip"><b id="cpTelePopT"></b><span id="cpTelePopB"></span><em>자동 순환 없음 · 이전 / 다음으로 직접 넘깁니다</em></div>
+      </div>
+      <span class="cp-tele-n" id="cpTeleN">1 / 6</span>
+      <button type="button" class="cp-ib cp-tele-prev" id="cpTelePrev" aria-label="이전 안내"><svg class="cp-i" aria-hidden="true"><use href="#i-prev"/></svg></button>
+      <button type="button" class="cp-ib" id="cpTeleNext" aria-label="다음 안내"><svg class="cp-i" aria-hidden="true"><use href="#i-next"/></svg></button>
+      <button type="button" class="cp-ib cp-tele-toggle" id="cpTeleToggle" aria-expanded="false" aria-controls="cpTeleList" aria-label="안내 목록 펼치기 / 접기"><svg class="cp-i" aria-hidden="true"><use href="#i-up"/></svg></button>
+    </div>
+  </footer>
+
+  <nav class="cp-bdock" aria-label="하단 탐색 독">
+    <a href="control-plane-v3-overview.html" aria-current="page"><svg class="cp-i" aria-hidden="true"><use href="#i-grid"/></svg><span>현황</span></a>
+    <a href="control-plane-v3-operations.html"><svg class="cp-i" aria-hidden="true"><use href="#i-shield"/></svg><span>승인·운영</span></a>
+    <a href="control-plane-v3-workspace.html"><svg class="cp-i" aria-hidden="true"><use href="#i-hex"/></svg><span>판테온</span></a>
+    <button type="button" id="cpBdTele"><svg class="cp-i" aria-hidden="true"><use href="#i-bell"/></svg><span>안내</span></button>
+    <button type="button" id="cpBdInsp"><svg class="cp-i" aria-hidden="true"><use href="#i-panel"/></svg><span>상세</span></button>
+  </nav>
+</div>
+<span class="cp-sr" id="cpSearchStatus" role="status" aria-live="polite"></span>
+<script>
+(function () {
+  'use strict';
+  /* ===== Control Plane v3 shell core (shared by the three studies) =====
+     No frame loop and no repeating timer: the page is idle until the operator acts.
+     Every dynamic string is written with createElement / textContent. */
+  var doc = document, root = doc.documentElement;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var ICON_BASE = '../../console_rs/assets/agent-icons/';
+  function $(id) { return doc.getElementById(id); }
+  function $$(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
+  function on(node, type, fn) { if (node) node.addEventListener(type, fn, false); }
+  function setText(node, text) { if (node) node.textContent = text; }
+  function clear(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
+  function el(tag, props, kids) {
+    var node = doc.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach(function (key) {
+        var value = props[key];
+        if (value === null || value === undefined || value === false) return;
+        if (key === 'class') node.className = value;
+        else if (key === 'text') node.textContent = value;
+        else node.setAttribute(key, value === true ? '' : String(value));
+      });
+    }
+    if (kids !== null && kids !== undefined && kids !== false) {
+      (Array.isArray(kids) ? kids : [kids]).forEach(function (kid) {
+        if (kid === null || kid === undefined || kid === false) return;
+        node.appendChild(typeof kid === 'string' ? doc.createTextNode(kid) : kid);
+      });
+    }
+    return node;
+  }
+  function svgEl(tag, attrs) {
+    var node = doc.createElementNS(SVG_NS, tag);
+    if (attrs) Object.keys(attrs).forEach(function (key) { node.setAttribute(key, String(attrs[key])); });
+    return node;
+  }
+  /* Agent icons v2.1.0 (calm slate duotone) are shown as-is on a neutral plate: no CSS filter, mask, or recolor in either theme. */
+  function agentIcon(name, size) { return el('img', { 'class': 'cp-ag', src: ICON_BASE + name + '.svg', alt: '', width: size, height: size }); }
+  function badge(tone, text) { return el('span', { 'class': 'cp-badge t-' + tone }, [el('i', { 'class': 'cp-dot' }), text]); }
+  function store(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ } }
+  function pressOnly(btns, active) { btns.forEach(function (b) { b.setAttribute('aria-pressed', String(b === active)); }); }
+
+  /* Motion guard: a background tab stops every CSS animation. */
+  function syncFx() { if (doc.hidden) root.setAttribute('data-fx-paused', ''); else root.removeAttribute('data-fx-paused'); }
+  on(doc, 'visibilitychange', syncFx);
+  syncFx();
+
+  /* Theme and density */
+  var themeBtn = $('cpThemeBtn');
+  function applyTheme(theme, persist) {
+    var next = theme === 'dark' ? 'dark' : 'light';
+    root.setAttribute('data-theme', next);
+    if (themeBtn) themeBtn.setAttribute('aria-pressed', String(next === 'dark'));
+    if (persist) store('fdai-cp3-theme', next);
+  }
+  on(themeBtn, 'click', function () { applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark', true); });
+  applyTheme(root.getAttribute('data-theme'), false);
+  var densityBtns = $$('[data-density-set]');
+  function applyDensity(value, persist) {
+    var next = value === 'compact' ? 'compact' : 'comfortable';
+    root.setAttribute('data-density', next);
+    densityBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-density-set') === next)); });
+    if (persist) store('fdai-cp3-density', next);
+  }
+  densityBtns.forEach(function (b) { on(b, 'click', function () { applyDensity(b.getAttribute('data-density-set'), true); syncBp(); }); });
+  applyDensity(root.getAttribute('data-density'), false);
+
+  /* Adaptive icon rail: pushes content on desktop, overlays it on tablet, absent on mobile. */
+  var railBtn = $('cpRailBtn');
+  function setRail(open) {
+    root.setAttribute('data-rail', open ? 'expanded' : 'collapsed');
+    if (railBtn) railBtn.setAttribute('aria-expanded', String(open));
+    syncBp();
+  }
+  on(railBtn, 'click', function () { setRail(root.getAttribute('data-rail') !== 'expanded'); });
+
+  /* Find on this screen */
+  var topBar = $('cpTop'), searchInput = $('cpSearch'), searchBtn = $('cpSearchBtn');
+  function applySearch() {
+    var q = (searchInput ? searchInput.value : '').trim().toLowerCase(), hits = 0;
+    $$('[data-find]').forEach(function (unit) {
+      var hit = !q || unit.textContent.toLowerCase().indexOf(q) !== -1;
+      unit.classList.toggle('is-miss', !hit);
+      if (hit) hits += 1;
+    });
+    setText($('cpSearchStatus'), q ? '검색 결과 ' + hits + '개' : '');
+  }
+  on(searchInput, 'input', applySearch);
+  function setSearchRow(open) {
+    if (!topBar || !searchBtn) return;
+    if (open) topBar.setAttribute('data-search', ''); else topBar.removeAttribute('data-search');
+    searchBtn.setAttribute('aria-expanded', String(open));
+  }
+  on(searchBtn, 'click', function () {
+    var open = !topBar.hasAttribute('data-search');
+    setSearchRow(open);
+    if (open && searchInput) searchInput.focus();
+  });
+
+  /* Breakpoint inspector: reads the real viewport, never a simulated frame. */
+  var bpBtn = $('cpBpBtn'), bpPop = $('cpBpPop'), bpNow = '', bpHooks = [], bpTimer = 0;
+  function syncBp() {
+    var w = window.innerWidth || root.clientWidth;
+    var name = w >= 1121 ? 'desktop' : (w >= 768 ? 'tablet' : 'mobile');
+    var label = name === 'desktop' ? 'Desktop' : (name === 'tablet' ? 'Tablet' : 'Mobile');
+    var main = $('cpMain'), grid = doc.querySelector('[data-bp-cols]'), tpl, over, prev;
+    setText($('cpBpText'), name === 'mobile' ? label + ' ' + w : label + ' · ' + w + 'px');
+    root.setAttribute('data-bp', name);
+    $$('#cpBpPop li').forEach(function (li) { li.setAttribute('aria-current', String(li.getAttribute('data-bp-row') === name)); });
+    setText($('cpBpVw'), w + ' × ' + window.innerHeight + 'px');
+    setText($('cpBpCw'), main ? Math.round(main.getBoundingClientRect().width) + 'px' : '-');
+    if (grid) {
+      tpl = window.getComputedStyle(grid).gridTemplateColumns || '';
+      setText($('cpBpCols'), (tpl && tpl !== 'none' ? tpl.split(' ').filter(Boolean).length : 1) + '열');
+    }
+    over = Math.max(0, root.scrollWidth - root.clientWidth);
+    setText($('cpBpOv'), over === 0 ? '0px · 넘침 없음' : over + 'px 넘침');
+    if (name !== bpNow) {
+      prev = bpNow;
+      bpNow = name;
+      bpHooks.forEach(function (fn) { fn(name, prev); });
+    }
+  }
+  on(window, 'resize', function () { window.clearTimeout(bpTimer); bpTimer = window.setTimeout(syncBp, 60); });
+  function setBpPop(open) {
+    if (!bpPop || !bpBtn) return;
+    bpPop.hidden = !open;
+    bpBtn.setAttribute('aria-expanded', String(open));
+    if (open) syncBp();
+  }
+  on(bpBtn, 'click', function () { setBpPop(bpPop.hidden); });
+
+  /* Adaptive inspector: docked column (desktop), slide-over drawer (tablet), bottom sheet (mobile). */
+  var inspLayer = $('cpInspLayer'), inspEl = $('cpInsp'), work = $('cpWork'), inspToggle = $('cpInspToggle');
+  var inspOpener = null, lastSpec = null;
+  var defaultSpec = function () { return { title: '상세 보기', note: '항목을 고르면 상세가 여기에 열립니다.' }; };
+  function unmeasuredSpec(title) {
+    return {
+      badge: 'Live · 미측정', title: title || '상세 보기', meta: 'Live 원천 미연결',
+      facts: [['상태', '미측정'], ['사유', '이 시안에는 Live 원천이 연결되어 있지 않습니다'], ['표시 원칙', '0 또는 예제 값으로 대체하지 않음']],
+      note: '원천이 연결되면 확인 시각과 함께 실제 값이 표시됩니다.'
+    };
+  }
+  function renderInsp(spec) {
+    var body = $('cpInspBody'), dl, ul;
+    setText($('cpInspBadge'), spec.badge || '조회 전용 · 상세');
+    setText($('cpInspTitle'), spec.title || '상세 보기');
+    setText($('cpInspMeta'), spec.meta || '');
+    clear(body);
+    if (spec.facts && spec.facts.length) {
+      dl = el('dl', { 'class': 'cp-facts' });
+      spec.facts.forEach(function (f) { dl.appendChild(el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })])); });
+      body.appendChild(dl);
+    }
+    if (spec.note) body.appendChild(el('p', { 'class': 'cp-insp-note', text: spec.note }));
+    if (spec.href) body.appendChild(el('a', { 'class': 'cp-btn cp-btn-s cp-insp-go', href: spec.href }, [spec.hrefLabel || '관련 화면으로 이동', ' →']));
+    if (spec.build) spec.build(body);
+    if (spec.sources && spec.sources.length) {
+      body.appendChild(el('h3', { 'class': 'cp-insp-h', text: '출처 · 참고 자료' }));
+      ul = el('ul', { 'class': 'cp-src' });
+      spec.sources.forEach(function (s) { ul.appendChild(el('li', null, [badge(s[0], s[1]), s[2] ? el('span', { 'class': 'cp-src-d', text: s[2] }) : null])); });
+      body.appendChild(ul);
+    }
+    body.appendChild(el('p', { 'class': 'cp-insp-guard', text: '확인 자료가 없는 값은 0이나 예제 값으로 채우지 않고 미측정 · 지연으로 표시합니다.' }));
+  }
+  function openInsp(spec, opener, quiet) {
+    var overlay;
+    if (!inspLayer || !inspEl) return;
+    lastSpec = spec;
+    renderInsp(spec);
+    inspLayer.hidden = false;
+    if (work) work.setAttribute('data-insp', 'open');
+    if (inspToggle) inspToggle.setAttribute('aria-pressed', 'true');
+    overlay = bpNow !== 'desktop';
+    inspEl.setAttribute('role', overlay ? 'dialog' : 'complementary');
+    if (overlay) {
+      inspEl.setAttribute('aria-modal', 'true');
+      root.setAttribute('data-lock', '');
+      inspOpener = opener || doc.activeElement;
+      if (!quiet) inspEl.focus();
+    } else {
+      inspEl.removeAttribute('aria-modal');
+      root.removeAttribute('data-lock');
+    }
+    syncBp();
+  }
+  function closeInsp(silent) {
+    if (!inspLayer || inspLayer.hidden) return;
+    inspLayer.hidden = true;
+    if (work) work.setAttribute('data-insp', 'closed');
+    if (inspToggle) inspToggle.setAttribute('aria-pressed', 'false');
+    root.removeAttribute('data-lock');
+    if (!silent && inspOpener && typeof inspOpener.focus === 'function') inspOpener.focus();
+    inspOpener = null;
+    syncBp();
+  }
+  function parsePairs(raw) {
+    return String(raw || '').split(';').map(function (part) { return part.split('|'); }).filter(function (part) { return part.length >= 2 && part[0]; });
+  }
+  function specFromEl(node) {
+    if (root.getAttribute('data-mode') === 'live' && !node.hasAttribute('data-insp-static')) return unmeasuredSpec(node.getAttribute('data-insp-title'));
+    return {
+      badge: node.getAttribute('data-insp-badge') || '', title: node.getAttribute('data-insp-title'), meta: node.getAttribute('data-insp-meta') || '',
+      facts: parsePairs(node.getAttribute('data-insp-facts')), note: node.getAttribute('data-insp-note') || '', sources: parsePairs(node.getAttribute('data-insp-src')),
+      href: node.getAttribute('data-insp-href') || '', hrefLabel: node.getAttribute('data-insp-go') || ''
+    };
+  }
+  on(inspToggle, 'click', function () { if (inspLayer.hidden) openInsp(lastSpec || defaultSpec(), inspToggle); else closeInsp(); });
+  on($('cpBdInsp'), 'click', function () { openInsp(lastSpec || defaultSpec(), $('cpBdInsp')); });
+  /* Mobile bottom sheet: the grab handle switches between the half and the tall sheet. */
+  on($('cpInspGrab'), 'click', function () {
+    var full = inspEl.getAttribute('data-sheet') !== 'full';
+    inspEl.setAttribute('data-sheet', full ? 'full' : 'half');
+    this.setAttribute('aria-pressed', String(full));
+  });
+  on(inspEl, 'keydown', function (ev) {
+    var items, first, last;
+    if (ev.key !== 'Tab' || bpNow === 'desktop') return;
+    items = $$('a[href], button:not([disabled]), select, input, textarea', inspEl).filter(function (node) { return node.getClientRects().length > 0; });
+    if (!items.length) return;
+    first = items[0];
+    last = items[items.length - 1];
+    if (ev.shiftKey && (doc.activeElement === first || doc.activeElement === inspEl)) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && doc.activeElement === last) { ev.preventDefault(); first.focus(); }
+  });
+  bpHooks.push(function (name, prev) {
+    if (!inspLayer) return;
+    if (name === 'desktop') {
+      if (inspLayer.hidden) { if (!work || work.getAttribute('data-insp-auto') !== 'off') openInsp(lastSpec || defaultSpec(), null, true); }
+      else { root.removeAttribute('data-lock'); inspEl.setAttribute('role', 'complementary'); inspEl.removeAttribute('aria-modal'); }
+    } else if (prev === 'desktop') {
+      closeInsp(true);
+    }
+  });
+
+  /* Telemetry dock: operator-stepped, no auto rotation. */
+  var tele = { items: [], i: 0 };
+  function teleRender() {
+    var item = tele.items[tele.i];
+    if (!item) return;
+    setText($('cpTeleMsg'), item[1]);
+    setText($('cpTeleN'), (tele.i + 1) + ' / ' + tele.items.length);
+    /* Hover or focus summary (CSS shows it; no timer): label, position, and the full text or its longer summary. */
+    setText($('cpTelePopT'), item[2] + ' · ' + (tele.i + 1) + ' / ' + tele.items.length);
+    setText($('cpTelePopB'), item[3] || item[1]);
+    $$('#cpTeleList li').forEach(function (li, idx) { li.setAttribute('aria-current', String(idx === tele.i)); });
+  }
+  function setTele(open) {
+    var dock = $('cpTele'), list = $('cpTeleList'), btn = $('cpTeleToggle');
+    if (!dock || !list) return;
+    list.hidden = !open;
+    dock.setAttribute('data-open', String(open));
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+  }
+  function teleInit(items) {
+    var list = $('cpTeleList'), ul = el('ul');
+    tele.items = items;
+    tele.i = 0;
+    if (list) {
+      clear(list);
+      items.forEach(function (item, idx) {
+        var row = el('button', { type: 'button', 'class': 'cp-tele-row' }, [badge(item[0], item[2]), el('span', { text: item[1] })]);
+        on(row, 'click', function () { tele.i = idx; teleRender(); });
+        ul.appendChild(el('li', null, row));
+      });
+      list.appendChild(ul);
+    }
+    teleRender();
+  }
+  function teleStep(dir) {
+    if (!tele.items.length) return;
+    tele.i = (tele.i + dir + tele.items.length) % tele.items.length;
+    teleRender();
+  }
+  on($('cpTelePrev'), 'click', function () { teleStep(-1); });
+  on($('cpTeleNext'), 'click', function () { teleStep(1); });
+  on($('cpTeleMsg'), 'click', function () { setTele($('cpTeleList').hidden); });
+  on($('cpTeleToggle'), 'click', function () { setTele($('cpTeleList').hidden); });
+  on($('cpBdTele'), 'click', function () {
+    var dock = $('cpTele');
+    setTele(true);
+    if (dock) dock.scrollIntoView({ block: 'end' });
+  });
+
+  /* Global dismissal */
+  on(doc, 'click', function (ev) {
+    var t = ev.target instanceof Element ? ev.target : null, hit;
+    if (!t) return;
+    if (bpPop && !bpPop.hidden && !t.closest('.cp-bp')) setBpPop(false);
+    /* Tablet: the expanded rail is an overlay, so a click outside it closes it. */
+    if (bpNow === 'tablet' && root.getAttribute('data-rail') === 'expanded' && !t.closest('#cpRail') && !t.closest('#cpRailBtn')) setRail(false);
+    if (t.closest('[data-insp-close]')) { closeInsp(); return; }
+    hit = t.closest('[data-insp-title]');
+    if (hit) openInsp(specFromEl(hit), hit);
+  });
+  on(doc, 'keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    if (bpPop && !bpPop.hidden) { setBpPop(false); bpBtn.focus(); return; }
+    if (inspLayer && !inspLayer.hidden && bpNow !== 'desktop') { closeInsp(); return; }
+    if (bpNow === 'tablet' && root.getAttribute('data-rail') === 'expanded') { setRail(false); if (railBtn) railBtn.focus(); return; }
+    if (topBar && topBar.hasAttribute('data-search')) { setSearchRow(false); searchBtn.focus(); }
+  });
+  /* ===== Page 1/3: Dashboard (scatter-first) =====
+     Mirrors console_rs/templates/overview/panels/dashboard.html. The scatter plot is the default view and is
+     never replaced; stacked bars and the domain breakdown are alternate tabs over the same sample.
+     Charts are drawn in pixel units (1 unit = 1px) so chart text stays at 12px on every viewport.
+     Drawing happens on operator action or on a size change only: no frame loop, no repeating timer. */
+  var NOW_U = 0.7884, TICK_U = [0.0675, 0.2923, 0.5344, NOW_U, 0.9524], ZOOMS = [1, 1.5, 2, 3, 4], BINS = 48;
+  var ORDER = ['auto', 'sre', 'sec', 'human'];
+  /* [glyph, short label, legend label, handling] */
+  var SERIES = {
+    auto: ['●', '자동 처리', '상태 변경 · 자동 처리', '규칙 기반 자동 처리 · 알림 생략'],
+    sre: ['▲', 'SRE 이상', 'SRE 이상 · 예측', 'Heimdall 감지 · 추세 관찰'],
+    sec: ['◆', '보안 취약점', '잠재 보안 취약점', '사전 격리 분석 · 승인 요청 연결'],
+    human: ['■', '사람 알림', '사람에게 알림', '담당자 승인 요청으로 전달']
+  };
+  var GO = {
+    auto: ['control-plane-v3-workspace.html', '판단 이력 질문하기'],
+    sre: ['control-plane-v3-operations.html', '장애 대응 워크벤치에서 보기'],
+    sec: ['control-plane-v3-operations.html', '승인 요청 검토하기'],
+    human: ['control-plane-v3-operations.html', '승인 요청 검토하기']
+  };
+  var SCOPE = {
+    all: { name: '전체 표본 구독 (3)', res: 2213, cov: '99.2%', chg: 1284, late: 3, unobs: 14, sre: 6, sec: 8, pred: 4, appr: 9, urg: 3, auto: 1258, rate: '99.1%' },
+    core: { name: 'sample-core', res: 1042, cov: '99.4%', chg: 612, late: 1, unobs: 6, sre: 3, sec: 3, pred: 2, appr: 4, urg: 1, auto: 601, rate: '99.2%' },
+    data: { name: 'sample-data', res: 768, cov: '99.0%', chg: 438, late: 2, unobs: 5, sre: 2, sec: 3, pred: 1, appr: 3, urg: 1, auto: 429, rate: '99.1%' },
+    shared: { name: 'sample-shared', res: 403, cov: '99.3%', chg: 234, late: 0, unobs: 3, sre: 1, sec: 2, pred: 1, appr: 2, urg: 1, auto: 228, rate: '98.7%' }
+  };
+  /* sum = [total, auto, sre, sec, human]; keep = keep every n-th base point; extra = generated auto points. */
+  var RANGE = {
+    '1m': { label: '1분', ticks: ['-56s', '-40s', '-20s', 'NOW', '+20s'], fc: '+20s', bl: ['-50s', '-40s', '-30s', '-20s', '-10s', 'NOW'], sum: [28, 22, 3, 2, 1], keep: 2, extra: 0, seed: 7 },
+    '15m': { label: '15분', ticks: ['-14m', '-10m', '-5m', 'NOW', '+5m'], fc: '+5m', bl: ['-15m', '-12m', '-9m', '-6m', '-3m', 'NOW'], sum: [412, 330, 42, 28, 12], keep: 1, extra: 0, seed: 11 },
+    '1h': { label: '1시간', ticks: ['-56m', '-40m', '-20m', 'NOW', '+20m'], fc: '+20m', bl: ['-50m', '-40m', '-30m', '-20m', '-10m', 'NOW'], sum: [1648, 1318, 170, 112, 48], keep: 1, extra: 10, seed: 23 },
+    '24h': { label: '24시간', ticks: ['-22h', '-16h', '-8h', 'NOW', '+8h'], fc: '+8h', bl: ['-20h', '-16h', '-12h', '-8h', '-4h', 'NOW'], sum: [9884, 7912, 1010, 674, 288], keep: 1, extra: 18, seed: 37 }
+  };
+  /* Base sample of the 15 minute window: [x on the 820-wide console chart, risk 0-100, series, time, event]. */
+  var PTS = [
+    [76, 14, 'auto', '19:27', 'prod-gw-kr 정상 트래픽 변동'], [102, 18, 'auto', '19:28', 'aks-node-04 파드 재스케줄링 확인'],
+    [136, 21, 'auto', '19:29', 'redis-cache 일시 지연 자동 복구'], [172, 28, 'auto', '19:30', 'prod-aks-02 표준 자동 확장 확인'],
+    [212, 15, 'auto', '19:31', 'blob-audit 스냅샷 동기화 완료'], [250, 23, 'auto', '19:32', 'nsg-web 기준선 일치 확인'],
+    [298, 19, 'auto', '19:33', 'orders-api 헬스체크 회복'], [344, 27, 'auto', '19:34', 'billing-worker 큐 처리 완료'],
+    [392, 20, 'auto', '19:35', 'kr-central-redis 지연 정상화'], [442, 29, 'auto', '19:37', 'cert-monitor 정상 갱신 확인'],
+    [496, 24, 'auto', '19:38', 'telemetry-ingest 백프레셔 회복'], [556, 18, 'auto', '19:39', 'prod-gw-kr TLS 세션 갱신'],
+    [606, 26, 'auto', '19:40', 'aks-batch-pool 유휴 축소 확인'],
+    [192, 44, 'sre', '19:31', 'prod-aks-02 CPU 급증 추세 감지'], [272, 50, 'sre', '19:33', 'pg-orders-kr 연결 풀 72% 도달'],
+    [364, 58, 'sre', '19:35', 'orders-api P95 지연 340ms'], [478, 62, 'sre', '19:38', 'pg-orders-kr 연결 풀 78% 접근'],
+    [584, 65, 'sre', '19:40', 'prod-aks-02 OOMKill 재발 조짐'],
+    [326, 68, 'sec', '19:34', 'kv-prod-kr 임시 IP 만료 임박'], [452, 75, 'sec', '19:37', 'orders-api 취약 라이브러리 탐지'],
+    [568, 78, 'sec', '19:39', 'kv-prod-kr 예외 만료 초과'],
+    [536, 86, 'human', '19:39', 'HIL-8839 kv-prod-kr 예외 회수 승인 요청'], [618, 88, 'human', '19:40', 'HIL-8841 pg-orders-kr 연결 풀 증설 승인 요청']
+  ];
+  /* Forecast diamonds inside the shaded prediction band (right of NOW). */
+  var FC = [
+    {
+      s: 'sre', cx: 702, risk: 72, label: 'SRE 예측', title: 'SRE 포화 예측 · prod-aks-02', how: '최근 추세 가중(EWMA) + 14일 주기 대조',
+      facts: [['대상', 'prod-aks-02 (AKS)'], ['예상 상태', '노드 풀 CPU 85% 임계 도달'], ['권장 조치', '사전 확장 승인 요청 검토']],
+      note: '노드 풀 CPU 추세가 예측 구간 안에 85% 임계선에 도달할 것으로 예측되었습니다. 예측은 제안 전용이며 자동으로 실행하지 않습니다.',
+      src: [['sre', 'Heimdall 관측', '표본'], ['live', '규칙 카탈로그', 'sre.node-saturation (표본)']], go: GO.sre
+    },
+    {
+      s: 'sec', cx: 764, risk: 82, label: '보안 예측', title: '보안 노출 예측 · kv-prod-kr', how: '방화벽 예외 만료 패턴 + 정책 시뮬레이션',
+      facts: [['대상', 'kv-prod-kr (Key Vault)'], ['산출 방식', '기준선 만료 규칙'], ['권장 조치', '임시 IP 예외 회수 승인 검토']],
+      note: '방화벽 예외 규칙의 만료 지연이 감지되어 사전 검토 경보로 올라갈 예정입니다. 회수는 담당자 승인을 거쳐야 실행됩니다.',
+      src: [['sec', 'Forseti 판정', '표본'], ['human', '승인 대기함', '표본']], go: GO.sec
+    }
+  ];
+  /* Per-bucket weights for the stacked view. The six buckets always add up to the legend totals. */
+  var STACK_W = { auto: [50, 54, 52, 58, 57, 59], sre: [5, 6, 7, 7, 8, 9], sec: [3, 4, 4, 5, 6, 6], human: [1, 1, 2, 2, 3, 3] };
+  /* [domain, weight, share % by series in ORDER] */
+  var DOMAIN = [['복원력 (Resilience)', 214, [80, 15, 0, 5]], ['변경 안전 (Change Safety)', 124, [76, 10, 10, 4]], ['비용 거버넌스 (FinOps)', 74, [88, 8, 0, 4]]];
+  /* [ring label, pillar, score % or null when not measured, active, evaluated, owner agent] */
+  var WA = [
+    ['비용', '비용 최적화', 62, 9, 88, 'Njord'], ['보안', '보안', 78, 8, 64, 'Forseti'], ['신뢰성', '신뢰성', 85, 7, 106, 'Heimdall'],
+    ['운영', '운영 우수성', 91, 3, 52, 'Mimir'], ['성능', '성능 효율성', 54, 4, 47, 'Freyr'], ['Health', 'Azure Service Health', null, 0, 0, '']
+  ];
+  var QW = [
+    ['가용성 영역 미적용 워크로드 이중화', '신뢰성', '7/106', '+4%p', '단일 영역에만 배치된 워크로드를 영역 이중화 대상으로 제안합니다.'],
+    ['Key Vault 방화벽 임시 예외 만료 정리', '보안', '8/64', '+3%p', '만료가 지난 임시 IP 예외 규칙을 회수 대상으로 제안합니다.'],
+    ['유휴 디스크 · 미연결 공용 IP 정리', '비용', '9/88', '+2%p', '연결되지 않은 디스크와 공용 IP를 정리 대상으로 제안합니다.']
+  ];
+  var TIP_IDLE = '데이터 점(좌 · 우 방향키 이동 지원) 또는 예측 다이아몬드를 누르면 산출 정보와 바로 이동 링크가 표시됩니다.';
+  var state = { scope: 'all', range: '15m', mode: 'scatter', zoom: 1, w0: 0, hot: -1, sel: -1, paused: false, series: { auto: true, sre: true, sec: true, human: true } };
+  var points = [], plot = $('ovPlot'), mini = $('ovMini'), stackSvg = $('ovStacked'), chartBox = $('ovChart');
+  var geo = { l: 38, r: 12, t: 16, b: 26, pw: 1, ph: 1 }, crossEl = null, brushEl = null, miniW = 1, drag = null, skipClick = false, openerI = -1, lastW = 0;
+  function cur() { return SCOPE[state.scope] || SCOPE.all; }
+  function num(n) { return n.toLocaleString('en-US'); }
+  function isLive() { return root.getAttribute('data-mode') === 'live'; }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function span() { return 1 / state.zoom; }
+  /* Deterministic sample generator: the same range always draws the same picture. */
+  function lcg(seed) { var s = seed >>> 0; return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+  /* Integer split that keeps the exact total (largest buckets absorb the remainder). */
+  function split(total, weights) {
+    var sum = weights.reduce(function (a, b) { return a + b; }, 0);
+    var out = weights.map(function (w) { return Math.floor(total * w / sum); });
+    var rest = total - out.reduce(function (a, b) { return a + b; }, 0), i = weights.length - 1;
+    while (rest > 0) { out[i] += 1; rest -= 1; i = i ? i - 1 : weights.length - 1; }
+    return out;
+  }
+  function relTime(u) {
+    var back = Math.max(0, (NOW_U - u) / NOW_U);
+    if (state.range === '1m') return '-' + Math.round(back * 60) + 's';
+    if (state.range === '1h') return '-' + Math.round(back * 60) + 'm';
+    return '-' + (back * 24).toFixed(1) + 'h';
+  }
+  function buildPoints() {
+    var r = RANGE[state.range], rnd = lcg(r.seed), out = [], i, u;
+    PTS.forEach(function (p, idx) {
+      if (r.keep > 1 && idx % r.keep) return;
+      u = (p[0] - 44) / 756;
+      out.push({ u: u, risk: p[1], s: p[2], when: state.range === '15m' ? p[3] : relTime(u), text: p[4] });
+    });
+    for (i = 0; i < r.extra; i += 1) {
+      u = 0.03 + rnd() * (NOW_U - 0.06);
+      out.push({ u: u, risk: Math.round(10 + rnd() * 22), s: 'auto', when: relTime(u), text: '표본 상태 변경 자동 처리 확인' });
+    }
+    FC.forEach(function (f) { out.push({ u: (f.cx - 44) / 756, risk: f.risk, s: f.s, fc: f, when: r.fc, text: f.title }); });
+    out.sort(function (a, b) { return a.u - b.u; });
+    points = out;
+  }
+  function tipText(p) {
+    if (p.fc) return p.fc.title + ' (' + RANGE[state.range].fc + ') · ' + p.fc.how + ' (위험도 ' + p.risk + ')';
+    return p.when + ' · ' + SERIES[p.s][1] + ' · ' + p.text + ' (위험도 ' + p.risk + ')';
+  }
+  function pointSpec(i) {
+    var p = points[i], meta = '표본 · ' + cur().name + ' · ' + RANGE[state.range].label + ' 범위';
+    if (p.fc) {
+      return {
+        badge: '사전 예측 · 제안 전용', title: p.fc.title + ' (' + RANGE[state.range].fc + ')', meta: p.fc.how,
+        facts: p.fc.facts.concat([['예측 시각', RANGE[state.range].fc], ['위험도', p.risk + ' / 100']]), note: p.fc.note, sources: p.fc.src, href: p.fc.go[0], hrefLabel: p.fc.go[1]
+      };
+    }
+    return {
+      badge: SERIES[p.s][2], title: p.text, meta: meta,
+      facts: [['시각', p.when], ['분류', SERIES[p.s][2]], ['위험도', p.risk + ' / 100'], ['처리', SERIES[p.s][3]], ['정책 위반', '0건 (표본)']],
+      note: p.s === 'auto' ? '반복되는 상태 변경은 규칙으로 먼저 처리하고 운영자 알림을 생략합니다.' : '감지 항목은 위험 게이트가 따로 판정하며, 사람에게는 꼭 필요한 알림만 전달합니다.',
+      sources: [['live', 'Huginn 이벤트 수집', '표본'], ['live', 'Saga 운영 이력', '표본']], href: GO[p.s][0], hrefLabel: GO[p.s][1]
+    };
+  }
+
+  /* ---- Geometry helpers ---- */
+  function fit(svg) {
+    var box = svg ? svg.getBoundingClientRect() : null, w = box ? Math.round(box.width) : 0, h = box ? Math.round(box.height) : 0;
+    if (!w || !h) return null;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    return { w: w, h: h };
+  }
+  function xOf(u) { return geo.l + (u - state.w0) * state.zoom * geo.pw; }
+  function yOf(risk) { return geo.t + (1 - risk / 100) * geo.ph; }
+  function inWin(u) { return u >= state.w0 - 0.0005 && u <= state.w0 + span() + 0.0005; }
+  function shown(i) { var p = points[i]; return !!p && state.series[p.s]; }
+  function nodeOf(i) { return plot && i >= 0 ? plot.querySelector('[data-i="' + i + '"]') : null; }
+  function svgText(x, y, text, anchor, cls) {
+    var node = svgEl('text', { x: x, y: y, 'text-anchor': anchor || 'start' });
+    if (cls) node.setAttribute('class', cls);
+    node.textContent = text;
+    return node;
+  }
+  function poly(list) { return list.map(function (pair) { return pair[0].toFixed(1) + ',' + pair[1].toFixed(1); }).join(' '); }
+
+  /* ---- Bottom guide bar: follows hover, focus, and arrow-key movement at once ---- */
+  function syncTip(p, text) {
+    var glyph = $('ovTipG'), bar = $('ovTip');
+    if (!bar) return;
+    setText(glyph, p ? SERIES[p.s][0] : '');
+    glyph.className = 'ov-tip-g' + (p ? ' g-' + p.s : '');
+    setText($('ovTipT'), p ? tipText(p) : (text || TIP_IDLE));
+    bar.setAttribute('data-hot', String(!!p || !!text));
+    $('ovTipOpen').hidden = !p;
+  }
+  function setHot(i) {
+    var prev = nodeOf(state.hot), node = nodeOf(i), p = points[i];
+    if (prev) { prev.classList.remove('is-hot'); prev.setAttribute('tabindex', '-1'); }
+    if (!node || !p) { state.hot = -1; if (crossEl) crossEl.setAttribute('visibility', 'hidden'); syncTip(null); return; }
+    state.hot = i;
+    node.classList.add('is-hot');
+    node.setAttribute('tabindex', '0');
+    if (crossEl) { crossEl.setAttribute('x1', xOf(p.u)); crossEl.setAttribute('x2', xOf(p.u)); crossEl.setAttribute('visibility', 'visible'); }
+    syncTip(p);
+    /* Docked detail panel (desktop) follows the pointer or the arrow keys without stealing focus. */
+    if (bpNow === 'desktop' && inspLayer && !inspLayer.hidden) openInsp(pointSpec(i), null, true);
+  }
+  function selectPoint(i, opener) {
+    var prev = nodeOf(state.sel), node = nodeOf(i);
+    if (prev) prev.classList.remove('is-sel');
+    state.sel = i;
+    openerI = i;
+    if (node) node.classList.add('is-sel');
+    if (state.hot !== i) setHot(i);
+    /* Desktop: docked panel. Tablet: slide-over drawer. Mobile: bottom sheet. */
+    openInsp(pointSpec(i), opener || node);
+  }
+
+  /* ---- Scatter: NOW line, shaded forecast band, four geometric marks ---- */
+  function pointNode(p, i, x, y) {
+    var node, cls = 'ov-pt s-' + p.s + (i === state.hot ? ' is-hot' : '') + (i === state.sel ? ' is-sel' : '');
+    if (p.fc) {
+      node = svgEl('g', { 'data-s': p.s });
+      node.appendChild(svgEl('circle', { 'class': 'ov-fcm-ring', cx: x, cy: y, r: 13 }));
+      node.appendChild(svgEl('polygon', { points: poly([[x, y - 7], [x + 7, y], [x, y + 7], [x - 7, y]]) }));
+      cls += ' ov-fcm';
+    } else if (p.s === 'auto') {
+      node = svgEl('circle', { cx: x, cy: y, r: 4.5 });
+    } else if (p.s === 'sre') {
+      node = svgEl('polygon', { points: poly([[x, y - 6], [x + 5.6, y + 4.2], [x - 5.6, y + 4.2]]) });
+    } else if (p.s === 'sec') {
+      node = svgEl('polygon', { points: poly([[x, y - 6.2], [x + 5.6, y], [x, y + 6.2], [x - 5.6, y]]) });
+    } else {
+      node = svgEl('rect', { x: x - 5, y: y - 5, width: 10, height: 10, rx: 1.5 });
+    }
+    node.setAttribute('class', cls);
+    node.setAttribute('data-i', i);
+    node.setAttribute('role', 'button');
+    node.setAttribute('tabindex', '-1');
+    node.setAttribute('aria-label', tipText(p));
+    return node;
+  }
+  function drawScatter() {
+    var box = fit(plot), r = RANGE[state.range], focusI = null, defs, pat, x0, x1, nowX, right, first = -1, tab, label, node;
+    if (!box) return;
+    if (plot.contains(doc.activeElement) && doc.activeElement !== plot) focusI = doc.activeElement.getAttribute('data-i');
+    geo.pw = Math.max(1, box.w - geo.l - geo.r);
+    geo.ph = Math.max(1, box.h - geo.t - geo.b);
+    right = geo.l + geo.pw;
+    clear(plot);
+    defs = svgEl('defs');
+    pat = svgEl('pattern', { id: 'ovHatch', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+    pat.appendChild(svgEl('line', { 'class': 'ov-hatch', x1: 0, y1: 0, x2: 0, y2: 8 }));
+    defs.appendChild(pat);
+    /* Forecast mist: a teal to slate gradient that fades toward the horizon. Stops are colored in CSS. */
+    pat = svgEl('linearGradient', { id: 'ovMist', x1: 0, y1: 0, x2: 1, y2: 0 });
+    [['ov-mist-a', 0], ['ov-mist-b', 0.55], ['ov-mist-c', 1]].forEach(function (stop) { pat.appendChild(svgEl('stop', { 'class': stop[0], offset: stop[1] })); });
+    defs.appendChild(pat);
+    plot.appendChild(defs);
+    /* Shaded prediction band: everything to the right of NOW. */
+    x0 = clamp(xOf(NOW_U), geo.l, right);
+    x1 = clamp(xOf(1), geo.l, right);
+    if (x1 - x0 > 1) {
+      plot.appendChild(svgEl('rect', { 'class': 'ov-fc-bg', x: x0, y: geo.t, width: x1 - x0, height: geo.ph }));
+      plot.appendChild(svgEl('rect', { 'class': 'ov-fc', x: x0, y: geo.t, width: x1 - x0, height: geo.ph }));
+    }
+    [0, 25, 50, 75, 100].forEach(function (v) {
+      var y = yOf(v);
+      plot.appendChild(svgEl('line', { 'class': 'ov-grid' + (v ? ' ov-grid-d' : ''), x1: geo.l, x2: right, y1: y, y2: y }));
+      plot.appendChild(svgText(geo.l - 6, y + 4, String(v), 'end'));
+    });
+    nowX = xOf(NOW_U);
+    if (inWin(NOW_U)) {
+      plot.appendChild(svgEl('line', { 'class': 'ov-now', x1: nowX, x2: nowX, y1: geo.t, y2: geo.t + geo.ph }));
+      label = state.paused ? 'NOW · 표시 일시정지' : 'NOW · 에이전트 예측 (' + r.fc + ')';
+      if (right - nowX > 176) plot.appendChild(svgText(nowX + 8, geo.t + 14, label, 'start', 'ov-now-t'));
+      else plot.appendChild(svgText(nowX - 8, geo.t + 14, label, 'end', 'ov-now-t'));
+    }
+    TICK_U.forEach(function (u, k) {
+      var x = xOf(u);
+      if (!inWin(u)) return;
+      plot.appendChild(svgText(clamp(x, geo.l + 14, right - 14), box.h - 8, r.ticks[k], 'middle', k === 3 ? 'ov-now-t' : ''));
+    });
+    crossEl = svgEl('line', { 'class': 'ov-cross', x1: 0, x2: 0, y1: geo.t, y2: geo.t + geo.ph, visibility: 'hidden' });
+    plot.appendChild(crossEl);
+    ORDER.forEach(function (s) {
+      points.forEach(function (p, i) {
+        var x, y;
+        if (p.s !== s || !state.series[s] || !inWin(p.u)) return;
+        x = xOf(p.u);
+        y = yOf(p.risk);
+        if (p.fc) plot.appendChild(svgText(clamp(x, geo.l + 24, right - 24), y + 28, p.fc.label, 'middle'));
+        plot.appendChild(pointNode(p, i, x, y));
+      });
+    });
+    /* Roving tab stop: the hot point, or the earliest visible one. */
+    points.forEach(function (p, i) { if (first < 0 && shown(i) && inWin(p.u)) first = i; });
+    tab = shown(state.hot) && inWin(points[state.hot].u) ? state.hot : first;
+    node = nodeOf(tab);
+    if (node) node.setAttribute('tabindex', '0');
+    if (tab === state.hot && node && crossEl) { crossEl.setAttribute('x1', xOf(points[tab].u)); crossEl.setAttribute('x2', xOf(points[tab].u)); crossEl.setAttribute('visibility', 'visible'); }
+    if (focusI !== null) { node = nodeOf(parseInt(focusI, 10)); if (node) node.focus({ preventScroll: true }); }
+    if (openerI >= 0 && inspLayer && !inspLayer.hidden && inspOpener && !doc.contains(inspOpener)) inspOpener = nodeOf(openerI);
+    syncHud();
+  }
+  function syncHud() {
+    var zi = ZOOMS.indexOf(state.zoom), left = 0, right = 0, s = span();
+    points.forEach(function (p) {
+      if (!state.series[p.s]) return;
+      if (p.u < state.w0 - 0.0005) left += 1;
+      else if (p.u > state.w0 + s + 0.0005) right += 1;
+    });
+    setText($('ovZoom'), state.zoom.toFixed(1) + '×');
+    $('ovZoomOut').disabled = zi <= 0;
+    $('ovZoomIn').disabled = zi >= ZOOMS.length - 1;
+    $('ovZoomReset').hidden = state.zoom === 1;
+    $('ovJumpL').hidden = !left;
+    setText($('ovJumpL'), '← 이전 ' + left + '건');
+    $('ovJumpR').hidden = !right;
+    setText($('ovJumpR'), '최신 ' + right + '건 →');
+  }
+
+  /* ---- Density minimap with a brush that marks the visible window ---- */
+  function rangeText() {
+    var r = RANGE[state.range];
+    if (state.zoom === 1) return '전체 구간 · ' + r.ticks[0] + ' ~ ' + r.fc;
+    return '배율 ' + state.zoom.toFixed(1) + '× · 전체의 ' + Math.round(span() * 100) + '% 구간';
+  }
+  function syncBrush() {
+    var s = span(), a = state.w0;
+    if (!brushEl) return;
+    brushEl.setAttribute('x', (a * miniW + 1).toFixed(1));
+    brushEl.setAttribute('width', Math.max(18, s * miniW - 2).toFixed(1));
+    brushEl.setAttribute('aria-valuenow', s >= 1 ? 0 : Math.round(a / (1 - s) * 100));
+    brushEl.setAttribute('aria-valuetext', rangeText());
+    $$('.ov-mini-bar', mini).forEach(function (bar) {
+      var u = (parseInt(bar.getAttribute('data-k'), 10) + 0.5) / BINS;
+      bar.classList.toggle('is-in', u >= a && u <= a + s);
+    });
+    setText($('ovMiniRange'), rangeText());
+  }
+  function drawMini() {
+    var box = fit(mini), counts = [], max = 1, i, bw;
+    if (!box) return;
+    miniW = box.w;
+    clear(mini);
+    for (i = 0; i < BINS; i += 1) counts.push(0);
+    points.forEach(function (p) { if (state.series[p.s]) counts[Math.min(BINS - 1, Math.floor(p.u * BINS))] += 1; });
+    counts.forEach(function (c) { if (c > max) max = c; });
+    mini.appendChild(svgEl('rect', { 'class': 'ov-fc-bg', x: NOW_U * miniW, y: 0, width: (1 - NOW_U) * miniW, height: box.h }));
+    bw = miniW / BINS;
+    counts.forEach(function (c, k) {
+      var h = c ? Math.max(4, c / max * (box.h - 14)) : 1.5;
+      mini.appendChild(svgEl('rect', { 'class': 'ov-mini-bar', 'data-k': k, x: (k * bw + 1).toFixed(1), y: (box.h - 4 - h).toFixed(1), width: Math.max(1, bw - 2).toFixed(1), height: h.toFixed(1), rx: 1 }));
+    });
+    mini.appendChild(svgEl('line', { 'class': 'ov-now', x1: NOW_U * miniW, x2: NOW_U * miniW, y1: 2, y2: box.h - 2 }));
+    brushEl = svgEl('rect', { 'class': 'ov-brush', y: 1.5, height: box.h - 3, rx: 5, tabindex: 0, role: 'slider', 'aria-label': '미니맵 구간 선택 브러시 (좌 · 우 방향키로 이동)', 'aria-valuemin': 0, 'aria-valuemax': 100 });
+    mini.appendChild(brushEl);
+    syncBrush();
+  }
+  function panTo(center) {
+    state.w0 = clamp(center - span() / 2, 0, 1 - span());
+    drawScatter();
+    syncBrush();
+  }
+  function setZoom(z) {
+    var p = shown(state.hot) ? points[state.hot] : null, center = p ? p.u : state.w0 + span() / 2;
+    state.zoom = z;
+    panTo(center);
+  }
+  function stepZoom(dir) {
+    var i = ZOOMS.indexOf(state.zoom) + dir;
+    if (i >= 0 && i < ZOOMS.length) setZoom(ZOOMS[i]);
+  }
+  function miniU(ev) {
+    var box = mini.getBoundingClientRect();
+    return clamp((ev.clientX - box.left) / Math.max(1, box.width), 0, 1);
+  }
+
+  /* ---- Stacked bars: same sample, bucketed. Buckets add up to the legend totals. ---- */
+  function bucketRows() {
+    var r = RANGE[state.range], cols = {}, rows = [], k;
+    ORDER.forEach(function (s, i) { cols[s] = split(r.sum[i + 1], STACK_W[s]); });
+    for (k = 0; k < 6; k += 1) rows.push({ label: r.bl[k], auto: cols.auto[k], sre: cols.sre[k], sec: cols.sec[k], human: cols.human[k] });
+    return rows;
+  }
+  function bucketText(b) {
+    return b.label + ' 구간 · 자동 처리 ' + num(b.auto) + ' · SRE ' + num(b.sre) + ' · 보안 ' + num(b.sec) + ' · 사람 알림 ' + num(b.human);
+  }
+  function bucketSpec(b) {
+    var total = b.auto + b.sre + b.sec + b.human;
+    return {
+      badge: '누적 막대 구간', title: b.label + ' 구간 · 관제 흐름', meta: '표본 · ' + cur().name + ' · ' + RANGE[state.range].label + ' 범위',
+      facts: [['자동 처리', num(b.auto) + '건'], ['SRE 이상 · 예측', num(b.sre) + '건'], ['잠재 보안 취약점', num(b.sec) + '건'], ['사람에게 알림', num(b.human) + '건'], ['구간 합계', num(total) + '건']],
+      note: '산점도와 같은 표본을 시간 구간으로 묶은 보기입니다. 여섯 구간의 합은 범례의 합계와 같습니다.',
+      sources: [['live', 'Huginn 이벤트 수집', '표본'], ['live', 'Saga 운영 이력', '표본']]
+    };
+  }
+  function drawStacked() {
+    var box = fit(stackSvg), rows = bucketRows(), L = 38, R = 12, T = 16, B = 28, pw, ph, slot, bw, max = 1, hmax = 1, line = [], base;
+    if (!box) return;
+    clear(stackSvg);
+    pw = box.w - L - R;
+    ph = box.h - T - B;
+    base = T + ph;
+    slot = pw / rows.length;
+    bw = Math.min(56, slot * 0.5);
+    rows.forEach(function (b) {
+      var tot = (state.series.auto ? b.auto : 0) + (state.series.sre ? b.sre : 0) + (state.series.sec ? b.sec : 0);
+      if (tot > max) max = tot;
+      if (b.human > hmax) hmax = b.human;
+    });
+    max *= 1.12;
+    [0, 0.5, 1].forEach(function (f) {
+      var y = base - ph * f;
+      stackSvg.appendChild(svgEl('line', { 'class': 'ov-grid' + (f ? ' ov-grid-d' : ''), x1: L, x2: L + pw, y1: y, y2: y }));
+      stackSvg.appendChild(svgText(L - 6, y + 4, num(Math.round(max * f)), 'end'));
+    });
+    rows.forEach(function (b, k) {
+      var cx = L + slot * (k + 0.5), y = base;
+      stackSvg.appendChild(svgEl('rect', { 'class': 'ov-hit', 'data-b': k, x: L + slot * k + 2, y: T, width: Math.max(1, slot - 4), height: ph, rx: 6, tabindex: 0, role: 'button', 'aria-label': bucketText(b) }));
+      ['auto', 'sre', 'sec'].forEach(function (s) {
+        var h;
+        if (!state.series[s] || !b[s]) return;
+        h = b[s] / max * ph;
+        y -= h;
+        stackSvg.appendChild(svgEl('rect', { 'class': 'ov-bar s-' + s, x: cx - bw / 2, y: y, width: bw, height: Math.max(1, h - 1.5), rx: 2 }));
+      });
+      stackSvg.appendChild(svgText(cx, box.h - 9, b.label, 'middle', k === rows.length - 1 ? 'ov-now-t' : ''));
+      line.push([cx, base - 8 - (b.human / hmax) * ph * 0.34]);
+    });
+    if (state.series.human) {
+      stackSvg.appendChild(svgEl('polyline', { 'class': 'ov-hline', points: poly(line) }));
+      stackSvg.appendChild(svgEl('circle', { 'class': 'ov-hdot', cx: line[line.length - 1][0], cy: line[line.length - 1][1], r: 4.5 }));
+    }
+  }
+
+  /* ---- Domain breakdown ---- */
+  function drawDomain() {
+    var host = $('ovDomain'), totals = split(RANGE[state.range].sum[0], DOMAIN.map(function (d) { return d[1]; }));
+    if (!host) return;
+    clear(host);
+    DOMAIN.forEach(function (d, k) {
+      var track = el('span', { 'class': 'ov-dtrack' }), parts = [], row;
+      ORDER.forEach(function (s, i) {
+        var seg;
+        if (!d[2][i]) return;
+        parts.push(SERIES[s][1] + ' ' + d[2][i] + '%');
+        if (!state.series[s]) return;
+        seg = el('i', { 'class': 'b-' + s });
+        seg.style.width = d[2][i] + '%';
+        track.appendChild(seg);
+      });
+      row = el('button', {
+        type: 'button', 'class': 'ov-drow', 'data-insp-title': d[0], 'data-insp-meta': '도메인 분해 · 표본 · ' + RANGE[state.range].label + ' 범위',
+        'data-insp-facts': '건수|' + num(totals[k]) + '건;구성|' + parts.join(' · '), 'data-insp-note': '산점도와 같은 표본을 운영 도메인으로 나눈 보기입니다.', 'data-insp-src': 'live|Saga 운영 이력|표본'
+      }, [el('span', { 'class': 'ov-dname', text: d[0] }), track, el('span', { 'class': 'ov-dval', text: num(totals[k]) })]);
+      on(row, 'pointerenter', function () { syncTip(null, d[0] + ' · ' + num(totals[k]) + '건 · ' + parts.join(' · ')); });
+      on(row, 'focus', function () { syncTip(null, d[0] + ' · ' + num(totals[k]) + '건 · ' + parts.join(' · ')); });
+      host.appendChild(row);
+    });
+  }
+
+  function syncSum() {
+    var r = RANGE[state.range];
+    setText($('ovSum'), '표본 ' + state.range + ': ' + num(r.sum[0]) + '건 (자동 처리 ' + num(r.sum[1]) + ' · SRE ' + num(r.sum[2]) + ' · 보안 ' + num(r.sum[3]) + ' · 사람 알림 ' + num(r.sum[4]) + ')');
+  }
+  function drawCharts() {
+    syncSum();
+    if (isLive()) return;
+    if (state.mode === 'scatter') { drawScatter(); drawMini(); }
+    else if (state.mode === 'stacked') drawStacked();
+    else drawDomain();
+  }
+
+  /* ---- Scatter interaction: hover, focus, arrow keys, click, drag pan, Ctrl + wheel zoom ---- */
+  function hitIndex(ev) {
+    var t = ev.target instanceof Element ? ev.target.closest('[data-i]') : null;
+    return t ? parseInt(t.getAttribute('data-i'), 10) : -1;
+  }
+  on(plot, 'pointerover', function (ev) { var i = hitIndex(ev); if (i >= 0 && i !== state.hot && !drag) setHot(i); });
+  on(plot, 'focusin', function (ev) { var i = hitIndex(ev); if (i >= 0 && i !== state.hot) setHot(i); });
+  on(plot, 'click', function (ev) {
+    var i = hitIndex(ev);
+    if (skipClick) { skipClick = false; return; }
+    if (i >= 0) selectPoint(i, nodeOf(i));
+  });
+  on(plot, 'keydown', function (ev) {
+    var i = hitIndex(ev), j = -1, step = 0, k, node;
+    if (i < 0) return;
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectPoint(i, nodeOf(i)); return; }
+    if (ev.key === 'ArrowRight') step = 1;
+    else if (ev.key === 'ArrowLeft') step = -1;
+    if (step) { for (k = i + step; k >= 0 && k < points.length; k += step) { if (shown(k)) { j = k; break; } } }
+    else if (ev.key === 'Home') { for (k = 0; k < points.length; k += 1) { if (shown(k)) { j = k; break; } } }
+    else if (ev.key === 'End') { for (k = points.length - 1; k >= 0; k -= 1) { if (shown(k)) { j = k; break; } } }
+    else return;
+    ev.preventDefault();
+    if (j < 0) return;
+    /* A point outside the zoomed window pulls the window with it. */
+    if (!inWin(points[j].u)) panTo(points[j].u);
+    node = nodeOf(j);
+    if (node) node.focus({ preventScroll: true });
+  });
+  on(plot, 'pointerdown', function (ev) {
+    if (state.zoom === 1 || hitIndex(ev) >= 0) return;
+    drag = { kind: 'plot', x: ev.clientX, w0: state.w0, moved: false };
+    if (plot.setPointerCapture) plot.setPointerCapture(ev.pointerId);
+  });
+  on(plot, 'pointermove', function (ev) {
+    if (!drag || drag.kind !== 'plot') return;
+    if (Math.abs(ev.clientX - drag.x) > 3) drag.moved = true;
+    state.w0 = clamp(drag.w0 - (ev.clientX - drag.x) / (geo.pw * state.zoom), 0, 1 - span());
+    drawScatter();
+    syncBrush();
+  });
+  ['pointerup', 'pointercancel'].forEach(function (type) {
+    on(plot, type, function () { if (drag && drag.kind === 'plot') { skipClick = drag.moved; drag = null; } });
+    on(mini, type, function () { if (drag && drag.kind === 'mini') drag = null; });
+  });
+  if (plot) {
+    plot.addEventListener('wheel', function (ev) {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      stepZoom(ev.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+  on(mini, 'pointerdown', function (ev) {
+    if (state.zoom === 1) { syncTip(null, '배율 1.0×에서는 브러시가 전체 구간입니다. + 로 확대하면 미니맵 브러시를 끌어 구간을 옮길 수 있습니다.'); return; }
+    drag = { kind: 'mini', off: ev.target === brushEl ? miniU(ev) - (state.w0 + span() / 2) : 0 };
+    if (mini.setPointerCapture) mini.setPointerCapture(ev.pointerId);
+    panTo(miniU(ev) - drag.off);
+  });
+  on(mini, 'pointermove', function (ev) { if (drag && drag.kind === 'mini') panTo(miniU(ev) - drag.off); });
+  on(mini, 'keydown', function (ev) {
+    var dir = ev.key === 'ArrowRight' ? 1 : (ev.key === 'ArrowLeft' ? -1 : 0);
+    if (!dir || ev.target !== brushEl) return;
+    ev.preventDefault();
+    panTo(state.w0 + span() / 2 + dir * span() * 0.2);
+  });
+  on($('ovZoomIn'), 'click', function () { stepZoom(1); });
+  on($('ovZoomOut'), 'click', function () { stepZoom(-1); });
+  on($('ovZoomReset'), 'click', function () { state.zoom = 1; panTo(0.5); $('ovZoomIn').focus(); });
+  on($('ovJumpL'), 'click', function () {
+    var i, s = span();
+    for (i = points.length - 1; i >= 0; i -= 1) { if (shown(i) && points[i].u < state.w0 - 0.0005) { panTo(points[i].u + s * 0.3); break; } }
+  });
+  on($('ovJumpR'), 'click', function () {
+    var i, s = span();
+    for (i = 0; i < points.length; i += 1) { if (shown(i) && points[i].u > state.w0 + s + 0.0005) { panTo(points[i].u - s * 0.3); break; } }
+  });
+  on($('ovTipOpen'), 'click', function () { if (state.hot >= 0) selectPoint(state.hot, this); });
+
+  /* ---- Stacked interaction ---- */
+  function bucketOf(ev) {
+    var t = ev.target instanceof Element ? ev.target.closest('[data-b]') : null;
+    return t ? bucketRows()[parseInt(t.getAttribute('data-b'), 10)] : null;
+  }
+  on(stackSvg, 'pointerover', function (ev) { var b = bucketOf(ev); if (b) syncTip(null, bucketText(b)); });
+  on(stackSvg, 'focusin', function (ev) { var b = bucketOf(ev); if (b) syncTip(null, bucketText(b)); });
+  on(stackSvg, 'click', function (ev) { var b = bucketOf(ev); if (b) openInsp(bucketSpec(b), ev.target); });
+  on(stackSvg, 'keydown', function (ev) {
+    var b = bucketOf(ev);
+    if (!b || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    ev.preventDefault();
+    openInsp(bucketSpec(b), ev.target);
+  });
+
+  /* ---- View tabs (scatter is the default), time range, pause, series chips ---- */
+  var viewTabs = $$('[data-chart-mode]');
+  function setView(mode, focus) {
+    state.mode = mode;
+    viewTabs.forEach(function (b) {
+      var active = b.getAttribute('data-chart-mode') === mode;
+      b.setAttribute('aria-selected', String(active));
+      b.setAttribute('tabindex', active ? '0' : '-1');
+      if (active && focus) b.focus();
+    });
+    $$('[data-chart-view]').forEach(function (v) { v.hidden = v.getAttribute('data-chart-view') !== mode; });
+    syncTip(null);
+    drawCharts();
+  }
+  viewTabs.forEach(function (b, i) {
+    on(b, 'click', function () { setView(b.getAttribute('data-chart-mode'), false); });
+    on(b, 'keydown', function (ev) {
+      var d = ev.key === 'ArrowRight' ? 1 : (ev.key === 'ArrowLeft' ? -1 : 0);
+      if (!d) return;
+      ev.preventDefault();
+      setView(viewTabs[(i + d + viewTabs.length) % viewTabs.length].getAttribute('data-chart-mode'), true);
+    });
+  });
+  var winBtns = $$('[data-chart-win]');
+  winBtns.forEach(function (b) {
+    on(b, 'click', function () {
+      state.range = b.getAttribute('data-chart-win');
+      state.hot = -1; state.sel = -1; openerI = -1; state.zoom = 1; state.w0 = 0;
+      pressOnly(winBtns, b);
+      buildPoints();
+      syncTip(null);
+      drawCharts();
+    });
+  });
+  on($('ovPause'), 'click', function () {
+    /* Display-only control: collection and detection are not stopped, and nothing is refreshed on a timer here. */
+    state.paused = !state.paused;
+    this.setAttribute('aria-pressed', String(state.paused));
+    setText(this, state.paused ? '재개' : '일시정지');
+    $('ovPaused').hidden = !state.paused;
+    drawCharts();
+  });
+  $$('[data-series]').forEach(function (b) {
+    on(b, 'click', function () {
+      var key = b.getAttribute('data-series');
+      state.series[key] = !state.series[key];
+      b.setAttribute('aria-pressed', String(state.series[key]));
+      if (state.hot >= 0 && !shown(state.hot)) { state.hot = -1; syncTip(null); }
+      drawCharts();
+    });
+  });
+
+  /* ---- KPI cards ---- */
+  function syncScope() {
+    var s = cur();
+    var vals = {
+      resources: num(s.res), cov: '커버리지 ' + s.cov, chg: '상태 변경 ' + num(s.chg) + '건', gap: '수집 지연 ' + s.late + ' · 미관측 ' + s.unobs,
+      risks: String(s.sre + s.sec), pred: '사전 예측 ' + s.pred + '건', sre: 'SRE ' + s.sre + '건', sec: '보안 취약점 ' + s.sec + '건',
+      human: String(s.appr + s.urg), rate: s.rate + ' 자동 처리', appr: '승인 ' + s.appr + ' · 긴급 ' + s.urg, auto: '자동 ' + num(s.auto) + '건'
+    };
+    $$('[data-v]').forEach(function (node) { var key = node.getAttribute('data-v'); if (vals[key] !== undefined) node.textContent = vals[key]; });
+  }
+  on($('cpScope'), 'change', function () { state.scope = this.value; syncScope(); });
+  function kpiSpec(id) {
+    var s = cur(), meta = '표본 · ' + s.name + ' · 패널: dashboard';
+    if (id === 'resources') {
+      return {
+        title: '관측 중인 Azure 리소스', meta: meta,
+        facts: [['현재 값', num(s.res) + '개'], ['상태', '커버리지 ' + s.cov], ['상태 변경', num(s.chg) + '건'], ['수집 지연', s.late + '개'], ['미관측', s.unobs + '개 (별도 분리)']],
+        note: '미관측 리소스와 수집 지연 리소스는 0이나 정상으로 합산하지 않고 따로 분리해 표시합니다.',
+        sources: [['live', 'Huginn 이벤트 수집', '표본'], ['sre', '수집 지연', s.late + '개']], href: 'control-plane-v3-workspace.html#iql', hrefLabel: '온톨로지에서 리소스 조회'
+      };
+    }
+    if (id === 'risks') {
+      return {
+        title: '감지 · 예측된 리스크', meta: meta,
+        facts: [['현재 값', (s.sre + s.sec) + '건'], ['SRE 이상 · 예측', s.sre + '건 (사전 예측 ' + s.pred + '건)'], ['보안 취약점', s.sec + '건'], ['정책 위반', '0건']],
+        note: 'prod-aks-02 노드 풀 CPU 포화(+5m 예측)와 kv-prod-kr 방화벽 예외 만료 등이 추적 중입니다.',
+        sources: [['sre', 'Heimdall 관측', '표본'], ['sec', 'Forseti 판정', '표본']], href: 'control-plane-v3-operations.html', hrefLabel: '장애 대응 워크벤치 보기'
+      };
+    }
+    if (id === 'human') {
+      return {
+        title: '사람 확인 필요', meta: meta,
+        facts: [['현재 값', (s.appr + s.urg) + '건'], ['승인 요청', s.appr + '건 (A3 고위험 변경)'], ['긴급 검토', s.urg + '건'], ['자동 처리 완료', num(s.auto) + '건 (' + s.rate + ')'], ['응답 원칙', '침묵은 승인이 아님']],
+        note: '반복 변경은 규칙으로 자동 처리하고, 담당자 승인이 꼭 필요한 건만 승인 요청으로 전달합니다. 판정(Forseti), 승인(Var), 실행(Thor)은 서로 다른 주체가 맡습니다.',
+        sources: [['human', '승인 대기함', '표본'], ['live', 'Saga 운영 이력', '표본']], href: 'control-plane-v3-operations.html', hrefLabel: '승인 요청 검토하기'
+      };
+    }
+    return {
+      title: '운영 거버넌스 유지', meta: meta,
+      facts: [['상태', '정상 유지'], ['정책 위반', '0건 (허용치 = 0)'], ['활성 규칙', '52개 (검증됨)'], ['자동 실행 비율', 'Enforce 38% · Shadow 62%'], ['지연 · 미측정', '0으로 대체하지 않음']],
+      note: '여기의 0건은 확인 자료로 측정된 값입니다. 측정되지 않았거나 지연된 구간은 0이 아니라 미측정 · 지연으로 표시합니다. 새 기능은 Shadow에서 검증한 뒤에만 Enforce로 승격합니다.',
+      sources: [['live', '승격 게이트 기록', '표본'], ['live', 'Saga 운영 이력', '표본']], href: 'control-plane-v3-operations.html', hrefLabel: '안전 통제 현황 보기'
+    };
+  }
+  $$('[data-kpi]').forEach(function (b) {
+    on(b, 'click', function () { openInsp(isLive() ? unmeasuredSpec(b.getAttribute('data-kpi-title')) : kpiSpec(b.getAttribute('data-kpi')), b); });
+  });
+
+  /* ---- Right column: audit drill-down rows and Well-Architected six-ring posture ---- */
+  $$('[data-row-open]').forEach(function (b) {
+    on(b, 'click', function () {
+      $$('#ovAudit tbody tr').forEach(function (tr) {
+        if (tr.contains(b)) tr.setAttribute('data-sel', 'true'); else tr.removeAttribute('data-sel');
+      });
+    });
+  });
+  (function () {
+    var rings = $('ovRings'), wins = $('ovQw'), C = 2 * Math.PI * 22;
+    WA.forEach(function (w) {
+      var measured = w[2] !== null, lv = !measured ? 'none' : (w[2] >= 70 ? 'hi' : (w[2] >= 40 ? 'mid' : 'low'));
+      var svg = svgEl('svg', { viewBox: '0 0 52 52', width: 52, height: 52, 'aria-hidden': 'true', focusable: 'false' });
+      svg.appendChild(svgEl('circle', { 'class': 'ov-ring-tr', cx: 26, cy: 26, r: 22 }));
+      if (measured) svg.appendChild(svgEl('circle', { 'class': 'ov-ring-v', cx: 26, cy: 26, r: 22, 'stroke-dasharray': C.toFixed(2), 'stroke-dashoffset': (C * (1 - w[2] / 100)).toFixed(2) }));
+      if (!rings) return;
+      rings.appendChild(el('button', {
+        type: 'button', 'class': 'ov-ring', 'data-lv': lv, 'data-insp-static': !measured, 'data-insp-badge': measured ? '' : '미측정',
+        'data-insp-title': 'Well-Architected · ' + w[1], 'data-insp-meta': measured ? '담당 ' + w[5] + ' · 표본' : '미측정 · 0 대체 금지',
+        'data-insp-facts': measured ? '점수|' + w[2] + '%;활성 개선 권장|' + w[3] + '건;평가 대상|' + w[4] + '건;상태|측정됨' : '점수|미측정;사유|Service Health 수집기 미연결;표시 원칙|0% 또는 정상으로 대체하지 않음',
+        'data-insp-note': measured ? '권장 사항은 제안 전용입니다. 변경은 GitOps Fix PR과 담당자 승인을 거쳐야 실행됩니다.' : '아직 수집되지 않은 항목입니다. 점수를 추정하거나 0으로 채우지 않고 미측정으로 분리해 표시합니다.',
+        'data-insp-src': measured ? 'live|규칙 카탈로그|표본' : '', 'aria-label': w[1] + ' ' + (measured ? w[2] + '%' : '미측정')
+      }, [el('span', { 'class': 'ov-ring-g' }, [svg, el('span', { 'class': 'ov-ring-n', text: measured ? w[2] + '%' : '미측정' })]), el('span', { 'class': 'ov-ring-l', text: w[0] })]));
+    });
+    QW.forEach(function (q) {
+      if (!wins) return;
+      wins.appendChild(el('button', {
+        type: 'button', 'class': 'ov-qw-b', 'data-insp-title': q[0], 'data-insp-meta': 'Well-Architected · ' + q[1] + ' · 표본', 'data-insp-badge': '개선 권장 · 제안 전용',
+        'data-insp-facts': '영역|' + q[1] + ';활성 / 평가|' + q[2] + ';예상 점수 변화|' + q[3], 'data-insp-note': q[4] + ' 실행은 7대 안전장치 확인과 담당자 승인을 거칩니다.',
+        'data-insp-src': 'live|규칙 카탈로그|표본', 'data-insp-href': 'control-plane-v3-operations.html', 'data-insp-go': 'Review + Fix 워크벤치에서 보기'
+      }, [el('span', { 'class': 'ov-qw-t', text: q[0] }), el('span', { 'class': 'ov-qw-m' }, [el('span', { text: q[1] + ' · ' + q[2] }), el('span', { 'class': 'ov-delta', text: q[3] })])]));
+    });
+  })();
+
+  defaultSpec = function () {
+    if (isLive()) return unmeasuredSpec('대시보드 요약');
+    return {
+      title: '대시보드 요약', meta: '표본 · ' + cur().name,
+      facts: [['데이터 구분', 'Sample 표본 (운영 자료 아님)'], ['기본 보기', '산점도 · ' + RANGE[state.range].label], ['사전 예측', 'SRE 1건 · 보안 1건 (' + RANGE[state.range].fc + ')'], ['미측정', 'Azure Service Health']],
+      note: '산점도의 점, 예측 다이아몬드, 관측 항목, Well-Architected 도넛을 누르면 이 패널에 상세가 열립니다. 태블릿에서는 슬라이드오버 드로어, 모바일에서는 바텀시트로 바뀝니다.',
+      sources: [['human', '표본 고정 자료', '시안 전용']]
+    };
+  };
+  var dataModeBtns = $$('[data-mode-set]');
+  dataModeBtns.forEach(function (b) {
+    on(b, 'click', function () {
+      root.setAttribute('data-mode', b.getAttribute('data-mode-set'));
+      pressOnly(dataModeBtns, b);
+      lastSpec = null;
+      if (bpNow === 'desktop' && inspLayer && !inspLayer.hidden) openInsp(defaultSpec(), null, true);
+      drawCharts();
+      syncBp();
+    });
+  });
+
+  /* Redraw only when the chart card really changes width (breakpoint, rail, docked panel). */
+  function onChartResize() {
+    var w = chartBox ? Math.round(chartBox.getBoundingClientRect().width) : 0;
+    if (!w || w === lastW) return;
+    lastW = w;
+    drawCharts();
+  }
+  if (typeof ResizeObserver === 'function' && chartBox) new ResizeObserver(onChartResize).observe(chartBox);
+  else on(window, 'resize', onChartResize);
+
+  /* [tone, bar text, badge label, hover summary] : stepped by hand only, never on a timer. */
+  teleInit([
+    ['human', '이 티커의 안내는 합성 표본입니다. 자동 순환 없이 이전 · 다음으로 직접 넘깁니다.', '표본', '운영 안내 티커는 타이머 없이 멈춰 있으며, 이전 · 다음 버튼이나 목록에서 고른 항목만 표시합니다.'],
+    ['live', 'Heimdall · kr-central-redis 일시적 응답 지연(142ms) → 자동 회복 확인, 알림 생략', '자동 처리', '일시적 지연이 자동 회복되어 운영자 알림을 생략했습니다. 판단 이력은 Saga 운영 이력에 남습니다.'],
+    ['sre', 'prod-aks-02 노드 풀 CPU 포화 예측 (+5m) · 사전 확장 초안 준비', 'SRE 예측', '최근 추세 가중(EWMA)과 14일 주기 대조로 산출한 예측입니다. 산점도의 예측 다이아몬드에서 상세를 엽니다.'],
+    ['sec', 'kv-prod-kr 방화벽 예외 만료 외 7건 · 사전 격리 분석 완료', '보안', '권한 과다 부여와 만료 예정 인증서 등 8건을 사전에 분석했습니다. 회수는 담당자 승인이 필요합니다.'],
+    ['human', '승인 요청 12건이 담당자 확인을 기다립니다. 침묵은 승인이 아닙니다.', '승인', '고위험 A3 변경 9건과 긴급 검토 3건입니다. 응답 기한이 지나면 실행 없이 반려로 기록합니다.'],
+    ['none', 'Azure Service Health는 아직 수집되지 않아 미측정입니다. 0이나 정상으로 대체하지 않습니다.', '미측정', 'Well-Architected 도넛의 Health 항목은 점선 링으로 분리해 표시합니다.']
+  ]);
+  buildPoints();
+  syncScope();
+  syncTip(null);
+  syncBp();
+  drawCharts();
+})();
+</script>
+</body>
+</html>

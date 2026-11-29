@@ -214,33 +214,51 @@
       var fc = item.forensic_crypto || {};
       var modeKo = item.mode_label_ko || hzMode(item.mode || "shadow");
       var rawActor = item.actor || "";
-      var actorDisplay = (item.actor_role && !looksLikeMachineKey(item.actor_role))
-        ? item.actor_role
-        : hzActor(rawActor || item.actor_label || "FDAI System");
-      var actorLabel = (item.actor_label && !looksLikeMachineKey(item.actor_label))
-        ? item.actor_label
-        : actorDisplay;
+      var resolvedPantheon = resolvePantheonActorMeta(rawActor, item.entry);
+      var isGenericActorLabel = !item.actor_label || item.actor_label === "FDAI 시스템" || item.actor_label === "FDAI System";
+      var isGenericActorRole = !item.actor_role || item.actor_role === "FDAI 운영 플랫폼" || item.actor_role === "FDAI Operations Platform";
+      var actorDisplay = (resolvedPantheon && isGenericActorRole)
+        ? resolvedPantheon.role
+        : ((item.actor_role && !looksLikeMachineKey(item.actor_role))
+          ? item.actor_role
+          : hzActor(rawActor || item.actor_label || "FDAI System"));
+      var actorLabel = (resolvedPantheon && isGenericActorLabel)
+        ? resolvedPantheon.label
+        : ((item.actor_label && !looksLikeMachineKey(item.actor_label))
+          ? item.actor_label
+          : actorDisplay);
+      var auditWriterRaw = (item.entry && typeof item.entry === "object" && item.entry.audit_writer)
+        ? String(item.entry.audit_writer).trim()
+        : "";
+      var auditWriterMeta = auditWriterRaw ? resolvePantheonActorMeta(auditWriterRaw) : null;
+      var auditWriterLabel = auditWriterMeta ? auditWriterMeta.role : auditWriterRaw;
       var rawTarget = (item.target_resource_ref && item.target_resource_ref !== "system")
         ? item.target_resource_ref
         : ((item.resource_name && item.resource_name !== "system")
           ? item.resource_name
           : ((item.target && item.target !== "system") ? item.target : (item.resource_type || "")));
       var rawTargetLabel = item.target_label_ko || "";
-      var targetLabel = (rawTargetLabel && rawTargetLabel !== "플랫폼 시스템" && !looksLikeMachineKey(rawTargetLabel))
+      var targetLabel = (rawTargetLabel && rawTargetLabel !== "플랫폼 시스템" && rawTargetLabel !== "*.rego" && rawTargetLabel.slice(-7) !== "/*.rego" && !looksLikeMachineKey(rawTargetLabel))
         ? rawTargetLabel
         : (rawTarget ? hzResourceType(rawTarget) : "대상 미지정");
       var ruleId = item.rule_id || "";
-      var ruleLabel = (item.rule_label_ko && !looksLikeMachineKey(item.rule_label_ko))
-        ? item.rule_label_ko
-        : (ruleId ? hzRuleId(ruleId) : "");
+      var rawRuleLabel = item.rule_label_ko || "";
+      var isUnmappedRuleLabel = !rawRuleLabel || looksLikeMachineKey(rawRuleLabel) ||
+        !/[\uAC00-\uD7A3]/.test(rawRuleLabel);
+      var ruleLabel = (!isUnmappedRuleLabel)
+        ? rawRuleLabel
+        : (ruleId ? hzRuleId(ruleId) : rawRuleLabel);
       var actionType = item.action_type || "";
       var remediationLabel = (item.remediation_action_ko && !looksLikeMachineKey(item.remediation_action_ko))
         ? item.remediation_action_ko
         : (actionType ? hzRemediationAction(actionType) : "");
       var rawActionLabel = item.action_label_ko || "";
-      var actionLabel = (rawActionLabel && !looksLikeMachineKey(rawActionLabel))
-        ? rawActionLabel
-        : hzAction(item.action_kind || "audit.record");
+      var localActionMapped = item.action_kind ? LOCAL_ACTION_KO[String(item.action_kind).toLowerCase()] : "";
+      var actionLabel = (localActionMapped && (!rawActionLabel || rawActionLabel === "운영 감사 이벤트 기록" || looksLikeMachineKey(rawActionLabel)))
+        ? localActionMapped
+        : ((rawActionLabel && !looksLikeMachineKey(rawActionLabel))
+          ? rawActionLabel
+          : hzAction(item.action_kind || "audit.record"));
       var sevKo = item.severity_label_ko || (item.severity ? hzSeverity(item.severity) : "");
       var rawRisk = item.risk_label || "";
       var riskLabel = rawRisk
@@ -249,7 +267,11 @@
       var corr = item.correlation_id || ("seq-" + seq);
       var rawTitle = item.title_ko || item.human_summary || "";
       var subj = ruleLabel || (targetLabel !== "대상 미지정" ? targetLabel : "운영 정책 이벤트");
-      var title = hzClean((!rawTitle || looksLikeMachineKey(rawTitle))
+      var titleNeedsUpgrade = !rawTitle || looksLikeMachineKey(rawTitle) ||
+        (localActionMapped && rawTitle.indexOf("운영 감사 이벤트 기록") !== -1) ||
+        rawTitle.indexOf("*.rego") === 0 ||
+        (isUnmappedRuleLabel && ruleLabel && rawRuleLabel && rawTitle.indexOf(rawRuleLabel) === 0);
+      var title = hzClean(titleNeedsUpgrade
         ? (subj + ": " + (remediationLabel || actionLabel))
         : rawTitle);
       var rawSummary = item.summary_ko || "";
@@ -278,8 +300,9 @@
         actor: hzClean(actorLabel),
         rawActor: rawActor,
         actorRole: hzClean(actorDisplay),
+        auditWriter: auditWriterLabel,
         actorInitial: "",
-        agentIcon: safeAssetSrc(item.agent_icon || "/agent-icons/saga.svg"),
+        agentIcon: safeAssetSrc((resolvedPantheon && isGenericActorLabel) ? resolvedPantheon.icon : (item.agent_icon || (resolvedPantheon ? resolvedPantheon.icon : "/agent-icons/saga.svg"))),
         approver: modeKo === "승인 후 조치" ? "승인자 분리 검증" : modeKo,
         risk: riskLabel,
         target: rawTarget,
@@ -519,9 +542,14 @@
         moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
       }
       var auditTableEl = document.getElementById("evAuditTable");
+      var auditShellEl = (fromPulse && auditTableEl && auditTableEl.closest) ? auditTableEl.closest(".aud-shell") : null;
       var tableWrapEl = (fromPulse && auditTableEl && auditTableEl.closest) ? auditTableEl.closest(".aud-table-wrap") : null;
+      var savedShellScrollTop = auditShellEl ? auditShellEl.scrollTop : 0;
       var savedScrollTop = tableWrapEl ? tableWrapEl.scrollTop : 0;
       renderAuditList();
+      if (auditShellEl && savedShellScrollTop > 0) {
+        auditShellEl.scrollTop = savedShellScrollTop;
+      }
       if (tableWrapEl && savedScrollTop > 0) {
         tableWrapEl.scrollTop = savedScrollTop;
       }
@@ -661,7 +689,7 @@
           if (kd.indexOf("verify") !== -1 || kd.indexOf("effect") !== -1) return "verify";
           if (kd.indexOf("rollback") !== -1 || kd.indexOf("remediat") !== -1 || kd.indexOf("action.") === 0 || kd.indexOf("executor.") === 0) return "execute";
           if (kd.indexOf("hil") !== -1 || kd.indexOf("approv") !== -1 || kd.indexOf("waiting") !== -1) return "approval";
-          if (kd.indexOf("risk_gate") === 0 || kd.indexOf("policy.") === 0 || kd.indexOf("abstain") !== -1 || kd.indexOf("compliant") !== -1 || kd.indexOf("t1_") !== -1) return "policy";
+          if (kd.indexOf("risk_gate") === 0 || kd.indexOf("policy.") === 0 || kd.indexOf("abstain") !== -1 || kd.indexOf("compliant") !== -1 || kd.indexOf("t0_") !== -1 || kd.indexOf("t1_") !== -1) return "policy";
           if (kd.indexOf("audit.") === 0 || kd.indexOf("completed") !== -1) return "audit";
           return "observe";
         })();
@@ -670,8 +698,15 @@
           : ((stageKey === "execute" || stageKey === "verify")
             ? "var(--sig-sre)"
             : ((stageKey === "policy" || sp.source_table === "process_event") ? "var(--sig-auto)" : "var(--sig-live)"));
-        var kindKo = sp.kind_ko || hzAction(sp.kind || "event");
-        var actorKo = sp.actor ? hzActor(sp.actor) : "FDAI 시스템";
+        var spLocalAction = sp.kind ? LOCAL_ACTION_KO[String(sp.kind).toLowerCase()] : "";
+        var kindKo = (spLocalAction && (!sp.kind_ko || sp.kind_ko === "운영 감사 이벤트 기록"))
+          ? spLocalAction
+          : (sp.kind_ko || hzAction(sp.kind || "event"));
+        var spPantheon = resolvePantheonActorMeta(sp.raw_actor || sp.actor || "", sp.entry);
+        var spActorGeneric = !sp.actor || sp.actor === "FDAI 시스템" || sp.actor === "FDAI 운영 플랫폼";
+        var actorKo = (spPantheon && spActorGeneric)
+          ? spPantheon.role
+          : (sp.actor ? hzActor(sp.actor) : "FDAI 시스템");
         var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "운영 이력 기록";
         var decisionTier = sp.decision_tier || (sp.source_table === "process_event" ? "워크플로 제어" : "관측·기록");
         var stepLabelKo = sp.step_label_ko || "";
@@ -792,7 +827,7 @@
         lineage: [
           { key: "observe", stage: "1단계 감지·관측", title: "사건 감지 및 상태 관측 (Heimdall · Odin)", meta: "관측·시작 기록 " + stageCountOf("observe") + "건 · 상관관계와 인과관계를 구분해 수집합니다." },
           { key: "policy", stage: "2단계 정책·위험 평가", title: "규칙 기반 정책 및 위험도 판정 (Forseti · Mimir)", meta: stageCountOf("policy") > 0 ? ("정책·위험 평가 기록 " + stageCountOf("policy") + "건이 규칙 기반(T0/T1)으로 평가되었습니다.") : "이 사건에는 별도 정책 위반 판정 단계가 기록되지 않았습니다." },
-          { key: "approval", stage: "3단계 담당자 승인 경계", title: "명시적 승인 확인 (Var · 침묵≠권한)", meta: stageCountOf("approval") > 0 ? ("승인 절차 기록 " + stageCountOf("approval") + "건 · 승인자와 실행자 신원을 분리합니다.") : "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다." },
+          { key: "approval", stage: "3단계 담당자 승인 경계", title: "명시적 승인 확인 (Var · 미응답 시 실행 없음)", meta: stageCountOf("approval") > 0 ? ("승인 절차 기록 " + stageCountOf("approval") + "건 · 승인자와 실행자 신원을 분리합니다.") : "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다." },
           { key: "execute", stage: "4~5단계 실행·독립 검증", title: "안전 실행 및 독립 효과 검증 (Thor · Vidar)", meta: (stageCountOf("execute") + stageCountOf("verify")) > 0 ? ("실행 " + stageCountOf("execute") + "건 · 독립 검증 " + stageCountOf("verify") + "건 (실행 성공과 효과 검증을 분리)") : "실제 리소스 변경 실행 없음 (조회·감시 전용 안전 경계 유지)" },
           { key: "audit", stage: "6단계 운영 이력 봉인", title: "변경 불가 운영 이력 기록 (Saga)", meta: "기록 무결성: " + (trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 점검 필요")) }
         ]

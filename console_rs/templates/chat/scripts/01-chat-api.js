@@ -54,20 +54,25 @@
     function redactSecretsClient(raw) {
       if (raw == null) return "";
       return String(raw)
+        .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
         .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+        .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
         .replace(/\b(?:ghp_|github_pat_|glpat-|sk-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]")
         .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]")
-        .replace(/\b(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token)=([^;\s&"']+)/gi, "$1=[REDACTED]");
+        .replace(/\b(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token|token|secret|sig)=([^;\s&"']+)/gi, "$1=[REDACTED]")
+        .replace(/\b(x-api-key|authorization)\s*:\s*([^\r\n;]+)/gi, "$1: [REDACTED]");
     }
 
     function safeAssetSrc(raw, fallback) {
       const fb = fallback || "/agent-icons/bragi.svg";
       if (!raw || typeof raw !== "string") return fb;
       const trimmed = raw.trim();
-      if (
+      const safeAssetSrcSafePath =
         (trimmed.startsWith("/agent-icons/") || trimmed.startsWith("/azure-icons/") || trimmed.startsWith("/assets/")) &&
-        !trimmed.includes("..")
-      ) {
+        !trimmed.includes("..") &&
+        !trimmed.includes("//") &&
+        !/[\\\u0000-\u001f\u007f?#]/.test(trimmed);
+      if (safeAssetSrcSafePath) {
         return trimmed;
       }
       return fb;
@@ -194,6 +199,7 @@
       sessionLoadSeq: 0,
       streamSeq: 0,
       pendingDelete: null,
+      renamingSessionId: null,
       pinnedIds: [],
       showAllRefSessions: false,
       slashIndex: 0,
@@ -401,7 +407,7 @@
     function tableToMarkdown(table) {
       const { headers, rows } = extractTableRows(table);
       if (!headers.length) return "";
-      const escCell = (v) => String(v || "").replace(/\|/g, "\\|");
+      const escCell = (v) => String(v || "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
       const lines = [
         "| " + headers.map(escCell).join(" | ") + " |",
         "| " + headers.map(() => "---").join(" | ") + " |",
@@ -413,7 +419,8 @@
     function tableToCsv(table) {
       const { headers, rows } = extractTableRows(table);
       const escCsv = (v) => {
-        const s = String(v || "");
+        let s = String(v || "");
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
         return /[",\n\r]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
       };
       return [headers, ...rows].map((r) => r.map(escCsv).join(",")).join("\r\n");
@@ -454,7 +461,8 @@
         citations: cites,
       };
       const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
-      if (downloadTextFile("fdai-chat-trace-" + safeId + ".json", JSON.stringify(receipt, null, 2), "application/json;charset=utf-8")) {
+      const safeReceiptJson = redactSecretsClient(JSON.stringify(receipt, null, 2));
+      if (downloadTextFile("fdai-chat-trace-" + safeId + ".json", safeReceiptJson, "application/json;charset=utf-8")) {
         showMicroToast("추적 영수증 JSON을 저장했습니다");
       }
     }
@@ -482,9 +490,15 @@
         copyMdBtn.setAttribute("data-ut-body", "표 내용을 마크다운 형식으로 클립보드에 복사합니다.");
         copyMdBtn.addEventListener("click", async () => {
           const md = tableToMarkdown(table);
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-            await navigator.clipboard.writeText(md).catch(() => {});
-            showMicroToast("표를 마크다운으로 복사했습니다");
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            showMicroToast(chatT("표를 복사하지 못했습니다", "Could not copy table"));
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(md);
+            showMicroToast(chatT("표를 마크다운으로 복사했습니다", "Copied table as Markdown"));
+          } catch (_e) {
+            showMicroToast(chatT("표를 복사하지 못했습니다", "Could not copy table"));
           }
         });
         actions.appendChild(copyMdBtn);

@@ -119,9 +119,13 @@
             "fdai.rule_evaluator.tick": "규칙 카탈로그 평가",
             "observation_campaign.metrics": "메트릭 관측 캠페인",
             "observation_campaign.logs": "로그 관측 캠페인",
+            "observation_campaign.guest-logs": "게스트 로그 관측 캠페인",
             "observation_campaign.rules": "규칙 전수 평가 캠페인",
             "observation_campaign.activity-log": "활동 로그 수집 캠페인",
             "observation_campaign.inventory": "인벤토리 관측 캠페인",
+            "observation_campaign.cost": "비용 관측 캠페인",
+            "observation_campaign.recovery": "복구 검증 관측 캠페인",
+            "observation-campaign.source-transition": "관측 캠페인 상태 전환",
             "analyzer.finding.detected": "T0 규칙 위반 탐지",
             "ontology.finding.open": "온톨로지 규칙 탐지",
             "control_loop.t1_evaluate": "규칙 유사도 평가",
@@ -327,6 +331,9 @@
         actState.heatmapMeasured = false;
       }
 
+      if (data.inventory_telemetry && typeof ingestObserverTelemetry === "function") {
+        ingestObserverTelemetry(data.inventory_telemetry, { pulse: false });
+      }
       const totalMatching = Number(data.total_matching || items.length);
       const actBadge = document.getElementById("actLiveBadge");
       setBadgeTextSafe(
@@ -595,7 +602,6 @@
       tryResolvePendingDeepLink("capabilities");
     }
 
-    const panelReqSeq = new Map();
     async function probePanelEndpoint(panelId, opts) {
       const live = window.fdaiV4Live;
       const url = PANEL_API_MAP[panelId];
@@ -1163,6 +1169,7 @@
       renderCapabilitiesPanel();
       hydrateAgentNodeTooltips();
       renderLivePopoverList();
+      if (typeof renderObserverTelemetryStrip === "function") renderObserverTelemetryStrip(false);
       syncAllFilterResetChips();
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (bd && !bd.hidden) {

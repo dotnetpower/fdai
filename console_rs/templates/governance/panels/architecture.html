@@ -51,10 +51,12 @@
               <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" aria-label="구성도 확대">+</button>
             </div>
           </div>
-          <div class="svg-graph-scroll svg-graph-stage" id="archSvgStage" style="align-items:flex-start;justify-content:flex-start">
-            <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="PostgreSQL 실측 온톨로지 시스템 구성도">
-              <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">PostgreSQL 실측 온톨로지 리소스와 링크를 불러오는 중...</text>
-            </svg>
+          <div class="svg-graph-scroll svg-graph-stage" id="archSvgStage">
+            <div class="arch-svg-scroll-inner" id="archSvgScrollInner">
+              <svg class="graph-canvas-svg" id="archDynamicSvg" style="width:1180px;min-width:1180px;height:540px;max-width:none;max-height:none" viewBox="0 0 1180 540" role="img" aria-label="PostgreSQL 실측 온톨로지 시스템 구성도">
+                <text x="590" y="260" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">PostgreSQL 실측 온톨로지 리소스와 링크를 불러오는 중...</text>
+              </svg>
+            </div>
           </div>
         </div>
         <div class="graph-canvas-stage" data-graph-view-pane="netpath" hidden>

@@ -434,8 +434,20 @@
         if (k === "rca.hypothesis") {
           return { series: "sre", severity: "medium", severity_band: 2 };
         }
-        if (k === "control_loop.abstain" || k === "control_loop.t1_evaluate" || k.startsWith("observation-campaign.")) {
-          return { series: "sre", severity: "low", severity_band: 1 };
+        if (
+          k === "control_loop.abstain"
+          || k === "control_loop.t0_evaluate"
+          || k === "control_loop.t1_evaluate"
+          || k === "control_loop.t2_evaluate"
+          || k.startsWith("observation-campaign.")
+          || k.startsWith("observation_campaign.")
+          || k === "analyzer.finding.detected"
+        ) {
+          return {
+            series: "sre",
+            severity: k === "analyzer.finding.detected" ? "medium" : "low",
+            severity_band: k === "analyzer.finding.detected" ? 2 : 1,
+          };
         }
         return { series: "auto", severity: "info", severity_band: 0 };
       }

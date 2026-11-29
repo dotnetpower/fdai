@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Var (Approver)"><circle cx="12" cy="12" r="8"/><path d="M8.4 12.4 11 15l4.6-5.2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Var (Approver)">
+  <defs>
+    <linearGradient id="ag-var-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-var-slate)">
+    <circle cx="12" cy="12" r="8.5"/>
+  </g>
+  <path d="M8.25 12.25L10.9 14.9L15.9 9.4" stroke="#6d5a94"/>
+</svg>

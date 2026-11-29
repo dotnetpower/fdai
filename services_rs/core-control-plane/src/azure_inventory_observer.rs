@@ -58,6 +58,7 @@ const ARG_MAX_PAGES: usize = 32;
 const ARM_LIST_MAX_PAGES: usize = 64;
 const TOKEN_CACHE_TTL: Duration = Duration::from_secs(45 * 60);
 const SSE_BROADCAST_CAPACITY: usize = 128;
+const MAX_RECENT_CYCLES: usize = 24;
 const MAX_ARM_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const ARM_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_PROPS_BYTES: usize = 65_536;
@@ -183,12 +184,56 @@ fn parse_resource_types_yaml(yaml: &str) -> HashMap<String, Vec<ResourceTypeRule
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LaneCycleRecord {
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub lane: String,
+    #[serde(default)]
+    pub completed_at: String,
+    #[serde(default)]
+    pub completed_epoch_ms: i64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub subscriptions_observed: usize,
+    #[serde(default)]
+    pub observed_resources_count: usize,
+    #[serde(default)]
+    pub observed_resource_groups_count: usize,
+    #[serde(default)]
+    pub inserted_count: usize,
+    #[serde(default)]
+    pub updated_count: usize,
+    #[serde(default)]
+    pub deleted_count: usize,
+    #[serde(default)]
+    pub delta_total: usize,
+    #[serde(default)]
+    pub db_azure_resources_total: Option<i64>,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ObserverLanesSnapshot {
+    #[serde(default)]
+    pub arm_fast: Option<LaneCycleRecord>,
+    #[serde(default)]
+    pub arg_deep: Option<LaneCycleRecord>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InventoryObserverSnapshot {
     pub enabled: bool,
     pub fast_interval_secs: u64,
     pub interval_secs: u64,
     pub last_sync_lane: String,
     pub running: bool,
+    #[serde(default)]
+    pub cycle_seq: u64,
+    #[serde(default)]
+    pub last_duration_ms: u64,
     pub last_started_at: Option<String>,
     pub last_completed_at: Option<String>,
     pub last_started_epoch_ms: Option<i64>,
@@ -206,6 +251,10 @@ pub struct InventoryObserverSnapshot {
     pub journal_entries_written: usize,
     pub db_azure_resources_total: Option<i64>,
     pub db_resource_groups_total: Option<i64>,
+    #[serde(default)]
+    pub lanes: ObserverLanesSnapshot,
+    #[serde(default)]
+    pub recent_cycles: Vec<LaneCycleRecord>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -424,7 +473,7 @@ impl AzureInventoryObserverState {
 
         let started_ms = current_unix_ms();
         let started_iso = format_utc_rfc3339_now();
-        {
+        let prev_seed = {
             let mut s = self.snapshot.write().await;
             s.running = true;
             s.last_sync_lane = String::from(lane.as_str());
@@ -432,9 +481,15 @@ impl AzureInventoryObserverState {
             s.last_started_at = Some(started_iso);
             s.last_status = String::from("running");
             s.last_error = None;
-        }
+            TelemetrySeed {
+                started_ms,
+                cycle_seq: s.cycle_seq,
+                lanes: s.lanes.clone(),
+                recent_cycles: s.recent_cycles.clone(),
+            }
+        };
 
-        let outcome = self.execute_lane_with_retry(lane).await;
+        let outcome = self.execute_lane_with_retry(lane, &prev_seed).await;
         let completed_ms = current_unix_ms();
         let completed_iso = format_utc_rfc3339_now();
 
@@ -446,6 +501,8 @@ impl AzureInventoryObserverState {
                     let mut s = self.snapshot.write().await;
                     s.running = false;
                     s.last_sync_lane = String::from(lane.as_str());
+                    s.cycle_seq = report.cycle_seq;
+                    s.last_duration_ms = report.duration_ms;
                     s.last_completed_epoch_ms = Some(completed_ms);
                     s.last_completed_at = Some(completed_iso.clone());
                     s.last_status = String::from("ok");
@@ -463,6 +520,8 @@ impl AzureInventoryObserverState {
                     s.journal_entries_written = report.journal_entries_written;
                     s.db_azure_resources_total = Some(report.db_azure_resources_total);
                     s.db_resource_groups_total = Some(report.db_resource_groups_total);
+                    s.lanes = report.lanes.clone();
+                    s.recent_cycles = report.recent_cycles.clone();
                     s.clone()
                 };
                 let event_kind = if delta_total > 0 {
@@ -502,18 +561,22 @@ impl AzureInventoryObserverState {
         }
     }
 
-    async fn execute_lane_with_retry(&self, lane: SyncLane) -> Result<SyncCycleReport, String> {
+    async fn execute_lane_with_retry(
+        &self,
+        lane: SyncLane,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, String> {
         let token = self.acquire_cached_arm_token(false).await?;
         let first = match lane {
-            SyncLane::ArmFast => self.execute_arm_fast_cycle(&token).await,
-            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&token).await,
+            SyncLane::ArmFast => self.execute_arm_fast_cycle(&token, seed).await,
+            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&token, seed).await,
         };
         match first {
             Err(err) if err.contains("ARM HTTP 401") => {
                 let refreshed = self.acquire_cached_arm_token(true).await?;
                 match lane {
-                    SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed).await,
-                    SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed).await,
+                    SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed, seed).await,
+                    SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed, seed).await,
                 }
             }
             other => other,
@@ -1139,8 +1202,18 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     (out_resources, out_links)
 }
 
+#[derive(Clone, Debug, Default)]
+struct TelemetrySeed {
+    started_ms: i64,
+    cycle_seq: u64,
+    lanes: ObserverLanesSnapshot,
+    recent_cycles: Vec<LaneCycleRecord>,
+}
+
 #[derive(Clone, Debug)]
 struct SyncCycleReport {
+    cycle_seq: u64,
+    duration_ms: u64,
     subscriptions_observed: usize,
     observed_resources_count: usize,
     observed_resource_groups_count: usize,
@@ -1152,6 +1225,8 @@ struct SyncCycleReport {
     journal_entries_written: usize,
     db_azure_resources_total: i64,
     db_resource_groups_total: i64,
+    lanes: ObserverLanesSnapshot,
+    recent_cycles: Vec<LaneCycleRecord>,
 }
 
 #[derive(Clone, Debug)]
@@ -1388,7 +1463,11 @@ struct CompletenessFlags {
 }
 
 impl AzureInventoryObserverState {
-    async fn execute_arm_fast_cycle(&self, token: &str) -> Result<SyncCycleReport, String> {
+    async fn execute_arm_fast_cycle(
+        &self,
+        token: &str,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, String> {
         let arm_base =
             validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
@@ -1438,11 +1517,16 @@ impl AzureInventoryObserverState {
                 preserve_existing_resource_properties: true,
                 skip_recent_tombstones: false,
             },
+            seed,
         )
         .await
     }
 
-    async fn execute_arg_deep_cycle(&self, token: &str) -> Result<SyncCycleReport, String> {
+    async fn execute_arg_deep_cycle(
+        &self,
+        token: &str,
+        seed: &TelemetrySeed,
+    ) -> Result<SyncCycleReport, String> {
         let arm_base =
             validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
@@ -1491,6 +1575,7 @@ impl AzureInventoryObserverState {
                 preserve_existing_resource_properties: false,
                 skip_recent_tombstones: true,
             },
+            seed,
         )
         .await
     }
@@ -1502,6 +1587,7 @@ async fn persist_observed_rows(
     subscriptions: &[String],
     rows: &[Value],
     flags: CompletenessFlags,
+    seed: &TelemetrySeed,
 ) -> Result<SyncCycleReport, String> {
     let dsn = config
         .database_url
@@ -1869,10 +1955,88 @@ async fn persist_observed_rows(
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0);
 
+    let kv_key_lit = pg_quote_literal(OBSERVER_STATUS_KV_KEY);
+
+    // Seed monotonic cycle_seq / per-lane records / bounded ring buffer from existing state_kv on first boot.
+    let (mut base_seq, mut lanes, mut recent_cycles) =
+        (seed.cycle_seq, seed.lanes.clone(), seed.recent_cycles.clone());
+    if base_seq == 0 {
+        if let Ok(prev_kv) = client
+            .simple_query(&format!(
+                "SELECT value::text FROM state_kv WHERE key = {kv_key_lit} LIMIT 1"
+            ))
+            .await
+        {
+            if let Some(raw_prev) = prev_kv
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.as_deref())
+            {
+                if let Ok(prev_val) = serde_json::from_str::<Value>(raw_prev) {
+                    base_seq = prev_val
+                        .get("cycle_seq")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    if let Some(l_val) = prev_val.get("lanes") {
+                        if let Ok(parsed_lanes) =
+                            serde_json::from_value::<ObserverLanesSnapshot>(l_val.clone())
+                        {
+                            lanes = parsed_lanes;
+                        }
+                    }
+                    if let Some(rc_val) = prev_val.get("recent_cycles") {
+                        if let Ok(parsed_rc) =
+                            serde_json::from_value::<Vec<LaneCycleRecord>>(rc_val.clone())
+                        {
+                            recent_cycles = parsed_rc;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let next_seq = base_seq.saturating_add(1);
+    let completed_epoch_ms = current_unix_ms();
+    let duration_ms = if seed.started_ms > 0 && completed_epoch_ms >= seed.started_ms {
+        u64::try_from(completed_epoch_ms - seed.started_ms).unwrap_or(0)
+    } else {
+        0
+    };
+    let delta_total = to_insert.len() + to_update.len() + to_delete.len();
+    let cycle_record = LaneCycleRecord {
+        seq: next_seq,
+        lane: String::from(lane.as_str()),
+        completed_at: now_iso.clone(),
+        completed_epoch_ms,
+        duration_ms,
+        subscriptions_observed: subscriptions.len(),
+        observed_resources_count: projected_by_id.len(),
+        observed_resource_groups_count: rg_count,
+        inserted_count: to_insert.len(),
+        updated_count: to_update.len(),
+        deleted_count: to_delete.len(),
+        delta_total,
+        db_azure_resources_total: Some(db_azure_resources_total),
+        status: String::from("ok"),
+    };
+    match lane {
+        SyncLane::ArmFast => lanes.arm_fast = Some(cycle_record.clone()),
+        SyncLane::ArgDeep => lanes.arg_deep = Some(cycle_record.clone()),
+    }
+    recent_cycles.insert(0, cycle_record);
+    recent_cycles.truncate(MAX_RECENT_CYCLES);
+
     let status_val = json!({
         "source": OBSERVER_SOURCE_IDENTITY,
         "lane": lane.as_str(),
+        "cycle_seq": next_seq,
+        "duration_ms": duration_ms,
+        "fast_interval_secs": config.fast_interval_secs,
+        "interval_secs": config.interval_secs,
         "synced_at": now_iso,
+        "synced_epoch_ms": completed_epoch_ms,
         "subscriptions_observed": subscriptions.len(),
         "observed_resources_count": projected_by_id.len(),
         "observed_resource_groups_count": rg_count,
@@ -1880,6 +2044,7 @@ async fn persist_observed_rows(
         "inserted_count": to_insert.len(),
         "updated_count": to_update.len(),
         "deleted_count": to_delete.len(),
+        "delta_total": delta_total,
         "links_upserted_count": links_upserted_count,
         "journal_entries_written": journal_entries_written,
         "db_azure_resources_total": db_azure_resources_total,
@@ -1887,9 +2052,10 @@ async fn persist_observed_rows(
         "resource_groups_complete": flags.resource_groups,
         "resources_complete": flags.resources,
         "role_assignments_complete": flags.role_assignments,
+        "lanes": lanes,
+        "recent_cycles": recent_cycles,
     });
     let status_lit = pg_quote_literal(&status_val.to_string());
-    let kv_key_lit = pg_quote_literal(OBSERVER_STATUS_KV_KEY);
     let _ = client
         .simple_query(&format!(
             "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {status_lit}::jsonb, NOW()) \
@@ -1905,6 +2071,8 @@ async fn persist_observed_rows(
         "freshness": "fresh",
         "owner_agent": "Huginn",
         "lane": lane.as_str(),
+        "cycle_seq": next_seq,
+        "duration_ms": duration_ms,
         "observed_resources_count": projected_by_id.len(),
         "inserted_count": to_insert.len(),
         "updated_count": to_update.len(),
@@ -1924,6 +2092,8 @@ async fn persist_observed_rows(
     let _ = client.terminate().await;
 
     Ok(SyncCycleReport {
+        cycle_seq: next_seq,
+        duration_ms,
         subscriptions_observed: subscriptions.len(),
         observed_resources_count: projected_by_id.len(),
         observed_resource_groups_count: rg_count,
@@ -1935,6 +2105,8 @@ async fn persist_observed_rows(
         journal_entries_written,
         db_azure_resources_total,
         db_resource_groups_total,
+        lanes,
+        recent_cycles,
     })
 }
 

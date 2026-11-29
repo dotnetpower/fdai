@@ -661,11 +661,13 @@
           ),
           confirmActionLabel: chatT("이름 변경 적용", "Save new title"),
           onConfirmAction: async () => {
+            if (state.renamingSessionId === id) return;
             const nextTitle = String(titleInput?.value || "").trim().slice(0, 80);
             if (!nextTitle) {
               showMicroToast(chatT("대화 제목을 입력해 주세요", "Please enter a chat title"));
               return;
             }
+            state.renamingSessionId = id;
             try {
               const resp = await fetch(CHAT_API.sessions + "/" + encodeURIComponent(id), {
                 method: "PATCH",
@@ -688,6 +690,8 @@
             } catch (err) {
               console.warn("Chat session rename failed:", err);
               showMicroToast(chatT("대화 이름을 변경하지 못했습니다", "Could not rename conversation"));
+            } finally {
+              if (state.renamingSessionId === id) state.renamingSessionId = null;
             }
           },
         });
@@ -747,12 +751,17 @@
       }
     });
 
+    function purgeLiveWaitCards() {
+      turnsContainerEl?.querySelectorAll(".cd-live-wait-card").forEach((node) => node.remove());
+    }
+
     async function selectLiveSession(sessionObj, opts) {
       const id = decodeSessionDeepId(sessionObj?.id || "");
       if (!id) return;
       const fromHistory = Boolean(opts && opts.fromHistory);
       // R050: Cancel any active stream or previous session turn fetch before switching sessions
       state.streamSeq += 1;
+      purgeLiveWaitCards();
       if (state.streaming || state.abortController) {
         state.steerNext = null;
         state.stopRequested = false;
@@ -910,6 +919,7 @@
       const fromHistory = Boolean(opts && opts.fromHistory);
       state.sessionLoadSeq += 1;
       state.streamSeq += 1;
+      purgeLiveWaitCards();
       if (state.sessionTurnsAbort) {
         try { state.sessionTurnsAbort.abort(); } catch (_e) {}
         state.sessionTurnsAbort = null;
@@ -1245,14 +1255,117 @@
         if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, true);
       }
       let streamFailed = false;
+      let liveStatusPhase = "lookup";
+      let liveTimer = null;
+      let liveWaitCard = null;
+      let liveWaitLabelEl = null;
+      let liveWaitElapsedEl = null;
+      let liveWaitStep1El = null;
+      let liveWaitStep2El = null;
+      let liveWaitStep3El = null;
+      let liveWaitFactsEl = null;
+      let liveWaitNoteEl = null;
+      let liveDbMs = null;
+      const turnStartedAt = window.performance && typeof window.performance.now === "function"
+        ? window.performance.now()
+        : Date.now();
+      const removeLiveWaitCard = () => {
+        if (liveWaitCard && liveWaitCard.parentNode) {
+          liveWaitCard.remove();
+        }
+        liveWaitCard = null;
+      };
+      const mountLiveWaitCard = () => {
+        if (!turnsContainerEl || liveWaitCard) return;
+        const turns = turnsContainerEl.querySelectorAll(".chat-turn-agent");
+        const activeTurn = turns.length ? turns[turns.length - 1] : null;
+        const prose = activeTurn?.querySelector(".ed-prose");
+        if (!prose) return;
+        const card = el("div", "cd-live-wait-card");
+        card.setAttribute("role", "status");
+        card.setAttribute("aria-live", "polite");
+        const head = el("div", "cd-live-wait-head");
+        liveWaitLabelEl = el("span", "cd-live-wait-label", chatT("실측 운영 원장을 조회하는 중…", "Querying live operational ledger…"));
+        liveWaitElapsedEl = el("span", "cd-live-wait-elapsed", chatIsEn() ? "0.0s" : "0.0초");
+        head.append(liveWaitLabelEl, liveWaitElapsedEl);
+        const stepsRow = el("div", "cd-live-wait-steps");
+        liveWaitStep1El = el("span", "cd-live-wait-step is-done", chatT("✓ 의도 확인", "✓ Intent"));
+        liveWaitStep2El = el("span", "cd-live-wait-step", chatT("◌ 실측 원장 조회", "◌ Live ledger"));
+        liveWaitStep3El = el("span", "cd-live-wait-step", chatT("◌ Bragi 답변 작성", "◌ Drafting reply"));
+        stepsRow.append(liveWaitStep1El, liveWaitStep2El, liveWaitStep3El);
+        liveWaitFactsEl = el("div", "cd-live-wait-facts");
+        liveWaitFactsEl.hidden = true;
+        liveWaitNoteEl = el("div", "cd-live-wait-note");
+        liveWaitNoteEl.hidden = true;
+        card.append(head, stepsRow, liveWaitFactsEl, liveWaitNoteEl);
+        prose.insertBefore(card, prose.firstChild);
+        liveWaitCard = card;
+      };
+      const renderLiveWaitPreview = (preview) => {
+        if (!preview || typeof preview !== "object") return;
+        if (!liveWaitCard) mountLiveWaitCard();
+        if (!liveWaitFactsEl) return;
+        const loc = chatNumberLocale();
+        if (preview.db_ms != null && Number.isFinite(Number(preview.db_ms))) {
+          liveDbMs = Number(preview.db_ms);
+        }
+        if (liveWaitStep2El) {
+          liveWaitStep2El.className = "cd-live-wait-step is-done";
+          liveWaitStep2El.textContent = liveDbMs != null
+            ? chatT("✓ 실측 원장 (" + liveDbMs + "ms)", "✓ Live ledger (" + liveDbMs + "ms)")
+            : chatT("✓ 실측 원장 확보", "✓ Live ledger ready");
+        }
+        const frag = document.createDocumentFragment();
+        const metrics = [
+          [chatT("리소스", "Resources"), preview.resources],
+          [chatT("연결", "Links"), preview.links],
+          [chatT("인시던트", "Incidents"), preview.incidents],
+          [chatT("감사", "Audits"), preview.audits],
+        ];
+        metrics.forEach(([lbl, val]) => {
+          if (val == null || !Number.isFinite(Number(val))) return;
+          frag.appendChild(el("span", "cd-live-wait-fact", lbl + " " + Number(val).toLocaleString(loc)));
+        });
+        if (frag.childElementCount > 0) {
+          liveWaitFactsEl.replaceChildren(frag);
+          liveWaitFactsEl.hidden = false;
+        }
+        if (liveWaitNoteEl && preview.active_incident) {
+          liveWaitNoteEl.textContent = chatT(
+            "우선 확인 인시던트: " + preview.active_incident,
+            "Priority incident: " + preview.active_incident,
+          );
+          liveWaitNoteEl.hidden = false;
+        }
+      };
+      const updateLiveStatusBadge = () => {
+        if (myStreamSeq !== state.streamSeq || !state.streaming) return;
+        const nowTs = window.performance && typeof window.performance.now === "function"
+          ? window.performance.now()
+          : Date.now();
+        const elapsedSec = Math.max(0, (nowTs - turnStartedAt) / 1000).toFixed(1);
+        const unit = chatIsEn() ? "s" : "초";
+        const phaseLabel = liveStatusPhase === "streaming"
+          ? chatT("답변 출력 중", "Streaming reply")
+          : liveStatusPhase === "generating"
+          ? chatT("실측 확보 · 답변 작성 중", "Evidence ready · Writing reply")
+          : chatT("실측 자료 조회 중", "Querying live ledger");
+        setStageStatus(phaseLabel + " · " + elapsedSec + unit, "tone-live", true);
+        if (liveWaitElapsedEl) liveWaitElapsedEl.textContent = elapsedSec + unit;
+        if (liveWaitLabelEl && liveStatusPhase === "generating") {
+          liveWaitLabelEl.textContent = chatT(
+            "실측 자료를 바탕으로 Bragi가 답변을 정리하고 있습니다…",
+            "Bragi is drafting a grounded response from live evidence…",
+          );
+        }
+      };
+      updateLiveStatusBadge();
+      liveTimer = window.setInterval(updateLiveStatusBadge, 200);
       try {
         if (!window.fdaiChatEngine || typeof window.fdaiChatEngine.streamTurn !== "function") {
           throw new Error("채팅 스트리밍 엔진이 로드되지 않았습니다.");
         }
         const liveSteps = [];
-        const turnStartedAt = window.performance && typeof window.performance.now === "function"
-          ? window.performance.now()
-          : Date.now();
         const streamingTurn = window.fdaiChatEngine.streamTurn({
           message: text,
           sessionId: state.activeSessionId,
@@ -1269,7 +1382,27 @@
           onEvent: (evName, payload) => {
             if (myStreamSeq !== state.streamSeq) return;
             if (["trajectory", "evidence", "done"].includes(evName)) queueMicrotask(annotateTurnButtons);
-            if (evName === "trajectory" && payload) {
+            if (evName === "delta" || evName === "done") {
+              removeLiveWaitCard();
+              if (evName === "delta" && liveStatusPhase !== "streaming") {
+                liveStatusPhase = "streaming";
+                updateLiveStatusBadge();
+              }
+            } else if (evName === "status" && payload) {
+              if (payload.preview) {
+                liveStatusPhase = "generating";
+                renderLiveWaitPreview(payload.preview);
+                updateLiveStatusBadge();
+              } else if (payload.label && liveWaitLabelEl && liveStatusPhase === "lookup") {
+                liveWaitLabelEl.textContent = chatT(payload.label);
+              }
+            } else if (evName === "trajectory" && payload) {
+              if (payload.phase === "prompt_assembly" || (payload.phase === "generation" && payload.status === "running")) {
+                if (liveStatusPhase === "lookup") {
+                  liveStatusPhase = "generating";
+                  updateLiveStatusBadge();
+                }
+              }
               const idx = liveSteps.findIndex((s) => s.phase === payload.phase);
               if (idx >= 0) liveSteps[idx] = payload;
               else liveSteps.push(payload);
@@ -1285,6 +1418,7 @@
           },
           onQuickAsk: (q) => submitPrompt(q),
         });
+        mountLiveWaitCard();
         annotateTurnButtons();
         const res = await streamingTurn;
         if (myStreamSeq !== state.streamSeq) return;
@@ -1346,6 +1480,11 @@
           });
         }
       } finally {
+        removeLiveWaitCard();
+        if (liveTimer !== null) {
+          window.clearInterval(liveTimer);
+          liveTimer = null;
+        }
         if (myStreamSeq !== state.streamSeq) {
           return;
         }

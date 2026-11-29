@@ -1,21 +1,4 @@
           <section class="panel-view" data-panel-id="settings-iam" data-hub-root="settings-iam" data-panel-title="사용자 · 권한" data-panel-summary="승인자·실행자 분리 불변식, Owner/Operator/Viewer 권한 매트릭스, 담당자 배정 및 권한 요청 인박스" hidden>
-            <section class="settings-2col" aria-label="사용자 및 권한 워크벤치">
-              <nav class="settings-nav" aria-label="설정 카테고리">
-                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
-                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-sep" aria-hidden="true"></div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
-              </nav>
               <div class="settings-body sl-body-wide">
                 <div class="card-head">
                   <div>
@@ -41,11 +24,11 @@
                 <div data-iam-subpanel="iam-matrix" style="display:grid;gap:14px" hidden>
                 <div class="settings-group sl-readonly-group">
                   <div class="insp-title">잠금 보호 권한 분리 규칙 (해제 불가)</div>
-                  <div class="settings-row sl-selectable" data-sl-item-id="iam-policy:approver-executor-split" tabindex="0">
+                  <div class="settings-row" data-sl-item-id="iam-policy:approver-executor-split">
                     <div><strong>승인자 ≠ 실행자 주체 분리 강제</strong><div class="wb-item-sub">담당자 승인 주체와 격리 실행기 신원은 항상 분리되어 단일 계정의 임의 실행을 막습니다.</div></div>
                     <span class="cs-status-inline tone-live" data-ut-title="승인자·실행자 분리 규칙" data-ut-body="담당자 승인 계정의 권한과 격리 실행기의 권한은 영구 분리되어 단독 실행 위험을 차단합니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
                   </div>
-                  <div class="settings-row sl-selectable" data-sl-item-id="iam-policy:no-self-approval" tabindex="0">
+                  <div class="settings-row" data-sl-item-id="iam-policy:no-self-approval">
                     <div><strong>요청자 본인 자가 승인 원천 차단</strong><div class="wb-item-sub">권한 요청을 올린 주체는 자신의 요청을 직접 승인하거나 반려할 수 없습니다.</div></div>
                     <span class="cs-status-inline tone-live" data-ut-title="자가 승인 원천 차단" data-ut-body="화면뿐 아니라 서버 검증에서도 본인 권한 요청 승인·반려를 즉시 차단합니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
                   </div>
@@ -208,10 +191,17 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack" for="slIamUserScope">
                       <span>대상 범위</span>
-                      <input type="text" class="cs-input" id="slIamUserScope" value="subscription" placeholder="subscription 또는 리소스 그룹명" aria-label="권한 대상 범위">
+                      <select class="cs-select" id="slIamUserScope" aria-label="권한 대상 범위" data-sl-scope-select="user">
+                        <option value="subscription" selected>구독 전체 (subscription)</option>
+                        <option value="__custom__">직접 지정 (리소스 그룹명)...</option>
+                      </select>
+                    </label>
+                    <label class="sl-field-stack" for="slIamUserScopeCustom" id="slIamUserScopeCustomWrap" hidden>
+                      <span>직접 지정 범위</span>
+                      <input type="text" class="cs-input" id="slIamUserScopeCustom" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 권한 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamUserReason">
-                      <span>할당 사유 (최소 10자 필수)</span>
+                      <span>할당 사유 (최소 10자 필수 · <span id="slIamUserReasonChar" aria-live="polite">0 / 10자</span>)</span>
                       <input type="text" class="cs-input" id="slIamUserReason" aria-describedby="slIamAssignUserFeedback" placeholder="예: 온콜 교대 운영자 승인 권한 배정 및 감사 근거 기록" aria-label="역할 할당 사유">
                     </label>
                   </div>
@@ -309,7 +299,7 @@ dev_gateway_executor_iam_group = "operator"
                       </select>
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamStewardReason">
-                      <span>배정 사유 (최소 10자 필수)</span>
+                      <span>배정 사유 (최소 10자 필수 · <span id="slIamStewardReasonChar" aria-live="polite">0 / 10자</span>)</span>
                       <input type="text" class="cs-input" id="slIamStewardReason" aria-describedby="slIamStewardFeedback" placeholder="예: 프로덕션 온콜 교대 체계에 따라 주 담당자 배정" aria-label="담당자 배정 사유">
                     </label>
                   </div>
@@ -364,7 +354,14 @@ dev_gateway_executor_iam_group = "operator"
                     </label>
                     <label class="sl-field-stack" for="slIamReqScope">
                       <span>대상 범위</span>
-                      <input type="text" class="cs-input" id="slIamReqScope" value="subscription" placeholder="subscription 또는 리소스 그룹" aria-label="요청 대상 범위">
+                      <select class="cs-select" id="slIamReqScope" aria-label="요청 대상 범위" data-sl-scope-select="request">
+                        <option value="subscription" selected>구독 전체 (subscription)</option>
+                        <option value="__custom__">직접 지정 (리소스 그룹명)...</option>
+                      </select>
+                    </label>
+                    <label class="sl-field-stack" for="slIamReqScopeCustom" id="slIamReqScopeCustomWrap" hidden>
+                      <span>직접 지정 요청 범위</span>
+                      <input type="text" class="cs-input" id="slIamReqScopeCustom" placeholder="예: rg-prod-kr-core" aria-label="직접 지정 요청 범위">
                     </label>
                     <label class="sl-field-stack sl-iam-span-full" for="slIamReqReason">
                       <span>요청 사유 (최소 20자 필수)</span>
@@ -407,5 +404,4 @@ dev_gateway_executor_iam_group = "operator"
                 </div>
                 </div>
               </div>
-            </section>
           </section>

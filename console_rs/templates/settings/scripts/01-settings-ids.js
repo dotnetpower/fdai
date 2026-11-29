@@ -127,7 +127,10 @@
       ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
       ["[data-sl-mask-toggle]", "마스킹된 연동 주소 표시", "서버가 제공한 표시용 주소를 잠시 보여 주거나 숨깁니다. 시크릿을 조회하거나 연결 설정을 저장하지 않습니다."],
       ["[data-email-preview-mode]", "알림 미리보기 표시 형식", "현재 화면의 알림 미리보기를 HTML 또는 텍스트로 전환합니다. 이메일을 발송하지 않습니다."],
-      ["[data-sl-nav], [data-iam-subtab], #slCollectorMoreBtn", "화면 탐색", "설정 패널, 하위 탭 또는 조회 목록의 표시만 바꿉니다. 저장된 설정은 변경하지 않습니다."],
+      ["#slModelAddBtn", "AI 모델 배포 등록", "입력한 공급자·모델 배포를 카탈로그와 T1/T2 선택 후보에 추가합니다. 비밀키는 저장하지 않으며 프로덕션 엔드포인트를 직접 교체하지 않습니다."],
+      ["[data-model-del]", "등록 모델 배포 삭제", "2단계 확인 후 사용자가 등록한 모델 배포만 카탈로그에서 삭제합니다. 시스템 관측 배포는 보호됩니다."],
+      ["#slMemCreateBtn", "운영 참조 메모 등록", "선택한 범위에 참조 전용 운영 메모를 등록합니다. 실행·승인 권한은 부여하지 않으며 비밀키·개인정보는 차단됩니다."],
+      ["#slCollectorMoreBtn", "수집기 목록 펼치기", "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다."],
       ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
       ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
       ["#slDiscardAndGoBtn", "입력 변경 취소 후 이동", "현재 패널에서 저장하지 않은 입력값을 되돌린 뒤 선택한 패널로 이동합니다. 서버 설정은 변경하지 않습니다."],
@@ -200,11 +203,13 @@
     }
 
     function isActionPreValidationBlocked(button) {
-      if (!button || !button.id) return false;
+      if (!button) return false;
       if (button.id === "slIamAssignUserBtn") {
         const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
         const reason = (document.getElementById("slIamUserReason")?.value || "").trim();
-        return !sub || reason.length < 10;
+        const scopeSel = document.getElementById("slIamUserScope")?.value || "subscription";
+        const scopeCustom = (document.getElementById("slIamUserScopeCustom")?.value || "").trim();
+        return !sub || reason.length < 10 || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slIamAssignStewardBtn") {
         const id = (document.getElementById("slIamStewardId")?.value || "").trim();
@@ -214,13 +219,25 @@
       if (button.id === "slIamReqSubmitBtn") {
         const req = (document.getElementById("slIamReqRequester")?.value || "").trim();
         const reason = (document.getElementById("slIamReqReason")?.value || "").trim();
-        return !req || reason.length < 20;
+        const scopeSel = document.getElementById("slIamReqScope")?.value || "subscription";
+        const scopeCustom = (document.getElementById("slIamReqScopeCustom")?.value || "").trim();
+        return !req || reason.length < 20 || (scopeSel === "__custom__" && !scopeCustom);
+      }
+      if (button.id === "slModelAddBtn") {
+        const famSel = document.getElementById("slModelAddFamily")?.value || "";
+        const fam = famSel === "__custom__" ? (document.getElementById("slModelAddFamilyCustom")?.value || "").trim() : famSel.trim();
+        const dep = (document.getElementById("slModelAddDeploymentName")?.value || "").trim();
+        return !fam || !dep;
+      }
+      if (button.id === "slMemCreateBtn") {
+        const body = (document.getElementById("slMemCreateBody")?.value || "").trim();
+        return body.length < 10;
       }
       return false;
     }
 
     document.addEventListener("click", (ev) => {
-      const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
+      const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], [data-model-del], #slModelAddBtn, #slMemCreateBtn, #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
       if (!button || button.disabled) return;
       if (isActionPreValidationBlocked(button)) return;
       if (confirmedSettingsActions.has(button)) {
@@ -633,6 +650,15 @@
           soft_delete: "소프트 삭제",
           hard_delete: "영구 삭제",
           crypto_shred: "암호화 폐기",
+          retain: "안전 보존 유지",
+          unconfigured_retain: "미구성 (안전 보존)",
+          safety_hold_unconfigured: "안전 보류 (기본 보호)",
+          change_hint: "변경 징후 관측",
+          confirmed_tombstone: "확정 삭제 기록",
+          tombstone_candidate: "삭제 후보 기록",
+          full_observation: "전체 리소스 관측",
+          partial_observation: "부분 리소스 관측",
+          relationship_observation: "리소스 관계 관측",
           "dev-synthetic-ephemeral": "개발 임시 보존",
           "hot-only": "핫 스토리지 전용",
           "warm-archive": "웜 아카이브",
@@ -643,7 +669,11 @@
           operator_memory: "운영 참조 메모",
           incident_evidence: "장애 대응 근거"
         };
+        const norm = s.toLowerCase();
+        const under = norm.replace(/-/g, "_");
         if (map[s]) return map[s];
+        if (map[norm]) return map[norm];
+        if (map[under]) return map[under];
         return s.replace(/[_-]+/g, " ");
       },
       ts(raw) {
@@ -1194,7 +1224,7 @@
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         const navBtn = ev.target?.closest?.(".settings-nav .settings-nav-btn");
         if (navBtn) {
-          const btns = Array.from(navBtn.closest(".settings-nav").querySelectorAll(".settings-nav-btn"));
+          const btns = Array.from(navBtn.closest(".settings-nav").querySelectorAll(".settings-nav-btn:not([hidden])"));
           const idx = btns.indexOf(navBtn);
           if (idx >= 0) {
             ev.preventDefault();

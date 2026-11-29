@@ -58,10 +58,10 @@
       return true;
     }
 
-    // R055: Prevent drawer trigger when user is editing controls, clicking nested disclosures/toolbars, or dragging text
+    // R055: Open floating detail drawer ONLY on genuine inspectable .sl-selectable rows/cards (never ordinary form rows)
     document.addEventListener("click", (ev) => {
       if (window.getSelection && window.getSelection().toString().trim().length > 0) return;
-      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] [data-sl-item-id]");
+      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl) return;
       const interactive = ev.target?.closest?.("button, a, input, select, textarea, label, summary, [role='switch'], .seg-group, .sl-inline-confirm, .toolbar-inline, pre, .cs-code-block, .sl-url-code");
       if (interactive && itemEl.contains(interactive)) return;
@@ -75,7 +75,7 @@
       if (ev.key !== "Enter" && ev.key !== " ") return;
       const interactive = ev.target?.closest?.("button, a, input, select, textarea, label, summary, [role='switch'], .seg-group, .sl-inline-confirm");
       if (interactive) return;
-      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] [data-sl-item-id]");
+      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl || ev.target !== itemEl) return;
       ev.preventDefault();
       openSettingsItemDrawer(itemEl, { focus: false, push: true });
@@ -133,7 +133,6 @@
         routeToLabs(pid);
         return pid;
       }
-      cancelSettingsConfirmation?.();
       hideRevealedWebhookUrls();
       const views = document.querySelectorAll(".panel-view[data-panel-id]");
       if (!views.length) return "settings-general";
@@ -148,6 +147,12 @@
       const title = metaKo.title;
       const summary = metaKo.summary;
       views.forEach((v) => { v.hidden = v !== target; });
+      document.querySelectorAll("#slUnifiedNav [data-sl-nav], .settings-nav [data-sl-nav]").forEach((nb) => {
+        const on = nb.getAttribute("data-sl-nav") === resolvedId;
+        nb.classList.toggle("is-active", on);
+        if (on) nb.setAttribute("aria-current", "page");
+        else nb.removeAttribute("aria-current");
+      });
       const titleEl = document.getElementById("activePanelTitle");
       const subEl = document.getElementById("activePanelSubtitle");
       const badgeEl = document.getElementById("chatCtxBadge");
@@ -326,26 +331,49 @@
       const currentPid = getActivePanelId();
       const wasSame = Boolean(targetPid && targetPid === currentPid);
       navigateToPanel(targetPid, false);
-      if (targetPid && SETTINGS_IDS.has(targetPid)) {
+      if (targetPid && SETTINGS_IDS.has(targetPid) && wasSame) {
         const activePanel = document.querySelector(`.panel-view[data-panel-id="${targetPid}"]`);
         const panelTitle = getPanelMetaKo(targetPid, activePanel).title;
-        activePanel?.querySelectorAll("[data-sl-nav]").forEach((nb) => {
-          const on = nb.getAttribute("data-sl-nav") === targetPid;
-          nb.classList.toggle("is-active", on);
-          if (on) nb.setAttribute("aria-current", "page");
-          else nb.removeAttribute("aria-current");
-        });
-        const hint = document.getElementById("slScopeHint");
-        if (hint) {
-          hint.textContent = `활성 설정: ${panelTitle} · 최근 갱신 ${nowTime()}`;
+        if (targetPid === "settings-models") syncT2PairStatus();
+        if (typeof hydratePanelById === "function") {
+          hydratePanelById(targetPid, { force: true }).catch(() => {});
         }
-        if (wasSame) {
-          if (targetPid === "settings-models") syncT2PairStatus();
-          if (typeof hydratePanelById === "function") {
-            hydratePanelById(targetPid, { force: true }).catch(() => {});
-          }
-          toast(`${panelTitle} 탭 활성 · 실측 데이터 최신화 (${nowTime()})`);
+        toast(`${panelTitle} 탭 활성 · 실측 데이터 최신화 (${nowTime()})`);
+      }
+    });
+
+    // Unified sidebar category filter
+    const navFilterInput = document.getElementById("slNavFilterInput");
+    function filterSettingsNav() {
+      const nav = document.getElementById("slUnifiedNav");
+      if (!nav) return;
+      const q = (navFilterInput?.value || "").trim().toLowerCase();
+      const btns = Array.from(nav.querySelectorAll("[data-sl-nav]"));
+      const visibleGroups = new Set();
+      let visCount = 0;
+      btns.forEach((btn) => {
+        const text = `${btn.textContent || ""} ${btn.getAttribute("data-sl-keywords") || ""}`.toLowerCase();
+        const show = !q || text.includes(q);
+        btn.hidden = !show;
+        if (show) {
+          visCount += 1;
+          const grp = btn.getAttribute("data-sl-nav-group");
+          if (grp) visibleGroups.add(grp);
         }
+      });
+      nav.querySelectorAll(".settings-nav-section-lbl[data-sl-nav-group]").forEach((lbl) => {
+        lbl.hidden = Boolean(q) && !visibleGroups.has(lbl.getAttribute("data-sl-nav-group"));
+      });
+      const emptyEl = document.getElementById("slNavFilterEmpty");
+      if (emptyEl) emptyEl.hidden = visCount > 0;
+    }
+    navFilterInput?.addEventListener("input", filterSettingsNav);
+    navFilterInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && navFilterInput.value) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        navFilterInput.value = "";
+        filterSettingsNav();
       }
     });
 

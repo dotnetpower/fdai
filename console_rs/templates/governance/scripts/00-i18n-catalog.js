@@ -34,8 +34,63 @@
     "이 항목 채팅으로 질문": "Ask AI Chat about this item",
 
     // ── Rust API / Ontology canonical type labels & error messages ──
+    "T0 OPA 정책 규칙 평가": "T0 OPA Policy Rule Evaluation",
+    "정책·이상 항목 탐지": "Policy & Anomaly Detection",
+    "정기 관측 캠페인": "Periodic Observation Campaign",
+    "인벤토리 동기화": "Inventory Sync",
+    "관측 캠페인 상태 전이": "Observation Campaign State Transition",
+    "통합 위험 게이트 평가": "Unified Risk Gate Evaluation",
+    "원인 분석 가설 도출": "Root-Cause Analysis Hypothesis",
+    "전체 정책 규칙 (OPA Rego)": "All Policy Rules (OPA Rego)",
+    "OPA 정책 규칙 (Rego)": "OPA Policy Rule (Rego)",
+    "스토리지 프라이빗 엔드포인트 필수": "Storage Private Endpoint Required",
+    "Odin (오케스트레이터)": "Odin (Orchestrator)",
+    "Huginn (인벤토리·변경 관측)": "Huginn (Inventory & Change Observer)",
+    "Muninn (지식·이력 기억)": "Muninn (Knowledge & History Memory)",
+    "Heimdall (실시간 감지·모니터링)": "Heimdall (Real-time Detection & Monitoring)",
+    "Mimir (원인 분석·추론)": "Mimir (Root-Cause Analysis & Reasoning)",
+    "Forseti (위험·정책 판단)": "Forseti (Risk & Policy Adjudication)",
+    "Var (승인·HIL 게이트)": "Var (Approval & HIL Gate)",
+    "Thor (안전 조치 실행)": "Thor (Safe Action Execution)",
+    "Vidar (독립 효과 검증)": "Vidar (Independent Effect Verification)",
+    "Saga (감사·증적 기록)": "Saga (Audit & Evidence Ledger)",
+    "Tyr (보안·권한 경계)": "Tyr (Security & Permission Boundary)",
+    "Frigg (비용·용량 거버넌스)": "Frigg (Cost & Capacity Governance)",
+    "Bragi (대화·브리핑 서술)": "Bragi (Conversation & Briefing Narrator)",
+    "Freyja (SLO·신뢰성 관리)": "Freyja (SLO & Reliability Management)",
+    "Loki (카오스·복원력 검증)": "Loki (Chaos & Resilience Verification)",
+    "에이전트 자동 관측 완료": "Agent Auto-Observed",
+    "리소스 식별 · 일부 속성 관측 대기": "Resources Matched · Awaiting Property Check",
+    "자동 관측 불가 · 최소 확인 인터뷰 대상": "Unobservable · Minimal Verification Interview",
+    "구독 내 해당 리소스 없음": "No Matching Resources in Subscription",
+    "에이전트 재확인 요청": "Request Agent Re-Verification",
+    "에이전트 관측 재확인 요청을 기록하는 중...": "Recording agent observation verification request...",
+    "최소 확인 인터뷰 요청": "Minimal Verification Interview Requested",
+    "최소 확인 인터뷰 요청 (High)": "Minimal Verification Interview (High)",
+    "보안 확인 인터뷰 요청": "Security Verification Interview Requested",
+    "해당 없음 (구독 미사용)": "Not Applicable (Unused in Subscription)",
+    "구독 인벤토리 매칭 리소스 0개": "0 Matching Subscription Inventory Resources",
+    "현재 연결된 구독에 해당 리소스 유형이 없어 별도 조치·인터뷰가 필요하지 않습니다.":
+      "No matching resource type exists in the connected subscription; no action or interview required.",
+    "6. 연결된 탐지 규칙 · 에이전트 관측 리소스": "6. Linked Detection Rules · Agent-Observed Resources",
+    "확인 후보": "Candidate",
+    "관측됨": "Observed",
+    "보안 확인 인터뷰 응답이 PostgreSQL 감사 원장에 저장되었습니다 (실행 권한 부여 없음).":
+      "Security verification interview saved to PostgreSQL audit ledger (no execution authority granted).",
     "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.":
       "Governance write operations require a valid Authorization or x-fdai-operator-token authentication header.",
+    "비활성화된 운영 문서는 인과 추론 대상에서 격리되어 있습니다. 문서를 활성화한 뒤 다시 시도하세요.":
+      "Inactive operational documents are isolated from causal inference. Activate the document and try again.",
+    "보안 검사 차단: 암호화된 ZIP/OOXML 아카이브는 업로드할 수 없습니다.":
+      "Security scan blocked: encrypted ZIP/OOXML archives cannot be uploaded.",
+    "보안 검사 차단: ZIP 경로 순회(Zip-Slip) 또는 비정상 엔트리 경로가 탐지되었습니다.":
+      "Security scan blocked: ZIP path traversal (Zip-Slip) or malformed entry path detected.",
+    "보안 검사 차단: 매크로(vbaProject.bin)가 포함된 문서는 업로드할 수 없습니다.":
+      "Security scan blocked: macro-enabled documents (vbaProject.bin) cannot be uploaded.",
+    "보안 검사 차단: XML 외부 엔티티(<!DOCTYPE/<!ENTITY)가 탐지되어 차단되었습니다.":
+      "Security scan blocked: XML external entity (<!DOCTYPE/<!ENTITY) detected and blocked.",
+    "보안 검사 차단: PDF 내 활성 스크립트(/JavaScript·/JS·/Launch)가 탐지되어 차단되었습니다.":
+      "Security scan blocked: active PDF scripts (/JavaScript, /JS, /Launch) detected and blocked.",
     "유효하지 않은 규칙 ID 형식입니다.": "Invalid rule ID format.",
     "유효하지 않은 후보 규칙 ID입니다.": "Invalid candidate rule ID.",
     "boolean 필드 'enabled'가 필요합니다.": "Boolean field 'enabled' is required.",
@@ -1293,7 +1348,32 @@
     "필수 활성 (기한부 HIL 예외 허용)": "Mandatory Active (Time-Bound HIL Exemption Allowed)",
     "원본 변경 주체": "Original Change Principal",
     "구독 철통방어 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)":
-      "Subscription Shield Mandatory Security Rule (Critical/High · Time-Bound Var HIL Exemption Only)",
+      "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var HIL Exemption Only)",
+    "구독 보안 가드": "Subscription Security Guard",
+    "구독 보안 가드 (Subscription Shield)": "Subscription Security Guard (Subscription Shield)",
+    "구독 보안 가드 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)":
+      "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var HIL Exemption Only)",
+    "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.":
+      "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot be disabled or exempted.",
+    "심각도가 Critical 또는 High인 구독 보안 가드 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).":
+      "Critical or High Subscription Security Guard rules cannot be disabled (time-bound HIL exemptions only).",
+    "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.":
+      "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot have time-bound exemptions.",
+    "구독 보안 가드 · 공격 경로 및 핵심 차단점":
+      "Subscription Security Guard · Attack Paths & Choke Points",
+    "구독 보안 가드 공격 경로 및 핵심 차단점":
+      "Subscription Security Guard Attack Paths & Choke Points",
+    "구독 공격 경로 점검 상태: 미측정":
+      "Subscription Attack-Path Status: Not Measured",
+    "보안 기준 충족": "Security Floor Met",
+    "관찰 전용 · 승인 필수": "Shadow · Approval Required",
+    "탐지된 핵심 차단점(Choke Point) 위험이 없습니다.":
+      "No Choke Point risks detected.",
+    "공격 경로 0건 확인": "0 Attack Paths Verified",
+    "승인 필요": "Approval Required",
+    "능동 위협 감지": "Active Threat",
+    "치명 노출": "Critical Exposure",
+    "주의 필요": "Elevated Risk",
     "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.":
       "This Subscription Shield rule is a constitutional security floor (hard-locked) and cannot be disabled or exempted.",
     "심각도가 Critical 또는 High인 구독 철통방어 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).":
@@ -1560,7 +1640,7 @@
     [/^탐지 규칙 카탈로그 · 활성 카탈로그 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Active Catalog (${n})`],
     [/^탐지 규칙 카탈로그 · 수집 코퍼스 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Collected Corpus (${n})`],
     [/^탐지 규칙 카탈로그 · 보안 규칙 전용 \(([\d,]+)건\)$/, (_, n) => `Detection Rule Catalog · Security Rules (${n})`],
-    [/^탐지 규칙 카탈로그 · 구독 철통방어 \(([\d,]+)건 · 절대 잠금 (\d+)종\)$/, (_, n, m) => `Detection Rule Catalog · Subscription Shield (${n} · ${m} Hard-Locked)`],
+    [/^탐지 규칙 카탈로그 · 구독 (?:철통방어|보안 가드) \(([\d,]+)건 · 절대 잠금 (\d+)종\)$/, (_, n, m) => `Detection Rule Catalog · Subscription Security Guard (${n} · ${m} Hard-Locked)`],
     [/^표시 ([\d,]+) \/ (.+?) ([\d,]+)건$/, (_, a, src, b) => `Showing ${a} / ${tr(src)} ${b}`],
     [/^필수 잠금 ([\d,]+) · 선택 활성 ([\d,]+) · 비활성 ([\d,]+)$/, (_, m, e, d) => `Mandatory ${m} · Optional Active ${e} · Disabled ${d}`],
     [/^위반 ([\d,]+)건 · 준수 ([\d,]+)건 · 보류 ([\d,]+)건$/, (_, v, c, a) => `Violated ${v} · Compliant ${c} · Abstained ${a}`],
@@ -1699,6 +1779,10 @@
       `T1 Policy & Ontology Classification · ${p} (${n} · avg ${ms} · Schema+Rego)`],
     [/^T2 잔여 모호성 AI 추론 · ([\d.]+%) \(([\d,]+)건 · 독립 검증기 ([\d.]+%) 통과 · 보류 (\d+)건\)$/, (_, p, n, vp, ab) =>
       `T2 Residual Ambiguity AI · ${p} (${n} · verifier ${vp} pass · ${ab} abstained)`],
+    [/^확인 리소스 (\d+)개$/, (_, n) => `${n} verified resources`],
+    [/^관측 리소스 (\d+)개$/, (_, n) => `${n} observed resources`],
+    [/^대상 (\d+)개$/, (_, n) => `${n} targets`],
+    [/^OPA 정책 규칙 · (.+)$/, (_, name) => `OPA Policy Rule · ${name}`],
     [/^감사 (#\d+)$/, (_, id) => `Audit ${id}`],
     [/^nodepool-user (\d+) → (\d+)노드$/, (_, a, b) => `nodepool-user ${a} → ${b} nodes`],
     [/^관계 ([\d,]+)건$/, (_, n) => `${n} links`],

@@ -785,8 +785,6 @@
     }
 
     window.addEventListener("DOMContentLoaded", () => {
-      const settingsLink = document.querySelector('.sl-scope-bar a.seg-btn[href="/settings"]');
-      if (settingsLink) settingsLink.href = Sel.buildUrl("settings-general", "");
       const initial = resolveInitialLabPanel();
       const targetId = LAB_IDS.has(initial) ? initial : "labs";
       const views = document.querySelectorAll(".panel-view[data-panel-id]");

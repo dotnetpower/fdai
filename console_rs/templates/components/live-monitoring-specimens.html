@@ -1,0 +1,130 @@
+<!-- Full Live Monitoring Suite Specimen (Parity with /operations/live) -->
+<div class="cat-live-suite" id="catLiveMonitoringRoot" data-unit data-kw="live monitoring heatmap activity density source health 60s lane tile wall realtime 실시간 모니터링 운영 활동 밀도 히트맵 관측 소스 헬스 타일 월">
+  <!-- Top 2-Column Split: 7-Day Activity Density Heatmap + Observation Source Health -->
+  <div class="cat-live-top2">
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">1. 운영 활동 밀도 · 최근 7일 (30분 · KST)</h4>
+          <p class="cat-webgl-sub">실제 <code class="inline-code">/operations/live</code>의 날짜·요일 행 라벨, 시간 열 라벨, 우하단 현재 시각 강조, 5단계 Teal 밀도 매트릭스(<code class="inline-code">.ops-hm-card</code>)입니다.</p>
+        </div>
+        <div class="cat-webgl-controls">
+          <div class="seg-group" role="group" aria-label="운영 활동 밀도 기간 선택">
+            <button type="button" class="seg-btn is-active" data-cat-live-hm="week" aria-pressed="true">일주일</button>
+            <button type="button" class="seg-btn" data-cat-live-hm="day" aria-pressed="false">하루</button>
+          </div>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>실측 표본</span>
+        </div>
+      </div>
+      <div class="cat-live-hm-scroll">
+        <div class="cat-live-hm-matrix" id="catLiveHmMatrix" role="grid" aria-label="최근 7일 운영 활동 밀도 매트릭스"></div>
+      </div>
+      <div class="cat-webgl-readout" id="catLiveHmReadout" role="status" aria-live="polite">
+        <span><strong id="catLiveHmCellInfo">11/28 토 07:30–08:00 (KST) · 총 52건 (관측/자동 47 · 승인 4 · 차단 1)</strong></span>
+        <span>현재 구간 16:00 · 주요 대상: aks-example-01</span>
+      </div>
+      <div class="cat-live-hm-foot">
+        <span id="catLiveHmSummary">최근 7일 · 30분 단위(168칸 표본) · 마지막 칸 현재 16:00</span>
+        <span class="cat-hm-legend" aria-label="히트맵 밀도 범례">
+          <span>적음</span>
+          <i class="cat-hm-cell" data-lv="0"></i>
+          <i class="cat-hm-cell" data-lv="1"></i>
+          <i class="cat-hm-cell" data-lv="2"></i>
+          <i class="cat-hm-cell" data-lv="3"></i>
+          <i class="cat-hm-cell" data-lv="4"></i>
+          <span>많음</span>
+        </span>
+      </div>
+    </article>
+
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">2. 관측 소스 헬스 · 최근 60초 처리 레인</h4>
+          <p class="cat-webgl-sub">완료된 초 단위 표본만 집계해 끝단 왜곡을 방지하며, 미연결 구독은 0으로 대체하지 않고 점선 카드로 분리합니다.</p>
+        </div>
+        <span class="cat-runtime-src">operations/panels/live.html</span>
+      </div>
+      <div class="cat-source-list">
+        <div class="cat-source-row">
+          <span class="cat-source-name"><img src="/azure-icons/kubernetes-services.svg" alt="" width="18" height="18" />AKS 관측 수집기 (Huginn)</span>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 2초 전</span>
+        </div>
+        <div class="cat-source-row">
+          <span class="cat-source-name"><img src="/azure-icons/monitor.svg" alt="" width="18" height="18" />Azure Monitor 메트릭 (Heimdall)</span>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 5초 전</span>
+        </div>
+        <div class="cat-source-row">
+          <span class="cat-source-name"><img src="/azure-icons/key-vault.svg" alt="" width="18" height="18" />Key Vault 보안 감사 (Forseti)</span>
+          <span class="cs-badge tone-live"><span class="cs-dot"></span>정상 · 11초 전</span>
+        </div>
+        <div class="cat-source-row">
+          <span class="cat-source-name"><img src="/azure-icons/waf-policy.svg" alt="" width="18" height="18" />Front Door WAF 로그</span>
+          <span class="cs-badge tone-sre"><span class="cs-dot"></span>지연 42초</span>
+        </div>
+        <div class="cat-unmeasured-box">
+          <div class="cat-shield-row">
+            <strong>sub-example-staging</strong>
+            <span class="cs-badge tone-neutral"><span class="cs-dot"></span>데이터 없음 (미수집)</span>
+          </div>
+          <p class="cat-webgl-sub">읽기 권한 수집기가 연결되지 않았습니다. 미수집 상태는 0으로 표시하지 않습니다.</p>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- Bottom Full-Width Card: Live Control Loop Tile Wall -->
+  <article class="cat-webgl-card">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">3. 실시간 제어 루프 · 원천 관측 타일 월 (.ops-tile-wall)</h4>
+        <p class="cat-webgl-sub">필터 칩과 흐름 카드/목록 줄 보기 전환을 제공하는 <code class="inline-code">/operations/live</code> 하단 제어 루프 이벤트 타일 월입니다.</p>
+      </div>
+      <div class="cat-webgl-controls">
+        <div class="cat-chat3-pills" role="group" aria-label="실시간 타일 필터">
+          <button type="button" class="cat-pill-chip is-active" data-cat-tile-filter="all" aria-pressed="true">전체 (6)</button>
+          <button type="button" class="cat-pill-chip" data-cat-tile-filter="control" aria-pressed="false">제어 루프 (4)</button>
+          <button type="button" class="cat-pill-chip" data-cat-tile-filter="source" aria-pressed="false">원천 관측 (2)</button>
+          <button type="button" class="cat-pill-chip" data-cat-tile-filter="hil" aria-pressed="false">승인 요청 (1)</button>
+          <button type="button" class="cat-pill-chip" data-cat-tile-filter="deny" aria-pressed="false">정책 차단 (1)</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="타일 보기 전환">
+          <button type="button" class="seg-btn is-active" data-cat-tile-view="flow" aria-pressed="true">흐름 카드</button>
+          <button type="button" class="seg-btn" data-cat-tile-view="queue" aria-pressed="false">목록 줄</button>
+        </div>
+      </div>
+    </div>
+    <div class="cat-tile-wall" id="catTileWall" data-view="flow">
+      <div class="cat-live-tile" data-tile-kind="control hil">
+        <div class="cat-shield-row"><span class="cat-runtime-src">T1 · A3-H · SHADOW</span><span class="cs-badge tone-human"><span class="cs-dot"></span>승인 요청</span></div>
+        <strong>aks-example-01 노드 풀 확장 초안</strong>
+        <p class="cat-webgl-sub">Var 승인 대기 · 7대 안전장치 사전 검증 통과 · 침묵 시 자동 거부</p>
+      </div>
+      <div class="cat-live-tile" data-tile-kind="control">
+        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A2 · ENFORCE</span><span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리 완료</span></div>
+        <strong>cache-example-kr 연결 지연 자동 회복</strong>
+        <p class="cat-webgl-sub">Heimdall 독립 관측 p95 14ms 정상화 확인 · Saga 운영 이력 기록됨</p>
+      </div>
+      <div class="cat-live-tile" data-tile-kind="control deny">
+        <div class="cat-shield-row"><span class="cat-runtime-src">T2 · A4 · 차단</span><span class="cs-badge tone-sec"><span class="cs-dot"></span>정책 차단</span></div>
+        <strong>kv-example-core 광범위 접근 정책 거부</strong>
+        <p class="cat-webgl-sub">Forseti Rego 정책 위반 탐지 · 무승인 변경 즉시 차단 (Fail-Closed)</p>
+      </div>
+      <div class="cat-live-tile" data-tile-kind="source">
+        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HUGINN</span><span class="cs-badge tone-live"><span class="cs-dot"></span>스냅샷 동기화</span></div>
+        <strong>Azure Resource Graph 증분 동기화</strong>
+        <p class="cat-webgl-sub">2,222개 온톨로지 인스턴스 갱신 · 깨진 링크 0건</p>
+      </div>
+      <div class="cat-live-tile" data-tile-kind="control">
+        <div class="cat-shield-row"><span class="cat-runtime-src">T0 · A1 · SHADOW</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>사전 예측 +5m</span></div>
+        <strong>pg-example-01 커넥션 풀 포화 추세</strong>
+        <p class="cat-webgl-sub">Norns EWMA 추세 감지 · 읽기 복제본 분산 권고 생성</p>
+      </div>
+      <div class="cat-live-tile" data-tile-kind="source">
+        <div class="cat-shield-row"><span class="cat-runtime-src">SOURCE · HEIMDALL</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>신선도 점검</span></div>
+        <strong>Azure Monitor 메트릭 60초 창 집계</strong>
+        <p class="cat-webgl-sub">드롭 프레임 0건 · 완료된 초 단위 표본 46.8/s 처리</p>
+      </div>
+    </div>
+  </article>
+</div>

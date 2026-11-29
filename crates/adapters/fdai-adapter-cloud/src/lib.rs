@@ -1,4 +1,5 @@
 pub mod migrated;
+pub mod model_provisioning;
 // Pure-Rust 100% Keyless Azure Managed Identity (AKS Workload Identity OIDC / IMDS / Azure CLI) & Azure OpenAI SSE Adapter.
 // Prohibits static `api-key` credentials and hardcoded model names; enforces bounded HTTP response body caps & Single-Flight token refresh.
 use fdai_ports::KeylessCloudPort;
@@ -6,6 +7,8 @@ use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{body::Bytes, Method, Request};
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use model_provisioning::AzureAuthMode;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, RwLock};
@@ -44,6 +47,69 @@ impl AzureOpenAiConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+
+        // When T1 latency auto-selection is enabled (default on unless FDAI_NARRATOR_AUTO_SELECT=0),
+        // prefer the fastest healthy T1 deployment persisted in resolved-models*.json.
+        let auto_select_enabled = std::env::var("FDAI_NARRATOR_AUTO_SELECT")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+            .unwrap_or(true);
+        if auto_select_enabled {
+            let manifest_candidate = std::env::var("LLM_RESOLVED_MODELS_PATH")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    for cand in ["resolved-models-local.json", "resolved-models.json"] {
+                        if std::path::Path::new(cand).is_file() {
+                            return Some(cand.to_string());
+                        }
+                    }
+                    None
+                });
+            if let Some(mpath) = manifest_candidate {
+                if let Ok(raw) = std::fs::read_to_string(&mpath) {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if let Some(auto_sel) = parsed
+                            .get("narrator_auto_selected")
+                            .filter(|v| v.is_object())
+                        {
+                            let dep = auto_sel
+                                .get("deployment")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            let ep = auto_sel
+                                .get("endpoint")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                                .or_else(|| env_endpoint.clone());
+                            if let (Some(deployment), Some(endpoint)) = (dep, ep) {
+                                let api_ver = env_api_version
+                                    .clone()
+                                    .or_else(|| {
+                                        auto_sel
+                                            .get("api_version")
+                                            .and_then(serde_json::Value::as_str)
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(String::from)
+                                    })
+                                    .unwrap_or_else(|| String::from("2024-10-21"));
+                                return Some(Self {
+                                    endpoint: endpoint.trim_end_matches('/').to_string(),
+                                    deployment: deployment.to_string(),
+                                    api_version: api_ver,
+                                    token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if let (Some(endpoint), Some(deployment)) = (env_endpoint.clone(), env_deployment) {
             return Some(Self {
@@ -123,9 +189,22 @@ impl AzureOpenAiConfig {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatCompletionResult {
+    pub text: String,
+    pub model: String,
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
+type SharedHttpsClient =
+    Client<hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>, Full<Bytes>>;
+
 pub struct KeylessAzureAdapter {
-    token_cache: Arc<RwLock<Option<CachedToken>>>,
+    token_cache: Arc<RwLock<BTreeMap<(String, AzureAuthMode), CachedToken>>>,
     refresh_lock: Arc<Mutex<()>>,
+    pub(crate) http_client: SharedHttpsClient,
 }
 
 impl KeylessAzureAdapter {
@@ -133,10 +212,108 @@ impl KeylessAzureAdapter {
         if api_key.is_some_and(|k| !k.trim().is_empty()) {
             return Err("api_key prohibited: Azure AD Keyless Managed Identity only");
         }
+        let https = HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .build();
+        let http_client = Client::builder(TokioExecutor::new()).build(https);
         Ok(Self {
-            token_cache: Arc::new(RwLock::new(None)),
+            token_cache: Arc::new(RwLock::new(BTreeMap::new())),
             refresh_lock: Arc::new(Mutex::new(())),
+            http_client,
         })
+    }
+
+    /// Acquires a keyless Entra bearer token for `resource` under an explicit `AzureAuthMode`.
+    /// Returns `(access_token, resolved_via_label)`.
+    pub async fn acquire_bearer_token_for_mode(
+        &self,
+        resource: &str,
+        mode: AzureAuthMode,
+        delegated_bearer: Option<&str>,
+        imds_override: Option<&str>,
+    ) -> Result<(String, String), String> {
+        if mode == AzureAuthMode::SignedInUser {
+            if let Some(raw) = delegated_bearer.map(str::trim).filter(|s| !s.is_empty()) {
+                let tok = raw
+                    .strip_prefix("Bearer ")
+                    .or_else(|| raw.strip_prefix("bearer "))
+                    .unwrap_or(raw)
+                    .trim();
+                if tok.len() >= 20 && !tok.chars().any(char::is_whitespace) {
+                    return Ok((tok.to_string(), String::from("delegated-bearer")));
+                }
+            }
+        }
+        let cache_key = (resource.trim_end_matches('/').to_string(), mode);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Some(tok) = self.token_cache.read().await.get(&cache_key) {
+            if tok.expires_at_epoch > now + 300 {
+                let via = match mode {
+                    AzureAuthMode::SignedInUser => "az-cli-signed-in-user",
+                    AzureAuthMode::FdaiExecutionIdentity => "fdai-managed-identity",
+                    AzureAuthMode::Auto => "cached-keyless-entra",
+                };
+                return Ok((tok.access_token.clone(), String::from(via)));
+            }
+        }
+        let _guard = self.refresh_lock.lock().await;
+        if let Some(tok) = self.token_cache.read().await.get(&cache_key) {
+            if tok.expires_at_epoch > now + 300 {
+                let via = match mode {
+                    AzureAuthMode::SignedInUser => "az-cli-signed-in-user",
+                    AzureAuthMode::FdaiExecutionIdentity => "fdai-managed-identity",
+                    AzureAuthMode::Auto => "cached-keyless-entra",
+                };
+                return Ok((tok.access_token.clone(), String::from(via)));
+            }
+        }
+
+        let (fetched, via) = match mode {
+            AzureAuthMode::SignedInUser => {
+                let tok = fetch_az_cli_token(resource).await?;
+                (tok, String::from("az-cli-signed-in-user"))
+            }
+            AzureAuthMode::FdaiExecutionIdentity => {
+                if let Some(wl) = try_workload_identity_token(resource).await? {
+                    (wl, String::from("aks-workload-identity"))
+                } else {
+                    let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
+                        format!(
+                            "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}"
+                        )
+                    });
+                    let tok = fetch_imds_token(&imds_url).await.map_err(|e| {
+                        format!("FDAI Managed Identity / Workload Identity를 사용할 수 없습니다 ({e}). 로컬 개발 환경에서는 '로그인 사용자 권한'을 선택하세요.")
+                    })?;
+                    (tok, String::from("azure-imds-managed-identity"))
+                }
+            }
+            AzureAuthMode::Auto => {
+                if let Some(wl) = try_workload_identity_token(resource).await? {
+                    (wl, String::from("aks-workload-identity"))
+                } else {
+                    let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
+                        format!(
+                            "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}"
+                        )
+                    });
+                    if let Ok(tok) = fetch_imds_token(&imds_url).await {
+                        (tok, String::from("azure-imds-managed-identity"))
+                    } else {
+                        let tok = fetch_az_cli_token(resource).await?;
+                        (tok, String::from("az-cli-signed-in-user"))
+                    }
+                }
+            }
+        };
+        let access = fetched.access_token.clone();
+        self.token_cache.write().await.insert(cache_key, fetched);
+        Ok((access, via))
     }
 
     pub async fn acquire_bearer_token(
@@ -144,38 +321,10 @@ impl KeylessAzureAdapter {
         resource: &str,
         imds_override: Option<&str>,
     ) -> Result<String, String> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        if let Some(tok) = self.token_cache.read().await.as_ref() {
-            if tok.expires_at_epoch > now + 300 {
-                return Ok(tok.access_token.clone());
-            }
-        }
-        let _guard = self.refresh_lock.lock().await;
-        if let Some(tok) = self.token_cache.read().await.as_ref() {
-            if tok.expires_at_epoch > now + 300 {
-                return Ok(tok.access_token.clone());
-            }
-        }
-        let fetched = if let Some(wl) = try_workload_identity_token(resource).await? {
-            wl
-        } else {
-            let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
-                format!(
-                    "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}"
-                )
-            });
-            if let Ok(tok) = fetch_imds_token(&imds_url).await {
-                tok
-            } else {
-                fetch_az_cli_token(resource).await?
-            }
-        };
-        let access = fetched.access_token.clone();
-        *self.token_cache.write().await = Some(fetched);
-        Ok(access)
+        let (tok, _via) = self
+            .acquire_bearer_token_for_mode(resource, AzureAuthMode::Auto, None, imds_override)
+            .await?;
+        Ok(tok)
     }
 
     pub async fn stream_chat_completions(
@@ -189,6 +338,132 @@ impl KeylessAzureAdapter {
             user_prompt,
         )
         .await
+    }
+
+    /// Complete a chat turn and return real model name + token usage statistics from Azure OpenAI.
+    /// When `json_mode` is true, requests strict JSON object output (`response_format: json_object`).
+    pub async fn complete_chat_with_usage(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        user_prompt: &str,
+        json_mode: bool,
+    ) -> Result<ChatCompletionResult, String> {
+        let ep = cfg.endpoint.trim_end_matches('/');
+        let ep_safe = ep.starts_with("https://")
+            || ep.starts_with("http://127.0.0.1")
+            || ep.starts_with("http://[::1]");
+        if !ep_safe {
+            return Err(String::from(
+                "Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)",
+            ));
+        }
+        let bearer = self
+            .acquire_bearer_token(
+                "https://cognitiveservices.azure.com",
+                cfg.token_endpoint_override.as_deref(),
+            )
+            .await?;
+        let url = format!(
+            "{ep}/openai/deployments/{}/chat/completions?api-version={}",
+            cfg.deployment, cfg.api_version
+        );
+        let dep_lc = cfg.deployment.to_ascii_lowercase();
+        let omit_temp = dep_lc.contains("gpt-5")
+            || dep_lc.contains("o1")
+            || dep_lc.contains("o3")
+            || dep_lc.contains("o4");
+        let token_cap: u32 = if json_mode { 512 } else { 2048 };
+        let mut payload = serde_json::json!({
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            "stream": false
+        });
+        if let Some(obj) = payload.as_object_mut() {
+            if omit_temp {
+                obj.insert(String::from("max_completion_tokens"), serde_json::json!(token_cap));
+            } else {
+                obj.insert(
+                    String::from("temperature"),
+                    serde_json::json!(if json_mode { 0.0 } else { 0.15 }),
+                );
+                obj.insert(String::from("max_tokens"), serde_json::json!(token_cap));
+            }
+            if json_mode {
+                obj.insert(
+                    String::from("response_format"),
+                    serde_json::json!({ "type": "json_object" }),
+                );
+            }
+        }
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(&url)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from(payload.to_string())))
+            .map_err(|e| e.to_string())?;
+        let resp = tokio::time::timeout(Duration::from_secs(30), self.http_client.request(req))
+            .await
+            .map_err(|_| String::from("Azure OpenAI request timed out"))?
+            .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
+        let status = resp.status();
+        let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
+            .collect()
+            .await
+            .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
+            .to_bytes();
+        let text = String::from_utf8_lossy(&body);
+        if !status.is_success() {
+            let preview: String = text
+                .chars()
+                .take(220)
+                .collect::<String>()
+                .replace("Bearer ", "Bearer [REDACTED] ");
+            return Err(format!(
+                "Azure OpenAI returned HTTP {}: {preview}",
+                status.as_u16()
+            ));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Azure OpenAI invalid JSON response: {e}"))?;
+        let content = v
+            .pointer("/choices/0/message/content")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if content.trim().is_empty() {
+            return Err(String::from("Azure OpenAI returned empty completion"));
+        }
+        let model = v
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| cfg.deployment.clone());
+        let prompt_tokens = v
+            .pointer("/usage/prompt_tokens")
+            .and_then(serde_json::Value::as_u64);
+        let completion_tokens = v
+            .pointer("/usage/completion_tokens")
+            .and_then(serde_json::Value::as_u64);
+        let total_tokens = v
+            .pointer("/usage/total_tokens")
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| match (prompt_tokens, completion_tokens) {
+                (Some(p), Some(c)) => Some(p.saturating_add(c)),
+                _ => None,
+            });
+        Ok(ChatCompletionResult {
+            text: content,
+            model,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+        })
     }
 
     pub async fn stream_chat_completions_with_system(
@@ -237,12 +512,6 @@ impl KeylessAzureAdapter {
                 "temperature": 0.2
             })
         };
-        let https = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
         let req = Request::builder()
             .method(Method::POST)
             .uri(&url)
@@ -250,7 +519,7 @@ impl KeylessAzureAdapter {
             .header("Content-Type", "application/json")
             .body(Full::new(Bytes::from(payload.to_string())))
             .map_err(|e| e.to_string())?;
-        let resp = tokio::time::timeout(Duration::from_secs(30), client.request(req))
+        let resp = tokio::time::timeout(Duration::from_secs(30), self.http_client.request(req))
             .await
             .map_err(|_| String::from("Azure OpenAI request timed out"))?
             .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;

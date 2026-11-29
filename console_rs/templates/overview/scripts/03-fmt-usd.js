@@ -54,6 +54,74 @@
         rule: "운영 규칙",
       };
 
+      const OV_ACTION_KIND_KO = {
+        "control_loop.t0_evaluate": "T0 규칙 평가 (제어 루프)",
+        "control_loop.t1_evaluate": "T1 경량 분류 평가 (제어 루프)",
+        "control_loop.t2_evaluate": "T2 심층 추론 평가 (제어 루프)",
+        "control_loop.abstain": "판단 보류 · 추가 근거 대기",
+        "control_loop.compliant": "운영 규칙 준수 확인",
+        "analyzer.finding.detected": "자동 분석기 이상 징후 감지",
+        "rca.hypothesis": "장애 원인 가설 도출 (RCA)",
+        "risk_gate.unified": "통합 위험 관문 평가",
+        "mimir.rule-source.observed": "규칙 원천 관측 동기화",
+        "runtime.operational-state-recorded": "런타임 운영 상태 기록",
+        "audit.record": "운영 이력 감사 기록",
+        "observation-campaign.source-transition": "관측 캠페인 원천 상태 전이",
+        "observation_campaign.source_transition": "관측 캠페인 원천 상태 전이",
+      };
+
+      const OV_ACTOR_FALLBACK_KO = {
+        odin: "총괄 조정 (Odin)",
+        thor: "작업 실행 (Thor)",
+        forseti: "정책·보안 점검 (Forseti)",
+        huginn: "자산 수집 (Huginn)",
+        heimdall: "상태 모니터링 (Heimdall)",
+        vidar: "복구·효과 검증 (Vidar)",
+        var: "승인 관리 (Var)",
+        bragi: "대화 서술 (Bragi)",
+        saga: "운영 이력 관리 (Saga)",
+        mimir: "규칙·원인 분석 (Mimir)",
+        muninn: "자산 관계 저장소 (Muninn)",
+        norns: "이력 회고·규칙 제안 (Norns)",
+        njord: "비용 거버넌스 (Njord)",
+        freyr: "사전 용량 예측 (Freyr)",
+        loki: "카오스 복원력 검증 (Loki)",
+      };
+
+      function ovFallbackActionKo(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "운영 이벤트 기록";
+        const k = s.toLowerCase();
+        if (OV_ACTION_KIND_KO[k]) return OV_ACTION_KIND_KO[k];
+        if (k.startsWith("observation_campaign.") || k.startsWith("observation-campaign.")) {
+          return "관측 캠페인 상태 전이";
+        }
+        if (k.startsWith("analyzer.finding")) return "자동 분석기 이상 징후 감지";
+        if (k.startsWith("control_loop.")) return "운영 제어 루프 평가";
+        return s;
+      }
+
+      function ovFallbackActorKo(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "FDAI 시스템";
+        const k = s.toLowerCase();
+        if (OV_ACTOR_FALLBACK_KO[k]) return OV_ACTOR_FALLBACK_KO[k];
+        for (const [slug, label] of Object.entries(OV_ACTOR_FALLBACK_KO)) {
+          if (new RegExp(`(^|[._:/-])${slug}($|[._:/-])`).test(k)) return label;
+        }
+        if (k.includes("control_loop")) return OV_ACTOR_FALLBACK_KO.odin;
+        if (k.includes("analyzer") || k.includes("measurement") || k.includes("observation")) return OV_ACTOR_FALLBACK_KO.heimdall;
+        if (k.includes("hil")) return OV_ACTOR_FALLBACK_KO.var;
+        if (k.includes("rca")) return OV_ACTOR_FALLBACK_KO.mimir;
+        if (k.includes("cost") || k.includes("finops")) return OV_ACTOR_FALLBACK_KO.njord;
+        if (k.includes("chaos")) return OV_ACTOR_FALLBACK_KO.loki;
+        if (k.includes("forecast")) return OV_ACTOR_FALLBACK_KO.freyr;
+        if (k.includes("reconcil") || k.includes("rollback")) return OV_ACTOR_FALLBACK_KO.vidar;
+        if (k.includes("retrospect")) return OV_ACTOR_FALLBACK_KO.norns;
+        if (k.includes("chat") || k.includes("narrat")) return OV_ACTOR_FALLBACK_KO.bragi;
+        return s;
+      }
+
       const ovHumanize = {
         resourceType(raw) {
           const s = String(raw || "").trim();
@@ -98,18 +166,20 @@
           return s.length > 34 ? `${s.slice(0, 22)}…${s.slice(-8)}` : s;
         },
         action(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-            return window.fdaiV4Humanize.action(raw);
-          }
           const s = String(raw || "").trim();
-          return s || "운영 이벤트 기록";
+          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
+            const shared = window.fdaiV4Humanize.action(raw);
+            if (shared && shared !== s) return shared;
+          }
+          return ovFallbackActionKo(s);
         },
         actor(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-            return window.fdaiV4Humanize.actor(raw);
-          }
           const s = String(raw || "").trim();
-          return s || "FDAI 시스템";
+          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
+            const shared = window.fdaiV4Humanize.actor(raw);
+            if (shared && shared !== s) return shared;
+          }
+          return ovFallbackActorKo(s);
         },
         mode(raw) {
           if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {

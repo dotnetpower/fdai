@@ -1012,6 +1012,7 @@
       secPostureCache = null;
       secCvePageCache = null;
       secUnknownCache = null;
+      govShieldLiveCache = null;
       ruleDetailCache.clear();
       activeDocStatusFilter = "all";
       docUploadAnalysis = null;

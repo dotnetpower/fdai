@@ -69,11 +69,11 @@
 
       // 3. Render dynamic SVG & real resource tree (skip rebuild if unchanged to prevent pulse jitter)
       if (!skipSvgRebuild) {
-        const stageEl = document.getElementById("archSvgStage");
-        const prevScrollL = stageEl ? stageEl.scrollLeft : 0;
-        const prevScrollT = stageEl ? stageEl.scrollTop : 0;
+        const scrollEl = document.getElementById("archSvgScrollInner") || document.getElementById("archSvgStage");
+        const prevScrollL = scrollEl ? scrollEl.scrollLeft : 0;
+        const prevScrollT = scrollEl ? scrollEl.scrollTop : 0;
         renderArchitectureDynamicSvg(payload);
-        if (stageEl) { stageEl.scrollLeft = prevScrollL; stageEl.scrollTop = prevScrollT; }
+        if (scrollEl) { scrollEl.scrollLeft = prevScrollL; scrollEl.scrollTop = prevScrollT; }
         const searchQ = document.getElementById("archResSearch")?.value || "";
         renderArchitectureTree(nodes, containers, searchQ);
       }

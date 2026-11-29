@@ -5,11 +5,72 @@
     body[data-settings-fullscreen="true"] .main-canvas {
       max-width: 100%;
     }
+    body[data-settings-fullscreen="true"] .content-wrap.sl-settings-wrap {
+      max-width: 100%;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+    }
+    .content-wrap.sl-settings-wrap > .page-head.sl-sticky-head {
+      order: 1;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      margin: 0;
+      padding: 8px 24px;
+      background: color-mix(in srgb, var(--cs-card) 94%, transparent);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--cs-edge);
+    }
+    .content-wrap.sl-settings-wrap > .sl-unsaved-prompt {
+      order: 4;
+      margin: 12px 24px 0;
+    }
+    .sl-breadcrumb-root {
+      color: var(--cs-text-soft);
+      font-weight: 600;
+    }
+    .sl-header-live-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      max-width: 340px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sl-header-live-chip[hidden] { display: none; }
+    .sl-header-live-chip .cs-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sig-live);
+      flex: 0 0 auto;
+    }
+    .sl-header-live-chip.is-unmeasured .cs-dot {
+      background: var(--cs-text-soft);
+    }
     .sl-close-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       font-weight: 600;
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    .sl-close-btn:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
     }
     .sl-kbd {
       display: inline-flex;
@@ -25,35 +86,85 @@
       font-weight: 500;
       box-shadow: var(--cs-ctl-shadow);
     }
-    .sl-scope-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--cs-edge);
+    .content-wrap.sl-settings-wrap > .settings-2col.sl-unified-workspace {
+      order: 5;
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      overflow: visible;
     }
-    .settings-nav {
+    .sl-panels-stage {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .sl-panels-stage > .panel-view[hidden] {
+      display: none !important;
+    }
+    .sl-panels-stage > .panel-view:not([hidden]) {
+      padding: 0 !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+    }
+    .sl-unified-workspace > .settings-nav {
       position: sticky;
-      top: 16px;
+      top: 66px;
       align-self: start;
-      max-height: calc(100vh - 140px);
+      max-height: calc(100vh - 116px);
       overflow-y: auto;
       scrollbar-gutter: stable;
-      border-color: var(--cs-edge);
-      border-radius: var(--cs-radius);
-      box-shadow: var(--cs-card-lift);
+      border: 0;
+      border-right: 1px solid var(--cs-edge);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding: 0 16px 16px 0;
     }
+    .sl-nav-search-wrap {
+      padding: 0 0 10px;
+    }
+    .sl-nav-search {
+      width: 100%;
+      height: 32px;
+      min-height: 32px;
+      padding: 4px 10px;
+      font-size: 12.5px;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    .sl-nav-empty {
+      padding: 10px 8px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .sl-nav-empty[hidden] { display: none; }
     .settings-nav-btn {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       border-radius: var(--cs-radius-sm);
+      padding: 7px 10px;
     }
     .settings-nav-btn:hover {
       background: var(--cs-hover-tint);
+    }
+    .settings-nav-btn.is-active {
+      background: var(--cs-card);
+      border-color: var(--cs-edge);
+      color: var(--cs-text);
+      font-weight: 600;
+      box-shadow: var(--cs-ctl-shadow);
     }
     .sl-nav-dirty-dot {
       width: 7px;
@@ -630,11 +741,21 @@
        --cs-ctl-shadow, --cs-radius 4px, --cs-radius-sm 3px, --cs-radius-badge 3px,
        --sig-*-soft). Zero colored left/top rails, type floor >= 12px.
        ===================================================================== */
-    /* 1. Outer cards, settings sections & collapsible disclosures */
-    body[data-domain="settings_labs"] .settings-body {
-      border-color: var(--cs-edge);
-      border-radius: var(--cs-radius);
-      box-shadow: var(--cs-card-lift);
+    /* 1. Flatten outer wrapper (1-layer workspace) & elevate only .settings-group cards */
+    body[data-domain="settings_labs"] .sl-unified-workspace .settings-body {
+      padding: 0 0 84px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      max-width: 860px;
+    }
+    body[data-domain="settings_labs"] .sl-unified-workspace .settings-body.sl-body-wide {
+      max-width: 1180px;
+    }
+    body[data-domain="settings_labs"] .sl-unified-workspace .settings-body > .card-head:first-child {
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--cs-edge);
     }
     body[data-domain="settings_labs"] .settings-body .settings-group {
       border-color: var(--cs-edge);
@@ -654,6 +775,19 @@
       border-color: var(--cs-edge);
       border-radius: var(--cs-radius);
       box-shadow: var(--cs-card-lift);
+    }
+    .content-wrap.sl-settings-wrap > .principle-bar.sl-quiet-footer {
+      order: 6;
+      margin: auto 0 0;
+      padding: 8px 24px;
+      border: 0;
+      border-top: 1px solid var(--cs-edge);
+      border-radius: 0;
+      background: var(--cs-card);
+      box-shadow: none;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      z-index: 25;
     }
 
     /* 2. Flatten nested row borders inside settings cards (hairline + hover tint) */
@@ -797,15 +931,21 @@
       .sl-venue-strip { gap: 6px 12px; }
     }
     @media (max-width: 1024px) {
-      .settings-nav {
+      .settings-2col.sl-unified-workspace {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+      }
+      .sl-unified-workspace > .settings-nav {
         position: static;
         max-height: none;
         display: flex;
         flex-wrap: wrap;
         gap: 4px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid var(--cs-hairline);
+        padding: 0 0 10px;
+        border-right: 0;
+        border-bottom: 1px solid var(--cs-edge);
       }
+      .sl-nav-search-wrap { flex: 1 0 100%; padding-bottom: 6px; }
       .settings-nav-btn { width: auto; white-space: nowrap; flex: 0 0 auto; }
       .settings-nav-sep, .settings-nav-section-lbl { display: none; }
       .sl-2col-cards, .sl-radio-grid, .sl-infra-grid, .sl-t2-grid, .sl-collector-grid {

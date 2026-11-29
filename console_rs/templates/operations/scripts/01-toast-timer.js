@@ -590,6 +590,8 @@
       "ops.inspect-oom-pod": "메모리 부족 파드 정밀 점검",
       "ops.tune-alert-evaluation": "알림 평가 임계·주기 조정",
       "net.allow-public-ip": "공용 IP 접근 허용 시도",
+      "net.revoke-kv-temp-ip": "Key Vault 만료 임시 IP 회수",
+      "provision.aks-outbound-observer": "비공개 AKS 관측 커넥터 배포",
       "obs.aks-pod-health": "AKS 파드 상태 관측",
       "upsert": "리소스 상태 갱신",
       "delete": "리소스 삭제 감지",
@@ -616,6 +618,8 @@
       "inventory-provider": "인벤토리 수집기",
       "azure-resource-health": "Azure 리소스 헬스",
       "kubernetes": "쿠버네티스 클러스터",
+      "kubernetes.cluster.private-cluster": "비공개 AKS 클러스터",
+      "private-cluster": "비공개 AKS 클러스터",
       "aks": "AKS 클러스터",
       "resilience": "복원력 (SRE)",
       "sre": "복원력 (SRE)",
@@ -697,21 +701,72 @@
       return hMode(s);
     }
 
+    const PANTHEON_ACTOR_KO = {
+      odin: "제어 루프 엔진 (Odin)",
+      thor: "격리 실행기 (Thor)",
+      forseti: "보안 감사 (Forseti)",
+      huginn: "인벤토리 수집기 (Huginn)",
+      heimdall: "관측 수집기 (Heimdall)",
+      vidar: "효과 검증기 (Vidar)",
+      var: "승인 중재 (Var)",
+      bragi: "대화·보고 서술 (Bragi)",
+      saga: "운영 이력 (Saga)",
+      mimir: "원인 분석 (Mimir)",
+      muninn: "자산 관계 저장소 (Muninn)",
+      norns: "예측·선제 경보 (Norns)",
+      njord: "비용 거버넌스 (Njord)",
+      freyr: "변경 안전·영향 분석 (Freyr)",
+      loki: "카오스 복원력 검증 (Loki)",
+    };
+
     function hActor(raw) {
       const s = String(raw || "").trim();
       if (!s) return "FDAI 시스템";
       const low = s.toLowerCase();
-      if (low === "system:control-loop" || low === "control-loop") return "제어 루프 자동 요청";
-      if (low === "njord") return "비용 거버넌스 (Njord)";
-      if (low === "huginn") return "인벤토리 수집기 (Huginn)";
-      if (low === "heimdall") return "관측 수집기 (Heimdall)";
-      if (low === "forseti") return "보안 감사 (Forseti)";
-      if (low === "var") return "승인 중재 (Var)";
-      if (low === "thor") return "격리 실행기 (Thor)";
-      if (low === "mimir") return "원인 분석 (Mimir)";
-      if (low === "vidar") return "효과 검증기 (Vidar)";
-      if (low === "saga") return "운영 이력 (Saga)";
-      if (low === "odin") return "제어 루프 엔진 (Odin)";
+      if (low === "system:control-loop" || low === "control-loop" || low === "fdai.core.control_loop") return "제어 루프 자동 요청";
+      if (PANTHEON_ACTOR_KO[low]) return PANTHEON_ACTOR_KO[low];
+
+      const tokens = low.split(/[^a-z0-9]+/).filter(Boolean);
+      const tokenSet = new Set(tokens);
+
+      // 1. Live runtime `fdai.pantheon.<agent>` and token-delimited 15-agent pantheon IDs
+      const pantheonPrefixMatch = low.match(/^fdai\.pantheon\.([a-z0-9_-]+)/);
+      if (pantheonPrefixMatch && PANTHEON_ACTOR_KO[pantheonPrefixMatch[1]]) {
+        return PANTHEON_ACTOR_KO[pantheonPrefixMatch[1]];
+      }
+      for (const agentKey of Object.keys(PANTHEON_ACTOR_KO)) {
+        if (agentKey === "var") {
+          if (
+            tokenSet.has("var") &&
+            (tokenSet.has("pantheon") || tokenSet.has("fdai") || tokenSet.has("agent") || tokenSet.has("hil"))
+          ) {
+            return PANTHEON_ACTOR_KO.var;
+          }
+          continue;
+        }
+        if (tokenSet.has(agentKey)) return PANTHEON_ACTOR_KO[agentKey];
+      }
+
+      // 2. Live runtime `fdai.delivery.*` collectors & adapters
+      if (low.startsWith("fdai.delivery.") || (tokenSet.has("fdai") && tokenSet.has("delivery"))) {
+        if (tokenSet.has("inventory") || tokenSet.has("arg") || tokenSet.has("resourcegraph")) return "인벤토리 수집기 (Azure)";
+        if (tokenSet.has("monitor") || tokenSet.has("metrics") || tokenSet.has("telemetry")) return "메트릭 수집기 (Azure Monitor)";
+        if (tokenSet.has("kubernetes") || tokenSet.has("aks") || tokenSet.has("k8s")) return "쿠버네티스 수집기 (AKS)";
+        if (tokenSet.has("cost") || tokenSet.has("finops") || tokenSet.has("billing")) return "비용 수집기 (FinOps)";
+        if (tokenSet.has("security") || tokenSet.has("defender") || tokenSet.has("trivy") || tokenSet.has("codeql") || tokenSet.has("sast")) return "보안 스캔 수집기";
+        if (tokenSet.has("activity") || tokenSet.has("audit") || tokenSet.has("log") || tokenSet.has("logs")) return "활동·감사 로그 수집기";
+        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
+        return "외부 관측 수집기 (Delivery)";
+      }
+
+      // 3. Core runtime modules (`fdai.core.*`, `fdai.operator`)
+      if (low.startsWith("fdai.core.") || low === "fdai.operator") {
+        if (tokenSet.has("hil")) return PANTHEON_ACTOR_KO.var;
+        if (tokenSet.has("rca")) return PANTHEON_ACTOR_KO.mimir;
+        if (tokenSet.has("operator")) return "운영자 서비스";
+        return PANTHEON_ACTOR_KO.odin;
+      }
+
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
         return window.fdaiV4Humanize.actor(s);
       }
@@ -960,14 +1015,39 @@
         if (mapped && mapped !== stripped && mapped !== stripped.replace(/[._-]+/g, " ")) return mapped;
       }
       const low = s.toLowerCase();
-      if (low.includes("aks-outbound-connector") || low.includes("private-cluster-observer")) return "비공개 AKS 클러스터 관측 커넥터 기준";
+      if (low.includes("aks-outbound-connector") || low.includes("private-cluster-observer") || low.includes("kubernetes.cluster.private-cluster") || low.includes("private-cluster")) {
+        return "비공개 AKS 클러스터 관측 커넥터 기준";
+      }
       if (low.includes("managed-identity.assigned")) return "가상 머신 관리 ID 할당 기준";
       if (low.includes("environment-tag.required")) return "필수 environment 태그 기준";
+      if (low.includes("owner-tag.required")) return "스토리지 필수 owner 태그 기준";
+      if (low.includes("cost-center-tag.required")) return "스토리지 필수 cost_center 태그 기준";
       if (low.includes("container-restart-burst") || low.includes("container_restart")) return "컨테이너 반복 재시작 급증 기준";
       if (low.includes("postgres-storage-threshold")) return "PostgreSQL 스토리지 임계치 기준";
+      if (low.includes("no_expired_ip_exception")) return "Key Vault 만료 방화벽 예외 금지 기준";
+      if (low.includes("conn_saturation")) return "DB 연결 풀 포화 임계치 기준";
       if (low.includes("transient_latency")) return "캐시 일시 지연 기준";
       if (low.includes("probe_jitter")) return "AKS 헬스 프로브 중복 기준";
       if (low.includes("nightly_cpu")) return "야간 배치 CPU 경보 기준";
+      const regoMatch = stripped.match(/^(?:policies\/)?(?:([a-z0-9_-]+)\/)*([a-z0-9_-]+)\.rego$/i);
+      if (regoMatch) {
+        const domainMap = {
+          security: "보안 정책",
+          cost: "비용 정책",
+          finops: "비용 정책",
+          resilience: "복원력 정책",
+          sre: "복원력 정책",
+          change: "변경 안전 정책",
+          governance: "거버넌스 정책",
+          compliance: "준수 정책",
+          network: "네트워크 정책",
+          aks: "AKS 정책",
+          kubernetes: "쿠버네티스 정책",
+        };
+        const domKo = regoMatch[1] ? (domainMap[regoMatch[1].toLowerCase()] || "OPA 정책") : "OPA 정책";
+        const stem = regoMatch[2].replace(/[_-]+/g, " ");
+        return `${domKo} · ${stem}`;
+      }
       return stripped.replace(/[._-]+/g, " ");
     }
 

@@ -2,8 +2,17 @@
     // Shared state (`activeDocStatusFilter`, `docEditorState`, `docUploadAnalysis`, `docUploadTargetId`, `DOC_BLOCK_TYPES`)
     // is hoisted in `01-escape-html.js` to guarantee zero TDZ across script initialization order.
 
+    const MAX_CLIENT_UPLOAD_BYTES = 4 * 1024 * 1024;
+    const ALLOWED_UPLOAD_EXTS = new Set(["pdf", "pptx", "docx", "md", "markdown", "txt"]);
+
     function docPostJson(url, bodyObj, idemPrefix) {
       const headers = { "Content-Type": "application/json" };
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
+        const authHdrs = window.fdaiV4Live.getAuthHeaders() || {};
+        Object.keys(authHdrs).forEach((k) => {
+          if (authHdrs[k]) headers[k] = authHdrs[k];
+        });
+      }
       if (idemPrefix) {
         headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       }
@@ -928,8 +937,10 @@
         ];
       }
 
-      document.getElementById("govDocBlockList").hidden = false;
-      document.getElementById("govDocMdWrap").hidden = true;
+      const blkListEl = document.getElementById("govDocBlockList");
+      const mdWrapEl = document.getElementById("govDocMdWrap");
+      if (blkListEl) blkListEl.hidden = false;
+      if (mdWrapEl) mdWrapEl.hidden = true;
       renderDocBlockList(0);
     }
 
@@ -971,6 +982,15 @@
           forked_from: docEditorState.forkedFrom
         }, "gov-doc-save");
         const jsonResp = await resp.json().catch(() => ({}));
+        if (resp.status === 401) {
+          if (fb) {
+            fb.textContent = docT(
+              "인증이 필요합니다. 운영자 토큰 또는 로그인 세션을 확인한 뒤 다시 커밋하세요.",
+              "Authentication required. Verify your operator token or login session and try committing again."
+            );
+          }
+          return;
+        }
         if (!resp.ok || !jsonResp.persisted) {
           const msg = jsonResp?.error?.message || jsonResp?.error || docT("원장 저장 실패", "Ledger save failed");
           if (fb) fb.textContent = String(msg);
@@ -1137,6 +1157,26 @@
     function handleDocUploadFile(file) {
       if (!file) return;
       const statusEl = document.getElementById("govDocUploadStatus");
+      const rawName = String(file.name || "");
+      const ext = rawName.includes(".") ? rawName.split(".").pop().toLowerCase() : "";
+      if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+        if (statusEl) {
+          statusEl.textContent = docT(
+            `지원하지 않는 확장자(.${ext || "?"})입니다. PDF, PPTX, DOCX, MD, TXT 파일만 업로드할 수 있습니다.`,
+            `Unsupported file extension (.${ext || "?"}). Only PDF, PPTX, DOCX, MD, and TXT files are allowed.`
+          );
+        }
+        return;
+      }
+      if (typeof file.size === "number" && file.size > MAX_CLIENT_UPLOAD_BYTES) {
+        if (statusEl) {
+          statusEl.textContent = docT(
+            "파일 크기가 최대 허용 한도(4MB)를 초과했습니다. 4MB 이하 파일만 업로드하세요.",
+            "File exceeds the 4MB maximum upload limit. Please upload a file up to 4MB."
+          );
+        }
+        return;
+      }
       if (statusEl) statusEl.textContent = docT(`'${file.name}' 보안 검사 및 내용 추출 중...`, `Scanning and extracting '${file.name}'...`);
       const seq = ++docUploadSeq;
       const reader = new FileReader();
@@ -1153,6 +1193,15 @@
           if (seq !== docUploadSeq) return;
           const jsonResp = await resp.json().catch(() => ({}));
           if (seq !== docUploadSeq) return;
+          if (resp.status === 401) {
+            if (statusEl) {
+              statusEl.textContent = docT(
+                "인증이 필요합니다. 운영자 토큰 또는 로그인 세션을 확인한 뒤 다시 업로드하세요.",
+                "Authentication required. Verify your operator token or login session and try uploading again."
+              );
+            }
+            return;
+          }
           if (!resp.ok || !jsonResp.data) {
             const msg = jsonResp?.error?.message || jsonResp?.error || docT("파일 추출에 실패했습니다.", "File extraction failed.");
             if (statusEl) statusEl.textContent = String(msg);
@@ -1384,8 +1433,10 @@
         const saved = jsonResp.data?.document;
         if (saved && saved.doc_id) selectedDocId = saved.doc_id;
         docUploadAnalysis = null;
-        document.getElementById("govDocUploadLineageBox").hidden = true;
-        document.getElementById("govDocListPane").hidden = false;
+        const lineageBox = document.getElementById("govDocUploadLineageBox");
+        const listPane = document.getElementById("govDocListPane");
+        if (lineageBox) lineageBox.hidden = true;
+        if (listPane) listPane.hidden = false;
         if (statusEl) statusEl.textContent = docT("라이브러리 편입 및 온톨로지 증류가 완료되었습니다.", "Committed to library and distilled into ontology.");
         if (isGovernanceLiveMode() && typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);

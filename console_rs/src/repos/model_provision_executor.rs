@@ -1,0 +1,955 @@
+//! Governed AI Model Provisioning Executor & T1 Periodic Latency/TTFT Auto-Router.
+//!
+//! Enforces FDAI Constitution safeguards:
+//! - Dual keyless identity modes: Signed-In User (`az`/delegated) or FDAI Managed Identity.
+//! - Single-flight logical-target lock per Cognitive Services account during provisioning.
+//! - Distinct human approver (`approved_by`) vs executor (`fdai-model-provision-executor`).
+//! - Independent post-deploy verification (`provisioningState == "Succeeded"` + synthetic `"OK"` probe).
+//! - Atomic mode-0600 `resolved-models-local.json` updates & durable PostgreSQL `state_kv` audit receipts.
+//! - Opt-in periodic T1 latency/TTFT probing (default OFF unless enabled; 30-3600s) that steers
+//!   `"auto"` narrator chat directly to the fastest healthy T1 (`nano` or `mini`) deployment.
+
+use fdai_http_runtime::model_provisioning::{
+    compute_t1_routing_snapshot, ArmDeploymentSpec, AzureAuthMode, CognitiveAccountInfo,
+    LatencyProbeSample, T1RoutingSnapshot, PROBE_WINDOW_SIZE,
+};
+use fdai_http_runtime::{AzureOpenAiConfig, KeylessAzureAdapter};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{RwLock, Semaphore};
+
+use crate::db::{cell_str, DbHandle};
+
+pub const EXECUTOR_IDENTITY: &str = "fdai-model-provision-executor";
+pub const T1_ROUTING_STATE_KEY: &str = "conversation:t1-mini-routing:v1";
+pub const T1_PROBE_CONFIG_KEY: &str = "settings:models:t1_probe_config";
+pub const T1_PROBE_HISTORY_KEY: &str = "settings:models:t1_probe_history";
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn shared_cloud_adapter() -> Result<&'static KeylessAzureAdapter, String> {
+    static ADAPTER: OnceLock<Result<KeylessAzureAdapter, String>> = OnceLock::new();
+    match ADAPTER.get_or_init(|| KeylessAzureAdapter::try_new(None).map_err(String::from)) {
+        Ok(a) => Ok(a),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModelProvisionItemResult {
+    pub deployment_name: String,
+    pub publisher: String,
+    pub family: String,
+    pub version: String,
+    pub tier: String,
+    pub sku_name: String,
+    pub capacity_tpm: u64,
+    pub is_partner: bool,
+    pub status: String,
+    pub provisioning_state: Option<String>,
+    pub probe_ok: Option<bool>,
+    pub probe_total_ms: Option<u64>,
+    pub probe_ttft_ms: Option<u64>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModelProvisionJobRecord {
+    pub job_id: String,
+    pub account_name: String,
+    pub account_kind: String,
+    pub resource_group: String,
+    pub location: String,
+    pub auth_mode: String,
+    pub approved_by: String,
+    pub executor_identity: String,
+    pub status: String,
+    pub started_at_epoch_secs: u64,
+    pub finished_at_epoch_secs: Option<u64>,
+    pub total_count: usize,
+    pub succeeded_count: usize,
+    pub failed_count: usize,
+    pub items: Vec<ModelProvisionItemResult>,
+    pub summary: String,
+}
+
+#[derive(Clone, Default)]
+pub struct ModelProvisionJobRegistry {
+    jobs: Arc<Mutex<BTreeMap<String, ModelProvisionJobRecord>>>,
+    cancel_flags: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
+    active_accounts: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+impl ModelProvisionJobRegistry {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn list_all(&self) -> Vec<ModelProvisionJobRecord> {
+        let Ok(guard) = self.jobs.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<ModelProvisionJobRecord> = guard.values().cloned().collect();
+        out.sort_by(|a, b| b.started_at_epoch_secs.cmp(&a.started_at_epoch_secs));
+        out.truncate(20);
+        out
+    }
+
+    pub fn get(&self, job_id: &str) -> Option<ModelProvisionJobRecord> {
+        let Ok(guard) = self.jobs.lock() else {
+            return None;
+        };
+        guard.get(job_id).cloned()
+    }
+
+    pub fn cancel(&self, job_id: &str) -> bool {
+        let Ok(guard) = self.cancel_flags.lock() else {
+            return false;
+        };
+        if let Some(flag) = guard.get(job_id) {
+            flag.store(true, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+
+    pub fn try_acquire_account(&self, account_key: &str, job_id: &str) -> Result<(), String> {
+        let mut guard = self
+            .active_accounts
+            .lock()
+            .map_err(|_| String::from("lock poisoned"))?;
+        if let Some(existing) = guard.get(account_key) {
+            return Err(format!(
+                "해당 AI 계정에서 이미 모델 배포 작업({existing})이 실행 중입니다."
+            ));
+        }
+        guard.insert(account_key.to_string(), job_id.to_string());
+        Ok(())
+    }
+
+    pub fn release_account(&self, account_key: &str) {
+        if let Ok(mut guard) = self.active_accounts.lock() {
+            guard.remove(account_key);
+        }
+    }
+
+    pub fn upsert_job(&self, rec: ModelProvisionJobRecord) {
+        if let Ok(mut guard) = self.jobs.lock() {
+            guard.insert(rec.job_id.clone(), rec);
+        }
+    }
+
+    pub fn register_cancel_flag(&self, job_id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.cancel_flags.lock() {
+            guard.insert(job_id.to_string(), Arc::clone(&flag));
+        }
+        flag
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct T1ProbeConfig {
+    pub enabled: bool,
+    pub interval_seconds: u64,
+    pub auth_mode: String,
+    pub updated_at_epoch_secs: u64,
+}
+
+impl Default for T1ProbeConfig {
+    fn default() -> Self {
+        let env_enabled = std::env::var("FDAI_T1_MINI_PROBE_ENABLED")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+        let env_interval = std::env::var("FDAI_NARRATOR_PROBE_INTERVAL_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|s| s.clamp(30, 3600))
+            .unwrap_or(300);
+        Self {
+            enabled: env_enabled,
+            interval_seconds: env_interval,
+            auth_mode: String::from("auto"),
+            updated_at_epoch_secs: 0,
+        }
+    }
+}
+
+static T1_ROUTING_MEM_CACHE: OnceLock<RwLock<Option<T1RoutingSnapshot>>> = OnceLock::new();
+static T1_PROBE_IN_FLIGHT: OnceLock<AtomicBool> = OnceLock::new();
+
+fn routing_cache() -> &'static RwLock<Option<T1RoutingSnapshot>> {
+    T1_ROUTING_MEM_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn probe_in_flight() -> &'static AtomicBool {
+    T1_PROBE_IN_FLIGHT.get_or_init(|| AtomicBool::new(false))
+}
+
+/// Locates `resolved-models-local.json` (or `LLM_RESOLVED_MODELS_PATH`) in the workspace.
+#[must_use]
+pub fn resolve_models_manifest_path(workspace_root: &Path) -> PathBuf {
+    if let Ok(p) = std::env::var("LLM_RESOLVED_MODELS_PATH") {
+        let trimmed = p.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    let local = workspace_root.join("resolved-models-local.json");
+    if local.is_file() {
+        return local;
+    }
+    let prod = workspace_root.join("resolved-models.json");
+    if prod.is_file() {
+        return prod;
+    }
+    local
+}
+
+/// Atomically writes JSON to `path` with mode 0600 on Unix.
+pub fn atomic_write_json_0600(path: &Path, val: &Value) -> Result<(), String> {
+    let serialized = serde_json::to_string_pretty(val).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serialized.as_bytes()).map_err(|e| format!("write tmp failed: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| format!("atomic rename failed: {e}"))?;
+    Ok(())
+}
+
+async fn read_state_kv_json(db: &DbHandle, key: &str) -> Option<Value> {
+    if !db.is_configured() {
+        return None;
+    }
+    let escaped = key.replace('\'', "''");
+    let sql = format!("SELECT value FROM state_kv WHERE key = '{escaped}' LIMIT 1");
+    let res = db.query_single_readonly(&sql).await.ok()?;
+    let raw = res.rows.first().map(|r| cell_str(r, 0))?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+pub async fn load_t1_probe_config(db: &DbHandle) -> T1ProbeConfig {
+    let mut cfg = T1ProbeConfig::default();
+    if let Some(v) = read_state_kv_json(db, T1_PROBE_CONFIG_KEY).await {
+        if let Some(en) = v.get("enabled").and_then(Value::as_bool) {
+            cfg.enabled = en;
+        }
+        if let Some(iv) = v.get("interval_seconds").and_then(Value::as_u64) {
+            cfg.interval_seconds = iv.clamp(30, 3600);
+        }
+        if let Some(am) = v.get("auth_mode").and_then(Value::as_str) {
+            cfg.auth_mode = AzureAuthMode::parse(am).as_str().to_string();
+        }
+        if let Some(ts) = v.get("updated_at_epoch_secs").and_then(Value::as_u64) {
+            cfg.updated_at_epoch_secs = ts;
+        }
+    }
+    cfg
+}
+
+async fn upsert_kv_audited(
+    db: &DbHandle,
+    key: &str,
+    val: &Value,
+    action: &str,
+) -> Result<(), String> {
+    let idem = format!("{action}-{}", now_epoch_secs());
+    db.execute_audited_kv_mutation(key, &val.to_string(), EXECUTOR_IDENTITY, action, &idem)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub async fn save_t1_probe_config(db: &DbHandle, cfg: &T1ProbeConfig) -> Result<bool, String> {
+    if !db.is_configured() || !db.settings_mutations_allowed() {
+        return Ok(false);
+    }
+    let payload = serde_json::to_value(cfg).map_err(|e| e.to_string())?;
+    upsert_kv_audited(db, T1_PROBE_CONFIG_KEY, &payload, "settings.models.t1_probe_config").await?;
+    Ok(true)
+}
+
+pub async fn load_latest_t1_routing_snapshot(db: &DbHandle) -> Option<T1RoutingSnapshot> {
+    if let Some(cached) = routing_cache().read().await.clone() {
+        return Some(cached);
+    }
+    let v = read_state_kv_json(db, T1_ROUTING_STATE_KEY).await?;
+    let snap = serde_json::from_value::<T1RoutingSnapshot>(v).ok()?;
+    *routing_cache().write().await = Some(snap.clone());
+    Some(snap)
+}
+
+/// Collects all verifiable T1 (`nano` + `mini`) candidate deployments from `resolved-models-local.json`
+/// and PostgreSQL custom deployments.
+pub async fn collect_t1_probe_candidates(
+    workspace_root: &Path,
+    db: &DbHandle,
+) -> Vec<(String, String, String, String, String)> {
+    let mut out: Vec<(String, String, String, String, String)> = Vec::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    let default_ep = std::env::var("AZURE_OPENAI_ENDPOINT")
+        .ok()
+        .or_else(|| std::env::var("FDAI_LLM_ENDPOINT").ok())
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+
+    let manifest_path = resolve_models_manifest_path(workspace_root);
+    let mut manifest_ep = default_ep.clone();
+    if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            if manifest_ep.is_none() {
+                manifest_ep = parsed
+                    .pointer("/narrator/endpoint")
+                    .or_else(|| parsed.pointer("/narrator_candidates/0/endpoint"))
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().trim_end_matches('/').to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            if let Some(arr) = parsed.get("narrator_candidates").and_then(Value::as_array) {
+                for item in arr {
+                    let dep = item
+                        .get("deployment")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
+                    let ep = item
+                        .get("endpoint")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().trim_end_matches('/'))
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .or_else(|| manifest_ep.clone())
+                        .unwrap_or_default();
+                    if dep.is_empty() || ep.is_empty() || !seen.insert(dep.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let fam = item
+                        .get("family")
+                        .and_then(Value::as_str)
+                        .unwrap_or(dep)
+                        .to_string();
+                    let pub_name = item
+                        .get("publisher")
+                        .and_then(Value::as_str)
+                        .unwrap_or("OpenAI")
+                        .to_string();
+                    let sub_class = if fam.to_ascii_lowercase().contains("nano") {
+                        String::from("nano")
+                    } else {
+                        String::from("mini")
+                    };
+                    out.push((dep.to_string(), fam, pub_name, ep, sub_class));
+                }
+            }
+            if let Some(nar) = parsed.get("narrator").filter(|v| v.is_object()) {
+                let dep = nar
+                    .get("deployment")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let ep = nar
+                    .get("endpoint")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().trim_end_matches('/'))
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .or_else(|| manifest_ep.clone())
+                    .unwrap_or_default();
+                if !dep.is_empty() && !ep.is_empty() && seen.insert(dep.to_ascii_lowercase()) {
+                    let fam = nar
+                        .get("family")
+                        .and_then(Value::as_str)
+                        .unwrap_or(dep)
+                        .to_string();
+                    let sub_class = if fam.to_ascii_lowercase().contains("nano") {
+                        String::from("nano")
+                    } else {
+                        String::from("mini")
+                    };
+                    out.push((dep.to_string(), fam, String::from("OpenAI"), ep, sub_class));
+                }
+            }
+        }
+    }
+
+    // Also include T1 deployments registered/provisioned in state_kv
+    if db.is_configured() {
+        let sql = "SELECT value FROM state_kv WHERE key LIKE 'settings:models:deployment:%' ORDER BY updated_at DESC LIMIT 50";
+        if let Ok(res) = db.query_single_readonly(sql).await {
+            for row in &res.rows {
+                let raw = cell_str(row, 0);
+                let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                if v.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+                    continue;
+                }
+                let tier = v.get("tier").and_then(Value::as_str).unwrap_or("");
+                let fam = v.get("family").and_then(Value::as_str).unwrap_or("");
+                if tier != "T1" || fam.to_ascii_lowercase().contains("embedding") {
+                    continue;
+                }
+                let dep = v
+                    .get("deployment_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let ep = v
+                    .get("endpoint")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().trim_end_matches('/'))
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .or_else(|| manifest_ep.clone())
+                    .unwrap_or_default();
+                if dep.is_empty() || ep.is_empty() || !seen.insert(dep.to_ascii_lowercase()) {
+                    continue;
+                }
+                let pub_name = v
+                    .get("publisher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("OpenAI")
+                    .to_string();
+                let sub_class = if fam.to_ascii_lowercase().contains("nano") {
+                    String::from("nano")
+                } else {
+                    String::from("mini")
+                };
+                out.push((dep.to_string(), fam.to_string(), pub_name, ep, sub_class));
+            }
+        }
+    }
+
+    out
+}
+
+/// Checks if the operator pinned a specific narrator deployment or left it in `"auto"` mode.
+async fn is_narrator_auto_mode(db: &DbHandle) -> bool {
+    if let Some(pref) = read_state_kv_json(db, "settings:models:preferences").await {
+        if let Some(nar) = pref.get("narrator_deployment").and_then(Value::as_str) {
+            let trimmed = nar.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Updates `resolved-models-local.json`'s `narrator_auto_selected` pointer so live chat
+/// automatically selects the fastest healthy T1 (`nano` / `mini`) deployment on the next turn.
+fn sync_auto_selected_narrator_to_manifest(workspace_root: &Path, snap: &T1RoutingSnapshot) {
+    let manifest_path = resolve_models_manifest_path(workspace_root);
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return;
+    };
+    let Ok(mut parsed) = serde_json::from_str::<Value>(&raw) else {
+        return;
+    };
+    let Some(obj) = parsed.as_object_mut() else {
+        return;
+    };
+    if let (Some(dep), Some(ep)) = (&snap.selected_deployment, &snap.selected_endpoint) {
+        obj.insert(
+            String::from("narrator_auto_selected"),
+            json!({
+                "deployment": dep,
+                "family": snap.selected_family,
+                "endpoint": ep,
+                "selection_reason": snap.selection_reason,
+                "p50_ms": snap.selected_p50_ms,
+                "ttft_p50_ms": snap.selected_ttft_p50_ms,
+                "updated_at_epoch_secs": snap.updated_at_epoch_secs
+            }),
+        );
+        let _ = atomic_write_json_0600(&manifest_path, &parsed);
+    }
+}
+
+/// Merges newly provisioned deployments into `resolved-models-local.json` atomically.
+fn merge_provisioned_deployments_into_manifest(
+    workspace_root: &Path,
+    account: &CognitiveAccountInfo,
+    succeeded_items: &[ModelProvisionItemResult],
+) {
+    if succeeded_items.is_empty() {
+        return;
+    }
+    let manifest_path = resolve_models_manifest_path(workspace_root);
+    let mut parsed: Value = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "schema_version": "1.0.0",
+                "region": account.location,
+                "capabilities": {},
+                "narrator_candidates": [],
+                "reasoner_primary_candidates": []
+            })
+        });
+    let Some(obj) = parsed.as_object_mut() else {
+        return;
+    };
+
+    let nar_arr = obj
+        .entry(String::from("narrator_candidates"))
+        .or_insert_with(|| json!([]));
+    if let Some(arr) = nar_arr.as_array_mut() {
+        for item in succeeded_items.iter().filter(|i| i.tier == "T1") {
+            let exists = arr.iter().any(|c| {
+                c.get("deployment")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| d.eq_ignore_ascii_case(&item.deployment_name))
+            });
+            if !exists {
+                arr.push(json!({
+                    "deployment": item.deployment_name,
+                    "family": item.family,
+                    "version": item.version,
+                    "publisher": item.publisher,
+                    "sku": item.sku_name,
+                    "capacity_tpm": item.capacity_tpm,
+                    "endpoint": account.endpoint,
+                    "api_version": "2024-10-21"
+                }));
+            }
+        }
+    }
+
+    let t2_arr = obj
+        .entry(String::from("reasoner_primary_candidates"))
+        .or_insert_with(|| json!([]));
+    if let Some(arr) = t2_arr.as_array_mut() {
+        for item in succeeded_items
+            .iter()
+            .filter(|i| i.tier == "T2" && !i.is_partner)
+        {
+            let exists = arr.iter().any(|c| {
+                c.get("deployment")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| d.eq_ignore_ascii_case(&item.deployment_name))
+            });
+            if !exists {
+                arr.push(json!({
+                    "deployment": item.deployment_name,
+                    "family": item.family,
+                    "version": item.version,
+                    "publisher": item.publisher,
+                    "sku": item.sku_name,
+                    "capacity_tpm": item.capacity_tpm,
+                    "endpoint": account.endpoint
+                }));
+            }
+        }
+    }
+
+    let caps_obj = obj
+        .entry(String::from("capabilities"))
+        .or_insert_with(|| json!({}));
+    if let Some(caps) = caps_obj.as_object_mut() {
+        for item in succeeded_items.iter().filter(|i| i.tier == "T2" && i.is_partner) {
+            caps.entry(String::from("t2.reasoner.secondary"))
+                .or_insert_with(|| {
+                    json!({
+                        "deployment": item.deployment_name,
+                        "family": item.family,
+                        "version": item.version,
+                        "publisher": item.publisher,
+                        "sku": item.sku_name,
+                        "capacity_tpm": item.capacity_tpm,
+                        "endpoint": account.endpoint,
+                        "status": "resolved"
+                    })
+                });
+        }
+    }
+
+    let _ = atomic_write_json_0600(&manifest_path, &parsed);
+}
+
+/// Runs one bounded synthetic `"OK"` latency/TTFT probe cycle across all configured T1 (`nano`+`mini`)
+/// deployments, persists the updated `T1RoutingSnapshot`, and updates `narrator_auto_selected` when in auto mode.
+pub async fn run_t1_probe_cycle_once(
+    workspace_root: &Path,
+    db: &DbHandle,
+    override_auth_mode: Option<AzureAuthMode>,
+) -> Result<T1RoutingSnapshot, String> {
+    if probe_in_flight()
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        if let Some(existing) = load_latest_t1_routing_snapshot(db).await {
+            return Ok(existing);
+        }
+        return Err(String::from("T1 지연 프로브가 이미 실행 중입니다."));
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            probe_in_flight().store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
+    let cfg = load_t1_probe_config(db).await;
+    let mode = override_auth_mode.unwrap_or_else(|| AzureAuthMode::parse(&cfg.auth_mode));
+    let candidates = collect_t1_probe_candidates(workspace_root, db).await;
+    let adapter = shared_cloud_adapter()?;
+
+    let mut history: BTreeMap<String, Vec<LatencyProbeSample>> = read_state_kv_json(db, T1_PROBE_HISTORY_KEY)
+        .await
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    let sem = Arc::new(Semaphore::new(4));
+    let mut handles = Vec::with_capacity(candidates.len());
+    for (dep, _fam, _pub_name, ep, _sub_class) in &candidates {
+        let sem_c = Arc::clone(&sem);
+        let dep_c = dep.clone();
+        let ep_c = ep.clone();
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_c.acquire().await.ok();
+            let az_cfg = AzureOpenAiConfig {
+                endpoint: ep_c,
+                deployment: dep_c.clone(),
+                api_version: String::from("2024-10-21"),
+                token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
+            };
+            let sample = adapter.probe_deployment_latency(&az_cfg, mode).await;
+            (dep_c, sample)
+        }));
+    }
+
+    for h in handles {
+        if let Ok((dep_name, sample)) = h.await {
+            let entry = history.entry(dep_name).or_default();
+            entry.push(sample);
+            if entry.len() > PROBE_WINDOW_SIZE {
+                let drain_n = entry.len() - PROBE_WINDOW_SIZE;
+                entry.drain(0..drain_n);
+            }
+        }
+    }
+
+    let now = now_epoch_secs();
+    let snap = compute_t1_routing_snapshot(
+        true,
+        cfg.interval_seconds,
+        now,
+        &candidates,
+        &history,
+    );
+
+    *routing_cache().write().await = Some(snap.clone());
+
+    if db.is_configured() && db.settings_mutations_allowed() {
+        if let Ok(hist_val) = serde_json::to_value(&history) {
+            let _ = upsert_kv_audited(db, T1_PROBE_HISTORY_KEY, &hist_val, "settings.models.t1_probe_history").await;
+        }
+        if let Ok(snap_val) = serde_json::to_value(&snap) {
+            let _ = upsert_kv_audited(db, T1_ROUTING_STATE_KEY, &snap_val, "settings.models.t1_routing").await;
+        }
+    }
+
+    if is_narrator_auto_mode(db).await && snap.selection_reason == "latency" {
+        sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
+    }
+
+    Ok(snap)
+}
+
+/// Spawns the opt-in background T1 latency/TTFT probe loop (default OFF until enabled in settings or env).
+pub fn spawn_t1_latency_probe_worker(workspace_root: PathBuf, db: DbHandle) {
+    tokio::spawn(async move {
+        let mut last_run_epoch: u64 = 0;
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let cfg = load_t1_probe_config(&db).await;
+            if !cfg.enabled {
+                continue;
+            }
+            let now = now_epoch_secs();
+            if now.saturating_sub(last_run_epoch) < cfg.interval_seconds {
+                continue;
+            }
+            last_run_epoch = now;
+            let _ = run_t1_probe_cycle_once(&workspace_root, &db, None).await;
+        }
+    });
+}
+
+/// Starts a governed, asynchronous batch ARM model provisioning job with single-flight lock,
+/// independent `provisioningState == "Succeeded"` verification, synthetic `"OK"` probe, and audit persistence.
+#[allow(clippy::too_many_arguments)]
+pub async fn start_governed_provision_job(
+    registry: ModelProvisionJobRegistry,
+    workspace_root: PathBuf,
+    db: DbHandle,
+    subscription_id: String,
+    account: CognitiveAccountInfo,
+    specs: Vec<ArmDeploymentSpec>,
+    auth_mode: AzureAuthMode,
+    delegated_arm_bearer: Option<String>,
+    approved_by: String,
+) -> Result<ModelProvisionJobRecord, String> {
+    if specs.is_empty() {
+        return Err(String::from("생성할 모델 배포 대상이 없습니다."));
+    }
+    let approver = approved_by.trim();
+    if approver.is_empty() || approver.eq_ignore_ascii_case(EXECUTOR_IDENTITY) {
+        return Err(String::from(
+            "승인자(approved_by)는 실행기(fdai-model-provision-executor)와 분리된 유효한 운영자 식별자여야 합니다.",
+        ));
+    }
+    let job_id = format!("model-prov-{}", now_epoch_secs());
+    let account_key = format!("{}/{}", account.resource_group, account.name).to_ascii_lowercase();
+    registry.try_acquire_account(&account_key, &job_id)?;
+
+    let initial_items: Vec<ModelProvisionItemResult> = specs
+        .iter()
+        .map(|s| ModelProvisionItemResult {
+            deployment_name: s.deployment_name.clone(),
+            publisher: s.publisher.clone(),
+            family: s.family.clone(),
+            version: s.version.clone(),
+            tier: s.tier.clone(),
+            sku_name: s.sku_name.clone(),
+            capacity_tpm: s.capacity_tpm,
+            is_partner: s.is_partner,
+            status: String::from("pending"),
+            provisioning_state: None,
+            probe_ok: None,
+            probe_total_ms: None,
+            probe_ttft_ms: None,
+            message: String::from("대기 중"),
+        })
+        .collect();
+
+    let record = ModelProvisionJobRecord {
+        job_id: job_id.clone(),
+        account_name: account.name.clone(),
+        account_kind: account.kind.clone(),
+        resource_group: account.resource_group.clone(),
+        location: account.location.clone(),
+        auth_mode: auth_mode.as_str().to_string(),
+        approved_by: approver.to_string(),
+        executor_identity: EXECUTOR_IDENTITY.to_string(),
+        status: String::from("running"),
+        started_at_epoch_secs: now_epoch_secs(),
+        finished_at_epoch_secs: None,
+        total_count: specs.len(),
+        succeeded_count: 0,
+        failed_count: 0,
+        items: initial_items,
+        summary: format!("{}개 모델 배포 프로비저닝 시작", specs.len()),
+    };
+
+    registry.upsert_job(record.clone());
+    let cancel_flag = registry.register_cancel_flag(&job_id);
+    if db.is_configured() && db.settings_mutations_allowed() {
+        if let Ok(v) = serde_json::to_value(&record) {
+            let _ = upsert_kv_audited(
+                &db,
+                &format!("settings:models:provision:job:{job_id}"),
+                &v,
+                "settings.models.provision_job",
+            )
+            .await;
+        }
+    }
+
+    let reg_bg = registry.clone();
+    let rec_bg = record.clone();
+    tokio::spawn(async move {
+        let mut current = rec_bg;
+        let adapter_res = shared_cloud_adapter();
+        let mut succeeded_list: Vec<ModelProvisionItemResult> = Vec::new();
+
+        for (idx, spec) in specs.iter().enumerate() {
+            if cancel_flag.load(Ordering::SeqCst) {
+                if let Some(item) = current.items.get_mut(idx) {
+                    item.status = String::from("cancelled");
+                    item.message = String::from("운영자 요청으로 취소되었습니다.");
+                }
+                continue;
+            }
+            if let Some(item) = current.items.get_mut(idx) {
+                item.status = String::from("provisioning");
+                item.message = format!("ARM 배포 생성 중 ({}, {}K TPM)...", spec.sku_name, spec.capacity_tpm / 1000);
+            }
+            reg_bg.upsert_job(current.clone());
+
+            let adapter = match adapter_res {
+                Ok(a) => a,
+                Err(ref e) => {
+                    if let Some(item) = current.items.get_mut(idx) {
+                        item.status = String::from("failed");
+                        item.message = e.clone();
+                    }
+                    current.failed_count += 1;
+                    continue;
+                }
+            };
+
+            match adapter
+                .create_and_wait_deployment(
+                    &subscription_id,
+                    &account,
+                    spec,
+                    auth_mode,
+                    delegated_arm_bearer.as_deref(),
+                )
+                .await
+            {
+                Ok(_arm_val) => {
+                    // Independent post-deploy inference verification ("OK" probe)
+                    let probe_sample = if !account.endpoint.is_empty() && !spec.is_partner {
+                        let az_cfg = AzureOpenAiConfig {
+                            endpoint: account.endpoint.clone(),
+                            deployment: spec.deployment_name.clone(),
+                            api_version: String::from("2024-10-21"),
+                            token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
+                        };
+                        Some(adapter.probe_deployment_latency(&az_cfg, auth_mode).await)
+                    } else {
+                        None
+                    };
+
+                    let mut item_done = None;
+                    if let Some(item) = current.items.get_mut(idx) {
+                        item.status = String::from("succeeded");
+                        item.provisioning_state = Some(String::from("Succeeded"));
+                        if let Some(ref ps) = probe_sample {
+                            item.probe_ok = Some(ps.ok);
+                            item.probe_total_ms = ps.total_ms;
+                            item.probe_ttft_ms = ps.ttft_ms;
+                            item.message = if ps.ok {
+                                format!(
+                                    "ARM Succeeded · OK 프로브 통과 ({}ms / TTFT {}ms)",
+                                    ps.total_ms.unwrap_or(0),
+                                    ps.ttft_ms.unwrap_or(0)
+                                )
+                            } else {
+                                format!(
+                                    "ARM Succeeded · 초기 추론 프로브 대기 중 ({})",
+                                    ps.error.as_deref().unwrap_or("warmup")
+                                )
+                            };
+                        } else {
+                            item.message = String::from("ARM Succeeded (Foundry 파트너 배포 완료)");
+                        }
+                        item_done = Some(item.clone());
+                    }
+                    current.succeeded_count += 1;
+
+                    // Persist into settings:models:deployment:{id} so UI catalog immediately reflects it
+                    if db.is_configured() && db.settings_mutations_allowed() {
+                        let dep_record = json!({
+                            "deployment_id": spec.deployment_name,
+                            "publisher": spec.publisher,
+                            "family": spec.family,
+                            "version": spec.version,
+                            "deployment_name": spec.deployment_name,
+                            "tier": spec.tier,
+                            "capability_role": if spec.tier == "T1" {
+                                "t1.narrator"
+                            } else if spec.is_partner {
+                                "t2.reasoner.secondary"
+                            } else {
+                                "t2.reasoner.primary"
+                            },
+                            "sku": spec.sku_name,
+                            "capacity_tpm": spec.capacity_tpm,
+                            "endpoint": account.endpoint,
+                            "account_name": account.name,
+                            "resource_group": account.resource_group,
+                            "provisioning_state": "Succeeded",
+                            "provisioned_by_mode": auth_mode.as_str(),
+                            "approved_by": current.approved_by,
+                            "executor": EXECUTOR_IDENTITY,
+                            "status": "active",
+                            "source": "azure-arm-provisioned"
+                        });
+                        let _ = upsert_kv_audited(
+                            &db,
+                            &format!("settings:models:deployment:{}", spec.deployment_name),
+                            &dep_record,
+                            "settings.models.deployment_provisioned",
+                        )
+                        .await;
+                    }
+                    if let Some(done) = item_done {
+                        succeeded_list.push(done);
+                    }
+                }
+                Err(err) => {
+                    if let Some(item) = current.items.get_mut(idx) {
+                        item.status = String::from("failed");
+                        item.provisioning_state = Some(String::from("Failed"));
+                        item.message = err;
+                    }
+                    current.failed_count += 1;
+                }
+            }
+            reg_bg.upsert_job(current.clone());
+        }
+
+        if !succeeded_list.is_empty() {
+            merge_provisioned_deployments_into_manifest(&workspace_root, &account, &succeeded_list);
+        }
+
+        current.finished_at_epoch_secs = Some(now_epoch_secs());
+        current.status = if cancel_flag.load(Ordering::SeqCst) {
+            String::from("cancelled")
+        } else if current.failed_count == 0 {
+            String::from("completed")
+        } else if current.succeeded_count > 0 {
+            String::from("partial_success")
+        } else {
+            String::from("failed")
+        };
+        current.summary = format!(
+            "완료: 성공 {}건 · 실패 {}건 (전체 {}건)",
+            current.succeeded_count, current.failed_count, current.total_count
+        );
+
+        reg_bg.upsert_job(current.clone());
+        if db.is_configured() && db.settings_mutations_allowed() {
+            if let Ok(v) = serde_json::to_value(&current) {
+                let _ = upsert_kv_audited(
+                    &db,
+                    &format!("settings:models:provision:job:{}", current.job_id),
+                    &v,
+                    "settings.models.provision_job_done",
+                )
+                .await;
+            }
+        }
+        reg_bg.release_account(&account_key);
+
+        // If any T1 deployment succeeded, run an immediate probe cycle to refresh latency rankings
+        if succeeded_list.iter().any(|i| i.tier == "T1") {
+            let _ = run_t1_probe_cycle_once(&workspace_root, &db, Some(auth_mode)).await;
+        }
+    });
+
+    Ok(record)
+}

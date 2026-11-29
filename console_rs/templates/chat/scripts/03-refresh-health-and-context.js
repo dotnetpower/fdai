@@ -382,6 +382,7 @@
       status.setAttribute("role", "status");
       drawerBodyEl.appendChild(status);
       syncChatScopeSelect();
+      if (state.scopesError && isLiveMode()) loadChatScopes();
     });
 
     // Event delegation for Inspector tabs, Filter pills, Welcome starters, and Slash popover (R039)
@@ -702,16 +703,23 @@
       }
     });
 
+    function sanitizeClientFilename(raw) {
+      const base = String(raw || "").split(/[\\/]/).pop() || "";
+      const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+      return cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
+    }
+
     attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
     fileInputEl?.addEventListener("change", () => {
       const f = fileInputEl.files && fileInputEl.files[0];
       if (!f) return;
-      state.stagedFile = f.name;
+      const safeName = sanitizeClientFilename(f.name);
+      state.stagedFile = safeName;
       const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      if (attachmentNameEl) attachmentNameEl.textContent = f.name + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
+      if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
       if (attachmentChipEl) attachmentChipEl.hidden = false;
       fileInputEl.value = "";
-      showMicroToast("파일 첨부됨: " + f.name);
+      showMicroToast("파일 첨부됨: " + safeName);
       inputEl?.focus();
     });
     attachmentRemoveEl?.addEventListener("click", () => {
@@ -825,6 +833,7 @@
       if (busyModeEl) busyModeEl.hidden = true;
       renderQueueBar();
       if (turnsContainerEl) {
+        purgeLiveWaitCards();
         turnsContainerEl.removeAttribute("aria-busy");
         turnsContainerEl.textContent = "";
       }

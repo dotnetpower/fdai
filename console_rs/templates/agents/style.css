@@ -119,6 +119,26 @@
       min-height: 540px;
       align-items: start;
     }
+    .ag-const-grid[data-float-grid="2col"] {
+      grid-template-columns: 248px minmax(0, 1fr);
+    }
+    .ag-const-grid[data-float-grid="1col"],
+    .ag-const-grid:has(> .ag-const-list:empty) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ag-const-list:empty,
+    .ag-canvas-summary:empty {
+      display: none;
+    }
+    .ag-org-split[data-float-grid="1col"] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ag-catalog-wb[data-float-grid="2col"] {
+      grid-template-columns: 224px minmax(0, 1fr);
+    }
+    .ag-act-3pane[data-float-grid="2col"] {
+      grid-template-columns: 312px minmax(0, 1fr);
+    }
     .ag-const-list {
       border-right: 1px solid var(--cs-hairline);
       background: var(--cs-bg);
@@ -2559,6 +2579,170 @@
     .panel-view .ag-roster-table td,
     .panel-view .ag-log-table td {
       font-variant-numeric: tabular-nums;
+    }
+
+    /* Continuous Surveillance Telemetry Strip (ARM Fast / ARG Deep live heartbeat) */
+    .ag-obs-details {
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-card);
+      box-shadow: var(--cs-card-lift);
+      overflow: hidden;
+    }
+    .ag-obs-details[hidden],
+    .ag-obs-strip[hidden] {
+      display: none !important;
+    }
+    .ag-obs-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      list-style: none;
+    }
+    .ag-obs-details > summary.ag-obs-strip {
+      border-bottom: 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .ag-obs-details > summary.ag-obs-strip::-webkit-details-marker {
+      display: none;
+    }
+    .ag-obs-details > summary.ag-obs-strip:hover {
+      background: var(--cs-hover-tint);
+    }
+    .ag-obs-details[open] > summary.ag-obs-strip {
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .ag-obs-left,
+    .ag-obs-lanes,
+    .ag-obs-right {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+      min-width: 0;
+    }
+    .ag-obs-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--sig-live);
+      flex: 0 0 auto;
+    }
+    .ag-obs-dot.is-stale {
+      background: var(--sig-human);
+    }
+    .ag-obs-dot.is-ping {
+      animation: agObsPing 680ms ease-out 1;
+    }
+    @keyframes agObsPing {
+      0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sig-live) 55%, transparent); }
+      100% { box-shadow: 0 0 0 8px transparent; }
+    }
+    .ag-obs-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--cs-text);
+      white-space: nowrap;
+    }
+    .ag-obs-seq {
+      padding: 1px 6px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .ag-obs-lane {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .ag-obs-lane-k {
+      font-weight: 650;
+      color: var(--cs-text);
+    }
+    .ag-obs-lane-v {
+      color: var(--cs-text-soft);
+    }
+    .ag-obs-spark {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 18px;
+      padding: 0 2px;
+    }
+    .ag-obs-spark-bar {
+      width: 4px;
+      min-height: 4px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--sig-live) 52%, var(--cs-hairline));
+      transition: height 180ms ease, background-color 180ms ease;
+    }
+    .ag-obs-spark-bar.is-arg {
+      background: color-mix(in srgb, var(--cs-accent) 65%, var(--cs-hairline));
+    }
+    .ag-obs-spark-bar.is-delta {
+      background: var(--sig-sre);
+    }
+    .ag-obs-toggle-hint {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+    }
+    .ag-obs-cycles-wrap {
+      padding: 8px 14px 10px;
+      display: grid;
+      gap: 0;
+      max-height: 220px;
+      overflow: auto;
+      background: var(--cs-bg);
+    }
+    .ag-obs-cycle-row {
+      display: grid;
+      grid-template-columns: 76px 96px 100px minmax(0, 1fr) 82px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 4px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--cs-text-soft);
+    }
+    .ag-obs-cycle-row:last-child {
+      border-bottom: 0;
+    }
+    .ag-obs-cycle-row:hover {
+      background: var(--cs-hover-tint);
+    }
+    .ag-obs-cycle-row strong {
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+    @media (max-width: 760px) {
+      .ag-obs-cycle-row {
+        grid-template-columns: 64px 86px minmax(0, 1fr);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ag-obs-dot.is-ping { animation: none; }
     }
 
     @media print {

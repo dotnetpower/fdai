@@ -101,8 +101,12 @@ pub fn classify_audit_series(action_kind: &str) -> &'static str {
         "sec"
     } else if k == "rca.hypothesis"
         || k == "control_loop.abstain"
+        || k == "control_loop.t0_evaluate"
         || k == "control_loop.t1_evaluate"
+        || k == "control_loop.t2_evaluate"
+        || k == "analyzer.finding.detected"
         || k.starts_with("observation-campaign.")
+        || k.starts_with("observation_campaign.")
     {
         "sre"
     } else {
@@ -128,12 +132,19 @@ pub fn normalize_event_severity(raw: &str, action_kind: &str) -> (&'static str, 
         ("critical", 4)
     } else if k.contains("security") {
         ("high", 3)
-    } else if k == "hil.timeout" || k == "risk_gate.unified" || k == "rca.hypothesis" {
+    } else if k == "hil.timeout"
+        || k == "risk_gate.unified"
+        || k == "rca.hypothesis"
+        || k == "analyzer.finding.detected"
+    {
         ("medium", 2)
     } else if k.starts_with("hil.")
         || k == "control_loop.abstain"
+        || k == "control_loop.t0_evaluate"
         || k == "control_loop.t1_evaluate"
+        || k == "control_loop.t2_evaluate"
         || k.starts_with("observation-campaign.")
+        || k.starts_with("observation_campaign.")
     {
         ("low", 1)
     } else {
@@ -1066,7 +1077,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
            CASE WHEN (SELECT span_s FROM span) >= 3600 THEN 'MM/DD HH24:MI' ELSE 'HH24:MI:SS' END) AS bkt, \
          count(*), \
          count(*) FILTER (WHERE action_kind IN ('control_loop.compliant', 'audit.record', 'runtime.operational-state-recorded', 'measurement.control_loop.v1')), \
-         count(*) FILTER (WHERE action_kind IN ('rca.hypothesis', 'control_loop.abstain', 'observation-campaign.source-transition', 'control_loop.t1_evaluate')), \
+         count(*) FILTER (WHERE action_kind IN ('rca.hypothesis', 'control_loop.abstain', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected') OR action_kind LIKE 'observation-campaign.%' OR action_kind LIKE 'observation_campaign.%'), \
          count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'mimir.rule-source.observed') OR action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%' OR action_kind ILIKE '%security%'), \
          count(*) FILTER (WHERE action_kind LIKE 'hil.%'), \
          max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
@@ -2420,7 +2431,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'UTC', 'MM/DD HH24:00') \
            ELSE to_char(created_at AT TIME ZONE 'UTC', 'MM/DD') \
          END AS bkt, \
-         count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t1_evaluate')), \
+         count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected')), \
          count(*) FILTER (WHERE action_kind = 'hil.requested') \
          FROM audit_log, anchor \
          WHERE created_at >= anchor.ts - CAST({q_iv} AS interval) \

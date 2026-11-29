@@ -1,0 +1,129 @@
+<!-- All Console Card & Workbench Patterns Across 8 Domains (6 Real Card Types) -->
+<div class="cat-cards-grid" id="catCardsCatalogRoot" data-unit data-kw="card stat strip kpi sparkline distribution bar inspector settings row radio dirty bar launcher scenario 카드 스탯필 분포바 인스펙터 설정 실험실">
+
+  <!-- 1. Top Compact Stat-Pill Strip (.stat-strip / .stat-pill) -->
+  <article class="cat-webgl-card">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">1. 상단 4열 컴팩트 스탯 필 스트립 (.stat-strip · .stat-pill)</h4>
+        <p class="cat-webgl-sub">거버넌스(온톨로지 · 규칙 · 구성도) 및 감사 화면 최상단에 배치되는 클릭형 드로어 연계 스탯 필입니다.</p>
+      </div>
+      <span class="cat-runtime-src">governance/panels/ontology.html · fdai-console-shared.css</span>
+    </div>
+    <div class="cat-stat-strip" role="group" aria-label="상단 스탯 필 표본">
+      <button type="button" class="cat-stat-pill"><span class="cat-legend-dot" style="background:var(--sig-live)"></span><span class="cat-stat-k">온톨로지 객체</span><strong class="cat-stat-v">2,222개</strong></button>
+      <button type="button" class="cat-stat-pill"><span class="cat-legend-dot" style="background:var(--sig-live)"></span><span class="cat-stat-k">검증된 관계</span><strong class="cat-stat-v">6,842개</strong></button>
+      <button type="button" class="cat-stat-pill"><span class="cat-legend-dot" style="background:var(--sig-live)"></span><span class="cat-stat-k">신선도 준수</span><strong class="cat-stat-v">99.2%</strong></button>
+      <button type="button" class="cat-stat-pill"><span class="cat-legend-dot" style="background:var(--sig-auto)"></span><span class="cat-stat-k">권한 부여 여부</span><strong class="cat-stat-v">없음</strong></button>
+    </div>
+  </article>
+
+  <!-- 2 & 3. Domain Distribution Bar Card + Inspector KV & Drilldown Action Card -->
+  <div class="cat-split-2">
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">2. 도메인 분포 막대 · 재무 메트릭 카드 (.ov-dist-block · .ov-bar-rail)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/overview/cost-governance</code> 및 <code class="inline-code">operating-outcomes</code>에서 영역별 비중과 금액을 비교하는 카드입니다.</p>
+        </div>
+        <span class="cat-runtime-src">overview/panels/cost-governance.html</span>
+      </div>
+      <div class="cat-dist-list">
+        <div class="cat-dist-row">
+          <div class="cat-shield-row"><span>Compute · AKS 노드 풀</span><strong class="mono">$1,840 / 월 · 48%</strong></div>
+          <div class="cat-mini-bar"><span style="width:48%;background:var(--sig-live)"></span></div>
+        </div>
+        <div class="cat-dist-row">
+          <div class="cat-shield-row"><span>Database · PostgreSQL Flexible</span><strong class="mono">$960 / 월 · 25%</strong></div>
+          <div class="cat-mini-bar"><span style="width:25%;background:var(--sig-auto)"></span></div>
+        </div>
+        <div class="cat-dist-row">
+          <div class="cat-shield-row"><span>Observability · Log Analytics</span><strong class="mono">$610 / 월 · 16%</strong></div>
+          <div class="cat-mini-bar"><span style="width:16%;background:var(--sig-sre)"></span></div>
+        </div>
+        <div class="cat-dist-row">
+          <div class="cat-shield-row"><span>LLM 모델 추론 (T1/T2)</span><strong class="mono">미측정 (0 대체 금지)</strong></div>
+          <div class="cat-mini-bar"><span style="width:0%"></span></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">3. 우측 인스펙터 KV &amp; 연계 드릴다운 카드 (.insp-card · .insp-kv)</h4>
+          <p class="cat-webgl-sub">온톨로지·구성도·인시던트 우측 상세 패널에 공통 적용되는 속성 키-값과 최좁은 드릴다운 액션 목록입니다.</p>
+        </div>
+        <span class="cat-runtime-src">governance/panels/ontology.html · fdai-console-shared.css</span>
+      </div>
+      <div class="cat-insp-stack">
+        <div class="cat-insp-kv"><span>식별자</span><strong class="mono">aks-example-01</strong></div>
+        <div class="cat-insp-kv"><span>대상 유형</span><strong>KubernetesCluster (ObjectType)</strong></div>
+        <div class="cat-insp-kv"><span>연결 차수</span><strong>11개 검증된 관계</strong></div>
+        <div class="cat-insp-actions">
+          <a class="cat-insp-link" href="/governance/architecture"><span>시스템 구성도에서 보기</span><span aria-hidden="true">→</span></a>
+          <a class="cat-insp-link" href="/governance/blast-radius"><span>변경 영향 분석 시뮬레이션</span><span aria-hidden="true">→</span></a>
+          <a class="cat-insp-link" href="/chat"><span>이 리소스 AI 채팅에 묻기</span><span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- 4 & 5. Settings Row + Radio Card + Dirty Bar / Labs Launcher + Scenario Cards -->
+  <div class="cat-split-2">
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">4. 설정 2열 행 · 라디오 카드 · 미저장 변경 바 (.settings-row · .sl-radio-card · .dirty-bar)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/settings/*</code> 전 8개 패널이 공유하는 브라우저/운영 정책 설정 행과 하단 저장 확인 바입니다.</p>
+        </div>
+        <span class="cat-runtime-src">settings/panels/settings-general.html</span>
+      </div>
+      <div class="cat-settings-stack">
+        <div class="cat-settings-row">
+          <div><strong>모션 축소</strong><div class="cat-webgl-sub">실시간 펄스 및 전환 애니메이션을 즉시 최소화합니다.</div></div>
+          <button type="button" class="cat-switch-btn" id="catDemoSetSwitch" role="switch" aria-checked="false" aria-label="모션 축소 표본 스위치"><span class="cat-switch-knob"></span></button>
+        </div>
+        <div class="cat-radio-grid" role="radiogroup" aria-label="실행 프로필 선택 표본">
+          <button type="button" class="cat-radio-card is-selected" data-cat-radio-card aria-checked="true" role="radio">
+            <strong>Shadow (관찰 우선)</strong>
+            <span>실제 인프라 변경 없이 판단만 기록</span>
+          </button>
+          <button type="button" class="cat-radio-card" data-cat-radio-card aria-checked="false" role="radio">
+            <strong>Enforce (승인 게이트)</strong>
+            <span>7대 안전장치 + 담당자 승인 후 실행</span>
+          </button>
+        </div>
+        <div class="cat-dirty-bar" id="catDemoDirtyBar">
+          <span><strong>미저장 변경 1건</strong> · 적용 전까지 서버 정책은 변경되지 않습니다.</span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="cs-btn cs-btn-sm" id="catDirtyResetBtn">되돌리기</button>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catDirtySaveBtn">변경 적용</button>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">5. 실험실 런처 &amp; 시나리오 카드 (.sl-launcher-card · .ag-scenario-btn)</h4>
+          <p class="cat-webgl-sub"><code class="inline-code">/labs/*</code>의 디지털 트윈 · 예측 학습 · 에이전트 게이트웨이 런처 및 시나리오 선택 카드입니다.</p>
+        </div>
+        <span class="cat-runtime-src">labs/panels/labs.html · assurance-twin.html</span>
+      </div>
+      <div class="cat-launcher-grid">
+        <div class="cat-launcher-card">
+          <div class="cat-shield-row"><strong>Assurance Twin (디지털 트윈)</strong><span class="cs-badge tone-sre"><span class="cs-dot"></span>Shadow 전용</span></div>
+          <p class="cat-webgl-sub">변경 적용 전 가상 트윈 환경에서 7대 안전장치와 롤백 시나리오를 사전 시뮬레이션합니다.</p>
+          <div class="cat-shield-row"><span class="cat-runtime-src">/labs/assurance-twin</span><a class="cs-btn cs-btn-sm" href="/labs/assurance-twin">열기 →</a></div>
+        </div>
+        <div class="cat-launcher-card">
+          <div class="cat-shield-row"><strong>Agent Gateway (MCP · A2A)</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>읽기 전용</span></div>
+          <p class="cat-webgl-sub">외부 코딩·운영 에이전트 연동용 MCP/A2A 엔드포인트와 도구 무결성 검증을 제공합니다.</p>
+          <div class="cat-shield-row"><span class="cat-runtime-src">/labs/agent-gateway</span><a class="cs-btn cs-btn-sm" href="/labs/agent-gateway">열기 →</a></div>
+        </div>
+      </div>
+    </article>
+  </div>
+</div>

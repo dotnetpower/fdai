@@ -10568,8 +10568,8 @@ details[open] > summary > .ed-chev {
 .ed-rr-axis {
   display: flex;
   justify-content: space-between;
-  margin: 0 8px -6px 42px;
-  padding-bottom: 4px;
+  margin: 4px 8px 8px 42px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--ed-line);
   color: var(--ed-ink-3);
   font: 12px/1.3 var(--cs-font-mono);
@@ -10578,8 +10578,9 @@ details[open] > summary > .ed-chev {
 
 .ed-rr-steps {
   display: grid;
+  gap: 10px;
   margin: 0;
-  padding: 0;
+  padding: 4px 0;
   list-style: none;
 }
 
@@ -10600,7 +10601,7 @@ details[open] > summary > .ed-chev {
   content: "";
   position: absolute;
   top: 32px;
-  bottom: -6px;
+  bottom: -14px;
   left: 11.5px;
   width: 1px;
   background: var(--ed-line-strong);
@@ -10628,6 +10629,7 @@ details[open] > summary > .ed-chev {
 }
 
 details.ed-rr-stepd[open] {
+  margin: 2px 0 4px;
   background: var(--ed-wash);
   box-shadow: 0 0 0 1px var(--ed-line);
 }
@@ -10725,9 +10727,11 @@ div.ed-rr-stepd > .ed-rr-step-sum { padding: 0 8px 10px; }
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   align-items: start;
-  gap: 12px 20px;
+  gap: 14px 20px;
   min-width: 0;
-  padding: 4px 10px 12px;
+  margin-top: 2px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--ed-line);
 }
 
 details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out) backwards; }
@@ -11233,6 +11237,31 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
   min-width: 0;
   max-width: 100%;
   padding-bottom: 32px;
+}
+
+.chat-sidebar.is-fullscreen .chat-transcript {
+  padding: 28px clamp(48px, 6vw, 96px) 22px !important;
+}
+
+.chat-sidebar.is-fullscreen #chatTranscript > .chat-transcript-inner,
+.chat-sidebar.is-fullscreen .chat-composer-inner {
+  width: 100%;
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.chat-sidebar.is-fullscreen .chat-composer-floating {
+  padding: 10px clamp(48px, 6vw, 96px) 16px !important;
+}
+
+@media (max-width: 780px) {
+  .chat-sidebar.is-fullscreen .chat-transcript {
+    padding: 16px 16px 12px !important;
+  }
+  .chat-sidebar.is-fullscreen .chat-composer-floating {
+    padding: 8px 14px 12px !important;
+  }
 }
 
 /* ---- 2. Scrollbars: thin, always reserved, tinted from the ink color in both themes ---- */

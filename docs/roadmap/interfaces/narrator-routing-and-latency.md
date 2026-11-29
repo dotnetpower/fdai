@@ -43,12 +43,15 @@ still requires semantic judgment; neither a typed request nor narrator text gran
 Its isolated browser tests inject a test-only identity and intercepted API records, not a narrator
 or provider. Their timing and screenshots establish UI mechanics only, never live model latency.
 
-### Core-owned mini candidate selection
+### Core-owned lightweight (`nano` + `mini`) candidate selection
 
-Core reuses the verified narrator candidate pool and admits at most four mini candidates. Exact
-resolved deployment metadata establishes each candidate's identity, publisher, family, and provider
-binding. Deployment names are not evidence of family or capability. Held or unverified targets are
-excluded; the probe cannot discover, provision, or add a target.
+Core reuses the verified narrator candidate pool and admits all verified lightweight (`nano` and
+`mini`) deployments available in the target region (with bounded probe concurrency of 4 requests at
+a time). Exact resolved deployment metadata establishes each candidate's identity, publisher,
+family, and provider binding. Deployment names are not evidence of family or capability. Held or
+unverified targets are excluded; the probe itself cannot discover, provision, or add a target
+(model creation runs only through the governed dual-identity ARM provisioning flow with explicit
+Dry-Run preview and operator approval).
 
 Each candidate keeps a rolling window of at most eight successful probe durations. Only samples
 newer than twice the configured probe interval contribute to p50 (the median) and p95. Fresh

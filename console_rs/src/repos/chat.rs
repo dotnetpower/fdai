@@ -5,6 +5,7 @@
 
 use crate::db::{cell_i64, cell_str, quote_like_contains, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
+use fdai_domain_core::conversation_grounding::{CatalogSnapshot, SemanticQuestionForm};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -14,6 +15,11 @@ use tokio::sync::RwLock;
 struct CachedChatSnapshot {
     fingerprint: String,
     cached_at: Instant,
+    snapshot_kst: String,
+    cached_link_types: Vec<String>,
+    links_total: i64,
+    distinct_link_types: i64,
+    broken_links: i64,
     observed_resource_groups: Vec<ChatResourceGroupRow>,
     resource_type_counts: Vec<(String, i64)>,
     location_counts: Vec<(String, i64)>,
@@ -764,7 +770,7 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         push_unique(selected_clean.to_string());
     }
 
-    let ko_mappings: [(&str, &str); 14] = [
+    let ko_mappings: [(&str, &str); 32] = [
         ("쿠버네티스", "aks"),
         ("노드", "aks"),
         ("클러스터", "aks"),
@@ -772,6 +778,24 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         ("데이터베이스", "postgresql"),
         ("키볼트", "vault"),
         ("예외", "vault"),
+        ("방화벽", "firewall"),
+        ("보안 그룹", "nsg"),
+        ("네트워크 보안", "nsg"),
+        ("가상 네트워크", "vnet"),
+        ("네트워크", "network"),
+        ("서브넷", "subnet"),
+        ("피어링", "peering"),
+        ("게이트웨이", "gateway"),
+        ("로드밸런서", "load-balancer"),
+        ("부하분산", "load-balancer"),
+        ("배스천", "bastion"),
+        ("도메인", "dns"),
+        ("스토리지", "storage"),
+        ("컨테이너", "container"),
+        ("레지스트리", "registry"),
+        ("함수", "function"),
+        ("가상머신", "vm"),
+        ("인증서", "certificate"),
         ("보안", "security"),
         ("규칙", "rule"),
         ("정책", "policy"),
@@ -913,23 +937,70 @@ pub fn human_mode_ko(raw: &str) -> &'static str {
 #[must_use]
 pub fn human_actor_ko(raw: &str) -> &'static str {
     let k = raw.trim().to_ascii_lowercase();
-    if k.contains("hil") {
+    let has_tok = |needle: &str| {
+        k.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == needle)
+    };
+    // Fixed 15-agent pantheon token matching (token-boundary safe so e.g. "var" never matches "variable")
+    if has_tok("odin") {
+        "Odin (지식·오케스트레이션)"
+    } else if has_tok("huginn") {
+        "Huginn (인벤토리 수집기)"
+    } else if has_tok("heimdall") {
+        "Heimdall (관측 수집기)"
+    } else if has_tok("forseti") {
+        "Forseti (정책 심의 엔진)"
+    } else if has_tok("var") {
+        "Var (위험·승인 심사기)"
+    } else if has_tok("thor") {
+        "Thor (격리 실행기)"
+    } else if has_tok("vidar") {
+        "Vidar (실행 효과 검증기)"
+    } else if has_tok("bragi") {
+        "Bragi (운영 설명 어시스턴트)"
+    } else if has_tok("njord") {
+        "Njord (비용 거버넌스 분석기)"
+    } else if has_tok("freyr") {
+        "Freyr (예측·용량 분석기)"
+    } else if has_tok("loki") {
+        "Loki (카오스·복원력 검증기)"
+    } else if has_tok("mimir") {
+        "Mimir (규칙 평가기)"
+    } else if has_tok("muninn") {
+        "Muninn (온톨로지 저장소)"
+    } else if has_tok("saga") {
+        "Saga (운영 이력)"
+    } else if has_tok("norns") {
+        "Norns (학습·지식 증류기)"
+    } else if k.starts_with("fdai.delivery.") {
+        if has_tok("azure") {
+            "Azure 수집·전달 어댑터"
+        } else if has_tok("kubernetes") || has_tok("k8s") {
+            "Kubernetes 수집·전달 어댑터"
+        } else if has_tok("postgres") || has_tok("persistence") {
+            "PostgreSQL 원장 어댑터"
+        } else if has_tok("llm") {
+            "LLM 추론 어댑터"
+        } else if has_tok("hil") {
+            "승인 전달 어댑터"
+        } else {
+            "FDAI 수집·전달 어댑터"
+        }
+    } else if has_tok("hil") || k.contains("hil_resume") || k.contains("hil-resume") {
         "승인 워크플로"
-    } else if k.contains("control_loop") {
+    } else if k.contains("control_loop") || k.contains("control-loop") {
         "자율 제어 루프"
-    } else if k.contains("measurement") || k.contains("heimdall") {
+    } else if has_tok("measurement") || has_tok("observer") {
         "관측 수집기"
-    } else if k.contains("huginn") || k.contains("inventory") {
+    } else if has_tok("inventory") {
         "인벤토리 수집기"
-    } else if k.contains("muninn") || k.contains("ontology") {
+    } else if has_tok("ontology") {
         "온톨로지 저장소"
-    } else if k.contains("forseti") || k.contains("policy") {
+    } else if has_tok("policy") {
         "정책 심의 엔진"
-    } else if k.contains("saga") || k.contains("audit") {
+    } else if has_tok("audit") {
         "운영 이력"
-    } else if k.contains("mimir") {
-        "규칙 평가기"
-    } else if k.contains("thor") || k.contains("executor") {
+    } else if has_tok("executor") {
         "격리 실행기"
     } else {
         "FDAI 운영 시스템"
@@ -946,11 +1017,16 @@ pub fn human_action_ko(raw: &str) -> &'static str {
         "hil.timeout" => "승인 대기 만료",
         "hil.resumed" => "승인 후 작업 재개",
         "measurement.control_loop.v1" => "운영 상태 주기 측정",
+        "control_loop.t0_evaluate" => "T0 OPA 정책 규칙 평가",
         "control_loop.t1_evaluate" => "실시간 정책·규칙 평가",
         "control_loop.abstain" => "근거 보류(자동 조치 중단)",
         "control_loop.compliant" => "정책 준수 확인",
+        "analyzer.finding.detected" => "정책·이상 항목 탐지",
+        "inventory.observer.sync" => "인벤토리 동기화",
         "risk_gate.unified" => "위험 등급 심사",
         "rca.hypothesis" => "근본 원인 가설 도출",
+        _ if k.starts_with("observation_campaign.") => "정기 관측 캠페인",
+        _ if k.starts_with("analyzer.") => "정책·이상 항목 탐지",
         _ if k.starts_with("hil.") => "담당자 승인 절차 처리",
         _ if k.starts_with("measurement.") => "운영 상태 측정 기록",
         _ if k.starts_with("incident.") => "인시던트 대응 처리",
@@ -976,6 +1052,10 @@ pub fn human_rule_ko(raw: &str) -> String {
         "cache.zone-redundant" => "캐시 가용성 영역 이중화 기준".to_string(),
         "network.nsg.open-ssh" => "NSG 공용 SSH 포트 차단 기준".to_string(),
         "security.key-vault.public-access" => "Key Vault 공용 접근 차단 기준".to_string(),
+        "kubernetes.cluster.private-cluster" => "AKS 비공개 클러스터 구성 기준".to_string(),
+        "object-storage.private-endpoint.required" => "스토리지 프라이빗 엔드포인트 필수 기준".to_string(),
+        _ if normalized.contains("private-cluster") => "AKS 비공개 클러스터 구성 기준".to_string(),
+        _ if normalized.contains("private-endpoint") => "프라이빗 엔드포인트 필수 기준".to_string(),
         _ if normalized.contains("environment-tag") => "필수 environment 태그 기준".to_string(),
         _ if normalized.contains("managed-identity") => "관리 ID 할당 기준".to_string(),
         _ if normalized.contains("snapshot-policy") || normalized.contains("snapshot") => {
@@ -1320,6 +1400,9 @@ pub async fn fetch_chat_sessions_filtered(
             let unread = s.get("unread").and_then(Value::as_bool).unwrap_or(false);
             let starred = s.get("starred").and_then(Value::as_bool).unwrap_or(false);
             let category = s.get("category").and_then(Value::as_str).unwrap_or("");
+            if filter == "user" {
+                return false;
+            }
             if filter == "incidents" && category != "incidents" {
                 return false;
             }
@@ -1362,6 +1445,318 @@ pub async fn fetch_chat_sessions_filtered(
         "total_incidents": total_incidents,
         "sessions": filtered
     })
+}
+
+/// Hydrate persisted operational conversation turns from PostgreSQL for
+/// `operator_incident_projection` and `conversation_outbound_delivery` history items
+/// so clicking any session row in `/chat` or the global chat sidebar always renders its real content.
+pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -> Option<Value> {
+    let clean = session_id.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let q_id = pg_quote_literal(clean);
+
+    // 1. Incident projection session
+    let inc_sql = format!(
+        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+         COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
+         FROM operator_incident_projection \
+         WHERE correlation_id = {q_id} OR canonical_incident_number = {q_id} \
+         ORDER BY last_seq DESC LIMIT 1"
+    );
+    if let Ok(inc_res) = db.query_single_readonly(&inc_sql).await {
+        if let Some(row) = inc_res.rows.first() {
+            let corr = cell_str(row, 0);
+            let p_state = cell_str(row, 1);
+            let vertical = cell_str(row, 2);
+            let severity = cell_str(row, 3);
+            let inc_no = cell_str(row, 4);
+            let doc = cell_str(row, 5);
+            let target_res = extract_incident_target_resource(&doc);
+            let state_ko = human_state_ko(&p_state);
+            let vertical_ko = human_vertical_ko(&vertical);
+            let severity_ko = human_severity_ko(&severity);
+
+            let q_corr = pg_quote_literal(&corr);
+            let audit_sql = format!(
+                "SELECT seq, actor, action_kind, mode, entry_hash, \
+                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                 COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target', ''), \
+                 COALESCE(entry->>'rule_id', ''), \
+                 COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
+                 COALESCE(entry->>'severity', '') \
+                 FROM audit_log WHERE correlation_id = {q_corr} ORDER BY seq DESC LIMIT 5"
+            );
+            let audits = db
+                .query_single_readonly(&audit_sql)
+                .await
+                .map(|r| r.rows)
+                .unwrap_or_default();
+            let recorded_at = audits
+                .first()
+                .map(|r| cell_str(r, 5))
+                .unwrap_or_default();
+            let recorded_at_kst = format_iso_utc_to_kst(&recorded_at);
+
+            let title = if target_res.is_empty() {
+                format!("{inc_no} · {vertical_ko}")
+            } else {
+                format!("{inc_no} · {target_res}")
+            };
+            let user_msg = if target_res.is_empty() {
+                format!("{inc_no} 인시던트({vertical_ko} · 심각도 {severity_ko} · {state_ko})의 현황과 연관 감사 이력을 요약해 줘.")
+            } else {
+                format!("{target_res} 대상 {inc_no} 인시던트({vertical_ko} · 심각도 {severity_ko} · {state_ko})의 현황과 연관 감사 이력을 요약해 줘.")
+            };
+
+            let mut md = format!(
+                "### {title} 실측 현황\n\n\
+                 | 항목 | 실측 값 |\n\
+                 | --- | --- |\n\
+                 | 인시던트 번호 | `{inc_no}` |\n\
+                 | 대상 리소스 | `{}` |\n\
+                 | 영역 · 심각도 | {vertical_ko} · {severity_ko} |\n\
+                 | 현재 상태 | **{state_ko}** |\n\
+                 | 상관 ID | `{corr}` |\n",
+                if target_res.is_empty() {
+                    "미지정"
+                } else {
+                    target_res.as_str()
+                }
+            );
+            if !audits.is_empty() {
+                md.push_str("\n#### 연관 감사 이력\n");
+                for a in &audits {
+                    let seq = cell_i64(a, 0).unwrap_or(0);
+                    let ts_kst = format_iso_utc_to_kst(&cell_str(a, 5));
+                    let sent = build_audit_event_sentence(
+                        &cell_str(a, 1),
+                        &cell_str(a, 2),
+                        &cell_str(a, 6),
+                        &cell_str(a, 7),
+                        &cell_str(a, 8),
+                        &cell_str(a, 9),
+                        &cell_str(a, 3),
+                    );
+                    md.push_str(&format!("- **#{seq}** ({ts_kst}): {sent}\n"));
+                }
+            } else {
+                md.push_str("\n- 이 상관 ID로 연결된 추가 감사 로그는 현재 기록되어 있지 않습니다.\n");
+            }
+            md.push_str("\n> 참고: AI 채팅은 조회 전용으로 동작하며, 변경 조치는 7대 안전장치 검증 후 승인 대기열(`/operations/hil-queue`)에서만 실행됩니다.");
+
+            let turn = json!({
+                "session_id": corr,
+                "turn_index": 0,
+                "request_id": format!("db-inc-{corr}"),
+                "user_message": user_msg,
+                "assistant_answer": md,
+                "context": format!("인시던트 · {inc_no}"),
+                "selected_node": if target_res.is_empty() { "active-scope".to_string() } else { target_res.clone() },
+                "mode": "operator",
+                "tier": "t1",
+                "measurement_status": "measured",
+                "source": "postgres-direct",
+                "policy_guard": "read_only_enforced",
+                "model": "postgres-direct-readonly",
+                "elapsed_ms": 1,
+                "recorded_at": recorded_at,
+                "recorded_at_kst": recorded_at_kst,
+                "trajectory": [
+                    {
+                        "step": 1,
+                        "total": 2,
+                        "phase": "ontology_query",
+                        "title": "인시던트 운영 원장 복원",
+                        "status": "done",
+                        "duration_ms": 1,
+                        "summary": format!("{inc_no} ({vertical_ko} · 심각도 {severity_ko} · {state_ko}) 실측 레코드 조회")
+                    },
+                    {
+                        "step": 2,
+                        "total": 2,
+                        "phase": "policy_audit",
+                        "title": "연관 감사 이력 대조",
+                        "status": "done",
+                        "duration_ms": 1,
+                        "summary": format!("연관 감사 로그 {}건 확인", audits.len())
+                    }
+                ],
+                "citations": [
+                    {
+                        "id": 1,
+                        "title": format!("인시던트 상세 · {inc_no}"),
+                        "tag": "인시던트",
+                        "panel_id": "incidents",
+                        "item_id": corr,
+                        "href": format!("/operations/incidents?item={corr}")
+                    },
+                    {
+                        "id": 2,
+                        "title": "연관 운영 이력 타임라인",
+                        "tag": "운영 이력",
+                        "panel_id": "audit",
+                        "item_id": corr,
+                        "href": format!("/evidence/audit?item={corr}")
+                    }
+                ],
+                "proposal_draft": null,
+                "followups": [
+                    format!("{inc_no} 인시던트의 영향 범위와 관련 리소스 계통을 분석해 줘"),
+                    "/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 확인해 줘",
+                    "/trace 최근 운영 이력과 발동된 정책 규칙을 요약해 줘"
+                ]
+            });
+
+            return Some(json!({
+                "found": true,
+                "session_id": corr,
+                "title": title,
+                "context": format!("인시던트 · {inc_no}"),
+                "selected_node": if target_res.is_empty() { "active-scope".to_string() } else { target_res },
+                "updated_at": recorded_at,
+                "updated_at_kst": recorded_at_kst,
+                "turns": [turn]
+            }));
+        }
+    }
+
+    // 2. Outbound conversation delivery session
+    let deliv_sql = format!(
+        "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
+         COALESCE(response->>'summary', ''), COALESCE(response::text, ''), COALESCE(scope_ref, ''), \
+         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM conversation_outbound_delivery \
+         WHERE delivery_id = {q_id} OR conversation_id = {q_id} \
+         ORDER BY created_at DESC LIMIT 1"
+    );
+    if let Ok(d_res) = db.query_single_readonly(&deliv_sql).await {
+        if let Some(row) = d_res.rows.first() {
+            let delivery_id = cell_str(row, 0);
+            let conversation_id = cell_str(row, 1);
+            let channel_kind = cell_str(row, 2);
+            let state = cell_str(row, 3);
+            let summary = cell_str(row, 4);
+            let resp_raw = cell_str(row, 5);
+            let scope_ref = cell_str(row, 6);
+            let created_at = cell_str(row, 7);
+
+            let channel_ko = human_channel_ko(&channel_kind);
+            let state_ko = human_state_ko(&state);
+            let created_at_kst = format_iso_utc_to_kst(&created_at);
+            let conv_label = if conversation_id.is_empty() {
+                delivery_id.clone()
+            } else {
+                conversation_id.clone()
+            };
+
+            let parsed_resp: Option<Value> = serde_json::from_str(&resp_raw).ok();
+            let body_detail = parsed_resp
+                .as_ref()
+                .and_then(|v| {
+                    v.get("answer")
+                        .or_else(|| v.get("reply"))
+                        .or_else(|| v.get("message"))
+                        .or_else(|| v.get("detail"))
+                        .or_else(|| v.get("summary"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                })
+                .unwrap_or_else(|| {
+                    if summary.is_empty() || summary.eq_ignore_ascii_case("Operational posture notification delivered") {
+                        format!("{channel_ko} 채널로 운영 상태 안내가 **{state_ko}** 상태로 기록되었습니다.")
+                    } else {
+                        summary.clone()
+                    }
+                });
+
+            let title = if summary.is_empty() || summary.eq_ignore_ascii_case("Operational posture notification delivered") {
+                format!("{channel_ko} · 운영 안내 ({created_at_kst})")
+            } else {
+                format!("{channel_ko} · {summary}")
+            };
+            let user_msg = format!("{channel_ko} 운영 안내({conv_label})의 전달 상태와 기록 내용을 확인해 줘.");
+            let md = format!(
+                "### {channel_ko} 운영 안내 전달 기록\n\n\
+                 | 항목 | 실측 기록 |\n\
+                 | --- | --- |\n\
+                 | 전달 ID | `{delivery_id}` |\n\
+                 | 채널 · 상태 | {channel_ko} · **{state_ko}** |\n\
+                 | 조회 범위 | `{}` |\n\
+                 | 기록 시각 (KST) | {created_at_kst} |\n\n\
+                 #### 기록된 안내 내용\n\
+                 {body_detail}\n\n\
+                 > 참고: 로컬 PostgreSQL `conversation_outbound_delivery` 원장에 저장된 실제 전달 기록입니다.",
+                if scope_ref.is_empty() {
+                    "전체 관측 범위"
+                } else {
+                    scope_ref.as_str()
+                }
+            );
+
+            let turn = json!({
+                "session_id": delivery_id,
+                "turn_index": 0,
+                "request_id": format!("db-deliv-{delivery_id}"),
+                "user_message": user_msg,
+                "assistant_answer": md,
+                "context": format!("대화 전달 · {channel_ko}"),
+                "selected_node": if scope_ref.is_empty() { "active-scope".to_string() } else { scope_ref.clone() },
+                "mode": "operator",
+                "tier": "t1",
+                "measurement_status": "measured",
+                "source": "postgres-direct",
+                "policy_guard": "read_only_enforced",
+                "model": "postgres-direct-readonly",
+                "elapsed_ms": 1,
+                "recorded_at": created_at,
+                "recorded_at_kst": created_at_kst,
+                "trajectory": [
+                    {
+                        "step": 1,
+                        "total": 1,
+                        "phase": "policy_audit",
+                        "title": "대화 전달 원장 복원",
+                        "status": "done",
+                        "duration_ms": 1,
+                        "summary": format!("{channel_ko} 전달 기록({delivery_id}) · 상태 {state_ko} 확인")
+                    }
+                ],
+                "citations": [
+                    {
+                        "id": 1,
+                        "title": format!("운영 안내 전달 기록 · {delivery_id}"),
+                        "tag": "운영 이력",
+                        "panel_id": "audit",
+                        "item_id": delivery_id,
+                        "href": "/evidence/audit"
+                    }
+                ],
+                "proposal_draft": null,
+                "followups": [
+                    "/risks 현재 진행 중인 인시던트와 우선 리스크 요약해 줘",
+                    "/ontology 현재 관측 중인 리소스 분포와 연결 관계를 요약해 줘",
+                    "/trace 최근 운영 이력과 정책 활동을 정리해 줘"
+                ]
+            });
+
+            return Some(json!({
+                "found": true,
+                "session_id": delivery_id,
+                "title": title,
+                "context": format!("대화 전달 · {channel_ko}"),
+                "selected_node": if scope_ref.is_empty() { "active-scope".to_string() } else { scope_ref },
+                "updated_at": created_at,
+                "updated_at_kst": created_at_kst,
+                "turns": [turn]
+            }));
+        }
+    }
+
+    None
 }
 
 pub async fn fetch_chat_context(db: &DbHandle) -> Value {
@@ -1851,21 +2246,234 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     })
 }
 
+/// Load the complete finite ontology catalog observed in PostgreSQL at one snapshot
+/// (all observed resource types, resource groups, locations, link types, total count).
+/// Reuses the in-memory `CHAT_SNAPSHOT_CACHE` when fresh (<60s) for sub-millisecond lookups.
+pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapshot> {
+    if let Some(cached) = chat_snapshot_cache()
+        .read()
+        .await
+        .as_ref()
+        .filter(|c| c.cached_at.elapsed() < CHAT_SNAPSHOT_TTL)
+        .cloned()
+    {
+        let total_resources: i64 = cached.resource_type_counts.iter().map(|(_, c)| *c).sum();
+        let observed_resource_groups: Vec<String> = cached
+            .observed_resource_groups
+            .iter()
+            .map(|rg| rg.name.clone())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let observed_locations: Vec<String> = cached
+            .location_counts
+            .iter()
+            .map(|(loc, _)| loc.clone())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let observed_rule_ids: Vec<String> = cached
+            .observed_rules
+            .iter()
+            .map(|r| r.rule_id.clone())
+            .take(80)
+            .collect();
+        return Some(CatalogSnapshot {
+            snapshot_kst: cached.snapshot_kst,
+            total_resources,
+            observed_resource_types: cached.resource_type_counts,
+            observed_resource_groups,
+            observed_locations,
+            observed_link_types: cached.cached_link_types,
+            observed_rule_ids,
+        });
+    }
+
+    let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
+                        FROM ontology_resource WHERE object_type = 'Resource' GROUP BY 2 \
+                        UNION ALL \
+                        SELECT 'loc' AS kind, COALESCE(NULLIF(trim(properties->>'location'), ''), 'global') AS label, count(*) AS cnt \
+                        FROM ontology_resource WHERE object_type = 'Resource' GROUP BY 2 \
+                        UNION ALL \
+                        SELECT 'rg' AS kind, COALESCE(NULLIF(trim(properties->>'name'), ''), split_part(id, '/', 3)) AS label, 1 AS cnt \
+                        FROM ontology_resource WHERE object_type = 'Resource' \
+                          AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = '')) \
+                        UNION ALL \
+                        SELECT 'link' AS kind, link_type AS label, count(*) AS cnt \
+                        FROM ontology_link GROUP BY 2";
+    let ts_sql = "SELECT count(*), COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), '') \
+                  FROM ontology_resource WHERE object_type = 'Resource'";
+    let (cat_res, ts_res) = tokio::join!(
+        db.query_single_readonly(type_loc_sql),
+        db.query_single_readonly(ts_sql),
+    );
+    let Ok(cat_tbl) = cat_res else {
+        return None;
+    };
+    let mut observed_resource_types: Vec<(String, i64)> = Vec::new();
+    let mut observed_locations: Vec<String> = Vec::new();
+    let mut observed_resource_groups: Vec<String> = Vec::new();
+    let mut observed_link_types: Vec<String> = Vec::new();
+    for row in &cat_tbl.rows {
+        let kind = cell_str(row, 0);
+        let label = cell_str(row, 1);
+        let cnt = cell_i64(row, 2).unwrap_or(0);
+        if label.trim().is_empty() {
+            continue;
+        }
+        match kind.as_str() {
+            "type" => observed_resource_types.push((label, cnt)),
+            "loc" => {
+                if !observed_locations.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                    observed_locations.push(label);
+                }
+            }
+            "rg" => {
+                if !observed_resource_groups.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                    observed_resource_groups.push(label);
+                }
+            }
+            "link" => {
+                if !observed_link_types.iter().any(|x| x.eq_ignore_ascii_case(&label)) {
+                    observed_link_types.push(label);
+                }
+            }
+            _ => {}
+        }
+    }
+    observed_resource_types.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    observed_resource_groups.sort();
+    observed_locations.sort();
+    let (total_resources, snap_utc) = ts_res
+        .ok()
+        .and_then(|r| r.rows.first().cloned())
+        .map(|row| (cell_i64(&row, 0).unwrap_or(0), cell_str(&row, 1)))
+        .unwrap_or_else(|| {
+            let sum: i64 = observed_resource_types.iter().map(|(_, c)| *c).sum();
+            (sum, String::new())
+        });
+    let snapshot_kst = if snap_utc.is_empty() {
+        String::from("현재 실측 스냅샷")
+    } else {
+        format_iso_utc_to_kst(&snap_utc)
+    };
+    Some(CatalogSnapshot {
+        snapshot_kst,
+        total_resources,
+        observed_resource_types,
+        observed_resource_groups,
+        observed_locations,
+        observed_link_types,
+        observed_rule_ids: Vec::new(),
+    })
+}
+
 pub async fn query_chat_evidence(
     db: &DbHandle,
     prompt: &str,
     selected_node: &str,
+) -> Option<ChatDbEvidence> {
+    query_chat_evidence_with_form(db, prompt, selected_node, None).await
+}
+
+pub async fn query_chat_evidence_with_form(
+    db: &DbHandle,
+    prompt: &str,
+    selected_node: &str,
+    semantic_form: Option<&SemanticQuestionForm>,
 ) -> Option<ChatDbEvidence> {
     let rg_prompt = is_resource_group_prompt(prompt);
     let inv_prompt = is_inventory_summary_prompt(prompt);
     let state_prompt = is_resource_state_prompt(prompt);
     let change_prompt = is_change_or_freshness_prompt(prompt);
     let rag_prompt = is_governance_rag_prompt(prompt);
-    let keywords = extract_query_keywords(prompt, selected_node);
+    let mut keywords = extract_query_keywords(prompt, selected_node);
+    if let Some(form) = semantic_form {
+        for tok in form
+            .requested_concepts
+            .iter()
+            .chain(form.matched_catalog_types.iter())
+            .chain(form.target_name_fragments.iter())
+        {
+            let low = tok.trim().to_ascii_lowercase();
+            if low.len() >= 2 && !keywords.iter().any(|k| k == &low) && keywords.len() < 8 {
+                keywords.push(low);
+            }
+        }
+    }
+
+    let form_verified_absence = semantic_form.is_some_and(|f| {
+        !f.absent_catalog_types.is_empty()
+            && f.matched_catalog_types.is_empty()
+            && f.target_name_fragments.is_empty()
+            && f.target_resource_groups.is_empty()
+            && !f.needs_inference
+            && !f.needs_forecast
+    });
+    let deep_ontology_mode = semantic_form.is_some_and(|f| f.needs_inference || f.needs_forecast);
 
     // Stage 1: Snapshot, resource-group/type/state/freshness inventory & resource/incident lookup
     let t1 = Instant::now();
-    let res_where = if keywords.is_empty() {
+    let res_where = if form_verified_absence {
+        // Guaranteed 0 direct matches for absent requested concepts; never substitute unrelated resources
+        String::from("WHERE 1 = 0")
+    } else if let Some(form) = semantic_form.filter(|f| {
+        !f.matched_catalog_types.is_empty()
+            || !f.target_resource_groups.is_empty()
+            || !f.target_locations.is_empty()
+            || !f.target_name_fragments.is_empty()
+    }) {
+        let mut clauses: Vec<String> = vec![String::from("object_type = 'Resource'")];
+        if !form.matched_catalog_types.is_empty() {
+            let quoted: Vec<String> = form
+                .matched_catalog_types
+                .iter()
+                .map(|t| pg_quote_literal(t))
+                .collect();
+            clauses.push(format!(
+                "COALESCE(properties->>'type', '') IN ({})",
+                quoted.join(", ")
+            ));
+        }
+        if !form.target_resource_groups.is_empty() {
+            let rg_conds: Vec<String> = form
+                .target_resource_groups
+                .iter()
+                .map(|rg| {
+                    format!(
+                        "lower(split_part(id, '/', 3)) = lower({})",
+                        pg_quote_literal(rg)
+                    )
+                })
+                .collect();
+            clauses.push(format!("({})", rg_conds.join(" OR ")));
+        }
+        if !form.target_locations.is_empty() {
+            let loc_conds: Vec<String> = form
+                .target_locations
+                .iter()
+                .map(|loc| {
+                    format!(
+                        "lower(COALESCE(properties->>'location', '')) = lower({})",
+                        pg_quote_literal(loc)
+                    )
+                })
+                .collect();
+            clauses.push(format!("({})", loc_conds.join(" OR ")));
+        }
+        if !form.target_name_fragments.is_empty() {
+            let frag_conds: Vec<String> = form
+                .target_name_fragments
+                .iter()
+                .map(|frag| {
+                    let pat = quote_like_contains(frag);
+                    format!(
+                        "(id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name', '') ILIKE {pat} ESCAPE '\\')"
+                    )
+                })
+                .collect();
+            clauses.push(format!("({})", frag_conds.join(" OR ")));
+        }
+        format!("WHERE {}", clauses.join(" AND "))
+    } else if keywords.is_empty() {
         String::from("WHERE object_type = 'Resource'")
     } else {
         let conds: Vec<String> = keywords
@@ -1894,6 +2502,7 @@ pub async fn query_chat_evidence(
     } else {
         String::from("(CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END)")
     };
+    let match_limit = if deep_ontology_mode { 16 } else { 10 };
     let match_res_sql = format!(
         "SELECT id, \
          CASE WHEN object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'resource-group' THEN 'ResourceGroup' ELSE object_type END, \
@@ -1902,7 +2511,7 @@ pub async fn query_chat_evidence(
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM ontology_resource {res_where} \
          ORDER BY {primary_rank_sql}, updated_at DESC \
-         LIMIT 6"
+         LIMIT {match_limit}"
     );
     let rg_inventory_sql = "WITH rg_entities AS ( \
                                 SELECT \
@@ -2013,7 +2622,8 @@ pub async fn query_chat_evidence(
                          (SELECT count(*) FROM knowledge_chunk), \
                          (SELECT count(*) FROM document_version WHERE active = true), \
                          (SELECT count(*) FROM catalog_search_generation_document), \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl')";
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl'), \
+                         (SELECT count(*) FROM ontology_link)";
     let recent_changes_sql = "SELECT split_part(id, '/', 3), \
                               COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
                               count(*), \
@@ -2089,10 +2699,11 @@ pub async fn query_chat_evidence(
     let document_versions_total = cell_i64(cr, 21).unwrap_or(0);
     let catalog_documents_total = cell_i64(cr, 22).unwrap_or(0);
     let framework_controls_total = cell_i64(cr, 23).unwrap_or(0);
+    let links_count_fingerprint = cell_i64(cr, 24).unwrap_or(0);
 
-    // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/doc change)
+    // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/link/doc change)
     let snap_fingerprint = format!(
-        "{resources_total}|{newest_resource_updated_at}|{knowledge_chunks_total}|{document_versions_total}|{catalog_documents_total}|{rules_total}"
+        "{resources_total}|{newest_resource_updated_at}|{knowledge_chunks_total}|{document_versions_total}|{catalog_documents_total}|{rules_total}|{links_count_fingerprint}"
     );
     let cached_hit: Option<CachedChatSnapshot> = {
         let guard = chat_snapshot_cache().read().await;
@@ -2123,16 +2734,28 @@ pub async fn query_chat_evidence(
             .collect()
     };
 
+    let links_meta_sql = "SELECT count(*), count(DISTINCT link_type), \
+                          count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
+                                              OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
+                          FROM ontology_link";
     let snapshot = if let Some(hit) = cached_hit {
         hit
     } else {
-        let (rg_q, type_loc_q, state_wl_q, rules_q, rag_unified_q) = tokio::join!(
+        let (rg_q, type_loc_q, state_wl_q, rules_q, rag_unified_q, links_cnt_q) = tokio::join!(
             db.query_single_readonly(rg_inventory_sql),
             db.query_single_readonly(type_loc_sql),
             db.query_single_readonly(state_and_workloads_sql),
             db.query_single_readonly(rules_sql),
             db.query_single_readonly(rag_unified_sql),
+            db.query_single_readonly(links_meta_sql),
         );
+        let lmr = links_cnt_q
+            .ok()
+            .and_then(|r| r.rows.into_iter().next())
+            .unwrap_or_default();
+        let links_total = cell_i64(&lmr, 0).unwrap_or(0);
+        let distinct_link_types = cell_i64(&lmr, 1).unwrap_or(0);
+        let broken_links = cell_i64(&lmr, 2).unwrap_or(0);
         let observed_resource_groups: Vec<ChatResourceGroupRow> = rg_q
             .ok()
             .map(|r| {
@@ -2287,9 +2910,33 @@ pub async fn query_chat_evidence(
             })
             .unwrap_or_default();
 
+        let snap_kst = if !newest_resource_updated_at.is_empty() {
+            format_iso_utc_to_kst(&newest_resource_updated_at)
+        } else if !latest_audit_at.is_empty() {
+            format_iso_utc_to_kst(&latest_audit_at)
+        } else {
+            String::from("현재 실측 스냅샷")
+        };
+        let cached_link_types: Vec<String> = db
+            .query_single_readonly("SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80")
+            .await
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .map(|row| cell_str(row, 0))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let built = CachedChatSnapshot {
             fingerprint: snap_fingerprint,
             cached_at: Instant::now(),
+            snapshot_kst: snap_kst,
+            cached_link_types,
+            links_total,
+            distinct_link_types,
+            broken_links,
             observed_resource_groups,
             resource_type_counts,
             location_counts,
@@ -2304,6 +2951,9 @@ pub async fn query_chat_evidence(
         built
     };
 
+    let links_total = snapshot.links_total;
+    let distinct_link_types = snapshot.distinct_link_types;
+    let broken_links = snapshot.broken_links;
     let observed_resource_groups = snapshot.observed_resource_groups;
     let resource_type_counts = snapshot.resource_type_counts;
     let location_counts = snapshot.location_counts;
@@ -2526,7 +3176,15 @@ pub async fn query_chat_evidence(
         || (state_prompt && (!state_anomalies.is_empty() || !key_workload_states.is_empty()))
         || (change_prompt && (!recent_changes.is_empty() || !newest_resource_updated_at.is_empty()))
         || (!keywords.is_empty() && !matched_resources.is_empty());
-    if matched_resources.is_empty() {
+    // Only populate generic recent-resource samples when the user did NOT ask about a specific
+    // resource/keyword. Never substitute unrelated resources (e.g. avatar-worker-01) when a
+    // specific target such as `firewall` has 0 direct matches in ontology_resource.
+    if matched_resources.is_empty()
+        && !form_verified_absence
+        && keywords.is_empty()
+        && !rg_prompt
+        && !state_prompt
+    {
         let fallback_sql = format!(
             "SELECT id, \
              CASE WHEN object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'resource-group' THEN 'ResourceGroup' ELSE object_type END, \
@@ -2580,39 +3238,62 @@ pub async fn query_chat_evidence(
     let incidents_total = i64::try_from(incidents.len()).unwrap_or(0);
     let step1_ms = u64::try_from(t1.elapsed().as_millis()).unwrap_or(1).max(1);
 
-    // Stage 2: Ontology links & active Rule/PolicyArtifact lookup
+    // Stage 2 + Stage 3 DB queries run concurrently (Stage 3 has no dependency on Stage 2)
     let t2 = Instant::now();
+    let links_limit = if deep_ontology_mode { 20 } else { 8 };
     let links_sql = if !matched_resources.is_empty() {
         let quoted_ids: Vec<String> = matched_resources
             .iter()
-            .take(5)
+            .take(if deep_ontology_mode { 12 } else { 5 })
             .map(|r| pg_quote_literal(&r.id))
             .collect();
         let in_list = quoted_ids.join(", ");
         format!(
             "SELECT link_type, from_id, to_id FROM ontology_link \
              WHERE from_id IN ({in_list}) OR to_id IN ({in_list}) \
-             ORDER BY created_at DESC LIMIT 8"
+             ORDER BY created_at DESC LIMIT {links_limit}"
         )
+    } else if form_verified_absence {
+        String::from("SELECT link_type, from_id, to_id FROM ontology_link WHERE 1 = 0")
     } else {
-        "SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT 6"
-            .to_string()
+        format!("SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT {links_limit}")
     };
-    let links_meta_sql = "SELECT count(*), count(DISTINCT link_type), \
-                          count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
-                                              OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
-                          FROM ontology_link";
-    let (links_cnt_q, links_q) = tokio::join!(
-        db.query_single_readonly(links_meta_sql),
+    let recent_audit_sql = "SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), \
+                            entry_hash, \
+                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                            COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target', entry->>'resource_type', ''), \
+                            COALESCE(entry->>'rule_id', ''), \
+                            COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
+                            COALESCE(entry->>'severity', '') \
+                            FROM audit_log ORDER BY seq DESC LIMIT 5";
+    let code_sec_sql = "SELECT key, value::text, \
+                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+                        AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
+    let want_code_sec = is_security_prompt(prompt)
+        || prompt.to_ascii_lowercase().contains("cve")
+        || prompt.to_ascii_lowercase().contains("sarif")
+        || prompt.to_ascii_lowercase().contains("package")
+        || prompt.contains("취약")
+        || prompt.contains("패치");
+
+    let (links_q, (recent_audit_q, code_sec_q, audit_query_ms)) = tokio::join!(
         db.query_single_readonly(&links_sql),
+        async {
+            let t3_q = Instant::now();
+            let (ra, cs) = if want_code_sec {
+                let (ra, cs) = tokio::join!(
+                    db.query_single_readonly(recent_audit_sql),
+                    db.query_single_readonly(code_sec_sql),
+                );
+                (ra, cs.ok())
+            } else {
+                (db.query_single_readonly(recent_audit_sql).await, None)
+            };
+            let q_ms = u64::try_from(t3_q.elapsed().as_millis()).unwrap_or(1).max(1);
+            (ra, cs, q_ms)
+        },
     );
-    let lmr = links_cnt_q
-        .ok()
-        .and_then(|r| r.rows.into_iter().next())
-        .unwrap_or_default();
-    let links_total = cell_i64(&lmr, 0).unwrap_or(0);
-    let distinct_link_types = cell_i64(&lmr, 1).unwrap_or(0);
-    let broken_links = cell_i64(&lmr, 2).unwrap_or(0);
 
     let mut matched_links: Vec<ChatLinkRow> = links_q
         .ok()
@@ -2677,37 +3358,8 @@ pub async fn query_chat_evidence(
     };
     let step2_ms = u64::try_from(t2.elapsed().as_millis()).unwrap_or(1).max(1);
 
-    // Stage 3: Audit log & conditional code security (RAG rows already served from fingerprint-validated snapshot cache!)
+    // Stage 3: Post-process concurrently fetched audit & code-security rows
     let t3 = Instant::now();
-    let recent_audit_sql = "SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), \
-                            entry_hash, \
-                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                            COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target', entry->>'resource_type', ''), \
-                            COALESCE(entry->>'rule_id', ''), \
-                            COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
-                            COALESCE(entry->>'severity', '') \
-                            FROM audit_log ORDER BY seq DESC LIMIT 5";
-    let code_sec_sql = "SELECT key, value::text, \
-                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                        FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
-                        AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
-    let want_code_sec = is_security_prompt(prompt)
-        || prompt.to_ascii_lowercase().contains("cve")
-        || prompt.to_ascii_lowercase().contains("sarif")
-        || prompt.to_ascii_lowercase().contains("package")
-        || prompt.contains("취약")
-        || prompt.contains("패치");
-
-    let (recent_audit_q, code_sec_q) = if want_code_sec {
-        let (ra, cs) = tokio::join!(
-            db.query_single_readonly(recent_audit_sql),
-            db.query_single_readonly(code_sec_sql),
-        );
-        (ra, cs.ok())
-    } else {
-        (db.query_single_readonly(recent_audit_sql).await, None)
-    };
-
     let recent_audits: Vec<ChatAuditRow> = recent_audit_q
         .ok()
         .map(|r| {
@@ -2956,7 +3608,9 @@ pub async fn query_chat_evidence(
         .filter(|d| seen_rag_ids.insert(format!("{}:{}", d.source_table, d.doc_id)))
         .take(6)
         .collect();
-    let step3_ms = u64::try_from(t3.elapsed().as_millis()).unwrap_or(1).max(1);
+    let step3_ms = audit_query_ms
+        .saturating_add(u64::try_from(t3.elapsed().as_millis()).unwrap_or(0))
+        .max(1);
 
     let conn_label = connectivity_pct(connected_nodes, resources_total)
         .map(|p| format!("{p:.1}%"))

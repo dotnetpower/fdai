@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Bragi (Narrator)"><path d="M4 5.2h16v9.4H9l-4 3v-3H4Z"/><path d="M11 8v4.4"/><circle cx="9.6" cy="12.6" r="1.1"/><path d="M11 8l3-.7v3.9"/><circle cx="12.6" cy="11.6" r="1.1"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Bragi (Narrator)">
+  <defs>
+    <linearGradient id="ag-bragi-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-bragi-slate)">
+    <path d="M5.5 4.75V12.75A6.5 6.5 0 0 0 18.5 12.75V4.75"/>
+    <path d="M5.5 7.75H18.5"/>
+    <path d="M8.75 7.75V15"/>
+    <path d="M15.25 7.75V15"/>
+  </g>
+  <path d="M12 7.75V19.25" stroke="#1f7a72"/>
+</svg>

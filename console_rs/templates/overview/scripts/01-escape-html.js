@@ -1037,13 +1037,29 @@
         }
       }
 
+      let lastResInspectorOpenAt = 0;
+
       function openResourceInspectorFloat(triggerEl) {
         const aside = document.getElementById("ovResInspector");
         if (!aside) return;
+        lastResInspectorOpenAt = Date.now();
         if (typeof window.fdaiOpenInlineInspector === "function") {
           window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined);
         }
       }
+
+      document.addEventListener("click", (ev) => {
+        if (!(ev.target instanceof Element)) return;
+        const aside = document.getElementById("ovResInspector");
+        if (!aside || !aside.classList.contains("is-float-open") || aside.classList.contains("is-pin-docked")) return;
+        if (Date.now() - lastResInspectorOpenAt < 80) return;
+        if (ev.target.closest("#ovResInspector, [data-res-select], [data-res-row-id], [data-float-open-target], .cs-float-reopen-btn, #fdaiDrawerBackdrop, #fdaiFloatDrawer, #fdaiChatSidebar")) {
+          return;
+        }
+        if (typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.fdaiCloseFloatingDrawer(false);
+        }
+      });
 
       document.getElementById("ovResourceWorkbench")?.addEventListener("click", (ev) => {
         const btn = ev.target?.closest?.("[data-res-select]");

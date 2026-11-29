@@ -649,7 +649,27 @@
       let lastLiveResUrlReconcileKey = "";
 
       function applyLiveResources(data) {
-        const items = Array.isArray(data.resources) ? data.resources : (Array.isArray(data.items) ? data.items : []);
+        const rawItems = (Array.isArray(data.items) && data.items.length)
+          ? data.items
+          : (Array.isArray(data.resources) ? data.resources : []);
+        const items = rawItems.map((r) => {
+          if (!r || typeof r !== "object") return r;
+          if (r.icon && r.axes && r.sub) return r;
+          const rg = r.rg || r.resource_group || "";
+          const sub = r.sub || rg || "";
+          const stRaw = String(r.status || "").toLowerCase();
+          const normStatus = (stRaw === "live" || stRaw === "sre" || stRaw === "sec" || stRaw === "delayed" || stRaw === "uncollected")
+            ? stRaw
+            : (stRaw.includes("fail") || stRaw.includes("error") || stRaw.includes("degrad") ? "sre" : (stRaw ? "live" : "uncollected"));
+          const statusLabel = r.statusLabel || (normStatus === "sre" ? "SRE 주의" : normStatus === "uncollected" ? "상태 미수집" : "정상 관측");
+          return Object.assign({}, r, {
+            rg,
+            sub,
+            status: normStatus,
+            statusLabel,
+            tone: r.tone || (normStatus === "sre" ? "tone-sre" : normStatus === "live" ? "tone-live" : "tone-neutral"),
+          });
+        });
         liveResState.active = true;
         liveResState.items = items;
         liveResState.totalCount = typeof data.total_count === "number" ? data.total_count : items.length;

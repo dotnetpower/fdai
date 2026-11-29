@@ -86,8 +86,10 @@
       var scopeLabel = hzShortSub(repState.scope);
       var cleanTitle = hzClean(String(rep.title || "FDAI 자율 운영 현황 보고서").replace(/경영진\s*/g, ""));
       var cleanCat = hzClean(String(rep.category || "종합 운영 요약").replace(/경영진\s*/g, ""));
-      var reportDocCode = "RPT-" + String(rep.id || "EXEC").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) + "-" + String(repState.win || "7d").toUpperCase();
-      var modeEditionCode = meta.export_mode === "live" ? "FDAI RESEARCH BRIEF  ·  LIVE" : "FDAI RESEARCH BRIEF  ·  SAMPLE";
+      var reportDocCode = "RPT-" + (pdfVariant === "detailed" ? "DTL-" : "EXC-") + String(rep.id || "EXEC").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) + "-" + String(repState.win || "7d").toUpperCase();
+      var modeEditionCode = pdfVariant === "detailed"
+        ? (meta.export_mode === "live" ? "FDAI DETAILED REPORT  ·  LIVE" : "FDAI DETAILED REPORT  ·  SAMPLE")
+        : (meta.export_mode === "live" ? "FDAI EXECUTIVE SUMMARY  ·  LIVE" : "FDAI EXECUTIVE SUMMARY  ·  SAMPLE");
       var modeBadgeKo = meta.export_mode === "live" ? "실제 운영 기준 · LIVE" : "시연용 예시 · SAMPLE";
       var secNo = 0;
       var figNo = 0;
@@ -278,8 +280,8 @@
         canvases.push(cv);
         ctx = c;
 
-        /* Gartner Monochrome Double Editorial Running Header (zero colored top accent bars) */
-        drawDoubleRule(ctx, M, 52, W - M, BRAND.ruleDark, BRAND.ruleMid);
+        /* Clean Single-Rule Editorial Running Header (zero duplicate/colored top bars) */
+        drawHLine(ctx, M, 52, W - M, BRAND.ruleDark, 1.2);
         ctx.fillStyle = BRAND.ink;
         ctx.font = "700 12.5px " + FONT_SANS;
         var brandW = drawTrackedText(ctx, "FDAI", M, 65, 1.4);
@@ -325,7 +327,7 @@
           ctx.fillText(subRight, W - M - sw, y + 8);
         }
         y += 32;
-        drawDoubleRule(ctx, M, y, W - M, BRAND.ruleDark, BRAND.ruleMid);
+        drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);
         y += 14;
         if (leadInsight) {
           ctx.fillStyle = BRAND.muted;
@@ -421,7 +423,10 @@
         var innerCW = CW - 48;
         c.fillStyle = "#94A3B8";
         c.font = "700 12.5px " + FONT_SANS;
-        drawTrackedText(c, "OPERATIONS ASSURANCE BRIEF   ·   " + cleanCat, innerX, ty, 1.6);
+        var coverTrackLabel = pdfVariant === "detailed"
+          ? "FDAI DETAILED OPERATIONAL REPORT  ·  상세 운영 · 거버넌스 보고서"
+          : "FDAI EXECUTIVE SUMMARY  ·  운영 현황 요약 보고서";
+        drawTrackedText(c, coverTrackLabel, innerX, ty, 1.4);
         ty += 32;
 
         c.fillStyle = "#F8FAFC";
@@ -503,6 +508,14 @@
           desc: "영역별 점검 결과 분해, 미수집 항목 보완 안내 및 SHA-256 문서 위변조 확인 코드",
           page: "P.0" + (tocEntries.length + 2)
         });
+        if (pdfVariant === "detailed") {
+          tocEntries.push({
+            no: String(tocEntries.length + 1).padStart(2, "0"),
+            title: "문제 리소스 상세 · 모니터링 자산 · 판테온 활동 · FDAI 원칙 증명",
+            desc: "장애·코드 보안·승인 대기·이상 탐지 전체, Azure 자산 분포, 관측 커버리지 및 보관 정책",
+            page: "P.0" + (tocEntries.length + 2) + "+"
+          });
+        }
 
         tocEntries.forEach(function (te, ti) {
           c.fillStyle = "#94A3B8";
@@ -526,6 +539,16 @@
             drawHLine(c, innerX, tocY - 12, innerX + innerCW, "rgba(226, 232, 240, 0.12)", 0.8);
           }
         });
+
+        /* Detailed Cover: 5-Principle FDAI Constitutional Strip */
+        if (pdfVariant === "detailed") {
+          var pBarY = 1344;
+          drawHLine(c, innerX, pBarY, innerX + innerCW, "rgba(226, 232, 240, 0.22)", 0.8);
+          c.fillStyle = "#CBD5E1";
+          c.font = "600 12px " + FONT_SANS;
+          var pText = "Intent & Ontology-Grounded  ·  Deterministic-First  ·  Safely Autonomous  ·  Effect-Verified  ·  Zero-Substitution";
+          c.fillText(pText, innerX, pBarY + 18);
+        }
 
         /* Zone 4: Publication Metadata Table (Full-year timestamps, 4 balanced columns) */
         var my = 1410;
@@ -634,10 +657,9 @@
       if (scorecards.length > 0) {
         drawSectionHeading("4대 운영 영역 실측 현황", "실측 비율 지표만 막대 표기 · 미측정 항목 0 대체 금지", 280);
         var halfW = Math.floor(CW / 2);
-        drawHLine(ctx, M, y, W - M, BRAND.ruleMid, 0.8);
         for (var si = 0; si < scorecards.length; si += 2) {
           var pairSc = scorecards.slice(si, si + 2);
-          var cellH = 152;
+          var cellH = 148;
           ensureSpace(cellH + 14);
           pairSc.forEach(function (sc, pi) {
             var sx = M + pi * halfW;
@@ -645,34 +667,36 @@
             var innerW = halfW - padX - (pi === 0 ? 28 : 0);
             var pal = tonePal(sc.tone);
             if (pi === 1) {
-              drawVLine(ctx, sx, y + 16, y + cellH - 16, BRAND.ruleLight, 0.8);
+              drawVLine(ctx, sx, y + 14, y + cellH - 14, BRAND.ruleLight, 0.8);
             }
 
             /* Crisp square dot + area label + scope */
             ctx.fillStyle = pal.bar;
-            ctx.fillRect(sx + padX, y + 23, 7, 7);
+            ctx.fillRect(sx + padX, y + 21, 7, 7);
             ctx.fillStyle = BRAND.muted;
             ctx.font = "700 13.5px " + FONT_SANS;
-            ctx.fillText(sc.area || "", sx + padX + 15, y + 18);
+            ctx.fillText(sc.area || "", sx + padX + 15, y + 16);
 
             var sl = sc.scope_label || sc.scopeLabel || "";
             if (sl) {
               ctx.font = "500 12px " + FONT_SANS;
               ctx.fillStyle = BRAND.soft;
-              ctx.fillText(sl, sx + padX + innerW - ctx.measureText(sl).width, y + 19);
+              ctx.fillText(sl, sx + padX + innerW - ctx.measureText(sl).width, y + 17);
             }
 
             /* Editorial bold headline metric */
             var hlTxt = fmtInlineNumbersKo(sc.headline || "—");
             ctx.fillStyle = BRAND.ink;
             ctx.font = "700 26px " + FONT_SANS;
-            ctx.fillText(wrapCanvasLines(ctx, hlTxt, innerW)[0], sx + padX, y + 44);
+            ctx.fillText(wrapCanvasLines(ctx, hlTxt, innerW)[0], sx + padX, y + 42);
 
-            /* Honest visual indicator: proportional bar ONLY when genuine ratio exists, hatched when unmeasured, clean hairline otherwise */
+            /* Honest visual indicator: proportional bar ONLY when genuine ratio exists, hatched when unmeasured, zero stray lines otherwise */
             var ratioInfo = extractScorecardRatio(sc);
-            var barY = y + 84;
+            var barY = y + 82;
+            var hasBar = false;
             if (ratioInfo.unmeasured) {
               drawHatchedRect(ctx, sx + padX, barY, innerW, 6);
+              hasBar = true;
             } else if (ratioInfo.ratio !== null) {
               ctx.fillStyle = BRAND.surface;
               ctx.fillRect(sx + padX, barY, innerW, 5);
@@ -681,28 +705,29 @@
               if (ratioInfo.label) {
                 ctx.fillStyle = pal.fg;
                 ctx.font = "600 12px " + FONT_SANS;
-                ctx.fillText(ratioInfo.label, sx + padX + innerW - ctx.measureText(ratioInfo.label).width, y + 54);
+                ctx.fillText(ratioInfo.label, sx + padX + innerW - ctx.measureText(ratioInfo.label).width, y + 52);
               }
-            } else {
-              drawHLine(ctx, sx + padX, barY + 2, sx + padX + innerW, BRAND.ruleLight, 1);
+              hasBar = true;
             }
 
             /* Detail copy with clean thousands commas */
+            var detailY = hasBar ? (y + 98) : (y + 84);
             ctx.fillStyle = BRAND.muted;
             ctx.font = "400 13px " + FONT_SANS;
             wrapCanvasLines(ctx, fmtInlineNumbersKo(sc.detail || ""), innerW).slice(0, 2).forEach(function (dl, dli) {
-              ctx.fillText(dl, sx + padX, y + 100 + dli * 19);
+              ctx.fillText(dl, sx + padX, detailY + dli * 19);
             });
           });
           y += cellH;
-          drawHLine(ctx, M, y, W - M, si + 2 < scorecards.length ? BRAND.ruleLight : BRAND.ruleMid, 0.8);
+          if (si + 2 < scorecards.length) {
+            drawHLine(ctx, M, y, W - M, BRAND.ruleLight, 0.7);
+          }
         }
-        y += 28;
+        y += 26;
       } else if (metrics.length > 0) {
         drawSectionHeading("핵심 실측 지표", "미수집 항목 0 대체 금지", 160);
         var mCols = Math.min(3, metrics.length);
         var mW = Math.floor(CW / mCols);
-        drawHLine(ctx, M, y, W - M, BRAND.ruleMid, 0.8);
         for (var mi = 0; mi < metrics.length; mi += mCols) {
           var mSlice = metrics.slice(mi, mi + mCols);
           var mH = 128;
@@ -815,9 +840,9 @@
         var dHeads = ["구분 · 심각도", "결정 · 검토 사항", "핵심 사유 및 영향", "담당 · 시점"];
         function drawDecHeader() {
           ensureSpace(46);
-          drawDoubleRule(ctx, M, y, W - M, BRAND.ruleDark, BRAND.ruleMid);
+          drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);
           ctx.fillStyle = BRAND.mist;
-          ctx.fillRect(M, y + 4, CW, 34);
+          ctx.fillRect(M, y + 2, CW, 34);
           ctx.fillStyle = BRAND.ink;
           ctx.font = "700 12px " + FONT_SANS;
           var hx = M;
@@ -900,7 +925,7 @@
           y += 10;
           ctx.fillStyle = BRAND.soft;
           ctx.font = "400 12px " + FONT_SANS;
-          ctx.fillText("* 승인 원칙: 침묵은 승인이 아니며, 모든 승인 대기 항목은 운영 승인자의 명시적 승인 또는 반려가 필요합니다.", M, y);
+          ctx.fillText("* 승인 원칙: 미응답 항목은 자동 승인되지 않으며, 모든 승인 대기 항목은 담당자의 직접 승인 또는 반려가 필요합니다.", M, y);
           y += 22;
         }
         y += 20;

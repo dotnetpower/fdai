@@ -5,9 +5,19 @@
     const PANEL_FRESH_TTL_MS = 6000;
     const panelAbortCtrls = new Map();
     const panelLastFetchedAt = new Map();
+    const panelReqSeq = new Map();
     let globalSubScope = (window.FdaiUrlState && (window.FdaiUrlState.getParam("sub") || window.FdaiUrlState.getParam("subscription"))) || "all";
     let themeObserver = null;
     let agentsSseState = "idle";
+    const observerTelemetryState = {
+      cycleSeq: 0,
+      fastIntervalSecs: 5,
+      intervalSecs: 60,
+      lanes: { arm_fast: null, arg_deep: null },
+      recentCycles: [],
+      lastRxAt: 0,
+      lastCycleKey: ""
+    };
 
     const AGENTS = [
       {
@@ -675,9 +685,15 @@
       "fdai.rule_evaluator.tick": "규칙 카탈로그 정기 평가",
       "observation_campaign.metrics": "메트릭 관측 캠페인 완료",
       "observation_campaign.logs": "로그 관측 캠페인 완료",
+      "observation_campaign.guest-logs": "게스트 로그 관측 캠페인 완료",
       "observation_campaign.rules": "규칙 전수 평가 캠페인 완료",
       "observation_campaign.activity-log": "활동 로그 수집 캠페인 완료",
       "observation_campaign.inventory": "인벤토리 관측 캠페인 완료",
+      "observation_campaign.cost": "비용 관측 캠페인 완료",
+      "observation_campaign.recovery": "복구 검증 관측 캠페인 완료",
+      "observation-campaign.source-transition": "관측 캠페인 원천 상태 전환",
+      "azure.resource_graph.poll": "Azure Resource Graph 심층 조회",
+      "azure.arm.fast_poll": "Azure ARM 고속 상태 확인",
       "analyzer.finding.detected": "T0 규칙 위반 탐지",
       "ontology.finding.open": "온톨로지 규칙 탐지 기록"
     };
@@ -692,6 +708,14 @@
       "fdai.core.hil_resume": "승인 워크플로 중재 (Var)",
       "fdai.core.hil_resume.load_control": "승인 부하 제어 (Var)",
       "fdai.delivery.observation_campaign": "연속 관측 수집기 (Heimdall)",
+      "fdai.delivery.observation_campaign:inventory": "인벤토리 관측 캠페인 수집기 (Huginn)",
+      "fdai.delivery.observation_campaign:activity-log": "활동 로그 캠페인 수집기 (Huginn)",
+      "fdai.delivery.observation_campaign:rules": "규칙 평가 캠페인 엔진 (Forseti)",
+      "fdai.delivery.observation_campaign:metrics": "메트릭 관측 캠페인 수집기 (Heimdall)",
+      "fdai.delivery.observation_campaign:logs": "로그 관측 캠페인 수집기 (Heimdall)",
+      "fdai.delivery.observation_campaign:guest-logs": "게스트 로그 캠페인 수집기 (Heimdall)",
+      "fdai.delivery.observation_campaign:cost": "비용 관측 캠페인 자문기 (Njord)",
+      "fdai.delivery.observation_campaign:recovery": "복구 검증 캠페인 관측기 (Vidar)",
       "fdai.delivery.azure_log_observer": "Azure 로그·메트릭 관측기 (Heimdall/Huginn)",
       "fdai.delivery.rule_evaluator": "규칙 평가 엔진 (Mimir)",
       "fdai.delivery.azure_inventory_observer": "Azure 인벤토리 관측기 (Huginn)",
@@ -954,6 +978,7 @@
         if (low.startsWith("mimir.")) return "규칙 카탈로그 관측·평가";
         if (low.startsWith("decision-evidence.")) return "판단 근거 증적 보존";
         if (low.startsWith("control_loop.")) return "운영 제어 루프 판단";
+        if (low.startsWith("observation_campaign.")) return "연속 관측 캠페인 완료";
         const h = this.humanize();
         if (h && typeof h.action === "function") return h.action(s);
         return s;
@@ -963,6 +988,14 @@
         if (!s) return "FDAI 시스템";
         const low = s.toLowerCase();
         if (AGENT_ACTOR_KO[low]) return AGENT_ACTOR_KO[low];
+        if (low.startsWith("fdai.delivery.observation_campaign:")) {
+          const dom = low.slice("fdai.delivery.observation_campaign:".length);
+          if (dom === "inventory" || dom === "activity-log") return "인벤토리 관측 캠페인 수집기 (Huginn)";
+          if (dom === "rules") return "규칙 평가 캠페인 엔진 (Forseti)";
+          if (dom === "cost") return "비용 관측 캠페인 자문기 (Njord)";
+          if (dom === "recovery") return "복구 검증 캠페인 관측기 (Vidar)";
+          return "연속 관측 수집기 (Heimdall)";
+        }
         const direct = AGENT_MAP[s] || AGENTS.find((a) => a.name.toLowerCase() === low);
         if (direct) return `${direct.name} (${direct.shortRole})`;
         const h = this.humanize();

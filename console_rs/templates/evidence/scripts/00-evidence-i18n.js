@@ -302,6 +302,106 @@
     "문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)":
       "Computes the SHA-256 integrity code and opens the browser print dialog to save a searchable PDF. (Read-only)",
     "운영 보고서 PDF 즉시 다운로드": "Quick Download Operational Report PDF",
+    "요약 운영 보고서 PDF 다운로드": "Download Executive Summary PDF",
+    "요약 PDF 다운로드": "Summary PDF",
+    "Executive Summary: 핵심 요약 · 4대 영역 · 시각화 차트 · 무결성 확인 코드 · 오늘 날짜 파일명":
+      "Executive Summary: Key Highlights · 4 Pillars · Visual Charts · Integrity Code · Today's Date Filename",
+    "상세 운영 보고서 PDF 다운로드": "Download Detailed Operational Report PDF",
+    "상세 PDF 다운로드": "Detailed PDF",
+    "상세 운영 보고서: 문제 리소스 전체 · 모니터링 자산 분포 · 관측 커버리지 · 15-에이전트 활동 · FDAI 거버넌스 원칙 증명 포함":
+      "Detailed Report: All Problem Resources · Monitored Asset Distribution · Observability Coverage · 15-Agent Activity · FDAI Governance Principles",
+    "상세 PDF 생성 중...": "Generating Detailed PDF...",
+    "요약 운영 보고서": "Executive Summary Report",
+    "상세 운영 보고서": "Detailed Operational Report",
+    "FDAI EXECUTIVE SUMMARY  ·  운영 현황 요약 보고서": "FDAI EXECUTIVE SUMMARY · Operational Status Brief",
+    "FDAI DETAILED OPERATIONAL REPORT  ·  상세 운영 · 거버넌스 보고서": "FDAI DETAILED OPERATIONAL REPORT · Operations & Governance",
+    "문제 리소스 상세 · 모니터링 자산 · 판테온 활동 · FDAI 원칙 증명":
+      "Problem Resources · Monitored Assets · Pantheon Activity · FDAI Principles",
+    "장애·코드 보안·승인 대기·이상 탐지 전체, Azure 자산 분포, 관측 커버리지 및 보관 정책":
+      "All incidents, code security, pending approvals, anomalies, Azure assets, coverage & retention policies",
+    "식별된 문제 리소스 및 위험 항목 상세": "Problem Resources & Risk Details",
+    "실측 운영 원장 · 상태 저장소 기반": "Live Ledger & State Store",
+    "상세 원천 미수집": "Detailed Source Uncollected",
+    "장애, 코드 보안 취약점, 담당자 승인 대기(HIL) 및 활성 이상 탐지 항목을 원천 그대로 분류합니다.":
+      "Classifies incidents, code security findings, pending steward approvals (HIL), and active detections directly from live sources.",
+    "상세 실측 데이터 미수집 (0 대체 금지 · DB/백엔드 연결 상태 확인 필요)":
+      "Detailed live data uncollected (never substitute 0 · verify DB/backend connectivity).",
+    "1) 진행 중 · 최근 운영 장애": "1) Active & Recent Incidents",
+    "2) 코드 보안 · 취약점 식별 리소스": "2) Code Security & Vulnerability Resources",
+    "3) 담당자 승인 대기 (HIL) 전체 목록": "3) All Pending Steward Approvals (HIL)",
+    "4) 활성 이상 탐지 항목": "4) Active Anomaly Detections",
+    "식별된 운영 장애 없음 (실측 확인)": "No incidents identified (live verified)",
+    "식별된 코드 보안 취약점 없음 (실측 확인)": "No code security findings identified (live verified)",
+    "현재 승인 대기 항목 없음 (실측 확인)": "No pending approvals (live verified)",
+    "식별된 활성 이상 탐지 항목 없음 (실측 확인)": "No active anomaly detections (live verified)",
+    "모니터링 대상 Azure 자산 및 관측 범위": "Monitored Azure Assets & Observation Scope",
+    "자산 상세 미수집": "Asset Details Uncollected",
+    "온톨로지 인벤토리 스냅샷 기준 리소스 유형별 비중, 리소스 그룹 분포 및 최근 관측 자산 목록입니다.":
+      "Resource type breakdown, resource group distribution, and recently observed assets from the ontology inventory snapshot.",
+    "1) 리소스 유형별 자산 분포 (상위 15개)": "1) Asset Distribution by Resource Type (Top 15)",
+    "2) 리소스 그룹별 분포 (상위 12개)": "2) Distribution by Resource Group (Top 12)",
+    "3) 최근 관측 모니터링 리소스 목록 (상위 24개)": "3) Recently Observed Monitored Resources (Top 24)",
+    "관측 커버리지 · 15-에이전트 판테온 활동": "Observability Coverage & 15-Agent Pantheon Activity",
+    "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 감사 원장 처리 분포를 기록합니다.":
+      "Records state-transition collection completeness and 15-Agent Pantheon audit ledger activity.",
+    "1) 상태 전이 관측 커버리지 (유형별)": "1) State Transition Coverage by Type",
+    "2) 15-에이전트 판테온 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
+    "FDAI 운영 사상 · 7대 안전장치 · 데이터 보관 정책 증명": "FDAI Principles · 7 Safeguards & Data Retention Proof",
+    "헌법 핵심 원칙 기반 실측 검증": "Verified Against Constitutional Principles",
+    "FDAI 헌법 핵심 원칙별 실측 근거와 플랫폼 전체에 적용된 변경 불가 데이터 보관 정책을 증명합니다.":
+      "Attests live compliance with FDAI constitutional principles and immutable data retention policies.",
+    "1) FDAI 헌법 핵심 원칙별 실측 준수 현황": "1) FDAI Constitutional Principles Live Compliance",
+    "2) 데이터 보관 정책 (operational_retention_policy)": "2) Data Retention Policies (operational_retention_policy)",
+    "의도·온톨로지 기반 관측": "Intent & Ontology-Grounded Observation",
+    "결정론 우선 (T0/T1) · 비혼합": "Deterministic-First (T0/T1) · Non-Mixed",
+    "안전 자율성 · 7대 안전장치 · 승인/실행 분리": "Safe Autonomy · 7 Safeguards · Approver/Executor Split",
+    "독립 효과 검증 · 변경 불가 감사 체인": "Independent Verification · Immutable Audit Chain",
+    "미측정 0 대체 금지 · 읽기 전용 경계": "Never Substitute 0 · Read-Only Boundary",
+    "장애 번호": "Incident ID",
+    "저장소 · 대상": "Repo · Target",
+    "규칙 · 분류": "Rule · Category",
+    "취약점 요약": "Vulnerability Summary",
+    "경로": "Path",
+    "정책 기준": "Policy Standard",
+    "제안 조치": "Proposed Action",
+    "만료 시각": "Expires At",
+    "규칙 · 식별자": "Rule · Identifier",
+    "탐지 요약": "Detection Summary",
+    "리소스 유형": "Resource Type",
+    "원본 유형 키": "Raw Type Key",
+    "자산 수 · 비중": "Count · Share",
+    "모니터링 자산 수": "Monitored Assets",
+    "리소스명": "Resource Name",
+    "위치 · 상태": "Location · State",
+    "상태 전이 유형": "Transition Type",
+    "완료 / 전체": "Complete / Total",
+    "완전성 (%)": "Completeness (%)",
+    "담당 역할": "Role",
+    "처리 건수": "Processed",
+    "주요 실행 모드": "Primary Mode",
+    "원칙": "Principle",
+    "FDAI 운영 사상": "FDAI Principle",
+    "실측 근거 요약": "Live Evidence Summary",
+    "정책 ID": "Policy ID",
+    "데이터군": "Fact Family",
+    "목적": "Purpose",
+    "보관 등급": "Archive Class",
+    "삭제 방식": "Deletion Method",
+    "역할 할당 (RBAC)": "Role Assignment (RBAC)",
+    "서브넷": "Subnet",
+    "관리 ID": "Managed Identity",
+    "공용 IP": "Public IP",
+    "프라이빗 DNS 영역 링크": "Private DNS Zone Link",
+    "프라이빗 DNS 영역 그룹": "Private DNS Zone Group",
+    "프라이빗 DNS 영역": "Private DNS Zone",
+    "Log Analytics 작업 영역": "Log Analytics Workspace",
+    "NAT 게이트웨이": "NAT Gateway",
+    "Azure 구독": "Azure Subscription",
+    "네트워크 워처": "Network Watcher",
+    "취약한 의존성 패키지": "Vulnerable Dependency Package",
+    "보안 설정 오류": "Security Misconfiguration",
+    "민감 정보 노출": "Exposed Secret",
+    "보안 취약점 항목": "Security Vulnerability Finding",
     "표지·핵심 요약·차트·무결성 확인 코드가 포함된 운영 보고서 PDF를 로컬에 즉시 저장합니다. (기존 기록 미변경)":
       "Downloads an operational report PDF with cover, summary, charts, and integrity code locally. (No records modified)",
     "보고서 추가 내보내기": "Additional Report Exports",
@@ -361,6 +461,21 @@
     "근거 부족으로 조치 보류": "Action Held (Insufficient Evidence)",
     "정책 준수 확인 완료": "Policy Compliance Verified",
     "과거 유사 사례 비교 평가": "Historical Case Similarity Evaluation",
+    "T0 OPA 정책 규칙 평가": "T0 OPA Policy Rule Evaluation",
+    "T0 정책 평가": "T0 Policy Eval",
+    "정책·이상 항목 탐지": "Policy / Anomaly Finding Detected",
+    "인벤토리 동기화": "Inventory Sync",
+    "정기 관측 캠페인": "Scheduled Observation Campaign",
+    "전체 정책 규칙 (OPA Rego)": "All Policy Rules (OPA Rego)",
+    "AKS 비공개 클러스터 구성 기준": "AKS Private Cluster Standard",
+    "스토리지 프라이빗 엔드포인트 필수 기준": "Storage Private Endpoint Required Standard",
+    "리소스 태그 정책 기준": "Resource Tag Policy Standard",
+    "필수 environment 태그 기준": "Required Environment Tag Standard",
+    "디스크 스냅샷 정책 기준": "Disk Snapshot Policy Standard",
+    "가용성 영역 이중화 기준": "Availability Zone Redundancy Standard",
+    "DDoS 보호 정책 기준": "DDoS Protection Policy Standard",
+    "공용 접근 차단 기준": "Public Access Block Standard",
+    "운영자 (Console)": "Operator (Console)",
     "워크플로 실행 시작": "Workflow Execution Started",
     "워크플로 실행 완료": "Workflow Execution Completed",
     "워크플로 실행 실패": "Workflow Execution Failed",
@@ -524,6 +639,22 @@
     "Bragi · 알림 전달": "Bragi · Notification Delivery",
     "Thor · 안전 실행": "Thor · Safe Execution",
     "Vidar · 효과 검증": "Vidar · Effect Verification",
+    "운영 이력 (Saga)": "Audit Ledger (Saga)",
+    "정책 심의 엔진 (Forseti)": "Policy Engine (Forseti)",
+    "관측 수집기 (Heimdall)": "Observer (Heimdall)",
+    "이벤트 수집기 (Huginn)": "Event Collector (Huginn)",
+    "원인 분석 엔진 (Mimir)": "RCA Engine (Mimir)",
+    "승인 워크플로 (Var)": "Approval Workflow (Var)",
+    "격리 실행기 (Thor)": "Isolated Executor (Thor)",
+    "독립 효과 검증 (Vidar)": "Effect Verification (Vidar)",
+    "제어 루프 엔진 (Odin)": "Control Loop (Odin)",
+    "알림 · 내레이터 (Bragi)": "Narrator & Alerts (Bragi)",
+    "온톨로지 · 메모리 (Muninn)": "Ontology & Memory (Muninn)",
+    "학습 엔진 (Norns)": "Learning Engine (Norns)",
+    "비용 거버넌스 (Njord)": "Cost Governance (Njord)",
+    "용량 · 예측 (Freyr)": "Capacity & Forecast (Freyr)",
+    "카오스 검증 (Loki)": "Chaos Verification (Loki)",
+    "감사 기록 주체": "Audit Recorder",
 
     /* PDF / Report / Scorecard */
     "감시 전용 비중": "Shadow-Only Share",
@@ -575,7 +706,9 @@
     "담당 미지정": "Unassigned",
     "기한 초과": "Overdue",
     "* 승인 원칙: 침묵은 승인이 아니며, 모든 승인 대기 항목은 운영 승인자의 명시적 승인 또는 반려가 필요합니다.":
-      "* Approval Principle: Silence never grants authority; every pending approval requires explicit steward approval or rejection.",
+      "* Approval Principle: Unanswered requests are never auto-approved; every pending item requires explicit steward approval or rejection.",
+    "* 승인 원칙: 미응답 항목은 자동 승인되지 않으며, 모든 승인 대기 항목은 담당자의 직접 승인 또는 반려가 필요합니다.":
+      "* Approval Principle: Unanswered requests are never auto-approved; every pending item requires explicit steward approval or rejection.",
     "실측된 주요 운영·보안 리스크 항목이 집계되었습니다.":
       "Measured operational and security risk items have been aggregated.",
     "리소스 그룹별 자산 집중도와 주요 운영·보안 리스크 분포를 비교합니다.":
@@ -960,7 +1093,8 @@
     "이 사건에는 별도 정책 위반 판정 단계가 기록되지 않았습니다.":
       "No separate policy violation step was recorded for this event.",
     "3단계 담당자 승인 경계": "Stage 3: Steward Approval Boundary",
-    "명시적 승인 확인 (Var · 침묵≠권한)": "Explicit approval check (Var · Silence ≠ Authority)",
+    "명시적 승인 확인 (Var · 침묵≠권한)": "Explicit approval check (Var · No execution without approval)",
+    "명시적 승인 확인 (Var · 미응답 시 실행 없음)": "Explicit approval check (Var · No execution without approval)",
     "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다.":
       "No approval request was triggered (shadow-only or no state mutation).",
     "4~5단계 실행·독립 검증": "Stages 4–5: Execute & Verify",
@@ -1313,6 +1447,11 @@
     [/^(.+): 원인 분석 가설 기록$/, function (_m, subj) { return subTr(subj) + ": RCA Hypothesis Recorded"; }],
     [/^(.+): (.+)으로 조치 보류$/, function (_m, subj, why) { return subTr(subj) + ": Action Held (" + subTr(why) + ")"; }],
     [/^(.+): 정책 준수 검증 완료$/, function (_m, subj) { return subTr(subj) + ": Policy Compliance Verified"; }],
+    [/^(.+): T0 OPA 정책 규칙 평가$/, function (_m, subj) { return subTr(subj) + ": T0 OPA Policy Rule Evaluation"; }],
+    [/^(.+): 운영 제어 루프 관측 완료$/, function (_m, subj) { return subTr(subj) + ": Control-Loop Observation Completed"; }],
+    [/^(.+) T0 OPA 결정론 정책 규칙을 평가했습니다\. \((.+)\)$/, function (_m, pre, why) {
+      return "Evaluated T0 OPA deterministic policy rules (" + subTr(pre) + "). (" + subTr(why) + ")";
+    }],
     [/^(.+): 과거 사례 대조 결과 (.+)$/, function (_m, subj, why) { return subTr(subj) + ": Historical Comparison — " + subTr(why); }],
     [/^(.+) 대상 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, target, act) {
       return "Requested operator confirmation before executing " + subTr(act) + " on " + subTr(target) + ".";
@@ -1320,11 +1459,14 @@
     [/^대상 리소스 미지정 상태의 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, act) {
       return "Requested operator confirmation before executing " + subTr(act) + " (target resource unspecified).";
     }],
-    [/^(.+) 승인 응답이 기한 내에 수신되지 않아 실행을 안전 차단했습니다\. 침묵은 권한을 부여하지 않습니다\.$/, function (_m, pre) {
-      return "Safely blocked execution (" + subTr(pre) + ") because approval timed out. Silence never grants authority.";
+    [/^(.+) 승인 응답이 기한 내에 수신되지 않아 실행을 안전 차단했습니다\. (?:침묵은 권한을 부여하지 않습니다|미응답 시 자동 승인되지 않습니다)\.$/, function (_m, pre) {
+      return "Safely blocked execution (" + subTr(pre) + ") because approval timed out. Unanswered requests are never auto-approved.";
     }],
-    [/^(.+) 승인 요청을 전달할 수 없어 실행을 안전 차단했습니다\. 침묵은 권한을 부여하지 않습니다\.$/, function (_m, pre) {
-      return "Safely blocked execution (" + subTr(pre) + ") because the approval request could not be delivered. Silence never grants authority.";
+    [/^(.+) 승인 요청을 전달할 수 없어 실행을 안전 차단했습니다\. (?:침묵은 권한을 부여하지 않습니다|담당자 승인 없이는 실행되지 않습니다)\.$/, function (_m, pre) {
+      return "Safely blocked execution (" + subTr(pre) + ") because the approval request could not be delivered. No execution occurs without steward approval.";
+    }],
+    [/^(\d[\d,]*)건 · 승인 전 실행 없음$/, function (_m, n) {
+      return n + " pending · No execution before approval";
     }],
     [/^(.+) 통합 위험 게이트가 검토해 '(.+)'로 판정했습니다\.$/, function (_m, pre, dec) {
       return "Unified Risk Gate reviewed (" + subTr(pre) + ") and decided '" + subTr(dec) + "'.";

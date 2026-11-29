@@ -1073,17 +1073,30 @@
         if (actState.view !== "livelog") {
           logBody.replaceChildren();
         } else {
-          const allLogs = TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))
-            .filter((row) => matchesActivityFilters({ ...row.traj, steps: [row] }))
+          const incScanBtn = document.getElementById("actIncludeScansBtn");
+          if (incScanBtn) {
+            incScanBtn.classList.toggle("is-active", Boolean(actState.includeScans));
+            incScanBtn.setAttribute("aria-pressed", String(Boolean(actState.includeScans)));
+          }
+          const scanRows = (liveMode && actState.includeScans && typeof buildObserverScanLogRows === "function")
+            ? buildObserverScanLogRows()
+            : [];
+          const allLogs = [...scanRows, ...TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))]
+            .filter((row) => row.isObserverScan || matchesActivityFilters({ ...row.traj, steps: [row] }))
             .filter((row) => actState.agent === "all" || row.agent === actState.agent)
             .filter((row) => actState.logLane === "all" || row.lane === actState.logLane)
             .filter((row) => !actState.hmSlotFilter || matchesHmSlot(row))
-            .filter((row) => !q || `${row.traj.id} ${row.agent} ${row.topic} ${row.target} ${row.summary}`.toLowerCase().includes(q));
+            .filter((row) => !q || `${row.traj.id} ${row.agent} ${row.topic} ${row.headline || ""} ${row.target} ${row.summary}`.toLowerCase().includes(q));
           if (actState.logSortKey) {
             const dir = actState.logSortDir === "asc" ? 1 : -1;
             allLogs.sort((x, y) => {
+              if (actState.logSortKey === "time") {
+                const tx = Number((x.payload && x.payload.created_at_ms) || parseEventEpochMs(x.payload || x) || 0);
+                const ty = Number((y.payload && y.payload.created_at_ms) || parseEventEpochMs(y.payload || y) || 0);
+                if (tx && ty && tx !== ty) return (tx - ty) * dir;
+                return String(x.time || "").localeCompare(String(y.time || ""), "ko") * dir;
+              }
               const val = (r) => {
-                if (actState.logSortKey === "time") return r.time || "";
                 if (actState.logSortKey === "agent") return r.agent || "";
                 if (actState.logSortKey === "action") return r.headline || r.actionLabel || r.topic || "";
                 if (actState.logSortKey === "target") return r.targetLabel || r.target || "";
@@ -1118,6 +1131,15 @@
                 style: "cursor:pointer",
                 attrs: { "data-item-id": `${row.traj.id}::${row.id}` },
                 onClick: (ev) => {
+                  if (row.isObserverScan) {
+                    const obsDet = document.getElementById("actObserverDetails");
+                    if (obsDet) {
+                      obsDet.open = true;
+                      obsDet.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+                      Shimmer.border(obsDet, 800);
+                    }
+                    return;
+                  }
                   actState.selectedCorr = row.traj.id;
                   actState.selectedStepId = row.id;
                   actState.view = "swimlane";
@@ -1471,6 +1493,13 @@
         renderActivityPanel();
         Shimmer.border(document.getElementById("actPaneLiveLog"), 850);
       });
+    });
+    document.getElementById("actIncludeScansBtn")?.addEventListener("click", (e) => {
+      actState.includeScans = !actState.includeScans;
+      e.currentTarget.classList.toggle("is-active", actState.includeScans);
+      e.currentTarget.setAttribute("aria-pressed", String(actState.includeScans));
+      renderActivityPanel();
+      Shimmer.border(document.getElementById("actPaneLiveLog"), 750);
     });
     document.getElementById("actLogPauseBtn")?.addEventListener("click", (e) => {
       actState.logPaused = !actState.logPaused;

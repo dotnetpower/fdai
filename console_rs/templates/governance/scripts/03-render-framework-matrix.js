@@ -30,19 +30,26 @@
       const tierSel = document.getElementById("govFwTierFilter");
       const ivBtn = document.getElementById("govFwAgentInterviewBtn");
       const isCsa = Boolean(fw.isCsaAssessment);
-      if (tierSel) tierSel.hidden = !isCsa;
+      const hasObsOrIv = isCsa || fw.items.some((it) => Boolean(it.observationEvidence || it.interviewRequest));
+      if (tierSel) tierSel.hidden = !hasObsOrIv;
       if (ivBtn) {
-        ivBtn.hidden = !isCsa;
-        if (isCsa) {
-          const pendingCnt = fw.items.filter((it) => it.assessmentState === "interview_required" || it.assessmentState === "awaiting_evidence").length;
+        const pendingItems = fw.items.filter((it) =>
+          isCsa
+            ? (it.assessmentState === "interview_required" || it.assessmentState === "awaiting_evidence")
+            : it.assessmentState === "interview_required"
+        );
+        const showIvBtn = isCsa || pendingItems.length > 0;
+        ivBtn.hidden = !showIvBtn;
+        if (showIvBtn) {
+          const pendingCnt = pendingItems.length;
           ivBtn.textContent = pendingCnt > 0 ? `에이전트 인터뷰 (${pendingCnt}건 미식별)` : "에이전트 인터뷰 재검토";
           ivBtn.onclick = () => {
-            const pending = fw.items.filter((it) => it.assessmentState === "interview_required" || it.assessmentState === "awaiting_evidence").slice(0, 5);
+            const pending = pendingItems.slice(0, 5);
             const lines = pending.map((it, i) => `${i + 1}. [${it.id}] ${it.titleKo || it.title} (영역: ${it.domainKo || it.domain}, 담당: ${it.ownerSlot || "governance-owner"}, 선택지 ${(it.choices || []).length}개)`);
             const prompt = [
               `[아키텍처 평가 에이전트 인터뷰 요청 — ${fw.title}]`,
               `현재 구독에서 자동 관측으로 확정되지 않은 미식별 문항에 대해 사용자 인터뷰를 진행해 주세요.`,
-              `원칙: 한 번에 1~2문항씩 쉬운 한국어로 질문하고, 사용자의 답변을 Microsoft 공식 선택지 코드로 구조화해 확인을 받은 뒤 요약해 주세요. 자동 측정되지 않은 값을 임의로 추정하거나 통과 처리하지 마세요.`,
+              `원칙: 한 번에 1~2문항씩 쉬운 한국어로 질문하고, 사용자의 답변을 공식 선택지 코드로 구조화해 확인을 받은 뒤 요약해 주세요. 자동 측정되지 않은 값을 임의로 추정하거나 통과 처리하지 마세요.`,
               ``,
               `우선 인터뷰 대상 문항 (상위 ${pending.length}건):`,
               ...lines

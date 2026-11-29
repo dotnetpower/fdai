@@ -762,7 +762,8 @@
       overflow-x: hidden;
       overscroll-behavior: contain;
       scrollbar-gutter: stable;
-      padding: 28px clamp(36px, 4.5vw, 64px) 22px;
+      box-sizing: border-box;
+      padding: 28px clamp(52px, 6.5vw, 96px) 22px;
       scroll-behavior: smooth;
     }
 
@@ -770,6 +771,8 @@
       width: 100%;
       max-width: min(740px, 74ch);
       margin: 0 auto;
+      box-sizing: border-box;
+      padding-inline: clamp(8px, 1vw, 16px);
       display: flex;
       flex-direction: column;
       gap: 18px;
@@ -1284,6 +1287,87 @@
     .cd-skeleton-bar.is-mid { width: 64%; }
     .cd-skeleton-bar.is-short { width: 42%; }
 
+    .cd-live-wait-card {
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-bg);
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .cd-live-wait-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+      min-width: 0;
+    }
+
+    .cd-live-wait-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .cd-live-wait-elapsed {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--cs-text-soft);
+      flex: 0 0 auto;
+    }
+
+    .cd-live-wait-steps {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-live-wait-step.is-done {
+      color: var(--cs-text);
+    }
+
+    .cd-live-wait-facts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--cs-edge);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-live-wait-fact {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cd-live-wait-note {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .cd-skeleton-bar,
       .cd-insp-item-btn.is-highlighted {
@@ -1543,7 +1627,7 @@
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
-      padding: 10px clamp(36px, 4.5vw, 64px) 16px;
+      padding: 10px clamp(52px, 6.5vw, 96px) 16px;
       background: var(--cs-surface-fade);
       position: relative;
       z-index: 2;
@@ -1553,6 +1637,8 @@
       width: 100%;
       max-width: min(740px, 74ch);
       margin: 0 auto;
+      box-sizing: border-box;
+      padding-inline: clamp(8px, 1vw, 16px);
       position: relative;
       display: grid;
       gap: 6px;
@@ -2206,11 +2292,11 @@
         grid-template-columns: 0px minmax(0, 1fr) 0px;
       }
       .cd-transcript {
-        padding: 20px 24px 16px;
+        padding: 20px 32px 16px;
       }
       .cd-composer-dock {
-        padding-left: 24px;
-        padding-right: 24px;
+        padding-left: 32px;
+        padding-right: 32px;
       }
       #cdComposerHint {
         display: none;
@@ -2252,8 +2338,12 @@
       }
       .cd-transcript,
       .cd-composer-dock {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+      }
+      .cd-transcript-inner,
+      .cd-composer-shell {
+        padding-inline: 0;
       }
       .cd-composer-shell .chat-pill-bar {
         flex-wrap: wrap;
@@ -2375,6 +2465,7 @@
       .cd-sample-bar,
       .cd-welcome,
       .cd-thread-notice,
+      .cd-live-wait-card,
       .chat-turn-actions,
       .chat-quick-asks {
         display: none !important;

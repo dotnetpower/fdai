@@ -71,13 +71,50 @@ fn evict_stale_rules_list_cache(guard: &mut HashMap<String, RulesListCacheEntry>
     }
 }
 
-fn is_loopback_origin(origin: &str) -> bool {
+fn is_exact_loopback_host(origin: &str) -> bool {
     let low = origin.trim().to_ascii_lowercase();
-    low.starts_with("http://127.0.0.1")
-        || low.starts_with("http://localhost")
-        || low.starts_with("http://[::1]")
-        || low.starts_with("https://127.0.0.1")
-        || low.starts_with("https://localhost")
+    let rest = if let Some(r) = low.strip_prefix("http://") {
+        r
+    } else if let Some(r) = low.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('@') {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if authority.starts_with('[') {
+        // IPv6 literal such as [::1] or [::1]:5290
+        match authority.find(']') {
+            Some(end) => {
+                let after = &authority[end + 1..];
+                if !after.is_empty()
+                    && (!after.starts_with(':')
+                        || !after[1..].chars().all(|c| c.is_ascii_digit()))
+                {
+                    return false;
+                }
+                &authority[..=end]
+            }
+            None => return false,
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((h, port)) => {
+                if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                    return false;
+                }
+                h
+            }
+            None => authority,
+        }
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    is_exact_loopback_host(origin)
 }
 
 /// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
@@ -112,6 +149,31 @@ fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str
             });
         if !host_match && !is_loopback_origin(origin) {
             return Err("cross-origin mutation requests are forbidden");
+        }
+    } else if let Some(referer) = headers
+        .get(axum::http::header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let ref_origin = referer
+            .split_once("://")
+            .map(|(scheme, rest)| {
+                let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+                format!("{}://{}", scheme.to_ascii_lowercase(), auth.to_ascii_lowercase())
+            })
+            .unwrap_or_default();
+        let host_match = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .is_some_and(|host| {
+                let h_low = host.to_ascii_lowercase();
+                ref_origin == format!("http://{h_low}") || ref_origin == format!("https://{h_low}")
+            });
+        if ref_origin.is_empty() || (!host_match && !is_loopback_origin(&ref_origin)) {
+            return Err("cross-origin referer mutation requests are forbidden");
         }
     }
     Ok(())
@@ -504,6 +566,13 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route(
+            "/api/v4/governance/rules/{rule_id}/request-verify",
+            post(
+                api_governance_rule_request_verify
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
             "/api/v4/governance/rules/enforce-mandatory",
             post(
                 api_governance_rules_enforce_mandatory
@@ -520,6 +589,10 @@ pub fn router() -> Router<AppState> {
                 api_governance_assessment_interviews_save
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
+        )
+        .route(
+            "/api/v4/governance/interviews/queue",
+            get(api_governance_interviews_queue),
         )
         .route(
             "/api/v4/governance/exemptions",
@@ -661,6 +734,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v4/governance/security/unknown-vulns",
             get(api_governance_security_unknown_vulns),
+        )
+        .route(
+            "/api/v4/governance/security/subscription-shield",
+            get(api_governance_security_subscription_shield),
         )
 }
 
@@ -2748,9 +2825,29 @@ async fn handle_governance_knowledge(
 async fn api_governance_documents(
     State(state): State<AppState>,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
+    RawQuery(raw_query): RawQuery,
 ) -> Response {
-    let params = parse_query_params(query.as_deref());
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/documents",
+                "error": governance_error_payload("invalid_authorization_header", msg)
+            }),
+        );
+    }
+    if let Err(msg) = validate_security_cves_query(raw_query.as_deref()) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/documents",
+                "error": governance_error_payload("invalid_query", msg)
+            }),
+        );
+    }
+    let params = parse_query_params(raw_query.as_deref());
     let contract = json!({
         "panel": "documents",
         "malware_scan_required": "ClamAV",
@@ -2767,7 +2864,7 @@ async fn api_governance_documents(
     }
     let path = build_upstream_path(
         "/documents",
-        query.as_deref(),
+        raw_query.as_deref(),
         &["collection", "search", "cursor", "limit"],
     );
     let db = state.db.clone();
@@ -2787,13 +2884,7 @@ async fn api_governance_documents(
     .await
 }
 
-fn check_doc_mutation_guards(headers: &HeaderMap, endpoint: &str) -> Result<(), Response> {
-    if let Err(msg) = validate_auth_header_strict(headers) {
-        return Err(json_no_store_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "domain": "governance", "endpoint": endpoint, "error": msg }),
-        ));
-    }
+fn check_doc_mutation_guards(headers: &HeaderMap, endpoint: &str) -> Result<String, Response> {
     if let Err(msg) = validate_same_origin_mutation(headers) {
         return Err(json_no_store_status(
             StatusCode::FORBIDDEN,
@@ -2805,7 +2896,18 @@ fn check_doc_mutation_guards(headers: &HeaderMap, endpoint: &str) -> Result<(), 
             }),
         ));
     }
-    Ok(())
+    match require_governance_mutation_auth(headers) {
+        Ok(actor) => Ok(actor),
+        Err((status, err_val)) => Err(json_no_store_status(
+            status,
+            json!({
+                "domain": "governance",
+                "endpoint": endpoint,
+                "persisted": false,
+                "error": err_val
+            }),
+        )),
+    }
 }
 
 async fn api_governance_documents_save(
@@ -2814,9 +2916,10 @@ async fn api_governance_documents_save(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let doc_id = body.get("doc_id").and_then(Value::as_str);
     let title = body.get("title").and_then(Value::as_str).unwrap_or("");
     let collection = body
@@ -2834,7 +2937,6 @@ async fn api_governance_documents_save(
         .unwrap_or("");
     let active = body.get("active").and_then(Value::as_bool);
     let forked_from = body.get("forked_from").and_then(Value::as_str);
-    let actor = sanitize_interview_responder(&headers, body.get("actor").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, "gov-doc-save");
 
     match gov_repo::save_operational_document(
@@ -2877,9 +2979,10 @@ async fn api_governance_documents_analyze_upload(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/analyze-upload";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let _actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let filename = body.get("filename").and_then(Value::as_str).unwrap_or("");
     let collection = body
         .get("collection")
@@ -2914,9 +3017,10 @@ async fn api_governance_documents_commit_upload(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/commit-upload";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let filename = body.get("filename").and_then(Value::as_str).unwrap_or("uploaded-document");
     let format = body.get("format").and_then(Value::as_str).unwrap_or("md");
     let title = body.get("title").and_then(Value::as_str).unwrap_or(filename);
@@ -2939,7 +3043,6 @@ async fn api_governance_documents_commit_upload(
         .get("commit_message")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let actor = sanitize_interview_responder(&headers, body.get("actor").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, "gov-doc-upload");
 
     match gov_repo::commit_document_upload(
@@ -2984,9 +3087,10 @@ async fn api_governance_documents_toggle_active(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/toggle-active";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let Some(active) = body.get("active").and_then(Value::as_bool) else {
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
@@ -2998,7 +3102,6 @@ async fn api_governance_documents_toggle_active(
         );
     };
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
-    let actor = sanitize_interview_responder(&headers, body.get("actor").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, &format!("gov-doc-toggle-{doc_id}"));
     match gov_repo::toggle_operational_document_active(&state.db, &doc_id, active, reason, &actor, &idem).await {
         Ok(val) => json_no_store_status(
@@ -3027,9 +3130,10 @@ async fn api_governance_documents_revert(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/revert";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let Some(target_version) = body.get("target_version").and_then(Value::as_u64) else {
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
@@ -3040,7 +3144,6 @@ async fn api_governance_documents_revert(
             }),
         );
     };
-    let actor = sanitize_interview_responder(&headers, body.get("actor").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, &format!("gov-doc-revert-{doc_id}-v{target_version}"));
     match gov_repo::revert_operational_document(&state.db, &doc_id, target_version, &actor, &idem).await {
         Ok(val) => json_no_store_status(
@@ -3066,13 +3169,13 @@ async fn api_governance_documents_distill(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(doc_id): AxumPath<String>,
-    Json(body): Json<Value>,
+    Json(_body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/{doc_id}/distill";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
-    let actor = sanitize_interview_responder(&headers, body.get("actor").and_then(Value::as_str));
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let idem = mutation_idempotency_key(&headers, &format!("gov-doc-distill-{doc_id}"));
     match gov_repo::distill_operational_document_now(&state.db, &doc_id, &actor, &idem).await {
         Ok(val) => json_no_store_status(
@@ -3100,9 +3203,10 @@ async fn api_governance_documents_causal_infer(
     Json(body): Json<Value>,
 ) -> Response {
     let ep = "/api/v4/governance/documents/causal-infer";
-    if let Err(resp) = check_doc_mutation_guards(&headers, ep) {
-        return resp;
-    }
+    let _actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let scope = body.get("scope").and_then(Value::as_str).unwrap_or("all_active");
     if !matches!(scope, "doc" | "all_active") {
         return json_no_store_status(
@@ -3315,6 +3419,79 @@ async fn api_governance_frameworks(
     .await
 }
 
+async fn api_governance_rule_request_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(rule_id): AxumPath<String>,
+) -> Response {
+    let ep = "/api/v4/governance/rules/{rule_id}/request-verify";
+    let actor = match check_doc_mutation_guards(&headers, ep) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let trimmed = rule_id.trim();
+    if !is_safe_rule_id(trimmed) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "governance",
+                "endpoint": ep,
+                "persisted": false,
+                "error": governance_error_payload("invalid_rule_id", "유효하지 않은 규칙 ID 형식입니다.")
+            }),
+        );
+    }
+    let idem = mutation_idempotency_key(&headers, &format!("gov-rule-verify-{trimmed}"));
+    match gov_repo::request_rule_agent_verification(&state.db, trimmed, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "postgres-direct",
+                "domain": "governance",
+                "endpoint": ep,
+                "measurement_state": "measured",
+                "execution_authority": false,
+                "persisted": true,
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => json_no_store_status(
+            StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            json!({
+                "domain": "governance",
+                "endpoint": ep,
+                "persisted": false,
+                "error": err_val
+            }),
+        ),
+    }
+}
+
+async fn api_governance_interviews_queue(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    let data = gov_repo::fetch_governance_interview_queue(&state.db).await;
+    let mstate = data
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("not-measured");
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "offline" },
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/interviews/queue",
+            "measurement_state": mstate,
+            "execution_authority": false,
+            "data": data
+        }),
+    )
+}
+
 async fn api_governance_assessment_interviews_list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3520,6 +3697,130 @@ async fn api_governance_security_unknown_vulns(
             "endpoint": "/api/v4/governance/security/unknown-vulns",
             "measurement_state": mstate,
             "data": data
+        }),
+    )
+}
+
+const SHIELD_LIVE_CACHE_TTL_SECS: u64 = 30;
+static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<RwLock<Option<(Instant, Value)>>> =
+    OnceLock::new();
+
+async fn api_governance_security_subscription_shield(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+    }
+    let auth = extract_auth(&headers);
+    let (ov_res, cp_res, al_res) = tokio::join!(
+        state
+            .upstream
+            .get_json("/api/v1/operator/security/subscription-shield/overview", auth),
+        state
+            .upstream
+            .get_json("/api/v1/operator/security/subscription-shield/choke-points", auth),
+        state
+            .upstream
+            .get_json("/api/v1/operator/security/subscription-shield/inbox-alerts", auth),
+    );
+    if ov_res.reachable && ov_res.status == 200 {
+        if let Some(ov_body) = ov_res.payload {
+            let is_up_measured = ov_body
+                .get("measurement_status")
+                .and_then(Value::as_str)
+                == Some("measured")
+                && ov_body
+                    .get("subscriptions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty());
+            if is_up_measured {
+                let choke_points = cp_res
+                    .payload
+                    .as_ref()
+                    .and_then(|v| v.get("choke_points").and_then(Value::as_array))
+                    .cloned()
+                    .unwrap_or_default();
+                let alerts = al_res
+                    .payload
+                    .as_ref()
+                    .and_then(|v| v.get("alerts").and_then(Value::as_array))
+                    .cloned()
+                    .unwrap_or_default();
+                let mut merged = ov_body;
+                if let Some(obj) = merged.as_object_mut() {
+                    obj.insert("choke_points".to_string(), Value::Array(choke_points));
+                    obj.insert("alerts".to_string(), Value::Array(alerts));
+                }
+                return measured_envelope(
+                    "/api/v4/governance/security/subscription-shield",
+                    merged,
+                    json!({ "panel": "rules", "autonomy_mode": "shadow", "requires_hil_approval": true }),
+                );
+            }
+        }
+    }
+
+    if state.db.is_configured() {
+        let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| RwLock::new(None));
+        let cached = cache
+            .read()
+            .ok()
+            .and_then(|g| {
+                g.as_ref().and_then(|(ts, val)| {
+                    if ts.elapsed().as_secs() < SHIELD_LIVE_CACHE_TTL_SECS {
+                        Some(val.clone())
+                    } else {
+                        None
+                    }
+                })
+            });
+        let data = if let Some(hit) = cached {
+            hit
+        } else {
+            let fresh = gov_repo::fetch_live_subscription_shield_projection(&state.db).await;
+            if is_repo_measured(&fresh) {
+                if let Ok(mut w) = cache.write() {
+                    *w = Some((Instant::now(), fresh.clone()));
+                }
+            }
+            fresh
+        };
+        if is_repo_measured(&data) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/security/subscription-shield",
+                data,
+                json!({ "panel": "rules", "autonomy_mode": "shadow", "requires_hil_approval": true }),
+            );
+        }
+        return json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "postgres-direct",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/security/subscription-shield",
+                "measurement_state": "not-measured",
+                "execution_authority": false,
+                "data": data
+            }),
+        );
+    }
+
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "source": "console-fallback",
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/security/subscription-shield",
+            "measurement_state": "not-measured",
+            "execution_authority": false,
+            "data": {
+                "measurement_status": "not-measured",
+                "reason": "operator_and_postgres_unconfigured",
+                "subscriptions": [],
+                "choke_points": [],
+                "alerts": []
+            }
         }),
     )
 }

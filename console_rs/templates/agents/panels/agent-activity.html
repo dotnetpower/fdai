@@ -47,6 +47,26 @@
     </div>
   </div>
 
+  <!-- Continuous Surveillance Telemetry Strip (Collapsible recent 24 ARM/ARG scans, O(1) DB footprint) -->
+  <details class="ag-obs-details" id="actObserverDetails" hidden>
+    <summary class="ag-obs-strip" id="actObserverStrip" aria-label="실시간 ARM 및 ARG 연속 감시 현황">
+      <div class="ag-obs-left">
+        <span class="ag-obs-dot" id="actObsDot" aria-hidden="true"></span>
+        <strong class="ag-obs-title">Huginn 연속 감시</strong>
+        <span class="ag-obs-seq" id="actObsSeq">#—</span>
+      </div>
+      <div class="ag-obs-lanes">
+        <span class="ag-obs-lane"><span class="ag-obs-lane-k">ARM 고속</span><span class="ag-obs-lane-v" id="actObsArmMeta">확인 중</span></span>
+        <span class="ag-obs-lane"><span class="ag-obs-lane-k">ARG 심층</span><span class="ag-obs-lane-v" id="actObsArgMeta">확인 중</span></span>
+      </div>
+      <div class="ag-obs-right">
+        <div class="ag-obs-spark" id="actObsSpark" aria-label="최근 감시 스캔 추이"></div>
+        <span class="ag-obs-toggle-hint" id="actObsHint">최근 스캔 펼치기</span>
+      </div>
+    </summary>
+    <div class="ag-obs-cycles-wrap" id="actObserverCyclesList"></div>
+  </details>
+
   <!-- Provenance & Trajectory Count Bar -->
   <div class="ag-tj-source-bar" id="actSourceBar" role="status" aria-live="polite">
     <span id="actSourceText">보존된 운영 이력에서 에이전트 작업 흐름을 구성하는 중입니다...</span>
@@ -123,6 +143,7 @@
         <button type="button" class="ag-pill-btn" data-log-lane="ingest">수집·감지</button>
         <button type="button" class="ag-pill-btn" data-log-lane="judge">판정·승인</button>
         <button type="button" class="ag-pill-btn" data-log-lane="audit">실행·감사</button>
+        <button type="button" class="ag-pill-btn is-active" id="actIncludeScansBtn" aria-pressed="true">감시 스캔 포함 (ARM/ARG)</button>
         <button type="button" class="cs-btn cs-btn-sm" id="actExportCsvBtn" aria-label="실시간 작업 로그 CSV 내보내기">CSV 내보내기</button>
         <button type="button" class="cs-btn cs-btn-sm" id="actLogPauseBtn" aria-pressed="false">스트림 일시정지</button>
       </div>

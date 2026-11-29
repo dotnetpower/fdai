@@ -1562,14 +1562,19 @@
     });
   }
 
-  /* Run-record step fields. Every row is a recorded public value or the explicit not-measured label. */
+  /* Run-record step fields. Every row is a recorded public value or an explicit not-measured label
+     for fields that actually apply to that phase (avoid flooding non-LLM/non-query steps with N/A). */
   function buildStepIoNode(step, state) {
     const nm = tx("notMeasured");
     const pr = step.prompt && typeof step.prompt === "object" ? step.prompt : null;
     const d = step.details && typeof step.details === "object" ? step.details : null;
     const usage = step.usage && typeof step.usage === "object" ? step.usage : {};
+    const phase = String(step.phase || "").toLowerCase();
+    const isQueryPhase = phase === "ontology_query" || phase === "policy_audit" || phase === "retrieval" || phase === "query";
+    const isModelPhase = phase === "generation" || phase === "prompt_assembly" || phase === "llm" || phase === "reasoning";
     const rows = [];
-    const add = (id, label, value) => {
+    const add = (id, label, value, required) => {
+      if (!value && !required) return;
       rows.push(
         el("div", { className: "ed-kv-row", "data-io": id, "data-measured": value ? "true" : "false" }, [
           el("dt", null, label),
@@ -1577,22 +1582,36 @@
         ])
       );
     };
-    add(
-      "input",
-      tx("ioInput"),
+    const inputVal =
       publicText(step.input) ||
-        (d && publicText(d.intent) ? tx("ioIntent", { v: publicText(d.intent) }) : "") ||
-        (pr && publicText(pr.user_prompt) ? tx("ioPromptBelow") : "")
+      (d && publicText(d.intent) ? tx("ioIntent", { v: publicText(d.intent) }) : "") ||
+      (d && publicText(d.context) ? publicText(d.context) : "") ||
+      (pr && publicText(pr.user_prompt) ? tx("ioPromptBelow") : "");
+    add("input", tx("ioInput"), inputVal, true);
+
+    const refsVal = Array.isArray(step.queries) && step.queries.length > 0
+      ? tx("flowLookups", { n: step.queries.length })
+      : (Array.isArray(step.queries) && isQueryPhase ? tx("flowLookups", { n: 0 }) : "");
+    add("refs", tx("ioRefs"), refsVal, isQueryPhase);
+
+    const modelVal = softenCopy(
+      publicText(step.model) ||
+      publicText(step.model_route) ||
+      (pr ? publicText(pr.model_route) : "") ||
+      (d && publicText(d.source) ? publicText(d.source) : "")
     );
-    add("refs", tx("ioRefs"), Array.isArray(step.queries) ? tx("flowLookups", { n: step.queries.length }) : "");
-    add(
-      "model",
-      tx("ioModel"),
-      softenCopy(publicText(step.model) || publicText(step.model_route) || (pr ? publicText(pr.model_route) : ""))
-    );
-    add("response", tx("ioResponse"), publicText(step.response) || publicText(step.output) || publicText(step.result));
+    add("model", tx("ioModel"), modelVal, isModelPhase);
+
+    const respVal =
+      publicText(step.response) ||
+      publicText(step.output) ||
+      publicText(step.result) ||
+      publicText(step.summary);
+    add("response", tx("ioResponse"), respVal, true);
+
     const ms = finiteOrNull(step.duration_ms);
-    add("time", tx("ioTime"), ms !== null && ms >= 0 ? formatDurationMs(ms) : "");
+    add("time", tx("ioTime"), ms !== null && ms >= 0 ? formatDurationMs(ms) : "", true);
+
     if (readTracePrefs().showTokens) {
       const tin = finiteOrNull(usage.input_tokens != null ? usage.input_tokens : step.input_tokens);
       const tout = finiteOrNull(usage.output_tokens != null ? usage.output_tokens : step.output_tokens);
@@ -1603,13 +1622,13 @@
         tokens = tx("ioTokensInOut", { i: tin === null ? nm : tin, o: tout === null ? nm : tout });
       } else if (total !== null) tokens = String(total);
       else if (est !== null) tokens = tx("ioTokensEst", { n: est });
-      add("tokens", tx("ioTokens"), tokens);
+      add("tokens", tx("ioTokens"), tokens, isModelPhase && Boolean(pr || step.usage || step.tokens != null));
     }
     const errorText = publicText(step.error) || publicText(step.error_message);
-    if (errorText) add("error", tx("ioError"), errorText);
-    else if (state === "failed") add("error", tx("ioError"), tx("ioErrorMissing"));
-    else if (state === "done") add("error", tx("ioError"), tx("ioNoError"));
-    else add("error", tx("ioError"), "");
+    if (errorText) add("error", tx("ioError"), errorText, true);
+    else if (state === "failed") add("error", tx("ioError"), tx("ioErrorMissing"), true);
+    else if (state === "done") add("error", tx("ioError"), tx("ioNoError"), true);
+    else add("error", tx("ioError"), "", true);
     return el("dl", { className: "ed-kv ed-rr-io", "aria-label": tx("ioSummary") }, rows);
   }
 
@@ -1952,10 +1971,34 @@
       if (!badge) return;
       const v = verification && typeof verification === "object" ? verification : null;
       const status = v ? publicText(v.status) : "";
+      const epistemic = v ? publicText(v.epistemic_mode) : "";
+      const epistemicLabels = {
+        observed_fact: "실측 관측",
+        verified_absence: "실측 부재 확인",
+        ontology_inference: "온톨로지 기반 추론",
+        ontology_forecast: "온톨로지 · 추세 예측",
+        unmeasured_boundary: "미측정 경계",
+      };
       let tone = "neutral";
       let glyphState = "unknown";
       let label = tx("notMeasured");
-      if (status === "verified") {
+      if (status === "v_claim_passed") {
+        tone = "verified";
+        glyphState = "done";
+        label = epistemic && epistemicLabels[epistemic]
+          ? `V-CLAIM 통과 · ${epistemicLabels[epistemic]}`
+          : "V-CLAIM 검증 통과";
+      } else if (status === "v_claim_retried_passed") {
+        tone = "verified";
+        glyphState = "done";
+        label = epistemic && epistemicLabels[epistemic]
+          ? `V-CLAIM 보정 통과 · ${epistemicLabels[epistemic]}`
+          : "V-CLAIM 자동 보정 통과";
+      } else if (status === "fail_closed_verified_evidence") {
+        tone = "guard";
+        glyphState = "done";
+        label = "V-CLAIM 보류 · 실측 표만 표시";
+      } else if (status === "verified") {
         tone = "verified";
         glyphState = "done";
         label = tx("vfVerified");

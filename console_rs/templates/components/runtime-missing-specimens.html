@@ -1,0 +1,155 @@
+<!-- Missing Pure-Rust Console Runtime Components (Discovered via Full console_rs/ Audit) -->
+<div class="cat-runtime-grid" id="catRuntimeMissingRoot" data-unit data-kw="subscription shield choke point pantheon agent icons global ticker audit stream coverage strip shimmer job drawer runtime api humanizer i18n 구독실드 판테온 티커 감사스트림 커버리지">
+
+  <!-- 1. Subscription Security Shield & Choke Point Inline Widget -->
+  <article class="cat-runtime-card">
+    <div class="cat-runtime-head">
+      <h4>1. 구독 전역 철통방어 · 공격경로 &amp; Choke Point (.fdai-shield-card)</h4>
+      <span class="cat-runtime-src">assets/js/fdai-subscription-shield-inline.js</span>
+    </div>
+    <p class="cat-webgl-sub">신규 최상위 메뉴 없이 <code class="inline-code">vulnerability-risk</code>, <code class="inline-code">code-security</code>, <code class="inline-code">hil-queue</code>, <code class="inline-code">rules</code>, <code class="inline-code">blast-radius</code>에 삽입되는 다중 홉 공격경로(AP-01~AP-14) 및 최소 차단점 카드입니다.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+      <span class="status-pill pill-live">철통방어 (IRONCLAD)</span>
+      <span class="status-pill pill-live">강화됨 (HARDENED)</span>
+      <span class="status-pill pill-human">주의 필요 (ELEVATED_RISK)</span>
+      <span class="status-pill pill-sec">치명 노출 (CRITICAL_EXPOSURE)</span>
+      <span class="status-pill pill-neutral">미측정 (not-measured)</span>
+    </div>
+    <div class="cat-shield-card">
+      <div class="cat-shield-row">
+        <strong>mi-example-deployer</strong>
+        <span class="status-pill pill-sec">경로 4건 차단</span>
+      </div>
+      <p class="cat-webgl-sub">구독 범위 Owner 권한이 Key Vault 및 AKS 배포 경로와 연결되어 있어 최소 권한으로 축소 시 4개 공격경로가 동시에 차단됩니다.</p>
+      <div class="cat-shield-row">
+        <code class="inline-code">remediate.right-size-role</code>
+        <span class="status-pill pill-human">담당자 승인 필요</span>
+      </div>
+    </div>
+  </article>
+
+  <!-- 2. Global Bottom Live Ticker + Shimmer Emphasis -->
+  <article class="cat-runtime-card">
+    <div class="cat-runtime-head">
+      <h4>2. 전역 하단 운영 안내 티커 &amp; 변경 강조 Shimmer</h4>
+      <span class="cat-runtime-src">assets/js/fdai-console-live.js · window.fdaiV4Ticker / fdaiV4Shimmer</span>
+    </div>
+    <p class="cat-webgl-sub">실제 콘솔 하단에 고정되는 <code class="inline-code">.fdai-global-ticker</code>(카테고리 칩 · 한 줄 안내 · 관련 화면 이동 · 다음 순환)와 SSE 수신 시 1회 강조하는 <code class="inline-code">window.fdaiV4Shimmer</code>입니다.</p>
+    <div class="cat-ticker-specimen" id="catTickerBox" role="region" aria-label="전역 실시간 운영 안내 티커 프리뷰">
+      <div class="cat-ticker-main">
+        <span class="cat-ticker-cat" id="catTickerCat"><span class="cat-legend-dot" style="background:var(--sig-live)"></span>스케줄러</span>
+        <span class="cat-ticker-msg" id="catTickerMsg">주기적 인벤토리 동기화·기준선 점검·비용 집계 작업의 실행 상태는 스케줄러 실행 이력에서 확인하세요.</span>
+      </div>
+      <div class="cat-ticker-nav">
+        <span id="catTickerCount">1 / 3</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="catTickerToggleBtn">다음</button>
+      </div>
+    </div>
+    <div class="cat-shimmer-target" id="catShimmerBox">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+        <span><strong>실시간 데이터 갱신 강조 대상</strong> · 클릭 시 1회 테두리·배경 펄스 적용 (reduced-motion 준수)</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="catShimmerTriggerBtn">1회 강조 테스트</button>
+      </div>
+    </div>
+  </article>
+
+  <!-- 3. Enterprise Audit Log Event Stream & Ratio Track -->
+  <article class="cat-runtime-card">
+    <div class="cat-runtime-head">
+      <h4>3. 운영 이력 이벤트 스트림 &amp; 유형 비율 바</h4>
+      <span class="cat-runtime-src">evidence/panels/audit.html · fdai-console-shared.css</span>
+    </div>
+    <div class="cat-audit-kpi-strip" id="catAuditKpiStrip" role="group" aria-label="운영 이력 4분할 빠른 필터">
+      <button type="button" class="cat-audit-kpi is-active" aria-pressed="true"><span>전체 운영 이력</span><strong>4,812</strong></button>
+      <button type="button" class="cat-audit-kpi" aria-pressed="false"><span>승인 · 정책 차단</span><strong>142</strong></button>
+      <button type="button" class="cat-audit-kpi" aria-pressed="false"><span>실행 · 롤백 복구</span><strong>89</strong></button>
+      <button type="button" class="cat-audit-kpi" aria-pressed="false"><span>기록 위변조 점검</span><strong>정상</strong></button>
+    </div>
+    <div class="cat-ratio-track" role="img" aria-label="운영 이력 유형 비율: 자동 관측 76%, 승인 14%, 실행 7%, 차단 3%">
+      <span style="width:76%;background:var(--sig-live)"></span>
+      <span style="width:14%;background:var(--sig-human)"></span>
+      <span style="width:7%;background:var(--sig-sre)"></span>
+      <span style="width:3%;background:var(--sig-sec)"></span>
+    </div>
+    <details class="cs-disclosure">
+      <summary><span>접이식 암호학적 지문 · 해시 체인 검증 상세 (감사관용)</span></summary>
+      <div class="disc-body" style="font-family:var(--cs-font-mono);font-size:12px;">seq=4812 · prev=0x9a41...c20e · head=0x3f8c...7d1b · verified=true (변경 불가 운영 이력)</div>
+    </details>
+  </article>
+
+  <!-- 4. Observation Coverage Strip & Honest Unmeasured Separation -->
+  <article class="cat-runtime-card">
+    <div class="cat-runtime-head">
+      <h4>4. 관측 커버리지 스트립 &amp; 미수집 분리 고지 (.ops-coverage-strip)</h4>
+      <span class="cat-runtime-src">operations/panels/live.html · operations/style.css</span>
+    </div>
+    <p class="cat-webgl-sub">실시간 SSE 연결·신선도·활성 규칙 수와 함께, 아직 수집되지 않은 항목을 0으로 대체하지 않고 정직하게 분리 표시하는 운영 상단 스트립입니다.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+      <span class="status-pill pill-live">SSE 연결 · 46.8/s · 지연 84ms</span>
+      <span class="status-pill pill-live">활성 규칙 48 / 52</span>
+      <span class="status-pill pill-neutral">미연결 구독 1개 (0 대체 금지)</span>
+    </div>
+    <div class="cat-shield-card">
+      <div class="cat-shield-row">
+        <span><strong>sub-example-staging</strong> · 관측 수집기 미연결</span>
+        <span class="status-pill pill-neutral">아직 수집되지 않은 항목 (not-measured)</span>
+      </div>
+      <div class="cat-shield-row">
+        <span><strong>비동기 작업 모니터 드로어</strong> (<code class="inline-code">window.fdaiOpenJobDrawer</code>)</span>
+        <span class="status-pill pill-live">실행 중 1 · 완료 12</span>
+      </div>
+    </div>
+  </article>
+
+  <!-- 5. 15-Agent Pantheon SVG Emblem Gallery -->
+  <article class="cat-runtime-card is-wide">
+    <div class="cat-runtime-head">
+      <h4>5. 15-에이전트 판테온 SVG 엠블럼 &amp; 역할 계층 갤러리 (15 Agents + Collective Mark)</h4>
+      <span class="cat-runtime-src">console_rs/assets/agent-icons/*.svg · agents/panels/pantheon.html</span>
+    </div>
+    <p class="cat-webgl-sub"><code class="inline-code">/agent-icons/{name}.svg</code>로 서빙되는 고정 15개 에이전트 + 통합 판테온 라인 아이콘(<code class="inline-code">stroke: currentColor</code>, 24×24 그리드) 전체 실물 표본입니다.</p>
+    <div class="cat-pantheon-grid" role="list" aria-label="15-에이전트 판테온 아이콘 목록">
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/pantheon.svg" alt="Agent Pantheon"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Pantheon</span><span class="cat-pantheon-role">15-Agent 통합 마크</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/odin.svg" alt="Odin"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Odin</span><span class="cat-pantheon-role">지휘 · Master Planner</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/huginn.svg" alt="Huginn"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Huginn</span><span class="cat-pantheon-role">관측 · Event Collector</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/heimdall.svg" alt="Heimdall"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Heimdall</span><span class="cat-pantheon-role">관측 · Effect Observer</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/forseti.svg" alt="Forseti"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Forseti</span><span class="cat-pantheon-role">판단 · Policy Judge</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/var.svg" alt="Var"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Var</span><span class="cat-pantheon-role">승인 · Approval Broker</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/thor.svg" alt="Thor"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Thor</span><span class="cat-pantheon-role">실행 · Responder</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/vidar.svg" alt="Vidar"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Vidar</span><span class="cat-pantheon-role">복구 · Rollback Recovery</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/bragi.svg" alt="Bragi"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Bragi</span><span class="cat-pantheon-role">대화 · Grounded Narrator</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/saga.svg" alt="Saga"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Saga</span><span class="cat-pantheon-role">이력 · Immutable Auditor</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/mimir.svg" alt="Mimir"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Mimir</span><span class="cat-pantheon-role">규칙 · Rule Steward</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/norns.svg" alt="Norns"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Norns</span><span class="cat-pantheon-role">학습 · Forecast Learner</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/muninn.svg" alt="Muninn"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Muninn</span><span class="cat-pantheon-role">기억 · Ontology Memory</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/njord.svg" alt="Njord"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Njord</span><span class="cat-pantheon-role">비용 · Cost Governance</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/freyr.svg" alt="Freyr"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Freyr</span><span class="cat-pantheon-role">용량 · Capacity Steward</span></div></div>
+      <div class="cat-pantheon-tile" role="listitem"><img src="/agent-icons/loki.svg" alt="Loki"/><div class="cat-pantheon-meta"><span class="cat-pantheon-name">Loki</span><span class="cat-pantheon-role">검증 · Chaos Resilience</span></div></div>
+    </div>
+  </article>
+
+  <!-- 6. Shared Shell Runtime API Registry & Plain-Korean Humanizer / i18n -->
+  <article class="cat-runtime-card is-wide">
+    <div class="cat-runtime-head">
+      <h4>6. Pure-Rust 셸 공용 런타임 API 15종 &amp; Plain-Korean 휴머나이저 · KO/EN i18n</h4>
+      <span class="cat-runtime-src">fdai-console-shell.js · fdai-console-live.js · fdai-console-i18n.js · fdai-chat-engine.js</span>
+    </div>
+    <div class="cat-api-grid">
+      <div class="cat-api-chip"><code>window.fdaiTip</code><span>초고속 통합 툴팁 · GLOSSARY 자동 사전</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4Table</code><span>정렬 · 검색 · 페이지네이션 공용 테이블 엔진</span></div>
+      <div class="cat-api-chip"><code>window.fdaiCodeHighlight</code><span>DOM-Only 구문 하이라이트 (Bicep/Rego/JSON/CLI)</span></div>
+      <div class="cat-api-chip"><code>window.fdaiOpenFloatingDrawer</code><span>우측 플로팅 · 핀 고정 상세 드로어</span></div>
+      <div class="cat-api-chip"><code>window.fdaiOpenInlineInspector</code><span>그래프 · 워크벤치 인라인 인스펙터</span></div>
+      <div class="cat-api-chip"><code>window.fdaiOpenSettingsOverlay</code><span>Ctrl+, 전역 5-그룹 설정 모달</span></div>
+      <div class="cat-api-chip"><code>window.fdaiOpenJobDrawer</code><span>전역 비동기 작업 모니터 드로어</span></div>
+      <div class="cat-api-chip"><code>window.fdaiSkeleton</code><span>Reduced-Motion 준수 사전 로딩 스켈레톤</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4Live</code><span>SSE 펄스 · 심박 연결 표시기 · 실시간 동기화</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4Ticker</code><span>전역 하단 실시간 인시던트 · 운영 이력 티커</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4Shimmer</code><span>실시간 데이터 변경 1회 강조 펄스/테두리</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4Humanize</code><span>Plain-Korean 운영 용어 치환 (HIL → 담당자 승인)</span></div>
+      <div class="cat-api-chip"><code>window.fdaiV4I18n</code><span>KO / EN 런타임 번역 · 브라우저 설정 연동</span></div>
+      <div class="cat-api-chip"><code>window.fdaiChatEngine</code><span>Command Deck 마크다운 · 인용 · 스트리밍 엔진</span></div>
+      <div class="cat-api-chip"><code>window.fdaiAdvisor</code><span>어드바이저 · 포스처 필러/안전장치 인라인 허브</span></div>
+    </div>
+  </article>
+</div>

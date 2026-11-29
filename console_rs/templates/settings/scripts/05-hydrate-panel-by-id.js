@@ -248,10 +248,13 @@
     async function syncLiveBoundaryBar() {
       const bar = document.getElementById("slLiveBoundaryBar");
       const retryBtn = document.getElementById("slBoundaryRetryBtn");
+      const headChip = document.getElementById("slHeaderLiveChip");
+      const headPulse = document.getElementById("slLivePulseSummary");
       if (!bar) return;
       if (!isLiveMode()) {
         syncStreamingMarks(false);
         if (retryBtn) retryBtn.hidden = true;
+        if (headChip) headChip.hidden = true;
         bar.hidden = true;
         return;
       }
@@ -267,6 +270,11 @@
         if (text) {
           text.textContent = "설정 API 또는 PostgreSQL 연결이 일시 중단되어 안전한 읽기 전용 모드로 동작 중입니다.";
         }
+        if (headChip) {
+          headChip.hidden = false;
+          headChip.classList.add("is-unmeasured");
+        }
+        if (headPulse) headPulse.textContent = "실시간 미연결";
         if (retryBtn) retryBtn.hidden = false;
         bar.hidden = false;
         return;
@@ -277,18 +285,27 @@
       const measured = res.data.measurement_status === "measured" || res.data.measurement_state === "measured";
       if (measured && res.data.source === "postgres-direct") {
         setBadgeElement(badge, "live", "실시간 연결됨 · 실측 데이터");
-        if (text) {
-          const latMeta = typeof res.data.db_latency_ms === "number" ? `DB 응답 ${res.data.db_latency_ms}ms` : "";
-          const sizeMeta = res.data.db_size ? `${res.data.db_size}` : "";
-          const dbMeta = [latMeta, sizeMeta].filter(Boolean).join(" · ");
-          const prefix = dbMeta ? `실시간 연결됨 (${dbMeta})` : "실시간 연결됨";
-          text.textContent = `${prefix} · 보존 정책 ${res.data.retention_policy_count ?? 0}건 · AI 모델 호출 ${res.data.llm_invocation_count ?? 0}건 · 감사 기록 ${res.data.audit_log_count ?? 0}건`;
+        const latMeta = typeof res.data.db_latency_ms === "number" ? `DB 응답 ${res.data.db_latency_ms}ms` : "";
+        const sizeMeta = res.data.db_size ? `${res.data.db_size}` : "";
+        const dbMeta = [latMeta, sizeMeta].filter(Boolean).join(" · ");
+        const prefix = dbMeta ? `실시간 연결됨 (${dbMeta})` : "실시간 연결됨";
+        const detailSummary = `${prefix} · 보존 정책 ${res.data.retention_policy_count ?? 0}건 · AI 모델 호출 ${res.data.llm_invocation_count ?? 0}건 · 감사 기록 ${res.data.audit_log_count ?? 0}건`;
+        if (text) text.textContent = detailSummary;
+        if (headChip) {
+          headChip.hidden = false;
+          headChip.classList.remove("is-unmeasured");
+          headChip.setAttribute("data-ut-body", detailSummary);
         }
+        if (headPulse) headPulse.textContent = latMeta ? `실시간 연결됨 · ${latMeta}` : "실시간 연결됨";
         if (retryBtn) retryBtn.hidden = true;
-        bar.hidden = false;
+        bar.hidden = true;
         syncStreamingMarks(true);
-        shimmerApi()?.border(bar, 1150);
       } else if (measured) {
+        if (headChip) {
+          headChip.hidden = false;
+          headChip.classList.remove("is-unmeasured");
+        }
+        if (headPulse) headPulse.textContent = "실시간 연결됨";
         if (retryBtn) retryBtn.hidden = true;
         syncStreamingMarks(true);
         bar.hidden = true;
@@ -299,6 +316,11 @@
         if (text) {
           text.textContent = "상위 서비스 및 PostgreSQL 미연결 상태입니다. 측정되지 않은 값을 0으로 대체하지 않습니다.";
         }
+        if (headChip) {
+          headChip.hidden = false;
+          headChip.classList.add("is-unmeasured");
+        }
+        if (headPulse) headPulse.textContent = "실시간 미연결";
         if (retryBtn) retryBtn.hidden = false;
         bar.hidden = false;
       }
@@ -458,6 +480,321 @@
       document.getElementById(id)?.addEventListener("change", updateAzureIamTfPreview);
     });
 
+    // Structured scope selector helper (prevents typos vs freeform text input)
+    function bindScopeCustomToggle(selectId, wrapId, inputId) {
+      const sel = document.getElementById(selectId);
+      const wrap = document.getElementById(wrapId);
+      const inp = document.getElementById(inputId);
+      if (!sel || !wrap) return;
+      const sync = () => {
+        const isCustom = sel.value === "__custom__";
+        wrap.hidden = !isCustom;
+        if (!isCustom && inp) {
+          inp.setAttribute("aria-invalid", "false");
+          inp.classList.remove("sl-input-invalid");
+        }
+      };
+      sel.addEventListener("change", sync);
+      sync();
+    }
+    function resolveScopedSelectValue(selectId, customInputId) {
+      const sel = document.getElementById(selectId);
+      const val = (sel?.value || "subscription").trim();
+      if (val !== "__custom__") return { ok: true, value: val || "subscription", inputEl: sel };
+      const inp = document.getElementById(customInputId);
+      const custom = (inp?.value || "").trim();
+      const valid = Boolean(custom) && custom.length <= 128 && !custom.includes("..") && /^[a-zA-Z0-9._:/-]+$/.test(custom);
+      if (inp) {
+        inp.setAttribute("aria-invalid", String(!valid));
+        inp.classList.toggle("sl-input-invalid", !valid);
+      }
+      return { ok: valid, value: custom, inputEl: inp };
+    }
+    bindScopeCustomToggle("slIamUserScope", "slIamUserScopeCustomWrap", "slIamUserScopeCustom");
+    bindScopeCustomToggle("slIamReqScope", "slIamReqScopeCustomWrap", "slIamReqScopeCustom");
+
+    // Live 10-char counters for IAM user & steward assignment reasons
+    document.getElementById("slIamUserReason")?.addEventListener("input", (ev) => {
+      const el = document.getElementById("slIamUserReasonChar");
+      if (el) el.textContent = `${(ev.currentTarget?.value || "").trim().length} / 10자`;
+    });
+    document.getElementById("slIamStewardReason")?.addEventListener("input", (ev) => {
+      const el = document.getElementById("slIamStewardReasonChar");
+      if (el) el.textContent = `${(ev.currentTarget?.value || "").trim().length} / 10자`;
+    });
+
+    // AI Model Deployment Registration & Catalog Quick-Bind / Delete
+    const MODEL_PUBLISHER_PRESETS = {
+      OpenAI: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "text-embedding-3-large"],
+      Anthropic: ["claude-sonnet-4.5", "claude-opus-4.5"],
+      Google: ["gemini-2.5-pro", "gemini-2.5-flash"],
+      xAI: ["grok-4", "grok-3-mini"],
+      Mistral: ["mistral-large-2", "mistral-small-latest"],
+      "Azure-Foundry": ["phi-4-reasoning", "llama-4-maverick"]
+    };
+    const modelAddPubEl = document.getElementById("slModelAddPublisher");
+    const modelAddFamEl = document.getElementById("slModelAddFamily");
+    const modelAddFamWrap = document.getElementById("slModelAddFamilyCustomWrap");
+    const modelAddFamCustom = document.getElementById("slModelAddFamilyCustom");
+    const modelAddDepEl = document.getElementById("slModelAddDeploymentName");
+    const modelAddTierEl = document.getElementById("slModelAddTier");
+    const modelAddRoleEl = document.getElementById("slModelAddRole");
+
+    function syncModelRegisterPreset() {
+      const pub = modelAddPubEl?.value || "Anthropic";
+      const presets = MODEL_PUBLISHER_PRESETS[pub] || ["custom-model"];
+      if (modelAddFamEl) {
+        const opts = presets.map((f) => ({ value: f, label: f }));
+        opts.push({ value: "__custom__", label: "직접 입력..." });
+        replaceSelectOptions(modelAddFamEl, opts, presets[0]);
+      }
+      if (modelAddFamWrap) modelAddFamWrap.hidden = true;
+      if (modelAddDepEl) {
+        const suffix = (modelAddRoleEl?.value || "").includes("verifier") ? "-verifier" : "";
+        modelAddDepEl.value = `${presets[0]}${suffix}`;
+      }
+    }
+    modelAddPubEl?.addEventListener("change", syncModelRegisterPreset);
+    modelAddFamEl?.addEventListener("change", () => {
+      const isCustom = modelAddFamEl.value === "__custom__";
+      if (modelAddFamWrap) modelAddFamWrap.hidden = !isCustom;
+      if (!isCustom && modelAddDepEl) {
+        const suffix = (modelAddRoleEl?.value || "").includes("verifier") ? "-verifier" : "";
+        modelAddDepEl.value = `${modelAddFamEl.value}${suffix}`;
+      }
+    });
+    modelAddRoleEl?.addEventListener("change", () => {
+      const r = modelAddRoleEl.value || "";
+      if (modelAddTierEl) {
+        modelAddTierEl.value = r.startsWith("t2.") ? "T2" : "T1";
+      }
+    });
+
+    const modelAddBtn = document.getElementById("slModelAddBtn");
+    modelAddBtn?.addEventListener("click", () => runWithSubmitLock(modelAddBtn, async () => {
+      const fb = document.getElementById("slModelAddFeedback");
+      const publisher = modelAddPubEl?.value || "Anthropic";
+      const famSel = modelAddFamEl?.value || "";
+      const family = (famSel === "__custom__" ? (modelAddFamCustom?.value || "") : famSel).trim();
+      const deploymentName = (modelAddDepEl?.value || "").trim();
+      const tier = modelAddTierEl?.value || "T2";
+      const capabilityRole = modelAddRoleEl?.value || "t2.reasoner.verifier";
+      const sku = document.getElementById("slModelAddSku")?.value || "GlobalStandard";
+      const capacityTpm = Number(document.getElementById("slModelAddTpm")?.value || 100000);
+      if (!family || !deploymentName || !/^[a-zA-Z0-9._:-]+$/.test(deploymentName)) {
+        if (fb) {
+          fb.classList.add("sl-hint-err");
+          fb.textContent = "올바른 모델 패밀리와 배포 이름(영문·숫자·._:-)을 입력하세요.";
+        }
+        (family ? modelAddDepEl : modelAddFamCustom)?.focus();
+        return;
+      }
+      if (/sk-|ghp_|bearer |api_key=|password=|secret=/i.test(`${family} ${deploymentName}`)) {
+        if (fb) {
+          fb.classList.add("sl-hint-err");
+          fb.textContent = "비밀키·토큰 문자열은 모델 배포 정보에 입력할 수 없습니다.";
+        }
+        return;
+      }
+      const origLabel = modelAddBtn.textContent || "모델 배포 등록";
+      modelAddBtn.textContent = "등록 중...";
+      try {
+        if (!isLiveMode()) {
+          if (fb) {
+            fb.classList.remove("sl-hint-err");
+            fb.textContent = `Sample 모드: ${publisher} · ${family} (${deploymentName}) 배포를 화면 목록에 추가했습니다.`;
+          }
+          toast(`Sample 모드: ${publisher} · ${family} 모델 배포를 등록했습니다.`);
+          return;
+        }
+        const res = await callSettingsApi("/api/v4/settings/models/deployments", "POST", {
+          publisher,
+          family,
+          deployment_name: deploymentName,
+          tier,
+          capability_role: capabilityRole,
+          sku,
+          capacity_tpm: capacityTpm
+        });
+        if (!res.ok) {
+          const msg = res.data?.message || `모델 배포 등록이 거부되었습니다 (${res.status}).`;
+          if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
+          toast(msg);
+          return;
+        }
+        if (fb) {
+          fb.classList.remove("sl-hint-err");
+          fb.textContent = res.data?.persisted
+            ? `${publisher} · ${family} (${deploymentName}) 배포가 감사 기록과 함께 등록되었습니다.`
+            : "모델 배포 안전 규칙 검증 통과 (읽기 전용 보호 모드).";
+        }
+        if (res.data?.persisted) {
+          panelHydratedAt.delete("settings-models");
+          await hydrateModelsPanel();
+        }
+        toast(res.data?.persisted ? `${publisher} · ${family} 모델 배포를 등록했습니다.` : "모델 배포 검증 통과 (읽기 전용 모드)");
+      } finally {
+        modelAddBtn.textContent = origLabel;
+      }
+    }));
+
+    document.getElementById("slModelsCatalogBody")?.addEventListener("click", (ev) => {
+      const t1Btn = ev.target?.closest?.("[data-model-bind-t1]");
+      if (t1Btn) {
+        const dep = t1Btn.getAttribute("data-model-bind-t1") || "";
+        const sel = document.getElementById("slNarratorSelect");
+        const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
+        if (sel && dep) {
+          if (!Array.from(sel.options).some((o) => o.value === dep)) {
+            const opt = document.createElement("option");
+            opt.value = dep;
+            opt.textContent = dep;
+            sel.appendChild(opt);
+          }
+          sel.value = dep;
+          if (panel) {
+            evaluateFormPanel(panel);
+            schedulePanelAutoSave(panel, 120);
+          }
+          toast(`T1 대화 내레이터 모델에 '${dep}'을(를) 선택했습니다.`);
+        }
+        return;
+      }
+      const t2pBtn = ev.target?.closest?.("[data-model-bind-t2p]");
+      if (t2pBtn) {
+        const spec = t2pBtn.getAttribute("data-model-bind-t2p") || "";
+        const sel = document.getElementById("slT2Primary");
+        const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
+        if (sel && spec) {
+          if (!Array.from(sel.options).some((o) => o.value === spec)) {
+            const opt = document.createElement("option");
+            opt.value = spec;
+            opt.textContent = spec;
+            sel.appendChild(opt);
+          }
+          sel.value = spec;
+          if (panel) {
+            evaluateFormPanel(panel);
+            schedulePanelAutoSave(panel, 180);
+          }
+          toast(`T2 주 추론 모델에 '${spec}'을(를) 선택했습니다.`);
+        }
+        return;
+      }
+      const t2sBtn = ev.target?.closest?.("[data-model-bind-t2s]");
+      if (t2sBtn) {
+        const spec = t2sBtn.getAttribute("data-model-bind-t2s") || "";
+        const sel = document.getElementById("slT2Secondary");
+        const panel = document.querySelector('[data-sl-form-panel="settings-models"]');
+        if (sel && spec) {
+          if (!Array.from(sel.options).some((o) => o.value === spec)) {
+            const opt = document.createElement("option");
+            opt.value = spec;
+            opt.textContent = spec;
+            sel.appendChild(opt);
+          }
+          sel.value = spec;
+          if (panel) {
+            evaluateFormPanel(panel);
+            schedulePanelAutoSave(panel, 180);
+          }
+          toast(`T2 독립 교차 검증 모델에 '${spec}'을(를) 선택했습니다.`);
+        }
+        return;
+      }
+      const delBtn = ev.target?.closest?.("[data-model-del]");
+      if (delBtn) {
+        runWithSubmitLock(delBtn, async () => {
+          const depId = delBtn.getAttribute("data-model-del") || "";
+          if (!depId) return;
+          if (!isLiveMode()) {
+            delBtn.closest("tr")?.remove();
+            toast(`Sample 모드: ${depId} 모델 배포를 화면에서 제거했습니다.`);
+            return;
+          }
+          const res = await callSettingsApi("/api/v4/settings/models/deployments/delete", "POST", {
+            deployment_id: depId,
+            confirmed: true
+          });
+          if (!res.ok) {
+            toast(res.data?.message || `모델 배포 삭제 실패 (${res.status})`);
+            return;
+          }
+          if (res.data?.persisted) {
+            panelHydratedAt.delete("settings-models");
+            await hydrateModelsPanel();
+          }
+          toast(res.data?.persisted ? "등록한 모델 배포를 삭제했습니다." : "모델 배포 삭제 검증 통과 (읽기 전용 모드)");
+        });
+      }
+    });
+
+    // Operational Memory Creation handler
+    const memCreateBtn = document.getElementById("slMemCreateBtn");
+    memCreateBtn?.addEventListener("click", () => runWithSubmitLock(memCreateBtn, async () => {
+      const scEl = document.getElementById("slMemCreateScope");
+      const refEl = document.getElementById("slMemCreateScopeRef");
+      const ttlEl = document.getElementById("slMemCreateTtl");
+      const bodyEl = document.getElementById("slMemCreateBody");
+      const fb = document.getElementById("slMemCreateFeedback");
+      const scope = scEl?.value || "subscription";
+      const scopeRef = (refEl?.value || "subscription").trim();
+      const ttlDays = Number(ttlEl?.value || 30);
+      const body = (bodyEl?.value || "").trim();
+      if (body.length < 10) {
+        bodyEl?.setAttribute("aria-invalid", "true");
+        bodyEl?.classList.add("sl-input-invalid");
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "운영 메모 내용은 최소 10자 이상 입력해야 합니다."; }
+        bodyEl?.focus();
+        return;
+      }
+      if (/sk-|ghp_|akia|bearer |api_key=|password=|secret=|-----begin /i.test(body)) {
+        bodyEl?.setAttribute("aria-invalid", "true");
+        bodyEl?.classList.add("sl-input-invalid");
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "비밀키·토큰·인증 정보는 운영 메모에 저장할 수 없습니다."; }
+        bodyEl?.focus();
+        return;
+      }
+      bodyEl?.setAttribute("aria-invalid", "false");
+      bodyEl?.classList.remove("sl-input-invalid");
+      const origLabel = memCreateBtn.textContent || "운영 메모 등록";
+      memCreateBtn.textContent = "등록 중...";
+      try {
+        if (!isLiveMode()) {
+          if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = "Sample 모드: 운영 메모를 화면에 반영했습니다 (서버 미저장)."; }
+          if (bodyEl) bodyEl.value = "";
+          toast("Sample 모드: 운영 참조 메모를 등록했습니다.");
+          return;
+        }
+        const res = await callSettingsApi("/api/v4/settings/memory", "POST", {
+          scope,
+          scope_ref: scopeRef,
+          body,
+          ttl_days: ttlDays
+        });
+        if (!res.ok) {
+          const msg = res.data?.message || `운영 메모 등록이 거부되었습니다 (${res.status}).`;
+          if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
+          toast(msg);
+          return;
+        }
+        if (fb) {
+          fb.classList.remove("sl-hint-err");
+          fb.textContent = res.data?.persisted
+            ? "운영 참조 메모가 감사 기록과 함께 저장되었습니다 (실행 권한 없음)."
+            : "운영 메모 안전 규칙 검증 통과 (읽기 전용 보호 모드).";
+        }
+        if (res.data?.persisted) {
+          if (bodyEl) bodyEl.value = "";
+          panelHydratedAt.delete("settings-memory");
+          await hydrateMemoryPanel();
+        }
+        toast(res.data?.persisted ? "운영 참조 메모를 저장했습니다." : "운영 메모 검증 통과 (읽기 전용 모드)");
+      } finally {
+        memCreateBtn.textContent = origLabel;
+      }
+    }));
+
     // B-Option IAM management handlers: user/group assignment, 15-agent stewardship, new access request
     const iamAssignUserBtn = document.getElementById("slIamAssignUserBtn");
     iamAssignUserBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignUserBtn, async () => {
@@ -465,14 +802,19 @@
       const nameEl = document.getElementById("slIamUserDisplayName");
       const kindEl = document.getElementById("slIamUserKind");
       const roleEl = document.getElementById("slIamUserRole");
-      const scopeEl = document.getElementById("slIamUserScope");
       const reasonEl = document.getElementById("slIamUserReason");
       const fb = document.getElementById("slIamAssignUserFeedback");
       const subjectId = (subEl?.value || "").trim();
       const displayName = (nameEl?.value || "").trim() || subjectId;
       const principalKind = kindEl?.value || "user";
       const role = roleEl?.value || "Reader";
-      const scope = (scopeEl?.value || "subscription").trim() || "subscription";
+      const scopeRes = resolveScopedSelectValue("slIamUserScope", "slIamUserScopeCustom");
+      if (!scopeRes.ok) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "올바른 대상 범위(영문·숫자·._:/-)를 선택하거나 입력하세요."; }
+        scopeRes.inputEl?.focus();
+        return;
+      }
+      const scope = scopeRes.value;
       const justification = (reasonEl?.value || "").trim();
       if (!subjectId) {
         subEl?.setAttribute("aria-invalid", "true");
@@ -649,11 +991,16 @@
       const reqEl = document.getElementById("slIamReqRequester");
       const tgtEl = document.getElementById("slIamReqTarget");
       const roleEl = document.getElementById("slIamReqRole");
-      const scopeEl = document.getElementById("slIamReqScope");
       const requester = (reqEl?.value || "").trim();
       const target = (tgtEl?.value || "").trim() || requester;
       const requestedRole = roleEl?.value || "Approver";
-      const scope = (scopeEl?.value || "subscription").trim() || "subscription";
+      const scopeRes = resolveScopedSelectValue("slIamReqScope", "slIamReqScopeCustom");
+      if (!scopeRes.ok) {
+        toast("올바른 요청 대상 범위(영문·숫자·._:/-)를 선택하거나 입력하세요.");
+        scopeRes.inputEl?.focus();
+        return;
+      }
+      const scope = scopeRes.value;
       const reason = (iamReqReasonEl?.value || "").trim();
       if (!requester) {
         toast("요청자 이메일 또는 계정 ID를 입력하세요.");

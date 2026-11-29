@@ -525,8 +525,261 @@
       applyActiveLiveNeutralState();
     }
 
+    function renderGovernanceShieldLiveData(card, data) {
+      if (!card || !data || data.measurement_status !== "measured") return;
+      const isEn = isGovEnglishLocale();
+      const tr = (ko, en) => (isEn ? en : ko);
+      const subs = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+      const cps = Array.isArray(data.choke_points) ? data.choke_points : [];
+      const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+      const totalRes = Number(data.total_resources || subs.reduce((acc, s) => acc + Number(s.evaluated_resources || 0), 0));
+      const totalLinks = Number(data.total_links || subs.reduce((acc, s) => acc + Number(s.evaluated_edges || 0), 0));
+      const minScore = subs.length
+        ? Math.min(...subs.map((s) => Number(s.defense_score_100 ?? 100)))
+        : null;
+      const worstGrade = subs.some((s) => s.posture_grade === "ACTIVE_THREAT")
+        ? "ACTIVE_THREAT"
+        : subs.some((s) => s.posture_grade === "CRITICAL_EXPOSURE")
+          ? "CRITICAL_EXPOSURE"
+          : subs.some((s) => s.posture_grade === "ELEVATED_RISK")
+            ? "ELEVATED_RISK"
+            : (subs.length ? String(subs[0].posture_grade || "HARDENED") : "HARDENED");
+      const gradeMeta = worstGrade === "ACTIVE_THREAT"
+        ? { tone: "tone-sec", lbl: tr("능동 위협 감지", "Active Threat") }
+        : worstGrade === "CRITICAL_EXPOSURE"
+          ? { tone: "tone-sec", lbl: tr("치명 노출", "Critical Exposure") }
+          : worstGrade === "ELEVATED_RISK"
+            ? { tone: "tone-human", lbl: tr("주의 필요", "Elevated Risk") }
+            : { tone: "tone-live", lbl: tr("보안 기준 충족", "Security Floor Met") };
+
+      const headBadges = card.querySelectorAll(".fdai-shield-head .cs-badge");
+      if (headBadges[0]) {
+        headBadges[0].className = `cs-badge ${gradeMeta.tone}`;
+        clearEl(headBadges[0]);
+        headBadges[0].appendChild(mkEl("span", { className: "cs-dot" }));
+        const scoreSuffix = minScore != null ? ` · ${minScore}/100` : "";
+        headBadges[0].appendChild(document.createTextNode(`${gradeMeta.lbl}${scoreSuffix}`));
+      }
+      if (headBadges[1]) {
+        clearEl(headBadges[1]);
+        headBadges[1].appendChild(mkEl("span", { className: "cs-dot" }));
+        headBadges[1].appendChild(document.createTextNode(tr("관찰 전용 · 승인 필수", "Shadow · Approval Required")));
+      }
+
+      // Remove stale "not-measured" status box and previous live-hydrated body
+      card.querySelectorAll(':scope > .fdai-choke-point-card[role="status"], :scope > [data-gov-shield-live-body]').forEach((el) => el.remove());
+
+      const bodyWrap = mkEl("div", { "data-gov-shield-live-body": "1", style: "display:grid;gap:10px" });
+      const summaryRow = mkEl("div", { className: "fdai-shield-row", style: "padding:8px 2px 2px;border-top:1px solid var(--cs-hairline-soft);font-size:12.5px;color:var(--cs-text-soft)" });
+      summaryRow.appendChild(mkEl("span", {}, tr(
+        `PostgreSQL 실측 스냅샷 평가 완료 · 구독 ${subs.length}개 · 리소스 ${totalRes.toLocaleString("ko-KR")}개 · 연결 ${totalLinks.toLocaleString("ko-KR")}개`,
+        `Evaluated from live PostgreSQL snapshot · ${subs.length} subscriptions · ${totalRes.toLocaleString("en-US")} resources · ${totalLinks.toLocaleString("en-US")} links`
+      )));
+      summaryRow.appendChild(mkEl("span", { className: "cell-mono", style: "font-size:12px" }, tr(
+        `차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
+        `${cps.length} choke points · ${alerts.length} alerts`
+      )));
+      bodyWrap.appendChild(summaryRow);
+
+      if (cps.length > 0) {
+        const grid = mkEl("div", { className: "fdai-shield-grid" });
+        cps.slice(0, 4).forEach((entry) => {
+          const cp = entry.choke_point || entry;
+          const tone = Number(cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
+          const art = mkEl("article", { className: "fdai-choke-point-card" });
+          const r1 = mkEl("div", { className: "fdai-shield-row" });
+          r1.appendChild(mkEl("strong", {}, String(cp.resource_name || cp.node_id || "—")));
+          const b1 = mkEl("span", { className: `cs-badge ${tone}` });
+          b1.appendChild(mkEl("span", { className: "cs-dot" }));
+          b1.appendChild(document.createTextNode(tr(`경로 ${cp.paths_severed || 0}건 차단`, `Severs ${cp.paths_severed || 0} paths`)));
+          r1.appendChild(b1);
+          art.appendChild(r1);
+          art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (cp.rationale_en || cp.rationale_ko || "") : (cp.rationale_ko || cp.rationale_en || ""))));
+          const r2 = mkEl("div", { className: "fdai-shield-row" });
+          const rawAct = String(cp.recommended_action_type || "");
+          const actHuman = rawAct ? hAction(rawAct) : "—";
+          const actLabel = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
+            ? window.fdaiV4I18n.translate(actHuman)
+            : actHuman;
+          r2.appendChild(mkEl("span", { className: "fdai-shield-code", "data-ut-tip": rawAct }, actLabel));
+          const b2 = mkEl("span", { className: "cs-badge tone-human" });
+          b2.appendChild(mkEl("span", { className: "cs-dot" }));
+          b2.appendChild(document.createTextNode(tr("승인 필요", "Approval Required")));
+          r2.appendChild(b2);
+          art.appendChild(r2);
+          grid.appendChild(art);
+        });
+        bodyWrap.appendChild(grid);
+      } else {
+        const cleanBox = mkEl("div", { className: "fdai-choke-point-card", style: "border:0;border-top:1px solid var(--cs-hairline-soft);border-radius:0;background:transparent;padding:8px 2px 2px" });
+        const row = mkEl("div", { className: "fdai-shield-row" });
+        row.appendChild(mkEl("strong", {}, tr("탐지된 핵심 차단점(Choke Point) 위험이 없습니다.", "No Choke Point risks detected.")));
+        const okBadge = mkEl("span", { className: "cs-badge tone-live" });
+        okBadge.appendChild(mkEl("span", { className: "cs-dot" }));
+        okBadge.appendChild(document.createTextNode(tr("공격 경로 0건 확인", "0 Attack Paths Verified")));
+        row.appendChild(okBadge);
+        cleanBox.appendChild(row);
+        bodyWrap.appendChild(cleanBox);
+      }
+
+      if (alerts.length > 0) {
+        const list = mkEl("div", { className: "fdai-shield-list" });
+        alerts.slice(0, 5).forEach((entry) => {
+          const a = entry.alert || entry;
+          const art = mkEl("article", { className: "fdai-choke-point-card" });
+          const row = mkEl("div", { className: "fdai-shield-row" });
+          row.appendChild(mkEl("strong", {}, String(isEn ? (a.title_en || a.title_ko || "") : (a.title_ko || a.title_en || ""))));
+          const sev = String(a.severity || "medium").toLowerCase();
+          const sevTone = sev === "critical" || sev === "high" ? "tone-sec" : (sev === "medium" ? "tone-human" : "tone-live");
+          const sevBadge = mkEl("span", { className: `cs-badge ${sevTone}` });
+          sevBadge.appendChild(mkEl("span", { className: "cs-dot" }));
+          sevBadge.appendChild(document.createTextNode(hSeverity(sev)));
+          row.appendChild(sevBadge);
+          art.appendChild(row);
+          art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (a.body_en || a.body_ko || "") : (a.body_ko || a.body_en || ""))));
+          list.appendChild(art);
+        });
+        bodyWrap.appendChild(list);
+      }
+
+      const catalogEl = card.querySelector(":scope > .fdai-shield-catalog");
+      if (catalogEl) card.insertBefore(bodyWrap, catalogEl);
+      else card.appendChild(bodyWrap);
+    }
+
+    async function hydrateGovernanceShieldFromDb(force) {
+      if (!isGovernanceLiveMode()) return;
+      if (govShieldLiveInflight) return;
+      if (!force && govShieldLiveCache) {
+        document.querySelectorAll('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card')
+          .forEach((c) => renderGovernanceShieldLiveData(c, govShieldLiveCache));
+        return;
+      }
+      govShieldLiveInflight = true;
+      try {
+        const res = await govFetchAbortable("gov:shield-live", "/api/v4/governance/security/subscription-shield");
+        if (!res || res.aborted || !res.ok || !res.data || !res.data.data) return;
+        if (res.data.data.measurement_status === "measured") {
+          govShieldLiveCache = res.data.data;
+          polishingGovShield = true;
+          try {
+            document.querySelectorAll('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card')
+              .forEach((c) => renderGovernanceShieldLiveData(c, govShieldLiveCache));
+          } finally {
+            polishingGovShield = false;
+          }
+        }
+      } finally {
+        govShieldLiveInflight = false;
+      }
+    }
+
+    function polishGovernanceShieldCards() {
+      if (polishingGovShield) return;
+      polishingGovShield = true;
+      let needsLiveFallback = false;
+      try {
+        const isEn = isGovEnglishLocale();
+        const tr = (ko, en) => (isEn ? en : ko);
+        const cards = document.querySelectorAll('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card');
+        cards.forEach((card) => {
+          const targetAria = tr("구독 보안 가드 공격 경로 및 핵심 차단점", "Subscription Security Guard Attack Paths & Choke Points");
+          if (card.getAttribute("aria-label") !== targetAria) {
+            card.setAttribute("aria-label", targetAria);
+          }
+          const title = card.querySelector(".fdai-shield-title");
+          if (title) {
+            const wantTitle = tr("구독 보안 가드 · 공격 경로 및 핵심 차단점", "Subscription Security Guard · Attack Paths & Choke Points");
+            if (title.textContent !== wantTitle) title.textContent = wantTitle;
+          }
+          if (card.querySelector(':scope > .fdai-choke-point-card[role="status"]')) {
+            needsLiveFallback = true;
+          }
+          const refreshBtn = card.querySelector('[data-shield-action="refresh"]');
+          if (refreshBtn && !refreshBtn.dataset.govShieldRefreshBound) {
+            refreshBtn.dataset.govShieldRefreshBound = "1";
+            refreshBtn.addEventListener("click", () => {
+              govShieldLiveCache = null;
+              window.setTimeout(() => hydrateGovernanceShieldFromDb(true), 250);
+            });
+          }
+          const replaceBadgeText = (badge, map) => {
+            for (const node of Array.from(badge.childNodes)) {
+              if (node.nodeType !== 3) continue;
+              const raw = String(node.nodeValue || "").trim();
+              if (map[raw] && node.nodeValue !== map[raw]) {
+                node.nodeValue = map[raw];
+              }
+            }
+          };
+          const badgeMap = {
+            "미측정 (not-measured)": tr("미측정", "Not Measured"),
+            "Not measured (not-measured)": tr("미측정", "Not Measured"),
+            "철통방어 (IRONCLAD)": tr("보안 기준 충족", "Security Floor Met"),
+            "Shadow 모드 · HIL 승인 필수": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required"),
+            "Shadow mode · HIL approval required": tr("관찰 전용 · 승인 필수", "Shadow · Approval Required")
+          };
+          card.querySelectorAll(".cs-badge").forEach((b) => replaceBadgeText(b, badgeMap));
+          card.querySelectorAll(".fdai-choke-point-card strong, .fdai-choke-point-card > span").forEach((el) => {
+            const raw = String(el.textContent || "").trim();
+            if (raw === "구독 전역 공격경로 방어 상태: 미측정 (not-measured)" || raw === "구독 공격 경로 점검 상태: 미측정" || raw === "Subscription Attack-Path Status: Not Measured") {
+              const want = tr("구독 공격 경로 점검 상태: 미측정", "Subscription Attack-Path Status: Not Measured");
+              if (el.textContent !== want) el.textContent = want;
+            } else if (raw === "탐지된 Choke Point가 없습니다 (IRONCLAD)." || raw === "탐지된 핵심 차단점(Choke Point) 위험이 없습니다." || raw === "No Choke Point risks detected.") {
+              const want = tr("탐지된 핵심 차단점(Choke Point) 위험이 없습니다.", "No Choke Point risks detected.");
+              if (el.textContent !== want) el.textContent = want;
+            }
+          });
+          card.querySelectorAll(".fdai-shield-code").forEach((codeEl) => {
+            const raw = String(codeEl.getAttribute("data-raw-action") || codeEl.textContent || "").trim();
+            if (!raw || !raw.startsWith("remediate.")) return;
+            if (!codeEl.hasAttribute("data-raw-action")) {
+              codeEl.setAttribute("data-raw-action", raw);
+              codeEl.setAttribute("data-ut-tip", raw);
+            }
+            const human = hAction(raw);
+            const display = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
+              ? window.fdaiV4I18n.translate(human)
+              : human;
+            if (display && codeEl.textContent !== display) codeEl.textContent = display;
+          });
+          if (govShieldLiveCache && isGovernanceLiveMode()) {
+            renderGovernanceShieldLiveData(card, govShieldLiveCache);
+          }
+        });
+      } finally {
+        polishingGovShield = false;
+      }
+      if (needsLiveFallback && isGovernanceLiveMode()) {
+        hydrateGovernanceShieldFromDb(false);
+      }
+    }
+
+    function wireGovernanceShieldPolishObserver() {
+      if (window.__govShieldPolishWired || typeof MutationObserver !== "function") return;
+      window.__govShieldPolishWired = true;
+      let govShieldPolishRaf = 0;
+      const scheduleShieldPolish = () => {
+        if (govShieldPolishRaf || polishingGovShield) return;
+        govShieldPolishRaf = window.requestAnimationFrame(() => {
+          govShieldPolishRaf = 0;
+          if (!document.querySelector('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card')) {
+            return;
+          }
+          polishGovernanceShieldCards();
+        });
+      };
+      const obs = new MutationObserver(scheduleShieldPolish);
+      ['.panel-view[data-panel-id="rules"]', '.panel-view[data-panel-id="blast-radius"]'].forEach((sel) => {
+        const el = document.querySelector(sel);
+        if (el) obs.observe(el, { childList: true, subtree: true });
+      });
+      polishGovernanceShieldCards();
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       wireGovernanceCodeHighlight();
+      wireGovernanceShieldPolishObserver();
       if (typeof relocateRulesFloatReopenBtn === "function") {
         relocateRulesFloatReopenBtn();
         window.requestAnimationFrame(relocateRulesFloatReopenBtn);
@@ -661,6 +914,7 @@
         } else if (pid === "documents" && typeof renderDocsTable === "function") {
           renderDocsTable();
         }
+        if (typeof polishGovernanceShieldCards === "function") polishGovernanceShieldCards();
       });
     });
   })();
