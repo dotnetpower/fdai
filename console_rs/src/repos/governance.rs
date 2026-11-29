@@ -21,6 +21,108 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const RULE_LIST_KV_KEY: &str = "operator-projection:workflow:rule.list";
+const MAX_RULE_LIST_JSON_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RULE_FILTER_QUERY_LEN: usize = 128;
+
+#[derive(serde::Deserialize, Default)]
+struct RawRuleBrief {
+    #[serde(default)]
+    severity: String,
+    #[serde(default)]
+    origin: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawExplanationDetails {
+    #[serde(default)]
+    title_ko: String,
+    #[serde(default)]
+    description_ko: String,
+    #[serde(default)]
+    remediation_action: String,
+    #[serde(default)]
+    evaluated_properties: String,
+    #[serde(default)]
+    trigger_signals: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawExplanation {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    details: RawExplanationDetails,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawAppliesTo {
+    #[serde(default)]
+    resource_types: Vec<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawRemediation {
+    #[serde(default)]
+    template_ref: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawCheckLogic {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    reference: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawProvenance {
+    #[serde(default)]
+    source_url: String,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawRuleDetail {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    rule_id: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    severity: String,
+    #[serde(default)]
+    origin: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    resource_type: String,
+    #[serde(default)]
+    remediates: String,
+    #[serde(default)]
+    check_logic_body: String,
+    #[serde(default)]
+    explanation: RawExplanation,
+    #[serde(default)]
+    applies_to: RawAppliesTo,
+    #[serde(default)]
+    remediation: RawRemediation,
+    #[serde(default)]
+    check_logic: RawCheckLogic,
+    #[serde(default)]
+    provenance: RawProvenance,
+    #[serde(default)]
+    parameters: Option<Value>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RawRuleListDoc {
+    #[serde(default)]
+    rules: Vec<RawRuleBrief>,
+    #[serde(default)]
+    details: HashMap<String, RawRuleDetail>,
+}
 
 #[derive(Clone, Debug)]
 struct CachedRuleDetail {
@@ -30,10 +132,12 @@ struct CachedRuleDetail {
     description_ko: String,
     description_en: String,
     category: String,
+    category_lower: String,
     severity: String,
     severity_lower: String,
     origin: String,
     source: String,
+    source_lower: String,
     resource_type_raw: String,
     remediation_action: String,
     remediation_template_ref: String,
@@ -75,6 +179,202 @@ struct RuleCatalogSnapshot {
 
 static RULE_CATALOG_SNAPSHOT_CACHE: OnceLock<RwLock<Option<Arc<RuleCatalogSnapshot>>>> =
     OnceLock::new();
+static RULE_CATALOG_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+#[derive(Clone, Debug)]
+struct CachedFrameworkControl {
+    control_id: String,
+    raw_id: String,
+    title: String,
+    area: String,
+    severity: String,
+    rationale: String,
+    source_url: String,
+    owner_slot: String,
+    satisfaction: String,
+    enablement: Value,
+    crosswalk: Value,
+    rule_ids_val: Value,
+    search_blob_lower: String,
+}
+
+#[derive(Clone, Debug)]
+struct CachedFrameworkControls {
+    version_key: String,
+    controls: Vec<CachedFrameworkControl>,
+}
+
+static FRAMEWORK_CONTROLS_CACHE: OnceLock<RwLock<HashMap<String, Arc<CachedFrameworkControls>>>> =
+    OnceLock::new();
+
+fn parse_framework_controls_json(
+    version_key: String,
+    raw_controls_json: &str,
+) -> CachedFrameworkControls {
+    let mut controls = Vec::new();
+    let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_controls_json) else {
+        return CachedFrameworkControls {
+            version_key,
+            controls,
+        };
+    };
+    controls.reserve(arr.len());
+    for v in arr {
+        let control_id = v
+            .get("control_id")
+            .or_else(|| v.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let raw_id = v
+            .get("id")
+            .or_else(|| v.get("control_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let title = v
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let area = v
+            .get("area")
+            .or_else(|| v.get("pillar"))
+            .or_else(|| v.get("impact"))
+            .or_else(|| v.get("category"))
+            .and_then(Value::as_str)
+            .unwrap_or("general")
+            .to_string();
+        let severity = v
+            .get("severity")
+            .or_else(|| v.get("impact"))
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .to_string();
+        let rationale = v
+            .get("rationale")
+            .or_else(|| v.get("description"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let desc_raw = v.get("description").and_then(Value::as_str).unwrap_or("");
+        let source_url = v
+            .get("source_url")
+            .or_else(|| v.pointer("/provenance/source_url"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let owner_slot = v
+            .get("owner_slot")
+            .or_else(|| v.get("owner"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let satisfaction = v
+            .get("satisfaction")
+            .or_else(|| v.get("status"))
+            .or_else(|| v.get("lifecycle"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        let enablement = v
+            .get("enablement")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let crosswalk = v
+            .get("crosswalk")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let rule_ids_val = v
+            .get("rule_ids")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let search_blob_lower = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            control_id.to_lowercase(),
+            title.to_lowercase(),
+            area.to_lowercase(),
+            desc_raw.to_lowercase(),
+            rationale.to_lowercase(),
+        );
+        controls.push(CachedFrameworkControl {
+            control_id,
+            raw_id,
+            title,
+            area,
+            severity,
+            rationale,
+            source_url,
+            owner_slot,
+            satisfaction,
+            enablement,
+            crosswalk,
+            rule_ids_val,
+            search_blob_lower,
+        });
+    }
+    CachedFrameworkControls {
+        version_key,
+        controls,
+    }
+}
+
+async fn load_framework_controls_cached(
+    db: &DbHandle,
+    kv_key: &str,
+) -> Result<Arc<CachedFrameworkControls>, String> {
+    let ver_sql = format!(
+        "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text \
+         FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(kv_key)
+    );
+    let vres = db.query_single_readonly(&ver_sql).await?;
+    let Some(vrow) = vres.rows.first() else {
+        return Ok(Arc::new(CachedFrameworkControls {
+            version_key: String::from("<missing>"),
+            controls: Vec::new(),
+        }));
+    };
+    let version_key = format!(
+        "{}|{}|{}",
+        cell_str(vrow, 0),
+        cell_str(vrow, 1),
+        cell_str(vrow, 2)
+    );
+    let cache = FRAMEWORK_CONTROLS_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read() {
+        if let Some(cached) = guard.get(kv_key) {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(cached));
+            }
+        }
+    }
+    let fetch_sql = format!(
+        "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, \
+         COALESCE((value->'controls')::text, '[]') \
+         FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(kv_key)
+    );
+    let fres = db.query_single_readonly(&fetch_sql).await?;
+    let Some(frow) = fres.rows.first() else {
+        return Ok(Arc::new(CachedFrameworkControls {
+            version_key: String::from("<missing>"),
+            controls: Vec::new(),
+        }));
+    };
+    let loaded_ver = format!(
+        "{}|{}|{}",
+        cell_str(frow, 0),
+        cell_str(frow, 1),
+        cell_str(frow, 2)
+    );
+    let raw_json = cell_str(frow, 3);
+    let parsed = Arc::new(parse_framework_controls_json(loaded_ver, &raw_json));
+    if let Ok(mut guard) = cache.write() {
+        guard.insert(kv_key.to_string(), Arc::clone(&parsed));
+    }
+    Ok(parsed)
+}
 
 fn rule_detail_sort_rank(severity_lower: &str, origin: &str) -> u8 {
     if severity_lower == "critical" {
@@ -95,240 +395,189 @@ fn parse_rule_catalog_snapshot(version_key: String, raw_value_json: &str) -> Rul
         version_key,
         ..Default::default()
     };
-    let Ok(root) = serde_json::from_str::<Value>(raw_value_json) else {
+    if raw_value_json.len() > MAX_RULE_LIST_JSON_BYTES {
+        return snap;
+    }
+    let Ok(doc) = serde_json::from_str::<RawRuleListDoc>(raw_value_json) else {
         return snap;
     };
 
-    if let Some(rules_arr) = root.get("rules").and_then(Value::as_array) {
-        snap.rules_total = rules_arr.len() as i64;
-        for elem in rules_arr {
-            let sev = elem.get("severity").and_then(Value::as_str).unwrap_or("");
-            let origin = elem.get("origin").and_then(Value::as_str).unwrap_or("");
-            let mandatory = is_mandatory_rule_severity(sev);
-            if mandatory {
-                snap.rules_mandatory += 1;
-                if origin != "active" {
-                    snap.rules_mandatory_not_active += 1;
-                }
+    snap.rules_total = doc.rules.len() as i64;
+    for elem in &doc.rules {
+        let mandatory = is_mandatory_rule_severity(&elem.severity);
+        if mandatory {
+            snap.rules_mandatory += 1;
+            if elem.origin != "active" {
+                snap.rules_mandatory_not_active += 1;
             }
-            if origin == "active" {
-                snap.rules_active += 1;
-            }
+        }
+        if elem.origin == "active" {
+            snap.rules_active += 1;
         }
     }
 
-    if let Some(details_map) = root.get("details").and_then(Value::as_object) {
-        snap.details.reserve(details_map.len());
-        snap.severity_by_detail_key.reserve(details_map.len());
-        for (detail_key, val) in details_map {
-            let sev_raw = val.get("severity").and_then(Value::as_str).unwrap_or("");
-            if !sev_raw.is_empty() {
-                snap.severity_by_detail_key
-                    .insert(detail_key.clone(), sev_raw.to_string());
-            }
-            let sev_low = sev_raw.to_ascii_lowercase();
-            let origin_raw = val.get("origin").and_then(Value::as_str).unwrap_or("");
-            let mandatory = is_mandatory_rule_severity(&sev_low);
+    snap.details.reserve(doc.details.len());
+    snap.severity_by_detail_key.reserve(doc.details.len());
+    for (detail_key, val) in doc.details {
+        if !val.severity.is_empty() {
+            snap.severity_by_detail_key
+                .insert(detail_key, val.severity.clone());
+        }
+        let sev_low = val.severity.to_ascii_lowercase();
+        let mandatory = is_mandatory_rule_severity(&sev_low);
 
-            snap.details_total += 1;
-            if mandatory {
-                snap.details_mandatory += 1;
+        snap.details_total += 1;
+        if mandatory {
+            snap.details_mandatory += 1;
+        }
+        if val.origin == "active" {
+            snap.details_origin_active += 1;
+            if !mandatory {
+                snap.details_non_mandatory_active += 1;
             }
-            if origin_raw == "active" {
-                snap.details_origin_active += 1;
-                if !mandatory {
-                    snap.details_non_mandatory_active += 1;
-                }
-            } else {
-                snap.details_origin_collected += 1;
-            }
-            match sev_low.as_str() {
-                "critical" => snap.details_critical += 1,
-                "high" => snap.details_high += 1,
-                "medium" => snap.details_medium += 1,
-                "low" => snap.details_low += 1,
-                _ => {}
-            }
-
-            let cat_raw = val.get("category").and_then(Value::as_str).unwrap_or("");
-            let cat_low = cat_raw.to_ascii_lowercase();
-            let src_raw = val.get("source").and_then(Value::as_str).unwrap_or("");
-            let src_low = src_raw.to_ascii_lowercase();
-            let origin_low = origin_raw.to_ascii_lowercase();
-
-            if matches!(
-                src_low.as_str(),
-                "msrc" | "msrc_csaf" | "csaf" | "security_advisory"
-            ) {
-                snap.details_msrc_cnt += 1;
-            }
-            if cat_low == "security" {
-                snap.details_security_cnt += 1;
-                if origin_low == "active" {
-                    snap.details_active_security_cnt += 1;
-                }
-            }
-            if src_low.contains("kube") {
-                snap.details_kube_bench_cnt += 1;
-            }
-            if src_low.contains("azure") || src_low.contains("policy") {
-                snap.details_azure_policy_cnt += 1;
-            }
-            if src_low.contains("mcsb") {
-                snap.details_mcsb_cnt += 1;
-            }
-
-            let rule_id = val
-                .get("id")
-                .or_else(|| val.get("rule_id"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let title_ko = val
-                .pointer("/explanation/details/title_ko")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let title_en = val
-                .pointer("/explanation/title")
-                .or_else(|| val.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let description_ko = val
-                .pointer("/explanation/details/description_ko")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let description_en = val
-                .pointer("/explanation/description")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let category = val
-                .get("category")
-                .and_then(Value::as_str)
-                .unwrap_or("general")
-                .to_string();
-            let severity = val
-                .get("severity")
-                .and_then(Value::as_str)
-                .unwrap_or("medium")
-                .to_string();
-            let origin = val
-                .get("origin")
-                .and_then(Value::as_str)
-                .unwrap_or("collected")
-                .to_string();
-            let source = val
-                .get("source")
-                .and_then(Value::as_str)
-                .unwrap_or("catalog")
-                .to_string();
-            let resource_type_raw = val
-                .get("resource_type")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| val.pointer("/applies_to/resource_types/0").and_then(Value::as_str))
-                .unwrap_or("azure.resource")
-                .to_string();
-            let remediation_action = val
-                .pointer("/explanation/details/remediation_action")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| val.get("remediates").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_string();
-            let remediation_template_ref = val
-                .pointer("/remediation/template_ref")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let check_logic_kind = val
-                .pointer("/check_logic/kind")
-                .and_then(Value::as_str)
-                .unwrap_or("rego")
-                .to_string();
-            let check_ref = val
-                .pointer("/check_logic/reference")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let check_logic_body: String = val
-                .get("check_logic_body")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(1800)
-                .collect();
-            let source_url = val
-                .pointer("/provenance/source_url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let evaluated_properties = val
-                .pointer("/explanation/details/evaluated_properties")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let trigger_signals = val
-                .pointer("/explanation/details/trigger_signals")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let params_val = val
-                .get("parameters")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-
-            let search_blob_lower = format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-                rule_id.to_lowercase(),
-                title_ko.to_lowercase(),
-                description_ko.to_lowercase(),
-                val.pointer("/explanation/title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_lowercase(),
-                val.get("resource_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_lowercase(),
-                cat_low,
-                src_low,
-            );
-
-            snap.details.push(CachedRuleDetail {
-                rule_id,
-                title_ko,
-                title_en,
-                description_ko,
-                description_en,
-                category,
-                severity,
-                severity_lower: sev_low,
-                origin,
-                source,
-                resource_type_raw,
-                remediation_action,
-                remediation_template_ref,
-                check_logic_kind,
-                check_ref,
-                check_logic_body,
-                source_url,
-                evaluated_properties,
-                trigger_signals,
-                params_val,
-                search_blob_lower,
-            });
+        } else {
+            snap.details_origin_collected += 1;
+        }
+        match sev_low.as_str() {
+            "critical" => snap.details_critical += 1,
+            "high" => snap.details_high += 1,
+            "medium" => snap.details_medium += 1,
+            "low" => snap.details_low += 1,
+            _ => {}
         }
 
-        snap.details.sort_by(|a, b| {
-            rule_detail_sort_rank(&a.severity_lower, &a.origin)
-                .cmp(&rule_detail_sort_rank(&b.severity_lower, &b.origin))
-                .then_with(|| a.rule_id.cmp(&b.rule_id))
+        let cat_low = val.category.to_lowercase();
+        let src_low = val.source.to_lowercase();
+        let origin_low = val.origin.to_ascii_lowercase();
+
+        if matches!(
+            src_low.as_str(),
+            "msrc" | "msrc_csaf" | "csaf" | "security_advisory"
+        ) {
+            snap.details_msrc_cnt += 1;
+        }
+        if cat_low == "security" {
+            snap.details_security_cnt += 1;
+            if origin_low == "active" {
+                snap.details_active_security_cnt += 1;
+            }
+        }
+        if src_low.contains("kube") {
+            snap.details_kube_bench_cnt += 1;
+        }
+        if src_low.contains("azure") || src_low.contains("policy") {
+            snap.details_azure_policy_cnt += 1;
+        }
+        if src_low.contains("mcsb") {
+            snap.details_mcsb_cnt += 1;
+        }
+
+        let rule_id = if !val.id.is_empty() {
+            val.id
+        } else {
+            val.rule_id
+        };
+        let title_ko = val.explanation.details.title_ko;
+        let expl_title_raw = val.explanation.title;
+        let title_en = if !expl_title_raw.is_empty() {
+            expl_title_raw.clone()
+        } else {
+            rule_id.clone()
+        };
+        let description_ko = val.explanation.details.description_ko;
+        let description_en = val.explanation.description;
+        let category = if val.category.is_empty() {
+            String::from("general")
+        } else {
+            val.category
+        };
+        let category_lower = category.to_lowercase();
+        let severity = if val.severity.is_empty() {
+            String::from("medium")
+        } else {
+            val.severity
+        };
+        let origin = if val.origin.is_empty() {
+            String::from("collected")
+        } else {
+            val.origin
+        };
+        let source = if val.source.is_empty() {
+            String::from("catalog")
+        } else {
+            val.source
+        };
+        let source_lower = source.to_lowercase();
+        let resource_type_raw = if !val.resource_type.is_empty() {
+            val.resource_type.clone()
+        } else {
+            val.applies_to
+                .resource_types
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| String::from("azure.resource"))
+        };
+        let remediation_action = if !val.explanation.details.remediation_action.is_empty() {
+            val.explanation.details.remediation_action
+        } else {
+            val.remediates
+        };
+        let remediation_template_ref = val.remediation.template_ref;
+        let check_logic_kind = if val.check_logic.kind.is_empty() {
+            String::from("rego")
+        } else {
+            val.check_logic.kind
+        };
+        let check_ref = val.check_logic.reference;
+        let check_logic_body: String = val.check_logic_body.chars().take(1800).collect();
+        let source_url = val.provenance.source_url;
+        let evaluated_properties = val.explanation.details.evaluated_properties;
+        let trigger_signals = val.explanation.details.trigger_signals;
+        let params_val = val.parameters.unwrap_or_else(|| json!({}));
+
+        let search_blob_lower = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            rule_id.to_lowercase(),
+            title_ko.to_lowercase(),
+            description_ko.to_lowercase(),
+            expl_title_raw.to_lowercase(),
+            val.resource_type.to_lowercase(),
+            cat_low,
+            src_low,
+        );
+
+        snap.details.push(CachedRuleDetail {
+            rule_id,
+            title_ko,
+            title_en,
+            description_ko,
+            description_en,
+            category,
+            category_lower,
+            severity,
+            severity_lower: sev_low,
+            origin,
+            source,
+            source_lower,
+            resource_type_raw,
+            remediation_action,
+            remediation_template_ref,
+            check_logic_kind,
+            check_ref,
+            check_logic_body,
+            source_url,
+            evaluated_properties,
+            trigger_signals,
+            params_val,
+            search_blob_lower,
         });
     }
+
+    snap.details.sort_by(|a, b| {
+        rule_detail_sort_rank(&a.severity_lower, &a.origin)
+            .cmp(&rule_detail_sort_rank(&b.severity_lower, &b.origin))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
 
     snap
 }
@@ -358,7 +607,8 @@ async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<RuleCatalogSnap
     );
 
     let cache = RULE_CATALOG_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None));
-    if let Ok(guard) = cache.read() {
+    {
+        let guard = cache.read().unwrap_or_else(|e| e.into_inner());
         if let Some(ref cached) = *guard {
             if cached.version_key == version_key {
                 return Ok(Arc::clone(cached));
@@ -366,8 +616,19 @@ async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<RuleCatalogSnap
         }
     }
 
-    // Fetch the row once and parse in Rust, eliminating PostgreSQL jsonb_each /
-    // jsonb_array_elements SRF tuplestore temp-file spills.
+    // Singleflight refresh lock prevents thundering-herd 26MB concurrent detoast/parse spikes.
+    let refresh_lock = RULE_CATALOG_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _refresh_guard = refresh_lock.lock().await;
+    {
+        let guard = cache.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(cached));
+            }
+        }
+    }
+
+    // Fetch the row once and deserialize typed structs in Rust, avoiding PostgreSQL SRF temp spills.
     let fetch_sql = format!(
         "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, value::text \
          FROM state_kv \
@@ -389,13 +650,17 @@ async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<RuleCatalogSnap
         cell_str(frow, 2)
     );
     let raw_json = cell_str(frow, 3);
+    if raw_json.len() > MAX_RULE_LIST_JSON_BYTES {
+        return Err(String::from("rule_catalog_payload_exceeds_limit"));
+    }
     let parsed = tokio::task::spawn_blocking(move || {
         Arc::new(parse_rule_catalog_snapshot(loaded_ver, &raw_json))
     })
     .await
     .map_err(|e| format!("rule_catalog_parse_join_error:{e}"))?;
 
-    if let Ok(mut guard) = cache.write() {
+    {
+        let mut guard = cache.write().unwrap_or_else(|e| e.into_inner());
         *guard = Some(Arc::clone(&parsed));
     }
     Ok(parsed)
@@ -411,6 +676,17 @@ pub fn is_mandatory_rule_severity(severity: &str) -> bool {
 
 fn clean_opt(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn clean_opt_bounded(raw: Option<&str>) -> Option<String> {
+    clean_opt(raw)
+        .map(|s| {
+            s.chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_RULE_FILTER_QUERY_LEN)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
 }
 
 #[must_use]
@@ -3347,8 +3623,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     let enabled_total = (mandatory_total + non_mandatory_active).min(total_all);
     let disabled_total = total_all.saturating_sub(enabled_total);
 
-    let search_low = clean_opt(search).map(|q| q.to_lowercase());
-    let sev_mapped = clean_opt(severity_filter).map(|sev| {
+    let search_low = clean_opt_bounded(search).map(|q| q.to_lowercase());
+    let sev_mapped = clean_opt_bounded(severity_filter).map(|sev| {
         let low = sev.to_ascii_lowercase();
         match low.as_str() {
             "긴급" => String::from("critical"),
@@ -3358,10 +3634,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             _ => low,
         }
     });
-    let cat_low = clean_opt(category_filter).map(|c| c.to_lowercase());
-    let orig_exact = clean_opt(origin_filter);
-    let fw_low = clean_opt(framework_filter).map(|f| f.to_lowercase());
-    let act_state_low = clean_opt(activation_state).map(|s| s.to_ascii_lowercase());
+    let cat_low = clean_opt_bounded(category_filter).map(|c| c.to_lowercase());
+    let orig_exact = clean_opt_bounded(origin_filter);
+    let fw_low = clean_opt_bounded(framework_filter).map(|f| f.to_lowercase());
+    let act_state_low = clean_opt_bounded(activation_state).map(|s| s.to_ascii_lowercase());
 
     let matched_details: Vec<&CachedRuleDetail> = snap
         .details
@@ -3378,26 +3654,34 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 }
             }
             if let Some(ref cat) = cat_low {
-                if !entry.category.to_lowercase().contains(cat.as_str()) {
+                if !entry.category_lower.contains(cat.as_str()) {
                     return false;
                 }
             }
-            if let Some(orig) = orig_exact {
-                if entry.origin != orig {
+            if let Some(ref orig) = orig_exact {
+                if entry.origin != *orig {
                     return false;
                 }
             }
             if let Some(ref fw) = fw_low {
-                if !entry.source.to_lowercase().contains(fw.as_str()) {
+                if !entry.source_lower.contains(fw.as_str()) {
                     return false;
                 }
             }
             if let Some(ref st) = act_state_low {
                 let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
+                let ov_enabled = overrides_map.get(&entry.rule_id)
+                    .and_then(|o| o.get("enabled"))
+                    .and_then(Value::as_bool);
+                let effective_enabled = if mandatory {
+                    true
+                } else {
+                    ov_enabled.unwrap_or(entry.origin == "active")
+                };
                 match st.as_str() {
                     "mandatory" if !mandatory => return false,
-                    "enabled" if !mandatory && entry.origin != "active" => return false,
-                    "disabled" if mandatory || entry.origin == "active" => return false,
+                    "enabled" if !effective_enabled => return false,
+                    "disabled" if effective_enabled => return false,
                     _ => {}
                 }
             }
@@ -3440,8 +3724,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             rules.push(c.clone());
         }
     }
+    let prefix_total = sub_shield_matched.len().saturating_add(cand_list.len());
+    let db_offset = off.saturating_sub(prefix_total);
     let remaining_slots = lim.saturating_sub(rules.len());
-    for entry in matched_details.into_iter().skip(off).take(remaining_slots) {
+    for entry in matched_details.into_iter().skip(db_offset).take(remaining_slots) {
         let rule_id = entry.rule_id.clone();
         if rule_id.is_empty() {
             continue;
@@ -6624,41 +6910,10 @@ pub async fn fetch_frameworks(
     };
 
     let (counts_res, rule_snap_res, controls_res) = if let Some(kv_key) = target_key {
-        let search_clause = match clean_opt(search) {
-            Some(q) => {
-                let pat = quote_like_contains(q);
-                format!(
-                    " AND (COALESCE(c.val->>'control_id', c.val->>'id', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(c.val->>'title', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(c.val->>'area', c.val->>'pillar', c.val->>'impact', '') ILIKE {pat} ESCAPE '\\' \
-                     OR COALESCE(c.val->>'description', c.val->>'rationale', '') ILIKE {pat} ESCAPE '\\')"
-                )
-            }
-            None => String::new(),
-        };
-        let list_sql = format!(
-            "SELECT \
-                COALESCE(c.val->>'control_id', c.val->>'id', ''), \
-                COALESCE(c.val->>'id', c.val->>'control_id', ''), \
-                COALESCE(c.val->>'title', ''), \
-                COALESCE(c.val->>'area', c.val->>'pillar', c.val->>'impact', c.val->>'category', 'general'), \
-                COALESCE(c.val->>'severity', c.val->>'impact', 'medium'), \
-                COALESCE(c.val->>'rationale', c.val->>'description', ''), \
-                COALESCE(c.val->>'source_url', c.val->'provenance'->>'source_url', ''), \
-                COALESCE(c.val->>'owner_slot', c.val->>'owner', ''), \
-                COALESCE(c.val->>'satisfaction', c.val->>'status', c.val->>'lifecycle', 'unknown'), \
-                COALESCE(c.val->'enablement'::text, '{{}}'), \
-                COALESCE(c.val->'crosswalk'::text, '[]'), \
-                COALESCE(c.val->'rule_ids'::text, '[]') \
-             FROM state_kv sk, jsonb_array_elements(sk.value->'controls') AS c(val) \
-             WHERE sk.key = {} {search_clause} \
-             LIMIT {lim} OFFSET {off}",
-            pg_quote_literal(kv_key)
-        );
         let (a, b, c) = tokio::join!(
             db.query_single_readonly(counts_sql),
             load_rule_catalog_snapshot(db),
-            db.query_single_readonly(&list_sql),
+            load_framework_controls_cached(db, kv_key),
         );
         (a, b, Some(c))
     } else {
@@ -6845,23 +7100,31 @@ pub async fn fetch_frameworks(
                 "cve_detail": item
             }));
         }
-    } else if let Some(Ok(lq)) = controls_res {
-        for row in &lq.rows {
-            let control_id = cell_str(row, 0);
-            let raw_id = cell_str(row, 1);
-            let title = cell_str(row, 2);
-            let area = cell_str(row, 3);
-            let severity = cell_str(row, 4);
-            let rationale = cell_str(row, 5);
-            let source_url = cell_str(row, 6);
-            let owner_slot = cell_str(row, 7);
-            let satisfaction = cell_str(row, 8);
-            let enablement: Value =
-                serde_json::from_str(&cell_str(row, 9)).unwrap_or_else(|_| json!({}));
-            let crosswalk: Value =
-                serde_json::from_str(&cell_str(row, 10)).unwrap_or_else(|_| json!([]));
-            let rule_ids_val: Value =
-                serde_json::from_str(&cell_str(row, 11)).unwrap_or_else(|_| json!([]));
+    } else if let Some(Ok(fw_cache)) = controls_res {
+        let search_low = clean_opt_bounded(search).map(|q| q.to_lowercase());
+        for item in fw_cache
+            .controls
+            .iter()
+            .filter(|c| {
+                search_low
+                    .as_deref()
+                    .is_none_or(|q| c.search_blob_lower.contains(q))
+            })
+            .skip(off)
+            .take(lim)
+        {
+            let control_id = item.control_id.clone();
+            let raw_id = item.raw_id.clone();
+            let title = item.title.clone();
+            let area = item.area.clone();
+            let severity = item.severity.clone();
+            let rationale = item.rationale.clone();
+            let source_url = item.source_url.clone();
+            let owner_slot = item.owner_slot.clone();
+            let satisfaction = item.satisfaction.clone();
+            let enablement = item.enablement.clone();
+            let crosswalk = item.crosswalk.clone();
+            let rule_ids_val = item.rule_ids_val.clone();
 
             let mut linked_rules: Vec<String> = rule_ids_val
                 .as_array()
@@ -8294,14 +8557,11 @@ fn build_code_security_governance_cache() -> CodeSecurityCatalogCache {
 async fn fetch_msrc_projection_and_runtime_cves(db: &DbHandle) -> (i64, HashSet<String>, bool) {
     let proj_sql = "SELECT COALESCE(jsonb_array_length(value->'controls'), 0) \
         FROM state_kv WHERE key = 'operator-projection:workflow:msrc-csaf.list' LIMIT 1";
-    let runtime_cve_sql = "SELECT DISTINCT upper(a.val) \
-        FROM state_kv sk, \
-             jsonb_array_elements(COALESCE(sk.value->'issues', '[]'::jsonb)) AS iss(val), \
-             jsonb_array_elements_text(COALESCE(iss.val->'advisory_ids', '[]'::jsonb)) AS a(val) \
+    let runtime_cve_sql = "SELECT COALESCE((sk.value->'issues')::text, '[]') \
+        FROM state_kv sk \
         WHERE sk.key LIKE 'runtime:code-security-issues:%' \
           AND sk.key NOT LIKE '%:artifacts%' \
-          AND upper(a.val) LIKE 'CVE-%' \
-        LIMIT 5000";
+        LIMIT 32";
     let (proj_res, rt_res) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(runtime_cve_sql),
@@ -8314,9 +8574,22 @@ async fn fetch_msrc_projection_and_runtime_cves(db: &DbHandle) -> (i64, HashSet<
     let mut rt_set = HashSet::new();
     if let Ok(q) = rt_res {
         for row in &q.rows {
-            let cid = cell_str(row, 0).trim().to_ascii_uppercase();
-            if cid.starts_with("CVE-") {
-                rt_set.insert(cid);
+            if let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
+                for iss in issues {
+                    if let Some(advs) = iss.get("advisory_ids").and_then(Value::as_array) {
+                        for a in advs {
+                            if let Some(raw) = a.as_str() {
+                                let cid = raw.trim().to_ascii_uppercase();
+                                if cid.starts_with("CVE-") {
+                                    rt_set.insert(cid);
+                                    if rt_set.len() >= 5000 {
+                                        return (proj_cnt, rt_set, db_ok);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -8915,12 +9188,11 @@ pub async fn fetch_security_cves(
 pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let cs = load_code_security_governance_async().await;
 
-    let conf_sql = "SELECT lower(COALESCE(iss.val->>'confidence', 'reported')), count(*) \
-        FROM state_kv sk, \
-             jsonb_array_elements(COALESCE(sk.value->'issues', '[]'::jsonb)) AS iss(val) \
+    let conf_sql = "SELECT COALESCE((sk.value->'issues')::text, '[]') \
+        FROM state_kv sk \
         WHERE sk.key LIKE 'runtime:code-security-issues:%' \
           AND sk.key NOT LIKE '%:artifacts%' \
-        GROUP BY 1";
+        LIMIT 32";
     let worker_sql = "SELECT key, COALESCE(value::text, '{}'), COALESCE(updated_at::text, '') \
         FROM state_kv \
         WHERE key = 'runtime:code-security-worker:v1' \
@@ -8941,9 +9213,17 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let db_available = conf_res.is_ok();
     if let Ok(cq) = conf_res {
         for row in &cq.rows {
-            let k = cell_str(row, 0);
-            let cnt = cell_i64(row, 1).unwrap_or(0);
-            *conf_counts.entry(k).or_insert(0) += cnt;
+            if let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
+                for iss in issues {
+                    let conf = iss
+                        .get("confidence")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| String::from("reported"));
+                    *conf_counts.entry(conf).or_insert(0) += 1;
+                }
+            }
         }
     }
 

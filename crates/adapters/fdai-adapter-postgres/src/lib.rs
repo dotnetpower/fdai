@@ -175,7 +175,7 @@ fn build_tls_connector() -> TlsConnector {
 fn encode_startup_message(user: &str, database: &str) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&196_608_i32.to_be_bytes());
-    for (k, v) in [("user", user), ("database", database), ("application_name", "fdai-rust")] {
+    for (k, v) in [("user", user), ("database", database), ("application_name", "fdai-rust"), ("options", "-c statement_timeout=8000 -c lock_timeout=3000")] {
         body.extend_from_slice(k.as_bytes());
         body.push(0);
         body.extend_from_slice(v.as_bytes());
@@ -514,5 +514,17 @@ mod tests {
         client.terminate().await?;
         let _ = srv.await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod startup_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn startup_message_includes_statement_and_lock_timeouts() {
+        let msg = String::from_utf8_lossy(&encode_startup_message("fdai", "fdai")).into_owned();
+        assert!(msg.contains("statement_timeout=8000"));
+        assert!(msg.contains("lock_timeout=3000"));
     }
 }

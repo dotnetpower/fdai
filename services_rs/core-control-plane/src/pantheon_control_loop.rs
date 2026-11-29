@@ -1124,6 +1124,7 @@ struct CachedRegoCatalog {
 }
 
 static REGO_RULE_CATALOG_CACHE: OnceLock<Mutex<Option<CachedRegoCatalog>>> = OnceLock::new();
+static REGO_RULE_CATALOG_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 fn parse_rego_rules_from_rules_json(raw_rules_json: &str) -> Vec<RawRegoRuleRow> {
     let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_rules_json) else {
@@ -1218,7 +1219,19 @@ async fn load_rego_rules_cached(client: &mut PgWireClient) -> Result<Arc<Vec<Raw
     );
 
     let cache = REGO_RULE_CATALOG_CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(&cached.rows));
+            }
+        }
+    }
+
+    let refresh_lock = REGO_RULE_CATALOG_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _refresh_guard = refresh_lock.lock().await;
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref cached) = *guard {
             if cached.version_key == version_key {
                 return Ok(Arc::clone(&cached.rows));
@@ -1247,7 +1260,8 @@ async fn load_rego_rules_cached(client: &mut PgWireClient) -> Result<Arc<Vec<Raw
     );
     let raw_rules = frow.get(3).and_then(|v| v.as_deref()).unwrap_or("[]");
     let rows = Arc::new(parse_rego_rules_from_rules_json(raw_rules));
-    if let Ok(mut guard) = cache.lock() {
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedRegoCatalog {
             version_key: loaded_ver,
             rows: Arc::clone(&rows),
@@ -1338,11 +1352,24 @@ async fn forseti_evaluate_with_opa(
     }
 
     // 3. Load live `ontology_resource` rows whose `type` has at least one active Rego rule.
-    let res_sql = "SELECT id, properties::text FROM ontology_resource \
-                   WHERE object_type = 'Resource' \
-                   ORDER BY updated_at DESC LIMIT 2000";
+    // Push down incremental `filter_ids` via indexed `AND id IN (...)` to avoid scanning 2000 rows.
+    let res_sql = if let Some(fids) = filter_ids.filter(|s| !s.is_empty() && s.len() <= 500) {
+        let quoted_ids: Vec<String> = fids.iter().map(|id| pg_quote_literal(id)).collect();
+        format!(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' AND id IN ({}) \
+             ORDER BY updated_at DESC LIMIT 2000",
+            quoted_ids.join(", ")
+        )
+    } else {
+        String::from(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' \
+             ORDER BY updated_at DESC LIMIT 2000",
+        )
+    };
     let res_rows = client
-        .simple_query(res_sql)
+        .simple_query(&res_sql)
         .await
         .map_err(|e| format!("load ontology_resource failed: {e}"))?;
 

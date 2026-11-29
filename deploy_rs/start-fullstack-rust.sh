@@ -139,8 +139,20 @@ if [[ -z "${DEV_MODE:-}" && -z "${FDAI_E2E_BEARER:-}" && -z "${FDAI_ENTRA_TENANT
 fi
 
 BIN="$ROOT/target/debug"
+MAX_LOG_BYTES="${FDAI_MAX_SERVICE_LOG_BYTES:-10485760}"
+rotate_log_if_large() {
+  local log_file="$1"
+  if [[ -f "$log_file" ]]; then
+    local sz
+    sz="$(stat -c%s "$log_file" 2>/dev/null || echo 0)"
+    if [[ "$sz" =~ ^[0-9]+$ ]] && (( sz > MAX_LOG_BYTES )); then
+      mv -f "$log_file" "${log_file}.prev"
+    fi
+  fi
+}
 start_bg() {
   local name="$1"; shift
+  rotate_log_if_large "$LOG_DIR/${name}.log"
   nohup "$@" >"$LOG_DIR/${name}.log" 2>&1 < /dev/null &
   echo "$!" >> "$PID_FILE"
 }

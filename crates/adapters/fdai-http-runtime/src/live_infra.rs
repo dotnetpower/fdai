@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::auth::OperatorRole;
 use crate::state_store::{
@@ -45,6 +45,30 @@ pub fn access_scope_for_rank(rank: u8) -> &'static str {
 }
 
 const MAX_ONTOLOGY_FILTER_LEN: usize = 128;
+const MAX_CONCURRENT_LIVE_PG_QUERIES: usize = 16;
+const LIVE_PG_QUERY_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn clamp_filter_query(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_ONTOLOGY_FILTER_LEN)
+        .collect()
+}
+
+fn effective_rule_enabled(
+    catalog_origin: &str,
+    severity: &str,
+    override_rec: Option<&StoredRuleActivation>,
+) -> bool {
+    if is_mandatory_rule_severity(severity) {
+        true
+    } else if let Some(ov) = override_rec {
+        ov.enabled
+    } else {
+        catalog_origin == "active"
+    }
+}
 
 fn quote_like_contains(raw: &str) -> String {
     let mut escaped = String::with_capacity(raw.len() + 4);
@@ -81,6 +105,7 @@ struct RulesCatalogSnapshot {
     version_key: String,
     summary: RulesSummaryCache,
     rules: Vec<Value>,
+    search_blobs_lower: Vec<String>,
     severity_by_id: BTreeMap<String, String>,
 }
 
@@ -114,14 +139,20 @@ fn build_rules_catalog_snapshot(
     let mut by_severity_all: BTreeMap<String, u64> = BTreeMap::new();
     let mut by_source_all: BTreeMap<String, u64> = BTreeMap::new();
     let mut severity_by_id: BTreeMap<String, String> = BTreeMap::new();
+    let mut search_blobs_lower: Vec<String> = Vec::with_capacity(rules.len());
 
     for r in &rules {
-        if let Some(rt) = r
-            .get("resource_type")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            resource_types.insert(rt.to_string());
+        let id_raw = r.get("id").and_then(Value::as_str).unwrap_or("");
+        let rt_raw = r.get("resource_type").and_then(Value::as_str).unwrap_or("");
+        let title_raw = r.get("title").and_then(Value::as_str).unwrap_or("");
+        search_blobs_lower.push(format!(
+            "{}\n{}\n{}",
+            id_raw.to_ascii_lowercase(),
+            rt_raw.to_ascii_lowercase(),
+            title_raw.to_ascii_lowercase()
+        ));
+        if !rt_raw.is_empty() {
+            resource_types.insert(rt_raw.to_string());
         }
         let origin = r.get("origin").and_then(Value::as_str).unwrap_or("collected");
         if origin == "active" {
@@ -179,21 +210,26 @@ fn build_rules_catalog_snapshot(
         version_key,
         summary,
         rules,
+        search_blobs_lower,
         severity_by_id,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rule_matches_query_filters(
     r: &Value,
+    search_blob_lower: &str,
     origin_filter: Option<&str>,
     category_filter: Option<&str>,
     severity_filter: Option<&str>,
     source_filter: Option<&str>,
-    mandatory_only: bool,
+    activation_filter: Option<&str>,
+    overrides: &BTreeMap<String, StoredRuleActivation>,
     search_lower: Option<&str>,
 ) -> bool {
-    let origin = r.get("origin").and_then(Value::as_str).unwrap_or("");
-    let severity = r.get("severity").and_then(Value::as_str).unwrap_or("");
+    let id = r.get("id").and_then(Value::as_str).unwrap_or("");
+    let origin = r.get("origin").and_then(Value::as_str).unwrap_or("collected");
+    let severity = r.get("severity").and_then(Value::as_str).unwrap_or("medium");
 
     if let Some(v) = origin_filter {
         if v == "active" {
@@ -221,17 +257,18 @@ fn rule_matches_query_filters(
             return false;
         }
     }
-    if mandatory_only && !is_mandatory_rule_severity(severity) {
-        return false;
+    if let Some(af) = activation_filter {
+        let mandatory = is_mandatory_rule_severity(severity);
+        let enabled = effective_rule_enabled(origin, severity, overrides.get(id));
+        match af {
+            "mandatory" if !mandatory => return false,
+            "enabled" if !enabled => return false,
+            "disabled" if enabled => return false,
+            _ => {}
+        }
     }
     if let Some(q) = search_lower {
-        let id = r.get("id").and_then(Value::as_str).unwrap_or("");
-        let rt = r.get("resource_type").and_then(Value::as_str).unwrap_or("");
-        let title = r.get("title").and_then(Value::as_str).unwrap_or("");
-        if !id.to_ascii_lowercase().contains(q)
-            && !rt.to_ascii_lowercase().contains(q)
-            && !title.to_ascii_lowercase().contains(q)
-        {
+        if !search_blob_lower.contains(q) {
             return false;
         }
     }
@@ -246,6 +283,8 @@ struct InfraStatusState {
     kafka_last_observed_at: Option<String>,
     kafka_events_relayed: u64,
     rules_catalog: Option<Arc<RulesCatalogSnapshot>>,
+    ontology_graph_cache: Option<(String, Arc<Value>)>,
+    rule_activations_cache: Option<(String, BTreeMap<String, StoredRuleActivation>)>,
 }
 
 #[derive(Clone)]
@@ -254,6 +293,8 @@ pub struct LiveInfraHandle {
     kafka_cfg: Option<KafkaBrokerConfig>,
     kafka_topics: Vec<String>,
     kafka_consumer_enabled: bool,
+    pg_sem: Arc<Semaphore>,
+    rules_refresh_lock: Arc<Mutex<()>>,
     status: Arc<RwLock<InfraStatusState>>,
 }
 
@@ -316,6 +357,8 @@ impl LiveInfraHandle {
             kafka_cfg,
             kafka_topics,
             kafka_consumer_enabled,
+            pg_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_PG_QUERIES)),
+            rules_refresh_lock: Arc::new(Mutex::new(())),
             status: Arc::new(RwLock::new(InfraStatusState::default())),
         }
     }
@@ -332,14 +375,17 @@ impl LiveInfraHandle {
 
     async fn pg_query(&self, sql: &str, now_iso: &str) -> Option<fdai_adapter_postgres::PgQueryResult> {
         let cfg = self.pg_cfg.as_ref()?;
-        match PgWireClient::query_once(cfg, sql).await {
-            Ok(res) => {
+        let _permit = self.pg_sem.acquire().await.ok()?;
+        // PgWireClient startup options inject server-side statement_timeout & lock_timeout;
+        // wrap with a matching client deadline so stalled sockets never exhaust permits.
+        match tokio::time::timeout(LIVE_PG_QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql)).await {
+            Ok(Ok(res)) => {
                 let mut st = self.status.write().await;
                 st.pg_reachable = Some(true);
                 st.pg_last_observed_at = Some(now_iso.to_string());
                 Some(res)
             }
-            Err(_) => {
+            Ok(Err(_)) | Err(_) => {
                 let mut st = self.status.write().await;
                 st.pg_reachable = Some(false);
                 st.pg_last_observed_at = Some(now_iso.to_string());
@@ -1583,10 +1629,33 @@ impl LiveInfraHandle {
     }
 
     pub async fn query_ontology_graph(&self, now_iso: &str) -> Option<Value> {
+        let version_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text \
+                           FROM state_kv \
+                           WHERE key = 'operator-projection:operations:ontology.graph' \
+                           LIMIT 1";
+        let vres = self.pg_query(version_sql, now_iso).await?;
+        let vrow = vres.rows.first()?;
+        let version_key = format!(
+            "{}|{}|{}",
+            cell_str(vrow, 0),
+            cell_str(vrow, 1),
+            cell_str(vrow, 2)
+        );
+        {
+            let st = self.status.read().await;
+            if let Some((ref ver, ref cached)) = st.ontology_graph_cache {
+                if *ver == version_key {
+                    return Some((**cached).clone());
+                }
+            }
+        }
         let sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:ontology.graph' LIMIT 1";
         let res = self.pg_query(sql, now_iso).await?;
         let raw = res.rows.first().map(|r| cell_str(r, 0))?;
-        serde_json::from_str::<Value>(raw).ok().filter(Value::is_object)
+        let parsed = serde_json::from_str::<Value>(raw).ok().filter(Value::is_object)?;
+        let arc_val = Arc::new(parsed.clone());
+        self.status.write().await.ontology_graph_cache = Some((version_key, arc_val));
+        Some(parsed)
     }
 
     async fn load_or_refresh_rules_catalog(
@@ -1621,6 +1690,17 @@ impl LiveInfraHandle {
             }
         }
 
+        // Singleflight refresh lock prevents thundering-herd concurrent detoast/parse spikes.
+        let _refresh_guard = self.rules_refresh_lock.lock().await;
+        {
+            let st = self.status.read().await;
+            if let Some(ref cached) = st.rules_catalog {
+                if cached.version_key == version_key {
+                    return Some(Arc::clone(cached));
+                }
+            }
+        }
+
         // Single-row fetch avoids PostgreSQL SRF tuplestore temp spills from jsonb_array_elements.
         let fetch_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, \
                          COALESCE((value->'rules')::text, '[]') \
@@ -1645,13 +1725,39 @@ impl LiveInfraHandle {
     }
 
     pub async fn invalidate_rules_cache(&self) {
-        self.status.write().await.rules_catalog = None;
+        let mut st = self.status.write().await;
+        st.rules_catalog = None;
+        st.rule_activations_cache = None;
     }
 
     pub async fn load_pg_rule_activations(
         &self,
         now_iso: &str,
     ) -> BTreeMap<String, StoredRuleActivation> {
+        let version_sql = format!(
+            "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text FROM state_kv WHERE key = {} LIMIT 1",
+            pg_quote_literal(RULE_ACTIVATIONS_KV_KEY)
+        );
+        let Some(vres) = self.pg_query(&version_sql, now_iso).await else {
+            return BTreeMap::new();
+        };
+        let Some(vrow) = vres.rows.first() else {
+            return BTreeMap::new();
+        };
+        let version_key = format!(
+            "{}|{}|{}",
+            cell_str(vrow, 0),
+            cell_str(vrow, 1),
+            cell_str(vrow, 2)
+        );
+        {
+            let st = self.status.read().await;
+            if let Some((ref ver, ref cached)) = st.rule_activations_cache {
+                if *ver == version_key {
+                    return cached.clone();
+                }
+            }
+        }
         let sql = format!(
             "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
             pg_quote_literal(RULE_ACTIVATIONS_KV_KEY)
@@ -1674,6 +1780,7 @@ impl LiveInfraHandle {
                 out.insert(rule_id.clone(), rec);
             }
         }
+        self.status.write().await.rule_activations_cache = Some((version_key, out.clone()));
         out
     }
 
@@ -1704,10 +1811,14 @@ impl LiveInfraHandle {
     }
 
     pub async fn lookup_rule_severity(&self, rule_id: &str, now_iso: &str) -> Option<String> {
+        let clamped_id = clamp_filter_query(rule_id);
+        if clamped_id.is_empty() {
+            return None;
+        }
         let snapshot = self.load_or_refresh_rules_catalog(now_iso).await?;
         snapshot
             .severity_by_id
-            .get(rule_id.trim())
+            .get(clamped_id.as_str())
             .filter(|s| !s.is_empty())
             .cloned()
     }
@@ -1760,48 +1871,57 @@ impl LiveInfraHandle {
             .clamp(1, 100);
         let activation_filter = params
             .get("activation_state")
-            .map(|s| s.trim().to_ascii_lowercase())
+            .map(|s| clamp_filter_query(s).to_ascii_lowercase())
             .filter(|s| !s.is_empty() && s != "all");
 
-        let origin_filter = params.get("origin").map(String::as_str).filter(|s| !s.is_empty());
+        let origin_filter = params
+            .get("origin")
+            .map(|s| clamp_filter_query(s))
+            .filter(|s| !s.is_empty());
         let category_filter = params
             .get("category")
-            .map(String::as_str)
+            .map(|s| clamp_filter_query(s))
             .filter(|s| !s.is_empty());
         let severity_filter = params
             .get("severity")
-            .map(String::as_str)
+            .map(|s| clamp_filter_query(s))
             .filter(|s| !s.is_empty());
-        let source_filter = params.get("source").map(String::as_str).filter(|s| !s.is_empty());
-        let mandatory_only = activation_filter.as_deref() == Some("mandatory");
+        let source_filter = params
+            .get("source")
+            .map(|s| clamp_filter_query(s))
+            .filter(|s| !s.is_empty());
         let search_lower = params
             .get("q")
             .or_else(|| params.get("search"))
-            .map(|s| s.to_ascii_lowercase())
+            .map(|s| clamp_filter_query(s).to_ascii_lowercase())
             .filter(|s| !s.is_empty());
 
         let has_filters = origin_filter.is_some()
             || category_filter.is_some()
             || severity_filter.is_some()
             || source_filter.is_some()
-            || mandatory_only
+            || activation_filter.is_some()
             || search_lower.is_some();
 
         let filtered_refs: Vec<&Value> = if has_filters {
             snapshot
                 .rules
                 .iter()
-                .filter(|r| {
+                .zip(snapshot.search_blobs_lower.iter())
+                .filter(|(r, blob)| {
                     rule_matches_query_filters(
                         r,
-                        origin_filter,
-                        category_filter,
-                        severity_filter,
-                        source_filter,
-                        mandatory_only,
+                        blob,
+                        origin_filter.as_deref(),
+                        category_filter.as_deref(),
+                        severity_filter.as_deref(),
+                        source_filter.as_deref(),
+                        activation_filter.as_deref(),
+                        &merged_overrides,
                         search_lower.as_deref(),
                     )
                 })
+                .map(|(r, _)| r)
                 .collect()
         } else {
             snapshot.rules.iter().collect()
@@ -1832,21 +1952,7 @@ impl LiveInfraHandle {
                     .to_string();
                 let mandatory = is_mandatory_rule_severity(&severity);
                 let override_rec = merged_overrides.get(&rule_id);
-                let enabled = if mandatory {
-                    true
-                } else if let Some(ov) = override_rec {
-                    ov.enabled
-                } else {
-                    catalog_origin == "active"
-                };
-                if let Some(ref af) = activation_filter {
-                    if (af == "enabled" && !enabled)
-                        || (af == "disabled" && enabled)
-                        || (af == "mandatory" && !mandatory)
-                    {
-                        continue;
-                    }
-                }
+                let enabled = effective_rule_enabled(&catalog_origin, &severity, override_rec);
                 if mandatory {
                     page_mandatory_count = page_mandatory_count.saturating_add(1);
                 }
@@ -2362,21 +2468,85 @@ mod tests {
         assert_eq!(snap.summary.by_origin.get("collected").copied(), Some(2));
         assert_eq!(snap.severity_by_id.get("r-1").map(String::as_str), Some("critical"));
 
+        let empty_ov = BTreeMap::new();
         // origin=active includes critical/high mandatory rules even when raw origin is collected
         let active_matches: Vec<&str> = snap
             .rules
             .iter()
-            .filter(|r| rule_matches_query_filters(r, Some("active"), None, None, None, false, None))
-            .filter_map(|r| r.get("id").and_then(Value::as_str))
+            .zip(snap.search_blobs_lower.iter())
+            .filter(|(r, blob)| {
+                rule_matches_query_filters(
+                    r,
+                    blob,
+                    Some("active"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    &empty_ov,
+                    None,
+                )
+            })
+            .filter_map(|(r, _)| r.get("id").and_then(Value::as_str))
             .collect();
         assert_eq!(active_matches, vec!["r-1", "r-2"]);
 
         let search_matches: Vec<&str> = snap
             .rules
             .iter()
-            .filter(|r| rule_matches_query_filters(r, None, None, None, None, false, Some("storage")))
-            .filter_map(|r| r.get("id").and_then(Value::as_str))
+            .zip(snap.search_blobs_lower.iter())
+            .filter(|(r, blob)| {
+                rule_matches_query_filters(
+                    r,
+                    blob,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &empty_ov,
+                    Some("storage"),
+                )
+            })
+            .filter_map(|(r, _)| r.get("id").and_then(Value::as_str))
             .collect();
         assert_eq!(search_matches, vec!["r-1", "r-3"]);
+
+        // activation_state=enabled honors overrides BEFORE pagination
+        let mut ov = BTreeMap::new();
+        ov.insert(
+            String::from("r-3"),
+            StoredRuleActivation {
+                rule_id: String::from("r-3"),
+                severity: String::from("low"),
+                mandatory_active: false,
+                enabled: true,
+                mode: String::from("Shadow"),
+                updated_at: String::from("2026-11-29T00:00:00Z"),
+                updated_by: String::from("owner"),
+                reason: String::from("test"),
+            },
+        );
+        let enabled_matches: Vec<&str> = snap
+            .rules
+            .iter()
+            .zip(snap.search_blobs_lower.iter())
+            .filter(|(r, blob)| {
+                rule_matches_query_filters(
+                    r,
+                    blob,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("enabled"),
+                    &ov,
+                    None,
+                )
+            })
+            .filter_map(|(r, _)| r.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(enabled_matches, vec!["r-1", "r-2", "r-3"]);
+        assert_eq!(clamp_filter_query(&"a".repeat(200)).len(), MAX_ONTOLOGY_FILTER_LEN);
     }
 }

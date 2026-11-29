@@ -20,6 +20,10 @@ services:
       - wal_compression=zstd
       - -c
       - max_wal_size=512MB
+      - -c
+      - work_mem=32MB
+      - -c
+      - track_io_timing=on
     environment:
       POSTGRES_USER: fdai
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devonly}
