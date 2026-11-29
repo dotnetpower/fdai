@@ -27,7 +27,8 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/agents.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_AGENTS;
 
 const PANELS: [&str; 6] = [
     "agents",
@@ -216,7 +217,7 @@ pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
         slug: "saga",
         icon: "/agent-icons/saga.svg",
         role_en: "Auditor",
-        role_ko: "2단계 감사 원장",
+        role_ko: "2단계 운영 이력",
         layer: "governance",
         branch: "staff",
         reports_to: Some("Odin"),
@@ -496,8 +497,9 @@ fn org_tree_snapshot() -> Value {
 }
 
 async fn page_agents(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("agents");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "agents",
         "agents",
         &state.operator_url,
@@ -524,15 +526,152 @@ fn is_db_measured(val: &Value) -> bool {
         .is_some_and(|s| s == "measured")
 }
 
+const AGENT_DB_COUNT_KEYS: &[&str] = &[
+    "audit_total",
+    "audit_7d_total",
+    "audit_shadow",
+    "audit_enforce",
+    "latest_seq",
+    "total_matching",
+    "returned",
+    "uncorrelated_count",
+    "heatmap_active_slots",
+    "event_count",
+    "direct_event_count",
+    "attributed_event_count",
+    "working",
+    "watching",
+    "idle",
+    "unobserved",
+];
+
+fn has_non_empty_array(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> bool {
+    keys.iter()
+        .any(|k| obj.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
+}
+
+fn upstream_summary_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_pantheon = obj
+        .get("pantheon_activity")
+        .and_then(Value::as_object)
+        .is_some_and(|m| !m.is_empty());
+    let has_core_array = has_non_empty_array(obj, &["actors", "items", "events", "agents"]);
+    let has_audit_total = obj.get("audit_total").and_then(Value::as_i64).is_some();
+    let has_status_counts = obj
+        .get("status_counts")
+        .and_then(Value::as_object)
+        .is_some_and(|m| !m.is_empty());
+    !has_pantheon || !has_core_array || !has_audit_total || !has_status_counts
+}
+
+fn upstream_activity_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_core_array = has_non_empty_array(obj, &["items", "events", "agents", "trajectories"]);
+    let has_total_matching = obj.get("total_matching").and_then(Value::as_i64).is_some();
+    let has_returned = obj.get("returned").and_then(Value::as_u64).is_some();
+    !has_core_array || !has_total_matching || !has_returned
+}
+
+fn upstream_agent_detail_needs_db_enrichment(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    let has_core_array = has_non_empty_array(obj, &["items", "events"]);
+    let has_event_count = obj.get("event_count").and_then(Value::as_i64).is_some();
+    !has_core_array || !has_event_count
+}
+
+fn merge_db_value_recursive(
+    target: &mut Value,
+    db_data: &Value,
+    allow_zero_count_override: bool,
+) -> bool {
+    match (target, db_data) {
+        (Value::Object(t_map), Value::Object(d_map)) => {
+            let mut changed = false;
+            for (k, dv) in d_map {
+                match t_map.get_mut(k) {
+                    None => {
+                        t_map.insert(k.clone(), dv.clone());
+                        changed = true;
+                    }
+                    Some(tv) => {
+                        if tv.is_null() && !dv.is_null() {
+                            *tv = dv.clone();
+                            changed = true;
+                        } else if tv.is_object() && dv.is_object() {
+                            if merge_db_value_recursive(tv, dv, allow_zero_count_override) {
+                                changed = true;
+                            }
+                        } else if matches!(
+                            (&*tv, dv),
+                            (Value::Array(ta), Value::Array(da)) if ta.is_empty() && !da.is_empty()
+                        ) || matches!(
+                            (&*tv, dv),
+                            (Value::String(ts), Value::String(ds))
+                                if (ts.trim().is_empty() && !ds.trim().is_empty())
+                                    || (ts == "not-measured" && ds == "measured")
+                        ) {
+                            *tv = dv.clone();
+                            changed = true;
+                        } else if allow_zero_count_override
+                            && AGENT_DB_COUNT_KEYS.contains(&k.as_str())
+                            && tv.as_i64() == Some(0)
+                            && dv.as_i64().is_some_and(|n| n > 0)
+                        {
+                            *tv = dv.clone();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            changed
+        }
+        (t, d) if t.is_null() && !d.is_null() => {
+            *t = d.clone();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Enrich a partial/empty `operator-service` payload with measured local PostgreSQL data
+/// without overwriting valid non-empty upstream values.
+fn merge_agents_db_enrichment(target: &mut Value, db_payload: &Value) -> bool {
+    if !is_db_measured(db_payload) {
+        return false;
+    }
+    if !target.is_object() && db_payload.is_object() {
+        *target = db_payload.clone();
+        return true;
+    }
+    let allow_zero_count_override = target.as_object().is_some_and(|obj| {
+        !has_non_empty_array(obj, &["items", "events", "agents", "actors", "trajectories"])
+    });
+    merge_db_value_recursive(target, db_payload, allow_zero_count_override)
+}
+
 async fn api_agents_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_actor_summary(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "agents",
                     "measurement_state": "measured",
@@ -598,11 +737,18 @@ async fn api_agents_pantheon(State(state): State<AppState>, headers: HeaderMap) 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_actor_summary(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "pantheon",
                     "measurement_state": "measured",
@@ -699,11 +845,18 @@ async fn api_agents_pantheon_one(
         .collect();
 
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_agent_detail_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_agent_detail(&state.db, agent.name, Some(20)).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "pantheon",
                     "measurement_state": "measured",
@@ -791,11 +944,26 @@ async fn api_agents_handover(State(state): State<AppState>, headers: HeaderMap) 
         .collect();
 
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_handover_db = match payload.as_object() {
+                None => true,
+                Some(obj) => obj
+                    .get("map")
+                    .and_then(|m| m.get("agents"))
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty),
+            };
+            if state.db.is_configured() && needs_handover_db {
+                let db_val = repos::agents::fetch_handover_stewardship(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "handover",
                     "measurement_state": "measured",
@@ -906,11 +1074,24 @@ async fn api_agents_activity(
 
     let up = state.upstream.get_json(&upstream_path, auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            if state.db.is_configured() && upstream_activity_needs_db_enrichment(&payload) {
+                let db_val = repos::agents::fetch_activity(
+                    &state.db,
+                    agent_clean.as_deref(),
+                    corr_clean.as_deref(),
+                    Some(usize::from(limit)),
+                )
+                .await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "agent-activity",
                     "measurement_state": "measured",
@@ -983,9 +1164,23 @@ async fn resolve_stream_probe(
     let started = Instant::now();
     let up = state.upstream.get_json("/agents/activity", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_stream_db = match payload.as_object() {
+                None => true,
+                Some(obj) => {
+                    obj.get("audit_total").and_then(Value::as_i64).is_none()
+                        || !has_non_empty_array(obj, &["recent", "items", "events"])
+                }
+            };
+            if state.db.is_configured() && needs_stream_db {
+                let db_snap = repos::agents::fetch_stream_snapshot(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_snap) {
+                    source = "operator-service+postgres";
+                }
+            }
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            return ("operator-service", true, up.status, latency_ms, payload);
+            return (source, true, up.status, latency_ms, payload);
         }
     }
     if state.db.is_configured() {
@@ -1042,7 +1237,7 @@ async fn api_agents_stream(
         "poll_interval_secs": SSE_POLL_BASE_SECS,
         "pantheon_count": PANTHEON_CATALOG.len(),
         "max_heartbeats": MAX_SSE_HEARTBEATS,
-        "upstream_reachable": source == "operator-service",
+        "upstream_reachable": source.starts_with("operator-service"),
         "upstream_status": upstream_status,
         "active_agents": active_payload
     });
@@ -1113,7 +1308,7 @@ async fn api_agents_stream(
                 "delta_audit": delta_audit,
                 "poll_interval_secs": SSE_POLL_BASE_SECS,
                 "pantheon_count": PANTHEON_CATALOG.len(),
-                "upstream_reachable": probe_src == "operator-service",
+                "upstream_reachable": probe_src.starts_with("operator-service"),
                 "upstream_status": probe_status,
                 "active_agents": probe_payload
             });
@@ -1156,11 +1351,22 @@ async fn api_agents_skills(State(state): State<AppState>, headers: HeaderMap) ->
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/skills", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_skills_db = match payload.as_object() {
+                None => true,
+                Some(obj) => !has_non_empty_array(obj, &["workflows", "action_types", "skills", "items"]),
+            };
+            if state.db.is_configured() && needs_skills_db {
+                let db_val = repos::agents::fetch_skills(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "skills",
                     "measurement_state": "measured",
@@ -1221,11 +1427,22 @@ async fn api_agents_capabilities(State(state): State<AppState>, headers: HeaderM
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/capabilities", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_caps_db = match payload.as_object() {
+                None => true,
+                Some(obj) => !has_non_empty_array(obj, &["capabilities", "items"]),
+            };
+            if state.db.is_configured() && needs_caps_db {
+                let db_val = repos::agents::fetch_capabilities(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "capabilities",
                     "measurement_state": "measured",
@@ -1741,6 +1958,411 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(offline_state());
+        let req = Request::builder().uri("/agents").body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let html = String::from_utf8_lossy(&bytes);
+
+        let (static_markup, script_part) = html
+            .split_once("<script>")
+            .ok_or("missing inline script in /agents HTML")?;
+
+        // 1) Calm Slate SVG invariant: 0 colored borders on Constellation & Pantheon Org Tree nodes
+        assert!(
+            !static_markup.contains("stroke=\"var(--sig-"),
+            "SVG nodes in /agents and /agents/pantheon must use neutral hairline stroke, not colored borders"
+        );
+
+        // 2) Required Round 2 structural primitives & interactive hooks across all 6 panels
+        for needle in [
+            "orgResourceSearch",
+            "orgCanvasSummaryCard",
+            "hoDirtyBar",
+            "hoAgentFindingsBox",
+            "checksByAgent",
+            "data-no-float-open",
+            "data-act-step-mode",
+            "actOpenStepDetailBtn",
+            "actHeatmapFilterChip",
+            "skillFacetEligibleCnt",
+            "skillKindWfCnt",
+            "skillCategoryFilter",
+            "visibleLimit",
+            "data-cap-effect-tab",
+            "cs-stepper",
+            "cs-subtabs",
+            "cs-dr-section",
+            "ag-cap-mini-dots",
+        ] {
+            assert!(
+                html.contains(needle),
+                "missing Round 2 UI/UX upgrade hook `{needle}` in /agents HTML"
+            );
+        }
+        assert!(!script_part.contains("innerHTML"));
+        assert!(!script_part.contains("outerHTML"));
+
+        // 3) Wave 1 invariants: closed popover display:none, >=12px font floor, 0 colored rails, bounded pagination/lazy views
+        assert!(
+            static_markup.contains(".ag-live-popover {\n") && static_markup.contains("display: none;"),
+            "closed .ag-live-popover must use display:none to prevent bounding-box text overlap"
+        );
+        for bad_font in [
+            "font-size: 9px",
+            "font-size: 10px",
+            "font-size: 11px",
+            "font-size: 11.5px",
+            "font-size:9px",
+            "font-size:10px",
+            "font-size:11px",
+            "font-size:11.5px",
+            "font-size=\"9.5\"",
+            "font-size=\"10\"",
+            "font-size=\"11\"",
+            "font-size=\"11.5\"",
+            "\"font-size\", \"9.5\"",
+        ] {
+            assert!(
+                !html.contains(bad_font),
+                "sub-12px font token `{bad_font}` violates Wave 1 R010 >=12px floor"
+            );
+        }
+        for wave1_hook in [
+            "capLoadMoreBtn",
+            "actTrajLoadMoreBtn",
+            "actLogLoadMoreBtn",
+            "logVisibleLimit",
+            "ag-roster-table",
+            "ag-log-table",
+            "word-break: keep-all;",
+            "cs-status-inline",
+            "cs-subpanel",
+            "agLeadSummary",
+            "ag-agent-tag",
+            "createStatusInlineEl",
+            "WORKFLOW_KO",
+            "ACTION_TYPE_KO",
+            "CAPABILITY_KO",
+            "OBJECT_TYPE_KO",
+            "cleanParens",
+            "formatDurationKo",
+            "shortRefId",
+            "debounce(",
+            "rafThrottle(",
+            "AbortController",
+            "visibilitychange",
+            "pagehide",
+            "lastAgentsSseSig",
+            "lastConstellationSig",
+            "PANEL_FRESH_TTL_MS",
+            "content-visibility: auto",
+            "data-sortable",
+            "exportCsvSafe",
+            "flashButtonFeedback",
+            "hoExportCsvBtn",
+            "actExportCsvBtn",
+            "hoEditError",
+            "hoMemoStatus",
+            "data-armed",
+            "syncAllFilterResetChips",
+            "pantheonAbortCtrl",
+            "agentDetailAbortCtrl",
+            "fdaiSetInlineInspectorContent",
+            "data-float-scrim=\"none\"",
+            "closeSafeAgentDrawer",
+            "buildAgentChatPrompt",
+            "syncGlobalSubscriptionScope",
+            "fdai:urlstatechange",
+            "overscroll-behavior: contain",
+            "agArrowActive",
+            "is-unmeasured",
+            "ag-swim-step-idx",
+            "is-single-point",
+            "actSwimExpandBtn",
+            "shape-rendering: geometricPrecision",
+            "setPanelBusy",
+            "createEmptyStateEl",
+            "humanizeErrorReason",
+            "agManualRefreshBtn",
+            "actManualRefreshBtn",
+            "is-stale",
+            "data-retry-panel",
+            "aria-busy",
+            "data-reduced-motion=\"true\"",
+            "@media print",
+            "@media (max-width: 1024px)",
+            "ag-tile-title-btn",
+            "prefersReducedMotion",
+            "themeObserver",
+        ] {
+            assert!(
+                html.contains(wave1_hook),
+                "missing Wave 1-9 layout/diet/humanize/perf/ux/journey/viz/resilience/a11y hook `{wave1_hook}`"
+            );
+        }
+        // 4) Wave 3 jargon-free static HTML checks
+        for bad_jargon in ["Bus-Factor", "3-Branch", "ActionType", "상관 ID"] {
+            assert!(
+                !static_markup.contains(bad_jargon),
+                "static visible HTML in /agents must avoid unexplained internal jargon `{bad_jargon}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn agents_wave10_final_zero_defect_hardening_lock(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(offline_state());
+        let req = Request::builder().uri("/agents").body(Body::empty())?;
+        let resp = app.oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        let html = String::from_utf8_lossy(&bytes);
+        let (static_markup, script_part) = html
+            .split_once("<script>")
+            .ok_or("missing inline script in /agents HTML")?;
+
+        // R093: Zero XSS sinks across entire inline script
+        for xss_sink in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "javascript:",
+        ] {
+            assert!(
+                !script_part.contains(xss_sink),
+                "XSS sink `{xss_sink}` must never appear in /agents inline script"
+            );
+        }
+
+        // R096: Zero broken href="#" links
+        assert!(
+            !html.contains("href=\"#\""),
+            "broken placeholder link href=\"#\" must not exist in /agents HTML"
+        );
+
+        // R094: Core 15-Pantheon governance invariants clearly surfaced
+        for invariant_cue in [
+            "승인(Var) ≠ 실행(Thor)",
+            "Loki",
+            "5단계 준비 · 권한 분리",
+        ] {
+            assert!(
+                html.contains(invariant_cue),
+                "missing 15-Pantheon governance invariant cue `{invariant_cue}`"
+            );
+        }
+
+        // R091/R092/R099: Honest SSE reconnect/pause/stopped state & hoisted zero-TDZ state
+        for lock_token in [
+            "let agentsSseState = \"idle\";",
+            "const PANEL_FRESH_TTL_MS = 6000;",
+            "const panelAbortCtrls = new Map();",
+            "const panelLastFetchedAt = new Map();",
+            "let themeObserver = null;",
+            "일시정지됨 · 클릭하여 재개",
+            "재연결 중단 · 클릭하여 복구",
+            "ag-tj-route",
+            "ag-tj-metrics",
+            "ag-tj-phases",
+            "ag-tj-links",
+            "ag-tj-steps",
+            "groupTrajectoriesForDisplay",
+            "computeTrajectoryMetrics",
+            "actStepsExpandAllBtn",
+        ] {
+            assert!(
+                script_part.contains(lock_token) || html.contains(lock_token),
+                "missing Wave 10 / Trajectory hardening lock `{lock_token}`"
+            );
+        }
+
+        // R097: Zero colored SVG node borders & zero colored left/top accent rails
+        assert!(!static_markup.contains("stroke=\"var(--sig-"));
+        assert!(!static_markup.contains("border-left: 3px solid var(--sig-"));
+        assert!(!static_markup.contains("border-top: 3px solid var(--sig-"));
+        Ok(())
+    }
+
+    #[test]
+    fn agents_merge_db_enrichment_fills_empty_upstream_without_overwriting_valid_values() {
+        let mut empty_activity = json!({
+            "source": "operator-service",
+            "items": [],
+            "total_matching": 0,
+            "returned": 0
+        });
+        assert!(upstream_activity_needs_db_enrichment(&empty_activity));
+        let db_activity = json!({
+            "measurement_status": "measured",
+            "source": "postgres-direct",
+            "total_matching": 42,
+            "returned": 1,
+            "items": [{
+                "seq": 101,
+                "canonical_agent": "Forseti",
+                "action_kind": "control_loop.t1_evaluate"
+            }],
+            "correlations": [{"correlation_id": "corr-1", "event_count": 3}]
+        });
+        assert!(merge_agents_db_enrichment(&mut empty_activity, &db_activity));
+        assert_eq!(empty_activity["items"].as_array().map(Vec::len), Some(1));
+        assert_eq!(empty_activity["total_matching"], json!(42));
+        assert_eq!(empty_activity["returned"], json!(1));
+        assert_eq!(
+            empty_activity["correlations"][0]["correlation_id"],
+            json!("corr-1")
+        );
+        assert_eq!(empty_activity["source"], json!("operator-service"));
+        assert!(!upstream_activity_needs_db_enrichment(&empty_activity));
+
+        let mut partial_summary = json!({
+            "items": [{"seq": 999, "actor": "Odin"}],
+            "audit_total": 7
+        });
+        assert!(upstream_summary_needs_db_enrichment(&partial_summary));
+        let db_summary = json!({
+            "measurement_status": "measured",
+            "audit_total": 120,
+            "status_counts": {"working": 2, "watching": 3, "idle": 10, "unobserved": 0},
+            "pantheon_activity": {"Odin": {"event_count": 12, "status": "working"}},
+            "actors": [{"actor": "Odin", "event_count": 12}],
+            "items": [{"seq": 1, "actor": "db-should-not-overwrite"}]
+        });
+        assert!(merge_agents_db_enrichment(&mut partial_summary, &db_summary));
+        assert_eq!(partial_summary["items"][0]["seq"], json!(999));
+        assert_eq!(partial_summary["audit_total"], json!(7));
+        assert_eq!(partial_summary["status_counts"]["working"], json!(2));
+        assert_eq!(
+            partial_summary["pantheon_activity"]["Odin"]["event_count"],
+            json!(12)
+        );
+        assert!(!upstream_summary_needs_db_enrichment(&partial_summary));
+
+        let mut untouched = json!({"items": []});
+        let db_unmeasured = json!({
+            "measurement_status": "not-measured",
+            "items": [{"seq": 500}],
+            "total_matching": 1
+        });
+        assert!(!merge_agents_db_enrichment(&mut untouched, &db_unmeasured));
+        assert_eq!(untouched, json!({"items": []}));
+    }
+
+    #[test]
+    fn agents_supplementary_attribution_and_recency_status_are_honest() {
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_inventory_observer",
+                "azure.resource_graph.observe"
+            ),
+            Some("Huginn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai-aks-observer-provision-executor",
+                "aks_observer.job.progress"
+            ),
+            Some("Thor")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai-aks-observer-provision-executor",
+                "aks_observer.image.verify"
+            ),
+            Some("Vidar")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "local-console-operator",
+                "hil.aks_observer.owner_immediate_approve"
+            ),
+            Some("Var")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.ontology_projection",
+                "ontology.resource.projected"
+            ),
+            Some("Muninn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "console-v4-operator",
+                "settings.general.patch"
+            ),
+            Some("Saga")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.pantheon.forseti",
+                "control_loop.t0_evaluate"
+            ),
+            Some("Forseti")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.pantheon.forseti.t0_opa",
+                "analyzer.finding.detected"
+            ),
+            Some("Forseti")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_log_observer",
+                "azure.monitor.metrics.read"
+            ),
+            Some("Heimdall")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_log_observer",
+                "Microsoft.Compute/virtualMachines/write"
+            ),
+            Some("Huginn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.rule_evaluator",
+                "fdai.rule_evaluator.tick"
+            ),
+            Some("Mimir")
+        );
+        let forseti_where = repos::agents::build_agent_where_clause("Forseti");
+        assert!(forseti_where.contains("'fdai.pantheon.forseti'"));
+        assert!(forseti_where.contains("'fdai.pantheon.forseti.%'"));
+
+        let now_ms: i64 = 1_795_900_000_000;
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(0, now_ms, now_ms),
+            "idle"
+        );
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(
+                5,
+                now_ms - 2 * 3_600_000,
+                now_ms
+            ),
+            "working"
+        );
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(
+                156,
+                now_ms - 72 * 3_600_000,
+                now_ms
+            ),
+            "watching"
+        );
     }
 }
 

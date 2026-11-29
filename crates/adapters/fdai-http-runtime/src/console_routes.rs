@@ -211,6 +211,7 @@ pub async fn build_console_get_projection(
         "/models/settings" => {
             let can_manage = identity.principal.roles.contains(&OperatorRole::Owner)
                 || identity.principal.roles.contains(&OperatorRole::Approver);
+            let ocr_probe = crate::local_ocr::probe_local_rust_ocr_cached();
             Some(json!({
                 "region": null,
                 "mixed_model_mode": "deterministic-rust",
@@ -260,16 +261,22 @@ pub async fn build_console_get_projection(
                     "candidates": []
                 },
                 "document_ocr": {
-                    "available": true,
+                    "available": ocr_probe.available,
                     "revision": 1,
-                    "desired_provider": "local_python",
-                    "effective_provider": "local_python",
-                    "local_python_available": false,
+                    "desired_provider": crate::local_ocr::PROVIDER_LOCAL_RUST,
+                    "effective_provider": crate::local_ocr::PROVIDER_LOCAL_RUST,
+                    "local_rust_available": ocr_probe.available,
+                    "engine": ocr_probe.engine,
+                    "engine_version": ocr_probe.engine_version,
+                    "languages": ocr_probe.languages,
+                    "pdf_rasterizer": ocr_probe.pdf_rasterizer,
+                    "probe_latency_ms": ocr_probe.probe_latency_ms,
                     "azure_available": false,
                     "azure_resource_desired": false,
                     "azure_resource_state": "absent",
                     "request_state": "absent",
-                    "korean_enabled": true,
+                    "korean_enabled": ocr_probe.korean_enabled,
+                    "english_enabled": ocr_probe.english_enabled,
                     "deprovision_requested": false,
                     "policy_digest": null,
                     "can_manage": can_manage,
@@ -408,41 +415,91 @@ pub async fn build_console_get_projection(
             }))
         }
         "/ontology/instances/states" => {
-            if let Some(live) = infra.query_ontology_instances_states(query_str, now_iso).await {
+            let role_rank = crate::live_infra::caller_role_rank(&identity.principal.roles);
+            let scope_label = crate::live_infra::access_scope_for_rank(role_rank);
+            if let Some(mut live) = infra.query_ontology_instances_states(query_str, now_iso).await {
+                if let Some(obj) = live.as_object_mut() {
+                    obj.insert(String::from("access_scope_enforced"), json!(true));
+                    obj.insert(String::from("caller_access_scope"), json!(scope_label));
+                }
                 return Some(live);
             }
             Some(json!({
                 "schema_version": "1.0.0",
                 "execution_authority": false,
                 "mutation_authority": false,
+                "access_scope_enforced": true,
+                "caller_access_scope": scope_label,
                 "source_kind": "inventory_snapshot_resource",
-                "source_generation": "rust-axum-gen-1",
-                "ontology_generation": "rust-axum-gen-1",
-                "ontology_manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "invalidation_watermark": 1,
+                "source_generation": "rust-axum-unbacked",
+                "ontology_generation": "rust-axum-unbacked",
+                "ontology_manifest_digest": null,
+                "ontology_release_digest": null,
+                "invalidation_watermark": 0,
                 "source_cutoff": now_iso,
                 "total_count": 0,
                 "resources": [],
                 "next_cursor": null,
-                "complete": true
+                "complete": false,
+                "truncation_reason": "store_unavailable"
             }))
         }
         "/ontology/instances" => {
-            if let Some(live) = infra.query_ontology_instances(query_str, now_iso).await {
+            let role_rank = crate::live_infra::caller_role_rank(&identity.principal.roles);
+            let scope_label = crate::live_infra::access_scope_for_rank(role_rank);
+            if let Some(mut live) = infra.query_ontology_instances(query_str, now_iso).await {
+                if let Some(obj) = live.as_object_mut() {
+                    obj.insert(String::from("access_scope_enforced"), json!(true));
+                    obj.insert(String::from("caller_access_scope"), json!(scope_label));
+                }
                 return Some(live);
             }
             Some(json!({
                 "schema_version": "1.0.0",
-                "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                "source_generation": "rust-axum-gen-1",
+                "ontology_release_digest": null,
+                "source_generation": "rust-axum-unbacked",
                 "source_cutoff": now_iso,
                 "search": null,
                 "resources": [],
-                "complete": true,
-                "truncation_reason": null,
+                "next_cursor": null,
+                "complete": false,
+                "truncation_reason": "store_unavailable",
+                "access_scope_enforced": true,
+                "caller_access_scope": scope_label,
                 "execution_authority": false,
                 "mutation_authority": false
+            }))
+        }
+        "/ontology/instances/explore" => {
+            if let Some(live) = infra.query_ontology_instances_explore(query_str, now_iso).await {
+                return Some(live);
+            }
+            Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "ontology_release_digest": null,
+                "root": null,
+                "nodes": [],
+                "edges": [],
+                "complete": false,
+                "truncation_reason": "store_unavailable"
+            }))
+        }
+        "/ontology/instances/lineage" => {
+            if let Some(live) = infra.query_ontology_instances_lineage(query_str, now_iso).await {
+                return Some(live);
+            }
+            Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "ontology_release_digest": null,
+                "resource": null,
+                "upstream": [],
+                "downstream": [],
+                "complete": false,
+                "truncation_reason": "store_unavailable"
             }))
         }
         "/ontology/graph" => infra.query_ontology_graph(now_iso).await,

@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: advisor_alert_rule_monitors_resource
+version: 1.0.0
+from_type: AdvisorAlertRule
+to_type: Resource
+cardinality: many_to_many
+forward_role: monitors_resource
+reverse_role: monitored_by_advisor_alert_rule
+semantic_traits:
+- classification
+description: Links an AdvisorAlertRule to the Resources evaluated under its scope.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:advisor_alert_rule_monitors_resource@1.0.0
+  content_hash: sha256:2c404aa9aa47cb28ee6429f5e32b5d5edf68b855ecd70475b48af5b0325acc3a
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

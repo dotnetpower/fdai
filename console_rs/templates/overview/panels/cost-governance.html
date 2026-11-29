@@ -1,0 +1,208 @@
+<section class="panel-view" data-panel-id="cost-governance" data-hub-root="cost-governance" data-panel-title="비용 거버넌스" data-panel-summary="구독별 비용 추이, 예산 가드, 유휴 리소스 절감 후보, 최적화 케이스 및 청구 검증 절감액 추적" hidden>
+  <!-- Top Controls: 4 Surfaces + Budget Selector + Evidence/Disclosure Bar -->
+  <div class="ov-evidence-bar ov-ctrl-bar-split">
+    <div class="ov-ctrl-group">
+      <div class="seg-group" role="tablist" aria-label="비용 거버넌스 운영 뷰" id="ovCostSurfaceTabs">
+        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cost-surface="overview">개요</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cost-surface="efficiency">리소스 효율 후보 (11)</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cost-surface="cases">최적화 케이스 (4)</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cost-surface="outcomes">청구 검증 성과 (6)</button>
+      </div>
+    </div>
+    <div class="ov-ctrl-group">
+      <select class="cs-select" aria-label="예산 범위 선택" id="ovCostBudgetSelect">
+        <option value="all">예산 1: 전체 구독 ($60,000/월)</option>
+        <option value="prod-core-kr">예산 2: prod-core-kr ($35,000/월)</option>
+        <option value="prod-data-platform">예산 3: prod-data-platform ($18,000/월)</option>
+      </select>
+      <span class="cs-status-inline" id="ovCostEvBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>신선도: 최신</span></span>
+      <span id="ovCostSourceMeta">출처 <span class="cell-mono">cost-observation</span> · 서비스 그룹</span>
+    </div>
+  </div>
+
+  <!-- Unified Calm Unmeasured Callout (Live only when cost collector is inactive) -->
+  <div class="cs-unmeasured-callout" id="ovCostUnmeasuredCallout" role="note" hidden>
+    <div class="cs-unmeasured-head">
+      <div class="ov-icon-row">
+        <span class="cs-badge tone-sre"><span class="cs-dot"></span>수집기 비활성</span>
+        <h3 class="cs-empty-state-title">Azure 비용 수집기가 아직 연결되지 않았습니다</h3>
+      </div>
+      <div class="cs-empty-state-actions">
+        <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations">비용 수집기 연결 설정 →</a>
+      </div>
+    </div>
+    <p class="cs-empty-state-desc" id="ovCostUnmeasuredDesc">비용 수집기가 연결되기 전에는 금액을 추정하지 않고 미수집으로 표시합니다. 설정에서 비용 수집기를 연결하면 구독별 비용과 절감 후보가 자동 집계됩니다.</p>
+  </div>
+
+  <!-- Surface 1: Overview (Asymmetric FinOps Bento, zero metric contradiction) -->
+  <div data-cost-pane="overview" class="ov-stack">
+    <div class="ov-bento-2to1">
+      <section class="surface-card" aria-label="구독별 30일 비용 추이 및 예산 가드">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title" id="ovCostTrendTitle">전체 구독 · 30일 비용 추이 및 월말 예산 예측</h3>
+            <p class="card-desc">실제 관측 비용(실선)과 월말 예측(점선), 월간 예산 상한선을 함께 추적합니다.</p>
+          </div>
+          <span class="cs-badge tone-sre"><span class="cs-dot"></span>비용 이상 경보 2건 (+18%)</span>
+        </div>
+
+        <div class="ov-fin-metrics">
+          <div class="ov-fin-metric"><span>월 관측 비용</span><strong id="ovCostObserved">$42,800</strong></div>
+          <div class="ov-fin-metric"><span>월말 예측 (예산 대비)</span><strong id="ovCostForecast">$48,600 (81%)</strong></div>
+          <div class="ov-fin-metric"><span>월간 절감 후보 (추정)</span><strong id="ovCostCandidate">$4,820/월</strong></div>
+          <div class="ov-fin-metric"><span>청구 검증 절감 (확정)</span><strong id="ovCostVerified">$2,140/월</strong></div>
+        </div>
+
+        <svg class="main-chart-svg ov-svg-crosshair-host" id="ovCostTrendSvg" viewBox="0 0 680 205" preserveAspectRatio="xMidYMid meet" role="img" aria-label="30일 구독 비용 추이 및 예산 상한선 차트"></svg>
+
+        <div class="ov-dist-block">
+          <div class="ov-dist-head"><span>서비스 그룹별 지출 흐름 (Spend Flow)</span><span class="cell-mono" id="ovSpendTotal">$42,800</span></div>
+          <div class="ov-spend-list" id="ovSpendList">
+            <div class="ov-spend-row" data-ut-title="Compute (AKS/VM)" data-ut-val="$16,400" data-ut-body="전체 관측 지출의 38.3% · 야간 유휴 축소 후보 포함" data-ut-tone="live"><span>Compute (AKS/VM)</span><div class="ov-bar-rail"><div class="ov-bar-fill" style="width:100%;background:var(--sig-live)"></div></div><span class="ov-bar-val">$16,400</span></div>
+            <div class="ov-spend-row" data-ut-title="Databases (PG/Redis)" data-ut-val="$10,200" data-ut-body="전체 관측 지출의 23.8% · 개발 티어 적정화 후보 포함" data-ut-tone="auto"><span>Databases (PG/Redis)</span><div class="ov-bar-rail"><div class="ov-bar-fill" style="width:62%;background:var(--sig-auto)"></div></div><span class="ov-bar-val">$10,200</span></div>
+            <div class="ov-spend-row" data-ut-title="AI + Machine Learning" data-ut-val="$7,400" data-ut-body="전체 관측 지출의 17.3% · T0 규칙 처리로 95.2% 호출 절감" data-ut-tone="human"><span>AI + Machine Learning</span><div class="ov-bar-rail"><div class="ov-bar-fill" style="width:45%;background:var(--sig-human)"></div></div><span class="ov-bar-val">$7,400</span></div>
+            <div class="ov-spend-row" data-ut-title="Storage · Disks" data-ut-val="$4,600" data-ut-body="전체 관측 지출의 10.7% · 미연결 프리미엄 SSD 정리 대상 포함" data-ut-tone="sre"><span>Storage · Disks</span><div class="ov-bar-rail"><div class="ov-bar-fill" style="width:28%;background:var(--sig-sre)"></div></div><span class="ov-bar-val">$4,600</span></div>
+            <div class="ov-spend-row" data-ut-title="Networking · 기타" data-ut-val="$4,200" data-ut-body="전체 관측 지출의 9.8% · 중앙 허브 방화벽 · Bastion 포함" data-ut-tone="auto"><span>Networking · 기타</span><div class="ov-bar-rail"><div class="ov-bar-fill" style="width:26%;background:var(--sig-auto)"></div></div><span class="ov-bar-val">$4,200</span></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="ov-stack" aria-label="예산 가드 및 FOCUS 미수집 복구">
+        <div class="ov-inspector-card">
+          <div class="insp-title">
+            <span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/njord.svg" alt="" aria-hidden="true"><span>예산 가드 · 유휴 절감 요약 (Njord)</span></span>
+          </div>
+          <div class="insp-kv"><span>월간 절감 후보</span><strong>$4,820 / 월</strong></div>
+          <div class="insp-kv"><span>청구 검증 완료</span><strong>$2,140 / 월 (6건)</strong></div>
+          <div class="insp-kv"><span>유휴 리소스</span><strong>11개 (AKS · SSD · PG)</strong></div>
+          <div class="insp-kv"><span>비용 이상 경보</span><strong>2건 (기준선 +18% 초과)</strong></div>
+          <div class="insp-kv"><span>예산 초과 예측</span><strong>0건 (상한 대비 81%)</strong></div>
+          <a class="insp-action-item" href="/operations/hil-queue"><span>절감 실행 초안 승인 요청 열기</span><span>→</span></a>
+        </div>
+
+        <div class="ov-inspector-card" style="border-style:dashed">
+          <div class="insp-title">미수집 비용 원천 분리 (0 대체 금지)</div>
+          <div class="ov-icon-row">
+            <img class="ov-az-ico" src="/azure-icons/monitor.svg" alt="" aria-hidden="true">
+            <strong>focus-cost-export</strong>
+            <span class="cs-badge">미수집</span>
+          </div>
+          <p class="insp-summary">FOCUS 세부 단가 내보내기가 미연결 상태여서 세부 리소스 단위 정산 일부는 0으로 추정하지 않고 분리 표시합니다.</p>
+          <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations">FOCUS 비용 내보내기 연결 →</a>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Idle Resource Savings Candidates with Official Azure Icons -->
+    <section class="surface-card" aria-label="유휴 리소스 절감 후보 및 검증 항목">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">유휴 리소스 절감 후보 (Azure 아이콘 · 승인 초안 연결)</h3>
+          <p class="card-desc">추정 절감액(권고/승인 대기)과 청구 원장으로 확인된 검증 절감액을 명확히 구분합니다.</p>
+        </div>
+        <a class="cs-btn cs-btn-sm" href="/operations/hil-queue">승인 요청에서 검토 →</a>
+      </div>
+      <div class="ov-grid-2">
+        <button type="button" class="kanban-card" data-drawer-title="aks-batch-pool-03 · 야간 유휴 노드 축소 권고" data-drawer-meta="비용 거버넌스 · 권고 · 추정 -$1,420/월" data-drawer-facts="리소스|aks-batch-pool-03 (AKS);현재 구성|node-pool-8 (유휴율 74%);제안 구성|node-pool-2 (야간 스케줄);예상 절감|$1,420 / 월 (추정치);상태|승인 초안 생성 가능" data-drawer-body="야간 시간대 CPU 활용률 12% 미만인 배치 노드 6대의 자동 축소 권고입니다. 조회 전용 화면이므로 승인 요청을 통해서만 반영됩니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 초안 검토하기 →">
+          <div class="wb-item-top"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true"><span>aks-batch-pool-03</span></span><span class="cs-badge tone-sre">권고 · -$1,420/월</span></div>
+          <div class="wb-item-sub">야간 유휴 노드 6대 축소 권고 (활용률 P95 14%) · Njord 분석</div>
+        </button>
+        <button type="button" class="kanban-card" data-drawer-title="disk-orphan-east-09 · 미연결 프리미엄 SSD 정리" data-drawer-meta="비용 거버넌스 · 승인 대기 · 추정 -$380/월" data-drawer-facts="리소스|disk-orphan-east-09 (Managed Disk);현재 구성|Premium SSD P30 (30일 미연결);제안 구성|스냅샷 보관 후 삭제;예상 절감|$380 / 월 (추정치);상태|승인 대기 (HIL-8844)" data-drawer-body="30일간 VM에 연결되지 않은 프리미엄 SSD입니다. 스냅샷 백업 및 복구 절차 포함 승인 요청이 등록되어 있습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 열기 →">
+          <div class="wb-item-top"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/disks.svg" alt="" aria-hidden="true"><span>disk-orphan-east-09</span></span><span class="cs-badge tone-human">승인 대기 · -$380/월</span></div>
+          <div class="wb-item-sub">30일 미연결 프리미엄 SSD 정리 권고 · 스냅샷 롤백 검증됨</div>
+        </button>
+        <button type="button" class="kanban-card" data-drawer-title="pg-analytics-dev-02 · 저활용 DB 티어 적정화" data-drawer-meta="비용 거버넌스 · 권고 · 추정 -$940/월" data-drawer-facts="리소스|pg-analytics-dev-02 (PostgreSQL);현재 구성|Memory Optimized E8ds_v4;제안 구성|General Purpose D4ds_v4;예상 절감|$940 / 월 (추정치);활용률|평균 CPU 18%" data-drawer-body="개발 분석용 PostgreSQL 서버의 메모리·CPU 사용률이 14일 연속 20% 미만으로 관측되었습니다." data-drawer-href="/operations/hil-queue" data-drawer-href-label="승인 요청 열기 →">
+          <div class="wb-item-top"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true"><span>pg-analytics-dev-02</span></span><span class="cs-badge tone-sre">권고 · -$940/월</span></div>
+          <div class="wb-item-sub">저활용 개발 PostgreSQL 티어 적정화 권고 (평균 CPU 18%)</div>
+        </button>
+        <button type="button" class="kanban-card" data-drawer-title="redis-dev-cache-01 · 청구 검증 완료 절감" data-drawer-meta="비용 거버넌스 · 청구 검증 완료 · 확정 -$620/월" data-drawer-facts="리소스|redis-dev-cache-01 (Redis);적용 내역|Premium P2 -> Standard C2;확정 절감|$620 / 월 (청구 대조 완료);서비스 영향|SLO 회귀 0건" data-drawer-body="티어 적정화 적용 후 14일간 지연·적중률 회귀 없음과 청구서 절감액이 독립 검증되었습니다." data-drawer-href="/evidence/audit" data-drawer-href-label="정산 감사 근거 보기 →">
+          <div class="wb-item-top"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true"><span>redis-dev-cache-01</span></span><span class="cs-badge tone-live">검증 완료 · -$620/월</span></div>
+          <div class="wb-item-sub">티어 적정화 적용 · 청구 대조 및 SLO 회귀 0건 검증 완료</div>
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Surface 2: Resource Efficiency Candidates -->
+  <div data-cost-pane="efficiency" class="surface-card" hidden>
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">리소스 효율 후보 테이블 (유휴 11개 중 상위 4개)</h3>
+        <p class="card-desc">현재 구성 대비 제안 구성과 P95 활용률, 예상 월간 절감액을 비교합니다.</p>
+      </div>
+      <div class="toolbar-inline">
+        <div class="search-wrap">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" placeholder="후보 리소스 · 실행 ID 검색..." aria-label="후보 리소스 검색" data-table-search="tbl-cost-eff">
+          <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-cost-eff" hidden>×</button>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm" data-csv-table="#tbl-cost-eff" data-csv-name="fdai-cost-analysis-runs.csv">CSV</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="cs-table" id="tbl-cost-eff" data-sortable>
+        <thead><tr><th data-sort-key="resource">리소스</th><th data-sort-key="current">현재 구성</th><th data-sort-key="proposed">제안 구성</th><th data-sort-key="util">활용률(P95)</th><th data-sort-key="savings">예상 절감</th><th data-sort-key="status">상태</th></tr></thead>
+        <tbody>
+          <tr data-row-tone="sre"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/kubernetes-services.svg" alt="" aria-hidden="true"><span>aks-batch-pool-03</span></span></td><td>node-pool-8</td><td>node-pool-2</td><td class="cell-mono">14%</td><td class="cell-mono">-$1,420/월</td><td><span class="cs-badge tone-sre">권고</span></td></tr>
+          <tr data-row-tone="human"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/disks.svg" alt="" aria-hidden="true"><span>disk-orphan-east-09</span></span></td><td>Premium P30</td><td>스냅샷 후 삭제</td><td class="cell-mono">0% (미연결)</td><td class="cell-mono">-$380/월</td><td><span class="cs-badge tone-human">승인 대기</span></td></tr>
+          <tr data-row-tone="sre"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/postgresql.svg" alt="" aria-hidden="true"><span>pg-analytics-dev-02</span></span></td><td>E8ds_v4</td><td>D4ds_v4</td><td class="cell-mono">18%</td><td class="cell-mono">-$940/월</td><td><span class="cs-badge tone-sre">권고</span></td></tr>
+          <tr data-row-tone="live"><td class="cell-strong"><span class="ov-icon-row"><img class="ov-az-ico" src="/azure-icons/cache-redis.svg" alt="" aria-hidden="true"><span>redis-dev-cache-01</span></span></td><td>Premium P2</td><td>Standard C2</td><td class="cell-mono">24%</td><td class="cell-mono">-$620/월</td><td><span class="cs-badge tone-live">검증 완료</span></td></tr>
+          <tr class="empty-row" data-empty-row="tbl-cost-eff" hidden><td colspan="6">일치하는 후보 리소스가 없습니다.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Surface 3: Optimization Cases Funnel -->
+  <div data-cost-pane="cases" class="ov-bento-2to1" hidden>
+    <section class="surface-card" aria-label="비용 최적화 의사결정 퍼널">
+      <div class="card-head"><div><h3 class="card-title">비용 최적화 의사결정 퍼널 (Decision Funnel)</h3><p class="card-desc">비용 관측부터 후보 선별, 정책 검토 케이스, 독립 정산까지의 단계별 흐름입니다.</p></div></div>
+      <div class="cs-empty-state" id="ovCostCasesEmpty" hidden>
+        <div class="cs-empty-state-head">
+          <h4 class="cs-empty-state-title">현재 생성된 비용 최적화 케이스가 없습니다</h4>
+          <span class="cs-badge"><span class="cs-dot"></span>수집기 연동 대기</span>
+        </div>
+        <p class="cs-empty-state-desc">Azure 비용 내보내기(FOCUS)를 연결하면 유휴 노드 축소, 미연결 디스크 정리, 저활용 DB 적정화 케이스가 승인 초안과 함께 자동으로 생성됩니다.</p>
+        <div class="cs-empty-state-actions">
+          <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations">비용 수집기 연결 설정 →</a>
+          <a class="cs-btn cs-btn-sm" href="/operations/hil-queue">승인 대기열 확인 →</a>
+        </div>
+      </div>
+      <ol class="ov-funnel">
+        <li><span>1단계 · 비용 관측 레코드 (cost-observation)</span><strong>33건</strong></li>
+        <li><span>2단계 · 유휴 리소스 절감 후보 선별</span><strong>11개 ($4,820/월 추정)</strong></li>
+        <li><span>3단계 · 에이전트 의사결정 케이스 생성 (관찰·승인 대기)</span><strong>4건</strong></li>
+        <li><span>4단계 · 독립 효과·청구 정산 완료</span><strong>6건 ($2,140/월 확정)</strong></li>
+      </ol>
+    </section>
+    <aside class="ov-inspector-card">
+      <div class="insp-title">케이스 정책 경계</div>
+      <p class="insp-summary">모든 비용 최적화 케이스는 서비스 SLO 영향 평가와 롤백 절차를 포함한 승인 요청으로만 진행됩니다.</p>
+      <a class="cs-btn cs-btn-sm cs-btn-accent" href="/operations/hil-queue">승인 요청 목록 열기 →</a>
+    </aside>
+  </div>
+
+  <!-- Surface 4: Verified Settlement Outcomes -->
+  <div data-cost-pane="outcomes" class="surface-card" hidden>
+    <div class="card-head">
+      <div><h3 class="card-title">독립 청구 정산 및 SLO 회귀 검증 성과</h3><p class="card-desc">비용 절감 적용 후 서비스 품질(SLO) 회귀 여부와 실제 청구 절감액을 대조합니다.</p></div>
+      <span class="cs-badge tone-live"><span class="cs-dot"></span>SLO 회귀 0건</span>
+    </div>
+    <div class="cs-empty-state" id="ovCostOutcomesEmpty" hidden>
+      <div class="cs-empty-state-head">
+        <h4 class="cs-empty-state-title">청구 검증 정산 내역이 아직 수집되지 않았습니다</h4>
+        <span class="cs-badge"><span class="cs-dot"></span>미측정</span>
+      </div>
+      <p class="cs-empty-state-desc">수집기 연결 후 절감 조치가 실행되면 14일 SLO 회귀 여부, 롤백 이력, 확정 청구 절감액이 이 화면에 자동 대조됩니다.</p>
+      <div class="cs-empty-state-actions">
+        <a class="cs-btn cs-btn-sm cs-btn-accent" href="/settings/integrations">비용 수집기 연결 설정 →</a>
+      </div>
+    </div>
+    <div class="ov-fin-metrics">
+      <div class="ov-fin-metric"><span>청구 검증 완료</span><strong>6건 ($2,140/월)</strong></div>
+      <div class="ov-fin-metric"><span>SLO 회귀 발생</span><strong>0건</strong></div>
+      <div class="ov-fin-metric"><span>롤백 실행</span><strong>0건</strong></div>
+      <div class="ov-fin-metric"><span>정산 대기</span><strong>2건</strong></div>
+    </div>
+  </div>
+</section>

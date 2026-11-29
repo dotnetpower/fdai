@@ -1,0 +1,112 @@
+          <section class="panel-view" data-panel-id="settings-memory" data-hub-root="settings-diagnostics" data-panel-title="저장된 운영 메모" data-panel-summary="범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력" hidden>
+            <section class="settings-2col" aria-label="저장된 운영 메모 워크벤치">
+              <nav class="settings-nav" aria-label="설정 카테고리">
+                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
+                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-sep" aria-hidden="true"></div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
+              </nav>
+              <div class="settings-body sl-body-wide">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">저장된 운영 메모</h3>
+                    <p class="card-desc">범위별 운영 참조 메모를 조회·연장·삭제하고 압축 이력을 확인합니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slMemoryPolicyModalBtn">보존·삭제 정책</button>
+                    <span class="sl-scope-meta" id="slMemoryStatusBadge" data-ut-title="권한 비부여 원칙" data-ut-body="저장된 운영 메모는 참조 컨텍스트일 뿐이며 실행·승인·정책 우회 권한을 절대 부여하지 않습니다." data-ut-tone="neutral">참조 전용 · 권한 비부여</span>
+                  </div>
+                </div>
+                <div class="sl-venue-strip sl-filter-strip">
+                  <select class="cs-select" id="slMemoryScope" aria-label="메모 범위 필터">
+                    <option value="all">범위: 전체</option>
+                    <option value="subscription">구독 (Subscription)</option>
+                    <option value="resource-group">리소스 그룹 (Resource Group)</option>
+                    <option value="resource">리소스 (Resource)</option>
+                  </select>
+                  <div class="search-wrap" style="flex:1 1 220px">
+                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                    <input type="search" class="cs-input search-input" id="slMemorySearch" style="width:100%" placeholder="범위 참조 또는 메모 내용 검색..." aria-label="운영 메모 검색">
+                  </div>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn">필터 초기화</button>
+                  <span class="cell-muted sl-count-meta" id="slMemoryCount">표시: 4 / 4건</span>
+                </div>
+                <div class="settings-group" id="slMemoryList">
+                  <div class="insp-title">활성 운영 메모 목록 (개인정보 · 비밀값 저장 원천 차단)</div>
+                  <div class="settings-row sl-selectable" data-mem-row data-mem-id="om-1" data-sl-item-id="memory:om-1" data-mem-scope="subscription" data-mem-days="28" tabindex="0">
+                    <div><strong>prod-core-kr · 정기 배치 점검 창구 02:00~03:00 (KST)</strong><div class="wb-item-sub">범위: 구독 (<code class="cs-inline-code">prod-core-kr</code>) · <span data-mem-expiry>만료 28일 남음</span></div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-extend>+14일 연장</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-del-ask>삭제</button>
+                      <span class="sl-inline-confirm" data-mem-del-confirm hidden><button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-mem-del-yes>삭제 확인</button><button type="button" class="cs-btn cs-btn-sm" data-mem-del-no>취소</button></span>
+                    </div>
+                  </div>
+                  <div class="settings-row sl-selectable" data-mem-row data-mem-id="om-2" data-sl-item-id="memory:om-2" data-mem-scope="resource-group" data-mem-days="12" tabindex="0">
+                    <div><strong>rg-prod-kr-core · 결제 DB 백업 스냅샷 시간대 CPU 스파이크 정상 패턴</strong><div class="wb-item-sub">범위: 리소스 그룹 (<code class="cs-inline-code">rg-prod-kr-core</code>) · <span data-mem-expiry>만료 12일 남음</span></div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-extend>+14일 연장</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-del-ask>삭제</button>
+                      <span class="sl-inline-confirm" data-mem-del-confirm hidden><button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-mem-del-yes>삭제 확인</button><button type="button" class="cs-btn cs-btn-sm" data-mem-del-no>취소</button></span>
+                    </div>
+                  </div>
+                  <div class="settings-row sl-selectable" data-mem-row data-mem-id="om-3" data-sl-item-id="memory:om-3" data-mem-scope="resource" data-mem-days="3" tabindex="0">
+                    <div><strong>aks-prod-02 · GPU 노드풀 예약 라벨(dedicated=inference) 유지 필요</strong><div class="wb-item-sub">범위: 리소스 (<code class="cs-inline-code">aks-prod-02</code>) · <span data-mem-expiry data-ut-title="만료 임박 운영 메모" data-ut-body="만료 3일 이하 메모는 자동 만료 대상입니다. 필요 시 +14일 연장 버튼으로 기한을 연장할 수 있습니다." data-ut-tone="sre">만료 3일 남음 (임박)</span></div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-extend>+14일 연장</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-del-ask>삭제</button>
+                      <span class="sl-inline-confirm" data-mem-del-confirm hidden><button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-mem-del-yes>삭제 확인</button><button type="button" class="cs-btn cs-btn-sm" data-mem-del-no>취소</button></span>
+                    </div>
+                  </div>
+                  <div class="settings-row sl-selectable" data-mem-row data-mem-id="om-4" data-sl-item-id="memory:om-4" data-mem-scope="resource" data-mem-days="19" tabindex="0">
+                    <div><strong>kv-prod-kr · 외부 감사 점검용 임시 읽기 예외 11-30 만료 예정</strong><div class="wb-item-sub">범위: 리소스 (<code class="cs-inline-code">kv-prod-kr</code>) · <span data-mem-expiry>만료 19일 남음</span></div></div>
+                    <div class="toolbar-inline">
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-extend>+14일 연장</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-mem-del-ask>삭제</button>
+                      <span class="sl-inline-confirm" data-mem-del-confirm hidden><button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-mem-del-yes>삭제 확인</button><button type="button" class="cs-btn cs-btn-sm" data-mem-del-no>취소</button></span>
+                    </div>
+                  </div>
+                  <div id="slMemoryEmpty" class="cs-empty-state" hidden>
+                    <div class="cs-empty-state-head">
+                      <h4 class="cs-empty-state-title">조건과 일치하는 저장된 운영 메모가 없습니다</h4>
+                    </div>
+                    <p class="cs-empty-state-desc">범위 필터나 검색어를 초기화하면 전체 활성 운영 메모와 관측 범위를 다시 확인할 수 있습니다.</p>
+                    <div class="cs-empty-state-actions">
+                      <button type="button" class="cs-btn cs-btn-sm" data-sl-memory-reset>필터 초기화</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group" id="slRetentionPolicyGroup">
+                  <div class="card-head">
+                    <div class="insp-title" id="slRetentionPolicyTitle">운영 데이터 보존 정책</div>
+                    <span class="cs-badge tone-neutral" id="slRetentionPolicyCountBadge"><span class="cs-dot"></span>조회 대기</span>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="cs-table" id="slRetentionPolicyTable">
+                      <thead><tr><th data-sortable tabindex="0" aria-sort="none">보존 정책</th><th data-sortable tabindex="0" aria-sort="none">데이터 패밀리</th><th data-sortable tabindex="0" aria-sort="none">목적</th><th data-sortable tabindex="0" aria-sort="none">아카이브 등급</th><th data-sortable tabindex="0" aria-sort="none">삭제 방식</th></tr></thead>
+                      <tbody id="slRetentionPolicyBody">
+                        <tr><td colspan="5" class="cell-muted">실측 모드에서 데이터 보존 정책을 불러옵니다.</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <details class="cs-disclosure">
+                  <summary><span id="slMemoryCompactionSummary">압축 이력 · 3건</span><span class="disc-meta">원본 근거 출처 보존됨</span></summary>
+                  <div class="disc-body" id="slMemoryCompactionBody" style="display:grid;gap:6px">
+                    <div>• <span class="cell-mono">2026-11-25 18:00</span> · <strong>rg-prod-kr-core</strong> — 14건 → 4건 압축 (출처 14건 연결 유지)</div>
+                    <div>• <span class="cell-mono">2026-11-22 09:30</span> · <strong>prod-core-kr</strong> — 9건 → 3건 압축 (만료 메모 2건 자동 정리)</div>
+                    <div>• <span class="cell-mono">2026-11-18 14:15</span> · <strong>aks-prod-02</strong> — 6건 → 2건 압축 (중복 라벨 메모 통합)</div>
+                  </div>
+                </details>
+              </div>
+            </section>
+          </section>

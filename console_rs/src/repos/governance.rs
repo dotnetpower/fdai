@@ -17,8 +17,8 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const MANDATORY_SEVERITIES_SQL: &str =
     "('critical', 'high', 'sev1', 'sev2', 'p0', 'p1', '긴급', '높음')";
@@ -38,23 +38,139 @@ fn clean_opt(raw: Option<&str>) -> Option<&str> {
 #[must_use]
 pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
     match object_type.trim() {
-        "Resource" => "클라우드 리소스",
-        "FrameworkControl" => "프레임워크 통제",
-        "BenchmarkValidation" => "벤치마크 검증",
-        "ResourceType" => "리소스 유형",
-        "DiagnosticMechanism" => "진단 메커니즘",
+        "AccessGrant" => "접근 권한 부여",
+        "AccessGrantRequest" => "접근 권한 요청",
+        "ActionOption" => "조치 선택지",
+        "ActionRun" => "조치 실행",
         "ActionType" => "조치 유형",
-        "Rule" => "운영 규칙",
-        "PolicyArtifact" => "정책 아티팩트",
-        "Property" => "온톨로지 속성",
-        "ResourceClass" => "리소스 분류",
-        "SignalType" => "신호 유형",
-        "Framework" => "평가 프레임워크",
+        "AdvisorAlertRule" => "어드바이저 알림 규칙",
+        "AdvisorScopeConfig" => "어드바이저 범위 설정",
+        "AdvisorScoreSnapshot" => "어드바이저 점수 스냅샷",
+        "Agent" => "운영 에이전트",
+        "Approval" => "승인 기록",
+        "ArchitectureConstraint" => "아키텍처 제약",
+        "AuthorizationCapability" => "인가 역량",
+        "AuthorizationDecision" => "인가 결정",
+        "AuthorizationObservation" => "인가 관측",
+        "AuthorizationPolicyAssignment" => "인가 정책 할당",
+        "AuthorizationRequirement" => "인가 요구사항",
+        "BenchmarkValidation" => "벤치마크 검증",
+        "BriefingRun" => "브리핑 실행",
+        "BriefingSubscription" => "브리핑 구독",
+        "Budget" => "비용 예산",
+        "BusinessCapability" => "비즈니스 역량",
+        "BusinessService" => "비즈니스 서비스",
+        "CapacityForecast" => "용량 예측",
+        "CapacityGraduationRecommendation" => "용량 승격 권고",
+        "CausalHypothesis" => "인과 가설",
+        "Change" => "변경 사항",
+        "ChangeSummary" => "변경 요약",
+        "ChangeWindow" => "변경 허용 창",
+        "ConfigurationBaseline" => "구성 기준선",
+        "ConfigurationDriftCheck" => "구성 드리프트 점검",
+        "ConfigurationDriftEvidence" => "구성 드리프트 근거",
+        "ConfigurationDriftFinding" => "구성 드리프트 탐지",
         "ControlObjective" => "통제 목표",
-        "RuleObjectiveBinding" => "규칙-목표 바인딩",
+        "Conversation" => "대화 세션",
+        "ConversationPolicy" => "대화 정책",
+        "CostAnomaly" => "비용 이상 징후",
+        "CostObjective" => "비용 목표",
+        "CostObservation" => "비용 관측",
+        "Decision" => "운영 결정",
+        "DecisionCase" => "의사결정 케이스",
+        "DiagnosticEvidence" => "진단 근거",
+        "DiagnosticFinding" => "진단 탐지",
+        "DiagnosticMechanism" => "진단 메커니즘",
+        "Environment" => "운영 환경",
+        "EquivalenceValidationReceipt" => "동등성 검증 영수증",
+        "EvidenceArtifact" => "증거 아티팩트",
+        "EvidenceConflict" => "증거 충돌",
+        "ExecutionProfile" => "실행 프로파일",
+        "ExpectedEffect" => "예상 효과",
+        "Experiment" => "카오스 실험",
+        "Finding" => "규칙 탐지 결과",
+        "Forecast" => "운영 예측",
+        "Framework" => "평가 프레임워크",
+        "FrameworkControl" => "프레임워크 통제",
+        "HandoffEscalation" => "에스컬레이션 인계",
+        "ImpactEnvelope" => "영향 경계",
+        "Incident" => "인시던트",
+        "Issue" => "운영 이슈",
+        "Observation" => "관측 기록",
+        "ObservedOutcome" => "관측 결과",
+        "Ownership" => "책임 소유권",
+        "Pattern" => "운영 패턴",
+        "PolicyArtifact" => "정책 아티팩트",
+        "PostTurnReview" => "사후 대화 검토",
+        "Principal" => "보안 주체",
+        "Process" => "운영 프로세스",
+        "Property" => "온톨로지 속성",
+        "ProspectiveLineage" => "사전 계보 추적",
+        "ProviderPermissionSet" => "프로바이더 권한 집합",
+        "PythonTask" => "스크립트 작업",
+        "RecommendationInstance" => "권고 인스턴스",
+        "RecommendationRule" => "권고 규칙",
+        "RecoveryObjective" => "복구 목표 (RTO/RPO)",
+        "RecoveryPlan" => "복구 계획",
+        "Resource" => "클라우드 리소스",
+        "ResourceClass" => "리소스 분류",
+        "ResourceType" => "리소스 유형",
         "ReviewCase" => "검토 케이스",
         "ReviewCheck" => "검토 점검",
+        "Rule" => "운영 규칙",
+        "RuleCandidate" => "규칙 후보",
+        "RuleObjectiveBinding" => "규칙-목표 바인딩",
+        "SecurityEvent" => "보안 이벤트",
+        "ServiceObjective" => "서비스 목표 (SLO)",
+        "ServiceRetirementNotice" => "서비스 종료 공지",
+        "Signal" => "운영 신호",
+        "SignalType" => "신호 유형",
+        "SizingRecommendation" => "적정 규모 권고",
+        "Turn" => "대화 턴",
+        "UserMemoryFact" => "운영자 메모리",
+        "UserPreference" => "사용자 선호 설정",
+        "VmTaskRun" => "VM 작업 실행",
+        "WorkflowBinding" => "워크플로 바인딩",
+        "WorkflowDefinition" => "워크플로 정의",
+        "Workload" => "워크로드",
         _ => "온톨로지 객체",
+    }
+}
+
+#[must_use]
+pub fn ontology_type_community(object_type: &str) -> &'static str {
+    match object_type.trim() {
+        "Resource" | "ResourceType" | "ResourceClass" | "Property" | "Environment"
+        | "Workload" | "BusinessService" | "BusinessCapability" | "Ownership"
+        | "ArchitectureConstraint" | "ServiceRetirementNotice" => "infra",
+        "Rule" | "RuleCandidate" | "PolicyArtifact" | "Framework" | "FrameworkControl"
+        | "ControlObjective" | "RuleObjectiveBinding" | "ConfigurationBaseline"
+        | "ConfigurationDriftCheck" | "ConfigurationDriftEvidence"
+        | "ConfigurationDriftFinding" | "EquivalenceValidationReceipt" | "Principal"
+        | "AccessGrant" | "AccessGrantRequest" | "AuthorizationCapability"
+        | "AuthorizationDecision" | "AuthorizationObservation"
+        | "AuthorizationPolicyAssignment" | "AuthorizationRequirement"
+        | "ProviderPermissionSet" | "SecurityEvent" => "governance",
+        "ActionType" | "ActionOption" | "ActionRun" | "Approval" | "Agent"
+        | "ExecutionProfile" | "Process" | "Workflow" | "WorkflowBinding"
+        | "WorkflowDefinition" | "ReviewCase" | "ReviewCheck" | "Change"
+        | "ChangeSummary" | "ChangeWindow" | "Decision" | "DecisionCase"
+        | "ExpectedEffect" | "Experiment" | "ImpactEnvelope" | "HandoffEscalation"
+        | "RecoveryObjective" | "RecoveryPlan" | "PythonTask" | "VmTaskRun"
+        | "ProspectiveLineage" => "automation",
+        "DiagnosticMechanism" | "DiagnosticEvidence" | "DiagnosticFinding"
+        | "BenchmarkValidation" | "Signal" | "SignalType" | "Finding" | "Incident"
+        | "Issue" | "Observation" | "ObservedOutcome" | "CausalHypothesis"
+        | "EvidenceArtifact" | "EvidenceConflict" | "Forecast" | "CapacityForecast"
+        | "Pattern" | "ServiceObjective" => "observability",
+        "Budget" | "CostAnomaly" | "CostObjective" | "CostObservation"
+        | "SizingRecommendation" | "CapacityGraduationRecommendation" => "finops",
+        "AdvisorAlertRule" | "AdvisorScopeConfig" | "AdvisorScoreSnapshot"
+        | "RecommendationInstance" | "RecommendationRule" => "advisor",
+        "Conversation" | "ConversationPolicy" | "Turn" | "PostTurnReview"
+        | "BriefingRun" | "BriefingSubscription" | "UserMemoryFact"
+        | "UserPreference" => "conversation",
+        _ => "ontology",
     }
 }
 
@@ -335,24 +451,26 @@ pub async fn fetch_rule_severity(db: &DbHandle, rule_id: &str) -> Option<String>
 }
 
 pub async fn fetch_ontology_summary(db: &DbHandle) -> Value {
-    let (ot, lt, res, lnk, rel) = tokio::join!(
-        db.query_single_readonly("SELECT count(*) FROM ontology_object_type"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link_type"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_resource"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_link"),
-        db.query_single_readonly("SELECT count(*) FROM ontology_release"),
-    );
-    match (ot, lt, res, lnk, rel) {
-        (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e)) => json!({
-            "measurement_status": "measured",
-            "source": "postgres-direct",
-            "object_type_count": a.rows.first().and_then(|r| cell_i64(r, 0)),
-            "link_type_count": b.rows.first().and_then(|r| cell_i64(r, 0)),
-            "instance_count": c.rows.first().and_then(|r| cell_i64(r, 0)),
-            "link_count": d.rows.first().and_then(|r| cell_i64(r, 0)),
-            "release_count": e.rows.first().and_then(|r| cell_i64(r, 0))
-        }),
-        _ => db.not_measured(
+    let sql = "SELECT \
+        (SELECT count(*) FROM ontology_object_type), \
+        (SELECT count(*) FROM ontology_link_type), \
+        (SELECT count(*) FROM ontology_resource), \
+        (SELECT count(*) FROM ontology_link), \
+        (SELECT count(*) FROM ontology_release)";
+    match db.query_single_readonly(sql).await {
+        Ok(q) => {
+            let row = q.rows.first();
+            json!({
+                "measurement_status": "measured",
+                "source": "postgres-direct",
+                "object_type_count": row.and_then(|r| cell_i64(r, 0)),
+                "link_type_count": row.and_then(|r| cell_i64(r, 1)),
+                "instance_count": row.and_then(|r| cell_i64(r, 2)),
+                "link_count": row.and_then(|r| cell_i64(r, 3)),
+                "release_count": row.and_then(|r| cell_i64(r, 4))
+            })
+        }
+        Err(_) => db.not_measured(
             "governance",
             "/api/v4/governance/summary",
             "postgres_unreachable",
@@ -381,19 +499,25 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         COALESCE(jsonb_array_length(value->'edges'), 0) \
         FROM state_kv WHERE key = 'operator-projection:operations:ontology.graph' LIMIT 1";
     let ot_sql = "SELECT name, version, key_field, COALESCE(description, '') \
-                  FROM ontology_object_type ORDER BY name ASC LIMIT 120";
+                  FROM ontology_object_type ORDER BY name ASC LIMIT 500";
     let lt_sql = "SELECT name, from_type, to_type, cardinality, is_causal, is_transitive, COALESCE(description, '') \
-                  FROM ontology_link_type ORDER BY name ASC LIMIT 160";
-    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1";
-    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1";
+                  FROM ontology_link_type ORDER BY name ASC LIMIT 500";
+    let ot_inst_sql = "SELECT object_type, count(*) FROM ontology_resource GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let lt_inst_sql = "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 500";
+    let rel_sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
 
-    let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res) = tokio::join!(
+    let (kv_res, ot_res, lt_res, ot_inst_res, lt_inst_res, rel_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
         db.query_single_readonly(ot_sql),
         db.query_single_readonly(lt_sql),
         db.query_single_readonly(ot_inst_sql),
         db.query_single_readonly(lt_inst_sql),
+        db.query_single_readonly(rel_sql),
     );
+    let latest_rel_digest = rel_res
+        .ok()
+        .and_then(|r| r.rows.first().map(|row| cell_str(row, 0)))
+        .filter(|s| !s.is_empty());
 
     let (
         kv_ot,
@@ -444,14 +568,7 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
             let desc = cell_str(row, 3);
             let inst_cnt = *ot_counts.get(&name).unwrap_or(&0);
             let label_ko = ontology_type_label_ko(&name);
-            let community = match name.as_str() {
-                "Resource" | "ResourceType" | "ResourceClass" | "Property" => "infra",
-                "Rule" | "PolicyArtifact" | "Framework" | "FrameworkControl" | "ControlObjective"
-                | "RuleObjectiveBinding" => "governance",
-                "ActionType" | "Workflow" | "ReviewCase" | "ReviewCheck" => "automation",
-                "DiagnosticMechanism" | "BenchmarkValidation" | "SignalType" => "observability",
-                _ => "ontology",
-            };
+            let community = ontology_type_community(&name);
             object_types.push(json!({
                 "name": name,
                 "label_ko": label_ko,
@@ -509,6 +626,17 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         }
     }
 
+    let resolved_release_digest = latest_rel_digest.unwrap_or(release_digest);
+    let total_ot = summary
+        .get("object_type_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(nodes.len() as i64);
+    let total_lt = summary
+        .get("link_type_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(edges.len() as i64);
+    let truncated = (nodes.len() as i64) < total_ot || (edges.len() as i64) < total_lt;
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -524,7 +652,8 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
         "function_type_count": function_types,
         "node_count": nodes.len(),
         "edge_count": edges.len(),
-        "ontology_release_digest": release_digest,
+        "truncated": truncated,
+        "ontology_release_digest": resolved_release_digest,
         "nodes": nodes,
         "edges": edges,
         "object_types": object_types,
@@ -535,7 +664,7 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
 pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     let by_type_sql = "SELECT object_type, count(*) \
                        FROM ontology_resource \
-                       GROUP BY 1 ORDER BY 2 DESC";
+                       GROUP BY 1 ORDER BY 2 DESC LIMIT 120";
     let totals_sql = "SELECT \
         (SELECT count(*) FROM ontology_object_type), \
         (SELECT count(*) FROM ontology_link_type), \
@@ -649,6 +778,7 @@ pub async fn fetch_ontology_instances(
     let link_cnt_sql = "SELECT count(*) FROM ontology_link";
     let ot_cnt_sql = "SELECT count(*) FROM ontology_object_type";
     let lt_cnt_sql = "SELECT count(*) FROM ontology_link_type";
+    let rel_sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
     let list_sql = format!(
         "SELECT id, object_type, COALESCE(properties->>'name', id), \
          COALESCE(properties->>'type', object_type), revision, \
@@ -660,13 +790,14 @@ pub async fn fetch_ontology_instances(
          ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC \
          LIMIT {lim} OFFSET {off}"
     );
-    let (cnt_res, rows_res, all_res, lnk_res, ot_res, lt_res) = tokio::join!(
+    let (cnt_res, rows_res, all_res, lnk_res, ot_res, lt_res, rel_res) = tokio::join!(
         db.query_single_readonly(&count_sql),
         db.query_single_readonly(&list_sql),
         db.query_single_readonly(total_all_sql),
         db.query_single_readonly(link_cnt_sql),
         db.query_single_readonly(ot_cnt_sql),
         db.query_single_readonly(lt_cnt_sql),
+        db.query_single_readonly(rel_sql),
     );
     let (Ok(cnt), Ok(rows)) = (cnt_res, rows_res) else {
         return db.not_measured(
@@ -723,10 +854,15 @@ pub async fn fetch_ontology_instances(
     let link_type_count = lt_res
         .ok()
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
+    let ontology_release_digest = rel_res
+        .ok()
+        .and_then(|r| r.rows.first().map(|row| cell_str(row, 0)))
+        .filter(|s| !s.is_empty());
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "ontology_release_digest": ontology_release_digest,
         "total": total,
         "total_count": fleet_total,
         "link_count": link_count,
@@ -813,7 +949,18 @@ pub async fn fetch_ontology_instances_explore(
                 COALESCE(r.properties->>'name', d.node_id), \
                 COALESCE(r.properties->>'type', r.object_type, 'Unknown'), \
                 COALESCE(r.properties->>'location', ''), \
-                COALESCE(r.properties::text, '{{}}') \
+                jsonb_build_object( \
+                    'name', r.properties->>'name', \
+                    'type', r.properties->>'type', \
+                    'resource_type', r.properties->>'resource_type', \
+                    'provider_type', r.properties->>'provider_type', \
+                    'resource_group', r.properties->>'resource_group', \
+                    'subscription', r.properties->>'subscription', \
+                    'location', r.properties->>'location', \
+                    'operational_state', r.properties->>'operational_state', \
+                    'updated_at', r.properties->>'updated_at', \
+                    'revision', r.properties->>'revision' \
+                )::text \
          FROM dedup d \
          LEFT JOIN ontology_resource r ON r.id = d.node_id \
          ORDER BY d.hop ASC, d.node_id ASC"
@@ -1056,6 +1203,827 @@ pub async fn fetch_lineage(db: &DbHandle, resource_id: Option<&str>) -> Value {
     })
 }
 
+pub(crate) fn collection_label_ko(collection: &str) -> &'static str {
+    match collection {
+        "sre-runbooks" => "SRE 운영 런북",
+        "arch-guides" => "아키텍처 기준서",
+        "handover" => "인수인계 문서",
+        _ => "운영 기준 문서",
+    }
+}
+
+fn humanize_doc_resource_ko(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "compute.vm-scale-set" | "vmss" | "virtual machine scale set" => "가상 머신 확장 집합 (VMSS)".into(),
+        "compute.vm" | "virtual machine" => "가상 머신 (VM)".into(),
+        "compute.container-app" | "container app" => "컨테이너 앱".into(),
+        "compute.container-app-job" | "container app job" => "컨테이너 앱 작업".into(),
+        "kubernetes-cluster" | "aks" => "쿠버네티스 클러스터 (AKS)".into(),
+        "cache" | "redis" | "redis-cache" => "캐시 서비스 (Redis)".into(),
+        "object-storage" | "storage-account" | "storage account" => "스토리지 계정".into(),
+        "secret-store" | "key-vault" | "key vault" => "키 자격 증명 모음 (Key Vault)".into(),
+        "postgresql-server" | "postgresql" => "PostgreSQL 서버".into(),
+        "api-gateway" | "apim" => "API 게이트웨이".into(),
+        "network.vnet" | "vnet" => "가상 네트워크 (VNet)".into(),
+        "network.subnet" | "subnet" => "서브넷".into(),
+        "network.nsg" | "nsg" => "네트워크 보안 그룹 (NSG)".into(),
+        "network.interface" | "interface" | "nic" => "네트워크 인터페이스 (NIC)".into(),
+        "network.load-balancer" | "load balancer" => "부하 분산 장치".into(),
+        "network.public-ip" | "public ip" => "공용 IP 주소".into(),
+        "network.private-endpoint" | "private endpoint" => "프라이빗 엔드포인트".into(),
+        "managed-identity" | "managed identity" => "관리 ID".into(),
+        "authorization.role-assignment" | "role assignment" => "RBAC 역할 할당".into(),
+        "resource-group" => "리소스 그룹".into(),
+        _ => {
+            if low.contains("vm-scale-set") || low.contains("vmss") {
+                "가상 머신 확장 집합 (VMSS)".into()
+            } else if low.contains("cache") || low.contains("redis") {
+                "캐시 서비스".into()
+            } else if low.contains("keyvault") || low.contains("secret") {
+                "키 자격 증명 모음".into()
+            } else if low.contains("storage") {
+                "스토리지 계정".into()
+            } else if low.contains("postgres") || low.contains("sql") || low.contains("database") {
+                "데이터베이스".into()
+            } else if low.contains("kubernetes") || low.contains("aks") {
+                "쿠버네티스 클러스터".into()
+            } else if low.contains("network") || low.contains("vnet") || low.contains("interface") {
+                "네트워크 리소스".into()
+            } else if low.contains("container") {
+                "컨테이너 워크로드".into()
+            } else {
+                "클라우드 리소스".into()
+            }
+        }
+    }
+}
+
+pub(crate) fn humanize_rule_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
+    let trimmed = raw_title.trim();
+    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let low_title = trimmed.to_ascii_lowercase();
+    if has_ko
+        && !low_title.starts_with("require ")
+        && !low_title.starts_with("enable ")
+        && !low_title.starts_with("enforce ")
+        && !low_title.starts_with("disable ")
+        && !low_title.starts_with("ensure ")
+        && !low_title.starts_with("use ")
+        && !low_title.starts_with("configure ")
+    {
+        return trimmed.to_string();
+    }
+
+    let id_clean = rule_id
+        .replace("azure-builtin.-current--resourcetype---", "")
+        .replace("azure-builtin.", "")
+        .replace(['.', '_', '/'], " ")
+        .replace("--", " ")
+        .replace('-', " ");
+    let combined = format!("{low_title} {}", id_clean.to_ascii_lowercase());
+    let res_ko = humanize_doc_resource_ko(resource_type);
+
+    if combined.contains("privileged") && combined.contains("subscription") {
+        return format!("{res_ko} 구독 범위 특권 역할 할당 제한");
+    }
+    if combined.contains("owner") && (combined.contains("role") || combined.contains("rbac")) {
+        return format!("{res_ko} 과도한 소유자(Owner) 권한 할당 통제");
+    }
+    if combined.contains("role assignment") || combined.contains("rbac") {
+        return format!("{res_ko} 최소 권한 RBAC 역할 할당 준수");
+    }
+    if combined.contains("managed identity") || combined.contains("identity") {
+        return format!("{res_ko} 관리 ID(Managed Identity) 기반 인증 적용");
+    }
+    if combined.contains("zone redundant") || combined.contains("zone redundancy") || combined.contains("availability zone") {
+        return format!("{res_ko} 가용 영역 중복(Zone Redundancy) 구성 필수");
+    }
+    if combined.contains("geo redundant") || combined.contains("geo redundancy") || combined.contains("grs") {
+        return format!("{res_ko} 지역 중복(Geo-Redundant) 백업 구성 필수");
+    }
+    if combined.contains("private endpoint") || combined.contains("private link") {
+        return format!("{res_ko} 프라이빗 엔드포인트 연결 구성");
+    }
+    if combined.contains("public network") || combined.contains("public access") || combined.contains("anonymous") || combined.contains("allowblobpublicaccess") {
+        return format!("{res_ko} 공용 네트워크 · 익명 접근 차단");
+    }
+    if combined.contains("https") || combined.contains("tls") || combined.contains("ssl") || combined.contains("ftps") {
+        return format!("{res_ko} TLS/HTTPS 암호화 전송 강제");
+    }
+    if combined.contains("purge protection") || combined.contains("soft delete") {
+        return format!("{res_ko} 일시 삭제 · 영구 삭제 보호 활성화");
+    }
+    if combined.contains("backup") || combined.contains("pitr") || combined.contains("retention") || combined.contains("recovery") {
+        return format!("{res_ko} 백업 · 복구 보존 정책 적용");
+    }
+    if combined.contains("diagnostic") || combined.contains("audit log") || combined.contains("logging") || combined.contains("monitor") || combined.contains("activity log") {
+        return format!("{res_ko} 진단 로그 · 감사 관측성 활성화");
+    }
+    if combined.contains("customer managed") || combined.contains("cmk") || combined.contains("byok") {
+        return format!("{res_ko} 고객 관리형 키(CMK) 암호화 적용");
+    }
+    if combined.contains("encrypt") || combined.contains("tde") || combined.contains("infrastructure encryption") {
+        return format!("{res_ko} 저장 데이터 암호화 기준 준수");
+    }
+    if combined.contains("firewall") || combined.contains("waf") || combined.contains("nsg") || combined.contains("ddos") || combined.contains("network security") {
+        return format!("{res_ko} 네트워크 경계 방화벽 · 보안 통제");
+    }
+    if combined.contains("secret") || combined.contains("key rotation") || combined.contains("certificate") || combined.contains("expir") || combined.contains("credential") || combined.contains("shared key") || combined.contains("local auth") {
+        return format!("{res_ko} 자격 증명 · 키 수명 및 로컬 인증 통제");
+    }
+    if combined.contains("autoscale") || combined.contains("capacity") || combined.contains("replica") || combined.contains("sku") || combined.contains("scale") {
+        return format!("{res_ko} 탄력적 확장 · 고가용성 용량 기준");
+    }
+    if combined.contains("idle") || combined.contains("unused") || combined.contains("orphan") || combined.contains("unattached") || combined.contains("cost") || combined.contains("right size") {
+        return format!("{res_ko} 유휴 · 미사용 리소스 비용 최적화");
+    }
+    if combined.contains("defender") || combined.contains("vulnerab") || combined.contains("malware") || combined.contains("antimalware") || combined.contains("threat") {
+        return format!("{res_ko} 위협 탐지 · 취약점 보호 활성화");
+    }
+    if combined.contains("container") || combined.contains("kubernetes") || combined.contains("aks") || combined.contains("pod") || combined.contains("image") || combined.contains("root") {
+        return format!("{res_ko} 컨테이너 · Kubernetes 런타임 보안 기준");
+    }
+    if combined.contains("tag") || combined.contains("naming") || combined.contains("lock") {
+        return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 정책");
+    }
+
+    if !trimmed.is_empty() && trimmed != rule_id {
+        return humanize_governance_doc_title_ko(trimmed, rule_id, resource_type);
+    }
+
+    let action_ko = if combined.contains("no ") || combined.contains("deny") || combined.contains("disable") || combined.contains("restrict") || combined.contains("block") {
+        "위험 구성 차단 기준"
+    } else if combined.contains("require") || combined.contains("enforce") || combined.contains("mandatory") || combined.contains("must") {
+        "필수 준수 기준"
+    } else if combined.contains("audit") || combined.contains("detect") || combined.contains("check") {
+        "감사 · 탐지 기준"
+    } else {
+        "운영 거버넌스 기준"
+    };
+    format!("{res_ko} {action_ko}")
+}
+
+fn rule_title_needs_korean_enrichment(title: &str, rule_id: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(rule_id.trim()) {
+        return true;
+    }
+    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    !has_ko
+}
+
+#[derive(Clone, Default)]
+struct DbRuleMeta {
+    title_ko: String,
+    title_en: String,
+    description_ko: String,
+    resource_type: String,
+    category: String,
+    severity: String,
+    remediation_action: String,
+    remediation_template_ref: String,
+    check_ref: String,
+    evaluated_properties: String,
+    trigger_signals: String,
+    source_url: String,
+    params: Value,
+}
+
+struct RuleEnrichCacheEntry {
+    fetched_at: Instant,
+    meta: Option<DbRuleMeta>,
+}
+
+const RULE_ENRICH_CACHE_TTL_SECS: u64 = 60;
+const RULE_ENRICH_CACHE_MAX_ENTRIES: usize = 4096;
+
+static RULE_ENRICH_META_CACHE: OnceLock<RwLock<HashMap<String, RuleEnrichCacheEntry>>> =
+    OnceLock::new();
+
+fn rule_enrich_cache() -> &'static RwLock<HashMap<String, RuleEnrichCacheEntry>> {
+    RULE_ENRICH_META_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub fn invalidate_rule_enrichment_cache() {
+    if let Ok(mut guard) = rule_enrich_cache().write() {
+        guard.clear();
+    }
+}
+
+pub async fn enrich_upstream_rules_payload(
+    db: &DbHandle,
+    payload: &mut Value,
+    summary_only: bool,
+) {
+    let Some(list_key) = (if payload.get("rules").and_then(Value::as_array).is_some() {
+        Some("rules")
+    } else if payload.get("items").and_then(Value::as_array).is_some() {
+        Some("items")
+    } else {
+        None
+    }) else {
+        return;
+    };
+
+    let rule_ids: Vec<String> = payload
+        .get(list_key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    item.get("id")
+                        .or_else(|| item.get("rule_id"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if rule_ids.is_empty() {
+        return;
+    }
+
+    let mut db_meta: HashMap<String, DbRuleMeta> = HashMap::new();
+    if db.is_configured() {
+        let now = Instant::now();
+        let mut missing_ids: Vec<String> = Vec::new();
+        {
+            if let Ok(guard) = rule_enrich_cache().read() {
+                for rid in &rule_ids {
+                    if db_meta.contains_key(rid) || missing_ids.iter().any(|x| x == rid) {
+                        continue;
+                    }
+                    if find_subscription_shield_rule(rid).is_some() {
+                        continue;
+                    }
+                    if let Some(entry) = guard.get(rid) {
+                        if now.duration_since(entry.fetched_at).as_secs() < RULE_ENRICH_CACHE_TTL_SECS {
+                            if let Some(m) = &entry.meta {
+                                db_meta.insert(rid.clone(), m.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    if missing_ids.len() < 200 {
+                        missing_ids.push(rid.clone());
+                    }
+                }
+            }
+        }
+        if !missing_ids.is_empty() {
+            let arr_elems = missing_ids
+                .iter()
+                .map(|id| pg_quote_literal(id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT \
+                    req_k, \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'title_ko', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->>'title', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'description_ko', ''), \
+                    COALESCE(NULLIF((sk.value->'details'->req_k)->>'resource_type', ''), (sk.value->'details'->req_k)->'applies_to'->'resource_types'->>0, ''), \
+                    COALESCE((sk.value->'details'->req_k)->>'category', ''), \
+                    COALESCE((sk.value->'details'->req_k)->>'severity', ''), \
+                    COALESCE(NULLIF((sk.value->'details'->req_k)->'explanation'->'details'->>'remediation_action', ''), (sk.value->'details'->req_k)->>'remediates', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'remediation'->>'template_ref', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'check_logic'->>'reference', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'evaluated_properties', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'trigger_signals', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'provenance'->>'source_url', ''), \
+                    COALESCE(((sk.value->'details'->req_k)->'parameters')::text, '{{}}') \
+                 FROM state_kv sk, unnest(ARRAY[{arr_elems}]) AS req_k \
+                 WHERE sk.key = 'operator-projection:governance:rules' \
+                   AND (sk.value->'details' ? req_k)"
+            );
+            let mut fetched_map: HashMap<String, DbRuleMeta> = HashMap::new();
+            if let Ok(q) = db.query_single_readonly(&sql).await {
+                for row in &q.rows {
+                    let rid = cell_str(row, 0);
+                    if rid.is_empty() {
+                        continue;
+                    }
+                    let params: Value =
+                        serde_json::from_str(&cell_str(row, 13)).unwrap_or_else(|_| json!({}));
+                    fetched_map.insert(
+                        rid,
+                        DbRuleMeta {
+                            title_ko: cell_str(row, 1),
+                            title_en: cell_str(row, 2),
+                            description_ko: cell_str(row, 3),
+                            resource_type: cell_str(row, 4),
+                            category: cell_str(row, 5),
+                            severity: cell_str(row, 6),
+                            remediation_action: cell_str(row, 7),
+                            remediation_template_ref: cell_str(row, 8),
+                            check_ref: cell_str(row, 9),
+                            evaluated_properties: cell_str(row, 10),
+                            trigger_signals: cell_str(row, 11),
+                            source_url: cell_str(row, 12),
+                            params,
+                        },
+                    );
+                }
+                if let Ok(mut guard) = rule_enrich_cache().write() {
+                    if guard.len() > RULE_ENRICH_CACHE_MAX_ENTRIES {
+                        guard.clear();
+                    }
+                    let stamp = Instant::now();
+                    for rid in &missing_ids {
+                        let found = fetched_map.get(rid).cloned();
+                        if let Some(m) = &found {
+                            db_meta.insert(rid.clone(), m.clone());
+                        }
+                        guard.insert(
+                            rid.clone(),
+                            RuleEnrichCacheEntry {
+                                fetched_at: stamp,
+                                meta: found,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(arr) = payload.get_mut(list_key).and_then(Value::as_array_mut) else {
+        return;
+    };
+
+    for item in arr.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let rule_id = obj
+            .get("id")
+            .or_else(|| obj.get("rule_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if rule_id.is_empty() {
+            continue;
+        }
+
+        let cur_title_ko = obj
+            .get("title_ko")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cur_title = obj
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cur_title_en = obj
+            .get("title_en")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cur_desc_ko = obj
+            .get("description_ko")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cur_summary = obj
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut resource_type = obj
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut category = obj
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or("general")
+            .trim()
+            .to_string();
+        let mut severity = obj
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .trim()
+            .to_string();
+
+        if let Some(shield) = find_subscription_shield_rule(&rule_id) {
+            if rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
+                obj.insert("title_ko".to_string(), Value::String(shield.title_ko.clone()));
+                obj.insert("title".to_string(), Value::String(shield.title_ko.clone()));
+            }
+            if cur_title_en.is_empty() && !shield.title_en.is_empty() {
+                obj.insert("title_en".to_string(), Value::String(shield.title_en.clone()));
+            }
+            if cur_desc_ko.is_empty() {
+                obj.insert("description_ko".to_string(), Value::String(shield.description_ko.clone()));
+            }
+            if cur_summary.is_empty() {
+                obj.insert("summary".to_string(), Value::String(utf8_truncate(&shield.description_ko, 180)));
+            }
+            if obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("current_state_ko".to_string(), Value::String(shield.current_state_ko.clone()));
+            }
+            if obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("recommended_config_ko".to_string(), Value::String(shield.recommended_config_ko.clone()));
+            }
+            if obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("benefit_ko".to_string(), Value::String(shield.benefit_ko.clone()));
+            }
+            if obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("verify_ko".to_string(), Value::String(shield.verify_ko.clone()));
+            }
+            continue;
+        }
+
+        let meta = db_meta.get(&rule_id);
+        if resource_type.is_empty() {
+            if let Some(m) = meta {
+                if !m.resource_type.is_empty() {
+                    resource_type = format_rule_resource_type(&m.resource_type);
+                    obj.insert("resource_type".to_string(), Value::String(resource_type.clone()));
+                }
+            }
+        }
+        if resource_type.is_empty() {
+            resource_type = "azure.resource".to_string();
+        }
+        if let Some(m) = meta {
+            if category.is_empty() && !m.category.is_empty() {
+                category = m.category.clone();
+            }
+            if severity.is_empty() && !m.severity.is_empty() {
+                severity = m.severity.clone();
+            }
+            if cur_title_en.is_empty() && !m.title_en.is_empty() {
+                obj.insert("title_en".to_string(), Value::String(m.title_en.clone()));
+            }
+            if obj.get("source_url").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+                && !m.source_url.is_empty()
+            {
+                obj.insert("source_url".to_string(), Value::String(m.source_url.clone()));
+            }
+            if obj.get("evaluated_properties").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+                && !m.evaluated_properties.is_empty()
+            {
+                obj.insert("evaluated_properties".to_string(), Value::String(m.evaluated_properties.clone()));
+            }
+            if obj.get("trigger_signals").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+                && !m.trigger_signals.is_empty()
+            {
+                obj.insert("trigger_signals".to_string(), Value::String(m.trigger_signals.clone()));
+            }
+        }
+
+        let best_raw_title = if !cur_title_ko.is_empty() {
+            cur_title_ko.as_str()
+        } else if let Some(m) = meta.filter(|m| !m.title_ko.trim().is_empty()) {
+            m.title_ko.trim()
+        } else if !cur_title.is_empty() && !cur_title.eq_ignore_ascii_case(&rule_id) {
+            cur_title.as_str()
+        } else if let Some(m) = meta.filter(|m| !m.title_en.trim().is_empty()) {
+            m.title_en.trim()
+        } else {
+            cur_title_en.as_str()
+        };
+
+        let resolved_title_ko = if !rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
+            cur_title_ko.clone()
+        } else if let Some(m) = meta.filter(|m| !rule_title_needs_korean_enrichment(&m.title_ko, &rule_id)) {
+            m.title_ko.trim().to_string()
+        } else {
+            humanize_rule_title_ko(best_raw_title, &rule_id, &resource_type)
+        };
+
+        if rule_title_needs_korean_enrichment(&cur_title_ko, &rule_id) {
+            obj.insert("title_ko".to_string(), Value::String(resolved_title_ko.clone()));
+        }
+        if rule_title_needs_korean_enrichment(&cur_title, &rule_id) {
+            if cur_title_en.is_empty()
+                && !cur_title.is_empty()
+                && !cur_title.eq_ignore_ascii_case(&rule_id)
+                && !cur_title.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+            {
+                obj.insert("title_en".to_string(), Value::String(cur_title.clone()));
+            }
+            obj.insert("title".to_string(), Value::String(resolved_title_ko.clone()));
+        }
+
+        let db_desc_ko = meta.map(|m| m.description_ko.trim()).unwrap_or("");
+        let effective_desc_ko = if !cur_desc_ko.is_empty() {
+            cur_desc_ko.clone()
+        } else if !db_desc_ko.is_empty() {
+            db_desc_ko.to_string()
+        } else {
+            String::new()
+        };
+
+        if summary_only {
+            let short_summary = if !effective_desc_ko.is_empty() {
+                utf8_truncate(&effective_desc_ko, 180)
+            } else if !cur_summary.is_empty()
+                && cur_summary.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+            {
+                utf8_truncate(&cur_summary, 180)
+            } else {
+                format!(
+                    "{} 대상 {} 결정론 탐지 규칙입니다.",
+                    humanize_doc_resource_ko(&resource_type),
+                    category
+                )
+            };
+            obj.insert("summary".to_string(), Value::String(short_summary));
+            obj.insert("detail_loaded".to_string(), Value::Bool(false));
+            continue;
+        }
+
+        let need_guidance = effective_desc_ko.is_empty()
+            || obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            || obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            || obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
+            || obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty();
+
+        if need_guidance {
+            let rem_action = obj
+                .get("remediation_action")
+                .or_else(|| obj.get("remediates"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| meta.map(|m| m.remediation_action.as_str()))
+                .unwrap_or("");
+            let rem_tpl = obj
+                .get("remediation_template_ref")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| meta.map(|m| m.remediation_template_ref.as_str()))
+                .unwrap_or("");
+            let eval_props = obj
+                .get("evaluated_properties")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| meta.map(|m| m.evaluated_properties.as_str()))
+                .unwrap_or("");
+            let check_ref = meta.map(|m| m.check_ref.as_str()).unwrap_or("");
+            let empty_params = json!({});
+            let params_ref = meta.map(|m| &m.params).unwrap_or(&empty_params);
+            let (cur_st, rec_cfg, ben_ko, ver_ko) = build_rule_guidance_ko(&RuleGuidanceInput {
+                rule_id: &rule_id,
+                title_ko: &resolved_title_ko,
+                description_ko: &effective_desc_ko,
+                resource_type: &resource_type,
+                category: &category,
+                severity: &severity,
+                evaluated_properties: eval_props,
+                remediation_action: rem_action,
+                remediation_template_ref: rem_tpl,
+                check_logic_ref: check_ref,
+                params: params_ref,
+                outcome: None,
+            });
+            let final_desc = if !effective_desc_ko.is_empty() {
+                effective_desc_ko
+            } else {
+                ben_ko.clone()
+            };
+            if cur_desc_ko.is_empty() {
+                obj.insert("description_ko".to_string(), Value::String(final_desc.clone()));
+            }
+            if cur_summary.is_empty()
+                || !cur_summary.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+            {
+                obj.insert("summary".to_string(), Value::String(utf8_truncate(&final_desc, 180)));
+            }
+            if obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("current_state_ko".to_string(), Value::String(cur_st));
+            }
+            if obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("recommended_config_ko".to_string(), Value::String(rec_cfg));
+            }
+            if obj.get("benefit_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("benefit_ko".to_string(), Value::String(ben_ko));
+            }
+            if obj.get("verify_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                obj.insert("verify_ko".to_string(), Value::String(ver_ko));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_subscription_shield_rules_fast(
+    db: &DbHandle,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    summary_only: bool,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
+) -> Value {
+    let lim = clamp_limit(limit, 20, 200);
+    let off = offset.unwrap_or(0);
+    let sub_shield_all = load_subscription_security_operational_rules();
+    let sub_shield_total = sub_shield_all.len() as u64;
+    let locked_mandatory_count = sub_shield_all
+        .iter()
+        .filter(|r| r.locked_mandatory)
+        .count() as u64;
+
+    let search_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
+    let sev_low = clean_opt(severity_filter).map(|s| s.to_ascii_lowercase());
+    let locked_only = clean_opt(activation_state)
+        .is_some_and(|s| s.eq_ignore_ascii_case("locked_constitutional_floor"));
+
+    let matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
+        .iter()
+        .filter(|r| {
+            if locked_only && !r.locked_mandatory {
+                return false;
+            }
+            if let Some(sv) = &sev_low {
+                if !r.severity.eq_ignore_ascii_case(sv) {
+                    return false;
+                }
+            }
+            if let Some(q) = &search_low {
+                let hay = format!(
+                    "{} {} {} {} {} {}",
+                    r.id, r.signature_id, r.title_ko, r.title_en, r.family, r.resource_type
+                )
+                .to_ascii_lowercase();
+                if !hay.contains(q.as_str()) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let fallback_outcomes;
+    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+        m
+    } else {
+        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+        &fallback_outcomes
+    };
+
+    let filtered_total = matched.len() as u64;
+    let rules: Vec<Value> = matched
+        .iter()
+        .skip(off)
+        .take(lim)
+        .map(|r| {
+            render_subscription_shield_rule_json(
+                r,
+                summary_only,
+                shield_outcomes.get(&r.signature_id),
+            )
+        })
+        .collect();
+    let has_more = ((off + rules.len()) as u64) < filtered_total;
+
+    json!({
+        "measurement_status": "measured",
+        "source": "subscription-security-catalog",
+        "total": filtered_total,
+        "filtered_total": filtered_total,
+        "offset": off,
+        "limit": lim,
+        "has_more": has_more,
+        "rules": rules,
+        "summary": {
+            "total": filtered_total,
+            "mandatory_count": filtered_total,
+            "enabled_count": filtered_total,
+            "disabled_count": 0,
+            "subscription_shield_total": sub_shield_total,
+            "locked_mandatory_count": locked_mandatory_count
+        }
+    })
+}
+
+pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
+    let trimmed = raw_title.trim();
+    if trimmed.is_empty() {
+        return format!("{} 운영 기준", humanize_doc_resource_ko(resource_type));
+    }
+    let has_ko = trimmed.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let low = trimmed.to_ascii_lowercase();
+    if has_ko
+        && !low.starts_with("require ")
+        && !low.starts_with("enable ")
+        && !low.starts_with("enforce ")
+        && !low.starts_with("disable ")
+        && !low.starts_with("ensure ")
+        && !low.starts_with("use ")
+        && !low.starts_with("configure ")
+    {
+        return trimmed.to_string();
+    }
+    let res_ko = humanize_doc_resource_ko(resource_type);
+    if low.contains("zone-redundant") || low.contains("zone redundancy") {
+        return format!("{res_ko} 가용 영역 중복 구성 필수");
+    }
+    if low.contains("geo-redundant") || low.contains("geo redundancy") {
+        return format!("{res_ko} 지역 중복 백업 구성 필수");
+    }
+    if low.contains("private endpoint") || low.contains("public network access") || low.contains("public access") {
+        return format!("{res_ko} 프라이빗 네트워크 접근 통제");
+    }
+    if low.contains("https") || low.contains("tls") {
+        return format!("{res_ko} TLS/HTTPS 암호화 전송 강제");
+    }
+    if low.contains("managed identity") || low.contains("rbac") || low.contains("privileged") {
+        return format!("{res_ko} 최소 권한 · 관리 ID 접근 통제");
+    }
+    if low.contains("diagnostic") || low.contains("logging") || low.contains("audit log") || low.contains("monitor") {
+        return format!("{res_ko} 진단 로그 · 관측성 활성화");
+    }
+    if low.contains("backup") || low.contains("soft delete") || low.contains("purge protection") {
+        return format!("{res_ko} 백업 · 삭제 보호 정책 적용");
+    }
+    if low.contains("encrypt") || low.contains("cmk") || low.contains("customer-managed") {
+        return format!("{res_ko} 저장 데이터 암호화 기준");
+    }
+    if low.contains("autoscale") || low.contains("capacity") || low.contains("replica") {
+        return format!("{res_ko} 탄력적 확장 · 가용성 기준");
+    }
+    if low.contains("firewall") || low.contains("waf") || low.contains("nsg") || low.contains("ddos") {
+        return format!("{res_ko} 경계 보안 · 방화벽 통제 기준");
+    }
+    if low.contains("secret") || low.contains("key rotation") || low.contains("expir") {
+        return format!("{res_ko} 자격 증명 수명·순환 정책");
+    }
+    if low.contains("tag") || low.contains("naming") || low.contains("lock") {
+        return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 기준");
+    }
+    let action_ko = if low.starts_with("require ") || low.starts_with("enforce ") || low.starts_with("ensure ") {
+        "필수 준수 기준"
+    } else if low.starts_with("enable ") || low.starts_with("configure ") || low.starts_with("use ") {
+        "권장 구성 기준"
+    } else if low.starts_with("disable ") || low.starts_with("restrict ") || low.starts_with("deny ") {
+        "위험 구성 차단 기준"
+    } else if low.starts_with("audit ") || low.starts_with("detect ") {
+        "감사 · 탐지 기준"
+    } else {
+        "운영 거버넌스 기준"
+    };
+    let short_rule = rule_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(rule_id)
+        .replace('-', " ");
+    if short_rule.is_empty() {
+        format!("{res_ko} {action_ko}")
+    } else {
+        format!("{res_ko} {action_ko} · {short_rule}")
+    }
+}
+
+pub(crate) fn humanize_trust_domain_ko(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "interface" | "network.interface" | "nic" => "네트워크 인터페이스 (NIC)".into(),
+        "network.vnet" | "vnet" => "가상 네트워크 (VNet)".into(),
+        "network.subnet" | "subnet" => "서브넷".into(),
+        "network.nsg" | "nsg" => "네트워크 보안 그룹 (NSG)".into(),
+        "network.load-balancer" | "load-balancer" => "부하 분산 장치".into(),
+        "network.public-ip" | "public-ip" => "공용 IP 주소".into(),
+        "compute.container-app-job" | "container-app-job" => "컨테이너 앱 작업".into(),
+        "compute.container-app" | "container-app" => "컨테이너 앱".into(),
+        "compute.vm" | "vm" => "가상 머신 (VM)".into(),
+        "compute.vm-scale-set" | "vm-scale-set" => "가상 머신 확장 집합 (VMSS)".into(),
+        "object-storage" | "storage-account" => "스토리지 계정".into(),
+        "secret-store" | "key-vault" => "키 자격 증명 모음".into(),
+        "kubernetes-cluster" => "쿠버네티스 클러스터 (AKS)".into(),
+        "api-gateway" => "API 게이트웨이".into(),
+        "resource-group" => "리소스 그룹".into(),
+        "authorization.role-assignment" | "role-assignment" => "RBAC 역할 할당".into(),
+        "managed-identity" => "관리 ID".into(),
+        _ => {
+            if low.contains("measurement.control_loop") {
+                "제어 루프 관측".into()
+            } else {
+                raw.trim().to_string()
+            }
+        }
+    }
+}
+
 pub async fn fetch_catalog_documents(db: &DbHandle) -> Value {
     fetch_catalog_documents_filtered(db, None, None, Some(100)).await
 }
@@ -1135,13 +2103,26 @@ pub async fn fetch_catalog_documents_filtered(
             "security" | "governance" | "config_drift" => "arch-guides",
             _ => "handover",
         };
+        let stable_id = if !rule_id.trim().is_empty() {
+            format!("doc:{}", rule_id.trim())
+        } else {
+            let short_hash: String = content_hash.trim().chars().take(12).collect();
+            if !short_hash.is_empty() {
+                format!("doc:{short_hash}")
+            } else {
+                format!("doc-{}", ordinal.unwrap_or(0))
+            }
+        };
+        let title_ko = humanize_governance_doc_title_ko(title, &rule_id, resource_type);
         docs.push(json!({
-            "id": format!("doc-{}", ordinal.unwrap_or(0)),
+            "id": stable_id,
             "generation_id": generation_id,
             "rule_id": rule_id,
-            "title": title,
+            "title": title_ko,
+            "raw_title": title,
             "document_kind": document_kind,
             "collection": collection_name,
+            "collection_label": collection_label_ko(collection_name),
             "category": category,
             "severity": severity,
             "resource_type": resource_type,
@@ -1391,6 +2372,418 @@ async fn load_baseline_outcomes(db: &DbHandle) -> HashMap<String, BaselineRuleOu
     map
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct SubscriptionShieldOperationalRule {
+    pub id: String,
+    pub signature_id: String,
+    pub family: String,
+    pub category: String,
+    pub severity: String,
+    pub origin: String,
+    pub source: String,
+    pub resource_type: String,
+    pub check_logic_kind: String,
+    pub check_logic_ref: String,
+    pub remediates: String,
+    pub locked_mandatory: bool,
+    pub exemption_allowed: bool,
+    pub disable_allowed: bool,
+    #[serde(default)]
+    pub mitre_techniques: Vec<String>,
+    #[serde(default)]
+    pub hacking_cases: Vec<String>,
+    pub title_ko: String,
+    pub title_en: String,
+    pub description_ko: String,
+    pub description_en: String,
+    pub current_state_ko: String,
+    pub recommended_config_ko: String,
+    pub benefit_ko: String,
+    pub verify_ko: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct SubscriptionShieldRulePack {
+    #[serde(default)]
+    rules: Vec<SubscriptionShieldOperationalRule>,
+}
+
+const EMBEDDED_SUB_SHIELD_RULES_JSON: &str =
+    include_str!("../../../rule-catalog/subscription-security/rules.json");
+
+static SUB_SHIELD_RULES_CACHE: OnceLock<Vec<SubscriptionShieldOperationalRule>> = OnceLock::new();
+
+pub fn load_subscription_security_operational_rules() -> &'static [SubscriptionShieldOperationalRule]
+{
+    SUB_SHIELD_RULES_CACHE
+        .get_or_init(|| {
+            serde_json::from_str::<SubscriptionShieldRulePack>(EMBEDDED_SUB_SHIELD_RULES_JSON)
+                .map(|p| p.rules)
+                .unwrap_or_default()
+        })
+        .as_slice()
+}
+
+pub fn find_subscription_shield_rule(
+    rule_id: &str,
+) -> Option<&'static SubscriptionShieldOperationalRule> {
+    let key = rule_id.trim();
+    if key.is_empty() {
+        return None;
+    }
+    load_subscription_security_operational_rules()
+        .iter()
+        .find(|r| r.id.eq_ignore_ascii_case(key) || r.signature_id.eq_ignore_ascii_case(key))
+}
+
+pub fn is_subscription_shield_locked_rule(rule_id: &str) -> bool {
+    find_subscription_shield_rule(rule_id).is_some_and(|r| r.locked_mandatory)
+}
+
+fn matches_sub_shield_filters(
+    r: &SubscriptionShieldOperationalRule,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    category_filter: Option<&str>,
+    origin_filter: Option<&str>,
+    framework_filter: Option<&str>,
+) -> bool {
+    if let Some(q) = clean_opt(search) {
+        let ql = q.to_ascii_lowercase();
+        let hay = format!(
+            "{} {} {} {} {} {} {} {} {} {}",
+            r.id,
+            r.signature_id,
+            r.family,
+            r.title_ko,
+            r.title_en,
+            r.description_ko,
+            r.resource_type,
+            r.category,
+            r.source,
+            r.hacking_cases.join(" "),
+        )
+        .to_ascii_lowercase();
+        if !hay.contains(&ql) {
+            return false;
+        }
+    }
+    if let Some(sev) = clean_opt(severity_filter) {
+        let low = sev.to_ascii_lowercase();
+        let mapped = match low.as_str() {
+            "긴급" => "critical",
+            "높음" => "high",
+            "보통" => "medium",
+            "낮음" => "low",
+            other => other,
+        };
+        if !r.severity.eq_ignore_ascii_case(mapped) {
+            return false;
+        }
+    }
+    if let Some(cat) = clean_opt(category_filter) {
+        if !r
+            .category
+            .to_ascii_lowercase()
+            .contains(&cat.to_ascii_lowercase())
+        {
+            return false;
+        }
+    }
+    if let Some(orig) = clean_opt(origin_filter) {
+        if !r.origin.eq_ignore_ascii_case(orig) {
+            return false;
+        }
+    }
+    if let Some(fw) = clean_opt(framework_filter) {
+        let fwl = fw.to_ascii_lowercase();
+        let src_hay = format!("{} subscription-security.ironclad {}", r.source, r.family)
+            .to_ascii_lowercase();
+        if !src_hay.contains(&fwl) {
+            return false;
+        }
+    }
+    if let Some(st) = clean_opt(activation_state) {
+        match st.to_ascii_lowercase().as_str() {
+            "disabled" => return false,
+            "locked_constitutional_floor" | "locked" => {
+                if !r.locked_mandatory {
+                    return false;
+                }
+            }
+            "mandatory" | "enabled" => {}
+            _ => {}
+        }
+    }
+    true
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SubscriptionShieldLiveRuleOutcome {
+    pub evaluated: bool,
+    pub violated: u64,
+    pub compliant: u64,
+    pub abstained: u64,
+    pub total_evaluated: u64,
+    pub sample_violated_resources: Vec<String>,
+    pub observed_at_ms: i64,
+}
+
+#[must_use]
+pub fn parse_operator_shield_outcomes(
+    payload: &Value,
+) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
+    let mut out = std::collections::HashMap::new();
+    let Some(map) = payload
+        .get("outcomes_by_signature")
+        .and_then(Value::as_object)
+    else {
+        return out;
+    };
+    let global_evaluated = payload
+        .get("evaluated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let global_total = payload
+        .get("total_evaluated_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let global_abstained = u64::from(
+        payload
+            .get("stale_evidence_abstained")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    );
+    let global_obs = payload
+        .get("observed_at_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+
+    if global_evaluated {
+        for r in load_subscription_security_operational_rules() {
+            out.insert(
+                r.signature_id.clone(),
+                SubscriptionShieldLiveRuleOutcome {
+                    evaluated: true,
+                    violated: 0,
+                    compliant: global_total,
+                    abstained: global_abstained,
+                    total_evaluated: global_total,
+                    sample_violated_resources: Vec::new(),
+                    observed_at_ms: global_obs,
+                },
+            );
+        }
+    }
+
+    for (sig_id, val) in map {
+        let evaluated = val
+            .get("evaluated")
+            .and_then(Value::as_bool)
+            .unwrap_or(global_evaluated);
+        let violated = val.get("violated").and_then(Value::as_u64).unwrap_or(0);
+        let compliant = val.get("compliant").and_then(Value::as_u64).unwrap_or(0);
+        let abstained = val.get("abstained").and_then(Value::as_u64).unwrap_or(0);
+        let total_evaluated = val
+            .get("total_evaluated")
+            .and_then(Value::as_u64)
+            .unwrap_or(violated.saturating_add(compliant));
+        let sample_violated_resources = val
+            .get("sample_violated_resources")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .take(5)
+                    .map(|s| utf8_truncate(s, 256))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let observed_at_ms = val
+            .get("observed_at_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(global_obs)
+            .max(0);
+        out.insert(
+            sig_id.clone(),
+            SubscriptionShieldLiveRuleOutcome {
+                evaluated,
+                violated,
+                compliant,
+                abstained,
+                total_evaluated,
+                sample_violated_resources,
+                observed_at_ms,
+            },
+        );
+    }
+    out
+}
+
+pub async fn load_subscription_shield_live_outcomes(
+    db: &DbHandle,
+) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
+    if !db.is_configured() {
+        return std::collections::HashMap::new();
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key = 'operator-state:security:subscription-shield:rule-outcomes' LIMIT 1",
+        )
+        .await
+    else {
+        return std::collections::HashMap::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .map(|row| cell_str(row, 0))
+        .filter(|s| !s.is_empty())
+    else {
+        return std::collections::HashMap::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return std::collections::HashMap::new();
+    };
+    parse_operator_shield_outcomes(&val)
+}
+
+fn render_subscription_shield_rule_json(
+    r: &SubscriptionShieldOperationalRule,
+    summary_only: bool,
+    live_outcome: Option<&SubscriptionShieldLiveRuleOutcome>,
+) -> Value {
+    let activation_policy = if r.locked_mandatory {
+        "locked_constitutional_floor"
+    } else {
+        "mandatory_critical_high"
+    };
+    let activation_reason = if r.locked_mandatory {
+        "헌법적 보안 안전 바닥(절대 잠금 · 비활성화 및 예외 불가)"
+    } else {
+        "구독 철통방어 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)"
+    };
+    let condition_display = format!(
+        "kind: {}\nreference: {}\nresource_type: {}\nseverity: {}\nlocked_mandatory: {}\nexemption_allowed: {}\nmitre: {}",
+        r.check_logic_kind,
+        r.check_logic_ref,
+        r.resource_type,
+        r.severity,
+        r.locked_mandatory,
+        r.exemption_allowed,
+        r.mitre_techniques.join(", ")
+    );
+    let (baseline_outcomes, findings_24h) = match live_outcome {
+        Some(o) if o.evaluated => (
+            json!({
+                "evaluated": true,
+                "violated": o.violated,
+                "compliant": o.compliant,
+                "abstained": o.abstained,
+                "total_evaluated": o.total_evaluated,
+                "sample_violated_resources": o.sample_violated_resources,
+                "observed_at_ms": o.observed_at_ms.max(0)
+            }),
+            json!(o.violated),
+        ),
+        _ => (
+            json!({
+                "evaluated": false,
+                "violated": 0,
+                "compliant": 0,
+                "abstained": 0,
+                "total_evaluated": 0,
+                "sample_violated_resources": []
+            }),
+            Value::Null,
+        ),
+    };
+    if summary_only {
+        json!({
+            "id": r.id,
+            "rule_id": r.id,
+            "signature_id": r.signature_id,
+            "family": r.family,
+            "title": r.title_ko,
+            "title_ko": r.title_ko,
+            "title_en": r.title_en,
+            "summary": utf8_truncate(&r.description_ko, 180),
+            "category": r.category,
+            "severity": r.severity,
+            "origin": "active",
+            "source": r.source,
+            "resource_type": r.resource_type,
+            "remediation_action": r.remediates,
+            "baseline_outcomes": baseline_outcomes,
+            "findings_24h": findings_24h,
+            "mode": "Enforce",
+            "enabled": true,
+            "mandatory_active": true,
+            "locked_mandatory": r.locked_mandatory,
+            "exemption_allowed": r.exemption_allowed,
+            "can_deactivate": false,
+            "activation_policy": activation_policy,
+            "detail_loaded": false
+        })
+    } else {
+        json!({
+            "id": r.id,
+            "rule_id": r.id,
+            "signature_id": r.signature_id,
+            "family": r.family,
+            "title": r.title_ko,
+            "title_ko": r.title_ko,
+            "title_en": r.title_en,
+            "description_ko": r.description_ko,
+            "description_en": r.description_en,
+            "summary": r.description_ko,
+            "category": r.category,
+            "severity": r.severity,
+            "origin": "active",
+            "raw_origin": r.origin,
+            "source": r.source,
+            "resource_type": r.resource_type,
+            "remediates": r.remediates,
+            "remediation_action": r.remediates,
+            "remediation_template_ref": "",
+            "evaluated_properties": format!("subscription-shield::{}", r.signature_id),
+            "trigger_signals": r.hacking_cases.join(", "),
+            "mitre_techniques": r.mitre_techniques,
+            "hacking_cases": r.hacking_cases,
+            "check_logic_kind": r.check_logic_kind,
+            "check_logic_ref": r.check_logic_ref,
+            "check_logic_body": condition_display,
+            "condition": condition_display,
+            "parameters": json!({
+                "rule_set_id": "subscription-security.ironclad",
+                "locked_mandatory": r.locked_mandatory,
+                "exemption_allowed": r.exemption_allowed,
+                "autonomy_mode": "shadow",
+                "requires_hil_approval": true
+            }),
+            "source_url": "rule-catalog/subscription-security/rules.json",
+            "current_state_ko": r.current_state_ko,
+            "recommended_config_ko": r.recommended_config_ko,
+            "benefit_ko": r.benefit_ko,
+            "verify_ko": r.verify_ko,
+            "baseline_outcomes": baseline_outcomes,
+            "findings_24h": findings_24h,
+            "mode": "Enforce",
+            "enabled": true,
+            "mandatory_active": true,
+            "locked_mandatory": r.locked_mandatory,
+            "exemption_allowed": r.exemption_allowed,
+            "can_deactivate": false,
+            "activation_updated_by": "subscription-security-policy",
+            "activation_reason": activation_reason,
+            "activation_policy": activation_policy,
+            "detail_loaded": true
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_rules_filtered(
     db: &DbHandle,
@@ -1430,6 +2823,38 @@ pub async fn fetch_rules_filtered_view(
     limit: Option<usize>,
     offset: Option<usize>,
     summary_only: bool,
+) -> Value {
+    fetch_rules_filtered_view_with_outcomes(
+        db,
+        activation_state,
+        search,
+        severity_filter,
+        category_filter,
+        origin_filter,
+        framework_filter,
+        limit,
+        offset,
+        summary_only,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_rules_filtered_view_with_outcomes(
+    db: &DbHandle,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    category_filter: Option<&str>,
+    origin_filter: Option<&str>,
+    framework_filter: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    summary_only: bool,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
 ) -> Value {
     let lim = clamp_limit(limit, if summary_only { 30 } else { 100 }, 200);
     let off = offset.unwrap_or(0).min(100_000);
@@ -1562,7 +2987,98 @@ pub async fn fetch_rules_filtered_view(
         load_baseline_outcomes(db),
     );
 
+    let sub_shield_all = load_subscription_security_operational_rules();
+    let sub_shield_total = sub_shield_all.len() as u64;
+    let sub_shield_critical = sub_shield_all
+        .iter()
+        .filter(|r| r.severity.eq_ignore_ascii_case("critical"))
+        .count() as u64;
+    let sub_shield_high = sub_shield_all
+        .iter()
+        .filter(|r| r.severity.eq_ignore_ascii_case("high"))
+        .count() as u64;
+    let sub_shield_locked = sub_shield_all
+        .iter()
+        .filter(|r| r.locked_mandatory)
+        .count() as u64;
+    let sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
+        .iter()
+        .filter(|r| {
+            matches_sub_shield_filters(
+                r,
+                activation_state,
+                search,
+                severity_filter,
+                category_filter,
+                origin_filter,
+                framework_filter,
+            )
+        })
+        .collect();
+    let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
+
+    let fallback_outcomes;
+    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+        m
+    } else {
+        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+        &fallback_outcomes
+    };
+
     let (Ok(sum_q), Ok(page_q)) = (sum_res, page_res) else {
+        // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
+        // when explicitly queried by framework/source, locked state, or `sub-shield.` search.
+        let explicit_shield_query = clean_opt(framework_filter)
+            .is_some_and(|fw| fw.to_ascii_lowercase().contains("subscription-shield"))
+            || clean_opt(activation_state)
+                .is_some_and(|st| st.eq_ignore_ascii_case("locked_constitutional_floor"))
+            || clean_opt(search)
+                .is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
+        if explicit_shield_query {
+            let paged_rules: Vec<Value> = sub_shield_matched
+                .iter()
+                .skip(off)
+                .take(lim)
+                .map(|r| {
+                    render_subscription_shield_rule_json(
+                        r,
+                        summary_only,
+                        shield_outcomes.get(&r.signature_id),
+                    )
+                })
+                .collect();
+            let has_more = off.saturating_add(paged_rules.len()) < sub_shield_matched.len();
+            let mut payload = json!({
+                "measurement_status": "measured",
+                "source": "subscription-security-catalog",
+                "view": if summary_only { "summary" } else { "full" },
+                "mandatory_severities": ["critical", "high"],
+                "total": sub_shield_total,
+                "filtered_total": sub_shield_matched_cnt,
+                "limit": lim,
+                "offset": off,
+                "has_more": has_more,
+                "facets": {
+                    "by_origin": { "active": sub_shield_total, "collected": 0, "raw_active": sub_shield_total, "raw_collected": 0 },
+                    "by_severity": { "critical": sub_shield_critical, "high": sub_shield_high, "medium": 0, "low": 0 }
+                },
+                "summary": {
+                    "total": sub_shield_total,
+                    "mandatory_count": sub_shield_total,
+                    "locked_mandatory_count": sub_shield_locked,
+                    "enabled_count": sub_shield_total,
+                    "disabled_count": 0
+                },
+                "rules": paged_rules
+            });
+            if !summary_only {
+                if let Some(obj) = payload.as_object_mut() {
+                    let items_clone = obj.get("rules").cloned().unwrap_or_else(|| json!([]));
+                    obj.insert("items".to_string(), items_clone);
+                }
+            }
+            return payload;
+        }
         return db.not_measured(
             "governance",
             "/api/v4/governance/rules",
@@ -1571,26 +3087,64 @@ pub async fn fetch_rules_filtered_view(
     };
 
     let sum_row = sum_q.rows.first();
-    let total_all = sum_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as u64;
-    let mandatory_total = sum_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as u64;
+    let total_all = sum_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as u64 + sub_shield_total;
+    let mandatory_total =
+        sum_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as u64 + sub_shield_total;
     let non_mandatory_active = sum_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as u64;
-    let origin_active_raw = sum_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0) as u64;
+    let origin_active_raw =
+        sum_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0) as u64 + sub_shield_total;
     let origin_collected_raw = sum_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0).max(0) as u64;
-    let critical_count = sum_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0) as u64;
-    let high_count = sum_row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0) as u64;
+    let critical_count =
+        sum_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0) as u64 + sub_shield_critical;
+    let high_count =
+        sum_row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0) as u64 + sub_shield_high;
     let medium_count = sum_row.and_then(|r| cell_i64(r, 7)).unwrap_or(0).max(0) as u64;
     let low_count = sum_row.and_then(|r| cell_i64(r, 8)).unwrap_or(0).max(0) as u64;
 
     let enabled_total = (mandatory_total + non_mandatory_active).min(total_all);
     let disabled_total = total_all.saturating_sub(enabled_total);
-    let filtered_total = fcnt_res
+    let db_filtered_total = fcnt_res
         .ok()
         .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
         .unwrap_or(page_q.rows.len() as i64)
         .max(0) as u64;
+    let cand_list: Vec<Value> =
+        if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate")) {
+            let cand_doc = list_candidate_rules(db).await;
+            cand_doc
+                .get("candidates")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+    let candidate_matched_cnt = cand_list.len() as u64;
+    let filtered_total = db_filtered_total
+        .saturating_add(sub_shield_matched_cnt)
+        .saturating_add(candidate_matched_cnt);
 
-    let mut rules = Vec::with_capacity(page_q.rows.len());
-    for row in &page_q.rows {
+    let mut rules = Vec::with_capacity(lim);
+    if off < sub_shield_matched.len() {
+        for r in sub_shield_matched.iter().skip(off).take(lim) {
+            rules.push(render_subscription_shield_rule_json(
+                r,
+                summary_only,
+                shield_outcomes.get(&r.signature_id),
+            ));
+        }
+    }
+    if rules.len() < lim {
+        let cand_skip = off.saturating_sub(sub_shield_matched.len());
+        for c in cand_list.iter().skip(cand_skip) {
+            if rules.len() >= lim {
+                break;
+            }
+            rules.push(c.clone());
+        }
+    }
+    let remaining_slots = lim.saturating_sub(rules.len());
+    for row in page_q.rows.iter().take(remaining_slots) {
         let rule_id = cell_str(row, 0);
         if rule_id.is_empty() {
             continue;
@@ -1617,10 +3171,8 @@ pub async fn fetch_rules_filtered_view(
 
         let title_ko = if !raw_title_ko.trim().is_empty() {
             raw_title_ko.trim().to_string()
-        } else if !title_en.trim().is_empty() {
-            title_en.trim().to_string()
         } else {
-            rule_id.clone()
+            humanize_rule_title_ko(&title_en, &rule_id, &resource_type)
         };
 
         let mandatory_active = is_mandatory_rule_severity(&severity);
@@ -1794,6 +3346,7 @@ pub async fn fetch_rules_filtered_view(
             "by_origin": {
                 "active": enabled_total,
                 "collected": disabled_total,
+                "candidate": candidate_matched_cnt,
                 "raw_active": origin_active_raw,
                 "raw_collected": origin_collected_raw
             },
@@ -1807,6 +3360,8 @@ pub async fn fetch_rules_filtered_view(
         "summary": {
             "total": total_all,
             "mandatory_count": mandatory_total,
+            "locked_mandatory_count": sub_shield_locked,
+            "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
             "disabled_count": disabled_total
         },
@@ -1822,6 +3377,34 @@ pub async fn fetch_rules_filtered_view(
 }
 
 pub async fn fetch_rule_detail(db: &DbHandle, rule_id: &str) -> Value {
+    fetch_rule_detail_with_outcomes(db, rule_id, None).await
+}
+
+pub async fn fetch_rule_detail_with_outcomes(
+    db: &DbHandle,
+    rule_id: &str,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
+) -> Value {
+    if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
+        let fallback_outcomes;
+        let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+            m
+        } else {
+            fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+            &fallback_outcomes
+        };
+        return json!({
+            "measurement_status": "measured",
+            "source": "subscription-security-catalog",
+            "rule": render_subscription_shield_rule_json(
+                shield_rule,
+                false,
+                shield_outcomes.get(&shield_rule.signature_id),
+            )
+        });
+    }
     let res = fetch_rules_filtered_view(
         db,
         None,
@@ -1938,6 +3521,36 @@ pub async fn update_rule_activation(
     reason: &str,
     idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
+    // Non-overridable Subscription Shield rule lock (enforced before DB even if caller spoofs severity)
+    if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
+        if !enabled {
+            let (err_code, msg) = if shield_rule.locked_mandatory {
+                (
+                    "locked_constitutional_floor",
+                    "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.",
+                )
+            } else {
+                (
+                    "mandatory_severity_locked",
+                    "심각도가 Critical 또는 High인 구독 철통방어 운영 규칙은 비활성화할 수 없습니다(기한부 HIL 예외만 허용).",
+                )
+            };
+            return Err((
+                409,
+                json!({
+                    "error": "mandatory_severity_cannot_be_disabled",
+                    "code": err_code,
+                    "message": msg,
+                    "rule_id": shield_rule.id,
+                    "severity": shield_rule.severity,
+                    "mandatory_active": true,
+                    "locked_mandatory": shield_rule.locked_mandatory,
+                    "exemption_allowed": shield_rule.exemption_allowed,
+                    "can_deactivate": false
+                }),
+            ));
+        }
+    }
     let db_severity = if db.is_configured() {
         fetch_rule_severity(db, rule_id).await
     } else {
@@ -2070,6 +3683,638 @@ pub async fn enforce_mandatory_rules(
     }
 }
 
+const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+const MIN_CANDIDATE_BACKTEST_SAMPLES: usize = 23;
+const MAX_GOVERNANCE_TEXT_BYTES: usize = 1024;
+const MAX_STRUCTURAL_PATTERN_BYTES: usize = 512;
+
+fn has_forbidden_control_chars(raw: &str) -> bool {
+    raw.chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
+fn is_wildcard_exemption_scope(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    s.is_empty()
+        || s == "*"
+        || s == "all"
+        || s == "%"
+        || s.contains('*')
+        || s.contains('%')
+}
+
+fn is_strict_candidate_id(raw: &str) -> bool {
+    let s = raw.trim();
+    s.starts_with("rc-")
+        && s.len() >= 6
+        && s.len() <= 96
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn is_valid_var_approval_id(raw: &str) -> bool {
+    let s = raw.trim();
+    is_safe_governance_token(s)
+        && s.len() >= 6
+        && s.len() <= 64
+        && (s.starts_with("VAR-") || s.starts_with("APR-"))
+}
+
+fn is_safe_governance_token(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 160
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@' | '/'))
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct GovernanceExemptionCreateReq {
+    pub exemption_id: String,
+    pub rule_id: String,
+    pub subscription_id: String,
+    pub target_node_id: String,
+    pub expires_at_ms: i64,
+    pub approved_by: String,
+    pub rationale: String,
+    #[serde(skip_deserializing)]
+    pub now_ms: Option<i64>,
+}
+
+/// Validates a time-bounded `Var`-approved governance exemption request without mutating storage.
+/// Fail-closed: rejects wildcard scope/targets (`wildcard_exemption_forbidden`),
+/// oversized/control-char text, and `locked_mandatory=true` rules (`409 locked_constitutional_floor`).
+pub fn validate_governance_exemption_request(
+    req: &GovernanceExemptionCreateReq,
+) -> Result<(String, String, Value), (u16, Value)> {
+    let rule_id = req.rule_id.trim();
+    if is_wildcard_exemption_scope(&req.subscription_id)
+        || is_wildcard_exemption_scope(&req.target_node_id)
+    {
+        return Err((
+            400,
+            json!({
+                "error": "wildcard_exemption_forbidden",
+                "code": "wildcard_exemption_forbidden",
+                "message": "와일드카드(*) 구독 또는 전역 대상 노드에 대한 일괄 예외는 허용되지 않습니다."
+            }),
+        ));
+    }
+    if !is_safe_governance_token(&req.exemption_id)
+        || !is_safe_governance_token(rule_id)
+        || !is_safe_governance_token(&req.approved_by)
+        || !is_safe_governance_token(&req.subscription_id)
+        || req.target_node_id.trim().is_empty()
+        || req.target_node_id.len() > 256
+        || req.rationale.trim().len() < 8
+        || req.rationale.len() > MAX_GOVERNANCE_TEXT_BYTES
+        || has_forbidden_control_chars(&req.rationale)
+        || has_forbidden_control_chars(&req.target_node_id)
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_exemption_request",
+                "code": "invalid_exemption_request",
+                "message": "예외 ID, 규칙 ID, 정확한 구독/대상 노드, Var 승인자 및 사유(8~1024자, 제어문자 금지)가 필요합니다."
+            }),
+        ));
+    }
+
+    let Some(shield_rule) = find_subscription_shield_rule(rule_id) else {
+        return Err((
+            404,
+            json!({
+                "error": "rule_not_found",
+                "code": "unknown_subscription_shield_rule",
+                "rule_id": rule_id
+            }),
+        ));
+    };
+
+    if shield_rule.locked_mandatory || !shield_rule.exemption_allowed {
+        return Err((
+            409,
+            json!({
+                "error": "locked_constitutional_floor",
+                "code": "locked_constitutional_floor",
+                "message": "이 구독 철통방어 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.",
+                "rule_id": shield_rule.id,
+                "signature_id": shield_rule.signature_id,
+                "locked_mandatory": true,
+                "exemption_allowed": false
+            }),
+        ));
+    }
+
+    let now_ms = req.now_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    if req.expires_at_ms <= now_ms {
+        return Err((
+            400,
+            json!({
+                "error": "exemption_already_expired",
+                "code": "invalid_expiry",
+                "message": "예외 만료 시각(expires_at_ms)은 현재 시각보다 미래여야 합니다."
+            }),
+        ));
+    }
+    if req.expires_at_ms.saturating_sub(now_ms) > MAX_EXEMPTION_TTL_MS {
+        return Err((
+            400,
+            json!({
+                "error": "exemption_ttl_too_long",
+                "code": "ttl_exceeds_90_days",
+                "message": "기한부 HIL 예외 기간은 최대 90일을 초과할 수 없습니다."
+            }),
+        ));
+    }
+
+    let sync_payload = json!({
+        "schema_version": "1.0.0",
+        "subscription_id": req.subscription_id.trim(),
+        "rule_id": shield_rule.id,
+        "exemption": {
+            "exemption_id": req.exemption_id.trim(),
+            "signature_id": shield_rule.signature_id,
+            "target_node_id": req.target_node_id.trim(),
+            "expires_at_ms": req.expires_at_ms,
+            "approved_by": req.approved_by.trim(),
+            "rationale": req.rationale.trim()
+        }
+    });
+    Ok((
+        shield_rule.id.clone(),
+        shield_rule.signature_id.clone(),
+        sync_payload,
+    ))
+}
+
+/// Validates and persists a time-bounded `Var`-approved governance exemption in `state_kv`.
+/// Fail-closed: rejects `locked_mandatory=true` rules with `409 locked_constitutional_floor`.
+pub async fn create_governance_exemption(
+    db: &DbHandle,
+    req: &GovernanceExemptionCreateReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let (rule_id, signature_id, sync_payload) = validate_governance_exemption_request(req)?;
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "pg_persisted": false,
+            "rule_id": rule_id,
+            "signature_id": signature_id,
+            "sync_payload": sync_payload
+        }));
+    }
+
+    let kv_key = format!("operator-state:governance:exemption:{}", req.exemption_id.trim());
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &sync_payload.to_string(),
+            actor,
+            "governance.exemption.created",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "persisted",
+            "persisted": true,
+            "pg_persisted": true,
+            "rule_id": rule_id,
+            "signature_id": signature_id,
+            "sync_payload": sync_payload,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured("governance", "/api/v4/governance/exemptions", &reason_code),
+        )),
+    }
+}
+
+/// Records an audited tombstone revoking a previously created governance exemption (`GOV-RT-17`).
+pub async fn revoke_governance_exemption(
+    db: &DbHandle,
+    exemption_id: &str,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let eid = exemption_id.trim();
+    if !is_safe_governance_token(eid) {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_exemption_id",
+                "code": "invalid_exemption_id",
+                "message": "유효하지 않은 예외 ID입니다."
+            }),
+        ));
+    }
+    let tombstone = json!({
+        "schema_version": "1.0.0",
+        "exemption_id": eid,
+        "status": "revoked",
+        "revoked_by": actor
+    });
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "revoked_pending_persistence",
+            "persisted": false,
+            "exemption_id": eid,
+            "record": tombstone
+        }));
+    }
+    let kv_key = format!("operator-state:governance:exemption:{eid}");
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &tombstone.to_string(),
+            actor,
+            "governance.exemption.revoked",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "revoked",
+            "persisted": true,
+            "exemption_id": eid,
+            "record": tombstone,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured("governance", "/api/v4/governance/exemptions/revoke", &reason_code),
+        )),
+    }
+}
+
+pub async fn list_governance_exemptions(db: &DbHandle) -> Value {
+    if !db.is_configured() {
+        return json!({
+            "measurement_status": "not-measured",
+            "source": "governance-exemptions",
+            "count": 0,
+            "exemptions": []
+        });
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key LIKE 'operator-state:governance:exemption:%' ORDER BY key ASC LIMIT 256",
+        )
+        .await
+    else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/exemptions",
+            "postgres_unreachable",
+        );
+    };
+    let exemptions: Vec<Value> = qr
+        .rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect();
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "count": exemptions.len(),
+        "exemptions": exemptions
+    })
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRuleCreateReq {
+    pub candidate_id: String,
+    pub episode_id: String,
+    pub invariant_id: String,
+    pub structural_pattern: String,
+    pub backtest_samples: usize,
+    pub backtest_precision_bps: u16,
+    pub backtest_false_positive_bps: u16,
+    pub eligible_for_shadow_promotion: bool,
+    pub reason_ko: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CandidateRulePromoteReq {
+    pub approved_by: String,
+    pub var_approval_id: String,
+    pub target_mode: String,
+    #[serde(default)]
+    pub shadow_verified: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Persists a backtest-verified unknown-vuln rule candidate into `state_kv` with `origin = "candidate"`.
+pub async fn register_candidate_rule(
+    db: &DbHandle,
+    req: &CandidateRuleCreateReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    if !is_strict_candidate_id(&req.candidate_id)
+        || find_subscription_shield_rule(&req.candidate_id).is_some()
+        || !is_safe_governance_token(&req.episode_id)
+        || !is_safe_governance_token(&req.invariant_id)
+        || req.structural_pattern.trim().is_empty()
+        || req.structural_pattern.len() > MAX_STRUCTURAL_PATTERN_BYTES
+        || req.reason_ko.len() > MAX_GOVERNANCE_TEXT_BYTES
+        || has_forbidden_control_chars(&req.structural_pattern)
+        || has_forbidden_control_chars(&req.reason_ko)
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_candidate_identifier",
+                "code": "invalid_candidate_identifier",
+                "message": "후보 ID는 `rc-` 접두사(6~96자)여야 하며 패턴(<=512자)·사유(<=1024자)에 제어문자를 포함할 수 없습니다."
+            }),
+        ));
+    }
+    if !req.eligible_for_shadow_promotion
+        || req.backtest_samples < MIN_CANDIDATE_BACKTEST_SAMPLES
+        || req.backtest_precision_bps < 9000
+        || req.backtest_precision_bps > 10_000
+        || req.backtest_false_positive_bps >= 100
+    {
+        return Err((
+            409,
+            json!({
+                "error": "candidate_backtest_gate_not_met",
+                "code": "candidate_backtest_gate_not_met",
+                "message": "30일 백테스트 기준(최소 23건, 정밀도 90~100%, 오탐률 1% 미만)을 통과한 후보 규칙만 워크벤치에 등록할 수 있습니다."
+            }),
+        ));
+    }
+    let payload = json!({
+        "schema_version": "1.0.0",
+        "id": req.candidate_id.trim(),
+        "candidate_id": req.candidate_id.trim(),
+        "episode_id": req.episode_id.trim(),
+        "invariant_id": req.invariant_id.trim(),
+        "origin": "candidate",
+        "source": "subscription-shield-candidate",
+        "category": "security",
+        "severity": "high",
+        "structural_pattern": req.structural_pattern.trim(),
+        "autonomy_mode": "shadow",
+        "mode": "Shadow",
+        "status": "pending_shadow_review",
+        "requires_hil_approval": true,
+        "backtest_samples": req.backtest_samples,
+        "backtest_precision_bps": req.backtest_precision_bps,
+        "backtest_false_positive_bps": req.backtest_false_positive_bps,
+        "eligible_for_shadow_promotion": true,
+        "reason_ko": req.reason_ko.trim()
+    });
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "origin": "candidate",
+            "candidate": payload
+        }));
+    }
+    let kv_key = format!(
+        "operator-state:governance:rule-candidate:{}",
+        req.candidate_id.trim()
+    );
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &payload.to_string(),
+            actor,
+            "governance.rule_candidate.registered",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "registered",
+            "persisted": true,
+            "origin": "candidate",
+            "candidate": payload,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured(
+                "governance",
+                "/api/v4/governance/rules/candidates",
+                &reason_code,
+            ),
+        )),
+    }
+}
+
+pub async fn list_candidate_rules(db: &DbHandle) -> Value {
+    if !db.is_configured() {
+        return json!({
+            "measurement_status": "not-measured",
+            "source": "governance-rule-candidates",
+            "count": 0,
+            "candidates": []
+        });
+    }
+    let Ok(qr) = db
+        .query_single_readonly(
+            "SELECT value::text FROM state_kv WHERE key LIKE 'operator-state:governance:rule-candidate:%' ORDER BY key ASC LIMIT 256",
+        )
+        .await
+    else {
+        return db.not_measured(
+            "governance",
+            "/api/v4/governance/rules/candidates",
+            "postgres_unreachable",
+        );
+    };
+    let candidates: Vec<Value> = qr
+        .rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect();
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "count": candidates.len(),
+        "candidates": candidates
+    })
+}
+
+/// Promotes a governance candidate rule (`Shadow` -> `Enforce`) with mandatory `Var` HIL approval.
+/// Fail-closed: enforces strict `rc-` ID, distinct approver (`self_approval_forbidden`),
+/// `VAR-`/`APR-` approval format, registered candidate existence, and `shadow_active` prior state.
+pub async fn promote_candidate_rule(
+    db: &DbHandle,
+    candidate_id: &str,
+    req: &CandidateRulePromoteReq,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let cid = candidate_id.trim();
+    if !is_strict_candidate_id(cid)
+        || !is_safe_governance_token(&req.approved_by)
+        || !is_valid_var_approval_id(&req.var_approval_id)
+        || req
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.len() > MAX_GOVERNANCE_TEXT_BYTES || has_forbidden_control_chars(r))
+    {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_promotion_approval",
+                "code": "invalid_promotion_approval",
+                "message": "유효한 `rc-` 후보 ID, 승인자(approved_by), Var 승인 식별자(`VAR-`/`APR-`)가 필요합니다."
+            }),
+        ));
+    }
+    if req.approved_by.trim().eq_ignore_ascii_case(actor.trim()) {
+        return Err((
+            403,
+            json!({
+                "error": "self_approval_forbidden",
+                "code": "self_approval_forbidden",
+                "message": "요청 실행 주체와 Var 승인 주체는 분리되어야 합니다(자가 승인 불가)."
+            }),
+        ));
+    }
+    let target_mode = req.target_mode.trim().to_ascii_lowercase();
+    if !matches!(target_mode.as_str(), "shadow" | "enforce") {
+        return Err((
+            400,
+            json!({
+                "error": "invalid_target_mode",
+                "code": "invalid_target_mode",
+                "message": "target_mode는 shadow 또는 enforce만 허용됩니다."
+            }),
+        ));
+    }
+    if target_mode == "enforce" && !req.shadow_verified {
+        return Err((
+            409,
+            json!({
+                "error": "shadow_verification_required_before_enforce",
+                "code": "shadow_verification_required_before_enforce",
+                "message": "Shadow 모의 검증(shadow_verified=true) 완료 후에만 Enforce 모드로 승격할 수 있습니다."
+            }),
+        ));
+    }
+    let existing_candidate = if db.is_configured() {
+        let kv_key = format!("operator-state:governance:rule-candidate:{cid}");
+        let sql = format!(
+            "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
+            kv_key.replace('\'', "''")
+        );
+        db.query_single_readonly(&sql)
+            .await
+            .ok()
+            .and_then(|qr| qr.rows.first().map(|row| cell_str(row, 0)))
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    } else {
+        None
+    };
+    if db.is_configured() {
+        let Some(ref existing) = existing_candidate else {
+            return Err((
+                404,
+                json!({
+                    "error": "candidate_not_registered_for_promotion",
+                    "code": "candidate_not_registered_for_promotion",
+                    "message": "사전 백테스트 등록되지 않은 후보는 승격할 수 없습니다."
+                }),
+            ));
+        };
+        let current_status = existing
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending_shadow_review");
+        if target_mode == "enforce" && current_status != "shadow_active" {
+            return Err((
+                409,
+                json!({
+                    "error": "shadow_active_state_required_before_enforce",
+                    "code": "shadow_active_state_required_before_enforce",
+                    "message": "후보 규칙이 shadow_active 상태를 거친 뒤에만 enforce_active로 승격할 수 있습니다.",
+                    "current_status": current_status
+                }),
+            ));
+        }
+    }
+    let mut promoted = existing_candidate.unwrap_or_else(|| json!({}));
+    if let Some(obj) = promoted.as_object_mut() {
+        obj.insert(String::from("schema_version"), json!("1.0.0"));
+        obj.insert(String::from("id"), json!(cid));
+        obj.insert(String::from("candidate_id"), json!(cid));
+        obj.insert(
+            String::from("origin"),
+            json!(if target_mode == "enforce" { "active" } else { "candidate" }),
+        );
+        obj.insert(String::from("autonomy_mode"), json!(target_mode));
+        obj.insert(
+            String::from("mode"),
+            json!(if target_mode == "enforce" { "Enforce" } else { "Shadow" }),
+        );
+        obj.insert(
+            String::from("status"),
+            json!(if target_mode == "enforce" { "enforce_active" } else { "shadow_active" }),
+        );
+        obj.insert(String::from("requires_hil_approval"), json!(true));
+        obj.insert(String::from("approved_by"), json!(req.approved_by.trim()));
+        obj.insert(String::from("var_approval_id"), json!(req.var_approval_id.trim()));
+        obj.insert(String::from("shadow_verified"), json!(req.shadow_verified));
+        obj.insert(
+            String::from("reason"),
+            json!(req.reason.as_deref().unwrap_or("Var HIL promotion review approved")),
+        );
+    }
+    if !db.is_configured() || !db.mutations_allowed() {
+        return Ok(json!({
+            "status": "validated_pending_persistence",
+            "persisted": false,
+            "record": promoted
+        }));
+    }
+    let kv_key = format!("operator-state:governance:rule-candidate:{cid}");
+    match db
+        .execute_audited_kv_mutation(
+            &kv_key,
+            &promoted.to_string(),
+            actor,
+            "governance.rule_candidate.promoted",
+            idempotency_key,
+        )
+        .await
+    {
+        Ok(receipt) => Ok(json!({
+            "status": "promoted",
+            "persisted": true,
+            "record": promoted,
+            "receipt": receipt
+        })),
+        Err(reason_code) => Err((
+            503,
+            db.not_measured(
+                "governance",
+                "/api/v4/governance/rules/candidates/promote",
+                &reason_code,
+            ),
+        )),
+    }
+}
+
 pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
     let tier_sql = "SELECT COALESCE(entry->>'tier', 'unknown'), \
                     COALESCE(entry->>'gate_route', 'unknown'), count(*) \
@@ -2187,16 +4432,31 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
         .map(|r| {
             r.rows
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(idx, row)| {
+                    let tier_up = cell_str(row, 3).to_ascii_uppercase();
+                    let rtype = cell_str(row, 6);
+                    let rtype_slug: String = rtype
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                        .collect();
+                    let event_key = format!(
+                        "route-{}-{}-{}",
+                        tier_up.to_ascii_lowercase(),
+                        if rtype_slug.is_empty() { "event" } else { rtype_slug.as_str() },
+                        idx + 1
+                    );
                     json!({
+                        "event_key": event_key,
                         "seq": cell_i64(row, 0),
                         "time": cell_str(row, 1),
                         "created_at": cell_str(row, 8),
                         "action_kind": cell_str(row, 2),
-                        "tier": cell_str(row, 3).to_ascii_uppercase(),
+                        "tier": tier_up,
                         "gate_route": cell_str(row, 4),
                         "source": cell_str(row, 5),
-                        "resource_type": cell_str(row, 6),
+                        "resource_type": rtype,
+                        "resource_label": humanize_trust_domain_ko(&rtype),
                         "reason": cell_str(row, 7)
                     })
                 })
@@ -2233,6 +4493,7 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
             let d = if tot > 0 { tot as f64 } else { 1.0 };
             json!({
                 "domain": dom,
+                "domain_label": humanize_trust_domain_ko(&dom),
                 "total": tot,
                 "t0_count": c0,
                 "t1_count": c1,
@@ -3424,14 +5685,34 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
                     let cat = lines.get(2).copied().unwrap_or("general");
                     let sev = lines.get(3).copied().unwrap_or("medium");
                     let title = lines.get(4).copied().unwrap_or(&rule_id);
+                    let excerpt = if lines.len() > 5 {
+                        lines[5..].join("\n")
+                    } else {
+                        text.clone()
+                    };
+                    let collection_name = match cat {
+                        "reliability" | "resilience" | "operations" => "sre-runbooks",
+                        "security" | "governance" | "config_drift" => "arch-guides",
+                        _ => "handover",
+                    };
+                    let stable_id = if !rule_id.trim().is_empty() {
+                        format!("doc:{}", rule_id.trim())
+                    } else {
+                        format!("doc-{}", ord.unwrap_or(0))
+                    };
                     json!({
+                        "id": stable_id,
                         "rule_id": rule_id,
                         "document_kind": kind,
                         "ordinal": ord,
-                        "title": title,
+                        "title": humanize_governance_doc_title_ko(title, &rule_id, rtype),
+                        "raw_title": title,
+                        "collection": collection_name,
+                        "collection_label": collection_label_ko(collection_name),
                         "resource_type": rtype,
                         "category": cat,
-                        "severity": sev
+                        "severity": sev,
+                        "excerpt": excerpt
                     })
                 })
                 .collect()
@@ -3530,6 +5811,497 @@ fn framework_domain_label_ko(raw: &str) -> String {
         "" => "일반 기준".to_string(),
         other => other.to_string(),
     }
+}
+
+const EMBEDDED_CSA_CASA_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/casa.json");
+const EMBEDDED_CSA_ALZ_REVIEW_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/alz-review.json");
+const EMBEDDED_CSA_GOLIVE_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/golive.json");
+const EMBEDDED_CSA_MISSION_CRITICAL_JSON: &str = include_str!(
+    "../../../rule-catalog/framework-assessments/csa-assessments/mission-critical.json"
+);
+const EMBEDDED_CSA_WAF_MATURITY_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/waf-maturity.json");
+const EMBEDDED_CSA_FINOPS_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/finops.json");
+const EMBEDDED_CSA_DEVOPS_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/devops.json");
+
+const ASSESSMENT_INTERVIEWS_KV_KEY: &str = "operator-state:governance:assessment-interviews";
+
+static CSA_ASSESSMENT_CATALOGS: OnceLock<HashMap<&'static str, Value>> = OnceLock::new();
+
+fn csa_assessment_catalogs() -> &'static HashMap<&'static str, Value> {
+    CSA_ASSESSMENT_CATALOGS.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (key, raw) in [
+            ("casa", EMBEDDED_CSA_CASA_JSON),
+            ("alz-review", EMBEDDED_CSA_ALZ_REVIEW_JSON),
+            ("golive", EMBEDDED_CSA_GOLIVE_JSON),
+            ("mission-critical", EMBEDDED_CSA_MISSION_CRITICAL_JSON),
+            ("waf-maturity", EMBEDDED_CSA_WAF_MATURITY_JSON),
+            ("finops", EMBEDDED_CSA_FINOPS_JSON),
+            ("devops", EMBEDDED_CSA_DEVOPS_JSON),
+        ] {
+            if let Ok(val) = serde_json::from_str::<Value>(raw) {
+                map.insert(key, val);
+            }
+        }
+        map
+    })
+}
+
+pub fn is_csa_assessment_key(raw: &str) -> Option<&'static str> {
+    let norm = raw.trim().to_ascii_lowercase();
+    let stripped = norm.strip_prefix("fw-").unwrap_or(&norm);
+    match stripped {
+        "casa" | "azure-casa" => Some("casa"),
+        "alz-review" | "alz" | "azure-alz-review" => Some("alz-review"),
+        "golive" | "go-live" | "azure-waf-golive" => Some("golive"),
+        "mission-critical" | "mission_critical" | "mc" => Some("mission-critical"),
+        "waf-maturity" | "waf_maturity" | "maturity" => Some("waf-maturity"),
+        "finops" | "finops-review" => Some("finops"),
+        "devops" | "devops-capability" => Some("devops"),
+        _ => None,
+    }
+}
+
+pub fn csa_assessment_counts() -> Map<String, Value> {
+    let cats = csa_assessment_catalogs();
+    let mut out = Map::new();
+    for (k, json_key) in [
+        ("casa", "casa"),
+        ("alz-review", "alz_review"),
+        ("golive", "golive"),
+        ("mission-critical", "mission_critical"),
+        ("waf-maturity", "waf_maturity"),
+        ("finops", "finops"),
+        ("devops", "devops"),
+    ] {
+        let cnt = cats
+            .get(k)
+            .and_then(|d| d.get("question_count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        out.insert(json_key.to_string(), Value::from(cnt));
+    }
+    out
+}
+
+pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
+    if !db.is_configured() {
+        return Map::new();
+    }
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(ASSESSMENT_INTERVIEWS_KV_KEY)
+    );
+    let Ok(qr) = db.query_single_readonly(&sql).await else {
+        return Map::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .map(|row| cell_str(row, 0))
+        .filter(|s| !s.is_empty())
+    else {
+        return Map::new();
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("responses").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+static ASSESSMENT_INTERVIEWS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn assessment_interviews_write_lock() -> &'static tokio::sync::Mutex<()> {
+    ASSESSMENT_INTERVIEWS_WRITE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn is_valid_assessment_control_id(cid: &str) -> bool {
+    !cid.is_empty()
+        && cid.len() <= 64
+        && cid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+}
+
+fn catalog_contains_control_id(canon_key: &str, cid_norm: &str) -> bool {
+    csa_assessment_catalogs()
+        .get(canon_key)
+        .and_then(|doc| doc.get("controls"))
+        .and_then(Value::as_array)
+        .is_some_and(|ctrls| {
+            ctrls.iter().any(|c| {
+                c.get("control_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.trim().eq_ignore_ascii_case(cid_norm))
+            })
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn save_assessment_interview(
+    db: &DbHandle,
+    assessment_key: &str,
+    control_id: &str,
+    selected_choices: &[String],
+    note: &str,
+    evidence_ref: &str,
+    responder: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let Some(canon_key) = is_csa_assessment_key(assessment_key) else {
+        return Err((
+            400,
+            json!({ "code": "invalid_assessment", "message": "지원하지 않는 평가 프레임워크입니다." }),
+        ));
+    };
+    let cid = control_id.trim();
+    if !is_valid_assessment_control_id(cid) {
+        return Err((
+            400,
+            json!({ "code": "invalid_control_id", "message": "유효한 문항 코드 형식이 필요합니다." }),
+        ));
+    }
+    let cid_norm = cid.to_ascii_uppercase();
+    if !catalog_contains_control_id(canon_key, &cid_norm) {
+        return Err((
+            400,
+            json!({ "code": "unknown_control_id", "message": "선택한 공식 평가 카탈로그에 존재하지 않는 문항 코드입니다." }),
+        ));
+    }
+    if !db.is_configured() {
+        return Err((
+            503,
+            json!({ "code": "postgres_unconfigured", "message": "PostgreSQL 원장이 구성되지 않았습니다." }),
+        ));
+    }
+    if !db.mutations_allowed() {
+        return Err((
+            403,
+            json!({ "code": "db_writes_disabled", "message": "읽기 전용 모드에서는 인터뷰 응답을 저장할 수 없습니다." }),
+        ));
+    }
+    let _write_guard = assessment_interviews_write_lock().lock().await;
+    let mut responses = load_assessment_interviews(db).await;
+    let now_iso = format_utc_now_iso();
+    let clean_choices: Vec<String> = selected_choices
+        .iter()
+        .map(|s| utf8_truncate(s.trim(), 96))
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .take(24)
+        .collect();
+    let entry_key = format!("{canon_key}:{cid_norm}");
+    let record = json!({
+        "assessment_key": canon_key,
+        "control_id": cid_norm,
+        "selected_choices": clean_choices,
+        "note": utf8_truncate(note.trim(), 1200),
+        "evidence_ref": utf8_truncate(evidence_ref.trim(), 300),
+        "responder": utf8_truncate(responder.trim(), 96),
+        "source": "operator-interview",
+        "execution_authority": false,
+        "updated_at": now_iso
+    });
+    responses.insert(entry_key.clone(), record.clone());
+    let total_count = responses.len();
+    let doc = json!({
+        "schema_version": "1.0.0",
+        "updated_at": now_iso,
+        "response_count": total_count,
+        "responses": responses
+    });
+    db.execute_audited_kv_mutation(
+        ASSESSMENT_INTERVIEWS_KV_KEY,
+        &doc.to_string(),
+        responder,
+        "governance.assessment.interview.save",
+        idempotency_key,
+    )
+    .await
+    .map_err(|_err| {
+        (
+            500,
+            json!({ "code": "interview_persist_failed", "message": "인터뷰 응답을 원장에 저장하는 중 오류가 발생했습니다. 잠시 후 다시 시도하세요." }),
+        )
+    })?;
+    Ok(json!({
+        "persisted": true,
+        "entry_key": entry_key,
+        "actor": utf8_truncate(responder.trim(), 96),
+        "response": record,
+        "total_responses": total_count,
+        "total_response_count": total_count
+    }))
+}
+
+fn format_utc_now_iso() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix:{secs}")
+}
+
+pub async fn fetch_csa_assessment(
+    db: &DbHandle,
+    fw_key: &str,
+    search: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Value {
+    let Some(canon_key) = is_csa_assessment_key(fw_key) else {
+        return json!({
+            "measurement_status": "not-measured",
+            "reason": "unsupported_csa_assessment"
+        });
+    };
+    let Some(cat_doc) = csa_assessment_catalogs().get(canon_key) else {
+        return json!({
+            "measurement_status": "not-measured",
+            "reason": "csa_catalog_unavailable"
+        });
+    };
+
+    let lim = clamp_limit(limit, 120, 500);
+    let off = offset.unwrap_or(0).min(10_000);
+    let q_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
+
+    let (interviews, observed_types, baseline_outcomes, shield_outcomes) = if db.is_configured() {
+        let obs_sql = "SELECT DISTINCT lower(COALESCE(NULLIF(resource_type,''), object_type, '')) FROM ontology_resource LIMIT 400";
+        let (iv, obs_res, bo, so) = tokio::join!(
+            load_assessment_interviews(db),
+            db.query_single_readonly(obs_sql),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+        );
+        let types: HashSet<String> = obs_res
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .map(|row| cell_str(row, 0).trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        (iv, types, bo, so)
+    } else {
+        (Map::new(), HashSet::new(), HashMap::new(), HashMap::new())
+    };
+
+    let raw_controls = cat_doc
+        .get("controls")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut automated_cnt = 0usize;
+    let mut semi_cnt = 0usize;
+    let mut manual_cnt = 0usize;
+    let mut interviewed_cnt = 0usize;
+    let mut auto_verified_cnt = 0usize;
+    let mut interview_req_cnt = 0usize;
+    let mut in_scope_cnt = 0usize;
+    let mut not_in_scope_cnt = 0usize;
+
+    let mut enriched = Vec::with_capacity(raw_controls.len());
+    for ctrl in &raw_controls {
+        let control_id = ctrl.get("control_id").and_then(Value::as_str).unwrap_or("");
+        let code = ctrl.get("code").and_then(Value::as_str).unwrap_or(control_id);
+        let title_en = ctrl.get("title").and_then(Value::as_str).unwrap_or("");
+        let title_ko = ctrl.get("title_ko").and_then(Value::as_str).unwrap_or(title_en);
+        let area_en = ctrl.get("area").and_then(Value::as_str).unwrap_or("General");
+        let area_ko = ctrl.get("area_ko").and_then(Value::as_str).unwrap_or(area_en);
+        let tier = ctrl
+            .get("automation_tier")
+            .and_then(Value::as_str)
+            .unwrap_or("manual_evidence");
+        let severity = ctrl.get("severity").and_then(Value::as_str).unwrap_or("medium");
+        let owner_slot = ctrl
+            .get("owner_slot")
+            .and_then(Value::as_str)
+            .unwrap_or("governance-owner");
+        let cadence_days = ctrl.get("cadence_days").and_then(Value::as_u64).unwrap_or(90);
+        let q_type = ctrl
+            .get("question_type")
+            .and_then(Value::as_str)
+            .unwrap_or("multiSelect");
+        let source_url = ctrl.get("source_url").and_then(Value::as_str).unwrap_or("");
+        let interview_guide_ko = ctrl
+            .get("interview_guide_ko")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let azure_service = ctrl.get("azure_service").and_then(Value::as_str).unwrap_or("");
+        let choices = ctrl.get("choices").cloned().unwrap_or_else(|| json!([]));
+        let crosswalk: Vec<String> = ctrl
+            .get("crosswalk")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        match tier {
+            "automated" => automated_cnt += 1,
+            "semi_automated" => semi_cnt += 1,
+            _ => manual_cnt += 1,
+        }
+
+        // Go-Live service scoping against live ontology_resource
+        let svc_types: Vec<String> = ctrl
+            .get("azure_service_types")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let in_scope: Option<bool> = if !svc_types.is_empty() && !observed_types.is_empty() {
+            let matched = svc_types.iter().any(|st| {
+                observed_types
+                    .iter()
+                    .any(|ot| ot == st || ot.contains(st.as_str()) || st.contains(ot.as_str()))
+            });
+            Some(matched)
+        } else {
+            None
+        };
+        if in_scope == Some(false) {
+            not_in_scope_cnt += 1;
+        } else {
+            in_scope_cnt += 1;
+        }
+
+        // Aggregate live auto-prefill outcomes from crosswalked shield/baseline rules
+        let mut auto_violated = 0i64;
+        let mut auto_compliant = 0i64;
+        let mut auto_evaluated = false;
+        for cw in &crosswalk {
+            if let Some(o) = baseline_outcomes.get(cw) {
+                auto_evaluated = true;
+                auto_violated += o.violated;
+                auto_compliant += o.compliant;
+            }
+            if let Some(sr) = find_subscription_shield_rule(cw) {
+                if let Some(so) = shield_outcomes.get(&sr.signature_id) {
+                    if so.evaluated {
+                        auto_evaluated = true;
+                        auto_violated += i64::try_from(so.violated).unwrap_or(0);
+                        auto_compliant += i64::try_from(so.compliant).unwrap_or(0);
+                    }
+                }
+            }
+        }
+
+        let iv_key = format!("{canon_key}:{control_id}");
+        let interview = interviews.get(&iv_key).cloned();
+
+        let (assessment_state, satisfaction) = if in_scope == Some(false) {
+            ("not_in_scope", "not_applicable")
+        } else if interview.is_some() {
+            interviewed_cnt += 1;
+            ("operator_interviewed", "satisfied")
+        } else if auto_evaluated && auto_violated > 0 {
+            auto_verified_cnt += 1;
+            ("auto_violated", "violated")
+        } else if auto_evaluated && auto_compliant > 0 {
+            auto_verified_cnt += 1;
+            ("auto_compliant", "satisfied")
+        } else if tier == "manual_evidence" {
+            interview_req_cnt += 1;
+            ("interview_required", "unknown")
+        } else {
+            interview_req_cnt += 1;
+            ("awaiting_evidence", "unknown")
+        };
+
+        if let Some(q) = &q_low {
+            let hay = format!("{control_id} {code} {title_ko} {title_en} {area_ko} {area_en} {azure_service}")
+                .to_ascii_lowercase();
+            if !hay.contains(q.as_str()) {
+                continue;
+            }
+        }
+
+        enriched.push(json!({
+            "control_id": control_id,
+            "id": control_id,
+            "code": code,
+            "framework": canon_key,
+            "title": title_en,
+            "title_ko": title_ko,
+            "area": area_en,
+            "area_ko": area_ko,
+            "severity": severity,
+            "question_type": q_type,
+            "automation_tier": tier,
+            "assessment_state": assessment_state,
+            "satisfaction": satisfaction,
+            "owner_slot": owner_slot,
+            "cadence_days": cadence_days,
+            "azure_service": azure_service,
+            "in_scope": in_scope,
+            "rationale": title_en,
+            "rationale_ko": interview_guide_ko,
+            "source_url": source_url,
+            "crosswalk": crosswalk,
+            "rule_ids": crosswalk,
+            "choices": choices,
+            "interview": interview,
+            "auto_prefill": {
+                "evaluated": auto_evaluated,
+                "violated": auto_violated,
+                "compliant": auto_compliant
+            },
+            "enablement": { "mode": if tier == "automated" { "enforce" } else { "shadow" } }
+        }));
+    }
+
+    let filtered_total = enriched.len();
+    let page: Vec<Value> = enriched.into_iter().skip(off).take(lim).collect();
+    let mut counts = csa_assessment_counts();
+    counts.insert("total_csa".to_string(), Value::from(raw_controls.len()));
+
+    json!({
+        "measurement_status": "measured",
+        "source": if db.is_configured() { "postgres-direct+official-catalog" } else { "official-catalog" },
+        "framework": canon_key,
+        "active_framework": canon_key,
+        "is_csa_assessment": true,
+        "title_ko": cat_doc.get("title_ko").cloned().unwrap_or_else(|| json!(canon_key)),
+        "title_en": cat_doc.get("title_en").cloned().unwrap_or_else(|| json!(canon_key)),
+        "description_ko": cat_doc.get("description_ko").cloned().unwrap_or_else(|| json!("")),
+        "duration_label": cat_doc.get("duration_label").cloned().unwrap_or_else(|| json!("")),
+        "framework_version": cat_doc.get("source_version").cloned().unwrap_or_else(|| json!("")),
+        "source_digest": cat_doc.get("source_digest").cloned().unwrap_or_else(|| json!("")),
+        "evaluation_source": "official-ms-assessments+live-prefill",
+        "counts": counts,
+        "csa_summary": {
+            "total": raw_controls.len(),
+            "filtered_total": filtered_total,
+            "automated": automated_cnt,
+            "semi_automated": semi_cnt,
+            "manual_evidence": manual_cnt,
+            "interviewed": interviewed_cnt,
+            "auto_verified": auto_verified_cnt,
+            "interview_required": interview_req_cnt,
+            "in_scope_count": in_scope_cnt,
+            "not_in_scope_count": not_in_scope_cnt,
+            "observed_ontology_types": observed_types.len()
+        },
+        "total_frameworks_controls": raw_controls.len(),
+        "controls": page
+    })
 }
 
 pub async fn fetch_frameworks(
@@ -3841,7 +6613,18 @@ pub async fn fetch_frameworks(
                 }
             }
             let area_ko = framework_domain_label_ko(&area);
-            let title_ko = format!("[{area_ko}] {title}");
+            let title_ko = crate::repos::framework_i18n::framework_control_title_ko(
+                target_fw,
+                &control_id,
+                &title,
+            );
+            let rationale_ko = crate::repos::framework_i18n::framework_control_rationale_ko(
+                target_fw,
+                &control_id,
+                &title_ko,
+                &area_ko,
+                &rationale,
+            );
             controls.push(json!({
                 "control_id": control_id,
                 "id": raw_id,
@@ -3852,6 +6635,7 @@ pub async fn fetch_frameworks(
                 "area_ko": area_ko,
                 "severity": severity,
                 "rationale": utf8_truncate(&rationale, 500),
+                "rationale_ko": utf8_truncate(&rationale_ko, 500),
                 "source_url": source_url,
                 "owner_slot": owner_slot,
                 "satisfaction": satisfaction,
@@ -3892,7 +6676,14 @@ pub async fn fetch_frameworks(
             "caf": caf_cnt,
             "wara": wara_cnt,
             "waf": waf_cnt,
-            "msrc": msrc_cnt
+            "msrc": msrc_cnt,
+            "casa": csa_assessment_counts().get("casa").and_then(Value::as_u64).unwrap_or(25),
+            "alz_review": csa_assessment_counts().get("alz_review").and_then(Value::as_u64).unwrap_or(38),
+            "golive": csa_assessment_counts().get("golive").and_then(Value::as_u64).unwrap_or(70),
+            "mission_critical": csa_assessment_counts().get("mission_critical").and_then(Value::as_u64).unwrap_or(43),
+            "waf_maturity": csa_assessment_counts().get("waf_maturity").and_then(Value::as_u64).unwrap_or(26),
+            "finops": csa_assessment_counts().get("finops").and_then(Value::as_u64).unwrap_or(27),
+            "devops": csa_assessment_counts().get("devops").and_then(Value::as_u64).unwrap_or(65)
         },
         "msrc_summary": {
             "total_cves": msrc_catalog.cves.len(),
@@ -3980,8 +6771,8 @@ fn active_rule_guidance_ko(
         )),
         "llm-endpoint.t2-proposer-unavailable" => Some((
             "구성된 모든 T2 추론 제안자 모델 엔드포인트에서 최종 호출 실패(`t2_proposer_unavailable`)가 관측됩니다.",
-            "인간 승인(HIL) 검토를 거쳐 `ops.switch-t2-proposer-route` 조치로 검증된 대체 모델 경로로 안전하게 전환합니다.",
-            "T2 프론티어 모델 경로가 모두 실패했을 때 임의 동작 대신 인간 개입(HIL) 검토 및 경로 전환 절차로 안전하게 폴백합니다.",
+            "인간 승인 검토를 거쳐 `ops.switch-t2-proposer-route` 조치로 검증된 대체 모델 경로로 안전하게 전환합니다.",
+            "T2 프론티어 모델 경로가 모두 실패했을 때 임의 동작 대신 인간 개입 검토 및 경로 전환 절차로 안전하게 폴백합니다.",
             "`llm-endpoint` 상태 프로브 복구와 T2 교차 검증 가용성을 확인한 뒤 추론 경로를 재개합니다.",
         )),
         "managed-identity.role-assignment.no-privileged-subscription-scope" => Some((
@@ -4095,7 +6886,7 @@ fn active_rule_guidance_ko(
         "ops.change-summary" => Some((
             "운영자 또는 예약 작업이 `request_kind == 'change-summary'` 마커가 포함된 리소스 그룹 이벤트를 발행합니다.",
             "`ops.publish-change-summary` ActionType을 실행하여 감사 로그 기반 변경 요약 보고서를 생성·게시합니다.",
-            "운영자 요청이나 예약 주기에 따라 감사 원장 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
+            "운영자 요청이나 예약 주기에 따라 운영 이력 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
             "생성된 `ChangeSummary` 산출물과 대상 리소스 그룹의 Saga 감사 증적을 확인합니다.",
         )),
         "postgresql-server.diagnostic-settings-required" => Some((
@@ -4103,6 +6894,12 @@ fn active_rule_guidance_ko(
             "`remediate.enable-diagnostic-settings` 조치를 통해 PostgreSQL 진단 로그 전송 설정을 활성화합니다.",
             "데이터베이스 연결·쿼리·오류 로그를 중앙 수집하여 장애 분석과 보안 감사를 위한 가시성을 확보합니다.",
             "인벤토리에서 `property.postgresql-server.diagnostic_settings` 설정이 유효한지 검증합니다.",
+        )),
+        "postgresql-server.direct-query-tool-access" => Some((
+            "허용된 서비스 계정이 아닌 사용자가 psql, DBeaver, DataGrip, pgAdmin 등 쿼리 도구로 PostgreSQL에 직접 접속한 것이 감지되었습니다.",
+            "심각(Critical) 보안 경보를 즉시 발송하고 운영 이력에 기록합니다. 세션 차단이나 방화벽 제한은 승인 대기함(`/operations/hil-queue`)에서 담당자 승인 후에만 실행합니다.",
+            "비인가 직접 DB 조회·변경으로 인한 데이터 유출 및 장애 위험을 즉시 차단하고, 사전 승인된 긴급 점검(Break-glass)만 예외적으로 추적합니다.",
+            "Azure Log Analytics(`PostgreSQLLogs`) 및 `pg_stat_activity`에서 비허용 계정·출발지 IP·쿼리 도구 시그니처 3중 신호를 교차 검증합니다.",
         )),
         "postgresql-server.encryption-at-rest" => Some((
             "PostgreSQL 서버의 저장 데이터 암호화(`encryption_at_rest_enabled`)가 `false`로 관측됩니다.",
@@ -5958,10 +8755,15 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
             } else {
                 "연구·비교 전용"
             };
+            let purpose_ko = crate::repos::framework_i18n::humanize_analysis_component_purpose_ko(
+                &c.id,
+                &c.purpose,
+            );
             json!({
                 "id": c.id,
                 "version": c.version,
                 "purpose": c.purpose,
+                "purpose_ko": purpose_ko,
                 "status": c.status,
                 "status_ko": status_ko,
                 "license": c.license,
@@ -6153,7 +8955,13 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "security_rules_collected": if rules_db_ok { json!((sec_rules - active_sec_rules).max(0)) } else { Value::Null },
             "kube_bench_rules": if rules_db_ok { json!(kube_bench_cnt) } else { Value::Null },
             "azure_policy_rules": if rules_db_ok { json!(azure_policy_cnt) } else { Value::Null },
-            "mcsb_linked_rules": if rules_db_ok { json!(mcsb_rules_cnt) } else { Value::Null }
+            "mcsb_linked_rules": if rules_db_ok { json!(mcsb_rules_cnt) } else { Value::Null },
+            "subscription_shield_rules": {
+                "rule_set_id": "subscription-security.ironclad",
+                "total": load_subscription_security_operational_rules().len(),
+                "locked_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| r.locked_mandatory).count(),
+                "exemptable_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| !r.locked_mandatory).count()
+            }
         },
         "msrc_csaf": {
             "source_revision": msrc.source_revision,
@@ -6187,42 +8995,201 @@ fn intern_dict(dict: &mut Vec<String>, map: &mut HashMap<String, usize>, label: 
     idx
 }
 
-fn lineage_audit_action_label_ko(action: &str) -> String {
-    match action.trim() {
-        "measurement.control_loop.v1" => "제어 루프 계측".to_string(),
-        "control_loop.compliant" => "정책 준수 판정".to_string(),
-        "control_loop.abstain" => "근거 부족 보류".to_string(),
-        "hil.requested" => "사람 승인(HIL) 요청".to_string(),
-        "hil.approved" => "사람 승인 완료".to_string(),
-        "hil.rejected" => "사람 승인 거절".to_string(),
-        "governance.rule.activation.updated" => "규칙 활성화 변경".to_string(),
-        "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화".to_string(),
-        other if other.starts_with("inventory.") => format!("인벤토리 동기화 ({other})"),
-        other if other.starts_with("remediate.") => format!("자동 교정 ({other})"),
-        other if other.is_empty() => "감사 이벤트".to_string(),
-        other => other.to_string(),
+fn lineage_source_label_ko(sid: &str) -> String {
+    match sid.trim() {
+        "inventory.reconciliation" => "인벤토리 정합성 동기화".to_string(),
+        "fdai.delivery.azure.arg_resource_changes" => "Azure Resource Graph 변경 수집".to_string(),
+        "fdai.delivery.inventory_delta" => "인벤토리 델타 수집기".to_string(),
+        other if other.contains("arg_resource") => "Azure Resource Graph 수집기".to_string(),
+        other if other.contains("delta") => "인벤토리 델타 수집기".to_string(),
+        other if other.contains("reconciliation") => "인벤토리 정합성 동기화".to_string(),
+        other if other.is_empty() => "클라우드 인벤토리 수집기".to_string(),
+        other => format!("수집기 ({other})"),
     }
 }
 
-pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
-    let norm_mode = if mode.eq_ignore_ascii_case("full") {
-        "full"
+fn lineage_audit_action_label_ko(action: &str) -> &'static str {
+    match action.trim() {
+        "measurement.control_loop.v1" => "자율 제어 루프 계측",
+        "control_loop.t1_evaluate" => "T1 정책·온톨로지 평가",
+        "control_loop.compliant" => "정책 준수 판정",
+        "control_loop.abstain" => "근거 부족 보류 (Abstain)",
+        "hil.requested" => "담당자 승인 요청",
+        "hil.approved" => "담당자 승인 완료",
+        "hil.rejected" => "담당자 승인 거절",
+        "hil.timeout" => "승인 대기 만료",
+        "hil.request.dispatch_unavailable" => "승인 채널 미연결 보류",
+        "risk_gate.unified" => "통합 위험 게이트 판정",
+        "rca.hypothesis" => "원인 분석(RCA) 가설 도출",
+        "semantic.graph_evidence_refresh" => "온톨로지 근거 그래프 갱신",
+        "observation-campaign.source-transition" => "관측 수집 원천 전환",
+        "observer.deployment.refreshed" => "관측기 배포 상태 갱신",
+        "runtime.operational-state-recorded" => "런타임 운영 상태 기록",
+        "audit.record" => "운영 이력 레코드 기록",
+        "startup_readiness.audit_probe" => "기동 준비도 감사 점검",
+        "handover.readiness.observed" => "에이전트 인수인계 점검",
+        "governance.rule.activation.updated" => "운영 규칙 활성화 변경",
+        "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화",
+        _ => "운영 이력 이벤트",
+    }
+}
+
+fn lineage_audit_concept_group(action: &str) -> (&'static str, &'static str) {
+    let a = action.trim();
+    if a.starts_with("control_loop.") || a.starts_with("measurement.") {
+        ("audit-control", "자율 제어 · 정책 판정")
+    } else if a.starts_with("hil.") || a.starts_with("risk_gate.") {
+        ("audit-hil", "담당자 승인 · 위험 게이트")
+    } else if a.starts_with("rca.") || a.starts_with("semantic.") {
+        ("audit-rca", "원인 분석(RCA) · 근거 갱신")
+    } else if a.starts_with("observation-") || a.starts_with("observer.") || a.starts_with("runtime.") {
+        ("audit-observe", "관측 · 런타임 상태 동기화")
     } else {
+        ("audit-ledger", "운영 이력 · 운영 준비도")
+    }
+}
+
+fn classify_lineage_resource_type_and_domain(
+    rid: &str,
+    obj_type: &str,
+    raw_type: &str,
+) -> (&'static str, &'static str, String) {
+    let known = resource_type_label_ko(raw_type);
+    let low_id = rid.to_ascii_lowercase();
+    let low_raw = raw_type.to_ascii_lowercase();
+    let low_obj = obj_type.to_ascii_lowercase();
+
+    // 1. Resolve clean non-empty Korean type name (ZERO empty strings allowed!)
+    let type_ko: String = if !known.is_empty() {
+        known.to_string()
+    } else if low_obj == "actiontype" || low_id.starts_with("governance.") || low_id.starts_with("ops.") || low_id.starts_with("remediate.") {
+        if low_id.starts_with("governance.") {
+            "거버넌스 조치 유형".to_string()
+        } else if low_id.starts_with("ops.") {
+            "운영 실행 조치 유형".to_string()
+        } else if low_id.starts_with("remediate.") {
+            "자동 교정 조치 유형".to_string()
+        } else {
+            "등록 조치 유형".to_string()
+        }
+    } else if low_obj == "frameworkcontrol" {
+        "프레임워크 통제 기준".to_string()
+    } else if low_obj == "benchmarkvalidation" {
+        "벤치마크 검증 기준".to_string()
+    } else if low_obj == "resourcetype" {
+        "온톨로지 리소스 유형 정의".to_string()
+    } else if low_obj == "diagnosticmechanism" {
+        "진단 메커니즘 정의".to_string()
+    } else if low_raw.contains("actiongroup") || low_id.contains("/actiongroups/") {
+        "알림 작업 그룹 (Action Group)".to_string()
+    } else if low_raw.contains("alert") || low_id.contains("alerts/") {
+        "모니터링 알림 규칙".to_string()
+    } else if low_raw.contains("insights") || low_raw.contains("log") || low_raw.contains("workspace") || low_id.contains("microsoft.operationalinsights") {
+        "로그 · 관측 워크스페이스".to_string()
+    } else if low_raw.contains("storage") || low_id.contains("microsoft.storage") {
+        "스토리지 계정".to_string()
+    } else if low_raw.contains("keyvault") || low_raw.contains("vault") || low_id.contains("microsoft.keyvault") {
+        "키 자격 증명 모음 (Key Vault)".to_string()
+    } else if low_raw.contains("postgres") || low_raw.contains("sql") || low_raw.contains("cosmos") || low_raw.contains("redis") || low_raw.contains("cache") {
+        "관리형 데이터베이스 · 캐시".to_string()
+    } else if low_raw.contains("virtualnetwork") || low_raw.contains("vnet") || low_raw.contains("subnet") || low_raw.contains("dns") || low_raw.contains("route") || low_raw.contains("firewall") || low_raw.contains("network") {
+        "가상 네트워크 · 라우팅".to_string()
+    } else if low_raw.contains("containerregistry") || low_raw.contains("registry") {
+        "컨테이너 레지스트리 (ACR)".to_string()
+    } else if low_raw.contains("kubernetes") || low_raw.contains("container") || low_raw.contains("site") || low_raw.contains("web") || low_raw.contains("compute") {
+        "클라우드 컴퓨팅 워크로드".to_string()
+    } else if low_raw.contains("authorization") || low_raw.contains("identity") || low_raw.contains("role") {
+        "ID · 접근 권한 리소스".to_string()
+    } else if low_obj == "resource" {
+        "Azure 관리 리소스".to_string()
+    } else {
+        ontology_type_label_ko(obj_type).to_string()
+    };
+
+    // 2. Map into one of 6 clean L1 Conceptual Domains
+    let (dom_key, dom_label) = if matches!(
+        type_ko.as_str(),
+        "AKS 쿠버네티스 클러스터"
+            | "AKS 노드 풀"
+            | "컨테이너 앱"
+            | "컨테이너 앱 작업"
+            | "가상 머신 (VM)"
+            | "가상 머신 확장 집합 (VMSS)"
+            | "클라우드 컴퓨팅 워크로드"
+            | "AI 모델 엔드포인트"
+            | "컨테이너 레지스트리 (ACR)"
+    ) {
+        ("dom-compute", "컴퓨팅 · 컨테이너 · AI")
+    } else if matches!(
+        type_ko.as_str(),
+        "네트워크 보안 그룹 (NSG)"
+            | "비공개 엔드포인트 (PE)"
+            | "공용 IP 주소"
+            | "로드 밸런서"
+            | "API 게이트웨이"
+            | "가상 네트워크 · 라우팅"
+    ) {
+        ("dom-network", "네트워크 · 경계 보안")
+    } else if matches!(
+        type_ko.as_str(),
+        "관리 디스크"
+            | "스토리지 계정"
+            | "키 자격 증명 모음 (Key Vault)"
+            | "관리형 데이터베이스 · 캐시"
+    ) {
+        ("dom-data", "데이터 · 스토리지 · 비밀관리")
+    } else if matches!(
+        type_ko.as_str(),
+        "RBAC 역할 할당" | "관리 ID" | "ID · 접근 권한 리소스"
+    ) {
+        ("dom-iam", "ID · 접근 권한 (IAM)")
+    } else if matches!(
+        type_ko.as_str(),
+        "이상 탐지 알림 규칙"
+            | "알림 작업 그룹 (Action Group)"
+            | "모니터링 알림 규칙"
+            | "로그 · 관측 워크스페이스"
+    ) {
+        ("dom-observe", "관측 · 알림 · 모니터링")
+    } else if matches!(
+        type_ko.as_str(),
+        "거버넌스 조치 유형"
+            | "운영 실행 조치 유형"
+            | "자동 교정 조치 유형"
+            | "등록 조치 유형"
+            | "프레임워크 통제 기준"
+            | "벤치마크 검증 기준"
+            | "온톨로지 리소스 유형 정의"
+            | "진단 메커니즘 정의"
+            | "리소스 유형"
+    ) {
+        ("dom-catalog", "거버넌스 · 조치 · 정책 메타")
+    } else {
+        ("dom-infra", "클라우드 구독 · 리소스 그룹")
+    };
+
+    (dom_key, dom_label, type_ko)
+}
+
+pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
+    let norm_mode = if mode.eq_ignore_ascii_case("clustered") {
         "clustered"
+    } else {
+        "full"
     };
 
     let src_sql = "SELECT COALESCE(NULLIF(source_identity, ''), 'azure.inventory'), count(*) \
         FROM inventory_observation_journal \
-        GROUP BY 1 ORDER BY 2 DESC LIMIT 24";
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 16";
     let snap_sql = "SELECT id, COALESCE(status, 'active'), COALESCE(source, 'inventory'), \
         COALESCE(resource_count, 0), COALESCE(link_count, 0) \
-        FROM inventory_snapshot ORDER BY started_at DESC LIMIT 8";
+        FROM inventory_snapshot ORDER BY started_at DESC LIMIT 6";
     let res_sql = "SELECT id, object_type, \
         COALESCE(NULLIF(properties->>'name', ''), id), \
         COALESCE(NULLIF(properties->>'type', ''), object_type), \
         COALESCE(properties->>'resource_group', '') \
         FROM ontology_resource \
-        ORDER BY COALESCE(NULLIF(properties->>'type', ''), object_type) ASC, id ASC \
+        ORDER BY object_type ASC, id ASC \
         LIMIT 5000";
     let link_sql = "SELECT from_id, to_id, COALESCE(NULLIF(link_type, ''), 'related_to') \
         FROM ontology_link LIMIT 15000";
@@ -6250,17 +9217,18 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let mut edge_dict: Vec<String> = Vec::new();
     let mut edge_map: HashMap<String, usize> = HashMap::new();
 
-    // Columnar node row: [idx, id, label, type_idx, stage(0..4), count, x, y, rg]
-    let mut nodes: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 2_400 } else { 180 });
-    // Columnar edge row: [src_idx, dst_idx, kind_idx]
-    let mut edges: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 6_500 } else { 400 });
+    // Columnar node row: [idx, id, label, type_idx, stage(0..4), count, x, y, rg, lod(1..3), parent_idx]
+    let mut nodes: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 2_400 } else { 120 });
+    // Columnar edge row: [src_idx, dst_idx, kind_idx, lod(1..3), weight]
+    let mut edges: Vec<Value> = Vec::with_capacity(if norm_mode == "full" { 6_500 } else { 300 });
 
     let e_collect = intern_dict(&mut edge_dict, &mut edge_map, "관측 수집");
-    let e_normalize = intern_dict(&mut edge_dict, &mut edge_map, "온톨로지 정규화");
-    let e_member = intern_dict(&mut edge_dict, &mut edge_map, "유형 소속");
-    let e_audit = intern_dict(&mut edge_dict, &mut edge_map, "감사 기록");
+    let e_domain = intern_dict(&mut edge_dict, &mut edge_map, "도메인 분류");
+    let e_type_split = intern_dict(&mut edge_dict, &mut edge_map, "유형 세분화");
+    let e_member = intern_dict(&mut edge_dict, &mut edge_map, "인스턴스 소속");
+    let e_audit = intern_dict(&mut edge_dict, &mut edge_map, "감사 · 제어 계통");
 
-    // Stage 0: Source collectors
+    // Stage 0 (LOD 1): Source collectors (x = 0.08)
     let mut src_rows: Vec<(String, i64)> = src_res
         .ok()
         .map(|q| {
@@ -6271,24 +9239,20 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         })
         .unwrap_or_default();
     if src_rows.is_empty() {
-        src_rows.push(("azure.inventory.collector".to_string(), rq.rows.len() as i64));
+        src_rows.push(("inventory.reconciliation".to_string(), rq.rows.len() as i64));
     }
     let t_source = intern_dict(&mut type_dict, &mut type_map, "원천 수집기");
     let mut src_indices: Vec<usize> = Vec::new();
     let src_total = src_rows.len().max(1) as u64;
     for (i, (sid, cnt)) in src_rows.iter().enumerate() {
         let idx = nodes.len();
-        let y = 0.12 + 0.76 * lineage_stage_ratio(i as u64 + 1, src_total + 1);
-        let disp = if sid.contains("inventory") {
-            format!("인벤토리 수집기 ({sid})")
-        } else {
-            sid.clone()
-        };
-        nodes.push(json!([idx, format!("src:{sid}"), disp, t_source, 0, *cnt, 0.05, (y * 10000.0).round() / 10000.0, ""]));
+        let y = 0.22 + 0.56 * lineage_stage_ratio(i as u64 + 1, src_total + 1);
+        let disp = lineage_source_label_ko(sid);
+        nodes.push(json!([idx, format!("src:{sid}"), disp, t_source, 0, *cnt, 0.118, (y * 10000.0).round() / 10000.0, "", 1, -1]));
         src_indices.push(idx);
     }
 
-    // Stage 1: Inventory Snapshots
+    // Stage 1 (LOD 1): Inventory Snapshots (x = 0.295)
     let mut snap_rows: Vec<(String, String, i64)> = snap_res
         .ok()
         .map(|q| {
@@ -6312,160 +9276,218 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let snap_total = snap_rows.len().max(1) as u64;
     for (i, (snap_id, status, cnt)) in snap_rows.iter().enumerate() {
         let idx = nodes.len();
-        let y = 0.14 + 0.72 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
-        let short_id = if snap_id.len() > 14 {
-            &snap_id[..14]
-        } else {
-            snap_id.as_str()
-        };
-        let lbl = format!("스냅샷 {short_id} ({status})");
-        nodes.push(json!([idx, format!("snap:{snap_id}"), lbl, t_snap, 1, *cnt, 0.19, (y * 10000.0).round() / 10000.0, ""]));
+        let y = 0.25 + 0.50 * lineage_stage_ratio(i as u64 + 1, snap_total + 1);
+        let st_ko = if status == "active" { "활성" } else { status.as_str() };
+        let lbl = format!("인벤토리 스냅샷 ({st_ko})");
+        nodes.push(json!([idx, format!("snap:{snap_id}"), lbl, t_snap, 1, *cnt, 0.295, (y * 10000.0).round() / 10000.0, "", 1, -1]));
         snap_indices.push(idx);
-        for &s_idx in &src_indices {
-            edges.push(json!([s_idx, idx, e_collect]));
+        for (si, &s_idx) in src_indices.iter().enumerate() {
+            let w = src_rows.get(si).map(|(_, c)| *c).unwrap_or(1).max(1);
+            edges.push(json!([s_idx, idx, e_collect, 1, w]));
         }
     }
     let primary_snap_idx = snap_indices[0];
 
-    // Group ALL resources by canonical resource_type
+    // Classify ALL resources into 2-tier hierarchy: L1 Conceptual Domain -> L2 Resource Type -> L3 Individual Resource
     struct RawResRow {
         id: String,
         label: String,
-        type_ko: String,
         rg: String,
     }
-    let mut by_type: BTreeMap<String, Vec<RawResRow>> = BTreeMap::new();
+    let mut domain_labels: HashMap<&'static str, &'static str> = HashMap::new();
+    let mut by_domain: BTreeMap<&'static str, BTreeMap<String, Vec<RawResRow>>> = BTreeMap::new();
     for row in &rq.rows {
         let rid = cell_str(row, 0);
         let obj_type = cell_str(row, 1);
         let raw_name = cell_str(row, 2);
         let raw_type = cell_str(row, 3);
         let rg = cell_str(row, 4);
-        let type_ko = resource_type_label_ko(&raw_type).to_string();
+        let (dom_key, dom_label, type_ko) =
+            classify_lineage_resource_type_and_domain(&rid, &obj_type, &raw_type);
+        domain_labels.insert(dom_key, dom_label);
         let label = resolve_ontology_display_name(
             &rid,
             &obj_type,
             &json!({ "name": raw_name, "type": raw_type }),
         );
-        by_type.entry(type_ko.clone()).or_default().push(RawResRow {
-            id: rid,
-            label,
-            type_ko,
-            rg,
-        });
+        by_domain
+            .entry(dom_key)
+            .or_default()
+            .entry(type_ko)
+            .or_default()
+            .push(RawResRow {
+                id: rid,
+                label,
+                rg,
+            });
     }
 
     let total_resources = rq.rows.len();
-    let mut sorted_clusters: Vec<(String, Vec<RawResRow>)> = by_type.into_iter().collect();
-    sorted_clusters.sort_by_key(|(tko, list)| (std::cmp::Reverse(list.len()), tko.clone()));
-    let cluster_count = sorted_clusters.len();
+    let domain_order: [&str; 7] = [
+        "dom-compute",
+        "dom-network",
+        "dom-data",
+        "dom-iam",
+        "dom-observe",
+        "dom-infra",
+        "dom-catalog",
+    ];
+    let active_domains: Vec<&'static str> = domain_order
+        .iter()
+        .copied()
+        .filter(|dk| by_domain.contains_key(dk))
+        .collect();
+    let dom_count = active_domains.len().max(1);
+    let t_domain = intern_dict(&mut type_dict, &mut type_map, "개념 도메인");
 
-    // Stage 2: Resource-Type Cluster Supernodes
-    let mut cluster_node_by_type: HashMap<String, usize> = HashMap::new();
-    let mut res_id_to_cluster_node: HashMap<String, usize> = HashMap::with_capacity(total_resources);
-    let mut res_id_to_node_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut domain_node_idx: HashMap<&'static str, usize> = HashMap::new();
+    let mut res_id_to_l2_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut res_id_to_l3_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut res_id_to_dom_idx: HashMap<String, usize> = HashMap::with_capacity(total_resources);
+    let mut l2_cluster_count = 0usize;
 
-    let cl_total = cluster_count.max(1) as u64;
-    let total_res_f = (total_resources.max(1)) as f64;
-    let mut y_cursor: f64 = 0.04;
+    let golden_angle: f64 = 2.399_963_229_728_653;
 
-    for (ci, (tko, members)) in sorted_clusters.iter().enumerate() {
-        let c_idx = nodes.len();
-        let t_idx = intern_dict(&mut type_dict, &mut type_map, tko);
-        let band_h = ((members.len() as f64 / total_res_f) * 0.90).clamp(0.014, 0.24);
-        let cy = if norm_mode == "full" {
-            (y_cursor + band_h * 0.5).clamp(0.04, 0.96)
-        } else {
-            0.05 + 0.90 * lineage_stage_ratio(ci as u64 + 1, cl_total + 1)
+    for (di, &dom_key) in active_domains.iter().enumerate() {
+        let Some(type_groups) = by_domain.get(dom_key) else {
+            continue;
         };
-        let cl_x = if norm_mode == "full" { 0.34 } else { 0.44 };
-        let cl_label = format!("{tko} ({}개)", members.len());
+        let dom_total_res: usize = type_groups.values().map(Vec::len).sum();
+        let dom_label = domain_labels.get(dom_key).copied().unwrap_or("클라우드 도메인");
+
+        // Stage 2 (LOD 1): L1 Conceptual Domain Supernode (x = 0.51)
+        let d_idx = nodes.len();
+        let dy = 0.11 + 0.78 * lineage_stage_ratio(di as u64 + 1, dom_count as u64 + 1);
         nodes.push(json!([
-            c_idx,
-            format!("cluster:{tko}"),
-            cl_label,
-            t_idx,
+            d_idx,
+            format!("domain:{dom_key}"),
+            dom_label,
+            t_domain,
             2,
-            members.len(),
-            cl_x,
-            (cy * 10000.0).round() / 10000.0,
-            ""
+            dom_total_res,
+            0.51,
+            (dy * 10000.0).round() / 10000.0,
+            "",
+            1,
+            primary_snap_idx
         ]));
-        cluster_node_by_type.insert(tko.clone(), c_idx);
-        edges.push(json!([primary_snap_idx, c_idx, e_normalize]));
+        domain_node_idx.insert(dom_key, d_idx);
+        edges.push(json!([primary_snap_idx, d_idx, e_domain, 1, dom_total_res.max(1)]));
 
-        for m in members {
-            res_id_to_cluster_node.insert(m.id.clone(), c_idx);
-        }
+        // Sort L2 resource types inside this domain
+        let mut sorted_types: Vec<(&String, &Vec<RawResRow>)> = type_groups.iter().collect();
+        sorted_types.sort_by_key(|(tko, list)| (std::cmp::Reverse(list.len()), (*tko).clone()));
+        let n_types = sorted_types.len();
+        l2_cluster_count += n_types;
 
-        // Stage 3 (Full Mode): ALL individual resources laid out cleanly inside their cluster band (zero overlaps!)
-        if norm_mode == "full" {
-            let n_mem = members.len();
-            let cols = if n_mem <= 4 {
-                1usize
-            } else if n_mem <= 24 {
-                4usize
-            } else if n_mem <= 90 {
-                9usize
+        // Place L2 resource-type clusters cleanly around parent L1 domain (x = 0.56..0.67, local y band)
+        let band_span = (0.76 / dom_count as f64).clamp(0.08, 0.16);
+        for (ti, (tko, members)) in sorted_types.iter().enumerate() {
+            let l2_idx = nodes.len();
+            let t_idx = intern_dict(&mut type_dict, &mut type_map, tko);
+            let frac = if n_types <= 1 {
+                0.5
             } else {
-                18usize
+                (ti as f64) / ((n_types - 1) as f64)
             };
-            let rows_in_band = n_mem.div_ceil(cols).max(1);
-            for (mi, m) in members.iter().enumerate() {
-                let r_idx = nodes.len();
-                let col_i = mi % cols;
-                let row_i = mi / cols;
-                let rx = 0.48 + 0.34 * ((col_i as f64 + 0.5) / cols as f64);
-                let ry = (y_cursor + band_h * ((row_i as f64 + 0.5) / rows_in_band as f64)).clamp(0.025, 0.975);
-                let rt_idx = intern_dict(&mut type_dict, &mut type_map, &m.type_ko);
-                nodes.push(json!([
-                    r_idx,
-                    m.id,
-                    m.label,
-                    rt_idx,
-                    3,
-                    1,
-                    (rx * 10000.0).round() / 10000.0,
-                    (ry * 10000.0).round() / 10000.0,
-                    m.rg
-                ]));
-                res_id_to_node_idx.insert(m.id.clone(), r_idx);
-                edges.push(json!([c_idx, r_idx, e_member]));
+            let l2_x = 0.54 + 0.06 * ((ti % 2) as f64);
+            let l2_y = (dy - band_span * 0.44 + band_span * 0.88 * frac).clamp(0.05, 0.95);
+            nodes.push(json!([
+                l2_idx,
+                format!("type:{dom_key}:{tko}"),
+                tko,
+                t_idx,
+                2,
+                members.len(),
+                (l2_x * 10000.0).round() / 10000.0,
+                (l2_y * 10000.0).round() / 10000.0,
+                "",
+                2,
+                d_idx
+            ]));
+            edges.push(json!([d_idx, l2_idx, e_type_split, 2, members.len().max(1)]));
+
+            for m in *members {
+                res_id_to_l2_idx.insert(m.id.clone(), l2_idx);
+                res_id_to_dom_idx.insert(m.id.clone(), d_idx);
             }
-            y_cursor = (y_cursor + band_h + 0.004).min(0.95);
+
+            // Stage 3 (LOD 3): Individual resources arranged in organic Phyllotaxis spiral constellation cleanly separated from parent L2 card!
+            if norm_mode == "full" {
+                let n_mem = members.len().max(1);
+                let max_rx = 0.048_f64.min(0.016 + (n_mem as f64).sqrt() * 0.0024);
+                let max_ry = (band_span * 0.44).min(0.012 + (n_mem as f64).sqrt() * 0.0020);
+                for (mi, m) in members.iter().enumerate() {
+                    let l3_idx = nodes.len();
+                    let r_norm = ((mi as f64 + 0.5) / n_mem as f64).sqrt();
+                    let theta = mi as f64 * golden_angle;
+                    let rx = (l2_x + 0.068 + max_rx * r_norm * theta.cos()).clamp(0.46, 0.83);
+                    let ry = (l2_y + max_ry * r_norm * theta.sin()).clamp(0.03, 0.97);
+                    nodes.push(json!([
+                        l3_idx,
+                        m.id,
+                        m.label,
+                        t_idx,
+                        3,
+                        1,
+                        (rx * 10000.0).round() / 10000.0,
+                        (ry * 10000.0).round() / 10000.0,
+                        m.rg,
+                        3,
+                        l2_idx
+                    ]));
+                    res_id_to_l3_idx.insert(m.id.clone(), l3_idx);
+                    edges.push(json!([l2_idx, l3_idx, e_member, 3, 1]));
+                }
+            }
         }
     }
 
-    // Add real ontology_link edges (resource-to-resource in full mode, cluster-to-cluster aggregated in clustered mode)
+    // Attach real ontology_link edges across LOD 1 (domain-to-domain), LOD 2 (type-to-type), and LOD 3 (resource-to-resource)
     let mut linked_resources: HashSet<usize> = HashSet::new();
-    let mut seen_cluster_edges: HashSet<(usize, usize, usize)> = HashSet::new();
+    let mut l1_link_counts: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut l2_link_counts: HashMap<(usize, usize, usize), usize> = HashMap::new();
     let mut ontology_links_attached = 0usize;
+
     for row in &lq.rows {
         let from_id = cell_str(row, 0);
         let to_id = cell_str(row, 1);
         let ltype = cell_str(row, 2);
         let ek = intern_dict(&mut edge_dict, &mut edge_map, &ltype);
+
+        if let (Some(&fd), Some(&td)) = (res_id_to_dom_idx.get(&from_id), res_id_to_dom_idx.get(&to_id)) {
+            if fd != td {
+                *l1_link_counts.entry((fd, td)).or_insert(0) += 1;
+            }
+        }
+        if let (Some(&fc), Some(&tc)) = (res_id_to_l2_idx.get(&from_id), res_id_to_l2_idx.get(&to_id)) {
+            if fc != tc {
+                *l2_link_counts.entry((fc, tc, ek)).or_insert(0) += 1;
+            }
+        }
         if norm_mode == "full" {
-            if let (Some(&fi), Some(&ti)) = (res_id_to_node_idx.get(&from_id), res_id_to_node_idx.get(&to_id)) {
+            if let (Some(&fi), Some(&ti)) = (res_id_to_l3_idx.get(&from_id), res_id_to_l3_idx.get(&to_id)) {
                 if fi != ti {
-                    edges.push(json!([fi, ti, ek]));
+                    edges.push(json!([fi, ti, ek, 3, 1]));
                     linked_resources.insert(fi);
                     linked_resources.insert(ti);
                     ontology_links_attached += 1;
                 }
             }
-        } else if let (Some(&fc), Some(&tc)) = (
-            res_id_to_cluster_node.get(&from_id),
-            res_id_to_cluster_node.get(&to_id),
-        ) {
-            if fc != tc && seen_cluster_edges.insert((fc, tc, ek)) {
-                edges.push(json!([fc, tc, ek]));
-                ontology_links_attached += 1;
-            }
+        }
+    }
+    let e_rel = intern_dict(&mut edge_dict, &mut edge_map, "도메인 연계");
+    for ((fd, td), cnt) in l1_link_counts {
+        edges.push(json!([fd, td, e_rel, 1, cnt]));
+    }
+    for ((fc, tc, ek), cnt) in l2_link_counts {
+        edges.push(json!([fc, tc, ek, 2, cnt]));
+        if norm_mode != "full" {
+            ontology_links_attached += cnt;
         }
     }
 
-    // Stage 4: Audit Log Sinks
+    // Stage 4: Audit Log Sinks grouped into 5 clean L1 Korean Concept Sinks + L2 detailed Korean audit actions
     let mut aud_rows: Vec<(String, i64)> = aud_res
         .ok()
         .map(|q| {
@@ -6478,36 +9500,90 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     if aud_rows.is_empty() {
         aud_rows.push(("measurement.control_loop.v1".to_string(), 0));
     }
-    let t_audit = intern_dict(&mut type_dict, &mut type_map, "감사 원장");
-    let aud_total = aud_rows.len().max(1) as u64;
-    let top_cluster_indices: Vec<usize> = sorted_clusters
+
+    let mut aud_by_group: BTreeMap<&'static str, (&'static str, Vec<(String, i64)>)> = BTreeMap::new();
+    for (ak, cnt) in &aud_rows {
+        let (gk, glbl) = lineage_audit_concept_group(ak);
+        aud_by_group
+            .entry(gk)
+            .or_insert_with(|| (glbl, Vec::new()))
+            .1
+            .push((ak.clone(), *cnt));
+    }
+    let t_audit = intern_dict(&mut type_dict, &mut type_map, "감사 · 제어 원장");
+    let aud_group_order: [&str; 5] = [
+        "audit-control",
+        "audit-hil",
+        "audit-rca",
+        "audit-observe",
+        "audit-ledger",
+    ];
+    let active_aud_groups: Vec<&'static str> = aud_group_order
         .iter()
-        .take(8)
-        .filter_map(|(tko, _)| cluster_node_by_type.get(tko).copied())
+        .copied()
+        .filter(|gk| aud_by_group.contains_key(gk))
         .collect();
-    for (i, (ak, cnt)) in aud_rows.iter().enumerate() {
-        let a_idx = nodes.len();
-        let y = 0.08 + 0.84 * lineage_stage_ratio(i as u64 + 1, aud_total + 1);
-        let lbl = format!("{} ({cnt}건)", lineage_audit_action_label_ko(ak));
+    let ag_count = active_aud_groups.len().max(1);
+    let active_dom_indices: Vec<usize> = active_domains
+        .iter()
+        .filter_map(|dk| domain_node_idx.get(dk).copied())
+        .collect();
+
+    for (gi, &gk) in active_aud_groups.iter().enumerate() {
+        let Some((glbl, items)) = aud_by_group.get(gk) else {
+            continue;
+        };
+        let g_total: i64 = items.iter().map(|(_, c)| *c).sum();
+        let ag_idx = nodes.len();
+        let ay = 0.14 + 0.72 * lineage_stage_ratio(gi as u64 + 1, ag_count as u64 + 1);
         nodes.push(json!([
-            a_idx,
-            format!("audit:{ak}"),
-            lbl,
+            ag_idx,
+            format!("audit-group:{gk}"),
+            *glbl,
             t_audit,
             4,
-            *cnt,
-            0.94,
-            (y * 10000.0).round() / 10000.0,
-            ""
+            g_total,
+            0.88,
+            (ay * 10000.0).round() / 10000.0,
+            "",
+            1,
+            -1
         ]));
-        if !top_cluster_indices.is_empty() {
-            let src_cl = top_cluster_indices[i % top_cluster_indices.len()];
-            edges.push(json!([src_cl, a_idx, e_audit]));
+        for &d_idx in &active_dom_indices {
+            edges.push(json!([d_idx, ag_idx, e_audit, 1, g_total.max(1)]));
+        }
+
+        // L2 detailed Korean audit actions nested under each L1 audit concept
+        let n_items = items.len();
+        let a_span = 0.12_f64;
+        for (ii, (ak, cnt)) in items.iter().enumerate() {
+            let a_idx = nodes.len();
+            let frac = if n_items <= 1 {
+                0.5
+            } else {
+                ii as f64 / (n_items - 1) as f64
+            };
+            let iy = (ay - a_span * 0.45 + a_span * 0.90 * frac).clamp(0.05, 0.95);
+            let lbl_ko = lineage_audit_action_label_ko(ak);
+            nodes.push(json!([
+                a_idx,
+                format!("audit:{ak}"),
+                lbl_ko,
+                t_audit,
+                4,
+                *cnt,
+                0.95,
+                (iy * 10000.0).round() / 10000.0,
+                "",
+                2,
+                ag_idx
+            ]));
+            edges.push(json!([ag_idx, a_idx, e_audit, 2, (*cnt).max(1)]));
         }
     }
 
     let mapped_count = if norm_mode == "full" {
-        res_id_to_node_idx.len() as u64
+        res_id_to_l3_idx.len() as u64
     } else {
         total_resources as u64
     };
@@ -6516,7 +9592,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         total_nodes: nodes.len() as u64,
         total_edges: edges.len() as u64,
         total_resources: total_resources as u64,
-        cluster_count: cluster_count as u64,
+        cluster_count: l2_cluster_count as u64,
         coverage_wilson_lb95: (cov_lb95 * 1000.0).round() / 1000.0,
     };
 
@@ -6529,14 +9605,15 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         "nodes": nodes,
         "edges": edges,
         "metrics": metrics,
+        "concept_domain_count": active_domains.len(),
         "ontology_links_attached": ontology_links_attached,
         "linked_resource_nodes": linked_resources.len(),
         "stages": [
             { "stage": 0, "key": "source", "label_ko": "① 원천 소스", "count": src_indices.len() },
             { "stage": 1, "key": "snapshot", "label_ko": "② 수집 스냅샷", "count": snap_indices.len() },
-            { "stage": 2, "key": "cluster", "label_ko": "③ 리소스 유형 클러스터", "count": cluster_count },
-            { "stage": 3, "key": "resource", "label_ko": "④ 온톨로지 인스턴스", "count": if norm_mode == "full" { res_id_to_node_idx.len() } else { total_resources } },
-            { "stage": 4, "key": "audit", "label_ko": "⑤ 규칙 · 이벤트 · 감사", "count": aud_rows.len() }
+            { "stage": 2, "key": "domain", "label_ko": "③ 개념 도메인 · 유형", "count": active_domains.len() },
+            { "stage": 3, "key": "resource", "label_ko": "④ 온톨로지 인스턴스", "count": total_resources },
+            { "stage": 4, "key": "audit", "label_ko": "⑤ 규칙 · 이벤트 · 감사", "count": active_aud_groups.len() }
         ]
     })
 }

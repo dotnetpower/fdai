@@ -14,6 +14,9 @@ properties:
     type: string
     required: true
     description: Signal subtype id (e.g. activity_log.change, cost.anomaly, drift.detected).
+    query_terms:
+    - signal type
+    - 신호 유형
   observed_at:
     type: datetime
     required: true
@@ -31,7 +34,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Signal@1.0.0
-  content_hash: sha256:604b054c07677c78f7250e86b1bf29aa01d04a3f79db7a3493300c08f7f2b13c
+  content_hash: sha256:fa8b4fb4f6612aac1451aa2b3f6db10a8d5e22298158bbb62c8f3e3c1e92caf2
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: event_bus_registry

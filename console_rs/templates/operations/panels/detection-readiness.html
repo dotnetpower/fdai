@@ -1,0 +1,41 @@
+          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="hil-queue" data-panel-title="탐지 커버리지" data-panel-summary="도메인·리소스 유형 × 신호 원천(메트릭·로그·진단·규칙·복구) 탐지 커버리지 매트릭스" hidden>
+            <div class="ops-coverage-strip" aria-label="탐지 커버리지 요약">
+              <div class="ops-coverage-items" id="detCoverageSummaryItems">
+                <span class="cs-badge tone-live"><span class="cs-dot"></span>전체 평가율 94.0% (47 / 50 시나리오)</span>
+                <span class="ops-coverage-item">커버리지 공백 <strong>3건</strong></span>
+                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정 소스 2개 (0 대체 금지)</span>
+              </div>
+              <div class="toolbar-inline">
+                <button type="button" class="cs-btn cs-btn-sm" id="detResetFilter">필터 초기화</button>
+              </div>
+            </div>
+
+            <section class="split-2to1" aria-label="탐지 커버리지 매트릭스 및 공백 상세">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">리소스 유형 × 신호 원천 탐지 매트릭스</h3>
+                    <p class="card-desc">셀을 클릭하면 해당 리소스·신호 원천의 공백 원인과 복구 수명주기가 우측에 필터링됩니다.</p>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="ops-matrix-table" id="detMatrixTable">
+                    <thead>
+                      <tr>
+                        <th>리소스 유형</th>
+                        <th>메트릭</th>
+                        <th>활동 로그</th>
+                        <th>진단 설정</th>
+                        <th>규칙 연결</th>
+                        <th>복구 검증</th>
+                        <th>평가율</th>
+                      </tr>
+                    </thead>
+                    <tbody id="detMatrixBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="surface-card" id="detDetailPane" aria-label="선택 탐지 공백 및 복구 수명주기 상세"></aside>
+            </section>
+          </section>

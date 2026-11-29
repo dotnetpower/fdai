@@ -1,6 +1,15 @@
+pub mod unknown_vuln_discovery;
+pub mod aks_outbound_connector;
+pub mod change_verification;
+pub mod change_management;
 pub mod azure_iam_catalog;
+pub mod subscription_security_shield;
 pub mod migrated;
+pub mod anti_hallucination;
+pub mod assurance_twin_core;
 pub mod causal_ontology;
+pub mod ontology_catalog;
+pub mod ontology_storage_tier;
 pub mod temporal_causal;
 pub use fdai_contracts::ServiceKind;
 

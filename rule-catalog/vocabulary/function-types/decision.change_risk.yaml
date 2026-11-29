@@ -1,0 +1,37 @@
+schema_version: 1.0.0
+name: decision.change_risk
+version: 1.0.0
+kind: derive
+artifact_digest: sha256:4b77c005a7dee6b3b3aec16f8895e29d64a014989eca79079852128d80d692d7
+publisher: fdai
+input_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - target_id
+  properties:
+    target_id:
+      type: string
+output_schema:
+  type: object
+read_sets:
+- ontology.object-set
+- ontology.change-history
+execution_class: deterministic
+required_role: reader
+purpose_bindings:
+- change-safety
+- operations-review
+timeout_seconds: 30
+cpu_millis: 1000
+memory_bytes: 134217728
+max_output_bytes: 262144
+network_allowed: false
+credentials_allowed: false
+execution_authority: false
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: function-type:decision.change_risk@1.0.0
+  content_hash: sha256:25c648a9cdd9792d109098ef113b016777b118c498a709583fd2c9ccc5c17563
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

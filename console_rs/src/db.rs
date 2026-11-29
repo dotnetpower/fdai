@@ -23,8 +23,14 @@ pub struct DbHealthSnapshot {
 pub struct DbHandle {
     cfg: Option<PgConnectionConfig>,
     allow_mutations: bool,
+    allow_settings_writes: bool,
     sem: Arc<Semaphore>,
     health: Arc<RwLock<DbHealthSnapshot>>,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let low = host.trim().to_ascii_lowercase();
+    low == "127.0.0.1" || low == "localhost" || low == "::1"
 }
 
 fn now_epoch_s() -> u64 {
@@ -88,6 +94,7 @@ impl DbHandle {
         Self {
             cfg,
             allow_mutations,
+            allow_settings_writes: allow_mutations,
             sem: Arc::new(Semaphore::new(MAX_CONCURRENT_PG_QUERIES)),
             health: Arc::new(RwLock::new(DbHealthSnapshot {
                 configured,
@@ -95,6 +102,23 @@ impl DbHandle {
                 last_observed_epoch_s: None,
                 last_error_code: None,
             })),
+        }
+    }
+
+    /// Enables audited `settings:*` KV persistence on loopback local PostgreSQL when running the
+    /// interactive Console v4 server binary, unless explicitly disabled via
+    /// `FDAI_CONSOLE_V4_ALLOW_DB_WRITES=0` / `false`. Never enables writes on non-loopback hosts.
+    pub fn enable_loopback_settings_writes(&mut self) {
+        let explicitly_disabled = std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
+            .ok()
+            .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+        if explicitly_disabled {
+            return;
+        }
+        if let Some(cfg) = self.cfg.as_ref() {
+            if is_loopback_host(&cfg.host) {
+                self.allow_settings_writes = true;
+            }
         }
     }
 
@@ -106,6 +130,11 @@ impl DbHandle {
     #[must_use]
     pub fn mutations_allowed(&self) -> bool {
         self.allow_mutations && self.cfg.is_some()
+    }
+
+    #[must_use]
+    pub fn settings_mutations_allowed(&self) -> bool {
+        (self.allow_mutations || self.allow_settings_writes) && self.cfg.is_some()
     }
 
     pub async fn health_snapshot(&self) -> DbHealthSnapshot {
@@ -193,13 +222,26 @@ impl DbHandle {
         action_kind: &str,
         idempotency_key: &str,
     ) -> Result<Value, String> {
-        if !self.allow_mutations {
+        let is_settings_key = key.starts_with("settings:");
+        let can_write = if is_settings_key {
+            self.allow_mutations || self.allow_settings_writes
+        } else {
+            self.allow_mutations
+        };
+        if !can_write {
             return Err(String::from("db_writes_disabled"));
         }
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
-        if cfg.port == 5432 && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION").ok().as_deref() != Some("1") {
+        let allow_loopback_settings_5432 = is_settings_key
+            && self.allow_settings_writes
+            && is_loopback_host(&cfg.host)
+            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION").ok().as_deref() != Some("0");
+        if cfg.port == 5432
+            && !allow_loopback_settings_5432
+            && std::env::var("FDAI_ALLOW_RUNTIME_5432_MUTATION").ok().as_deref() != Some("1")
+        {
             return Err(String::from("runtime_5432_write_guard"));
         }
         let _permit = self

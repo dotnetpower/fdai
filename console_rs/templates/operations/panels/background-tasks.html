@@ -1,0 +1,39 @@
+          <section class="panel-view" data-panel-id="background-tasks" data-hub-root="workflow-apps" data-panel-title="백그라운드 작업" data-panel-summary="비동기 조회 전용 심층 조사 큐, 단계 타임라인 및 새 조사 요청 등록" hidden>
+            <section class="split-2to1" aria-label="백그라운드 작업 큐 및 조회 전용 조사 요청">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">비동기 백그라운드 작업 큐</h3>
+                    <p class="card-desc" id="bgWorkerSummary">워커 4/4 가동 중 · 모든 백그라운드 조사는 리소스 변경 없이 조회 전용으로 실행됩니다.</p>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="cs-table">
+                    <thead><tr><th>작업 ID · 요약</th><th>담당 에이전트</th><th>상태</th><th>진행 단계</th><th>갱신</th></tr></thead>
+                    <tbody id="bgTaskTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="surface-card" aria-label="조회 전용 조사 작업 요청">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">조회 전용 심층 조사 요청</h3>
+                    <p class="card-desc">클라우드 변경 권한 없이 원인 조사·리포트 집계만 백그라운드 큐에 등록합니다.</p>
+                  </div>
+                </div>
+                <form id="bgCreateForm" novalidate style="display:grid;gap:10px">
+                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
+                    <span>조사 질의</span>
+                    <textarea class="chat-textarea" id="bgPromptInput" aria-label="백그라운드 조사 질의 입력" rows="3" maxlength="500" placeholder="예: 대상 워크로드 최근 6시간 파드 재시작 패턴 및 리소스 상태 분석" required></textarea>
+                  </label>
+                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
+                    <span>대상 리소스</span>
+                    <input type="text" class="cs-input" id="bgResourceInput" aria-label="백그라운드 조사 대상 리소스 입력" maxlength="120" placeholder="예: 대상 클러스터 또는 리소스 ID" required>
+                  </label>
+                  <button type="submit" class="cs-btn cs-btn-accent" id="bgCreateSubmitBtn" data-ut-title="조사 요청 초안 검토" data-ut-body="채팅에서 조사 요청 초안을 검토합니다. 실제 백그라운드 작업을 등록하거나 실행하지 않습니다.">조사 요청 초안 채팅 검토</button>
+                  <div id="bgFormFeedback" class="ops-muted" role="status" aria-live="polite" hidden></div>
+                </form>
+              </aside>
+            </section>
+          </section>

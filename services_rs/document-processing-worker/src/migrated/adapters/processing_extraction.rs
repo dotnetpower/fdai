@@ -29,13 +29,13 @@ impl BoundedDocumentExtractor {
         let mut warnings: Vec<String> = Vec::<String>::new();
         Ok(String::new())
     }
-    #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
-    #[allow(clippy::type_complexity)]
-    pub async fn ocr_required(&self, mut version: String, mut content: Vec<u8>) -> Result<Vec<String>, &'static str> {
+    pub async fn ocr_required(&self, media_type: String, content: Vec<u8>) -> Result<Vec<String>, &'static str> {
         if !self.initialized {
             return Err("component_not_initialized");
         }
-        Err("runtime_binding_required")
+        crate::migrated::adapters::local_ocr::LocalRustOcr::default()
+            .extract(media_type, content)
+            .await
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]

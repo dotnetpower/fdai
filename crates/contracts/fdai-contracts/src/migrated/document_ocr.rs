@@ -2,6 +2,7 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DocumentOcrProvider {
     #[default]
+    LocalRust,
     LocalPython,
     AzureDocumentIntelligence,
 }
@@ -10,8 +11,26 @@ impl DocumentOcrProvider {
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::LocalRust => "local_rust",
             Self::LocalPython => "local_python",
             Self::AzureDocumentIntelligence => "azure_document_intelligence",
+        }
+    }
+
+    /// Normalize legacy `local_python` identifiers onto the Pure-Rust OCR provider.
+    #[must_use]
+    pub const fn canonical(self) -> Self {
+        match self {
+            Self::LocalRust | Self::LocalPython => Self::LocalRust,
+            Self::AzureDocumentIntelligence => Self::AzureDocumentIntelligence,
+        }
+    }
+
+    #[must_use]
+    pub fn parse_compat(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "azure_document_intelligence" | "azure_doc_intel" => Self::AzureDocumentIntelligence,
+            _ => Self::LocalRust,
         }
     }
 }

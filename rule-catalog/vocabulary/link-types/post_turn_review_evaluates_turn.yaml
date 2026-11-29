@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: post_turn_review_evaluates_turn
+version: 1.0.0
+from_type: PostTurnReview
+to_type: Turn
+cardinality: one_to_one
+forward_role: evaluates_turn
+reverse_role: evaluated_by_post_turn_review
+semantic_traits:
+- evidence
+description: Links a PostTurnReview assurance record to the evaluated Conversation
+  Turn.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:post_turn_review_evaluates_turn@1.0.0
+  content_hash: sha256:f703c9ea430636c4c4136107befafcb8610534b229d9608374fc152357b0a1f6
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

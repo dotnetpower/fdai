@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+name: query.ontology_relationships
+version: 1.0.0
+kind: query
+artifact_digest: sha256:4d909dc39c3935894b5c52a8872edb00a626803a1f6416c86ebef2fbf466f067
+publisher: fdai
+input_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+output_schema:
+  type: object
+read_sets:
+- ontology.declarations
+execution_class: deterministic
+required_role: reader
+purpose_bindings:
+- operations-review
+timeout_seconds: 30
+cpu_millis: 1000
+memory_bytes: 134217728
+max_output_bytes: 262144
+network_allowed: false
+credentials_allowed: false
+execution_authority: false
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: function-type:query.ontology_relationships@1.0.0
+  content_hash: sha256:49ee31b27dbf10faab5ea74155f29e215a8e2a14b4a10405093b41df054150cf
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

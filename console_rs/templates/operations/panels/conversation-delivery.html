@@ -1,0 +1,51 @@
+          <section class="panel-view" data-panel-id="conversation-delivery" data-hub-root="hil-queue" data-panel-title="알림 전송 이력" data-panel-summary="Teams · Slack · Webhook · Email 채널별 전송 상태, 서킷 브레이커 및 재시도 이력" hidden>
+            <section class="split-2to1" aria-label="채널별 전송 비율 및 서킷 브레이커">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">채널별 전송 성공률 · 재시도 · 전송 실패 보관함(DLQ)</h3>
+                    <p class="card-desc" id="delivFilterSummary">채널 버튼을 클릭하면 하단 전송 이력 테이블이 해당 채널로 필터링됩니다.</p>
+                  </div>
+                  <div class="wb-filter-chips" id="delivChannelFilter" role="group" aria-label="전송 채널 필터">
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-deliv-ch="all">전체 채널</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-deliv-ch="Web">Web</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-deliv-ch="Teams">Teams</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-deliv-ch="Slack">Slack</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-deliv-ch="Webhook">Webhook</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-deliv-ch="Email">Email</button>
+                  </div>
+                </div>
+                <div id="delivRatioBars" style="display:grid;gap:10px">
+                  <div class="ops-ratio-row"><strong>Teams Ops</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:99.4%"></div></div><span class="ops-mono">99.4% · 624건</span></div>
+                  <div class="ops-ratio-row"><strong>Slack SRE</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:99.8%"></div></div><span class="ops-mono">99.8% · 412건</span></div>
+                  <div class="ops-ratio-row"><strong>Webhook Pager</strong><div class="ops-meter-track"><div class="ops-meter-fill is-sre" style="width:96.2%"></div></div><span class="ops-mono">96.2% · 186건</span></div>
+                  <div class="ops-ratio-row"><strong>Email Digest</strong><div class="ops-meter-track"><div class="ops-meter-fill" style="width:100%"></div></div><span class="ops-mono">100% · 48건</span></div>
+                </div>
+                <div class="table-wrap">
+                  <table class="cs-table">
+                    <thead><tr><th>전송 ID</th><th>채널</th><th>연계 항목</th><th>상태 · 재시도</th><th>지연</th><th>시각</th></tr></thead>
+                    <tbody id="delivTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="surface-card" aria-label="서킷 브레이커 및 지연 지표">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">채널 서킷 브레이커 · 지연 지표</h3>
+                    <p class="card-desc">조회 전용: 채널 전송 상태와 중복 방지 기록만 확인합니다.</p>
+                  </div>
+                </div>
+                <div id="delivBreakersBody" style="display:grid;gap:8px">
+                  <div class="insp-kv"><span>Teams Ops 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
+                  <div class="insp-kv"><span>Slack SRE 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
+                  <div class="insp-kv"><span>Webhook Pager 브레이커</span><span class="cs-badge tone-sre"><span class="cs-dot"></span>반열림 (재시도 중)</span></div>
+                  <div class="insp-kv"><span>Email SMTP 브레이커</span><span class="cs-badge tone-live"><span class="cs-dot"></span>닫힘 (정상)</span></div>
+                  <div class="insp-kv"><span>p95 전송 지연</span><strong class="ops-mono">310ms</strong></div>
+                  <div class="insp-kv"><span>중복 전송 위험</span><strong class="ops-mono">0건</strong></div>
+                  <div class="insp-kv"><span>전송 실패 보관함(DLQ)</span><strong class="ops-mono">1건</strong></div>
+                </div>
+                <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>Webhook 지연 원인 AI 질의 →</button>
+              </aside>
+            </section>
+          </section>

@@ -1,5 +1,7 @@
 //! Pure-Rust Axum library root for FDAI Console v4 (`fdai-console-v4`).
 
+#![recursion_limit = "256"]
+
 pub mod assets;
 pub mod db;
 pub mod domains;
@@ -8,6 +10,7 @@ pub mod lineage_graph_layout;
 pub mod repos;
 pub mod shell;
 pub mod stencil;
+pub mod template_loader;
 pub mod upstream;
 
 use axum::{
@@ -37,8 +40,12 @@ use crate::upstream::UpstreamClient;
 
 const MAX_GLOBAL_PULSE_STREAMS: usize = 128;
 const MAX_PULSE_TICKS: u64 = 12;
+const MAX_LIVE_PULSE_HISTORY: usize = 600;
+const LIVE_PULSE_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 static GLOBAL_PULSE_SEM: OnceLock<Semaphore> = OnceLock::new();
 static PULSE_CACHE: OnceLock<tokio::sync::RwLock<Option<(Instant, serde_json::Value)>>> = OnceLock::new();
+static LIVE_PULSE_HISTORY: OnceLock<tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>>> =
+    OnceLock::new();
 
 fn global_pulse_semaphore() -> &'static Semaphore {
     GLOBAL_PULSE_SEM.get_or_init(|| Semaphore::new(MAX_GLOBAL_PULSE_STREAMS))
@@ -46,6 +53,99 @@ fn global_pulse_semaphore() -> &'static Semaphore {
 
 fn pulse_cache() -> &'static tokio::sync::RwLock<Option<(Instant, serde_json::Value)>> {
     PULSE_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn live_pulse_history() -> &'static tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>> {
+    LIVE_PULSE_HISTORY.get_or_init(|| tokio::sync::RwLock::new(std::collections::VecDeque::with_capacity(128)))
+}
+
+async fn record_live_pulse_history(payload: &serde_json::Value) {
+    if payload.get("measurement_status").and_then(serde_json::Value::as_str) != Some("measured") {
+        return;
+    }
+    let Some(obs_ms) = payload
+        .get("observed_epoch_ms")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|&v| v > 0)
+    else {
+        return;
+    };
+    let compact = json!({
+        "measurement_status": "measured",
+        "source": payload.get("source").and_then(serde_json::Value::as_str).unwrap_or("postgres-direct"),
+        "observed_epoch_ms": obs_ms,
+        "audit_latest_seq": payload.get("audit_latest_seq").cloned().unwrap_or(serde_json::Value::Null),
+        "audit_total": payload.get("audit_total").cloned().unwrap_or(serde_json::Value::Null),
+        "delta_audit": payload.get("delta_audit").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        "delta_watermark": payload.get("delta_watermark").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        "journal_watermark": payload.get("journal_watermark").cloned().unwrap_or(serde_json::Value::Null),
+        "ontology_resources_total": payload.get("ontology_resources_total").cloned().unwrap_or(serde_json::Value::Null),
+        "azure_resources_total": payload.get("azure_resources_total").cloned().unwrap_or(serde_json::Value::Null),
+        "open_incidents": payload.get("open_incidents").cloned().unwrap_or(serde_json::Value::Null),
+        "hil_pending": payload.get("hil_pending").cloned().unwrap_or(serde_json::Value::Null),
+        "db_latency_ms": payload.get("db_latency_ms").cloned().unwrap_or(serde_json::Value::Null)
+    });
+
+    let mut ring = live_pulse_history().write().await;
+    if let Some(last) = ring.back() {
+        let last_ms = last
+            .get("observed_epoch_ms")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        if (obs_ms - last_ms).abs() < 3_000 {
+            return;
+        }
+    }
+    ring.push_back(compact);
+    let cutoff = obs_ms.saturating_sub(LIVE_PULSE_RETENTION_MS);
+    while ring.len() > MAX_LIVE_PULSE_HISTORY
+        || ring.front().is_some_and(|v| {
+            v.get("observed_epoch_ms")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+                < cutoff
+        })
+    {
+        ring.pop_front();
+    }
+}
+
+/// Returns measured real-time pulse samples recorded in the server ring buffer since `since_epoch_ms`.
+pub async fn recent_live_pulse_samples(since_epoch_ms: i64, max_items: usize) -> Vec<serde_json::Value> {
+    let ring = live_pulse_history().read().await;
+    let filtered: Vec<serde_json::Value> = ring
+        .iter()
+        .filter(|v| {
+            v.get("observed_epoch_ms")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+                >= since_epoch_ms
+        })
+        .cloned()
+        .collect();
+    if filtered.len() > max_items {
+        filtered[filtered.len() - max_items..].to_vec()
+    } else {
+        filtered
+    }
+}
+
+/// Spawns a lightweight background sampler (10s interval) when local PostgreSQL is configured
+/// so measured real-time telemetry flow history survives page reloads and new tabs.
+pub fn spawn_live_pulse_recorder(db: DbHandle) {
+    if !db.is_configured() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut tick: u64 = 0;
+        let mut prev_seq: i64 = 0;
+        let mut prev_wm: i64 = 0;
+        loop {
+            tick = tick.saturating_add(1);
+            let _ = sample_live_pulse_cached(&db, tick, &mut prev_seq, &mut prev_wm).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    });
 }
 
 /// RAII drop guard that tracks active SSE stream leases across all domains.
@@ -69,10 +169,12 @@ impl Drop for SseLeaseDropGuard {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub workspace_root: PathBuf,
     pub operator_url: String,
     pub upstream: UpstreamClient,
     pub db: DbHandle,
     pub active_sse: Arc<AtomicUsize>,
+    pub private_aks_jobs: repos::private_aks_executor::PrivateAksJobRegistry,
     pub brand_dir: PathBuf,
     pub azure_icons_dir: PathBuf,
     pub agent_icons_dir: PathBuf,
@@ -91,13 +193,16 @@ impl AppState {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
+        let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         Self {
+            workspace_root: repo_root,
             operator_url,
             upstream,
             db,
             active_sse: Arc::new(AtomicUsize::new(0)),
+            private_aks_jobs: repos::private_aks_executor::PrivateAksJobRegistry::new(),
             brand_dir,
-            azure_icons_dir: repo_root.join("tools/architecture-diagrams/assets/azure"),
+            azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
         }
@@ -114,13 +219,16 @@ impl AppState {
             let rust_owned = repo_root.join("console_rs/assets/agent-icons");
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
+        let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
         Self {
+            workspace_root: repo_root,
             operator_url,
             upstream,
             db,
             active_sse: Arc::new(AtomicUsize::new(0)),
+            private_aks_jobs: repos::private_aks_executor::PrivateAksJobRegistry::new(),
             brand_dir,
-            azure_icons_dir: repo_root.join("tools/architecture-diagrams/assets/azure"),
+            azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
         }
@@ -445,8 +553,11 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
             "SELECT count(*), count(*) FILTER (WHERE object_type = 'Resource') FROM ontology_resource"
         ),
         db.query_single_readonly(
-            "SELECT watermark, subject_ref, mutation_kind, source_identity \
-             FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 1"
+            "SELECT watermark, subject_ref, mutation_kind, source_identity, \
+             COALESCE(subject_type, ''), \
+             EXTRACT(EPOCH FROM observed_at)::double precision, \
+             to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+             FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 20"
         ),
         db.query_single_readonly(
             "SELECT count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')), count(*) \
@@ -477,10 +588,30 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
         .ok()
         .and_then(|r| r.rows.into_iter().next())
         .unwrap_or_default();
-    let lr = lin_last
-        .ok()
-        .and_then(|r| r.rows.into_iter().next())
-        .unwrap_or_default();
+    let lin_rows = lin_last.ok().map(|r| r.rows).unwrap_or_default();
+    let recent_journal_events: Vec<serde_json::Value> = lin_rows
+        .iter()
+        .rev()
+        .filter_map(|row| {
+            let wm = cell_i64(row, 0)?;
+            let ep_ms = row
+                .get(5)
+                .and_then(|v| v.as_deref())
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|s| (s * 1000.0).round() as i64)
+                .unwrap_or_else(|| i64::try_from(observed_epoch_ms).unwrap_or(0));
+            Some(json!({
+                "watermark": wm,
+                "subject_ref": cell_str(row, 1),
+                "mutation_kind": cell_str(row, 2),
+                "source_identity": cell_str(row, 3),
+                "subject_type": cell_str(row, 4),
+                "observed_epoch_ms": ep_ms,
+                "observed_at": cell_str(row, 6)
+            }))
+        })
+        .collect();
+    let lr = lin_rows.into_iter().next().unwrap_or_default();
     let ir = inc_agg
         .ok()
         .and_then(|r| r.rows.into_iter().next())
@@ -521,10 +652,14 @@ async fn sample_live_pulse(db: &DbHandle, tick: u64, prev_audit_seq: &mut i64, p
         "journal_watermark": journal_watermark,
         "delta_watermark": delta_watermark,
         "latest_lineage": {
+            "watermark": journal_watermark,
             "subject_ref": cell_str(&lr, 1),
             "mutation_kind": cell_str(&lr, 2),
-            "source_identity": cell_str(&lr, 3)
+            "source_identity": cell_str(&lr, 3),
+            "subject_type": cell_str(&lr, 4),
+            "observed_at": cell_str(&lr, 6)
         },
+        "recent_journal_events": recent_journal_events,
         "open_incidents": cell_i64(&ir, 0).unwrap_or(0),
         "total_incidents": cell_i64(&ir, 1).unwrap_or(0),
         "hil_pending": hil_pending
@@ -551,6 +686,7 @@ async fn sample_live_pulse_cached(db: &DbHandle, tick: u64, prev_audit_seq: &mut
     }
     let fresh = sample_live_pulse(db, tick, prev_audit_seq, prev_watermark).await;
     *pulse_cache().write().await = Some((Instant::now(), fresh.clone()));
+    record_live_pulse_history(&fresh).await;
     fresh
 }
 
@@ -643,15 +779,15 @@ mod tests {
     }
 
     #[test]
-    fn all_65_panels_are_registered_without_duplicates() {
+    fn all_68_panels_are_registered_without_duplicates() {
         let ids = domains::all_panel_ids();
-        assert_eq!(ids.len(), 65);
+        assert_eq!(ids.len(), 69);
         let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-        assert_eq!(uniq.len(), 65);
+        assert_eq!(uniq.len(), 69);
     }
 
     #[tokio::test]
-    async fn all_65_clean_canonical_panel_urls_return_200_without_hash() {
+    async fn all_68_clean_canonical_panel_urls_return_200_without_hash() {
         let app = build_router(test_state());
         for pid in domains::all_panel_ids() {
             let path = shell::canonical_panel_path(pid);
@@ -744,6 +880,213 @@ mod tests {
             serde_json::from_slice(&meta_resp.into_body().collect().await?.to_bytes())?;
         assert_eq!(meta["enabled_panels"], 4);
         assert_eq!(meta["stencil"]["active"], true);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let css_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+            .await?;
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        let css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(css.contains(".fdai-heartbeat-indicator"));
+        assert!(css.contains(".fdai-heartbeat-svg"));
+        assert!(css.contains(".fdai-heartbeat-head"));
+        assert!(css.contains(".fdai-heartbeat-trace-scroll"));
+        assert!(css.contains("@keyframes fdaiHeartbeatSweep"));
+        assert!(css.contains(".cs-sr-only"));
+
+        let live_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(live_resp.status(), StatusCode::OK);
+        let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(live_js.contains("createHeartbeatSvg"));
+        assert!(live_js.contains("buildHeartbeatWavePath"));
+        assert!(live_js.contains("recordSseSignal"));
+        assert!(live_js.contains("fdaiHbViewportClip"));
+        assert!(live_js.contains("stepHeartbeatScrollFrame"));
+        assert!(live_js.contains("visibilitychange"));
+        assert!(live_js.contains("fdai-heartbeat-indicator"));
+        assert!(live_js.contains("fdai-heartbeat-head"));
+        assert!(live_js.contains("cs-sr-only"));
+        assert!(live_js.contains("에 갱신되었습니다"));
+        assert!(live_js.contains("초 SSE "));
+        assert!(live_js.contains("window.fdaiTip.refresh"));
+
+        let chat_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-chat-engine.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(chat_resp.status(), StatusCode::OK);
+        let chat_js = String::from_utf8(chat_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(chat_js.contains("recordSseSignal"));
+
+        let shell_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(shell_resp.status(), StatusCode::OK);
+        let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shell_js.contains("refresh: refreshTipForElement"));
+
+        let cmp_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/components").body(Body::empty())?)
+            .await?;
+        assert_eq!(cmp_resp.status(), StatusCode::OK);
+        let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(cmp_html.contains("실시간 심박 연결 표시기 (.fdai-heartbeat-indicator)"));
+        assert!(cmp_html.contains("실시간 · 대기 핑"));
+        assert!(cmp_html.contains("실시간 · 이벤트 강도"));
+        assert!(cmp_html.contains("fdai-heartbeat-head"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let shell_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shell.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(shell_resp.status(), StatusCode::OK);
+        let shell_js = String::from_utf8(shell_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shell_js.contains("const resolvedCurrent = panelFromLocation();"));
+        assert!(shell_js.contains("const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);"));
+        assert!(shell_js.contains("const preserveSearch = Boolean(replace) && Boolean(location.search);"));
+        assert!(shell_js.contains("if (urlStateReset) {"));
+
+        let adv_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-advisor-inline.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(adv_resp.status(), StatusCode::OK);
+        let adv_js = String::from_utf8(adv_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(adv_js.contains("hasAdvisorDeepLinkParams"));
+        assert!(adv_js.contains("fdaiActivateGovernanceRulesRail"));
+        assert!(adv_js.contains("advisor_view"));
+        assert!(adv_js.contains("advSharedOpenInRulesBtn"));
+        assert!(adv_js.contains("if (!recs || host.hidden) return;"));
+        assert!(adv_js.contains(r#"st.pillar = pillar || "all";"#));
+        assert!(adv_js.contains(r#"window.addEventListener("fdai:urlstatechange""#));
+        assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
+        assert!(adv_js.contains(r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#));
+        assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
+
+        let gov_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/governance/rules").body(Body::empty())?)
+            .await?;
+        assert_eq!(gov_resp.status(), StatusCode::OK);
+        let gov_html = String::from_utf8(gov_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(gov_html.contains("adv_pillar: null"));
+        assert!(gov_html.contains("advisor_view: null"));
+
+        let live_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-live.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(live_resp.status(), StatusCode::OK);
+        let live_js = String::from_utf8(live_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(!live_js.contains(r#"href: "/advisor/overview""#));
+        assert!(live_js.contains(r#"href: "/governance/rules?framework=adv-waf""#));
+
+        assert!(shell_js.contains("window.fdaiCodeHighlight"));
+        assert!(shell_js.contains("window.fdaiOpenChatWithPrompt"));
+        assert!(adv_js.contains("adv-drawer-title-block"));
+        assert!(adv_js.contains("adv-inline-confirm"));
+        assert!(adv_js.contains("사전 검증 · Fix PR 초안"));
+        assert!(adv_js.contains("window.fdaiCodeHighlight"));
+
+        let cmp_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/components").body(Body::empty())?)
+            .await?;
+        assert_eq!(cmp_resp.status(), StatusCode::OK);
+        let css_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-shared.css").body(Body::empty())?)
+            .await?;
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        let shared_css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(shared_css.contains(".cs-badge.tone-neutral {"));
+        assert!(shared_css.contains(".cs-inline-code {"));
+        assert!(shared_css.contains(r#"[data-float-inspector="panel"] .cell-mono"#));
+        assert!(shared_css.contains(".insp-card > details.cs-disclosure {"));
+
+        assert!(shell_js.contains("window.fdaiRenderInlineCodeText = fdaiRenderInlineCodeText;"));
+        assert!(shell_js.contains("const head = String(text || \"\").trimStart().slice(0, 4000);"));
+        assert!(shell_js.contains("#\\s*METADATA\\b"));
+
+        let cmp_html = String::from_utf8(cmp_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(cmp_html.contains("공용 코드 블록 · 구문 하이라이트"));
+        assert!(cmp_html.contains("드로어 2단 풀폭 헤더"));
+        assert!(cmp_html.contains("플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let cat_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/fdai-console-i18n-catalog.js")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(cat_resp.status(), StatusCode::OK);
+
+        let i18n_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-i18n.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(i18n_resp.status(), StatusCode::OK);
+        let i18n_js =
+            String::from_utf8(i18n_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(i18n_js.contains("window.fdaiV4I18n"));
+        assert!(i18n_js.contains("fdai:locale-change"));
+        assert!(i18n_js.contains("translateKoToEn"));
+        assert!(!i18n_js.contains(".innerHTML"));
+
+        for path in [
+            "/overview",
+            "/operations",
+            "/agents",
+            "/governance",
+            "/evidence",
+            "/settings",
+            "/labs",
+            "/chat",
+            "/components",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty())?)
+                .await?;
+            assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+            let html = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
+            assert!(
+                html.contains("/assets/fdai-console-i18n.js"),
+                "missing /assets/fdai-console-i18n.js injection on {path}"
+            );
+            assert!(
+                html.contains("data-locale"),
+                "missing early locale bootstrap on {path}"
+            );
+        }
         Ok(())
     }
 }

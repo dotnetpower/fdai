@@ -1,0 +1,39 @@
+# Customer-agnostic Standard Change Catalog (defaults; forks customize via overlay).
+# Every new Standard Change template starts in shadow mode and moves to enforce
+# only through the authoritative promotion registry with zero policy escapes.
+schema_version: "1.0.0"
+catalog_id: "fdai-standard-changes"
+defaults:
+  promotion_mode: "shadow"
+  requires_dry_run: true
+  min_success_score_pct: 90
+  max_risk_tier: "A2"
+  active_incident_hold_enabled: true
+templates:
+  - template_id: "std.tls-cert-rotation"
+    title: "Standard TLS Certificate Rotation"
+    action_type_id: "ops.rotate-tls-cert"
+    max_risk_tier: "A2"
+    promotion_mode: "shadow"
+    min_success_score_pct: 92
+    max_blast_radius_resources: 5
+    rollback_contract_id: "rb.restore-previous-keyvault-secret-version"
+    requires_dry_run: true
+  - template_id: "std.nonprod-autoscale-tuning"
+    title: "Non-Production HPA / Autoscale Threshold Adjustment"
+    action_type_id: "ops.tune-autoscale-bounds"
+    max_risk_tier: "A1"
+    promotion_mode: "shadow"
+    min_success_score_pct: 90
+    max_blast_radius_resources: 3
+    rollback_contract_id: "rb.git-revert-hpa-manifest"
+    requires_dry_run: true
+  - template_id: "std.change-summary-publish"
+    title: "Publish Audited Change Summary"
+    action_type_id: "ops.publish-change-summary"
+    max_risk_tier: "A1"
+    promotion_mode: "shadow"
+    min_success_score_pct: 90
+    max_blast_radius_resources: 1
+    rollback_contract_id: "rb.pr-revert"
+    requires_dry_run: true

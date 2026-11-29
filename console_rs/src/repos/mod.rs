@@ -2,10 +2,14 @@
 
 pub mod advisor;
 pub mod agents;
+pub mod changes;
 pub mod chat;
 pub mod evidence;
+pub mod framework_i18n;
 pub mod governance;
 pub mod labs;
 pub mod operations;
 pub mod overview;
+pub mod private_aks;
+pub mod private_aks_executor;
 pub mod settings;

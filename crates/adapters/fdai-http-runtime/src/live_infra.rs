@@ -2,6 +2,11 @@
 //! background consumer -> Axum SSE broadcast relay with bounded queries and safe fallback.
 
 use fdai_adapter_kafka::{KafkaBrokerConfig, KafkaWireClient};
+use fdai_adapter_postgres::temporal_causal_pg::{
+    build_bitemporal_topology_as_of_sql, build_fetch_causal_edge_evidence_sql,
+    build_tiered_telemetry_window_sql, build_upsert_causal_edge_evidence_sql,
+    build_upsert_preventive_guard_gap_sql, CausalEdgeEvidenceRecord, PreventiveGuardGapRecord,
+};
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -9,11 +14,55 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+use crate::auth::OperatorRole;
 use crate::state_store::{
     is_mandatory_rule_severity, LiveStreamEvent, RuntimeStateStore, StoredRuleActivation,
 };
 
+#[must_use]
+pub fn caller_role_rank<'a>(roles: impl IntoIterator<Item = &'a OperatorRole>) -> u8 {
+    roles
+        .into_iter()
+        .map(|r| match r {
+            OperatorRole::Owner => 4,
+            OperatorRole::Approver => 3,
+            OperatorRole::Contributor => 2,
+            OperatorRole::Reader => 1,
+            OperatorRole::BreakGlass => 1,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[must_use]
+pub fn access_scope_for_rank(rank: u8) -> &'static str {
+    match rank {
+        4.. => "owner",
+        3 => "approver",
+        2 => "contributor",
+        _ => "reader",
+    }
+}
+
 const RULES_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(30);
+const MAX_ONTOLOGY_FILTER_LEN: usize = 128;
+
+fn quote_like_contains(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len() + 4);
+    escaped.push('%');
+    for ch in raw.trim().chars().take(MAX_ONTOLOGY_FILTER_LEN) {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\0' => {}
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('%');
+    pg_quote_literal(&escaped)
+}
 const RULE_ACTIVATIONS_KV_KEY: &str = "operator-state:governance:rule-activations";
 const KAFKA_POLL_INTERVAL: Duration = Duration::from_millis(400);
 const KAFKA_MAX_FETCH_BYTES: i32 = 262_144;
@@ -287,7 +336,7 @@ impl LiveInfraHandle {
                 {
                     "key": "activity",
                     "source": db_source,
-                    "routes": ["/agents/activity", "/detection-coverage", "/background-tasks", "/rules", "/rules/findings-summary", "/ontology/instances/states", "/ontology/instances", "/ontology/graph"],
+                    "routes": ["/agents/activity", "/detection-coverage", "/background-tasks", "/rules", "/rules/findings-summary", "/ontology/instances/states", "/ontology/instances", "/ontology/instances/explore", "/ontology/instances/lineage", "/ontology/graph"],
                     "availability": "available",
                     "configured": true,
                     "reachable": true,
@@ -695,6 +744,71 @@ impl LiveInfraHandle {
         }))
     }
 
+    async fn query_latest_ontology_release_digest(&self, now_iso: &str) -> Option<String> {
+        let sql = "SELECT digest FROM ontology_release ORDER BY created_at DESC LIMIT 1";
+        let res = self.pg_query(sql, now_iso).await?;
+        let d = res.rows.first().map(|r| cell_str(r, 0).trim())?;
+        if d.starts_with("sha256:") && d.len() == 71 {
+            Some(d.to_string())
+        } else {
+            None
+        }
+    }
+
+    fn resolve_ontology_offset(params: &BTreeMap<String, String>) -> usize {
+        if let Some(off) = params
+            .get("offset")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            return off.min(100_000);
+        }
+        if let Some(cur) = params.get("cursor") {
+            let trimmed = cur.trim();
+            let raw = trimmed.strip_prefix("offset:").unwrap_or(trimmed);
+            if let Ok(off) = raw.parse::<usize>() {
+                return off.min(100_000);
+            }
+        }
+        0
+    }
+
+    fn build_ontology_where_sql(
+        search: Option<&str>,
+        resource_type: Option<&str>,
+        subscription: Option<&str>,
+        only_resource_type: bool,
+    ) -> String {
+        let mut conds: Vec<String> = Vec::new();
+        if only_resource_type {
+            conds.push(String::from("object_type = 'Resource'"));
+        }
+        if let Some(rt) = resource_type.map(str::trim).filter(|s| !s.is_empty()) {
+            let bounded: String = rt.chars().take(MAX_ONTOLOGY_FILTER_LEN).collect();
+            let eq = pg_quote_literal(&bounded);
+            let pat = quote_like_contains(&bounded);
+            conds.push(format!(
+                "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
+            ));
+        }
+        if let Some(sub) = subscription.map(str::trim).filter(|s| !s.is_empty()) {
+            let pat = quote_like_contains(sub);
+            conds.push(format!(
+                "(id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'subscription_id','') ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->'properties'->>'subscriptionId','') ILIKE {pat} ESCAPE '\\')"
+            ));
+        }
+        if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
+            let pat = quote_like_contains(q);
+            conds.push(format!(
+                "(id ILIKE {pat} ESCAPE '\\' OR object_type ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name','') ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
+            ));
+        }
+        if conds.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conds.join(" AND "))
+        }
+    }
+
     pub async fn query_ontology_instances_states(
         &self,
         query_str: &str,
@@ -702,24 +816,59 @@ impl LiveInfraHandle {
     ) -> Option<Value> {
         let params = parse_query_params(query_str);
         let summary_only = params.get("summary").map(String::as_str) == Some("count");
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let resource_type = params
+            .get("resource_type")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let subscription = params
+            .get("subscription")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let limit = params
             .get("limit")
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(100)
             .clamp(1, 200);
+        let offset = Self::resolve_ontology_offset(&params);
+        let where_sql = Self::build_ontology_where_sql(
+            search.as_deref(),
+            resource_type.as_deref(),
+            subscription.as_deref(),
+            false,
+        );
 
-        let meta_sql = "SELECT count(*), COALESCE(max(revision), 1), max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) FROM ontology_resource";
-        let meta_res = self.pg_query(meta_sql, now_iso).await?;
+        let meta_sql = format!(
+            "SELECT count(*), COALESCE(max(revision), 1), max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) FROM ontology_resource {where_sql}"
+        );
+        let meta_res = self.pg_query(&meta_sql, now_iso).await?;
         let mrow = meta_res.rows.first()?;
         let total_count = cell_u64(mrow, 0);
         let watermark = cell_u64(mrow, 1).max(1);
         let cutoff = cell_rfc3339(mrow, 2, now_iso);
+        let release_digest = self.query_latest_ontology_release_digest(now_iso).await;
 
         let resources = if summary_only {
             Vec::new()
         } else {
-            self.load_ontology_resource_rows(None, limit, false, now_iso)
+            self.load_ontology_resource_rows(&where_sql, limit, offset, now_iso)
                 .await
+        };
+        let returned_end = (offset as u64).saturating_add(resources.len() as u64);
+        let complete = summary_only || returned_end >= total_count;
+        let next_cursor = if !complete {
+            Some(format!("offset:{returned_end}"))
+        } else {
+            None
+        };
+        let truncation_reason = if !complete {
+            Some("page_limit")
+        } else {
+            None
         };
 
         Some(json!({
@@ -729,14 +878,17 @@ impl LiveInfraHandle {
             "source_kind": "inventory_snapshot_resource",
             "source_generation": format!("pg-live-rev-{watermark}"),
             "ontology_generation": format!("pg-live-rev-{watermark}"),
-            "ontology_manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "ontology_manifest_digest": release_digest,
+            "ontology_release_digest": release_digest,
             "invalidation_watermark": watermark,
             "source_cutoff": cutoff,
             "total_count": total_count,
+            "offset": offset,
+            "limit": limit,
             "resources": resources,
-            "next_cursor": null,
-            "complete": true
+            "next_cursor": next_cursor,
+            "complete": complete,
+            "truncation_reason": truncation_reason
         }))
     }
 
@@ -751,33 +903,67 @@ impl LiveInfraHandle {
             .or_else(|| params.get("q"))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let resource_type = params
+            .get("resource_type")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let subscription = params
+            .get("subscription")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let limit = params
             .get("limit")
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(200)
             .clamp(1, 200);
-        let meta_res = self
-            .pg_query(
-                "SELECT COALESCE(max(revision), 1), max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource'",
-                now_iso,
-            )
-            .await?;
+        let offset = Self::resolve_ontology_offset(&params);
+        let only_resource = resource_type.is_none() && search.is_none();
+        let where_sql = Self::build_ontology_where_sql(
+            search.as_deref(),
+            resource_type.as_deref(),
+            subscription.as_deref(),
+            only_resource,
+        );
+        let meta_sql = format!(
+            "SELECT count(*), COALESCE(max(revision), 1), max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) FROM ontology_resource {where_sql}"
+        );
+        let meta_res = self.pg_query(&meta_sql, now_iso).await?;
         let mrow = meta_res.rows.first()?;
-        let watermark = cell_u64(mrow, 0).max(1);
-        let cutoff = cell_rfc3339(mrow, 1, now_iso);
+        let total_count = cell_u64(mrow, 0);
+        let watermark = cell_u64(mrow, 1).max(1);
+        let cutoff = cell_rfc3339(mrow, 2, now_iso);
+        let release_digest = self.query_latest_ontology_release_digest(now_iso).await;
         let resources = self
-            .load_ontology_resource_rows(search.as_deref(), limit, true, now_iso)
+            .load_ontology_resource_rows(&where_sql, limit, offset, now_iso)
             .await;
+        let returned_end = (offset as u64).saturating_add(resources.len() as u64);
+        let complete = returned_end >= total_count;
+        let next_cursor = if !complete {
+            Some(format!("offset:{returned_end}"))
+        } else {
+            None
+        };
+        let truncation_reason = if !complete {
+            Some("page_limit")
+        } else {
+            None
+        };
 
         Some(json!({
             "schema_version": "1.0.0",
-            "ontology_release_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "ontology_release_digest": release_digest,
             "source_generation": format!("pg-live-rev-{watermark}"),
             "source_cutoff": cutoff,
             "search": search,
+            "resource_type": resource_type,
+            "subscription": subscription,
+            "total_count": total_count,
+            "offset": offset,
+            "limit": limit,
             "resources": resources,
-            "complete": true,
-            "truncation_reason": null,
+            "next_cursor": next_cursor,
+            "complete": complete,
+            "truncation_reason": truncation_reason,
             "execution_authority": false,
             "mutation_authority": false
         }))
@@ -785,28 +971,13 @@ impl LiveInfraHandle {
 
     async fn load_ontology_resource_rows(
         &self,
-        search: Option<&str>,
+        where_sql: &str,
         limit: usize,
-        only_resource_type: bool,
+        offset: usize,
         now_iso: &str,
     ) -> Vec<Value> {
-        let mut conds: Vec<String> = Vec::new();
-        if only_resource_type {
-            conds.push(String::from("object_type = 'Resource'"));
-        }
-        if let Some(q) = search {
-            let pat = pg_quote_literal(&format!("%{q}%"));
-            conds.push(format!(
-                "(id ILIKE {pat} OR COALESCE(properties->>'name','') ILIKE {pat} OR COALESCE(properties->>'type','') ILIKE {pat})"
-            ));
-        }
-        let where_sql = if conds.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conds.join(" AND "))
-        };
         let sql = format!(
-            "SELECT id, object_type, COALESCE(properties->>'type', object_type), properties->>'name', properties->>'location', COALESCE(properties->'properties'->>'resourceGroup', properties->'properties'->>'resource_group'), COALESCE(properties->'properties'->>'status', properties->'properties'->>'provisioningState'), to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM ontology_resource {where_sql} ORDER BY (object_type = 'Resource') DESC, updated_at DESC LIMIT {limit}"
+            "SELECT id, object_type, COALESCE(properties->>'type', object_type), properties->>'name', properties->>'location', COALESCE(properties->'properties'->>'resourceGroup', properties->'properties'->>'resource_group'), COALESCE(properties->'properties'->>'status', properties->'properties'->>'provisioningState'), to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM ontology_resource {where_sql} ORDER BY (object_type = 'Resource') DESC, updated_at DESC LIMIT {limit} OFFSET {offset}"
         );
         let Some(res) = self.pg_query(&sql, now_iso).await else {
             return Vec::new();
@@ -815,7 +986,8 @@ impl LiveInfraHandle {
             .iter()
             .map(|r| {
                 let id = cell_str(r, 0).to_string();
-                let rtype = non_empty_or(cell_str(r, 2), "resource");
+                let obj_type = non_empty_or(cell_str(r, 1), "Resource");
+                let rtype = non_empty_or(cell_str(r, 2), obj_type);
                 let name = opt_non_empty(cell_str(r, 3));
                 let location = opt_non_empty(cell_str(r, 4));
                 let rg = opt_non_empty(cell_str(r, 5));
@@ -823,7 +995,7 @@ impl LiveInfraHandle {
                 let last_seen = cell_rfc3339(r, 7, now_iso);
                 json!({
                     "id": id,
-                    "object_type": "Resource",
+                    "object_type": obj_type,
                     "resource_type": rtype,
                     "name": name,
                     "location": location,
@@ -834,6 +1006,420 @@ impl LiveInfraHandle {
                 })
             })
             .collect()
+    }
+
+    pub async fn query_ontology_instances_explore(
+        &self,
+        query_str: &str,
+        now_iso: &str,
+    ) -> Option<Value> {
+        let params = parse_query_params(query_str);
+        let root_opt = params
+            .get("root")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let depth = params
+            .get("depth")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(2)
+            .clamp(1, 3);
+        let limit = params
+            .get("limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(80)
+            .clamp(1, 200);
+        let root_sql = match root_opt.as_deref() {
+            Some(r) => {
+                let bounded: String = r.chars().take(MAX_ONTOLOGY_FILTER_LEN).collect();
+                let exact = pg_quote_literal(&bounded);
+                let pat = quote_like_contains(&bounded);
+                format!(
+                    "SELECT id, object_type, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), revision \
+                     FROM ontology_resource \
+                     WHERE id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' \
+                     ORDER BY CASE WHEN id = {exact} THEN 0 WHEN COALESCE(properties->>'name','') = {exact} THEN 1 ELSE 2 END \
+                     LIMIT 1"
+                )
+            }
+            None => String::from(
+                "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), r.revision \
+                 FROM ontology_resource r \
+                 LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
+                 WHERE r.object_type = 'Resource' \
+                 GROUP BY r.id, r.object_type, r.properties, r.revision \
+                 ORDER BY count(l.id) DESC, r.updated_at DESC \
+                 LIMIT 1",
+            ),
+        };
+        let root_res = self.pg_query(&root_sql, now_iso).await?;
+        let Some(rrow) = root_res.rows.first() else {
+            return Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "root": null,
+                "depth": depth,
+                "nodes": [],
+                "edges": [],
+                "complete": true
+            }));
+        };
+        let root_id = cell_str(rrow, 0).to_string();
+        let root_q = pg_quote_literal(&root_id);
+        let edge_sql = format!(
+            "WITH RECURSIVE walk(from_id, to_id, link_type, hop, visited) AS ( \
+                 SELECT from_id, to_id, link_type, 1, ARRAY[from_id, to_id]::text[] \
+                 FROM ontology_link \
+                 WHERE from_id = {root_q} OR to_id = {root_q} \
+                 UNION ALL \
+                 SELECT l.from_id, l.to_id, l.link_type, w.hop + 1, \
+                        w.visited || CASE WHEN l.from_id = w.to_id THEN l.to_id ELSE l.from_id END \
+                 FROM ontology_link l \
+                 JOIN walk w ON ( \
+                     (l.from_id = w.to_id AND NOT (l.to_id = ANY(w.visited))) \
+                     OR (l.to_id = w.from_id AND NOT (l.from_id = ANY(w.visited))) \
+                 ) \
+                 WHERE w.hop < {depth} \
+             ) \
+             SELECT from_id, to_id, link_type, min(hop) AS hop \
+             FROM walk \
+             GROUP BY from_id, to_id, link_type \
+             ORDER BY hop ASC, link_type ASC \
+             LIMIT {limit}"
+        );
+        let edges_res = self.pg_query(&edge_sql, now_iso).await;
+        let mut edges: Vec<Value> = Vec::new();
+        let mut node_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        node_ids.insert(root_id.clone());
+        if let Some(er) = edges_res {
+            for row in &er.rows {
+                let from_id = cell_str(row, 0).to_string();
+                let to_id = cell_str(row, 1).to_string();
+                let link_type = cell_str(row, 2).to_string();
+                let hop = cell_u64(row, 3);
+                node_ids.insert(from_id.clone());
+                node_ids.insert(to_id.clone());
+                edges.push(json!({
+                    "from_id": from_id,
+                    "to_id": to_id,
+                    "link_type": link_type,
+                    "hop": hop
+                }));
+            }
+        }
+        let release_digest = self.query_latest_ontology_release_digest(now_iso).await;
+        let bounded_ids: Vec<String> = node_ids.into_iter().take(limit).collect();
+        let mut explore_node_meta: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+        if !bounded_ids.is_empty() {
+            let in_list = bounded_ids
+                .iter()
+                .map(|id| pg_quote_literal(id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let meta_sql = format!(
+                "SELECT id, object_type, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type) \
+                 FROM ontology_resource WHERE id IN ({in_list})"
+            );
+            if let Some(mres) = self.pg_query(&meta_sql, now_iso).await {
+                for row in &mres.rows {
+                    let nid = cell_str(row, 0).to_string();
+                    let ot = non_empty_or(cell_str(row, 1), "Resource").to_string();
+                    let nm = cell_str(row, 2).to_string();
+                    let rt = non_empty_or(cell_str(row, 3), &ot).to_string();
+                    explore_node_meta.insert(nid, (ot, nm, rt));
+                }
+            }
+        }
+        let nodes: Vec<Value> = bounded_ids
+            .into_iter()
+            .map(|nid| {
+                if let Some((ot, nm, rt)) = explore_node_meta.get(&nid) {
+                    json!({
+                        "id": nid,
+                        "is_root": nid == root_id,
+                        "object_type": ot,
+                        "name": nm,
+                        "resource_type": rt
+                    })
+                } else {
+                    json!({
+                        "id": nid,
+                        "is_root": nid == root_id,
+                        "object_type": "Unknown",
+                        "name": nid,
+                        "resource_type": "unknown"
+                    })
+                }
+            })
+            .collect();
+        let truncated = edges.len() >= limit;
+        Some(json!({
+            "schema_version": "1.0.0",
+            "execution_authority": false,
+            "mutation_authority": false,
+            "ontology_release_digest": release_digest,
+            "root": {
+                "id": root_id,
+                "object_type": non_empty_or(cell_str(rrow, 1), "Resource"),
+                "name": cell_str(rrow, 2),
+                "resource_type": cell_str(rrow, 3),
+                "revision": cell_u64(rrow, 4)
+            },
+            "depth": depth,
+            "nodes": nodes,
+            "edges": edges,
+            "complete": !truncated,
+            "truncation_reason": if truncated { Some("edge_limit") } else { None }
+        }))
+    }
+
+    pub async fn query_ontology_instances_lineage(
+        &self,
+        query_str: &str,
+        now_iso: &str,
+    ) -> Option<Value> {
+        let params = parse_query_params(query_str);
+        let target = params
+            .get("resource_id")
+            .or_else(|| params.get("search"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let limit = params
+            .get("limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(50)
+            .clamp(1, 200);
+        let release_digest = self.query_latest_ontology_release_digest(now_iso).await;
+        let Some(rid) = target else {
+            return Some(json!({
+                "schema_version": "1.0.0",
+                "execution_authority": false,
+                "mutation_authority": false,
+                "ontology_release_digest": release_digest,
+                "resource": null,
+                "upstream": [],
+                "downstream": [],
+                "complete": true
+            }));
+        };
+        let rid_q = pg_quote_literal(&rid);
+        let res_sql = format!(
+            "SELECT id, object_type, COALESCE(properties->>'name', id), COALESCE(properties->>'type', object_type), revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+             FROM ontology_resource WHERE id = {rid_q} LIMIT 1"
+        );
+        let res_q = self.pg_query(&res_sql, now_iso).await?;
+        let resource = res_q.rows.first().map(|r| {
+            json!({
+                "id": cell_str(r, 0),
+                "object_type": non_empty_or(cell_str(r, 1), "Resource"),
+                "name": cell_str(r, 2),
+                "resource_type": cell_str(r, 3),
+                "revision": cell_u64(r, 4),
+                "updated_at": cell_rfc3339(r, 5, now_iso)
+            })
+        });
+        let up_sql = format!(
+            "SELECT from_id, link_type, to_id FROM ontology_link WHERE to_id = {rid_q} LIMIT {limit}"
+        );
+        let down_sql = format!(
+            "SELECT from_id, link_type, to_id FROM ontology_link WHERE from_id = {rid_q} LIMIT {limit}"
+        );
+        let up_rows = self
+            .pg_query(&up_sql, now_iso)
+            .await
+            .map(|q| {
+                q.rows
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "from_id": cell_str(r, 0),
+                            "link_type": cell_str(r, 1),
+                            "to_id": cell_str(r, 2)
+                        })
+                    })
+                    .collect::<Vec<Value>>()
+            })
+            .unwrap_or_default();
+        let down_rows = self
+            .pg_query(&down_sql, now_iso)
+            .await
+            .map(|q| {
+                q.rows
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "from_id": cell_str(r, 0),
+                            "link_type": cell_str(r, 1),
+                            "to_id": cell_str(r, 2)
+                        })
+                    })
+                    .collect::<Vec<Value>>()
+            })
+            .unwrap_or_default();
+        let include_audit = params
+            .get("include_audit")
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let audit_events: Vec<Value> = if include_audit {
+            let pat = quote_like_contains(&rid);
+            let audit_sql = format!(
+                "SELECT seq, event_id::text, actor, action_kind, mode, \
+                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                 FROM audit_log \
+                 WHERE entry::text ILIKE {pat} ESCAPE '\\' \
+                 ORDER BY seq DESC LIMIT 25"
+            );
+            self.pg_query(&audit_sql, now_iso)
+                .await
+                .map(|q| {
+                    q.rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "seq": cell_u64(r, 0),
+                                "event_id": cell_str(r, 1),
+                                "actor": cell_str(r, 2),
+                                "action_kind": cell_str(r, 3),
+                                "mode": cell_str(r, 4),
+                                "created_at": cell_rfc3339(r, 5, now_iso)
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let complete = up_rows.len() < limit && down_rows.len() < limit;
+        Some(json!({
+            "schema_version": "1.0.0",
+            "execution_authority": false,
+            "mutation_authority": false,
+            "ontology_release_digest": release_digest,
+            "resource": resource,
+            "upstream": up_rows,
+            "downstream": down_rows,
+            "include_audit": include_audit,
+            "audit_events": audit_events,
+            "complete": complete,
+            "truncation_reason": if complete { None } else { Some("lineage_limit") }
+        }))
+    }
+
+    pub async fn query_bitemporal_causal_topology(
+        &self,
+        subscription_id: &str,
+        as_of_iso: &str,
+        effective_iso: &str,
+        now_iso: &str,
+    ) -> Option<Vec<(String, String, f64, Vec<String>)>> {
+        let sql =
+            build_bitemporal_topology_as_of_sql(subscription_id, as_of_iso, effective_iso).ok()?;
+        let res = self.pg_query(&sql, now_iso).await?;
+        let mut out = Vec::with_capacity(res.rows.len());
+        for r in &res.rows {
+            let from = cell_str(r, 0).to_string();
+            let to = cell_str(r, 2).to_string();
+            let weight = cell_str(r, 3).parse::<f64>().unwrap_or(1.0);
+            let inh: Vec<String> = serde_json::from_str::<Value>(cell_str(r, 4))
+                .ok()
+                .and_then(|v| {
+                    v.as_array().map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                })
+                .unwrap_or_default();
+            if !from.is_empty() && !to.is_empty() && weight.is_finite() {
+                out.push((from, to, weight, inh));
+            }
+        }
+        Some(out)
+    }
+
+    pub async fn query_causal_edge_evidence(
+        &self,
+        subscription_id: &str,
+        now_iso: &str,
+    ) -> Vec<Value> {
+        let Ok(sql) = build_fetch_causal_edge_evidence_sql(subscription_id, 64) else {
+            return Vec::new();
+        };
+        let Some(res) = self.pg_query(&sql, now_iso).await else {
+            return Vec::new();
+        };
+        res.rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "cause_concept": cell_str(r, 0),
+                    "relation_type": cell_str(r, 1),
+                    "effect_concept": cell_str(r, 2),
+                    "evidence_grade": cell_str(r, 3),
+                    "optimal_lag_seconds": cell_u64(r, 4),
+                    "granger_r2_gain": cell_str(r, 5).parse::<f64>().unwrap_or(0.0),
+                    "confounder_controlled": matches!(cell_str(r, 6), "t" | "true"),
+                    "counterfactual_verified": matches!(cell_str(r, 7), "t" | "true"),
+                    "evidence_cutoff": cell_str(r, 8),
+                    "graph_digest": cell_str(r, 9)
+                })
+            })
+            .collect()
+    }
+
+    pub async fn persist_causal_edge_evidence(
+        &self,
+        rec: &CausalEdgeEvidenceRecord,
+        now_iso: &str,
+    ) -> bool {
+        let Ok(sql) = build_upsert_causal_edge_evidence_sql(rec) else {
+            return false;
+        };
+        self.pg_query(&sql, now_iso).await.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn query_tiered_telemetry_series(
+        &self,
+        resource_id: &str,
+        concept: &str,
+        from_iso: &str,
+        cutoff_iso: &str,
+        hot_retention_days: u32,
+        limit: usize,
+        now_iso: &str,
+    ) -> Option<Vec<(i64, f64, String)>> {
+        let sql = build_tiered_telemetry_window_sql(
+            resource_id,
+            concept,
+            from_iso,
+            cutoff_iso,
+            hot_retention_days,
+            limit,
+        )
+        .ok()?;
+        let res = self.pg_query(&sql, now_iso).await?;
+        let mut pts = Vec::with_capacity(res.rows.len());
+        for r in &res.rows {
+            if let (Ok(ts), Ok(val)) = (cell_str(r, 0).parse::<i64>(), cell_str(r, 1).parse::<f64>()) {
+                if val.is_finite() {
+                    pts.push((ts, val, cell_str(r, 3).to_string()));
+                }
+            }
+        }
+        Some(pts)
+    }
+
+    pub async fn upsert_preventive_guard_gap(
+        &self,
+        rec: &PreventiveGuardGapRecord,
+        now_iso: &str,
+    ) -> bool {
+        let Ok(sql) = build_upsert_preventive_guard_gap_sql(rec) else {
+            return false;
+        };
+        self.pg_query(&sql, now_iso).await.is_some()
     }
 
     pub async fn query_ontology_graph(&self, now_iso: &str) -> Option<Value> {

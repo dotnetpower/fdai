@@ -105,14 +105,44 @@
     tbody.replaceChildren(frag);
   }
 
+  const inflightGetMap = new Map();
+  const shortGetCache = new Map();
+  const SHORT_GET_TTL_MS = 1500;
+
   async function fetchJsonSafe(url, opts) {
-    try {
-      const resp = await fetch(url, Object.assign({ headers: { Accept: "application/json" } }, opts || {}));
-      const data = await resp.json().catch(() => null);
-      return { ok: resp.ok, status: resp.status, data };
-    } catch (_err) {
-      return { ok: false, status: 0, data: null };
+    const o = opts || {};
+    const method = String(o.method || "GET").toUpperCase();
+    const cacheable = method === "GET" && !o.fresh && !o.signal;
+    if (cacheable) {
+      const hit = shortGetCache.get(url);
+      if (hit && (Date.now() - hit.ts) < SHORT_GET_TTL_MS) {
+        return hit.res;
+      }
+      if (inflightGetMap.has(url)) {
+        return inflightGetMap.get(url);
+      }
     }
+    const runner = (async () => {
+      try {
+        const resp = await fetch(url, Object.assign({ headers: { Accept: "application/json" } }, o));
+        const data = await resp.json().catch(() => null);
+        const res = { ok: resp.ok, status: resp.status, data };
+        if (cacheable && res.ok) {
+          shortGetCache.set(url, { ts: Date.now(), res });
+          if (shortGetCache.size > 64) {
+            const firstKey = shortGetCache.keys().next().value;
+            if (firstKey) shortGetCache.delete(firstKey);
+          }
+        }
+        return res;
+      } catch (_err) {
+        return { ok: false, status: 0, data: null };
+      } finally {
+        if (cacheable) inflightGetMap.delete(url);
+      }
+    })();
+    if (cacheable) inflightGetMap.set(url, runner);
+    return runner;
   }
 
   async function hydratePanel(panelId, queryParams) {
@@ -185,17 +215,70 @@
 
   const boot = window.__FDAI_V4_BOOTSTRAP__ || {};
 
+  function inferDomainSseSignal(parsed, rawText, frameIndex, lastRaw) {
+    if (frameIndex <= 1) {
+      return { isPing: true, weight: 0.6, count: 1, kind: "snapshot" };
+    }
+    if (typeof rawText === "string" && rawText === lastRaw) {
+      return { isPing: true, weight: 0, count: 0, kind: "keepalive" };
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return { isPing: true, weight: 0, count: 0, kind: "ping" };
+    }
+    const kind = String(parsed.type || parsed.kind || parsed.event || "").toLowerCase();
+    if (kind === "heartbeat" || kind === "keepalive" || kind === "ping") {
+      return { isPing: true, weight: 0, count: 0, kind };
+    }
+    const numDelta = (Number(parsed.delta) || 0)
+      + (Number(parsed.delta_audit) || 0)
+      + (Number(parsed.delta_watermark) || 0);
+    if (
+      parsed.delta != null
+      || parsed.delta_audit != null
+      || parsed.delta_watermark != null
+    ) {
+      const clamped = Math.max(0, Math.min(50, numDelta));
+      return { isPing: true, weight: clamped, count: clamped, kind: kind || "delta" };
+    }
+    if (Array.isArray(parsed.new_events)) {
+      const n = Math.min(20, parsed.new_events.length);
+      return { isPing: true, weight: n, count: n, kind: kind || "events" };
+    }
+    return { isPing: true, weight: 1, count: 1, kind: kind || "frame" };
+  }
+
   function openSseSafe(url, onMessage, onError) {
     if (typeof window.EventSource !== "function") return null;
     try {
       const es = new EventSource(url);
+      let frameIndex = 0;
+      let lastRaw = null;
+      const trackFrameSignal = (ev) => {
+        frameIndex += 1;
+        let parsed = ev.data;
+        try {
+          parsed = JSON.parse(ev.data);
+        } catch (_e) {}
+        const sig = inferDomainSseSignal(parsed, ev.data, frameIndex, lastRaw);
+        lastRaw = ev.data;
+        recordSseSignal({
+          weight: sig.weight,
+          count: sig.count,
+          isPing: sig.isPing,
+          source: String(url || "sse"),
+          kind: sig.kind,
+        });
+        return parsed;
+      };
+      ["snapshot", "tick", "heartbeat"].forEach((evName) => {
+        es.addEventListener(evName, (ev) => {
+          trackFrameSignal(ev);
+        });
+      });
       if (typeof onMessage === "function") {
         es.onmessage = (ev) => {
-          try {
-            onMessage(JSON.parse(ev.data), ev);
-          } catch (_e) {
-            onMessage(ev.data, ev);
-          }
+          const parsed = trackFrameSignal(ev);
+          onMessage(parsed, ev);
         };
       }
       if (typeof onError === "function") {
@@ -288,17 +371,550 @@
 
   let globalPulseEs = null;
   let globalPulsePaused = false;
+  let globalPulseOffline = false;
+  let globalPulseErrorCount = 0;
   let globalLastPulse = null;
   let globalLastPulseRxAt = 0;
+  let globalLastSignalSec = 0;
   let globalAgeTimer = null;
+  let globalBeatTimer = null;
+  let globalWaveRenderQueued = false;
+  let globalWaveLastRenderMs = 0;
+  let globalWaveRafId = 0;
+  let globalWaveLastRafMs = 0;
+  let globalWaveRenderedSec = 0;
+  let globalLastWavePath = "";
   const pulseListeners = new Set();
+
+  const HEARTBEAT_SVG_NS = "http://www.w3.org/2000/svg";
+  const PULSE_WAVE_BUCKETS = 12;
+  const PULSE_WAVE_VB_W = 114;
+  const PULSE_WAVE_VB_H = 28;
+  const PULSE_WAVE_PAD_X = 2;
+  const PULSE_WAVE_MID_Y = 15;
+  const PULSE_WAVE_STEP = (PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2) / PULSE_WAVE_BUCKETS;
+  const PULSE_WAVE_BRIDGE_SEC = 5;
+  const PULSE_WAVE_RAF_MIN_MS = 33;
+  const PULSE_WAVE_STORAGE_KEY = "fdai_v4_live_wave_v1";
+  const pulseWaveMap = new Map();
+
+  const HEARTBEAT_PATHS = {
+    connecting: "M 2 15 Q 29.5 11 57 15 T 112 15",
+    paused: "M 2 15 L 47 15 M 67 15 L 112 15",
+    offline: "M 2 15 L 47 15 M 67 15 L 112 15",
+  };
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function isLiveDataModeActive() {
+    const active = document.querySelector("[data-data-mode].is-active");
+    return !active || active.getAttribute("data-data-mode") === "live";
+  }
+
+  function prunePulseWave(nowSec) {
+    const minSec = nowSec - PULSE_WAVE_BUCKETS - 2;
+    for (const sec of pulseWaveMap.keys()) {
+      if (sec < minSec) pulseWaveMap.delete(sec);
+    }
+  }
+
+  function loadPulseWaveFromSession() {
+    try {
+      const raw = window.sessionStorage && window.sessionStorage.getItem(PULSE_WAVE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const minSec = nowSec - PULSE_WAVE_BUCKETS;
+      for (const item of parsed) {
+        if (!item || typeof item !== "object") continue;
+        const sec = Math.floor(Number(item.sec) || 0);
+        if (sec < minSec || sec > nowSec + 1) continue;
+        pulseWaveMap.set(sec, {
+          sec,
+          connected: Boolean(item.connected),
+          ping: Boolean(item.ping),
+          events: Math.max(0, Number(item.events) || 0),
+          intensity: Math.max(0, Number(item.intensity) || 0),
+        });
+        if (item.connected && sec > globalLastSignalSec) {
+          globalLastSignalSec = sec;
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function savePulseWaveToSession() {
+    try {
+      if (!window.sessionStorage) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      prunePulseWave(nowSec);
+      const rows = Array.from(pulseWaveMap.values())
+        .filter((b) => b.sec >= nowSec - PULSE_WAVE_BUCKETS)
+        .sort((a, b) => a.sec - b.sec)
+        .slice(-PULSE_WAVE_BUCKETS);
+      window.sessionStorage.setItem(PULSE_WAVE_STORAGE_KEY, JSON.stringify(rows));
+    } catch (_e) {}
+  }
+
+  loadPulseWaveFromSession();
+
+  function formatSvgNum(v) {
+    return (Math.round(v * 100) / 100).toString();
+  }
+
+  function triggerBeatFlash(pill, strong) {
+    if (!pill || prefersReducedMotion()) return;
+    pill.classList.add("is-beat");
+    if (strong) {
+      triggerShimmerClass(pill, "fdai-shimmer-pulse", 1150);
+    }
+    if (globalBeatTimer) clearTimeout(globalBeatTimer);
+    globalBeatTimer = setTimeout(() => {
+      pill.classList.remove("is-beat");
+      globalBeatTimer = null;
+    }, strong ? 420 : 280);
+  }
+
+  function markPulseDisconnected(sec) {
+    const s = Math.floor(Number(sec) || Math.floor(Date.now() / 1000));
+    pulseWaveMap.set(s, {
+      sec: s,
+      connected: false,
+      ping: false,
+      events: 0,
+      intensity: 0,
+    });
+    savePulseWaveToSession();
+  }
+
+  function recordSseSignal(opts) {
+    if (globalPulsePaused || !isLiveDataModeActive()) return;
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const weight = Math.max(0, Number(cfg.weight) || 0);
+    const count = Math.max(0, Number(cfg.count != null ? cfg.count : weight) || 0);
+    const isPing = Boolean(cfg.isPing);
+    if (!isPing && weight <= 0 && count <= 0) return;
+
+    prunePulseWave(nowSec);
+    const existing = pulseWaveMap.get(nowSec) || {
+      sec: nowSec,
+      connected: true,
+      ping: false,
+      events: 0,
+      intensity: 0,
+    };
+    existing.connected = true;
+    if (isPing) existing.ping = true;
+    existing.events += count;
+    existing.intensity += weight;
+    pulseWaveMap.set(nowSec, existing);
+    globalLastSignalSec = nowSec;
+    savePulseWaveToSession();
+
+    if (cfg.skipRender) return;
+    const pill = document.getElementById("fdaiGlobalLivePulse");
+    if (!pill || !globalLastPulse || globalLastPulse.measurement_status !== "measured" || globalPulseOffline) {
+      return;
+    }
+    const elapsed = nowMs - globalWaveLastRenderMs;
+    if (elapsed >= 120) {
+      globalWaveLastRenderMs = nowMs;
+      renderGlobalPulsePill();
+      if (weight > 0) triggerBeatFlash(pill, weight >= 1);
+    } else if (!globalWaveRenderQueued) {
+      globalWaveRenderQueued = true;
+      setTimeout(() => {
+        globalWaveRenderQueued = false;
+        globalWaveLastRenderMs = Date.now();
+        renderGlobalPulsePill();
+      }, 120);
+    }
+  }
+
+  function buildHeartbeatWavePath(anchorSec) {
+    const nowSec = Math.floor(Number(anchorSec) || Math.floor(Date.now() / 1000));
+    const startSec = nowSec - (PULSE_WAVE_BUCKETS - 1);
+    const usableW = PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2;
+    const step = usableW / PULSE_WAVE_BUCKETS;
+    const midY = PULSE_WAVE_MID_Y;
+
+    const observedSecs = [];
+    for (let s = startSec - PULSE_WAVE_BRIDGE_SEC; s <= nowSec; s += 1) {
+      const slot = pulseWaveMap.get(s);
+      if (slot && slot.connected) observedSecs.push(s);
+    }
+
+    const isStreamHealthy = Boolean(
+      globalLastPulse && globalLastPulse.measurement_status === "measured" && !globalPulseOffline
+    );
+    const latestObservedSec = observedSecs.length ? observedSecs[observedSecs.length - 1] : 0;
+
+    function isSlotConnected(sec) {
+      const slot = pulseWaveMap.get(sec);
+      if (slot) return Boolean(slot.connected);
+      if (!observedSecs.length) return false;
+      let prev = -1;
+      let next = -1;
+      for (let i = 0; i < observedSecs.length; i += 1) {
+        const obs = observedSecs[i];
+        if (obs < sec) prev = obs;
+        else if (obs > sec) {
+          next = obs;
+          break;
+        }
+      }
+      if (prev >= 0 && next >= 0 && (next - prev) <= PULSE_WAVE_BRIDGE_SEC) {
+        return true;
+      }
+      if (isStreamHealthy && prev >= 0 && (sec - prev) <= PULSE_WAVE_BRIDGE_SEC && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC) {
+        return true;
+      }
+      return false;
+    }
+
+    const slots = [];
+    for (let i = -1; i <= PULSE_WAVE_BUCKETS; i += 1) {
+      const sec = startSec + i;
+      const isFutureLead = i === PULSE_WAVE_BUCKETS;
+      const slot = isFutureLead ? null : pulseWaveMap.get(sec);
+      const connected = isFutureLead
+        ? Boolean(isStreamHealthy && latestObservedSec > 0 && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC)
+        : isSlotConnected(sec);
+      const intensity = slot ? Math.max(0, Number(slot.intensity) || 0) : 0;
+      const events = slot ? Math.max(0, Number(slot.events) || 0) : 0;
+      const ping = Boolean(slot && slot.ping);
+      slots.push({
+        i,
+        sec,
+        inViewport: i >= 0 && i < PULSE_WAVE_BUCKETS,
+        connected,
+        intensity,
+        events,
+        ping,
+        hasBeat: connected && !isFutureLead && (intensity > 0 || ping),
+        x0: PULSE_WAVE_PAD_X + i * step,
+        x1: PULSE_WAVE_PAD_X + (i + 1) * step,
+      });
+    }
+
+    const parts = [];
+    let penDown = false;
+    let cursorX = PULSE_WAVE_PAD_X - step;
+    let hasData = false;
+    let headX = PULSE_WAVE_PAD_X;
+    let headY = midY;
+    let recentEvents = 0;
+    let recentIntensity = 0;
+    let recentPings = 0;
+
+    for (let idx = 0; idx < slots.length; idx += 1) {
+      const s = slots[idx];
+      if (!s.connected) {
+        penDown = false;
+        continue;
+      }
+
+      if (s.inViewport) {
+        hasData = true;
+        if (s.events > 0) recentEvents += s.events;
+        if (s.intensity > 0) recentIntensity += s.intensity;
+        if (s.ping) recentPings += 1;
+      }
+
+      if (!penDown) {
+        parts.push("M " + formatSvgNum(s.x0) + " " + formatSvgNum(midY));
+        cursorX = s.x0;
+        penDown = true;
+      }
+
+      if (s.hasBeat) {
+        const xc = (s.x0 + s.x1) * 0.5;
+        const prevSlot = idx > 0 ? slots[idx - 1] : null;
+        const nextSlot = idx + 1 < slots.length ? slots[idx + 1] : null;
+        const canExpandL = Boolean(prevSlot && prevSlot.connected && !prevSlot.hasBeat);
+        const canExpandR = Boolean(nextSlot && nextSlot.connected && !nextSlot.hasBeat);
+        const halfL = canExpandL ? step * 0.88 : step * 0.48;
+        const halfR = canExpandR ? step * 0.88 : step * 0.48;
+        const minX = Math.max(PULSE_WAVE_PAD_X - step, cursorX);
+        const maxX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X + step, canExpandR ? nextSlot.x1 - step * 0.12 : s.x1);
+        const pStart = Math.max(minX, xc - halfL);
+        const pEnd = Math.max(pStart + 4.5, Math.min(maxX, xc + halfR));
+        const w = pEnd - pStart;
+
+        if (pStart > cursorX + 0.05) {
+          parts.push("L " + formatSvgNum(pStart) + " " + formatSvgNum(midY));
+        }
+
+        const isEvent = s.intensity > 0;
+        const rAmp = isEvent
+          ? Math.min(13.4, 9.8 + 1.65 * Math.log2(1 + s.intensity))
+          : 9.2;
+        const sDip = isEvent
+          ? Math.min(10.4, rAmp * 0.76)
+          : 5.4;
+        const qDip = Math.min(3.6, rAmp * 0.24);
+        const pWave = isEvent ? Math.min(2.2, 1.3 + rAmp * 0.06) : 1.4;
+        const tWave = isEvent ? Math.min(3.2, 1.8 + rAmp * 0.10) : 2.1;
+
+        parts.push(
+          "L " + formatSvgNum(pStart + w * 0.11) + " " + formatSvgNum(midY - pWave),
+          "L " + formatSvgNum(pStart + w * 0.22) + " " + formatSvgNum(midY),
+          "L " + formatSvgNum(pStart + w * 0.34) + " " + formatSvgNum(midY + qDip),
+          "L " + formatSvgNum(pStart + w * 0.48) + " " + formatSvgNum(midY - rAmp),
+          "L " + formatSvgNum(pStart + w * 0.62) + " " + formatSvgNum(midY + sDip),
+          "L " + formatSvgNum(pStart + w * 0.74) + " " + formatSvgNum(midY),
+          "L " + formatSvgNum(pStart + w * 0.87) + " " + formatSvgNum(midY - tWave),
+          "L " + formatSvgNum(pEnd) + " " + formatSvgNum(midY)
+        );
+        cursorX = pEnd;
+        if (s.inViewport) {
+          headX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X, Math.max(s.x1, pEnd));
+        }
+        if (s.x1 > cursorX + 0.05 && !(nextSlot && nextSlot.hasBeat)) {
+          parts.push("L " + formatSvgNum(s.x1) + " " + formatSvgNum(midY));
+          cursorX = s.x1;
+        }
+      } else {
+        const nextSlot = idx + 1 < slots.length ? slots[idx + 1] : null;
+        const targetX = (nextSlot && nextSlot.connected && nextSlot.hasBeat)
+          ? Math.max(cursorX, (nextSlot.x0 + nextSlot.x1) * 0.5 - step * 0.88)
+          : s.x1;
+        if (targetX > cursorX + 0.05) {
+          parts.push("L " + formatSvgNum(targetX) + " " + formatSvgNum(midY));
+          cursorX = targetX;
+        }
+        if (s.inViewport) {
+          headX = Math.min(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X, cursorX);
+        }
+      }
+
+      headY = midY;
+    }
+
+    if (hasData && isStreamHealthy && latestObservedSec > 0 && (nowSec - latestObservedSec) <= PULSE_WAVE_BRIDGE_SEC) {
+      headX = PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X;
+    }
+
+    return {
+      path: parts.join(" "),
+      headX,
+      headY,
+      hasData,
+      recentEvents: Math.round(recentEvents),
+      recentIntensity: Math.round(recentIntensity * 10) / 10,
+      recentPings,
+      lastConnectedSec: latestObservedSec,
+    };
+  }
 
   function formatAgeKo(rxMs) {
     if (!rxMs) return "연결 중";
     const sec = Math.max(0, Math.floor((Date.now() - rxMs) / 1000));
-    if (sec <= 2) return "방금 전";
     if (sec < 60) return sec + "초 전";
-    return Math.floor(sec / 60) + "분 전";
+    const min = Math.floor(sec / 60);
+    const rem = sec % 60;
+    if (min < 60) return rem > 0 ? (min + "분 " + rem + "초 전") : (min + "분 전");
+    return Math.floor(min / 60) + "시간 전";
+  }
+
+  function createHeartbeatSvg() {
+    const svg = document.createElementNS(HEARTBEAT_SVG_NS, "svg");
+    svg.setAttribute("class", "fdai-heartbeat-svg");
+    svg.setAttribute("viewBox", "0 0 " + PULSE_WAVE_VB_W + " " + PULSE_WAVE_VB_H);
+    svg.setAttribute("width", String(PULSE_WAVE_VB_W));
+    svg.setAttribute("height", String(PULSE_WAVE_VB_H));
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+
+    const defs = document.createElementNS(HEARTBEAT_SVG_NS, "defs");
+    const clip = document.createElementNS(HEARTBEAT_SVG_NS, "clipPath");
+    clip.setAttribute("id", "fdaiHbViewportClip");
+    const clipRect = document.createElementNS(HEARTBEAT_SVG_NS, "rect");
+    clipRect.setAttribute("x", String(PULSE_WAVE_PAD_X));
+    clipRect.setAttribute("y", "0");
+    clipRect.setAttribute("width", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2));
+    clipRect.setAttribute("height", String(PULSE_WAVE_VB_H));
+    clip.appendChild(clipRect);
+    defs.appendChild(clip);
+
+    const base = document.createElementNS(HEARTBEAT_SVG_NS, "line");
+    base.setAttribute("class", "fdai-heartbeat-baseline");
+    base.setAttribute("x1", "0");
+    base.setAttribute("y1", String(PULSE_WAVE_MID_Y));
+    base.setAttribute("x2", String(PULSE_WAVE_VB_W));
+    base.setAttribute("y2", String(PULSE_WAVE_MID_Y));
+
+    const traceGroup = document.createElementNS(HEARTBEAT_SVG_NS, "g");
+    traceGroup.setAttribute("class", "fdai-heartbeat-trace-group");
+    traceGroup.setAttribute("clip-path", "url(#fdaiHbViewportClip)");
+
+    const traceScroll = document.createElementNS(HEARTBEAT_SVG_NS, "g");
+    traceScroll.setAttribute("class", "fdai-heartbeat-trace-scroll");
+
+    const traceBg = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    traceBg.setAttribute("class", "fdai-heartbeat-trace-bg");
+    traceBg.setAttribute("pathLength", "100");
+    traceBg.setAttribute("d", HEARTBEAT_PATHS.connecting);
+
+    const trace = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    trace.setAttribute("class", "fdai-heartbeat-trace");
+    trace.setAttribute("pathLength", "100");
+    trace.setAttribute("d", HEARTBEAT_PATHS.connecting);
+
+    traceScroll.append(traceBg, trace);
+    traceGroup.appendChild(traceScroll);
+
+    const headHalo = document.createElementNS(HEARTBEAT_SVG_NS, "circle");
+    headHalo.setAttribute("class", "fdai-heartbeat-head-halo");
+    headHalo.setAttribute("cx", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X));
+    headHalo.setAttribute("cy", String(PULSE_WAVE_MID_Y));
+    headHalo.setAttribute("r", "4");
+    headHalo.setAttribute("hidden", "");
+
+    const head = document.createElementNS(HEARTBEAT_SVG_NS, "circle");
+    head.setAttribute("class", "fdai-heartbeat-head");
+    head.setAttribute("cx", String(PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X));
+    head.setAttribute("cy", String(PULSE_WAVE_MID_Y));
+    head.setAttribute("r", "2.1");
+    head.setAttribute("hidden", "");
+
+    const pauseGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    pauseGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-pause");
+    pauseGlyph.setAttribute("d", "M 53.5 10 L 53.5 20 M 60.5 10 L 60.5 20");
+
+    const offlineGlyph = document.createElementNS(HEARTBEAT_SVG_NS, "path");
+    offlineGlyph.setAttribute("class", "fdai-heartbeat-glyph fdai-heartbeat-glyph-offline");
+    offlineGlyph.setAttribute("d", "M 52.5 10.5 L 61.5 19.5 M 61.5 10.5 L 52.5 19.5");
+
+    svg.append(defs, base, traceGroup, headHalo, head, pauseGlyph, offlineGlyph);
+    svg._hbRefs = { traceBg, trace, traceScroll, head, headHalo };
+    return svg;
+  }
+
+  function getHeartbeatRefs(pill) {
+    if (!pill) return null;
+    if (pill._hbRefs) return pill._hbRefs;
+    const svg = pill.querySelector(".fdai-heartbeat-svg");
+    if (svg && svg._hbRefs) {
+      pill._hbRefs = svg._hbRefs;
+      return pill._hbRefs;
+    }
+    const refs = {
+      traceBg: pill.querySelector(".fdai-heartbeat-trace-bg"),
+      trace: pill.querySelector(".fdai-heartbeat-trace"),
+      traceScroll: pill.querySelector(".fdai-heartbeat-trace-scroll"),
+      head: pill.querySelector(".fdai-heartbeat-head"),
+      headHalo: pill.querySelector(".fdai-heartbeat-head-halo"),
+    };
+    pill._hbRefs = refs;
+    return refs;
+  }
+
+  function stopHeartbeatScrollLoop() {
+    if (globalWaveRafId) {
+      try { window.cancelAnimationFrame(globalWaveRafId); } catch (_e) {}
+      globalWaveRafId = 0;
+    }
+  }
+
+  function canRunSmoothHeartbeatLoop() {
+    if (typeof window.requestAnimationFrame !== "function") return false;
+    if (document.visibilityState === "hidden") return false;
+    if (globalPulsePaused || !isLiveDataModeActive() || prefersReducedMotion()) return false;
+    if (!globalLastPulse || globalLastPulse.measurement_status !== "measured" || globalPulseOffline) return false;
+    return Boolean(document.getElementById("fdaiGlobalLivePulse"));
+  }
+
+  function stepHeartbeatScrollFrame(ts) {
+    globalWaveRafId = 0;
+    if (!canRunSmoothHeartbeatLoop()) return;
+    if (ts - globalWaveLastRafMs >= PULSE_WAVE_RAF_MIN_MS) {
+      globalWaveLastRafMs = ts;
+      const nowMs = Date.now();
+      const nowSec = Math.floor(nowMs / 1000);
+      if (nowSec !== globalWaveRenderedSec) {
+        globalWaveRenderedSec = nowSec;
+        renderGlobalPulsePill(nowSec);
+      }
+      const pill = document.getElementById("fdaiGlobalLivePulse");
+      const refs = getHeartbeatRefs(pill);
+      if (refs && refs.traceScroll) {
+        const frac = (nowMs - nowSec * 1000) / 1000;
+        const dx = -(frac * PULSE_WAVE_STEP);
+        refs.traceScroll.style.transform = "translate3d(" + dx.toFixed(2) + "px,0,0)";
+      }
+    }
+    if (canRunSmoothHeartbeatLoop()) {
+      globalWaveRafId = window.requestAnimationFrame(stepHeartbeatScrollFrame);
+    }
+  }
+
+  function syncHeartbeatScrollLoop() {
+    if (!canRunSmoothHeartbeatLoop()) {
+      stopHeartbeatScrollLoop();
+      return;
+    }
+    if (!globalWaveRafId) {
+      globalWaveLastRafMs = 0;
+      globalWaveRafId = window.requestAnimationFrame(stepHeartbeatScrollFrame);
+    }
+  }
+
+  function setHeartbeatWaveState(pill, state, waveSnapshot) {
+    if (!pill) return;
+    pill.classList.toggle("is-connecting", state === "connecting");
+    pill.classList.toggle("is-paused", state === "paused");
+    pill.classList.toggle("is-offline", state === "offline");
+    pill.dataset.hbState = state;
+    const refs = getHeartbeatRefs(pill);
+    if (!refs) return;
+    const { traceBg, trace, traceScroll, head, headHalo } = refs;
+
+    if (state === "live") {
+      const pathStr = (waveSnapshot && waveSnapshot.path) || "";
+      if (pathStr) globalLastWavePath = pathStr;
+      if (traceBg) traceBg.setAttribute("d", pathStr);
+      if (trace) trace.setAttribute("d", pathStr);
+      if (traceScroll && prefersReducedMotion()) {
+        traceScroll.style.transform = "translate3d(0,0,0)";
+      }
+      const showHead = Boolean(waveSnapshot && waveSnapshot.hasData);
+      for (const dot of [head, headHalo]) {
+        if (!dot) continue;
+        if (showHead) {
+          dot.setAttribute("cx", formatSvgNum(waveSnapshot.headX));
+          dot.setAttribute("cy", formatSvgNum(waveSnapshot.headY));
+          dot.removeAttribute("hidden");
+        } else {
+          dot.setAttribute("hidden", "");
+        }
+      }
+      syncHeartbeatScrollLoop();
+      return;
+    }
+
+    stopHeartbeatScrollLoop();
+    if (head) head.setAttribute("hidden", "");
+    if (headHalo) headHalo.setAttribute("hidden", "");
+    if (traceScroll && state !== "paused") {
+      traceScroll.style.transform = "translate3d(0,0,0)";
+    }
+    const fallbackPath = state === "paused" && globalLastWavePath
+      ? globalLastWavePath
+      : (HEARTBEAT_PATHS[state] || HEARTBEAT_PATHS.connecting);
+    if (traceBg) traceBg.setAttribute("d", fallbackPath);
+    if (trace) trace.setAttribute("d", fallbackPath);
   }
 
   function ensureGlobalPulsePill() {
@@ -309,17 +925,27 @@
     pill = document.createElement("button");
     pill.type = "button";
     pill.id = "fdaiGlobalLivePulse";
-    pill.className = "fdai-live-pulse-pill";
+    pill.className = "fdai-live-pulse-pill fdai-heartbeat-indicator is-connecting";
     pill.setAttribute("aria-live", "polite");
-    pill.setAttribute("data-ut-title", "실시간 PostgreSQL 감지 펄스 (/api/v4/live/pulse)");
-    pill.setAttribute("data-ut-body", "4초 간격으로 감사 원장, 온톨로지 계통 워터마크, 인시던트, 승인 대기열의 변화를 실시간 감지합니다. 클릭 시 일시정지/재개.");
-    pill.setAttribute("data-ut-tone", "live");
-    const dot = document.createElement("span");
-    dot.className = "fdai-live-pulse-dot";
+    pill.setAttribute("aria-pressed", "false");
+    pill.setAttribute("aria-label", "실시간 연결 확인 중");
+    pill.setAttribute("data-ut-title", "실시간 연결 확인 중");
+    pill.setAttribute("data-ut-val", "대기 중");
+    pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.");
+    pill.setAttribute("data-ut-meta", "4초 간격 자동 갱신 · 클릭 시 일시정지");
+    pill.setAttribute("data-ut-tone", "neutral");
+    const svg = createHeartbeatSvg();
+    const deltaDot = document.createElement("span");
+    deltaDot.id = "fdaiGlobalLivePulseDelta";
+    deltaDot.className = "fdai-heartbeat-delta-dot";
+    deltaDot.hidden = true;
     const lbl = document.createElement("span");
     lbl.id = "fdaiGlobalLivePulseLabel";
-    lbl.textContent = "실시간 감지 연결 중";
-    pill.append(dot, lbl);
+    lbl.className = "cs-sr-only";
+    lbl.textContent = "실시간 연결 확인 중";
+    pill.append(svg, deltaDot, lbl);
+    pill.addEventListener("pointerenter", () => renderGlobalPulsePill());
+    pill.addEventListener("focus", () => renderGlobalPulsePill());
     pill.addEventListener("click", () => {
       globalPulsePaused = !globalPulsePaused;
       if (globalPulsePaused) {
@@ -370,9 +996,9 @@
   };
 
   const ACTION_KIND_KO = {
-    "hil.requested": "사람 승인 요청 생성",
-    "hil.approved": "사람 승인 완료",
-    "hil.rejected": "사람 승인 반려",
+    "hil.requested": "담당자 승인 요청 생성",
+    "hil.approved": "담당자 승인 완료",
+    "hil.rejected": "담당자 승인 반려",
     "hil.timeout": "승인 요청 기한 만료",
     "hil.expired": "승인 요청 기한 만료",
     "measurement.control_loop.v1": "운영 제어 루프 관측 완료",
@@ -386,10 +1012,10 @@
     "policy.evaluated": "운영 정책 평가",
     "policy.required": "필수 정책 검증",
     "policy.violation": "운영 정책 위반 감지",
-    "incident.opened": "운영 이상(인시던트) 감지",
-    "incident.detected": "운영 이상(인시던트) 감지",
+    "incident.opened": "운영 이상(장애) 감지",
+    "incident.detected": "운영 이상(장애) 감지",
     "incident.resolved": "운영 이상 해결 완료",
-    "inventory.observed": "리소스 인벤토리 스냅샷 갱신",
+    "inventory.observed": "리소스 인벤토리 목록 갱신",
     "inventory.upsert": "리소스 상태 정보 갱신",
     "security.finding": "보안 취약점·기준선 항목 발견",
     "promotion.approved": "자동화 승격 승인",
@@ -398,20 +1024,20 @@
   };
 
   const ACTOR_KO = {
-    "fdai.measurement": "관측 수집기 (Heimdall)",
-    "fdai.core.hil_resume": "승인 워크플로 (Var)",
-    "fdai.core.control_loop": "제어 루프 엔진 (Odin)",
-    "fdai.core.rca": "원인 분석 엔진 (Mimir)",
+    "fdai.measurement": "상태 모니터링 (Heimdall)",
+    "fdai.core.hil_resume": "승인 관리 (Var)",
+    "fdai.core.control_loop": "운영 제어 (Odin)",
+    "fdai.core.rca": "원인 분석 (Mimir)",
     "fdai.scope-draft.v1": "관리 범위 초안",
-    "fdai.policy": "정책 심의 엔진 (Forseti)",
-    "fdai.forseti": "정책 심의 엔진 (Forseti)",
-    "fdai.executor": "격리 실행기 (Thor)",
-    "fdai.inventory": "인벤토리 수집기 (Huginn)",
-    "fdai.huginn": "인벤토리 수집기 (Huginn)",
-    "fdai.ontology": "온톨로지 저장소 (Muninn)",
-    "fdai.muninn": "온톨로지 저장소 (Muninn)",
-    "fdai.audit": "감사 원장 (Saga)",
-    "fdai.saga": "감사 원장 (Saga)",
+    "fdai.policy": "정책·보안 점검 (Forseti)",
+    "fdai.forseti": "정책·보안 점검 (Forseti)",
+    "fdai.executor": "작업 실행 (Thor)",
+    "fdai.inventory": "자산 수집 (Huginn)",
+    "fdai.huginn": "자산 수집 (Huginn)",
+    "fdai.ontology": "자산 관계 저장소 (Muninn)",
+    "fdai.muninn": "자산 관계 저장소 (Muninn)",
+    "fdai.audit": "운영 이력 관리 (Saga)",
+    "fdai.saga": "운영 이력 관리 (Saga)",
     "fdai.operator": "운영자 서비스",
   };
 
@@ -457,17 +1083,17 @@
   }
 
   const TABLE_NAME_KO = {
-    "audit_log": "감사 원장",
-    "ontology_resource": "온톨로지 리소스 원장",
-    "inventory_observation_journal": "인벤토리 관측 기록",
-    "operator_incident_projection": "인시던트 운영 원장",
-    "conversation_outbound_delivery": "알림 전송 이력 원장",
-    "document_knowledge_source": "운영 지식 문서 원장",
+    "audit_log": "운영 이력",
+    "ontology_resource": "연결된 자산 목록",
+    "inventory_observation_journal": "자산 상태 기록",
+    "operator_incident_projection": "장애 대응 이력",
+    "conversation_outbound_delivery": "알림 전송 이력",
+    "document_knowledge_source": "운영 지식 문서",
   };
 
   function humanizeTableName(raw) {
     const s = String(raw || "").trim();
-    if (!s) return "운영 원장";
+    if (!s) return "운영 이력";
     return TABLE_NAME_KO[s.toLowerCase()] || s;
   }
 
@@ -476,8 +1102,8 @@
     if (!s) return "운영 이벤트 기록";
     const key = s.toLowerCase();
     if (ACTION_KIND_KO[key]) return ACTION_KIND_KO[key];
-    if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "인벤토리 동기화 작업";
-    if (key.startsWith("hil.")) return "사람 승인 절차 이벤트";
+    if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "자산 목록 동기화 작업";
+    if (key.startsWith("hil.")) return "담당자 승인 절차 이벤트";
     if (key.startsWith("measurement.")) return "운영 상태 측정 기록";
     if (key.startsWith("incident.")) return "장애·이상 대응 이벤트";
     if (key.startsWith("security.") || key.startsWith("code_security.")) return "보안 점검 이벤트";
@@ -493,14 +1119,14 @@
     if (!s) return "FDAI 시스템";
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
-    if (key.includes("hil")) return "승인 워크플로 (Var)";
-    if (key.includes("measurement") || key.includes("heimdall")) return "관측 수집기 (Heimdall)";
-    if (key.includes("huginn") || key.includes("inventory")) return "인벤토리 수집기 (Huginn)";
-    if (key.includes("muninn") || key.includes("ontology")) return "온톨로지 저장소 (Muninn)";
-    if (key.includes("forseti") || key.includes("policy")) return "정책 심의 엔진 (Forseti)";
-    if (key.includes("saga") || key.includes("audit")) return "감사 원장 (Saga)";
-    if (key.includes("mimir")) return "규칙 평가기 (Mimir)";
-    if (key.includes("thor") || key.includes("executor")) return "격리 실행기 (Thor)";
+    if (key.includes("hil")) return "승인 관리 (Var)";
+    if (key.includes("measurement") || key.includes("heimdall")) return "상태 모니터링 (Heimdall)";
+    if (key.includes("huginn") || key.includes("inventory")) return "자산 수집 (Huginn)";
+    if (key.includes("muninn") || key.includes("ontology")) return "자산 관계 저장소 (Muninn)";
+    if (key.includes("forseti") || key.includes("policy")) return "정책·보안 점검 (Forseti)";
+    if (key.includes("saga") || key.includes("audit")) return "운영 이력 관리 (Saga)";
+    if (key.includes("mimir")) return "원인 분석 (Mimir)";
+    if (key.includes("thor") || key.includes("executor")) return "작업 실행 (Thor)";
     return s;
   }
 
@@ -529,7 +1155,7 @@
     const targetKo = humanizeResourceType(rawTarget);
     const modeKo = rawMode ? humanizeMode(rawMode) : "";
     const title = rawTarget && targetKo !== "관측 대상"
-      ? `${targetKo} — ${actionKo}`
+      ? `${targetKo}: ${actionKo}`
       : actionKo;
     const description = `${actorKo}에서 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다.${modeKo ? ` 현재 실행 모드는 ${modeKo}입니다.` : ""}`;
     const techRows = [];
@@ -601,6 +1227,301 @@
     return raw ? String(raw) : "미측정";
   }
 
+  function isEnglishLocale() {
+    const p = readBrowserPrefs();
+    if (p.lang === "en" || p.lang === "ko") return p.lang === "en";
+    const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
+    return docLang === "en" || docLang.startsWith("en-");
+  }
+
+  function humanizeCron(raw) {
+    const s = String(raw || "").trim();
+    const en = isEnglishLocale();
+    if (!s) return en ? "Schedule not configured" : "일정 미설정";
+    const parts = s.split(/\s+/);
+    if (parts.length !== 5) return s;
+    const [min, hour, dom, mon, dow] = parts;
+    if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      return en ? "Every minute" : "매분 실행";
+    }
+    if (/^\*\/(\d+)$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      return en ? `Every ${RegExp.$1} min` : `매 ${RegExp.$1}분마다`;
+    }
+    if (/^\d+$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      if (en) return min === "0" ? "Hourly (:00)" : `Hourly (:${String(min).padStart(2, "0")})`;
+      return min === "0" ? "매시간 정각" : `매시간 ${min}분`;
+    }
+    if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
+      const hh = String(Number(hour)).padStart(2, "0");
+      const mm = String(Number(min)).padStart(2, "0");
+      if (dow === "*") return en ? `Daily ${hh}:${mm} (UTC)` : `매일 ${hh}:${mm} (UTC)`;
+      if (dow === "1-5") return en ? `Weekdays ${hh}:${mm} (UTC)` : `평일 ${hh}:${mm} (UTC)`;
+      if (en) {
+        const dowEn = { "0": "Sun", "1": "Mon", "2": "Tue", "3": "Wed", "4": "Thu", "5": "Fri", "6": "Sat", "7": "Sun" };
+        if (dowEn[dow]) return `Weekly ${dowEn[dow]} ${hh}:${mm} (UTC)`;
+      } else {
+        const dowMap = { "0": "일", "1": "월", "2": "화", "3": "수", "4": "목", "5": "금", "6": "토", "7": "일" };
+        if (dowMap[dow]) return `매주 ${dowMap[dow]}요일 ${hh}:${mm} (UTC)`;
+      }
+    }
+    return s;
+  }
+
+  function humanizeShortSubscription(raw) {
+    const s = String(raw || "").trim();
+    const en = isEnglishLocale();
+    if (!s) return en ? "No subscription" : "구독 미지정";
+    const m = s.match(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    if (m) return en ? `Sub ${m[1]}…` : `구독 ${m[1]}…`;
+    if (s.length > 18) return `${s.slice(0, 12)}…`;
+    return s;
+  }
+
+  function cleanParens(raw) {
+    let s = String(raw || "");
+    // Collapse redundant outer parens wrapping inner parens: "(가상 머신 (VM))" -> "가상 머신 (VM)"
+    s = s.replace(/\(([^()]*\([^()]+\)[^()]*)\)/g, "$1");
+    // Ensure consistent spacing before parenthetical English tags: "모의 실행(Shadow)" -> "모의 실행 (Shadow)"
+    s = s.replace(/([가-힣])\(([A-Za-z])/g, "$1 ($2");
+    return s.replace(/\s{2,}/g, " ").trim();
+  }
+
+  function shortResourceId(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    // Collapse long 24+ hex hash chunks in Azure disk/worker names
+    const collapsed = s.replace(/([a-z0-9-]+?)[-_]([0-9a-f]{16,})([_-][a-z0-9-]+)?/gi, (_m, pre, _h, post) => {
+      return `${pre}…${post ? post.replace(/^[_-]/, "") : ""}`;
+    });
+    return collapsed.length > 42 ? `${collapsed.slice(0, 26)}…${collapsed.slice(-10)}` : collapsed;
+  }
+
+  const BROWSER_PREFS_KEY = "fdai-console-browser-prefs";
+  function readBrowserPrefs() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_e) {
+      return {};
+    }
+  }
+  function applyBrowserPrefs(prefs) {
+    const p = prefs || readBrowserPrefs();
+    const root = document.documentElement;
+    if (typeof p.reducedMotion === "boolean") {
+      if (p.reducedMotion) root.setAttribute("data-reduced-motion", "true");
+      else root.removeAttribute("data-reduced-motion");
+    }
+    if (typeof p.lang === "string" && (p.lang === "ko" || p.lang === "en")) {
+      root.lang = p.lang;
+      root.setAttribute("data-locale", p.lang);
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {
+        window.fdaiV4I18n.apply(p.lang);
+      }
+    }
+  }
+  function writeBrowserPrefs(patch) {
+    const next = Object.assign({}, readBrowserPrefs(), patch || {});
+    try { localStorage.setItem(BROWSER_PREFS_KEY, JSON.stringify(next)); } catch (_e) {}
+    applyBrowserPrefs(next);
+    window.dispatchEvent(new CustomEvent("fdai:browser-prefs-change", { detail: next }));
+    return next;
+  }
+  applyBrowserPrefs();
+  window.fdaiV4Prefs = {
+    key: BROWSER_PREFS_KEY,
+    get: readBrowserPrefs,
+    set: writeBrowserPrefs,
+    apply: applyBrowserPrefs,
+  };
+
+  function humanizeObjectType(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "객체";
+    const map = {
+      Resource: "클라우드 리소스",
+      Workload: "워크로드",
+      Subscription: "구독",
+      ResourceGroup: "리소스 그룹",
+      Incident: "장애 인시던트",
+      Alert: "운영 알림",
+      Rule: "운영 규칙",
+      Policy: "거버넌스 정책",
+      Approval: "승인 요청",
+      Authorization: "권한 부여",
+      AuthorizationObject: "권한 부여 객체",
+      AccessGrant: "접근 권한 부여",
+      ConfigurationBaseline: "설정 기준선",
+      ConfigurationDrift: "설정 이탈",
+      AuditEntry: "감사 기록",
+      Workflow: "자동화 워크플로",
+      ActionType: "작업 유형",
+      KnowledgeDocument: "운영 지식 문서",
+      Evidence: "증거 아티팩트",
+    };
+    if (map[s]) return map[s];
+    const clean = s.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ");
+    return map[clean.replace(/\s+/g, "")] || clean;
+  }
+
+  function humanizeLinkType(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "연결";
+    const key = s.toLowerCase().replace(/[\s-]+/g, "_");
+    const map = {
+      belongs_to: "소속됨",
+      contains: "포함",
+      depends_on: "의존",
+      connects_to: "연결됨",
+      routes_to: "트래픽 전달",
+      attached_to: "연결 부착",
+      attests_grant: "권한 검증",
+      based_on: "근거 기반",
+      evaluates: "규칙 평가",
+      governs: "정책 적용",
+      targets: "대상 지정",
+      triggers: "트리거",
+      mitigates: "완화 조치",
+      protected_by: "보안 보호",
+      monitors: "모니터링",
+      ontology_link: "온톨로지 연결",
+    };
+    return map[key] || s.replace(/[_-]+/g, " ");
+  }
+
+  function humanizeWorkflowName(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "자동화 작업";
+    const key = s.toLowerCase().replace(/\.v\d[\w.-]*\.ya?ml$/i, "").replace(/\.ya?ml$/i, "");
+    const map = {
+      "blast-radius-gated-service-restart": "영향 반경 제한 서비스 재시작",
+      "change-risk-gated-scale-in": "변경 위험 심사 축소",
+      "alert-routing-change": "알림 라우팅 변경",
+      "alert-evaluation-change": "알림 평가 기준 변경",
+      "architecture-review": "아키텍처 검토",
+      "chaos-detection-validation": "카오스 탐지 검증",
+      "inventory-snapshot": "인벤토리 스냅샷 수집",
+      "cost-governance-analytics": "비용 거버넌스 분석",
+      "configuration-remediation": "설정 이탈 시정",
+      "certificate-rotation": "인증서 교체",
+      "rollback-rehearsal": "롤백 사전 리허설",
+    };
+    return map[key] || s.replace(/[-_]+/g, " ");
+  }
+
+  const PLAIN_KO_RULES = [
+    [/추가\s*전용\s*감사\s*원장/g, "변경 불가 운영 이력"],
+    [/추가\s*전용\s*원장/g, "변경 불가 운영 이력"],
+    [/감사\s*원장/g, "운영 이력"],
+    [/승인\s*대기함\s*\(HIL\)/g, "승인 대기함"],
+    [/사람\s*승인\s*대기\s*\(HIL\)/g, "담당자 승인 대기"],
+    [/사람\s*승인\s*대기열/g, "담당자 승인 대기열"],
+    [/사람\s*승인\s*대기/g, "담당자 승인 대기"],
+    [/사람\s*승인\s*요청/g, "담당자 승인 요청"],
+    [/사람\s*승인/g, "담당자 승인"],
+    [/\(Var\s+HIL\)/g, "(승인 관리)"],
+    [/승인\s*요청\s*\(HIL-(\d+)\)/g, "승인 요청 #$1"],
+    [/\s*\(HIL\)/g, ""],
+    [/조회\s*전용\s*실측\s*투영/g, "실제 운영 데이터 기준 (읽기 전용)"],
+    [/실시간\s*운영\s*(?:데이터베이스|DB)\s*읽기\s*전용\s*투영/g, "실제 운영 데이터 (읽기 전용)"],
+    [/읽기\s*전용\s*투영/g, "읽기 전용 조회"],
+    [/조회\s*전용\s*투영/g, "읽기 전용 조회"],
+    [/실측\s*투영/g, "실제 운영 데이터"],
+    [/관측\s*사각지대/g, "아직 수집되지 않은 항목"],
+    [/근거\s*성격/g, "데이터 출처 구분"],
+    [/근거\s*기준\s*시각/g, "확인 시각"],
+    [/근거\s*원천\s*교차\s*검증/g, "관련 화면 바로가기"],
+    [/근거\s*원천/g, "관련 데이터 출처"],
+    [/근거\s*및\s*영향/g, "사유 및 영향"],
+    [/근거\s*부족\s*보류/g, "판단 보류 (정보 부족)"],
+    [/부분\s*근거/g, "일부 항목 미수집"],
+    [/전체\s*근거\s*준비됨/g, "전체 항목 수집 완료"],
+    [/근거\s*확정/g, "원인 확인 완료"],
+    [/웹\s*수집\s*아티팩트/g, "웹 수집 자료"],
+    [/보관\s*아티팩트/g, "보관 자료"],
+    [/상태\s*전이/g, "상태 변경 이력"],
+    [/결정론적/g, "규칙 기반"],
+    [/\s+—\s+/g, ": "],
+  ];
+
+  function plainKoreanUiText(raw) {
+    if (raw == null) return "";
+    let out = String(raw);
+    if (!out) return out;
+    if (out.trim() === "—") return out.replace("—", "-");
+    for (let i = 0; i < PLAIN_KO_RULES.length; i += 1) {
+      out = out.replace(PLAIN_KO_RULES[i][0], PLAIN_KO_RULES[i][1]);
+    }
+    if (out.includes("—")) {
+      out = out.replace(/—/g, ": ");
+    }
+    return out;
+  }
+
+  const PLAIN_KO_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA", "INPUT", "NOSCRIPT"]);
+  const PLAIN_KO_ATTRS = ["data-ut-title", "data-ut-body", "aria-label", "title", "placeholder"];
+
+  function applyPlainKoreanDom(root) {
+    if (isEnglishLocale()) return;
+    const target = root || document.body;
+    if (!target || typeof document.createTreeWalker !== "function") return;
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (PLAIN_KO_SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let n;
+    while ((n = walker.nextNode())) {
+      const orig = n.nodeValue;
+      if (!orig || !orig.trim()) continue;
+      const next = plainKoreanUiText(orig);
+      if (next !== orig) n.nodeValue = next;
+    }
+    if (target.nodeType === 1) {
+      const els = target.querySelectorAll
+        ? target.querySelectorAll("[data-ut-title],[data-ut-body],[aria-label],[title],[placeholder]")
+        : [];
+      for (let i = 0; i < els.length; i += 1) {
+        const el = els[i];
+        if (el.closest && el.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) continue;
+        for (let j = 0; j < PLAIN_KO_ATTRS.length; j += 1) {
+          const attr = PLAIN_KO_ATTRS[j];
+          const val = el.getAttribute(attr);
+          if (!val) continue;
+          const next = plainKoreanUiText(val);
+          if (next !== val) el.setAttribute(attr, next);
+        }
+      }
+    }
+    if (document.title && document.title.includes("—")) {
+      document.title = document.title.replace(/\s*—\s*/g, " · ");
+    }
+  }
+
+  let plainKoObserverStarted = false;
+  let plainKoRaf = 0;
+  function bootPlainKoreanDomObserver() {
+    if (plainKoObserverStarted || !document.body) return;
+    plainKoObserverStarted = true;
+    applyPlainKoreanDom(document.body);
+    if (typeof MutationObserver === "function") {
+      const obs = new MutationObserver(() => {
+        if (isEnglishLocale() || plainKoRaf) return;
+        plainKoRaf = window.requestAnimationFrame(() => {
+          plainKoRaf = 0;
+          applyPlainKoreanDom(document.body);
+        });
+      });
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
   window.fdaiV4Humanize = {
     resourceType: humanizeResourceType,
     action: humanizeAction,
@@ -613,55 +1534,132 @@
     timestamp: humanizeTimestamp,
     localClock: humanizeLocalClock,
     eventSummary: humanizeEventSummary,
+    cron: humanizeCron,
+    shortSubscription: humanizeShortSubscription,
+    cleanParens,
+    shortResourceId,
+    objectType: humanizeObjectType,
+    linkType: humanizeLinkType,
+    workflowName: humanizeWorkflowName,
+    plainKo: plainKoreanUiText,
+    applyPlainKoDom: applyPlainKoreanDom,
   };
 
-  function renderGlobalPulsePill() {
+  function renderGlobalPulsePill(explicitSec) {
     const pill = ensureGlobalPulsePill();
     if (!pill) return;
     const lbl = document.getElementById("fdaiGlobalLivePulseLabel");
+    const deltaDot = document.getElementById("fdaiGlobalLivePulseDelta");
+    const refreshTip = () => {
+      if (window.fdaiTip && typeof window.fdaiTip.refresh === "function") {
+        window.fdaiTip.refresh(pill);
+      }
+    };
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
     };
     if (!isLive()) {
+      stopHeartbeatScrollLoop();
       pill.hidden = true;
       return;
     }
     pill.hidden = false;
-    pill.classList.toggle("is-paused", globalPulsePaused);
+    pill.setAttribute("aria-pressed", String(globalPulsePaused));
     if (globalPulsePaused) {
-      if (lbl) lbl.textContent = "실시간 동기화 일시정지";
+      setHeartbeatWaveState(pill, "paused");
+      if (deltaDot) deltaDot.hidden = true;
+      const pausedAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 마지막 갱신") : "일시정지";
+      const sr = "실시간 동기화 일시정지 · " + pausedAge;
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 동기화 일시정지");
+      pill.setAttribute("data-ut-val", pausedAge);
+      pill.setAttribute(
+        "data-ut-body",
+        globalLastPulseRxAt
+          ? (formatAgeKo(globalLastPulseRxAt) + "에 마지막으로 갱신되었습니다. 클릭하면 실시간 동기화를 재개합니다.")
+          : "실시간 감지가 일시정지되었습니다. 클릭하면 실시간 동기화를 재개합니다."
+      );
+      pill.setAttribute("data-ut-meta", "클릭 시 실시간 동기화 재개");
+      pill.setAttribute("data-ut-tone", "neutral");
+      refreshTip();
       return;
     }
     if (!globalLastPulse) {
-      pill.classList.remove("is-offline");
-      if (lbl) lbl.textContent = "실시간 연결 확인 중";
+      setHeartbeatWaveState(pill, "connecting");
+      if (deltaDot) deltaDot.hidden = true;
+      const sr = "실시간 연결 확인 중";
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 연결 확인 중");
+      pill.setAttribute("data-ut-val", "대기 중");
+      pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.");
+      pill.setAttribute("data-ut-meta", "4초 간격 자동 갱신 · 클릭 시 일시정지");
+      pill.setAttribute("data-ut-tone", "neutral");
+      refreshTip();
       return;
     }
-    const measured = globalLastPulse.measurement_status === "measured";
-    pill.classList.toggle("is-offline", !measured);
+    const measured = globalLastPulse.measurement_status === "measured" && !globalPulseOffline;
     if (!measured) {
-      if (lbl) lbl.textContent = "실시간 미연결";
+      setHeartbeatWaveState(pill, "offline");
+      if (deltaDot) deltaDot.hidden = true;
+      const offAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 확인") : "미연결";
+      const sr = "실시간 미연결 · " + offAge;
+      if (lbl) lbl.textContent = sr;
+      pill.setAttribute("aria-label", sr);
+      pill.setAttribute("data-ut-title", "실시간 미연결");
+      pill.setAttribute("data-ut-val", offAge);
+      pill.setAttribute(
+        "data-ut-body",
+        "실시간 운영 원장 연결이 응답하지 않습니다. 연결 상태를 점검하거나 다시 시도해 주세요."
+      );
+      pill.setAttribute("data-ut-meta", "클릭 시 일시정지/재개");
+      pill.setAttribute("data-ut-tone", "sre");
+      refreshTip();
       return;
     }
+    const anchorSec = prefersReducedMotion() && globalLastSignalSec
+      ? globalLastSignalSec
+      : (explicitSec || Math.floor(Date.now() / 1000));
+    globalWaveRenderedSec = anchorSec;
+    const wave = buildHeartbeatWavePath(anchorSec);
+    setHeartbeatWaveState(pill, "live", wave);
     const seq = globalLastPulse.audit_latest_seq || 0;
     const age = formatAgeKo(globalLastPulseRxAt);
-    const delta = globalLastPulse.delta_audit || 0;
+    const deltaAudit = Math.max(0, Number(globalLastPulse.delta_audit) || 0);
+    const deltaWm = Math.max(0, Number(globalLastPulse.delta_watermark) || 0);
+    const delta = deltaAudit + deltaWm;
+    if (deltaDot) deltaDot.hidden = !(delta > 0 || wave.recentEvents > 0);
     const deltaTxt = delta > 0 ? (" · 새 기록 +" + delta + "건") : "";
-    if (lbl) lbl.textContent = "실시간 연결됨" + deltaTxt + " · " + age;
+    const recentSseTxt = wave.recentEvents > 0
+      ? (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE " + wave.recentEvents.toLocaleString() + "건")
+      : (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE 0건(연결 핑 정상)");
+    const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt + recentSseTxt;
+    const srOut =
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(sr)
+        : sr;
+    if (lbl) lbl.textContent = srOut;
+    pill.setAttribute("aria-label", srOut);
     const lat = globalLastPulse.db_latency_ms != null ? (globalLastPulse.db_latency_ms + "ms") : "—";
     const resTotal = globalLastPulse.ontology_resources_total != null ? Number(globalLastPulse.ontology_resources_total).toLocaleString() : "—";
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";
-    pill.setAttribute("data-ut-title", "실시간 운영 원장 동기화 상태");
+    pill.setAttribute("data-ut-title", "실시간 연결됨");
+    pill.setAttribute("data-ut-val", age + " 갱신");
     pill.setAttribute(
       "data-ut-body",
-      "관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo + " (기술 정보: 원장 #" + seq + ", DB 응답 " + lat + " · 클릭 시 일시정지/재개)"
+      age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
     );
+    pill.setAttribute("data-ut-meta", "원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개");
+    pill.setAttribute("data-ut-tone", "live");
+    refreshTip();
   }
 
   function stopGlobalLivePulse() {
+    stopHeartbeatScrollLoop();
     if (globalPulseEs) {
       try { globalPulseEs.close(); } catch (_e) {}
       globalPulseEs = null;
@@ -669,6 +1667,10 @@
     if (globalAgeTimer) {
       clearInterval(globalAgeTimer);
       globalAgeTimer = null;
+    }
+    if (globalBeatTimer) {
+      clearTimeout(globalBeatTimer);
+      globalBeatTimer = null;
     }
   }
 
@@ -692,12 +1694,28 @@
           const payload = JSON.parse(ev.data);
           globalLastPulse = payload;
           globalLastPulseRxAt = Date.now();
+          globalPulseErrorCount = 0;
+          globalPulseOffline = false;
+          const isMeasured = payload && payload.measurement_status === "measured";
+          const deltaAudit = Math.max(0, Number(payload && payload.delta_audit) || 0);
+          const deltaWm = Math.max(0, Number(payload && payload.delta_watermark) || 0);
+          const deltaTotal = deltaAudit + deltaWm;
+          if (isMeasured) {
+            recordSseSignal({
+              weight: deltaTotal,
+              count: deltaTotal,
+              isPing: true,
+              source: "global-pulse",
+              kind: "pulse",
+              skipRender: true,
+            });
+          } else {
+            markPulseDisconnected(Math.floor(Date.now() / 1000));
+          }
           renderGlobalPulsePill();
           const pill = document.getElementById("fdaiGlobalLivePulse");
-          if (pill) {
-            pill.classList.add("is-beat");
-            triggerShimmerClass(pill, "fdai-shimmer-pulse", 1150);
-            setTimeout(() => { pill.classList.remove("is-beat"); }, 360);
+          if (pill && isMeasured) {
+            triggerBeatFlash(pill, deltaTotal > 0);
           }
           window.dispatchEvent(new CustomEvent("fdai:live-pulse", { detail: payload }));
           for (const cb of pulseListeners) {
@@ -706,11 +1724,20 @@
         } catch (_parseErr) {}
       });
       es.onerror = () => {
+        globalPulseErrorCount += 1;
+        if (es.readyState === EventSource.CLOSED || globalPulseErrorCount >= 2) {
+          globalPulseOffline = true;
+          markPulseDisconnected(Math.floor(Date.now() / 1000));
+        }
         renderGlobalPulsePill();
       };
       globalPulseEs = es;
       if (!globalAgeTimer) {
-        globalAgeTimer = setInterval(renderGlobalPulsePill, 1000);
+        globalAgeTimer = setInterval(() => {
+          if (globalWaveRafId) return;
+          if (document.visibilityState === "hidden") return;
+          renderGlobalPulsePill();
+        }, 1000);
       }
     } catch (_err) {}
   }
@@ -782,7 +1809,7 @@
     { id: "s27", priority: "info", badge: "이벤트 버스", tone: "auto", text: "권한이 수반되는 에이전트 협업은 직접 함수 호출 없이 스키마 검증된 이벤트 버스 pub/sub으로만 전달됩니다.", href: "/agents/agent-activity", linkText: "에이전트 활동" },
     { id: "s28", priority: "info", badge: "운영 성과", tone: "live", text: "자동 처리율·평균 인지 시간·안전 준수 추이는 운영 성과 화면에서 기간별로 비교할 수 있습니다.", href: "/overview/operating-outcomes", linkText: "운영 성과" },
     { id: "s29", priority: "info", badge: "영역별 현황", tone: "auto", text: "복원력(SRE)·변경 안전·비용 거버넌스·보안 4개 영역의 통합 상태는 영역별 현황에서 한눈에 확인할 수 있습니다.", href: "/overview/verticals", linkText: "영역별 현황" },
-    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권고사항을 어드바이저 허브에서 검토하세요.", href: "/advisor/overview", linkText: "어드바이저" },
+    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권고사항을 어드바이저 허브에서 검토하세요.", href: "/governance/rules?framework=adv-waf", linkText: "어드바이저" },
     { id: "s31", priority: "info", badge: "규칙 카탈로그", tone: "auto", text: "모든 정책 규칙은 조건·위험 등급·롤백 경로와 함께 버전 관리되며 규칙 카탈로그에서 즉시 조회할 수 있습니다.", href: "/governance/rules", linkText: "규칙 카탈로그" },
     { id: "s32", priority: "info", badge: "아키텍처 맵", tone: "auto", text: "서비스 간 의존 관계와 네트워크·데이터 계층 토폴로지는 아키텍처 맵에서 확대·탐색할 수 있습니다.", href: "/governance/architecture", linkText: "아키텍처 맵" },
     { id: "s33", priority: "info", badge: "스코프 경계", tone: "sec", text: "허용된 구독·리소스 그룹 경계 밖의 리소스는 읽기·변경 대상에서 자동 차단됩니다.", href: "/governance/scope", linkText: "스코프 설정" },
@@ -1419,13 +2446,25 @@
       hydrateGlobalSubscriptionSelects().catch(() => {});
       startGlobalLivePulse();
     });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        stopHeartbeatScrollLoop();
+      } else {
+        renderGlobalPulsePill();
+        syncHeartbeatScrollLoop();
+      }
+    });
     window.addEventListener("beforeunload", stopGlobalLivePulse);
     window.addEventListener("pagehide", stopGlobalLivePulse);
   }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", bootGlobalLiveSubscriptions);
+    document.addEventListener("DOMContentLoaded", () => {
+      bootGlobalLiveSubscriptions();
+      bootPlainKoreanDomObserver();
+    });
   } else {
     bootGlobalLiveSubscriptions();
+    bootPlainKoreanDomObserver();
   }
 
   window.fdaiV4Live = {
@@ -1439,6 +2478,8 @@
     hydratePanel,
     hydrateGlobalSubscriptionSelects,
     onPulse,
+    recordSseSignal,
+    getPulseWaveSnapshot: () => buildHeartbeatWavePath(Math.floor(Date.now() / 1000)),
     getLastPulse: () => globalLastPulse,
     isPulsePaused: () => globalPulsePaused,
     renderSafeTableRows,

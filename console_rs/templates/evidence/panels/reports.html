@@ -1,0 +1,183 @@
+<section class="panel-view" data-panel-id="reports" data-hub-root="reports" data-panel-title="운영 보고서" data-panel-summary="기간·구독별 운영 보고서 목록, 실시간 문서 미리보기 및 PDF·파일 내보내기" hidden>
+  <section class="wb-3pane ev-wb-reports" id="evReportsWb" aria-label="운영 보고서 목록 및 실시간 미리보기">
+    <div class="wb-col-list">
+      <div class="wb-list-head">
+        <strong id="evRepLibTitle">보고서 라이브러리</strong>
+        <div class="search-wrap" style="width:100%">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" style="width:100%" id="evRepSearch" placeholder="보고서 이름, 유형 검색..." aria-label="운영 보고서 검색">
+        </div>
+        <div class="ev-filter-row">
+          <span id="evRepCount">보고서 불러오는 중...</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRepSearchClear" data-ut-title="보고서 검색어 초기화" data-ut-body="보고서 라이브러리 검색어 및 필터를 지우고 전체 목록을 표시합니다." data-ut-tone="neutral" hidden>검색 지우기</button>
+        </div>
+      </div>
+      <div class="wb-list-body" id="evRepList"></div>
+    </div>
+
+    <div class="wb-col-center">
+      <div class="ev-print-banner" id="evRepPrintBanner" aria-hidden="true">
+        <strong>FDAI 클라우드 운영 현황 보고서</strong>
+        <span id="evRepPrintBannerMeta">실제 운영 데이터 기준 (읽기 전용)</span>
+      </div>
+      <div class="wb-center-head ev-rep-masthead" id="evRepCenterHead">
+        <div class="ev-rep-masthead-copy">
+          <div class="ev-rep-masthead-kicker">
+            <span class="cs-badge tone-neutral" id="evRepCatBadge">종합 운영 요약</span>
+            <span class="cs-badge tone-neutral" id="evRepAvailBadge"><span class="cs-dot"></span>데이터 불러오는 중</span>
+          </div>
+          <h3 class="wb-center-title ev-rep-hero-title" id="evRepTitle"></h3>
+          <p class="wb-center-sub ev-rep-hero-sub" id="evRepSub"></p>
+        </div>
+        <div class="ev-rep-head-toolbar">
+          <div class="ev-rep-head-controls">
+            <select class="cs-select" id="evRepWindow" aria-label="보고서 기간 선택" style="height:34px;font-size:13px">
+              <option value="7d">기간: 최근 7일 (실측)</option>
+              <option value="30d">기간: 최근 30일 (실측)</option>
+              <option value="90d">기간: 최근 90일 (실측)</option>
+            </select>
+            <select class="cs-select" id="evRepScope" aria-label="보고서 구독 범위 선택" style="height:34px;font-size:13px">
+              <option value="all">범위: 전체 연결 범위 (불러오는 중...)</option>
+            </select>
+          </div>
+          <div class="ev-rep-head-actions">
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF 저장</button>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdf" aria-label="보고서 PDF 파일 즉시 다운로드" data-ut-title="운영 보고서 PDF 즉시 다운로드" data-ut-body="표지·핵심 요약·차트·무결성 확인 코드가 포함된 운영 보고서 PDF를 로컬에 즉시 저장합니다. (기존 기록 미변경)" data-ut-tone="auto">PDF 빠른 다운로드</button>
+            <div class="cs-action-menu" id="evRepExportMenu">
+              <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" aria-label="보고서 추가 내보내기 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop" data-ut-title="보고서 추가 내보내기" data-ut-body="JSON·Markdown 파일 저장 또는 문서 확인 코드(SHA-256)·고유 링크를 복사합니다. (읽기 전용)" data-ut-tone="neutral">내보내기 ▾</button>
+              <div class="cs-action-menu-pop" id="evRepExportMenuPop" role="menu" aria-label="보고서 내보내기 옵션" hidden>
+                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson">JSON 파일 내보내기</button>
+                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd">Markdown 내보내기</button>
+                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash">문서 확인 코드(SHA-256) 복사</button>
+                <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink">보고서 고유 링크 복사</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wb-center-body ev-rep-doc-body">
+        <div class="cs-subpanel ev-rep-section" id="evRepExecBriefCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">01</span>
+            <span class="insp-title ev-rep-sec-title">핵심 분석 요약</span>
+            <span class="ev-rep-sec-hint">실제 수집 데이터 기준</span>
+          </div>
+          <p class="ev-scope-qualifier" id="evRepScopeNote"></p>
+          <ol class="ev-exec-list" id="evRepExecList"></ol>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepScorecardsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">02</span>
+            <span class="insp-title ev-rep-sec-title">4대 운영 영역 현황</span>
+            <span class="ev-rep-sec-hint">안정성 · 변경 안전 · 보안 · 자산</span>
+          </div>
+          <div class="ev-exec-scorecards" id="evRepScorecards"></div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepChartsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">03</span>
+            <span class="insp-title ev-rep-sec-title">시각화 분석</span>
+            <span class="ev-rep-sec-hint">통제 비중 · 자산 분포 · 리스크 · 점검 완료율</span>
+          </div>
+          <div class="ev-exec-charts" id="evRepCharts"></div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepDecisionsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">04</span>
+            <span class="insp-title ev-rep-sec-title">주요 승인 대기 · 검토 요청 사항</span>
+            <span class="ev-rep-sec-hint">우선순위 순</span>
+          </div>
+          <div class="table-wrap" style="border:0">
+            <table class="cs-table ev-rep-table" aria-label="주요 승인 대기 및 검토 요청 표">
+              <colgroup>
+                <col style="width:14%">
+                <col style="width:30%">
+                <col style="width:34%">
+                <col style="width:22%">
+              </colgroup>
+              <thead>
+                <tr><th>구분</th><th>결정 · 검토 사항</th><th>사유 및 영향</th><th>담당 · 기한</th></tr>
+              </thead>
+              <tbody id="evRepDecisions"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepMetricsCard">
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">02</span>
+            <span class="insp-title ev-rep-sec-title">핵심 수집 지표</span>
+            <span class="cs-badge tone-neutral" id="evRepAvailBadgeFallback" hidden><span class="cs-dot"></span>데이터 불러오는 중</span>
+          </div>
+          <div class="ev-report-metrics" id="evRepMetrics"></div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section">
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">05</span>
+            <span class="insp-title ev-rep-sec-title">영역별 상세 점검 결과</span>
+            <span class="ev-rep-sec-hint">컬럼 클릭 정렬 지원</span>
+          </div>
+          <div class="table-wrap" style="border:0">
+            <table class="cs-table ev-rep-table" id="evRepTableEl" data-sortable="true" aria-label="보고서 점검 항목 표">
+              <colgroup>
+                <col style="width:28%">
+                <col style="width:18%">
+                <col style="width:32%">
+                <col style="width:22%">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col" data-sort-key="item" aria-sort="none" tabindex="0">항목</th>
+                  <th scope="col" data-sort-key="owner" aria-sort="none" tabindex="0">담당</th>
+                  <th scope="col" data-sort-key="result" aria-sort="none" tabindex="0">결과</th>
+                  <th scope="col" data-sort-key="asOf" aria-sort="none" tabindex="0">확인 시각</th>
+                </tr>
+              </thead>
+              <tbody id="evRepTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepBlindSpotsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">06</span>
+            <span class="insp-title ev-rep-sec-title">아직 수집되지 않은 항목 및 보완 안내</span>
+            <span class="ev-rep-sec-hint">미수집 값은 0으로 표시하지 않음</span>
+          </div>
+          <div class="ev-blindspots" id="evRepBlindSpots"></div>
+        </div>
+
+        <div class="cs-subpanel" id="evRepCrossLinks" role="region" aria-label="관련 화면 바로가기">
+          <div class="insp-title">관련 화면 바로가기 · 상세 확인</div>
+          <div class="ev-cross-links-row">
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepToAudit" data-ut-title="운영 이력에서 자세히 보기" data-ut-body="보고서 집계 출처인 변경 불가 운영 이력 화면으로 이동합니다. (읽기 전용)" data-ut-tone="auto">운영 이력에서 확인 →</button>
+            <a class="cs-btn cs-btn-sm" href="/operations/hil-queue" data-ut-title="승인 대기함 이동" data-ut-body="보고서에 포함된 담당자 승인 대기 요청 목록으로 이동합니다." data-ut-tone="human">승인 대기함 →</a>
+            <a class="cs-btn cs-btn-sm" href="/operations/incidents" data-ut-title="장애 대응 현황 이동" data-ut-body="진행 중 및 최근 장애 대응 화면으로 이동합니다." data-ut-tone="sre">장애 대응 현황 →</a>
+            <a class="cs-btn cs-btn-sm" href="/governance/ontology" data-ut-title="자산 관계도 이동" data-ut-body="연결된 클라우드 자산과 의존성 관계도를 조회합니다. (읽기 전용)" data-ut-tone="neutral">자산 관계도 →</a>
+            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-ut-title="AI에게 보고서 핵심 질문" data-ut-body="선택한 운영 보고서의 기간·범위·핵심 리스크 질문을 AI 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 보고서 핵심 질문하기</button>
+          </div>
+        </div>
+
+        <details class="drawer-tech-details" id="evRepTechDetails">
+          <summary><span>기술 상세 · 문서 위변조 확인 코드 및 출처별 연결 상태</span><span class="drawer-tech-hint" id="evRepSourceCount">0개 출처</span></summary>
+          <div class="drawer-tech-list">
+            <div class="ev-hash-row">
+              <span><strong>문서 위변조 확인 코드 (SHA-256)</strong></span>
+              <code id="evRepHashVal">계산 중...</code>
+            </div>
+            <div class="drawer-tech-row"><span>데이터 출처 구분</span><code id="evRepProvKind"></code></div>
+            <div class="drawer-tech-row"><span>상태 변경 권한</span><code>없음 (읽기 전용 조회만 표시)</code></div>
+            <div id="evRepSources" style="display:grid;gap:6px;margin-top:4px"></div>
+            <div class="ev-code-host" id="evRepJsonBlock"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+</section>

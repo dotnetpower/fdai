@@ -1,0 +1,1946 @@
+//! Autonomous Private AKS Outbound Observer Executor (`fdai-aks-observer-provision-executor`).
+//!
+//! Runs the approved 5-step Private AKS provisioning and deployment pipeline inside FDAI using
+//! the host's authenticated Azure CLI (`az`) and Terraform tooling without ever shelling out via
+//! `sh -c`, while enforcing:
+//! - Single-flight logical-target lock per `cluster_ref`
+//! - Distinct human approver (`approved_by`) vs executor (`fdai-aks-observer-provision-executor`)
+//! - Strict CLI token validation, per-step timeouts, cooperative cancellation, and output redaction
+//! - Independent post-deploy effect verification (`kubectl get deployment,pods` `readyReplicas >= 1`)
+//! - Durable PostgreSQL `state_kv` progress & audit persistence at every step transition.
+#![deny(clippy::all)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use fdai_contracts::aks_outbound_connector::ConfiguredDeploymentPlan;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::process::Command;
+use tokio::time::timeout;
+
+use crate::db::DbHandle;
+
+pub const EXECUTOR_IDENTITY: &str = "fdai-aks-observer-provision-executor";
+
+const MAX_LOG_TAIL_CHARS: usize = 1800;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    Pending,
+    Running,
+    Completed,
+    Skipped,
+    NeedsAttention,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExecutionStepState {
+    pub id: String,
+    pub order: u8,
+    pub title: String,
+    pub status: StepStatus,
+    pub summary: String,
+    pub detail_log: String,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrivateAksJobRecord {
+    pub job_id: String,
+    pub cluster_ref: String,
+    pub cluster_name: String,
+    pub resource_group: String,
+    pub subscription_id: String,
+    pub approval_id: String,
+    pub approved_by: String,
+    pub executor_id: String,
+    pub approver_executor_separated: bool,
+    pub approval_mode: String,
+    pub approval_reason: String,
+    pub bundle_dir: String,
+    pub files_written: Vec<String>,
+    pub plan_digest: String,
+    pub manifest_digest: String,
+    pub status: String,
+    pub progress_pct: u8,
+    pub current_step: u8,
+    pub total_steps: u8,
+    pub auto_start_stopped_cluster: bool,
+    pub apply_changes: bool,
+    pub started_unix_s: u64,
+    pub updated_unix_s: u64,
+    pub finished_unix_s: Option<u64>,
+    #[serde(default)]
+    pub live_power_state: Option<String>,
+    #[serde(default)]
+    pub resolved_observer_image: Option<String>,
+    pub verification_summary: String,
+    pub preflight_notes: Vec<String>,
+    pub next_commands: Vec<String>,
+    pub steps: Vec<ExecutionStepState>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PrivateAksJobSpec {
+    pub approval_id: String,
+    pub approved_by: String,
+    pub approval_reason: String,
+    pub cluster_ref: String,
+    pub cluster_name: String,
+    pub resource_group: String,
+    pub subscription_id: String,
+    pub observer_namespace: String,
+    pub observer_name: String,
+    pub bundle_dir: PathBuf,
+    pub files_written: Vec<String>,
+    pub plan: ConfiguredDeploymentPlan,
+    pub auto_start_stopped_cluster: bool,
+    pub apply_changes: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct PrivateAksJobRegistry {
+    jobs: Arc<Mutex<BTreeMap<String, PrivateAksJobRecord>>>,
+    cancel_flags: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
+}
+
+impl PrivateAksJobRegistry {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, cluster_ref: &str) -> Option<PrivateAksJobRecord> {
+        let guard = self.jobs.lock().ok()?;
+        guard.get(cluster_ref).cloned()
+    }
+
+    pub fn list_all(&self) -> Vec<PrivateAksJobRecord> {
+        let Ok(guard) = self.jobs.lock() else {
+            return Vec::new();
+        };
+        guard.values().cloned().collect()
+    }
+
+    pub fn cancel(&self, cluster_ref: &str) -> bool {
+        let flag = self
+            .cancel_flags
+            .lock()
+            .ok()
+            .and_then(|map| map.get(cluster_ref).cloned());
+        if let Some(f) = flag {
+            f.store(true, Ordering::SeqCst);
+            if let Ok(mut guard) = self.jobs.lock() {
+                if let Some(job) = guard.get_mut(cluster_ref) {
+                    if job.status == "running" {
+                        job.status = String::from("cancelling");
+                        job.updated_unix_s = now_unix_s();
+                    }
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Acquire the single-flight logical-target lock and register a new running job.
+    pub fn try_register_job(
+        &self,
+        spec: &PrivateAksJobSpec,
+    ) -> Result<(PrivateAksJobRecord, Arc<AtomicBool>), String> {
+        validate_job_spec(spec)?;
+        let mut guard = self
+            .jobs
+            .lock()
+            .map_err(|_| String::from("job registry lock poisoned"))?;
+        if let Some(existing) = guard.get(&spec.cluster_ref) {
+            if existing.status == "running" || existing.status == "cancelling" {
+                return Err(format!(
+                    "클러스터 '{}'에 대한 작업({})이 이미 실행 중입니다. 완료 또는 중지 후 다시 시도해 주세요.",
+                    spec.cluster_name, existing.job_id
+                ));
+            }
+        }
+        let now = now_unix_s();
+        let short_digest: String = spec
+            .plan
+            .plan_digest
+            .strip_prefix("sha256:")
+            .unwrap_or(&spec.plan.plan_digest)
+            .chars()
+            .take(8)
+            .collect();
+        let job_id = format!("job-{}-{short_digest}-{now}", spec.cluster_ref);
+
+        let steps = vec![
+            ExecutionStepState {
+                id: String::from("azure_preflight"),
+                order: 1,
+                title: String::from("1단계 · Azure 로그인 · 구독 · 클러스터 실시간 상태 확인"),
+                status: StepStatus::Pending,
+                summary: String::from("대기 중"),
+                detail_log: String::new(),
+                duration_ms: None,
+            },
+            ExecutionStepState {
+                id: String::from("cluster_start"),
+                order: 2,
+                title: String::from("2단계 · AKS 클러스터 실행 상태 확보"),
+                status: StepStatus::Pending,
+                summary: String::from("대기 중"),
+                detail_log: String::new(),
+                duration_ms: None,
+            },
+            ExecutionStepState {
+                id: String::from("supporting_infra"),
+                order: 3,
+                title: String::from("3단계 · 연결용 Azure 지원 리소스 검증 · 준비 (Terraform)"),
+                status: StepStatus::Pending,
+                summary: String::from("대기 중"),
+                detail_log: String::new(),
+                duration_ms: None,
+            },
+            ExecutionStepState {
+                id: String::from("observer_deploy"),
+                order: 4,
+                title: String::from("4단계 · 비공개 AKS 클러스터 관측기 배포"),
+                status: StepStatus::Pending,
+                summary: String::from("대기 중"),
+                detail_log: String::new(),
+                duration_ms: None,
+            },
+            ExecutionStepState {
+                id: String::from("effect_verification"),
+                order: 5,
+                title: String::from("5단계 · 독립 효과 검증 (관측기 Pod 준비 확인)"),
+                status: StepStatus::Pending,
+                summary: String::from("대기 중"),
+                detail_log: String::new(),
+                duration_ms: None,
+            },
+        ];
+
+        let record = PrivateAksJobRecord {
+            job_id,
+            cluster_ref: spec.cluster_ref.clone(),
+            cluster_name: spec.cluster_name.clone(),
+            resource_group: spec.resource_group.clone(),
+            subscription_id: spec.subscription_id.clone(),
+            approval_id: spec.approval_id.clone(),
+            approved_by: spec.approved_by.clone(),
+            executor_id: String::from(EXECUTOR_IDENTITY),
+            approver_executor_separated: spec.approved_by != EXECUTOR_IDENTITY,
+            approval_mode: String::from("single_operator_owner_immediate"),
+            approval_reason: spec.approval_reason.clone(),
+            bundle_dir: spec.bundle_dir.to_string_lossy().to_string(),
+            files_written: spec.files_written.clone(),
+            plan_digest: spec.plan.plan_digest.clone(),
+            manifest_digest: spec.plan.observer_bundle.manifest_digest.clone(),
+            status: String::from("running"),
+            progress_pct: 5,
+            current_step: 1,
+            total_steps: 5,
+            auto_start_stopped_cluster: spec.auto_start_stopped_cluster,
+            apply_changes: spec.apply_changes,
+            started_unix_s: now,
+            updated_unix_s: now,
+            finished_unix_s: None,
+            live_power_state: None,
+            resolved_observer_image: Some(spec.plan.final_spec.image.clone()),
+            verification_summary: String::from("FDAI 실행기가 작업을 시작했습니다."),
+            preflight_notes: Vec::new(),
+            next_commands: Vec::new(),
+            steps,
+        };
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        guard.insert(spec.cluster_ref.clone(), record.clone());
+        if let Ok(mut flags) = self.cancel_flags.lock() {
+            flags.insert(spec.cluster_ref.clone(), Arc::clone(&cancel_flag));
+        }
+        Ok((record, cancel_flag))
+    }
+
+    /// Spawn the autonomous 5-step execution pipeline in the background and return the initial job record.
+    pub fn spawn_execution(
+        &self,
+        db: DbHandle,
+        spec: PrivateAksJobSpec,
+    ) -> Result<PrivateAksJobRecord, String> {
+        let (initial, cancel_flag) = self.try_register_job(&spec)?;
+        let registry = self.clone();
+        tokio::spawn(async move {
+            run_pipeline(registry, db, spec, cancel_flag).await;
+        });
+        Ok(initial)
+    }
+
+    fn update<F>(&self, cluster_ref: &str, f: F) -> Option<PrivateAksJobRecord>
+    where
+        F: FnOnce(&mut PrivateAksJobRecord),
+    {
+        let mut guard = self.jobs.lock().ok()?;
+        let job = guard.get_mut(cluster_ref)?;
+        f(job);
+        job.updated_unix_s = now_unix_s();
+        Some(job.clone())
+    }
+}
+
+fn now_unix_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Detect synthetic placeholder SHA-256 digests so they are never deployed to a live cluster.
+#[must_use]
+pub fn is_placeholder_observer_image(image: &str) -> bool {
+    let trimmed = image.trim();
+    if !trimmed.contains("@sha256:") {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("0123456789abcdef0123456789abcdef")
+        || lower.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        || lower.contains("00000000000000000000000000000000")
+}
+
+/// Extract `(acr_name, login_server)` from an image like `myacr.azurecr.io/fdai/aks-observer@sha256:...`.
+#[must_use]
+pub fn extract_acr_name(image: &str) -> Option<(String, String)> {
+    let host = image.trim().split('/').next()?;
+    let acr_name = host.strip_suffix(".azurecr.io")?;
+    if !is_safe_cli_token(acr_name) {
+        return None;
+    }
+    Some((acr_name.to_string(), host.to_string()))
+}
+
+/// Diagnose Kubernetes Pod failures in plain Korean from `kubectl get pods -o json` and `get events`.
+#[must_use]
+pub fn diagnose_pod_failure_ko(pods_json_text: &str, events_text: &str) -> Option<String> {
+    let mut waiting_reasons: Vec<String> = Vec::new();
+    let mut waiting_msgs: Vec<String> = Vec::new();
+    let mut pod_phases: Vec<String> = Vec::new();
+
+    if let Ok(val) = serde_json::from_str::<Value>(pods_json_text) {
+        if let Some(items) = val.get("items").and_then(Value::as_array) {
+            for pod in items {
+                if let Some(phase) = pod.pointer("/status/phase").and_then(Value::as_str) {
+                    pod_phases.push(phase.to_string());
+                }
+                if let Some(statuses) = pod
+                    .pointer("/status/containerStatuses")
+                    .and_then(Value::as_array)
+                {
+                    for cs in statuses {
+                        if let Some(reason) =
+                            cs.pointer("/state/waiting/reason").and_then(Value::as_str)
+                        {
+                            waiting_reasons.push(reason.to_string());
+                        }
+                        if let Some(msg) =
+                            cs.pointer("/state/waiting/message").and_then(Value::as_str)
+                        {
+                            waiting_msgs.push(msg.to_string());
+                        }
+                        if let Some(term_reason) = cs
+                            .pointer("/lastState/terminated/reason")
+                            .and_then(Value::as_str)
+                        {
+                            waiting_reasons.push(term_reason.to_string());
+                        }
+                    }
+                }
+                if let Some(conds) = pod.pointer("/status/conditions").and_then(Value::as_array) {
+                    for c in conds {
+                        if c.get("reason").and_then(Value::as_str) == Some("Unschedulable") {
+                            waiting_reasons.push(String::from("Unschedulable"));
+                            if let Some(m) = c.get("message").and_then(Value::as_str) {
+                                waiting_msgs.push(m.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let combined = format!(
+        "{}\n{}\n{}",
+        waiting_reasons.join(" "),
+        waiting_msgs.join("\n"),
+        events_text
+    )
+    .to_ascii_lowercase();
+
+    if combined.contains("imagepullbackoff") || combined.contains("errimagepull") {
+        if combined.contains("401 unauthorized") || combined.contains("unauthorized") {
+            return Some(String::from(
+                "이미지 인증 실패(ImagePullBackOff · 401 Unauthorized): AKS 클러스터에 ACR Pull 권한(AcrPull)이 없거나 이미지가 레지스트리에 존재하지 않습니다.",
+            ));
+        }
+        if combined.contains("manifest unknown") || combined.contains("not found") {
+            return Some(String::from(
+                "이미지를 찾을 수 없음(ImagePullBackOff): 지정된 sha256 다이제스트가 ACR에 푸시되어 있는지 확인해 주세요.",
+            ));
+        }
+        return Some(String::from(
+            "컨테이너 이미지 다운로드 실패(ImagePullBackOff): ACR 네트워크 접근 정책 또는 이미지 주소를 확인해 주세요.",
+        ));
+    }
+    if combined.contains("crashloopbackoff") {
+        return Some(String::from(
+            "관측기 컨테이너 시작 오류(CrashLoopBackOff): 아래 실행 로그에서 컨테이너 종료 원인을 확인해 주세요.",
+        ));
+    }
+    if combined.contains("unschedulable")
+        || combined.contains("insufficient cpu")
+        || combined.contains("insufficient memory")
+        || combined.contains("untolerated taint")
+    {
+        return Some(String::from(
+            "노드 배치 불가(Unschedulable): 클러스터에 배치 가능한 작업 노드 풀 여유 자원 또는 Taint/Toleration 설정을 확인해 주세요.",
+        ));
+    }
+    if pod_phases.iter().any(|p| p.eq_ignore_ascii_case("pending")) {
+        return Some(String::from(
+            "Pod가 아직 시작 대기(Pending) 중입니다. 잠시 후 다시 확인하거나 실행 로그의 이벤트를 확인해 주세요.",
+        ));
+    }
+    None
+}
+
+/// Strictly validate identifiers passed as argv tokens to `az` / `terraform` / `kubectl`.
+#[must_use]
+pub fn is_safe_cli_token(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.starts_with('-') {
+        return false;
+    }
+    trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn validate_job_spec(spec: &PrivateAksJobSpec) -> Result<(), String> {
+    if !is_safe_cli_token(&spec.cluster_ref) {
+        return Err(String::from("유효하지 않은 cluster_ref 형식입니다."));
+    }
+    if !is_safe_cli_token(&spec.cluster_name) {
+        return Err(String::from("유효하지 않은 AKS 클러스터 이름 형식입니다."));
+    }
+    if !is_safe_cli_token(&spec.resource_group) {
+        return Err(String::from("유효하지 않은 리소스 그룹 이름 형식입니다."));
+    }
+    if !is_safe_cli_token(&spec.subscription_id) {
+        return Err(String::from("유효하지 않은 구독 ID 형식입니다."));
+    }
+    if !is_safe_cli_token(&spec.observer_namespace) || !is_safe_cli_token(&spec.observer_name) {
+        return Err(String::from("유효하지 않은 관측기 네임스페이스/이름 형식입니다."));
+    }
+    Ok(())
+}
+
+/// Mask potential tokens, secrets, or signatures from CLI output before persisting or returning.
+#[must_use]
+pub fn redact_sensitive_output(raw: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("access_token")
+            || lower.contains("refresh_token")
+            || lower.contains("client_secret")
+            || lower.contains("authorization:")
+            || lower.contains("bearer ")
+            || lower.contains("begin private key")
+            || lower.contains("sig=")
+        {
+            lines.push(String::from("[redacted-sensitive-line]"));
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    let joined = lines.join("\n");
+    if joined.chars().count() > MAX_LOG_TAIL_CHARS {
+        let skip = joined.chars().count().saturating_sub(MAX_LOG_TAIL_CHARS);
+        let tail: String = joined.chars().skip(skip).collect();
+        format!("...[truncated]...\n{tail}")
+    } else {
+        joined
+    }
+}
+
+struct CmdOutcome {
+    exit_code: i32,
+    stdout: String,
+    stderr: String,
+    timed_out: bool,
+    duration_ms: u64,
+}
+
+async fn run_cmd(
+    program: &str,
+    args: &[&str],
+    cwd: Option<&PathBuf>,
+    limit: Duration,
+) -> Result<CmdOutcome, String> {
+    let start = Instant::now();
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd.env("AZURE_CORE_NO_COLOR", "true");
+    cmd.env("TF_IN_AUTOMATION", "1");
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.kill_on_drop(true);
+
+    match timeout(limit, cmd.output()).await {
+        Ok(Ok(output)) => {
+            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            Ok(CmdOutcome {
+                exit_code: output.status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                timed_out: false,
+                duration_ms,
+            })
+        }
+        Ok(Err(err)) => Err(format!("'{program}' 실행 실패: {err}")),
+        Err(_) => {
+            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            Ok(CmdOutcome {
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: format!("'{program}' 실행 시간이 제한({}초)을 초과했습니다.", limit.as_secs()),
+                timed_out: true,
+                duration_ms,
+            })
+        }
+    }
+}
+
+/// Parse `az aks command invoke -o json` response and verify BOTH outer CLI status and inner `exitCode`.
+pub fn parse_aks_command_invoke_result(stdout: &str) -> Result<(i32, String), String> {
+    let val: Value = serde_json::from_str(stdout)
+        .map_err(|e| format!("az aks command invoke JSON 파싱 실패: {e}"))?;
+    let inner_code = val
+        .get("exitCode")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(|| String::from("az aks command invoke 응답에 exitCode가 없습니다."))?;
+    let logs = val
+        .get("logs")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok((inner_code, logs))
+}
+
+/// Independently verify Deployment readiness from `kubectl get deployment -o json`.
+pub fn evaluate_observer_deployment_readiness(deploy_json_text: &str) -> Result<(u64, u64, String), String> {
+    let val: Value = serde_json::from_str(deploy_json_text)
+        .map_err(|e| format!("Deployment 상태 JSON 파싱 실패: {e}"))?;
+    let desired = val
+        .pointer("/spec/replicas")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let ready = val
+        .pointer("/status/readyReplicas")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let available = val
+        .pointer("/status/availableReplicas")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let summary = format!("Deployment 상태: ready {ready}/{desired}, available {available}/{desired}");
+    Ok((ready, desired, summary))
+}
+
+async fn persist_job(db: &DbHandle, record: &PrivateAksJobRecord) {
+    let exec_key = format!("observer-deployment:execution:v1:{}", record.cluster_ref);
+    let Ok(payload) = serde_json::to_string(record) else {
+        return;
+    };
+    let short_job: String = record.job_id.chars().take(48).collect();
+    let _ = db
+        .execute_audited_kv_mutation(
+            &exec_key,
+            &payload,
+            EXECUTOR_IDENTITY,
+            "aks_observer.job.progress",
+            &short_job,
+        )
+        .await;
+}
+
+fn step_set(
+    registry: &PrivateAksJobRegistry,
+    cluster_ref: &str,
+    step_idx: usize,
+    status: StepStatus,
+    summary: impl Into<String>,
+    detail_log: impl Into<String>,
+    duration_ms: Option<u64>,
+    progress_pct: u8,
+) -> Option<PrivateAksJobRecord> {
+    let sum = summary.into();
+    let log = redact_sensitive_output(&detail_log.into());
+    registry.update(cluster_ref, |job| {
+        if let Some(step) = job.steps.get_mut(step_idx) {
+            step.status = status;
+            step.summary = sum;
+            step.detail_log = log;
+            step.duration_ms = duration_ms;
+        }
+        job.current_step = u8::try_from(step_idx + 1).unwrap_or(5);
+        job.progress_pct = progress_pct;
+    })
+}
+
+async fn finish_cancelled(
+    registry: &PrivateAksJobRegistry,
+    db: &DbHandle,
+    cluster_ref: &str,
+    from_idx: usize,
+) {
+    if let Some(rec) = registry.update(cluster_ref, |job| {
+        for s in job.steps.iter_mut().skip(from_idx) {
+            if matches!(s.status, StepStatus::Pending | StepStatus::Running) {
+                s.status = StepStatus::Cancelled;
+                s.summary = String::from("사용자 요청으로 중지됨");
+            }
+        }
+        job.status = String::from("cancelled");
+        job.finished_unix_s = Some(now_unix_s());
+        job.verification_summary = String::from("관리자 요청으로 실행이 중지되었습니다.");
+    }) {
+        persist_job(db, &rec).await;
+    }
+}
+
+async fn run_pipeline(
+    registry: PrivateAksJobRegistry,
+    db: DbHandle,
+    spec: PrivateAksJobSpec,
+    cancel_flag: Arc<AtomicBool>,
+) {
+    let cref = spec.cluster_ref.clone();
+    if let Some(rec) = registry.get(&cref) {
+        persist_job(&db, &rec).await;
+    }
+
+    // -------------------------------------------------------------------------
+    // STEP 1: Live Azure login + subscription + AKS cluster preflight
+    // -------------------------------------------------------------------------
+    if let Some(rec) = step_set(
+        &registry,
+        &cref,
+        0,
+        StepStatus::Running,
+        "로그인된 Azure 계정과 대상 클러스터 실시간 상태를 확인하는 중...",
+        "",
+        None,
+        10,
+    ) {
+        persist_job(&db, &rec).await;
+    }
+
+    let acct_out = match run_cmd("az", &["account", "show", "-o", "json"], None, Duration::from_secs(30)).await {
+        Ok(o) => o,
+        Err(err) => {
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(0) {
+                    s.status = StepStatus::Failed;
+                    s.summary = String::from("Azure CLI(az)를 실행할 수 없습니다.");
+                    s.detail_log = redact_sensitive_output(&err);
+                }
+                job.status = String::from("failed");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = err;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        }
+    };
+    if acct_out.exit_code != 0 || acct_out.timed_out {
+        let msg = format!(
+            "Azure 로그인이 필요하거나 만료되었습니다 (exit={}). 터미널에서 `az login` 후 다시 시도해 주세요.",
+            acct_out.exit_code
+        );
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(0) {
+                s.status = StepStatus::Failed;
+                s.summary = msg.clone();
+                s.detail_log = redact_sensitive_output(&acct_out.stderr);
+                s.duration_ms = Some(acct_out.duration_ms);
+            }
+            job.status = String::from("failed");
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    let acct_json: Value = serde_json::from_str(&acct_out.stdout).unwrap_or(Value::Null);
+    let logged_user = acct_json
+        .pointer("/user/name")
+        .and_then(Value::as_str)
+        .unwrap_or("authenticated-azure-user")
+        .to_string();
+
+    let aks_out = match run_cmd(
+        "az",
+        &[
+            "aks",
+            "show",
+            "--subscription",
+            &spec.subscription_id,
+            "--resource-group",
+            &spec.resource_group,
+            "--name",
+            &spec.cluster_name,
+            "-o",
+            "json",
+        ],
+        None,
+        Duration::from_secs(45),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(err) => {
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(0) {
+                    s.status = StepStatus::Failed;
+                    s.summary = String::from("대상 AKS 클러스터 조회 실패");
+                    s.detail_log = redact_sensitive_output(&err);
+                }
+                job.status = String::from("failed");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = err;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        }
+    };
+
+    if aks_out.exit_code != 0 || aks_out.timed_out {
+        let msg = format!(
+            "Azure에서 클러스터 '{}' 조회에 실패했습니다 (exit={}). 권한 또는 구독 범위를 확인해 주세요.",
+            spec.cluster_name, aks_out.exit_code
+        );
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(0) {
+                s.status = StepStatus::Failed;
+                s.summary = msg.clone();
+                s.detail_log = redact_sensitive_output(&aks_out.stderr);
+                s.duration_ms = Some(aks_out.duration_ms);
+            }
+            job.status = String::from("failed");
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    let aks_json: Value = serde_json::from_str(&aks_out.stdout).unwrap_or(Value::Null);
+    let live_power = aks_json
+        .pointer("/powerState/code")
+        .and_then(Value::as_str)
+        .unwrap_or("Unknown")
+        .to_string();
+    let live_prov = aks_json
+        .pointer("/provisioningState")
+        .and_then(Value::as_str)
+        .unwrap_or("Unknown")
+        .to_string();
+    let run_cmd_disabled = aks_json
+        .pointer("/apiServerAccessProfile/disableRunCommand")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let kubelet_oid = aks_json
+        .pointer("/identityProfile/kubeletidentity/objectId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    // Resolve live ACR immutable digest & ensure AcrPull permission before deploying
+    let original_image = spec.plan.final_spec.image.clone();
+    let mut resolved_image = original_image.clone();
+    let mut acr_notes: Vec<String> = Vec::new();
+    let mut preflight_extra_ms: u64 = 0;
+
+    if let Some((acr_name, login_server)) = extract_acr_name(&original_image) {
+        if let Ok(mf_out) = run_cmd(
+            "az",
+            &[
+                "acr",
+                "manifest",
+                "list-metadata",
+                "--subscription",
+                &spec.subscription_id,
+                "--registry",
+                &acr_name,
+                "--name",
+                "fdai/aks-observer",
+                "--orderby",
+                "time_desc",
+                "--top",
+                "1",
+                "--query",
+                "[0].digest",
+                "-o",
+                "tsv",
+            ],
+            None,
+            Duration::from_secs(30),
+        )
+        .await
+        {
+            preflight_extra_ms = preflight_extra_ms.saturating_add(mf_out.duration_ms);
+            let digest = mf_out.stdout.trim();
+            if mf_out.exit_code == 0 && digest.starts_with("sha256:") && digest.len() == 71 {
+                let live_ref = format!("{login_server}/fdai/aks-observer@{digest}");
+                if live_ref != original_image {
+                    let manifest_path = spec.bundle_dir.join("observer_manifests.yaml");
+                    if let Ok(raw_yaml) = std::fs::read_to_string(&manifest_path) {
+                        let updated = raw_yaml.replace(&original_image, &live_ref);
+                        let _ = std::fs::write(&manifest_path, updated);
+                    }
+                    let plan_path = spec.bundle_dir.join("plan.json");
+                    if let Ok(raw_plan) = std::fs::read_to_string(&plan_path) {
+                        let updated = raw_plan.replace(&original_image, &live_ref);
+                        let _ = std::fs::write(&plan_path, updated);
+                    }
+                }
+                resolved_image = live_ref.clone();
+                acr_notes.push(format!("acr_image_verified={live_ref}"));
+
+                // Cache verified digest in PostgreSQL state_kv for future proposals
+                let img_key = format!("observer-deployment:image-digest:v1:{login_server}");
+                let img_val = json!({
+                    "login_server": login_server,
+                    "repository": "fdai/aks-observer",
+                    "digest": digest,
+                    "image": live_ref,
+                    "verified_unix_s": now_unix_s(),
+                });
+                let _ = db
+                    .execute_audited_kv_mutation(
+                        &img_key,
+                        &img_val.to_string(),
+                        EXECUTOR_IDENTITY,
+                        "aks_observer.image.verify",
+                        &format!("img-{}", &digest[7..19]),
+                    )
+                    .await;
+            }
+        }
+
+        // Check & auto-ensure AcrPull RBAC when applying live changes
+        if spec.apply_changes && is_safe_cli_token(&kubelet_oid) {
+            if let Ok(acr_show) = run_cmd(
+                "az",
+                &[
+                    "acr",
+                    "show",
+                    "--subscription",
+                    &spec.subscription_id,
+                    "--name",
+                    &acr_name,
+                    "--query",
+                    "id",
+                    "-o",
+                    "tsv",
+                ],
+                None,
+                Duration::from_secs(30),
+            )
+            .await
+            {
+                let acr_id = acr_show.stdout.trim();
+                if acr_show.exit_code == 0 && acr_id.starts_with("/subscriptions/") {
+                    let role_check = run_cmd(
+                        "az",
+                        &[
+                            "role",
+                            "assignment",
+                            "list",
+                            "--assignee",
+                            &kubelet_oid,
+                            "--scope",
+                            acr_id,
+                            "--role",
+                            "AcrPull",
+                            "--query",
+                            "length(@)",
+                            "-o",
+                            "tsv",
+                        ],
+                        None,
+                        Duration::from_secs(30),
+                    )
+                    .await;
+                    let has_pull = role_check
+                        .as_ref()
+                        .ok()
+                        .is_some_and(|r| r.exit_code == 0 && r.stdout.trim() != "0" && !r.stdout.trim().is_empty());
+                    if has_pull {
+                        acr_notes.push(String::from("acr_pull_rbac=present"));
+                    } else if let Ok(grant) = run_cmd(
+                        "az",
+                        &[
+                            "role",
+                            "assignment",
+                            "create",
+                            "--assignee-object-id",
+                            &kubelet_oid,
+                            "--assignee-principal-type",
+                            "ServicePrincipal",
+                            "--role",
+                            "AcrPull",
+                            "--scope",
+                            acr_id,
+                            "-o",
+                            "none",
+                        ],
+                        None,
+                        Duration::from_secs(45),
+                    )
+                    .await
+                    {
+                        if grant.exit_code == 0 {
+                            acr_notes.push(String::from("acr_pull_rbac=auto_assigned"));
+                        } else {
+                            acr_notes.push(format!("acr_pull_rbac=assign_failed(exit={})", grant.exit_code));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if spec.apply_changes && is_placeholder_observer_image(&resolved_image) {
+        let msg = format!(
+            "관측기 컨테이너 이미지가 아직 ACR에 푸시되지 않아 배포를 안전하게 중단했습니다 ({resolved_image}). deploy_rs/Dockerfile.aks-observer로 이미지를 빌드·푸시한 뒤 다시 실행해 주세요."
+        );
+        if let Some(rec) = registry.update(&cref, |job| {
+            job.live_power_state = Some(live_power.clone());
+            job.resolved_observer_image = Some(resolved_image.clone());
+            if let Some(s) = job.steps.get_mut(0) {
+                s.status = StepStatus::Failed;
+                s.summary = msg.clone();
+                s.detail_log = redact_sensitive_output(&acr_notes.join("\n"));
+                s.duration_ms = Some(
+                    acct_out
+                        .duration_ms
+                        .saturating_add(aks_out.duration_ms)
+                        .saturating_add(preflight_extra_ms),
+                );
+            }
+            job.status = String::from("failed");
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    let _ = registry.update(&cref, |job| {
+        job.live_power_state = Some(live_power.clone());
+        job.resolved_observer_image = Some(resolved_image.clone());
+    });
+
+    if let Some(rec) = step_set(
+        &registry,
+        &cref,
+        0,
+        StepStatus::Completed,
+        format!(
+            "Azure 계정({logged_user}) 확인 · 클러스터 실시간 상태: {live_power} ({live_prov}){}",
+            if !is_placeholder_observer_image(&resolved_image) {
+                " · ACR 이미지 검증 완료"
+            } else {
+                ""
+            }
+        ),
+        format!(
+            "account={logged_user}\nsubscription={}\ncluster={}\npowerState={live_power}\nprovisioningState={live_prov}\ndisableRunCommand={run_cmd_disabled}\n{}",
+            spec.subscription_id,
+            spec.cluster_name,
+            acr_notes.join("\n")
+        ),
+        Some(
+            acct_out
+                .duration_ms
+                .saturating_add(aks_out.duration_ms)
+                .saturating_add(preflight_extra_ms),
+        ),
+        20,
+    ) {
+        persist_job(&db, &rec).await;
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        finish_cancelled(&registry, &db, &cref, 1).await;
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // STEP 2: Start stopped AKS cluster (if needed and allowed)
+    // -------------------------------------------------------------------------
+    if live_power.eq_ignore_ascii_case("running") {
+        if let Some(rec) = step_set(
+            &registry,
+            &cref,
+            1,
+            StepStatus::Completed,
+            "클러스터가 이미 실행 중(Running)입니다.",
+            "powerState=Running",
+            Some(0),
+            40,
+        ) {
+            persist_job(&db, &rec).await;
+        }
+    } else if live_power.eq_ignore_ascii_case("stopped") {
+        if !spec.apply_changes {
+            if let Some(rec) = step_set(
+                &registry,
+                &cref,
+                1,
+                StepStatus::Skipped,
+                "검증 전용(Dry-Run) 모드여서 중지된 클러스터 시작을 건너뛰었습니다.",
+                "apply_changes=false; powerState=Stopped",
+                Some(0),
+                40,
+            ) {
+                persist_job(&db, &rec).await;
+            }
+        } else if !spec.auto_start_stopped_cluster {
+            let msg = format!(
+                "클러스터 '{}'가 중지(Stopped) 상태입니다. '중지된 클러스터 자동 시작' 옵션을 체크한 뒤 다시 실행해 주세요.",
+                spec.cluster_name
+            );
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(1) {
+                    s.status = StepStatus::NeedsAttention;
+                    s.summary = msg.clone();
+                }
+                job.status = String::from("needs_attention");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = msg;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        } else {
+            if let Some(rec) = step_set(
+                &registry,
+                &cref,
+                1,
+                StepStatus::Running,
+                "중지된 AKS 클러스터를 시작하는 중입니다 (보통 2~5분 소요)...",
+                "",
+                None,
+                28,
+            ) {
+                persist_job(&db, &rec).await;
+            }
+            let start_out = match run_cmd(
+                "az",
+                &[
+                    "aks",
+                    "start",
+                    "--subscription",
+                    &spec.subscription_id,
+                    "--resource-group",
+                    &spec.resource_group,
+                    "--name",
+                    &spec.cluster_name,
+                    "-o",
+                    "json",
+                ],
+                None,
+                Duration::from_secs(720),
+            )
+            .await
+            {
+                Ok(o) => o,
+                Err(err) => {
+                    if let Some(rec) = registry.update(&cref, |job| {
+                        if let Some(s) = job.steps.get_mut(1) {
+                            s.status = StepStatus::Failed;
+                            s.summary = String::from("AKS 클러스터 시작 명령 실행 실패");
+                            s.detail_log = redact_sensitive_output(&err);
+                        }
+                        job.status = String::from("failed");
+                        job.finished_unix_s = Some(now_unix_s());
+                        job.verification_summary = err;
+                    }) {
+                        persist_job(&db, &rec).await;
+                    }
+                    return;
+                }
+            };
+            if start_out.exit_code != 0 || start_out.timed_out {
+                let msg = format!(
+                    "AKS 클러스터 '{}' 시작에 실패했습니다 (exit={}).",
+                    spec.cluster_name, start_out.exit_code
+                );
+                if let Some(rec) = registry.update(&cref, |job| {
+                    if let Some(s) = job.steps.get_mut(1) {
+                        s.status = StepStatus::Failed;
+                        s.summary = msg.clone();
+                        s.detail_log = redact_sensitive_output(&start_out.stderr);
+                        s.duration_ms = Some(start_out.duration_ms);
+                    }
+                    job.status = String::from("failed");
+                    job.finished_unix_s = Some(now_unix_s());
+                    job.verification_summary = msg;
+                }) {
+                    persist_job(&db, &rec).await;
+                }
+                return;
+            }
+            if let Some(rec) = step_set(
+                &registry,
+                &cref,
+                1,
+                StepStatus::Completed,
+                "AKS 클러스터가 정상적으로 시작(Running)되었습니다.",
+                format!("az aks start succeeded in {}ms", start_out.duration_ms),
+                Some(start_out.duration_ms),
+                40,
+            ) {
+                persist_job(&db, &rec).await;
+            }
+        }
+    } else if let Some(rec) = step_set(
+        &registry,
+        &cref,
+        1,
+        StepStatus::NeedsAttention,
+        format!("클러스터 현재 상태가 '{live_power}'입니다. 다음 단계로 계속 점검합니다."),
+        format!("powerState={live_power}"),
+        Some(0),
+        40,
+    ) {
+        persist_job(&db, &rec).await;
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        finish_cancelled(&registry, &db, &cref, 2).await;
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // STEP 3: Supporting Azure Infrastructure (Terraform validation & optional apply)
+    // -------------------------------------------------------------------------
+    let mut tf_needs_binding = false;
+    if spec.plan.supporting_resources.is_empty() {
+        if let Some(rec) = step_set(
+            &registry,
+            &cref,
+            2,
+            StepStatus::Skipped,
+            "추가 생성할 Azure 지원 리소스가 없어 건너뛰었습니다.",
+            "",
+            Some(0),
+            60,
+        ) {
+            persist_job(&db, &rec).await;
+        }
+    } else {
+        if let Some(rec) = step_set(
+            &registry,
+            &cref,
+            2,
+            StepStatus::Running,
+            format!(
+                "지원 리소스 {}개 Terraform 구성을 검증하는 중...",
+                spec.plan.supporting_resources.len()
+            ),
+            "",
+            None,
+            50,
+        ) {
+            persist_job(&db, &rec).await;
+        }
+
+        let tf_init = run_cmd(
+            "terraform",
+            &["init", "-backend=false", "-input=false", "-no-color"],
+            Some(&spec.bundle_dir),
+            Duration::from_secs(180),
+        )
+        .await;
+
+        match tf_init {
+            Err(err) => {
+                tf_needs_binding = true;
+                if let Some(rec) = step_set(
+                    &registry,
+                    &cref,
+                    2,
+                    StepStatus::NeedsAttention,
+                    "Terraform 실행기를 찾지 못해 지원 리소스 자동 검증을 건너뛰었습니다.",
+                    err,
+                    None,
+                    60,
+                ) {
+                    persist_job(&db, &rec).await;
+                }
+            }
+            Ok(init_res) if init_res.exit_code != 0 || init_res.timed_out => {
+                tf_needs_binding = true;
+                if let Some(rec) = step_set(
+                    &registry,
+                    &cref,
+                    2,
+                    StepStatus::NeedsAttention,
+                    format!(
+                        "Terraform 초기화가 완료되지 않았습니다 (exit={}). 번들 경로에서 네트워크/프로바이더 설정을 확인해 주세요.",
+                        init_res.exit_code
+                    ),
+                    format!("{}\n{}", init_res.stdout, init_res.stderr),
+                    Some(init_res.duration_ms),
+                    60,
+                ) {
+                    persist_job(&db, &rec).await;
+                }
+            }
+            Ok(init_res) => {
+                let tf_val = run_cmd(
+                    "terraform",
+                    &["validate", "-no-color"],
+                    Some(&spec.bundle_dir),
+                    Duration::from_secs(60),
+                )
+                .await;
+                match tf_val {
+                    Ok(val_res) if val_res.exit_code == 0 => {
+                        let tfvars_exists = spec.bundle_dir.join("terraform.tfvars").is_file();
+                        if spec.apply_changes && tfvars_exists && spec.plan.pending_binding_fields.is_empty() {
+                            let plan_res = run_cmd(
+                                "terraform",
+                                &["plan", "-input=false", "-no-color", "-out=tfplan"],
+                                Some(&spec.bundle_dir),
+                                Duration::from_secs(300),
+                            )
+                            .await;
+                            match plan_res {
+                                Ok(pr) if pr.exit_code == 0 => {
+                                    let apply_res = run_cmd(
+                                        "terraform",
+                                        &["apply", "-input=false", "-auto-approve", "-no-color", "tfplan"],
+                                        Some(&spec.bundle_dir),
+                                        Duration::from_secs(600),
+                                    )
+                                    .await;
+                                    match apply_res {
+                                        Ok(ar) if ar.exit_code == 0 => {
+                                            if let Some(rec) = step_set(
+                                                &registry,
+                                                &cref,
+                                                2,
+                                                StepStatus::Completed,
+                                                "지원 Azure 리소스 Terraform 적용이 완료되었습니다.",
+                                                ar.stdout,
+                                                Some(init_res.duration_ms + val_res.duration_ms + pr.duration_ms + ar.duration_ms),
+                                                60,
+                                            ) {
+                                                persist_job(&db, &rec).await;
+                                            }
+                                        }
+                                        Ok(ar) => {
+                                            let msg = format!("Terraform apply 실패 (exit={})", ar.exit_code);
+                                            if let Some(rec) = registry.update(&cref, |job| {
+                                                if let Some(s) = job.steps.get_mut(2) {
+                                                    s.status = StepStatus::Failed;
+                                                    s.summary = msg.clone();
+                                                    s.detail_log = redact_sensitive_output(&format!("{}\n{}", ar.stdout, ar.stderr));
+                                                    s.duration_ms = Some(ar.duration_ms);
+                                                }
+                                                job.status = String::from("failed");
+                                                job.finished_unix_s = Some(now_unix_s());
+                                                job.verification_summary = msg;
+                                            }) {
+                                                persist_job(&db, &rec).await;
+                                            }
+                                            return;
+                                        }
+                                        Err(e) => {
+                                            if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::Failed, e.clone(), e, None, 60) {
+                                                persist_job(&db, &rec).await;
+                                            }
+                                            return;
+                                        }
+                                    }
+                                }
+                                Ok(pr) => {
+                                    tf_needs_binding = true;
+                                    if let Some(rec) = step_set(
+                                        &registry,
+                                        &cref,
+                                        2,
+                                        StepStatus::NeedsAttention,
+                                        "Terraform 문법 검증은 통과했지만 실행 계획(plan)에 추가 환경 변수 바인딩이 필요합니다.",
+                                        format!("{}\n{}", pr.stdout, pr.stderr),
+                                        Some(init_res.duration_ms + val_res.duration_ms + pr.duration_ms),
+                                        60,
+                                    ) {
+                                        persist_job(&db, &rec).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    tf_needs_binding = true;
+                                    if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::NeedsAttention, e.clone(), e, None, 60) {
+                                        persist_job(&db, &rec).await;
+                                    }
+                                }
+                            }
+                        } else {
+                            tf_needs_binding = !spec.plan.pending_binding_fields.is_empty() || !tfvars_exists;
+                            let note = if !spec.plan.pending_binding_fields.is_empty() {
+                                format!(
+                                    "Terraform 구문 검증 통과 · 환경 바인딩 입력 대기 ({})",
+                                    spec.plan.pending_binding_fields.join(", ")
+                                )
+                            } else if !spec.apply_changes {
+                                String::from("Terraform 구문 검증 통과 (검증 전용 모드)")
+                            } else {
+                                String::from("Terraform 구문 검증 통과 · 지원 리소스 변수 파일(terraform.tfvars) 확인 필요")
+                            };
+                            if let Some(rec) = step_set(
+                                &registry,
+                                &cref,
+                                2,
+                                if tf_needs_binding && spec.apply_changes {
+                                    StepStatus::NeedsAttention
+                                } else {
+                                    StepStatus::Completed
+                                },
+                                note,
+                                val_res.stdout,
+                                Some(init_res.duration_ms + val_res.duration_ms),
+                                60,
+                            ) {
+                                persist_job(&db, &rec).await;
+                            }
+                        }
+                    }
+                    Ok(val_res) => {
+                        tf_needs_binding = true;
+                        if let Some(rec) = step_set(
+                            &registry,
+                            &cref,
+                            2,
+                            StepStatus::NeedsAttention,
+                            format!("Terraform validate 경고 (exit={})", val_res.exit_code),
+                            format!("{}\n{}", val_res.stdout, val_res.stderr),
+                            Some(init_res.duration_ms + val_res.duration_ms),
+                            60,
+                        ) {
+                            persist_job(&db, &rec).await;
+                        }
+                    }
+                    Err(err) => {
+                        tf_needs_binding = true;
+                        if let Some(rec) = step_set(&registry, &cref, 2, StepStatus::NeedsAttention, err.clone(), err, None, 60) {
+                            persist_job(&db, &rec).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        finish_cancelled(&registry, &db, &cref, 3).await;
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // STEP 4: Deploy Observer manifests to Private AKS via `az aks command invoke`
+    // -------------------------------------------------------------------------
+    if !spec.apply_changes {
+        if let Some(rec) = step_set(
+            &registry,
+            &cref,
+            3,
+            StepStatus::Skipped,
+            "검증 전용(Dry-Run) 모드여서 클러스터 실제 적용을 건너뛰었습니다.",
+            format!("bundle={}/observer_manifests.yaml", spec.bundle_dir.display()),
+            Some(0),
+            85,
+        ) {
+            persist_job(&db, &rec).await;
+        }
+        if let Some(rec) = step_set(
+            &registry,
+            &cref,
+            4,
+            StepStatus::Skipped,
+            "검증 전용 완료 · '실제 Azure/AKS 적용'을 켜고 실행하면 배포 및 Pod 준비 검증까지 자동 수행됩니다.",
+            "",
+            Some(0),
+            100,
+        ) {
+            persist_job(&db, &rec).await;
+        }
+        if let Some(rec) = registry.update(&cref, |job| {
+            job.status = String::from("completed_dry_run");
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = String::from("사전 점검 및 번들 검증이 완료되었습니다 (실제 변경 없음).");
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    if run_cmd_disabled {
+        let msg = String::from(
+            "대상 클러스터에서 Azure Run Command가 비활성화(disableRunCommand=true)되어 있습니다. 사내 VNet 배포 러너 또는 GitOps 채널로 번들을 적용해 주세요.",
+        );
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(3) {
+                s.status = StepStatus::NeedsAttention;
+                s.summary = msg.clone();
+            }
+            if let Some(s) = job.steps.get_mut(4) {
+                s.status = StepStatus::Skipped;
+                s.summary = String::from("관측기 배포 완료 후 검증 가능");
+            }
+            job.status = String::from("needs_attention");
+            job.progress_pct = 100;
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    if let Some(rec) = step_set(
+        &registry,
+        &cref,
+        3,
+        StepStatus::Running,
+        "비공개 AKS 클러스터 내부에 관측기 매니페스트를 적용하는 중입니다...",
+        "",
+        None,
+        72,
+    ) {
+        persist_job(&db, &rec).await;
+    }
+
+    let manifest_file = spec.bundle_dir.join("observer_manifests.yaml");
+    let manifest_arg = manifest_file.to_string_lossy().to_string();
+    let deploy_out = match run_cmd(
+        "az",
+        &[
+            "aks",
+            "command",
+            "invoke",
+            "--subscription",
+            &spec.subscription_id,
+            "--resource-group",
+            &spec.resource_group,
+            "--name",
+            &spec.cluster_name,
+            "--command",
+            "kubectl apply -f observer_manifests.yaml",
+            "--file",
+            &manifest_arg,
+            "-o",
+            "json",
+        ],
+        Some(&spec.bundle_dir),
+        Duration::from_secs(300),
+    )
+    .await
+    {
+        Ok(o) => o,
+        Err(err) => {
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(3) {
+                    s.status = StepStatus::Failed;
+                    s.summary = String::from("비공개 클러스터 배포 명령 실행 실패");
+                    s.detail_log = redact_sensitive_output(&err);
+                }
+                job.status = String::from("failed");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = err;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        }
+    };
+
+    if deploy_out.exit_code != 0 || deploy_out.timed_out {
+        let msg = format!(
+            "클러스터 관측기 배포 명령이 실패했습니다 (exit={}).",
+            deploy_out.exit_code
+        );
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(3) {
+                s.status = StepStatus::Failed;
+                s.summary = msg.clone();
+                s.detail_log = redact_sensitive_output(&format!("{}\n{}", deploy_out.stdout, deploy_out.stderr));
+                s.duration_ms = Some(deploy_out.duration_ms);
+            }
+            job.status = String::from("failed");
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+        return;
+    }
+
+    match parse_aks_command_invoke_result(&deploy_out.stdout) {
+        Ok((0, logs)) => {
+            if let Some(rec) = step_set(
+                &registry,
+                &cref,
+                3,
+                StepStatus::Completed,
+                "관측기 매니페스트 적용(kubectl apply)이 완료되었습니다.",
+                logs,
+                Some(deploy_out.duration_ms),
+                82,
+            ) {
+                persist_job(&db, &rec).await;
+            }
+        }
+        Ok((inner_code, logs)) => {
+            let msg = format!(
+                "클러스터 내부 kubectl apply가 오류로 종료되었습니다 (inner_exit={inner_code})."
+            );
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(3) {
+                    s.status = StepStatus::Failed;
+                    s.summary = msg.clone();
+                    s.detail_log = redact_sensitive_output(&logs);
+                    s.duration_ms = Some(deploy_out.duration_ms);
+                }
+                job.status = String::from("failed");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = msg;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        }
+        Err(err) => {
+            if let Some(rec) = registry.update(&cref, |job| {
+                if let Some(s) = job.steps.get_mut(3) {
+                    s.status = StepStatus::Failed;
+                    s.summary = err.clone();
+                    s.detail_log = redact_sensitive_output(&deploy_out.stdout);
+                    s.duration_ms = Some(deploy_out.duration_ms);
+                }
+                job.status = String::from("failed");
+                job.finished_unix_s = Some(now_unix_s());
+                job.verification_summary = err;
+            }) {
+                persist_job(&db, &rec).await;
+            }
+            return;
+        }
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        finish_cancelled(&registry, &db, &cref, 4).await;
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // STEP 5: Independent Effect Verification (Constitution Principle #8)
+    // -------------------------------------------------------------------------
+    // STEP 5: Independent Effect Verification (Constitution Principle #8)
+    // Polls up to 6 attempts (60s) for Pod pull + readinessProbe, then collects
+    // container logs on success or Pod/Events root-cause diagnosis on failure.
+    // -------------------------------------------------------------------------
+    if let Some(rec) = step_set(
+        &registry,
+        &cref,
+        4,
+        StepStatus::Running,
+        "독립 조회로 관측기 Deployment와 Pod 준비 상태를 확인하는 중입니다...",
+        "",
+        None,
+        88,
+    ) {
+        persist_job(&db, &rec).await;
+    }
+
+    let verify_start = Instant::now();
+    let verify_cmd = format!(
+        "kubectl -n {} get deployment {} -o json",
+        spec.observer_namespace, spec.observer_name
+    );
+
+    let mut ready_replicas: u64 = 0;
+    let mut desired_replicas: u64 = 1;
+    let mut last_deploy_summary = String::from("Deployment 상태를 확인하는 중...");
+    let mut last_deploy_logs = String::new();
+    let mut verify_error: Option<String> = None;
+
+    for attempt in 1_u8..=6 {
+        if cancel_flag.load(Ordering::SeqCst) {
+            finish_cancelled(&registry, &db, &cref, 4).await;
+            return;
+        }
+        let vo = match run_cmd(
+            "az",
+            &[
+                "aks",
+                "command",
+                "invoke",
+                "--subscription",
+                &spec.subscription_id,
+                "--resource-group",
+                &spec.resource_group,
+                "--name",
+                &spec.cluster_name,
+                "--command",
+                &verify_cmd,
+                "-o",
+                "json",
+            ],
+            None,
+            Duration::from_secs(90),
+        )
+        .await
+        {
+            Ok(o) => o,
+            Err(err) => {
+                verify_error = Some(err);
+                break;
+            }
+        };
+
+        if vo.exit_code != 0 || vo.timed_out {
+            verify_error = Some(format!(
+                "독립 효과 검증 호출 실패 (exit={}): {}",
+                vo.exit_code,
+                vo.stderr.trim()
+            ));
+            break;
+        }
+
+        match parse_aks_command_invoke_result(&vo.stdout) {
+            Ok((0, logs)) => {
+                last_deploy_logs = logs.clone();
+                match evaluate_observer_deployment_readiness(&logs) {
+                    Ok((ready, desired, summary)) => {
+                        ready_replicas = ready;
+                        desired_replicas = desired;
+                        last_deploy_summary = summary;
+                        if ready >= 1 {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        verify_error = Some(err);
+                        break;
+                    }
+                }
+            }
+            Ok((code, logs)) => {
+                last_deploy_logs = logs;
+                verify_error = Some(format!("독립 검증 kubectl 조회 실패 (inner_exit={code})"));
+                break;
+            }
+            Err(err) => {
+                verify_error = Some(err);
+                break;
+            }
+        }
+
+        if attempt < 6 {
+            let pct = 88 + attempt.saturating_mul(2).min(10);
+            if let Some(rec) = step_set(
+                &registry,
+                &cref,
+                4,
+                StepStatus::Running,
+                format!(
+                    "관측기 Pod 기동 및 Readiness Probe 통과 대기 중 ({attempt}/6회 확인 · 현재 ready {ready_replicas}/{desired_replicas})..."
+                ),
+                "",
+                None,
+                pct,
+            ) {
+                persist_job(&db, &rec).await;
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    let total_verify_ms = u64::try_from(verify_start.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    if ready_replicas >= 1 {
+        // Collect live pod summary + container logs as independent verification evidence
+        let evidence_cmd = format!(
+            "kubectl -n {} get pods -o wide && echo '---OBSERVER-LOGS---' && kubectl -n {} logs deployment/{} --tail=12",
+            spec.observer_namespace, spec.observer_namespace, spec.observer_name
+        );
+        let evidence_logs = match run_cmd(
+            "az",
+            &[
+                "aks",
+                "command",
+                "invoke",
+                "--subscription",
+                &spec.subscription_id,
+                "--resource-group",
+                &spec.resource_group,
+                "--name",
+                &spec.cluster_name,
+                "--command",
+                &evidence_cmd,
+                "-o",
+                "json",
+            ],
+            None,
+            Duration::from_secs(60),
+        )
+        .await
+        {
+            Ok(ev) if ev.exit_code == 0 => parse_aks_command_invoke_result(&ev.stdout)
+                .map(|(_, l)| l)
+                .unwrap_or_else(|_| last_deploy_logs.clone()),
+            _ => last_deploy_logs.clone(),
+        };
+
+        let final_status = if tf_needs_binding {
+            "completed_needs_attention"
+        } else {
+            "completed_verified"
+        };
+        let final_summary = if tf_needs_binding {
+            format!(
+                "관측기 Pod 정상 기동 확인 완료 (ready {ready_replicas}/{desired_replicas}) · 참고: 3단계 지원 Azure 네트워크 리소스(Terraform) 환경 변수 바인딩이 선택적으로 남아 있습니다."
+            )
+        } else {
+            format!(
+                "모든 배포 및 독립 효과 검증 완료 (ready {ready_replicas}/{desired_replicas} · 관측기 정상 실행 중)"
+            )
+        };
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(4) {
+                s.status = StepStatus::Completed;
+                s.summary = format!("{last_deploy_summary} · 관측기 Pod 정상 동작 확인");
+                s.detail_log = redact_sensitive_output(&evidence_logs);
+                s.duration_ms = Some(total_verify_ms);
+            }
+            job.status = String::from(final_status);
+            job.progress_pct = 100;
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = final_summary;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+    } else {
+        // Automatically inspect Pod statuses and Kubernetes events to surface root cause in plain Korean
+        let diag_cmd = format!(
+            "kubectl -n {} get pods -o json && echo '---FDAI-EVENTS-SPLIT---' && kubectl -n {} get events --sort-by=.lastTimestamp | tail -n 12",
+            spec.observer_namespace, spec.observer_namespace
+        );
+        let mut diag_log = last_deploy_logs.clone();
+        let mut diagnosed_ko: Option<String> = None;
+
+        if let Ok(dg) = run_cmd(
+            "az",
+            &[
+                "aks",
+                "command",
+                "invoke",
+                "--subscription",
+                &spec.subscription_id,
+                "--resource-group",
+                &spec.resource_group,
+                "--name",
+                &spec.cluster_name,
+                "--command",
+                &diag_cmd,
+                "-o",
+                "json",
+            ],
+            None,
+            Duration::from_secs(60),
+        )
+        .await
+        {
+            if dg.exit_code == 0 {
+                if let Ok((_, raw_diag)) = parse_aks_command_invoke_result(&dg.stdout) {
+                    let (pods_part, events_part) = raw_diag
+                        .split_once("---FDAI-EVENTS-SPLIT---")
+                        .unwrap_or((raw_diag.as_str(), ""));
+                    diagnosed_ko = diagnose_pod_failure_ko(pods_part.trim(), events_part.trim());
+                    diag_log = if events_part.trim().is_empty() {
+                        raw_diag
+                    } else {
+                        format!(
+                            "=== Kubernetes Events ===\n{}",
+                            events_part.trim()
+                        )
+                    };
+                }
+            }
+        }
+
+        let final_msg = if let Some(cause) = diagnosed_ko {
+            cause
+        } else if let Some(err) = verify_error {
+            err
+        } else {
+            format!(
+                "관측기 배포는 적용되었으나 Pod가 아직 준비되지 않았습니다 ({ready_replicas}/{desired_replicas}). 실행 로그의 이벤트를 확인해 주세요."
+            )
+        };
+
+        if let Some(rec) = registry.update(&cref, |job| {
+            if let Some(s) = job.steps.get_mut(4) {
+                s.status = StepStatus::NeedsAttention;
+                s.summary = final_msg.clone();
+                s.detail_log = redact_sensitive_output(&diag_log);
+                s.duration_ms = Some(total_verify_ms);
+            }
+            job.status = String::from("completed_needs_attention");
+            job.progress_pct = 100;
+            job.finished_unix_s = Some(now_unix_s());
+            job.verification_summary = final_msg;
+        }) {
+            persist_job(&db, &rec).await;
+        }
+    }
+}
+
+#[must_use]
+pub fn job_to_value(job: &PrivateAksJobRecord) -> Value {
+    serde_json::to_value(job).unwrap_or_else(|_| json!({ "status": "serialization_error" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_token_rejects_shell_metacharacters_and_leading_dash() {
+        assert!(is_safe_cli_token("aks-fdai-obstest-wus3"));
+        assert!(is_safe_cli_token("635f8861-9d50-4b05-b1f9-1ae35cf98389"));
+        assert!(!is_safe_cli_token("--evil"));
+        assert!(!is_safe_cli_token("rg;rm -rf /"));
+        assert!(!is_safe_cli_token("name$(whoami)"));
+        assert!(!is_safe_cli_token(""));
+    }
+
+    #[test]
+    fn redacts_tokens_and_private_keys_from_logs() {
+        let raw = "ok line\nAuthorization: Bearer secret-jwt-123\naccess_token=abc\n-----BEGIN PRIVATE KEY-----\nfinal ok";
+        let masked = redact_sensitive_output(raw);
+        assert!(masked.contains("ok line"));
+        assert!(masked.contains("final ok"));
+        assert!(!masked.contains("secret-jwt-123"));
+        assert!(!masked.contains("access_token=abc"));
+        assert!(!masked.contains("BEGIN PRIVATE KEY"));
+    }
+
+    #[test]
+    fn parses_aks_command_invoke_inner_exit_code_and_deployment_readiness() -> Result<(), String> {
+        let fail_json = r#"{"exitCode": 1, "logs": "Error from server (Forbidden)"}"#;
+        let (code, logs) = parse_aks_command_invoke_result(fail_json)?;
+        assert_eq!(code, 1);
+        assert!(logs.contains("Forbidden"));
+
+        let deploy_ready = r#"{"spec":{"replicas":1},"status":{"readyReplicas":1,"availableReplicas":1}}"#;
+        let (ready, desired, summary) = evaluate_observer_deployment_readiness(deploy_ready)?;
+        assert_eq!(ready, 1);
+        assert_eq!(desired, 1);
+        assert!(summary.contains("ready 1/1"));
+        Ok(())
+    }
+
+    #[test]
+    fn job_registry_enforces_single_flight_lock_and_cancellation() -> Result<(), String> {
+        let reg = PrivateAksJobRegistry::new();
+        let spec = PrivateAksJobSpec {
+            approval_id: String::from("aks-observer-test-123"),
+            approved_by: String::from("local-console-operator"),
+            approval_reason: String::from("관리자 확인 후 테스트 실행"),
+            cluster_ref: String::from("aks-lock-test"),
+            cluster_name: String::from("aks-lock-test"),
+            resource_group: String::from("rg-test"),
+            subscription_id: String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            observer_namespace: String::from("fdai-observer"),
+            observer_name: String::from("fdai-observer-test"),
+            bundle_dir: PathBuf::from("/tmp/fdai-lock-test"),
+            files_written: vec![String::from("plan.json")],
+            plan: ConfiguredDeploymentPlan::default(),
+            auto_start_stopped_cluster: true,
+            apply_changes: false,
+        };
+        let (job, flag) = reg.try_register_job(&spec)?;
+        assert_eq!(job.status, "running");
+        assert!(job.approver_executor_separated);
+        assert!(reg.try_register_job(&spec).is_err());
+        assert!(reg.cancel("aks-lock-test"));
+        assert!(flag.load(Ordering::SeqCst));
+        Ok(())
+    }
+
+    #[test]
+    fn detects_placeholder_digests_extracts_acr_and_diagnoses_pod_failures() {
+        assert!(is_placeholder_observer_image(
+            "ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        ));
+        assert!(!is_placeholder_observer_image(
+            "ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"
+        ));
+        assert_eq!(
+            extract_acr_name("ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"),
+            Some((
+                String::from("ca7451281141acr"),
+                String::from("ca7451281141acr.azurecr.io")
+            ))
+        );
+
+        let pod_401 = r#"{"items":[{"status":{"phase":"Pending","containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff","message":"Back-off pulling image"}}}]}}]}"#;
+        let ev_401 = "Warning Failed ... unexpected status ... 401 Unauthorized";
+        let d1 = diagnose_pod_failure_ko(pod_401, ev_401).unwrap_or_default();
+        assert!(d1.contains("401 Unauthorized"));
+        assert!(d1.contains("AcrPull"));
+
+        let pod_crash = r#"{"items":[{"status":{"phase":"Running","containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}"#;
+        let d2 = diagnose_pod_failure_ko(pod_crash, "").unwrap_or_default();
+        assert!(d2.contains("CrashLoopBackOff"));
+
+        let pod_unsched = r#"{"items":[{"status":{"phase":"Pending","conditions":[{"reason":"Unschedulable","message":"0/1 nodes are available: untolerated taint"}]}}]}"#;
+        let d3 = diagnose_pod_failure_ko(pod_unsched, "").unwrap_or_default();
+        assert!(d3.contains("Unschedulable"));
+    }
+}

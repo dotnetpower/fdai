@@ -1,3 +1,13 @@
+pub mod aks_outbound_connector;
+pub mod ai_mcp_and_rule_evolution;
+pub mod azure_inventory_observer;
+pub mod azure_log_observer;
+pub mod ontology_catalog_sync;
+pub mod pantheon_control_loop;
+pub mod pg_direct_access_guard;
+pub mod subscription_shield_collector;
+pub mod subscription_shield_gateway;
+pub mod telemetry_series_collector;
 pub mod migrated;
 pub mod sse_guard;
 pub mod strangler_oracle;
@@ -20,21 +30,75 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    fdai_http_runtime::axum::Router::new().route(
-        "/migrated/routes",
-        fdai_http_runtime::axum::routing::get(|| async {
-            let r = build_service_http_router();
-            let routes: Vec<fdai_http_runtime::serde_json::Value> = r
-                .routes
-                .iter()
-                .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
-                .collect();
-            fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
-                "bindings": r.total_method_bindings(),
-                "routes": routes
-            }))
-        }),
+    build_service_axum_routes_with_observer(
+        azure_inventory_observer::AzureInventoryObserverState::from_env(),
     )
+}
+
+pub fn build_service_axum_routes_with_observer(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+) -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_observers(
+        observer_state,
+        azure_log_observer::AzureLogObserverState::from_env(),
+    )
+}
+
+pub fn build_service_axum_routes_with_observers(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+    log_observer_state: azure_log_observer::AzureLogObserverState,
+) -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_pantheon(
+        observer_state,
+        log_observer_state,
+        pantheon_control_loop::PantheonControlLoopState::from_env(),
+    )
+}
+
+pub fn build_service_axum_routes_with_pantheon(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+    log_observer_state: azure_log_observer::AzureLogObserverState,
+    pantheon_state: pantheon_control_loop::PantheonControlLoopState,
+) -> fdai_http_runtime::axum::Router {
+    let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
+    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
+    let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
+    fdai_http_runtime::axum::Router::new()
+        .route(
+            "/migrated/routes",
+            fdai_http_runtime::axum::routing::get(|| async {
+                let r = build_service_http_router();
+                let routes: Vec<fdai_http_runtime::serde_json::Value> = r
+                    .routes
+                    .iter()
+                    .map(|(p, ms)| fdai_http_runtime::serde_json::json!({"path": p, "methods": ms}))
+                    .collect();
+                fdai_http_runtime::axum::Json(fdai_http_runtime::serde_json::json!({
+                    "bindings": r.total_method_bindings(),
+                    "routes": routes
+                }))
+            }),
+        )
+        .merge(aks_outbound_connector::build_connector_gateway_routes(
+            connector_state,
+        ))
+        .merge(subscription_shield_gateway::build_subscription_shield_routes(
+            shield_state,
+        ))
+        .merge(azure_inventory_observer::build_inventory_observer_routes(
+            observer_state,
+        ))
+        .merge(azure_log_observer::build_log_observer_routes(
+            log_observer_state,
+        ))
+        .merge(pg_direct_access_guard::build_pg_direct_access_routes(
+            pg_guard_state,
+        ))
+        .merge(pantheon_control_loop::build_pantheon_control_loop_routes(
+            pantheon_state,
+        ))
+        .merge(ontology_catalog_sync::build_ontology_catalog_routes())
+        .merge(telemetry_series_collector::build_telemetry_and_storage_routes())
 }
 
 #[must_use]

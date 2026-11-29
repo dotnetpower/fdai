@@ -1,0 +1,3791 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "golive",
+  "short_label": "Go-Live",
+  "title_ko": "프로덕션 전환 점검 (Go-Live)",
+  "title_en": "Go-Live | Well-Architected Review",
+  "description_ko": "프로덕션 전환(Go-Live) 전 21개 Azure 서비스별 WAF 5대 기둥 70문항 점검 (온톨로지 실사용 서비스 자동 스코핑 지원)",
+  "duration_label": "30~60분",
+  "source_version": "20240521211431.000",
+  "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+  "source_digest": "sha256:86230f04d5c2ddb4aa44f663aea3465708bd6e0b50b7f6e90b5e61228f8de2c6",
+  "retrieved_at": "2026-11-28T23:47:56Z",
+  "has_official_ko": true,
+  "category_count": 68,
+  "question_count": 70,
+  "controls": [
+    {
+      "control_id": "GOLIVE:01",
+      "code": "GOLIVE-01",
+      "title": "What Platform and Compute Services are in use?",
+      "title_ko": "어떤 플랫폼과 Compute Services를 사용하고 있나요?",
+      "area": "Go-Live Configuration",
+      "area_ko": "Go-Live 구성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-01-1",
+          "title_ko": "Azure App Service",
+          "title_en": "Azure App Service"
+        },
+        {
+          "code": "GOLIVE-01-2",
+          "title_ko": "Azure 기능",
+          "title_en": "Azure Functions"
+        },
+        {
+          "code": "GOLIVE-01-3",
+          "title_ko": "App Service Environment",
+          "title_en": "App Service Environment"
+        },
+        {
+          "code": "GOLIVE-01-4",
+          "title_ko": "Service Bus",
+          "title_en": "Service Bus"
+        },
+        {
+          "code": "GOLIVE-01-5",
+          "title_ko": "API Management",
+          "title_en": "API Management"
+        },
+        {
+          "code": "GOLIVE-01-6",
+          "title_ko": "Azure Key Vault",
+          "title_en": "Azure Key Vault"
+        },
+        {
+          "code": "GOLIVE-01-7",
+          "title_ko": "Azure Kubernetes Service",
+          "title_en": "Azure Kubernetes Service"
+        },
+        {
+          "code": "GOLIVE-01-8",
+          "title_ko": "Azure 컨테이너 서비스",
+          "title_en": "Azure Container Services"
+        },
+        {
+          "code": "GOLIVE-01-9",
+          "title_ko": "Azure Container Registry",
+          "title_en": "Azure Container Registry"
+        },
+        {
+          "code": "GOLIVE-01-10",
+          "title_ko": "Virtual Machines",
+          "title_en": "Virtual Machines"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(10개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:02",
+      "code": "GOLIVE-02",
+      "title": "What Data Services are in use?",
+      "title_ko": "어떤 Data Services를 사용 중인가요?",
+      "area": "Go-Live Configuration",
+      "area_ko": "Go-Live 구성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-02-1",
+          "title_ko": "Azure SQL Database",
+          "title_en": "Azure SQL Database"
+        },
+        {
+          "code": "GOLIVE-02-2",
+          "title_ko": "SQL Server VM",
+          "title_en": "SQL Server VM"
+        },
+        {
+          "code": "GOLIVE-02-3",
+          "title_ko": "Azure Cosmos DB",
+          "title_en": "Azure Cosmos DB"
+        },
+        {
+          "code": "GOLIVE-02-4",
+          "title_ko": "Azure Database for PostgreSQL",
+          "title_en": "Azure Database for PostgreSQL"
+        },
+        {
+          "code": "GOLIVE-02-5",
+          "title_ko": "Azure Cache for Redis",
+          "title_en": "Azure Cache for Redis"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:03",
+      "code": "GOLIVE-03",
+      "title": "Which networking service are you using?",
+      "title_ko": "어떤 네트워킹 서비스를 사용하고 있나요?",
+      "area": "Go-Live Configuration",
+      "area_ko": "Go-Live 구성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-03-1",
+          "title_ko": "Application Gateway",
+          "title_en": "Application Gateway"
+        },
+        {
+          "code": "GOLIVE-03-2",
+          "title_ko": "Azure Front Door",
+          "title_en": "Azure Front Door"
+        },
+        {
+          "code": "GOLIVE-03-3",
+          "title_ko": "Traffic Manager",
+          "title_en": "Traffic Manager"
+        },
+        {
+          "code": "GOLIVE-03-4",
+          "title_ko": "Azure Firewall",
+          "title_en": "Azure Firewall"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:04",
+      "code": "GOLIVE-04",
+      "title": "How are your Kubernetes Services configured in regards to reliability?",
+      "title_ko": "안정성과 관련하여 Kubernetes Service를 어떻게 구성하나요?",
+      "area": "Go-Live - Kubernetes Service: Reliability",
+      "area_ko": "Go-Live - Kubernetes Service: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Kubernetes Service",
+      "azure_service_types": [
+        "kubernetes-cluster",
+        "microsoft.containerservice/managedclusters"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-04-1",
+          "title_ko": "taint 및 toleration을 사용하여 특수 노드/노드 풀에서 예약할 수 있는 워크로드를 제한합니다.",
+          "title_en": "We use taints and tolerations to limit the workloads that can be scheduled on specialize nodes/nodepools."
+        },
+        {
+          "code": "GOLIVE-04-2",
+          "title_ko": "노드 선택기 및 선호도를 사용하여 Pod 예약을 제어합니다.",
+          "title_en": "Node selectors and affinity are used to control pod scheduling."
+        },
+        {
+          "code": "GOLIVE-04-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:05",
+      "code": "GOLIVE-05",
+      "title": "How does Kubernetes Services evaluate for security?",
+      "title_ko": "Kubernetes Services는 보안을 어떻게 평가하나요?",
+      "area": "Go-Live - Kubernetes Service: Security",
+      "area_ko": "Go-Live - Kubernetes Service: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Kubernetes Service",
+      "azure_service_types": [
+        "kubernetes-cluster",
+        "microsoft.containerservice/managedclusters"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-05-1",
+          "title_ko": "Azure Kubernetes Service는 사용자 인증에 Microsoft Entra ID를 사용합니다.",
+          "title_en": "Azure Kubernetes Service uses Microsoft Entra ID for user authentication."
+        },
+        {
+          "code": "GOLIVE-05-2",
+          "title_ko": "리소스 만들기 또는 수정, 실행 중인 애플리케이션 워크로드에서 로그 보기 등의 작업을 수행할 수 있는 권한을 사용자 또는 사용자 그룹에 할당하기 위해 Kubernetes RBAC가 사용됩니다.",
+          "title_en": "Kubernetes RBAC is used to assign users, or groups of users, permission to do things like create or modify resources, or view logs from running application workloads."
+        },
+        {
+          "code": "GOLIVE-05-3",
+          "title_ko": "Azure 서비스 및 Microsoft Entra ID에 등록된 다른 애플리케이션과 같은 외부 리소스가 인증에 사용됩니다.",
+          "title_en": "External resources are used for authentication, such as Azure Services and other applications registered in Microsoft Entra ID."
+        },
+        {
+          "code": "GOLIVE-05-4",
+          "title_ko": "API 서버에 대한 액세스를 제어하기 위해 Kubernetes RBAC(역할 기반 액세스 제어)가 Microsoft Entra ID와 통합됩니다.",
+          "title_en": "Kubernetes role-based access control (RBAC) is integrated with Microsoft Entra ID to control access to the API server."
+        },
+        {
+          "code": "GOLIVE-05-5",
+          "title_ko": "컨테이너가 수행할 수 있는 작업에 대한 액세스가 사전에 제한됩니다.",
+          "title_en": "Access to actions that containers can perform are limited proactively."
+        },
+        {
+          "code": "GOLIVE-05-6",
+          "title_ko": "Kubernetes 업데이트 및 패치에 대한 정기적인 업데이트 주기가 유지됩니다.",
+          "title_en": "Regular update cadence for Kubernetes updates and patches is maintained."
+        },
+        {
+          "code": "GOLIVE-05-7",
+          "title_ko": "IP 범위는 클러스터가 네트워크에서 확장할 수 있을 만큼 충분히 큽니다.",
+          "title_en": "IP ranges are large enough to allow your cluster to scale in your network."
+        },
+        {
+          "code": "GOLIVE-05-8",
+          "title_ko": "수신 리소스 및 컨트롤러는 수신 네트워크 트래픽을 애플리케이션에 배포하는 데 사용됩니다.",
+          "title_en": "Ingress resources and controllers are used to distribute ingress network traffic to the applications."
+        },
+        {
+          "code": "GOLIVE-05-9",
+          "title_ko": "들어오는 트래픽은 WAF(Web Application Firewall)로 보호됩니다.",
+          "title_en": "Incoming traffic is secured with a Web Application Firewall (WAF)."
+        },
+        {
+          "code": "GOLIVE-05-10",
+          "title_ko": "Pod 간의 네트워크 트래픽 흐름을 제어하는 데 Kubernetes 네트워크 정책이 사용됩니다.",
+          "title_en": "Kubernetes Network Policy is used to control the network traffic flow between pods."
+        },
+        {
+          "code": "GOLIVE-05-11",
+          "title_ko": "AKS 노드에 연결할 때 유지 관리를 수행하거나 문제를 해결하기 위해 연결이 Azure Bastion 호스트 또는 점프 상자를 통해 라우팅됩니다.",
+          "title_en": "When connecting to AKS nodes, to perform maintenance or troubleshoot issues, connections are routed through an Azure Bastion host, or jump box."
+        },
+        {
+          "code": "GOLIVE-05-12",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(12개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:06",
+      "code": "GOLIVE-06",
+      "title": "Do your operational processes for Azure Kubernetes Services follow the best practices?",
+      "title_ko": "Azure Kubernetes Services에 대한 운영 프로세스가 모범 사례를 따르나요?",
+      "area": "Go-Live - Kubernetes Service: Operational Excellence",
+      "area_ko": "Go-Live - Kubernetes Service: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Kubernetes Service",
+      "azure_service_types": [
+        "kubernetes-cluster",
+        "microsoft.containerservice/managedclusters"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-06-1",
+          "title_ko": "제품 그룹에서 게시한 모범 사례를 기준으로 AKS를 중심으로 운영 프로세스를 구축했습니다.",
+          "title_en": "We built our operational processes around AKS based on the best practices published by the product group."
+        },
+        {
+          "code": "GOLIVE-06-2",
+          "title_ko": "Azure Kubernetes Service가 지원에서 벗어나지 않도록 하기 위해 필요에 따라 Kubernetes를 확인하고 업그레이드하는 사전 거버넌스 프로세스입니다.",
+          "title_en": "A proactive governance process to check and upgrade Kubernetes as required so the Azure Kubernetes Service does not fall out of support is in place."
+        },
+        {
+          "code": "GOLIVE-06-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:07",
+      "code": "GOLIVE-07",
+      "title": "Have you configured Azure Kubernetes Services for performance?",
+      "title_ko": "성능을 위해 Azure Kubernetes Services를 구성했나요?",
+      "area": "Go-Live - Kubernetes Service: Performance Efficiency",
+      "area_ko": "Go-Live - Kubernetes Service: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Kubernetes Service",
+      "azure_service_types": [
+        "kubernetes-cluster",
+        "microsoft.containerservice/managedclusters"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-07-1",
+          "title_ko": "네임스페이스 수준에서 ResourceQuotas를 구현했습니다.",
+          "title_en": "We have implemented ResourceQuotas at namespace level."
+        },
+        {
+          "code": "GOLIVE-07-2",
+          "title_ko": "Pod 리소스 요청 및 제한이 설정되었습니다.",
+          "title_en": "Pod resource requests and limits have been set."
+        },
+        {
+          "code": "GOLIVE-07-3",
+          "title_ko": "워크로드에 대한 PDB(Pod 중단 예산)가 정의되었습니다.",
+          "title_en": "Pod Disruption Budgets (PDBs) for the workloads have been defined."
+        },
+        {
+          "code": "GOLIVE-07-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:08",
+      "code": "GOLIVE-08",
+      "title": "Is your API Management Services instance configured for reliability?",
+      "title_ko": "안정성을 위해 API Management 서비스 인스턴스가 구성되었나요?",
+      "area": "Go-Live - API Management: Reliability",
+      "area_ko": "Go-Live - API Management: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "API Management",
+      "azure_service_types": [
+        "api-gateway",
+        "microsoft.apimanagement/service"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-08-1",
+          "title_ko": "API가 과도한 요청 때문에 피해를 받지 않도록 보호하기 위해, Microsoft에서는 속도 제한 및 할당량을 적용하는 정책을 유지합니다.",
+          "title_en": "We have policies to apply rate limits and quotas to protect our APIs from being vulnerable to excessive number of requests."
+        },
+        {
+          "code": "GOLIVE-08-2",
+          "title_ko": "기회를 확인했거나 응답 캐싱을 구현하기 위한 요구 사항이 있었습니다.",
+          "title_en": "We have identified opportunities or had the requirements to implement response caching."
+        },
+        {
+          "code": "GOLIVE-08-3",
+          "title_ko": "재해 발생 시 API Management 서비스 인스턴스를 재구성할 수 있는 백업 및 복원 프로세스가 준비되었습니다.",
+          "title_en": "A backup and restore process is in place that allows our API Management Service Instance to be reconstituted in an event of a disaster."
+        },
+        {
+          "code": "GOLIVE-08-4",
+          "title_ko": "Microsoft에서는 여러 Azure 지역에 API Management 서비스를 구성했습니다.",
+          "title_en": "We configured our API Management Service in multiple Azure regions."
+        },
+        {
+          "code": "GOLIVE-08-5",
+          "title_ko": "Azure 지역에 영향을 주는 중단 또는 재해가 발생할 경우에 대비해서 복구 계획이 수립됩니다.",
+          "title_en": "A recovery plan is in place for the event of an outage or disaster affecting an Azure Region."
+        },
+        {
+          "code": "GOLIVE-08-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:09",
+      "code": "GOLIVE-09",
+      "title": "How is API Management kept secure?",
+      "title_ko": "API Management를 어떻게 안전하게 유지하나요?",
+      "area": "Go-Live - API Management: Security",
+      "area_ko": "Go-Live - API Management: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "API Management",
+      "azure_service_types": [
+        "api-gateway",
+        "microsoft.apimanagement/service"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-09-1",
+          "title_ko": "백 엔드 API 엔드포인트는 인터넷에서 공개적으로 액세스할 수 없습니다.",
+          "title_en": "Our backend API Endpoints are not publicly accessible from the internet."
+        },
+        {
+          "code": "GOLIVE-09-2",
+          "title_ko": "개발자 계정을 사용하여 개발자 포털에 대한 액세스를 제공하고 개발자가 구독을 요청할 수 있도록 합니다.",
+          "title_en": "We use developer accounts to provide access to a Developer Portal and enabled developers to request subscriptions."
+        },
+        {
+          "code": "GOLIVE-09-3",
+          "title_ko": "세분화된 권한을 API Management 서비스에 적용하기 위한 역할 기반 액세스 제어 전략을 계획하거나 구현했습니다.",
+          "title_en": "We have planned or implemented a Role Based Access Control strategy to ensure granular permissions are applied to our API Management Service."
+        },
+        {
+          "code": "GOLIVE-09-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:10",
+      "code": "GOLIVE-10",
+      "title": "What is your approach to monitoring and managing your Azure API Management instance(s)?",
+      "title_ko": "Azure API Management 인스턴스를 모니터링하고 관리하는 방식은 무엇인가요?",
+      "area": "Go-Live - API Management: Operational Excellence",
+      "area_ko": "Go-Live - API Management: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "API Management",
+      "azure_service_types": [
+        "api-gateway",
+        "microsoft.apimanagement/service"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-10-1",
+          "title_ko": "RESTful 웹 API 디자인을 구현하고 리소스를 중심으로 구성했습니다.",
+          "title_en": "We have implemented a RESTful web API design and organized it around resources."
+        },
+        {
+          "code": "GOLIVE-10-2",
+          "title_ko": "API 작업이 HTTP 메서드 측면에서 정의됩니다.",
+          "title_en": "API operations are defined in terms of HTTP methods."
+        },
+        {
+          "code": "GOLIVE-10-3",
+          "title_ko": "HTTP 의미 체계를 준수합니다.",
+          "title_en": "We conform to HTTP semantics."
+        },
+        {
+          "code": "GOLIVE-10-4",
+          "title_ko": "다른 기능을 더 추가하는 동안 이전 버전과의 호환성을 유지하기 위해 API의 버전 관리를 사용하도록 설정했습니다.",
+          "title_en": "We enabled versioning of APIs to maintain backward compatibility while adding additional features."
+        },
+        {
+          "code": "GOLIVE-10-5",
+          "title_ko": "API 가져오기 제한 사항 및 알려진 문제를 알고 있습니다.",
+          "title_en": "We are aware of API import restrictions and known issues."
+        },
+        {
+          "code": "GOLIVE-10-6",
+          "title_ko": "Azure API Management에서 Azure Event Hubs에 이벤트를 기록합니다.",
+          "title_en": "We log events to Azure Event Hubs in Azure API Management."
+        },
+        {
+          "code": "GOLIVE-10-7",
+          "title_ko": "요청 추적을 사용하여 API를 디버그합니다.",
+          "title_en": "We debug our APIs using request tracing."
+        },
+        {
+          "code": "GOLIVE-10-8",
+          "title_ko": "Azure 솔루션을 사용하여 API를 모니터링합니다.",
+          "title_en": "We monitor our APIs with Azure solutions."
+        },
+        {
+          "code": "GOLIVE-10-9",
+          "title_ko": "API의 경우 권장 옵션을 사용하여 프라이빗 연결에 액세스합니다.",
+          "title_en": "For the APIs we use the recommended options to access private connections."
+        },
+        {
+          "code": "GOLIVE-10-10",
+          "title_ko": "API Management 공용 IP 주소를 기반으로 방화벽 규칙 또는 IP 허용 목록을 사용합니다.",
+          "title_en": "We use firewall rules or IP allowlisting based upon API Management public IP addresses."
+        },
+        {
+          "code": "GOLIVE-10-11",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(11개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:11",
+      "code": "GOLIVE-11",
+      "title": "Does your API Management Services plan match your performance needs?",
+      "title_ko": "API Management 서비스 플랜이 성능 요구 사항과 일치하나요?",
+      "area": "Go-Live - API Management: Performance Efficiency",
+      "area_ko": "Go-Live - API Management: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "API Management",
+      "azure_service_types": [
+        "api-gateway",
+        "microsoft.apimanagement/service"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-11-1",
+          "title_ko": "다양한 API Management 플랜에 대해 알고 있으며 프로덕션 환경에 적합한 플랜을 선택했습니다.",
+          "title_en": "We know about the different API Management plans and have selected the appropriate one for our production environment."
+        },
+        {
+          "code": "GOLIVE-11-2",
+          "title_ko": "솔루션이 지원해야 하는 예상 초당 최대 요청 수를 평가했습니다.",
+          "title_en": "We evaluated the projected maximum number of requests per second we expect the solution to need to support."
+        },
+        {
+          "code": "GOLIVE-11-3",
+          "title_ko": "API Management의 기본 제공 응답 캐싱 기능을 사용하고 있습니다.",
+          "title_en": "We are using built-in response caching capabilities of API Management."
+        },
+        {
+          "code": "GOLIVE-11-4",
+          "title_ko": "API Management 서비스 표준/프리미엄 플랜에 대한 자동 스케일링을 구성했습니다.",
+          "title_en": "We configured Automatic Scaling for our API Management Services Standard/Premium Plan."
+        },
+        {
+          "code": "GOLIVE-11-5",
+          "title_ko": "API Management 서비스의 배율 단위 수를 스케일 아웃하여 고부하 기간에 응답하도록 모니터링 경고 및 작업 그룹을 구현했습니다.",
+          "title_en": "We implemented monitoring alerts and action groups to respond to periods of high load by scaling out the number of scale units of our API Management Service."
+        },
+        {
+          "code": "GOLIVE-11-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:12",
+      "code": "GOLIVE-12",
+      "title": "Does your Azure App Service follow the best practices for reliability?",
+      "title_ko": "Azure App Service가 안정성에 대한 모범 사례를 따르나요?",
+      "area": "Go-Live - App Service: Reliability",
+      "area_ko": "Go-Live - App Service: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "App Service",
+      "azure_service_types": [
+        "app-service",
+        "web-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-12-1",
+          "title_ko": "ARR 선호도가 사용하지 않도록 설정되어 있습니다.",
+          "title_en": "ARR Affinity is disabled."
+        },
+        {
+          "code": "GOLIVE-12-2",
+          "title_ko": "Azure Redis Cache 또는 유사한 캐싱 솔루션의 애플리케이션 세션 상태입니다.",
+          "title_en": "The application session state in Azure Redis Cache or similar caching solution."
+        },
+        {
+          "code": "GOLIVE-12-3",
+          "title_ko": "솔루션은 연속 또는 예약된(타이머 트리거) 웹 작업을 실행합니다.",
+          "title_en": "The solution runs continuous or scheduled (Timer trigger) Web Jobs."
+        },
+        {
+          "code": "GOLIVE-12-4",
+          "title_ko": "Azure App Service 배포 슬롯을 사용합니다.",
+          "title_en": "We use App Service Deployment Slots."
+        },
+        {
+          "code": "GOLIVE-12-5",
+          "title_ko": "온-프레미스 데이터 원본에 대한 액세스가 Azure VPN 또는 Express Route 중 어떤 방식으로 수행되나요?",
+          "title_en": "Access to on premises datasources is done through Azure VPN or Express Route?"
+        },
+        {
+          "code": "GOLIVE-12-6",
+          "title_ko": "App Service 플랜은 15개 미만의 사이트를 호스트합니다.",
+          "title_en": "The App Service Plan hosts under 15 sites."
+        },
+        {
+          "code": "GOLIVE-12-7",
+          "title_ko": "자동 복구가 사용하도록 설정되고 구성되어 있습니다.",
+          "title_en": "Auto-Heal has been enabled and configured."
+        },
+        {
+          "code": "GOLIVE-12-8",
+          "title_ko": "상태 검사 기능이 구성되어 있습니다.",
+          "title_en": "The Health Check feature is configured."
+        },
+        {
+          "code": "GOLIVE-12-9",
+          "title_ko": "미리 할당된 SNAT 포트를 사용할 계획입니다.",
+          "title_en": "We plan to use pre-allocated SNAT ports."
+        },
+        {
+          "code": "GOLIVE-12-10",
+          "title_ko": "백업은 App Service에서 사용하도록 설정됩니다.",
+          "title_en": "Backup is enabled on the App Service."
+        },
+        {
+          "code": "GOLIVE-12-11",
+          "title_ko": "App Service 리소스가 IP 주소 사용 중단의 영향을 받지 않는 것을 확인했습니다.",
+          "title_en": "We've confirmed that our App Service resource is not impacted by IP Address Deprecation."
+        },
+        {
+          "code": "GOLIVE-12-12",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(12개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:13",
+      "code": "GOLIVE-13",
+      "title": "Have you configured your Azure App Services with security in mind?",
+      "title_ko": "보안을 염두에 두고 Azure App Services를 구성했나요?",
+      "area": "Go-Live - App Service: Security",
+      "area_ko": "Go-Live - App Service: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "App Service",
+      "azure_service_types": [
+        "app-service",
+        "web-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-13-1",
+          "title_ko": "데이터 리소스와 App Service 리소스 간의 연결은 프라이빗 링크를 통해 처리됩니다.",
+          "title_en": "The connection between data resources and the App Service resource is handled via private link."
+        },
+        {
+          "code": "GOLIVE-13-2",
+          "title_ko": "모든 App Services에 대해 HTTPS를 적용했습니다.",
+          "title_en": "We have enforced HTTPS for all App Services."
+        },
+        {
+          "code": "GOLIVE-13-3",
+          "title_ko": "TLS 1.0 및 1.1은 모든 App Services에 대해 사용하지 않도록 설정됩니다.",
+          "title_en": "TLS 1.0 and 1.1 are disabled for all App Services."
+        },
+        {
+          "code": "GOLIVE-13-4",
+          "title_ko": "Azure Managed Identity를 사용하여 애플리케이션을 실행합니다.",
+          "title_en": "We run our applications with an Azure Managed Identity."
+        },
+        {
+          "code": "GOLIVE-13-5",
+          "title_ko": "App Service에서 사용되는 인증서는 Key Vault에 보관됩니다.",
+          "title_en": "Certificates used by our App Service are kept in Key Vault."
+        },
+        {
+          "code": "GOLIVE-13-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:14",
+      "code": "GOLIVE-14",
+      "title": "Did you consider the capabilities of Azure App Services with regards to operational excellence?",
+      "title_ko": "운영 우수성과 관련하여 Azure App Services의 기능을 고려했나요?",
+      "area": "Go-Live - App Service: Operational Excellence",
+      "area_ko": "Go-Live - App Service: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "App Service",
+      "azure_service_types": [
+        "app-service",
+        "web-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-14-1",
+          "title_ko": "앱 서비스 리소스를 다시 배포하면 배율 단위를 다시 설정할 수 있다는 사실을 알고 있습니다.",
+          "title_en": "We know that redeploying our app service resource can reset the scaled units."
+        },
+        {
+          "code": "GOLIVE-14-2",
+          "title_ko": "App Service Advisor 권장 사항은 정기적으로 검토됩니다.",
+          "title_en": "App Service Advisor recommendations are reviewed regularly."
+        },
+        {
+          "code": "GOLIVE-14-3",
+          "title_ko": "지원되는 버전의 .NET(또는 .NET 이외의 런타임)을 사용하는 애플리케이션입니다.",
+          "title_en": "Our application using a supported version of .NET (or a runtime other than .NET)."
+        },
+        {
+          "code": "GOLIVE-14-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:15",
+      "code": "GOLIVE-15",
+      "title": "Have you designed and configured Azure App Service according to the performance best practices?",
+      "title_ko": "성능 모범 사례에 따라 Azure App Service를 디자인하고 구성했나요?",
+      "area": "Go-Live - App Service: Performance Efficiency",
+      "area_ko": "Go-Live - App Service: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "App Service",
+      "azure_service_types": [
+        "app-service",
+        "web-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-15-1",
+          "title_ko": "App Service 플랜은 표준 또는 프리미엄 플랜입니다.",
+          "title_en": "The App Service Plan is a Standard or Premium plan."
+        },
+        {
+          "code": "GOLIVE-15-2",
+          "title_ko": "모든 리소스는 App Service와 동일한 지역에 함께 배치됩니다.",
+          "title_en": "All resources are co-located in the same region as the App Service."
+        },
+        {
+          "code": "GOLIVE-15-3",
+          "title_ko": "App Service 플랜에서 자동 스케일링을 구성했습니다.",
+          "title_en": "We have configured auto scaling on the App Service Plan."
+        },
+        {
+          "code": "GOLIVE-15-4",
+          "title_ko": "비용을 줄이기 위해 자동 스케일링에 대해 스케일 인 규칙을 구성했습니다.",
+          "title_en": "We have configured scale in rules on auto scale to reduce costs."
+        },
+        {
+          "code": "GOLIVE-15-5",
+          "title_ko": "부하 테스트는 배포 슬롯에서 실행됩니다.",
+          "title_en": "Load Tests are executed on a Deployment Slot."
+        },
+        {
+          "code": "GOLIVE-15-6",
+          "title_ko": "Always On이 사용하도록 설정되어 있습니다.",
+          "title_en": "Always On is enabled."
+        },
+        {
+          "code": "GOLIVE-15-7",
+          "title_ko": "HTTP/2가 사용하도록 설정되어 있습니다.",
+          "title_en": "HTTP/2 is enabled"
+        },
+        {
+          "code": "GOLIVE-15-8",
+          "title_ko": "애플리케이션 초기화를 구성했습니다.",
+          "title_en": "We have configured Application Initialization."
+        },
+        {
+          "code": "GOLIVE-15-9",
+          "title_ko": "웹앱은 2개 이상의 인스턴스에서 실행됩니다.",
+          "title_en": "The Web App runs on more than 1 instance."
+        },
+        {
+          "code": "GOLIVE-15-10",
+          "title_ko": "App Service에서 로컬 캐시를 사용하도록 설정했습니다.",
+          "title_en": "The App Service has Local Cache enabled."
+        },
+        {
+          "code": "GOLIVE-15-11",
+          "title_ko": "App Service의 오류 500 응답에 대해 정기 검사가 수행됩니다.",
+          "title_en": "Regular checks are performed for error 500 responses from the App Service."
+        },
+        {
+          "code": "GOLIVE-15-12",
+          "title_ko": "문제를 방지하기 위해 임시 파일 사용률을 모니터링합니다.",
+          "title_en": "The usage of Temporary File utilization is monitored to prevent issues."
+        },
+        {
+          "code": "GOLIVE-15-13",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:16",
+      "code": "GOLIVE-16",
+      "title": "What actions have you taken to ensure the reliability of your Azure Service Bus?",
+      "title_ko": "Azure Service Bus의 안정성을 보장하기 위해 어떤 조치를 취했나요?",
+      "area": "Go-Live - Service Bus: Reliability",
+      "area_ko": "Go-Live - Service Bus: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Service Bus",
+      "azure_service_types": [
+        "service-bus",
+        "microsoft.servicebus/namespaces"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-16-1",
+          "title_ko": "Azure Service Bus 프리미엄 계층의 이점을 잘 이해하고 있습니다. 모범 사례에 따라 구성을 조정했습니다.",
+          "title_en": "The benefits of the Premium tier of Azure Service Bus are well understood. We have adjusted our configurations based on the best practices."
+        },
+        {
+          "code": "GOLIVE-16-2",
+          "title_ko": "중단 및 재해로부터 솔루션을 보호하기 위해 발신자 및 수신자 쪽에서 지역 복제를 구현했습니다.",
+          "title_en": "We have implemented geo-replication on the sender and receiver side to protect our solution against outages and disasters."
+        },
+        {
+          "code": "GOLIVE-16-3",
+          "title_ko": "Service Bus 네임스페이스에서 영역 중복성을 구성했습니다(프리미엄 계층에서만 가능).",
+          "title_en": "We have configured Zone Redundancy in the Service Bus namespace (only available with Premium tier)."
+        },
+        {
+          "code": "GOLIVE-16-4",
+          "title_ko": "분할된 큐 또는 토픽이 솔루션에서 사용되고 있습니다.",
+          "title_en": "Partitioned Queues or Topics are in use in our solution."
+        },
+        {
+          "code": "GOLIVE-16-5",
+          "title_ko": "관련 메시지가 메시지 엔터티의 동일한 파티션으로 전송되도록 각 메시지에서 파티션 키, 세션 ID 또는 메시지 ID를 설정해야 하는 요구 사항에 대해 잘 알고 있습니다.",
+          "title_en": "We are aware of the requirement to set a Partition Key, Session ID, or Message ID on each message to ensure related messages send to the same partition in the messaging entity."
+        },
+        {
+          "code": "GOLIVE-16-6",
+          "title_ko": "가능한 경우 AMQP 프로토콜이 Service Bus 연결에 사용됩니다.",
+          "title_en": "The AMQP protocol is used for Service Bus connections whenever possible."
+        },
+        {
+          "code": "GOLIVE-16-7",
+          "title_ko": "메시지를 보내거나 받을 때 일시적인 오류 처리를 위한 복원력을 구현했습니다.",
+          "title_en": "We have implemented resilience for transient fault handling when sending or receiving messages."
+        },
+        {
+          "code": "GOLIVE-16-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:17",
+      "code": "GOLIVE-17",
+      "title": "Have you configured Azure Service Bus with security in mind?",
+      "title_ko": "보안을 염두에 두고 Azure Service Bus를 구성했나요?",
+      "area": "Go-Live - Service Bus: Security",
+      "area_ko": "Go-Live - Service Bus: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Service Bus",
+      "azure_service_types": [
+        "service-bus",
+        "microsoft.servicebus/namespaces"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-17-1",
+          "title_ko": "관리 ID를 사용하여 Service Bus 네임스페이스의 메시징 엔터티에 대한 액세스를 인증하고 권한을 부여합니다.",
+          "title_en": "We use Managed Identities to authenticate and authorize access to messaging entities in our Service Bus Namespace."
+        },
+        {
+          "code": "GOLIVE-17-2",
+          "title_ko": "가능한 경우 서비스 엔드포인트 또는 프라이빗 엔드포인트를 유지합니다.",
+          "title_en": "Service Endpoints or Private Endpoints are in place wherever possible."
+        },
+        {
+          "code": "GOLIVE-17-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:18",
+      "code": "GOLIVE-18",
+      "title": "Have you configured Azure Service Bus for operational excellence?",
+      "title_ko": "운영 우수성을 위해 Azure Service Bus를 구성했나요?",
+      "area": "Go-Live - Service Bus: Operational Excellence",
+      "area_ko": "Go-Live - Service Bus: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Service Bus",
+      "azure_service_types": [
+        "service-bus",
+        "microsoft.servicebus/namespaces"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-18-1",
+          "title_ko": "DLQ(배달 못 한 편지 큐) 메시지를 적극적으로 모니터링하는 프로세스가 있습니다.",
+          "title_en": "A process is in place that actively monitors for dead-letter queue (DLQ) messages."
+        },
+        {
+          "code": "GOLIVE-18-2",
+          "title_ko": "Azure Storage 큐와 Azure Service Bus 큐 간의 차이점을 이해합니다.",
+          "title_en": "We understand the differences between Azure Storage Queues and Azure Service Bus Queues."
+        },
+        {
+          "code": "GOLIVE-18-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:19",
+      "code": "GOLIVE-19",
+      "title": "Have you configured Azure Service Bus with performance in mind?",
+      "title_ko": "성능을 염두에 두고 Azure Service Bus를 구성했나요?",
+      "area": "Go-Live - Service Bus: Performance Efficiency",
+      "area_ko": "Go-Live - Service Bus: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Service Bus",
+      "azure_service_types": [
+        "service-bus",
+        "microsoft.servicebus/namespaces"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-19-1",
+          "title_ko": "프리미엄 Service Bus 네임스페이스의 제한 및 처리량에 대한 지침을 검토하고 이해했습니다.",
+          "title_en": "We have reviewed and understand the guidance around throttling and throughput on Premium Service Bus Namespaces."
+        },
+        {
+          "code": "GOLIVE-19-2",
+          "title_ko": "사용된 Service Bus 계층은 전체 처리량 요구 사항을 지원합니다.",
+          "title_en": "The Service Bus tier used supports our overall throughput requirements."
+        },
+        {
+          "code": "GOLIVE-19-3",
+          "title_ko": "Azure Service Bus 인스턴스는 다양한 서비스 계층의 메시징 할당량 및 제한 임계값에 따라 구성됩니다.",
+          "title_en": "Azure Service Bus instances are configured based on the messaging quotas and throttling thresholds of various service tiers."
+        },
+        {
+          "code": "GOLIVE-19-4",
+          "title_ko": "여러 작업에 동일한 팩터리 또는 클라이언트 개체를 다시 사용합니다. 동시 비동기 작업에 대해 다중 스레드에서 이러한 클라이언트 개체를 사용합니다.",
+          "title_en": "We reuse the same factory or client objects for multiple operations. We use these client objects for concurrent asynchronous operations and from multiple threads."
+        },
+        {
+          "code": "GOLIVE-19-5",
+          "title_ko": "솔루션에 필요한 대로 큐 또는 토픽에서 메시지의 엔드 투 엔드 대기 시간을 최소화합니다.",
+          "title_en": "We minimize the end-to-end latency of messages in a queue or topic as required by our solution."
+        },
+        {
+          "code": "GOLIVE-19-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:20",
+      "code": "GOLIVE-20",
+      "title": "Have you designed your caching strategy with reliability in mind?",
+      "title_ko": "안정성을 염두에 두고 캐싱 전략을 디자인했나요?",
+      "area": "Go-Live - Cache for Redis: Reliability",
+      "area_ko": "Go-Live - Cache for Redis: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Cache for Redis",
+      "azure_service_types": [
+        "cache",
+        "redis",
+        "microsoft.cache/redis"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-20-1",
+          "title_ko": "Redis Cache 내에는 요구 사항을 충족하는 분할 전략이 있습니다.",
+          "title_en": "There is a partitioning strategy within our Redis Cache that meets our requirements."
+        },
+        {
+          "code": "GOLIVE-20-2",
+          "title_ko": "Azure Redis Cache의 컨텍스트에서 재시도 정책을 구현했습니다.",
+          "title_en": "We have implemented retry policies in the context of our Azure Redis Cache."
+        },
+        {
+          "code": "GOLIVE-20-3",
+          "title_ko": "캐시 다시 부팅 시 데이터 손실이 발생할 수 있는 방법과 애플리케이션의 복원력을 테스트하는 방법을 이해하고 있습니다.",
+          "title_en": "We understand how data loss can occur with cache reboots and how to test the application for resiliency."
+        },
+        {
+          "code": "GOLIVE-20-4",
+          "title_ko": "비즈니스 요구 사항에 따라 Azure Storage에 캐시 사본을 저장하도록 데이터 지속성을 구성하거나 지역 복제 사용",
+          "title_en": "We configured Data Persistence to save a copy of the cache to Azure Storage or we use Geo-Replication according to our business requirement."
+        },
+        {
+          "code": "GOLIVE-20-5",
+          "title_ko": "캐시에 연결할 수 있는 트래픽을 제어하기 위해 VNET 내에 캐시를 배포했으며 서브넷에 캐시 노드 및 분할된 데이터베이스(클러스터)를 배포할 수 있는 충분한 주소 공간이 있는지 확인했습니다.",
+          "title_en": "We deployed the cache within a VNET to control the traffic that can connect to the cache and we ensured that the subnet has sufficient address space available to deploy the cache nodes and shards (cluster)."
+        },
+        {
+          "code": "GOLIVE-20-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:21",
+      "code": "GOLIVE-21",
+      "title": "Have you configured Azure Cache for Redis for operational excellence?",
+      "title_ko": "운영 우수성을 위해 Azure Cache for Redis를 구성했나요?",
+      "area": "Go-Live - Cache for Redis: Operational Excellence",
+      "area_ko": "Go-Live - Cache for Redis: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Cache for Redis",
+      "azure_service_types": [
+        "cache",
+        "redis",
+        "microsoft.cache/redis"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-21-1",
+          "title_ko": "다른 Azure 또는 VM 업데이트 주기 외에 Redis Server 업데이트가 캐시에 적용되는 날짜 및 시간을 예약합니다.",
+          "title_en": "We schedule the days and times that Redis Server updates will be applied to the cache outside of other Azure or VM update cycles."
+        },
+        {
+          "code": "GOLIVE-21-2",
+          "title_ko": "예외, 높은 CPU, 상위 메모리 사용량, 서버 로드 및 제거된 키에 대한 경고를 설정하여 캐시 스케일링 시점에 대한 인사이트를 얻습니다.",
+          "title_en": "Alerts are in place for exceptions, high CPU, high memory usage, server load, and evicted keys for insights about when to scale the cache."
+        },
+        {
+          "code": "GOLIVE-21-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:22",
+      "code": "GOLIVE-22",
+      "title": "Have you configured Azure Cache for Redis with performance in mind?",
+      "title_ko": "성능을 염두에 두고 Azure Cache for Redis를 구성했나요?",
+      "area": "Go-Live - Cache for Redis: Performance Efficiency",
+      "area_ko": "Go-Live - Cache for Redis: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Cache for Redis",
+      "azure_service_types": [
+        "cache",
+        "redis",
+        "microsoft.cache/redis"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-22-1",
+          "title_ko": "요구 사항에 따라 솔루션 내에서 올바른 캐싱 유형을 사용하며 데이터베이스에 성능 문제가 없습니다.",
+          "title_en": "We use the correct caching type within our solution according to our requirements and are not facing performance issues with our database."
+        },
+        {
+          "code": "GOLIVE-22-2",
+          "title_ko": "메모리, 성능 및 최대 클라이언트 연결 수와 같은 요구 사항에 따라 캐시 계층을 선택했습니다.",
+          "title_en": "We chose a cache tier based on our requirements such as memory, performance and maximum number of client connections."
+        },
+        {
+          "code": "GOLIVE-22-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:23",
+      "code": "GOLIVE-23",
+      "title": "Have you configured Azure Database for PostgreSQL with reliability in mind?",
+      "title_ko": "안정성을 염두에 두고 Azure Database for PostgreSQL을 구성했나요?",
+      "area": "Go-Live - PostgreSQL: Reliability",
+      "area_ko": "Go-Live - PostgreSQL: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "PostgreSQL",
+      "azure_service_types": [
+        "postgresql",
+        "database.postgresql",
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-23-1",
+          "title_ko": "모범 사례 및 솔루션 가동 중지 시간 허용 오차(RTO 및 RPO)에 따라 고가용성을 사용하도록 설정했습니다.",
+          "title_en": "We have enabled high availability according to best practices and our solution dowtime tolerance (RTO and RPO)."
+        },
+        {
+          "code": "GOLIVE-23-2",
+          "title_ko": "모범 사례 및 솔루션 가동 중지 시간 허용 오차(RTO 및 RPO)에 따라 백업을 구성했습니다.",
+          "title_en": "We have configured backup according to best practices and our solution dowtime tolerance (RTO and RPO)."
+        },
+        {
+          "code": "GOLIVE-23-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:24",
+      "code": "GOLIVE-24",
+      "title": "Have you configured Azure Database for PostgreSQL to maximize cost efficiency?",
+      "title_ko": "비용 효율성을 최대화하도록 Azure Database for PostgreSQL을 구성했나요?",
+      "area": "Go-Live - PostgreSQL: Cost Optimization",
+      "area_ko": "Go-Live - PostgreSQL: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "PostgreSQL",
+      "azure_service_types": [
+        "postgresql",
+        "database.postgresql",
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-24-1",
+          "title_ko": "워크로드에 가장 적합한 배포 옵션과 서버 크기를 선택했습니다.",
+          "title_en": "We have chosen the most appropriate deployment option and server size for our workload."
+        },
+        {
+          "code": "GOLIVE-24-2",
+          "title_ko": "Azure Database for PostgreSQL 단일 서버 및 하이퍼스케일(Citus)의 예약된 용량을 고려했습니다.",
+          "title_en": "We have considered Reserved Capacity for Azure Database for PostgreSQL Single Server and Hyperscale (Citus)."
+        },
+        {
+          "code": "GOLIVE-24-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:25",
+      "code": "GOLIVE-25",
+      "title": "Have you configured Azure Database for PostgreSQL with performance in mind?",
+      "title_ko": "성능을 염두에 두고 Azure Database for PostgreSQL을 구성했나요?",
+      "area": "Go-Live - PostgreSQL: Performance Efficiency",
+      "area_ko": "Go-Live - PostgreSQL: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "PostgreSQL",
+      "azure_service_types": [
+        "postgresql",
+        "database.postgresql",
+        "microsoft.dbforpostgresql/flexibleservers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-25-1",
+          "title_ko": "일시적인 데이터를 포함하거나 큰 데이터 세트를 대량으로 삽입하는 워크로드 작업이 있으므로 기록되지 않은 테이블을 사용하여 대량 삽입을 최적화합니다.",
+          "title_en": "We have workload operations that involve transient data or that insert large datasets in bulk and are therefore using unlogged tables to optimize bulk inserts."
+        },
+        {
+          "code": "GOLIVE-25-2",
+          "title_ko": "자동 진공을 사용하고 조율하여 사용 가능한 총 리소스(예: SKU 및 스토리지 크기), 리소스 사용량 및 개별 개체 특성에 따라 워크로드를 자주 비우고, 워크로드에 적응합니다.",
+          "title_en": "We use and tune autovacuum to frequently vaccum and better adapt to the workload depending on the total resources available (such as SKU and storage size), resource usage and individual object characteristics."
+        },
+        {
+          "code": "GOLIVE-25-3",
+          "title_ko": "긴 쿼리 텍스트를 포함하는 고유한 쿼리가 있거나 pg_stat_statements를 적극적으로 모니터링하지 않으므로 최상의 성능을 위해 사용하지 않도록 설정합니다.",
+          "title_en": "We have unique queries with long query text or we don't actively monitor pg_stat_statements and therefore we disable it for best performance."
+        },
+        {
+          "code": "GOLIVE-25-4",
+          "title_ko": "AKS 클러스터는 짧은 대기 시간, 지터 감소 및 노드의 CPU 사용률 감소를 위해 가속화된 네트워킹 지원 노드를 사용하여 PostgreSQL 데이터베이스에 연결합니다.",
+          "title_en": "AKS clusters connect to our PostgreSQL database with accelerated networking-enabled nodes for lower latency, reduced jitter, and decreased CPU utilization on the nodes."
+        },
+        {
+          "code": "GOLIVE-25-5",
+          "title_ko": "너무 큰 특성 스토리지 기술(TOAST) 테이블 스토리지 전략을 사용하여 쿼리 시간을 최적화합니다.",
+          "title_en": "We optimize query times with the oversized-attribute storage technique (TOAST) table storage strategy."
+        },
+        {
+          "code": "GOLIVE-25-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:26",
+      "code": "GOLIVE-26",
+      "title": "Have you made considerations around the availability and redundancy of Azure Key Vault?",
+      "title_ko": "Azure Key Vault의 가용성 및 중복성에 대해 고려했나요?",
+      "area": "Go-Live - Key Vault: Reliability",
+      "area_ko": "Go-Live - Key Vault: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Key Vault",
+      "azure_service_types": [
+        "secret-store",
+        "key-vault",
+        "microsoft.keyvault/vaults"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-26-1",
+          "title_ko": "Key Vault와 관련된 주요 가용성 및 중복성 개념을 잘 알고 있습니다.",
+          "title_en": "We are familiar with key availability and redundancy concepts in relation to Key Vault."
+        },
+        {
+          "code": "GOLIVE-26-2",
+          "title_ko": "Key Vault와 관련하여 페어링된 지역 개념에 대해 잘 알고 있습니다.",
+          "title_en": "We are familiar with the concept of paired regions in relation to Key Vault."
+        },
+        {
+          "code": "GOLIVE-26-3",
+          "title_ko": "장애 조치(failover) 중에 수행된 작업 요청이 성공적으로 완료되지 않을 수 있음을 이해합니다.",
+          "title_en": "We understand that action requests made during a failover may not complete successfully."
+        },
+        {
+          "code": "GOLIVE-26-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:27",
+      "code": "GOLIVE-27",
+      "title": "How do you secure and monitor Azure Key Vault?",
+      "title_ko": "Azure Key Vault를 어떻게 보호하고 모니터링하나요?",
+      "area": "Go-Live - Key Vault: Security",
+      "area_ko": "Go-Live - Key Vault: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Key Vault",
+      "azure_service_types": [
+        "secret-store",
+        "key-vault",
+        "microsoft.keyvault/vaults"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-27-1",
+          "title_ko": "액세스 시도를 모니터링하고 감사하는 Key Vault의 기능을 알고 있습니다.",
+          "title_en": "We are aware of the functionalities in Key Vault to monitor and audit access attempts."
+        },
+        {
+          "code": "GOLIVE-27-2",
+          "title_ko": "Key Vault를 사용하여 워크로드 전체에서 인증서, 키 및 비밀을 보호합니다.",
+          "title_en": "We use Key Vault to protect our certificates, keys and secrets throughout our workload."
+        },
+        {
+          "code": "GOLIVE-27-3",
+          "title_ko": "관리 및 데이터 평면 모두에서 Key Vault에 대한 액세스를 잠그는 것을 고려했습니다.",
+          "title_en": "We have considered locking down access to our Key Vault both on the Management and Data plane."
+        },
+        {
+          "code": "GOLIVE-27-4",
+          "title_ko": "클라이언트 앱에 대한 Key Vault 연결을 보장하기 위해 적절한 조정이 이루어졌습니다.",
+          "title_en": "Reasonable adjustments have been made to ensure Key Vault connectivity for client apps."
+        },
+        {
+          "code": "GOLIVE-27-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-27] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:28",
+      "code": "GOLIVE-28",
+      "title": "Did you implement Azure SQL VMs with regards to reliability best practices?",
+      "title_ko": "안정성 모범 사례와 관련해서 Azure SQL VM을 구현했나요?",
+      "area": "Go-Live - SQL VM: Reliability",
+      "area_ko": "Go-Live - SQL VM: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "SQL VM",
+      "azure_service_types": [
+        "microsoft.sqlvirtualmachine/sqlvirtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-28-1",
+          "title_ko": "데이터가 VM 노드를 호스트하는 데이터베이스 간에 동기화됩니다.",
+          "title_en": "Data is synchronized between our database hosting VM nodes."
+        },
+        {
+          "code": "GOLIVE-28-2",
+          "title_ko": "데이터베이스 백업을 유지합니다.",
+          "title_en": "We have database backups in place."
+        },
+        {
+          "code": "GOLIVE-28-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-28] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:29",
+      "code": "GOLIVE-29",
+      "title": "Did you consider security in the implementation of your Azure SQL VMs?",
+      "title_ko": "Azure SQL VM 구현 시 보안을 고려했나요?",
+      "area": "Go-Live - SQL VM: Security",
+      "area_ko": "Go-Live - SQL VM: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "SQL VM",
+      "azure_service_types": [
+        "microsoft.sqlvirtualmachine/sqlvirtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-29-1",
+          "title_ko": "VM에 대한 액세스를 제한하는 NSG가 준비되었습니다.",
+          "title_en": "We have NSGs in place that restrict access to the VM(s)."
+        },
+        {
+          "code": "GOLIVE-29-2",
+          "title_ko": "SQL Server에 포트 1433을 사용하지 않습니다.",
+          "title_en": "We avoid the use of port 1433 for the SQL Server."
+        },
+        {
+          "code": "GOLIVE-29-3",
+          "title_ko": "Windows 인증을 사용하여 데이터베이스에 연결합니다.",
+          "title_en": "We are using Windows Authentication to connect to the database."
+        },
+        {
+          "code": "GOLIVE-29-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-29] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:30",
+      "code": "GOLIVE-30",
+      "title": "Did you consider the cost profile of your Azure SQL VMs?",
+      "title_ko": "Azure SQL VM의 비용 프로필을 고려했나요?",
+      "area": "Go-Live - SQL VM: Cost Optimization",
+      "area_ko": "Go-Live - SQL VM: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "SQL VM",
+      "azure_service_types": [
+        "microsoft.sqlvirtualmachine/sqlvirtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-30-1",
+          "title_ko": "Premium Storage 디스크를 사용합니다.",
+          "title_en": "We use Premium storage disks."
+        },
+        {
+          "code": "GOLIVE-30-2",
+          "title_ko": "사용 후 삭제 디스크에 TempDB를 배치했습니다.",
+          "title_en": "We placed the TempDB on an ephemeral disk"
+        },
+        {
+          "code": "GOLIVE-30-3",
+          "title_ko": "모든 데이터 파일 디스크에 대해 읽기 전용 호스트 캐싱을 사용하도록 설정했습니다.",
+          "title_en": "Read-only host caching is enabled for all data-file disks."
+        },
+        {
+          "code": "GOLIVE-30-4",
+          "title_ko": "로그 파일 디스크에 대해 호스트 캐싱을 없음으로 설정했습니다.",
+          "title_en": "We set host caching to none for log-file disks."
+        },
+        {
+          "code": "GOLIVE-30-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-30] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:31",
+      "code": "GOLIVE-31",
+      "title": "Do you operate your Azure SQL VMs according to best practices?",
+      "title_ko": "모범 사례에 따라 Azure SQL VM을 운영하나요?",
+      "area": "Go-Live - SQL VM: Operational Excellence",
+      "area_ko": "Go-Live - SQL VM: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "SQL VM",
+      "azure_service_types": [
+        "microsoft.sqlvirtualmachine/sqlvirtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-31-1",
+          "title_ko": "데이터베이스를 클라우드 네이티브 서비스로 마이그레이션하는 것을 고려했습니다.",
+          "title_en": "We have considered migrating the database to a cloud native service."
+        },
+        {
+          "code": "GOLIVE-31-2",
+          "title_ko": "Azure SQL Managed Instance는 IaaS에서 SQL을 선택하기 전에 옵션으로 평가되었습니다.",
+          "title_en": "Azure SQL Managed Instance was evaluated as an option before choosing SQL on IaaS."
+        },
+        {
+          "code": "GOLIVE-31-3",
+          "title_ko": "스토리지 계정 또는 관리 디스크를 사용하는 경우 모범 사례를 알고 있습니다.",
+          "title_en": "We are aware of the best practices when using storage accounts or managed disks."
+        },
+        {
+          "code": "GOLIVE-31-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-31] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:32",
+      "code": "GOLIVE-32",
+      "title": "Did you implement Azure SQL VMs with regards to performance best practices?",
+      "title_ko": "성능 모범 사례와 관련해서 Azure SQL VM을 구현했나요?",
+      "area": "Go-Live - SQL VM: Performance Efficiency",
+      "area_ko": "Go-Live - SQL VM: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "SQL VM",
+      "azure_service_types": [
+        "microsoft.sqlvirtualmachine/sqlvirtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-32-1",
+          "title_ko": "모범 사례에 따라 데이터베이스 호스팅 VM의 크기를 조정했습니다.",
+          "title_en": "We have sized the database-hosting VMs according to best practices."
+        },
+        {
+          "code": "GOLIVE-32-2",
+          "title_ko": "데이터베이스 저장 볼륨을 최적화했습니다.",
+          "title_en": "We have optimized the database-storing volumes."
+        },
+        {
+          "code": "GOLIVE-32-3",
+          "title_ko": "Azure에서 실행되는 SQL Server 클러스터에서 하트비트 값을 완화했습니다.",
+          "title_en": "We loosened the Heartbeat value on SQL Server clusters that run on Azure."
+        },
+        {
+          "code": "GOLIVE-32-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-32] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:33",
+      "code": "GOLIVE-33",
+      "title": "Have you configured your Azure SQL PaaS databases with reliability best practices?",
+      "title_ko": "안정성 모범 사례를 사용하여 Azure SQL PaaS 데이터베이스를 구성했나요?",
+      "area": "Go-Live - SQL Database: Reliability",
+      "area_ko": "Go-Live - SQL Database: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "SQL Database",
+      "azure_service_types": [
+        "sql-database",
+        "microsoft.sql/servers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-33-1",
+          "title_ko": "애플리케이션에서 일시적인 데이터베이스 오류를 처리하고 있습니다.",
+          "title_en": "Our application is handling transient database failures."
+        },
+        {
+          "code": "GOLIVE-33-2",
+          "title_ko": "활성 지역 복제를 사용하고 있습니다.",
+          "title_en": "We are using active geo-replication."
+        },
+        {
+          "code": "GOLIVE-33-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-33] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:34",
+      "code": "GOLIVE-34",
+      "title": "Have you configured your Azure SQL PaaS databases for security?",
+      "title_ko": "보안을 위해 Azure SQL PaaS 데이터베이스를 구성했나요?",
+      "area": "Go-Live - SQL Database: Security",
+      "area_ko": "Go-Live - SQL Database: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "SQL Database",
+      "azure_service_types": [
+        "sql-database",
+        "microsoft.sql/servers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-34-1",
+          "title_ko": "탄력적 작업에 대한 보안 모범 사례를 알고 있습니다.",
+          "title_en": "We are aware of Security best practices for elastic jobs."
+        },
+        {
+          "code": "GOLIVE-34-2",
+          "title_ko": "관리자 계정에는 Microsoft Entra 인증을 사용합니다.",
+          "title_en": "We use Microsoft Entra authentication for the admin account."
+        },
+        {
+          "code": "GOLIVE-34-3",
+          "title_ko": "데이터베이스 수준 방화벽 규칙을 만들었습니다.",
+          "title_en": "We have created database-level firewall rules."
+        },
+        {
+          "code": "GOLIVE-34-4",
+          "title_ko": "투명한 데이터 암호화 기능을 사용하도록 설정했습니다.",
+          "title_en": "We have the Transparent Data Encryption feature enabled."
+        },
+        {
+          "code": "GOLIVE-34-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-34] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:35",
+      "code": "GOLIVE-35",
+      "title": "Have you configured your Azure SQL PaaS databases for cost efficiency?",
+      "title_ko": "비용 효율성을 위해 Azure SQL PaaS 데이터베이스를 구성했나요?",
+      "area": "Go-Live - SQL Database: Cost Optimization",
+      "area_ko": "Go-Live - SQL Database: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "SQL Database",
+      "azure_service_types": [
+        "sql-database",
+        "microsoft.sql/servers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-35-1",
+          "title_ko": "구매 모델을 선택하기 전에 SQL Database 가격 책정 옵션을 검토했습니다.",
+          "title_en": "We have reviewed the SQL Database pricing options before choosing the purchase model."
+        },
+        {
+          "code": "GOLIVE-35-2",
+          "title_ko": "데이터베이스의 DTU 사용률을 사전에 모니터링합니다.",
+          "title_en": "We proactively monitor the DTU utilization of our database(s)."
+        },
+        {
+          "code": "GOLIVE-35-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-35] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:36",
+      "code": "GOLIVE-36",
+      "title": "Have you configured your Azure SQL PaaS databases according to the best practices around performance?",
+      "title_ko": "성능에 대한 모범 사례에 따라 Azure SQL PaaS 데이터베이스를 구성했나요?",
+      "area": "Go-Live - SQL Database: Performance Efficiency",
+      "area_ko": "Go-Live - SQL Database: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "SQL Database",
+      "azure_service_types": [
+        "sql-database",
+        "microsoft.sql/servers"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-36-1",
+          "title_ko": "솔루션이 Azure SQL Elastic Database 풀을 활용할 수 있는지 평가했습니다.",
+          "title_en": "We have evaluated if the solution would benefit from Azure SQL elastic database pools."
+        },
+        {
+          "code": "GOLIVE-36-2",
+          "title_ko": "Query Performance Insight를 사용하고 있습니다.",
+          "title_en": "We are using Query Performance Insight."
+        },
+        {
+          "code": "GOLIVE-36-3",
+          "title_ko": "성능 권장 사항을 적극적으로 모니터링하고 있습니다.",
+          "title_en": "We are actively monitoring performance recommendations."
+        },
+        {
+          "code": "GOLIVE-36-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-36] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:37",
+      "code": "GOLIVE-37",
+      "title": "Have you designed and configured your App Service Environment according to the best practices on cost?",
+      "title_ko": "비용에 대한 모범 사례에 따라 App Service Environment 설계하고 구성했나요?",
+      "area": "Go-Live - App Service Environment: Cost Optimization",
+      "area_ko": "Go-Live - App Service Environment: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "App Service Environment",
+      "azure_service_types": [
+        "microsoft.web/hostingenvironments"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-37-1",
+          "title_ko": "ASE는 /24 서브넷에 배포됩니다.",
+          "title_en": "The ASE is deployed on a /24 subnet."
+        },
+        {
+          "code": "GOLIVE-37-2",
+          "title_ko": "ASE v3를 사용하거나 ASE v3로 마이그레이션할 계획입니다.",
+          "title_en": "We are using ASE v3 or are planning to migrate to ASE v3."
+        },
+        {
+          "code": "GOLIVE-37-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-37] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:38",
+      "code": "GOLIVE-38",
+      "title": "Have you designed and configured Azure App Service Environment for performance?",
+      "title_ko": "성능을 위해 Azure App Service 환경을 디자인하고 구성했나요?",
+      "area": "Go-Live - App Service Environment: Performance Efficiency",
+      "area_ko": "Go-Live - App Service Environment: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "App Service Environment",
+      "azure_service_types": [
+        "microsoft.web/hostingenvironments"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-38-1",
+          "title_ko": "애플리케이션에는 높은 스케일링 기능, 높은 메모리 또는 네트워크 격리가 필요합니다.",
+          "title_en": "The application requires high scale, high memory, or network isolation."
+        },
+        {
+          "code": "GOLIVE-38-2",
+          "title_ko": "SNAT 포트 고갈을 방지하기 위해 연결 풀을 활용합니다.",
+          "title_en": "We utilize connection pools to avoid SNAT port exhaustion."
+        },
+        {
+          "code": "GOLIVE-38-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-38] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:39",
+      "code": "GOLIVE-39",
+      "title": "Have you made considerations around the availability and redundancy of Azure Application Gateway?",
+      "title_ko": "Azure Application Gateway의 가용성 및 중복성에 대해 고려했나요?",
+      "area": "Go-Live - Application Gateway: Reliability",
+      "area_ko": "Go-Live - Application Gateway: 안전성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Application Gateway",
+      "azure_service_types": [
+        "application-gateway",
+        "microsoft.network/applicationgateways"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-39-1",
+          "title_ko": "Application Gateway가 영역 중복으로 구성되었습니다.",
+          "title_en": "Application Gateway has been configured to be zone redundant."
+        },
+        {
+          "code": "GOLIVE-39-2",
+          "title_ko": "Application Gateway의 자동 스케일링 기능을 알고 있으며 프로덕션 환경에서 사용하도록 설정했습니다.",
+          "title_en": "We are aware of the autoscaling feature in Application Gateway and have enabled it in our production environment."
+        },
+        {
+          "code": "GOLIVE-39-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-39] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:40",
+      "code": "GOLIVE-40",
+      "title": "Have you made considerations on the security of your Azure Application Gateway?",
+      "title_ko": "Azure Application Gateway의 보안을 고려했나요?",
+      "area": "Go-Live - Application Gateway: Security",
+      "area_ko": "Go-Live - Application Gateway: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Application Gateway",
+      "azure_service_types": [
+        "application-gateway",
+        "microsoft.network/applicationgateways"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-40-1",
+          "title_ko": "Application Gateway에서 엔드투엔드 SSL을 사용하는 것과 관련된 모범 사례를 적용하려고 합니다.",
+          "title_en": "We are applying best practices around the use of end-to-end SSL wth Application Gateway."
+        },
+        {
+          "code": "GOLIVE-40-2",
+          "title_ko": "Application Gateway Private Link를 평가했습니다.",
+          "title_en": "We have evaluated Application Gateway Private Link."
+        },
+        {
+          "code": "GOLIVE-40-3",
+          "title_ko": "Application Gateway에 대해 Key Vault 통합이 구성됩니다.",
+          "title_en": "Key Vault integration is configured for our Application Gateway."
+        },
+        {
+          "code": "GOLIVE-40-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-40] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:41",
+      "code": "GOLIVE-41",
+      "title": "Did you consider the capabilities of Azure Application Gateway with regards to your operations?",
+      "title_ko": "작업과 관련하여 Azure Application Gateway의 기능을 고려했나요?",
+      "area": "Go-Live - Application Gateway: Operational Excellence",
+      "area_ko": "Go-Live - Application Gateway: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Application Gateway",
+      "azure_service_types": [
+        "application-gateway",
+        "microsoft.network/applicationgateways"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-41-1",
+          "title_ko": "프로덕션 환경에서 3개 이상의 Application Gateway 인스턴스를 배포했습니다.",
+          "title_en": "We have deployed more than 2 instances of the Application Gateway in our production environment."
+        },
+        {
+          "code": "GOLIVE-41-2",
+          "title_ko": "CNAME 레코드를 사용하여 애플리케이션 게이트웨이를 가리키도록 사용자 지정 도메인을 구성했습니다.",
+          "title_en": "We have configured our custom domain to point to our application gateway using CNAME record."
+        },
+        {
+          "code": "GOLIVE-41-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-41] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:42",
+      "code": "GOLIVE-42",
+      "title": "Have you made considerations regarding the security of your Azure Firewall?",
+      "title_ko": "Azure Firewall의 보안과 관련하여 고려한 사항이 있나요?",
+      "area": "Go-Live - Firewall: Security",
+      "area_ko": "Go-Live - Firewall: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Firewall",
+      "azure_service_types": [
+        "firewall",
+        "microsoft.network/azurefirewalls"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-42-1",
+          "title_ko": "Azure Firewall에서 위협 인텔리전스 기반 필터링이 사용하도록 설정되어 있습니다.",
+          "title_en": "Threat intelligence-based filtering is enabled on our Azure Firewall."
+        },
+        {
+          "code": "GOLIVE-42-2",
+          "title_ko": "보안 기준 설명서를 검토하고 Azure Firewall에 맞게 구현했습니다.",
+          "title_en": "We have reviewed and implemented the Security baseline documentation aligned with Azure Firewall."
+        },
+        {
+          "code": "GOLIVE-42-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-42] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:43",
+      "code": "GOLIVE-43",
+      "title": "Is your operating model for Azure Firewall aligned with the best practices?",
+      "title_ko": "Azure Firewall에 대한 운영 모델이 모범 사례와 일치하나요?",
+      "area": "Go-Live - Firewall: Operational Excellence",
+      "area_ko": "Go-Live - Firewall: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Firewall",
+      "azure_service_types": [
+        "firewall",
+        "microsoft.network/azurefirewalls"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-43-1",
+          "title_ko": "진단 로깅을 사용하도록 설정하고 Azure 방화벽을 모니터링하는 데 사용합니다.",
+          "title_en": "Diagnostic logging is enabled and used to monitor Azure firewall."
+        },
+        {
+          "code": "GOLIVE-43-2",
+          "title_ko": "Azure Firewall에 대해 FQDN 태그를 사용합니다.",
+          "title_en": "We use FQDN tags on our Azure Firewall."
+        },
+        {
+          "code": "GOLIVE-43-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-43] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:44",
+      "code": "GOLIVE-44",
+      "title": "Are your Azure Functions designed and configured for reliability?",
+      "title_ko": "안정성을 위해 Azure Functions를 디자인하고 구성했나요?",
+      "area": "Go-Live - Functions: Reliability",
+      "area_ko": "Go-Live - Functions: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Functions",
+      "azure_service_types": [
+        "function-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-44-1",
+          "title_ko": "배포 슬롯을 사용하여 이벤트 기반 함수를 테스트합니다.",
+          "title_en": "We test event-driven functions using deployment slots."
+        },
+        {
+          "code": "GOLIVE-44-2",
+          "title_ko": "함수는 일괄 처리 메시지를 수신하는 기능을 활용합니다.",
+          "title_en": "Our functions utilize the ability to receive batch messages."
+        },
+        {
+          "code": "GOLIVE-44-3",
+          "title_ko": "함수는 일시적 오류 및 지속적 오류를 허용하도록 디자인되었습니다.",
+          "title_en": "Functions are designed to allow for transient and persistent failure."
+        },
+        {
+          "code": "GOLIVE-44-4",
+          "title_ko": "지속성 함수의 오케스트레이터가 재생 패턴을 활용하고 결정적이어야 한다는 것을 잘 알고 있습니다.",
+          "title_en": "We are aware that the orchestrator of durable functions utilizes a replay pattern, and must be deterministic."
+        },
+        {
+          "code": "GOLIVE-44-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-44] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:45",
+      "code": "GOLIVE-45",
+      "title": "Are your Azure Functions designed and configured for security?",
+      "title_ko": "보안을 위해 Azure Functions를 디자인하고 구성했나요?",
+      "area": "Go-Live - Functions: Security",
+      "area_ko": "Go-Live - Functions: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Functions",
+      "azure_service_types": [
+        "function-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-45-1",
+          "title_ko": "HTTPS를 요구하도록 Azure Functions를 구성했습니다.",
+          "title_en": "We have configured our Azure Functions to require HTTPS."
+        },
+        {
+          "code": "GOLIVE-45-2",
+          "title_ko": "Functions에서 사용할 수 있는 다양한 키 권한 부여 범위를 이해하고 적용합니다.",
+          "title_en": "We understand and apply the different key authorization scopes available in Functions."
+        },
+        {
+          "code": "GOLIVE-45-3",
+          "title_ko": "APIM, 격리 또는 추가 인증을 사용하여 프로덕션 환경에서 함수 HTTP 엔드포인트 및 키를 보호합니다.",
+          "title_en": "We use APIM, Isolation, or additional authentication to protect our Function HTTP endpoints and keys in production."
+        },
+        {
+          "code": "GOLIVE-45-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-45] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:46",
+      "code": "GOLIVE-46",
+      "title": "Do your Azure Functions implement the best practices for performance?",
+      "title_ko": "Azure Functions는 성능을 위한 모범 사례를 구현하나요?",
+      "area": "Go-Live - Functions: Performance Efficiency",
+      "area_ko": "Go-Live - Functions: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Functions",
+      "azure_service_types": [
+        "function-app",
+        "microsoft.web/sites"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-46-1",
+          "title_ko": "\"서버리스 콜드 부팅\"의 개념을 이해하고 빠른 시작 시간이 필수적인 경우에 이를 방지하기 위해 호스팅 플랜을 선택했습니다.",
+          "title_en": "We understand the concept of \"serverless cold start\" and have picked our hosting plans to avoid it where a quick start-up time is essential."
+        },
+        {
+          "code": "GOLIVE-46-2",
+          "title_ko": "많은 양의 트래픽을 수신하거나 소비 플랜에서 트래픽 실행이 급격히 증가할 수 있는 함수입니다.",
+          "title_en": "Functions that might receive a large amount of traffic or sudden spikes in traffic run in a consumption plan."
+        },
+        {
+          "code": "GOLIVE-46-3",
+          "title_ko": "모든 Azure Functions의 런타임이 비교적 짧습니다.",
+          "title_en": "All our Azure Functions have a relatively short run time."
+        },
+        {
+          "code": "GOLIVE-46-4",
+          "title_ko": "비지속성 함수를 사용하는 경우 상태가 필요하지 않은지 확인합니다.",
+          "title_en": "When using non-durable functions, we ensure that they don't require state."
+        },
+        {
+          "code": "GOLIVE-46-5",
+          "title_ko": "모든 함수는 의도적으로 idempotent입니다.",
+          "title_en": "All our functions are idempotent by design."
+        },
+        {
+          "code": "GOLIVE-46-6",
+          "title_ko": "모든 함수는 의도적으로 비동기적입니다.",
+          "title_en": "All Functions are asynchronous by design."
+        },
+        {
+          "code": "GOLIVE-46-7",
+          "title_ko": "외부 리소스에 대한 연결을 다시 사용합니다.",
+          "title_en": "We re-use connections to external resources."
+        },
+        {
+          "code": "GOLIVE-46-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-46] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:47",
+      "code": "GOLIVE-47",
+      "title": "Have you configured your Azure Front Door for reliability?",
+      "title_ko": "안정성을 위해 Azure Front Door를 구성했나요?",
+      "area": "Go-Live - Front Door: Reliability",
+      "area_ko": "Go-Live - Front Door: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Front Door",
+      "azure_service_types": [
+        "front-door",
+        "microsoft.cdn/profiles",
+        "microsoft.network/frontdoors"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-47-1",
+          "title_ko": "Azure Front Door Service에서 네 가지 트래픽 라우팅 구성을 평가했습니다.",
+          "title_en": "We have evaluated different traffic routing configurations in Azure Front Door Service."
+        },
+        {
+          "code": "GOLIVE-47-2",
+          "title_ko": "Azure Front Door Service에 대한 HTTP/HTTPS 상태 프로브를 만들었습니다.",
+          "title_en": "We have created HTTP/HTTPS health probes for our Azure Front Door Service."
+        },
+        {
+          "code": "GOLIVE-47-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-47] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:48",
+      "code": "GOLIVE-48",
+      "title": "Have you made considerations on security of your Azure Front Door?",
+      "title_ko": "Azure Front Door의 보안에 대해 고려했나요?",
+      "area": "Go-Live - Front Door: Security",
+      "area_ko": "Go-Live - Front Door: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Front Door",
+      "azure_service_types": [
+        "front-door",
+        "microsoft.cdn/profiles",
+        "microsoft.network/frontdoors"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-48-1",
+          "title_ko": "Azure Front Door에 대해 지역 필터링을 구성했습니다.",
+          "title_en": "We have configured Geo-Filtering for Azure Front Door."
+        },
+        {
+          "code": "GOLIVE-48-2",
+          "title_ko": "Front Door에서 Web Application Firewall에 대한 필요성을 고려했습니다.",
+          "title_en": "We have considered the need for a Web Application Firewall at the Front Door."
+        },
+        {
+          "code": "GOLIVE-48-3",
+          "title_ko": "Private Link가 배포 옵션으로 평가되었습니다.",
+          "title_en": "Private Link has been evaluated as a deployment option."
+        },
+        {
+          "code": "GOLIVE-48-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-48] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:49",
+      "code": "GOLIVE-49",
+      "title": "Have you made considerations around the availability and redundancy of Azure Traffic Manager?",
+      "title_ko": "Azure Traffic Manager의 가용성 및 중복성에 대해 고려했나요?",
+      "area": "Go-Live - Traffic Manager: Reliability",
+      "area_ko": "Go-Live - Traffic Manager: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Traffic Manager",
+      "azure_service_types": [
+        "traffic-manager",
+        "microsoft.network/trafficmanagerprofiles"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-49-1",
+          "title_ko": "Traffic Manager 상태 검사로 사용할 사용자 지정 페이지를 구현했습니다.",
+          "title_en": "We have implemented a custom page to use as a health check for Traffic Manager."
+        },
+        {
+          "code": "GOLIVE-49-2",
+          "title_ko": "다양한 트래픽 라우팅 방법을 평가하고 가장 적합한 방법을 선택했습니다.",
+          "title_en": "We have evaluated different traffic-routing methods and select the most feasible one."
+        },
+        {
+          "code": "GOLIVE-49-3",
+          "title_ko": "둘 이상의 트래픽 라우팅 메서드의 장점을 결합하기 위해 Traffic Manager 프로필을 중첩합니다.",
+          "title_en": "We nest Traffic Manager profiles to combine the benefits of more than one traffic-routing method."
+        },
+        {
+          "code": "GOLIVE-49-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-49] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:50",
+      "code": "GOLIVE-50",
+      "title": "Have you considered the reliability of your Azure Container Registry?",
+      "title_ko": "Azure Container Registry의 안정성을 고려했나요?",
+      "area": "Go-Live - Container Registry: Reliability",
+      "area_ko": "Go-Live - Container Registry: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Container Registry",
+      "azure_service_types": [
+        "container-registry",
+        "microsoft.containerregistry/registries"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-50-1",
+          "title_ko": "Azure Container Registry 스토리지 사용을 모니터링하고 관리하기 위한 설정된 프로세스가 있습니다.",
+          "title_en": "There is an established process for monitoring and managing the Azure Container Registry's storage consumption."
+        },
+        {
+          "code": "GOLIVE-50-2",
+          "title_ko": "Azure Container Registry 인스턴스는 컨테이너 배포와 동일한 지역에 배포됩니다.",
+          "title_en": "Azure Container Registry instance are deployed in the same regions as the container deployments."
+        },
+        {
+          "code": "GOLIVE-50-3",
+          "title_ko": "지역 복제는 Azure Container Registry에 사용할 수 있습니다.",
+          "title_en": "Geo-replication is enabled for Azure Container Registry."
+        },
+        {
+          "code": "GOLIVE-50-4",
+          "title_ko": "Azure Container Registry가 배포된 지역에서 Azure 중단이 발생할 경우 이미지를 끌어와서 워크로드 배포가 계속되도록 하기 위한 전략이 있습니다.",
+          "title_en": "There is a strategy in place to enable images to be pulled, and workload deployments to continue, in the event of an Azure outage in the region in which the Azure Container Registry is deployed."
+        },
+        {
+          "code": "GOLIVE-50-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-50] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:51",
+      "code": "GOLIVE-51",
+      "title": "Have you evaluated the security posture of your Azure Container Registry?",
+      "title_ko": "Azure Container Registry의 보안 상태를 평가했나요?",
+      "area": "Go-Live - Container Registry: Security",
+      "area_ko": "Go-Live - Container Registry: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Container Registry",
+      "azure_service_types": [
+        "container-registry",
+        "microsoft.containerregistry/registries"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-51-1",
+          "title_ko": "컨테이너 이미지는 정기적으로 취약성을 검사합니다.",
+          "title_en": "Our container images are scanned for vulnerabilities regularly."
+        },
+        {
+          "code": "GOLIVE-51-2",
+          "title_ko": "취약성 검사는 이미지가 레지스트리에 푸시되기 전에 발생하는 자동화된 프로세스입니다(CI/CD 파이프라인 사용).",
+          "title_en": "Vulnerability scanning is an automated process that takes place before an image is pushed to the registry (using a CI/CD pipeline)."
+        },
+        {
+          "code": "GOLIVE-51-3",
+          "title_ko": "Azure Container Registry에 대한 Azure Security Center를 사용하도록 설정하여 레지스트리에 이미 푸시된 이미지를 검색합니다.",
+          "title_en": "Azure Security Center is enabled for Azure Container Registry to scan images that have already been pushed to the registry."
+        },
+        {
+          "code": "GOLIVE-51-4",
+          "title_ko": "기본 이미지가 업데이트되거나 패치될 때 컨테이너 이미지를 업데이트하는 자동화된 프로세스가 있습니다.",
+          "title_en": "There is an automated process to update container images when the base images are updated or patched."
+        },
+        {
+          "code": "GOLIVE-51-5",
+          "title_ko": "기본 제공 관리자 계정이 레지스트리에 액세스하는 데 사용됩니다.",
+          "title_en": "Built-in admin accounts are used to access the registry."
+        },
+        {
+          "code": "GOLIVE-51-6",
+          "title_ko": "레지스티 리소스에서 할당을 위해 역할 기반 액세스 제어를 사용하여 사용자, 애플리케이션 및 컨테이너 호스트에게 레지스트리에 대해 필요한 작업을 수행할 수 있는 권한만 부여합니다.",
+          "title_en": "Role Based Access Control is used for assignments on the registry resource to ensure users, applications and container hosts only have permission perform the actions required on the registry."
+        },
+        {
+          "code": "GOLIVE-51-7",
+          "title_ko": "Azure Managed Identity를 사용하여 컨테이너 호스트에서 이미지를 끌어오기 위해 Azure Container Registry에 대한 액세스를 인증하고 권한을 부여합니다.",
+          "title_en": "Azure Managed Identity is used to authenticate and authorize access to Azure Container Registry to pull images on container hosts."
+        },
+        {
+          "code": "GOLIVE-51-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-51] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:52",
+      "code": "GOLIVE-52",
+      "title": "Do you use the most efficient pricing options for your Container Registry?",
+      "title_ko": "Container Registry에 가장 효율적인 가격 책정 옵션을 사용하고 있나요?",
+      "area": "Go-Live - Container Registry: Cost Optimization",
+      "area_ko": "Go-Live - Container Registry: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Container Registry",
+      "azure_service_types": [
+        "container-registry",
+        "microsoft.containerregistry/registries"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-52-1",
+          "title_ko": "Azure Container Registry 인스턴스는 프리미엄 SKU를 사용합니다.",
+          "title_en": "Our Azure Container Registry instances use the Premium SKU."
+        },
+        {
+          "code": "GOLIVE-52-2",
+          "title_ko": "컨테이너 레지스트리는 송신 비용을 낮추기 위해 페어링된 지역 또는 컨테이너 호스트와 가까운 네트워크에서 호스트됩니다.",
+          "title_en": "The container registry is hosted in a paired region or network close to container hosts to lower egress cost."
+        },
+        {
+          "code": "GOLIVE-52-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-52] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:53",
+      "code": "GOLIVE-53",
+      "title": "Do your operational practices for Azure Container Registry align with the best practices?",
+      "title_ko": "Azure Container Registry에 대한 운영 사례가 모범 사례와 일치하나요?",
+      "area": "Go-Live - Container Registry: Operational Excellence",
+      "area_ko": "Go-Live - Container Registry: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Container Registry",
+      "azure_service_types": [
+        "container-registry",
+        "microsoft.containerregistry/registries"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-53-1",
+          "title_ko": "Azure Container Registry가 자체 전용 리소스 그룹에 배포됩니다.",
+          "title_en": "Azure Container Registry is deployed to its own dedicated Resource Group."
+        },
+        {
+          "code": "GOLIVE-53-2",
+          "title_ko": "명명 규칙은 리포지토리 네임스페이스에 대해 잘 정의되고 문서화되어 있습니다.",
+          "title_en": "Naming convention are well defined and documented for repository namespaces."
+        },
+        {
+          "code": "GOLIVE-53-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-53] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:54",
+      "code": "GOLIVE-54",
+      "title": "Have you evaluated container instances for reliability?",
+      "title_ko": "컨테이너 인스턴스의 안정성을 평가했나요?",
+      "area": "Go-Live - Container Services: Reliability",
+      "area_ko": "Go-Live - Container Services: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Container Services",
+      "azure_service_types": [
+        "compute.container-app",
+        "container-app",
+        "microsoft.app/containerapps"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-54-1",
+          "title_ko": "컨테이너 그룹에 대한 구독 및 할당량 제한은 잘 알려져 있습니다.",
+          "title_en": "The subscription and quota limits for Container Groups are well known."
+        },
+        {
+          "code": "GOLIVE-54-2",
+          "title_ko": "단일 컨테이너 그룹에서 실행될 것으로 예상되는 최대 컨테이너 수를 알고 있습니다.",
+          "title_en": "We know the maximum number of containers that is expected to run in a single Container Group."
+        },
+        {
+          "code": "GOLIVE-54-3",
+          "title_ko": "Azure Container Instances에 영향을 주는 지역 중단을 막기 위한 계획이나 구성이 있습니다.",
+          "title_en": "There is a plan or configuration in place to insulate against regional outages affecting Azure Container Instances."
+        },
+        {
+          "code": "GOLIVE-54-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-54] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:55",
+      "code": "GOLIVE-55",
+      "title": "Have you designed Azure Container Services with security in mind?",
+      "title_ko": "보안을 염두에 두고 Azure Container Services를 디자인했나요?",
+      "area": "Go-Live - Container Services: Security",
+      "area_ko": "Go-Live - Container Services: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Container Services",
+      "azure_service_types": [
+        "compute.container-app",
+        "container-app",
+        "microsoft.app/containerapps"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-55-1",
+          "title_ko": "세션, 구성 또는 로그 같은 상태를 컨테이너 내에(메모리 내 또는 디스크에) 저장하지 않습니다.",
+          "title_en": "We do not store any state within the container, either in-memory or on disk, such as session, configuration or logs."
+        },
+        {
+          "code": "GOLIVE-55-2",
+          "title_ko": "Azure Container Instances의 컨테이너에 대해 프라이빗 컨테이너 레지스트리만 사용합니다.",
+          "title_en": "Only private container registry are used for the containers in Azure Container Instances."
+        },
+        {
+          "code": "GOLIVE-55-3",
+          "title_ko": "기본 이미지가 업데이트되거나 런타임 종속성이 업데이트되거나 지원 종료에 도달할 때 컨테이너 이미지를 최신 상태로 유지하는 프로세스가 있습니다.",
+          "title_en": "There is a process to keep container images up to date when base images are updated, or runtime dependencies are updated, or reach end of support."
+        },
+        {
+          "code": "GOLIVE-55-4",
+          "title_ko": "Azure Key Vault는 모든 자격 증명, 키 또는 연결 문자열에 사용됩니다.",
+          "title_en": "Azure Key Vault is used for all credentials, keys, or connection strings."
+        },
+        {
+          "code": "GOLIVE-55-5",
+          "title_ko": "Azure Container Instances에서 실행되는 웹 애플리케이션 또는 API에 대해 Web Application Firewall 보호가 구성됩니다.",
+          "title_en": "Web Application Firewall protection is configured for the web application or API running in Azure Container Instances."
+        },
+        {
+          "code": "GOLIVE-55-6",
+          "title_ko": "컨테이너 그룹 배포가 Azure Virtual Network와 통합됩니다.",
+          "title_en": "Our container group deployments are integrated with an Azure Virtual Network."
+        },
+        {
+          "code": "GOLIVE-55-7",
+          "title_ko": "컨테이너 그룹 배포가 통합된 가상 네트워크 또는 가상 네트워크 서브넷에 Azure Firewall 또는 네트워크 보안 그룹을 구성했습니다.",
+          "title_en": "We have Azure Firewall or Network Security Groups configured on the virtual network or virtual network subnets that the container group deployment is integrated with."
+        },
+        {
+          "code": "GOLIVE-55-8",
+          "title_ko": "Azure Container Instances에 대한 보안 기준 권장 사항 및 보안 고려 권장 사항을 잘 알고 있습니다.",
+          "title_en": "We are aware of the Security Baseline recommendations and the Security Consideration recommendations for Azure Container Instances."
+        },
+        {
+          "code": "GOLIVE-55-9",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-55] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:56",
+      "code": "GOLIVE-56",
+      "title": "Have you considered cost optimization in relation to your container instances?",
+      "title_ko": "컨테이너 인스턴스와 관련하여 비용 최적화를 고려했나요?",
+      "area": "Go-Live - Container Services: Cost Optimization",
+      "area_ko": "Go-Live - Container Services: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Container Services",
+      "azure_service_types": [
+        "compute.container-app",
+        "container-app",
+        "microsoft.app/containerapps"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-56-1",
+          "title_ko": "안정적인 장기 실행 워크로드에 대한 컨테이너 오케스트레이션 옵션이 평가되었습니다.",
+          "title_en": "Container orchestration options for long running stable workloads have been evaluated."
+        },
+        {
+          "code": "GOLIVE-56-2",
+          "title_ko": "비용 최적화를 위해 다시 시작 정책을 고려했습니다.",
+          "title_en": "Restart policies have been considered for cost optimization."
+        },
+        {
+          "code": "GOLIVE-56-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-56] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:57",
+      "code": "GOLIVE-57",
+      "title": "Have you evaluated your Cosmos DB for reliability?",
+      "title_ko": "Cosmos DB의 안정성을 평가했나요?",
+      "area": "Go-Live - Cosmos DB: Reliability",
+      "area_ko": "Go-Live - Cosmos DB: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "Cosmos DB",
+      "azure_service_types": [
+        "cosmos-db",
+        "microsoft.documentdb/databaseaccounts"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-57-1",
+          "title_ko": "Cosmos DB 및 이를 사용하는 리소스는 대부분의 사용자 기반에 가까운 지역에 배포됩니다.",
+          "title_en": "The Cosmos DB and resources using it are deployed in a region that is close to the majority of the user base."
+        },
+        {
+          "code": "GOLIVE-57-2",
+          "title_ko": "일관성 수준에 대한 모범 사례를 검토하고 그에 따라 Cosmos DB를 구성했습니다.",
+          "title_en": "We have reviewed the best practices around consistency levels and have configured our Cosmos DB accordingly."
+        },
+        {
+          "code": "GOLIVE-57-3",
+          "title_ko": "일반적으로 데이터 작업/사용에 따라 일관성 수준을 변경합니다.",
+          "title_en": "We usually change the consistency level depending on the data operation/usage."
+        },
+        {
+          "code": "GOLIVE-57-4",
+          "title_ko": "우리 팀은 Azure Cosmos DB에서 연결 모드 및 연결 프로토콜을 잘 알고 있습니다.",
+          "title_en": "Our team is aware of connectivity modes and connection protocols in Azure Cosmos DB."
+        },
+        {
+          "code": "GOLIVE-57-5",
+          "title_ko": "Cosmos DB 리소스에 대해 기본 설정 위치가 구성됩니다.",
+          "title_en": "Preferred Locations are configured for our Cosmos DB resources."
+        },
+        {
+          "code": "GOLIVE-57-6",
+          "title_ko": "인덱스 전체 자릿수가 지정됩니다.",
+          "title_en": "Index precisions are specified."
+        },
+        {
+          "code": "GOLIVE-57-7",
+          "title_ko": "파티션 키 선택과 관련된 모범 사례를 검토하고 적용했습니다.",
+          "title_en": "We have reviewed the best practices around picking a partition key and have applied them."
+        },
+        {
+          "code": "GOLIVE-57-8",
+          "title_ko": "인스턴스는 읽기 성능을 위해 최적화되었습니다.",
+          "title_en": "Instances are optimized for read performance."
+        },
+        {
+          "code": "GOLIVE-57-9",
+          "title_ko": "인스턴스는 데이터 수정을 위해 최적화되었습니다.",
+          "title_en": "Instances are optimized for data modification."
+        },
+        {
+          "code": "GOLIVE-57-10",
+          "title_ko": "Cosmos DB는 일상적인 작업 중에 잘 수행됩니다.",
+          "title_en": "The Cosmos DB performs well during day-to-day operations."
+        },
+        {
+          "code": "GOLIVE-57-11",
+          "title_ko": "데이터베이스는 SLA 대상을 정의했으며 만족시킵니다.",
+          "title_en": "The database has defined SLA targets and meets them."
+        },
+        {
+          "code": "GOLIVE-57-12",
+          "title_ko": "리소스 한도가 초과될 때 재시도가 처리됩니다.",
+          "title_en": "Retries are handled when resource limits are exceeded."
+        },
+        {
+          "code": "GOLIVE-57-13",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-57] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:58",
+      "code": "GOLIVE-58",
+      "title": "Is your Cosmos DB configured securely?",
+      "title_ko": "Cosmos DB가 안전하게 구성되었나요?",
+      "area": "Go-Live - Cosmos DB: Security",
+      "area_ko": "Go-Live - Cosmos DB: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "Cosmos DB",
+      "azure_service_types": [
+        "cosmos-db",
+        "microsoft.documentdb/databaseaccounts"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-58-1",
+          "title_ko": "사용자는 필요한 최소 액세스 권한만 갖습니다.",
+          "title_en": "Users only have the minimum access required."
+        },
+        {
+          "code": "GOLIVE-58-2",
+          "title_ko": "CosmosDB 데이터를 기준으로 보고서를 작성할 때 읽기 전용 키를 사용합니다.",
+          "title_en": "When building reports based on CosmosDB data we use the Read-Only key."
+        },
+        {
+          "code": "GOLIVE-58-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-58] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:59",
+      "code": "GOLIVE-59",
+      "title": "Have you considered the cost of your Cosmos DB?",
+      "title_ko": "Cosmos DB의 비용을 고려했나요?",
+      "area": "Go-Live - Cosmos DB: Cost Optimization",
+      "area_ko": "Go-Live - Cosmos DB: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Cosmos DB",
+      "azure_service_types": [
+        "cosmos-db",
+        "microsoft.documentdb/databaseaccounts"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-59-1",
+          "title_ko": "모든 Cosmos DB 리소스는 요구 사항에 따라 적절하게 크기가 조정됩니다. CapacityPlanner 기능을 잘 알고 있습니다.",
+          "title_en": "All Cosmos DB resources are appropriately sized for our requirements. We are aware of the CapacityPlanner feature."
+        },
+        {
+          "code": "GOLIVE-59-2",
+          "title_ko": "Cosmos DB의 RU(요청 단위)를 잘 알고 있습니다. RU 요구 사항에 영향을 주는 다양한 요인을 고려했습니다.",
+          "title_en": "We are aware of Request Units (RU) in Cosmos DB. We have considered the various factors affecting RU requirements."
+        },
+        {
+          "code": "GOLIVE-59-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-59] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:60",
+      "code": "GOLIVE-60",
+      "title": "Are your operational practices in regards to Cosmos DB in line with the best practices?",
+      "title_ko": "Cosmos DB와 관련된 운영 사례가 모범 사례와 일치하나요?",
+      "area": "Go-Live - Cosmos DB: Operational Excellence",
+      "area_ko": "Go-Live - Cosmos DB: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "Cosmos DB",
+      "azure_service_types": [
+        "cosmos-db",
+        "microsoft.documentdb/databaseaccounts"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-60-1",
+          "title_ko": "비정상적인 활동을 모니터링하고 정기적인 작업 중에 메트릭을 수집합니다.",
+          "title_en": "We monitor for abnormal activity and collect metrics during regular operations."
+        },
+        {
+          "code": "GOLIVE-60-2",
+          "title_ko": "Cosmos DB 진단 로깅을 사용하도록 설정했습니다.",
+          "title_en": "Cosmos DB diagnostics logging has been enabled."
+        },
+        {
+          "code": "GOLIVE-60-3",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-60] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:61",
+      "code": "GOLIVE-61",
+      "title": "What is your approach to have a cost-optimized workload?",
+      "title_ko": "비용 최적화 워크로드를 확보하기 위해 사용하는 방법은 무엇인가요?",
+      "area": "Go-Live - General Recommendations: Cost Optimization",
+      "area_ko": "라이브 상태로 전환 - 일반 권장 사항: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-61-1",
+          "title_ko": "우리 팀은 재정적 책임에 대한 문화를 조성합니다.",
+          "title_en": "Our team cultivates a culture of financial responsibility."
+        },
+        {
+          "code": "GOLIVE-61-2",
+          "title_ko": "비용을 예측하기 위한 비용 모델이 마련되어 있습니다.",
+          "title_en": "A cost model is in place to forecast expenses."
+        },
+        {
+          "code": "GOLIVE-61-3",
+          "title_ko": "모든 리소스에서 비용을 적극적으로 모니터링합니다.",
+          "title_en": "We actively monitor the costs across all resources."
+        },
+        {
+          "code": "GOLIVE-61-4",
+          "title_ko": "초과 지출을 방지하기 위한 거버넌스 전략을 마련했습니다.",
+          "title_en": "We have governance strategies in place to prevent excess spending."
+        },
+        {
+          "code": "GOLIVE-61-5",
+          "title_ko": "우리 팀은 가장 비용 효율이 높은 리소스와 라이선스를 적극적으로 찾아 선택합니다.",
+          "title_en": "Our team actively looks for and chooses the most cost-effective resources and licenses."
+        },
+        {
+          "code": "GOLIVE-61-6",
+          "title_ko": "리소스 사용량을 청구 증분에 맞춥니다.",
+          "title_en": "We align resource usage to billing increments."
+        },
+        {
+          "code": "GOLIVE-61-7",
+          "title_ko": "필수 리소스만 사용하여 낭비를 없앱니다.",
+          "title_en": "We eliminate waste by only using essential resources."
+        },
+        {
+          "code": "GOLIVE-61-8",
+          "title_ko": "환경, 흐름, 데이터 간 우선 순위에 따라 지출을 조정합니다.",
+          "title_en": "We align spending with the priority of the environments, flows and data"
+        },
+        {
+          "code": "GOLIVE-61-9",
+          "title_ko": "동일한 기능을 더 적은 리소스로 구현하도록 코드를 최적화합니다.",
+          "title_en": "We optimize our code to achieve the same functionality with less resources."
+        },
+        {
+          "code": "GOLIVE-61-10",
+          "title_ko": "비용 최적화를 위한 자동 크기 조정 절차가 마련되어 있습니다.",
+          "title_en": "Automatic scaling procedures are in place to optimize costs."
+        },
+        {
+          "code": "GOLIVE-61-11",
+          "title_ko": "직원이 작업 우선 순위에 따라 소요하는 시간을 최적화합니다.",
+          "title_en": "We optimize the time personnel spend according to the priority of the tasks."
+        },
+        {
+          "code": "GOLIVE-61-12",
+          "title_ko": "사용한 리소스의 통합 기회를 주기적으로 평가합니다.",
+          "title_en": "We periodically evaluate opportunities for consolidation of used resources."
+        },
+        {
+          "code": "GOLIVE-61-13",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-61] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:62",
+      "code": "GOLIVE-62",
+      "title": "How reliable and well-structured is the workload's architecture?",
+      "title_ko": "워크로드 아키텍처가 얼마나 안정적이고 체계적으로 구성되어 있나요?",
+      "area": "Go-Live - General Recommendations: Reliability",
+      "area_ko": "Go-Live - 일반 권장 사항: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-62-1",
+          "title_ko": "워크로드 아키텍처는 의도적으로 단순하고 효율적으로 유지됩니다.",
+          "title_en": "The workload architecture is intentionally kept simple and efficient."
+        },
+        {
+          "code": "GOLIVE-62-2",
+          "title_ko": "실패를 탐색하고 그 영향을 평가하기 위한 구조화된 방법론이 마련되어 있습니다.",
+          "title_en": "A structured methodology is in place to explore failures and assess their impact."
+        },
+        {
+          "code": "GOLIVE-62-3",
+          "title_ko": "워크로드의 사용자 및 시스템 흐름을 이해합니다.",
+          "title_en": "We understand the workloads’ user and system flows."
+        },
+        {
+          "code": "GOLIVE-62-4",
+          "title_ko": "워크로드 상태를 평가하기 위해 비즈니스 대상을 측정 가능한 메트릭으로 변환합니다.",
+          "title_en": "We translate business targets into measurable metrics to assess workload health."
+        },
+        {
+          "code": "GOLIVE-62-5",
+          "title_ko": "워크로드에서 적절한 수준의 중복성을 의도적으로 설계합니다.",
+          "title_en": "We purposefully design the right level of redundancy in the workload."
+        },
+        {
+          "code": "GOLIVE-62-6",
+          "title_ko": "워크로드가 예상 및 예상치 못한 부하 증가를 처리할 수 있습니다.",
+          "title_en": "The workload is able to handle (expected and unexpected) load increase."
+        },
+        {
+          "code": "GOLIVE-62-7",
+          "title_ko": "워크로드는 장애 및 일시적인 오류에 대해 복원력이 뛰어납니다.",
+          "title_en": "Our workload is resilient against failures and transient errors."
+        },
+        {
+          "code": "GOLIVE-62-8",
+          "title_ko": "복원력과 가용성 전략을(주기적으로) 유효성 검사합니다.",
+          "title_en": "We (periodically) validate our resiliency and availability strategies."
+        },
+        {
+          "code": "GOLIVE-62-9",
+          "title_ko": "재해 시나리오에서 비즈니스 연속성을 유지하기 위한 계획을 갖추고 있습니다.",
+          "title_en": "We have a plan in place to maintain business continuity in disaster scenarios."
+        },
+        {
+          "code": "GOLIVE-62-10",
+          "title_ko": "워크로드의 성능 상태에 대한 표시 여부가 좋습니다.",
+          "title_en": "There is good visibility into our workload’s health state."
+        },
+        {
+          "code": "GOLIVE-62-11",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-62] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(11개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:63",
+      "code": "GOLIVE-63",
+      "title": "What are the considerations taken for general workload security?",
+      "title_ko": "What are the considerations taken for general workload security?",
+      "area": "Go-Live - General Recommendations: Security",
+      "area_ko": "Go-Live - 일반 권장 사항: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-63-1",
+          "title_ko": "Have a well-documented, overarching security baseline",
+          "title_en": "Have a well-documented, overarching security baseline"
+        },
+        {
+          "code": "GOLIVE-63-2",
+          "title_ko": "We secure the application code, the development environment and software supply chain.",
+          "title_en": "We secure the application code, the development environment and software supply chain."
+        },
+        {
+          "code": "GOLIVE-63-3",
+          "title_ko": "We have policies, practices and guardrails to classify data and treat it accordingly.",
+          "title_en": "We have policies, practices and guardrails to classify data and treat it accordingly."
+        },
+        {
+          "code": "GOLIVE-63-4",
+          "title_ko": "We isolate components of our workload to apply control in layers.",
+          "title_en": "We isolate components of our workload to apply control in layers."
+        },
+        {
+          "code": "GOLIVE-63-5",
+          "title_ko": "Rigid identity and access control have been used to ensure only trusted access is allowed.",
+          "title_en": "Rigid identity and access control have been used to ensure only trusted access is allowed."
+        },
+        {
+          "code": "GOLIVE-63-6",
+          "title_ko": "Connections to our workload are made in a secure manner.",
+          "title_en": "Connections to our workload are made in a secure manner."
+        },
+        {
+          "code": "GOLIVE-63-7",
+          "title_ko": "We ensure data confidentiality and integrity by using encryption at rest and in transit approaches.",
+          "title_en": "We ensure data confidentiality and integrity by using encryption at rest and in transit approaches."
+        },
+        {
+          "code": "GOLIVE-63-8",
+          "title_ko": "We continuously harden our workload to protect against attacks.",
+          "title_en": "We continuously harden our workload to protect against attacks."
+        },
+        {
+          "code": "GOLIVE-63-9",
+          "title_ko": "We carefully protect all secrets and credentials used by our workload.",
+          "title_en": "We carefully protect all secrets and credentials used by our workload."
+        },
+        {
+          "code": "GOLIVE-63-10",
+          "title_ko": "We monitor resources to detect vulnerabilities.",
+          "title_en": "We monitor resources to detect vulnerabilities."
+        },
+        {
+          "code": "GOLIVE-63-11",
+          "title_ko": "We frequently test our workload for security vulnerabilities.",
+          "title_en": "We frequently test our workload for security vulnerabilities."
+        },
+        {
+          "code": "GOLIVE-63-12",
+          "title_ko": "We have documented strategies and procedures to respond to incidents.",
+          "title_en": "We have documented strategies and procedures to respond to incidents."
+        },
+        {
+          "code": "GOLIVE-63-13",
+          "title_ko": "None of the above",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-63] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:64",
+      "code": "GOLIVE-64",
+      "title": "How do you anticipate failures in your workload and how do you plan for failure resolution?",
+      "title_ko": "워크로드에서 오류를 어떻게 예상하며 오류 해결을 계획하려면 어떻게 해야 하나요?",
+      "area": "Go-Live - General Recommendations: Operational Excellence",
+      "area_ko": "Go-Live - 일반 권장 사항: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-64-1",
+          "title_ko": "워크로드를 개발, 테스트, 운영하는 공동 작업 문화를 조성합니다.",
+          "title_en": "We foster a collaborative culture in development, testing and operating our workload."
+        },
+        {
+          "code": "GOLIVE-64-2",
+          "title_ko": "운영 작업에 일관성이 있습니다. 작업을 공식화하고 표준화하는 프로세스를 통해 수행됩니다.",
+          "title_en": "There is consistency in our operational tasks. It is achieved through processes that formalize and standardize tasks."
+        },
+        {
+          "code": "GOLIVE-64-3",
+          "title_ko": "워크로드 개발을 파악하고 계획하는 데는 잘 정의되고 투명한 접근 방식이 있습니다.",
+          "title_en": "We have a well-defined and transparent approach to ideation and planning the development of the workload."
+        },
+        {
+          "code": "GOLIVE-64-4",
+          "title_ko": "업계에서 입증된 사례를 따라 워크로드를 구현하고 테스트합니다.",
+          "title_en": "We follow industry-proven practices to implement and test our workload."
+        },
+        {
+          "code": "GOLIVE-64-5",
+          "title_ko": "IaC(Infrastructure as Code)는 클라우드 리소스를 프로비전하는 데 사용됩니다.",
+          "title_en": "Infrastructure as Code (IaC) is used to provision our cloud resources."
+        },
+        {
+          "code": "GOLIVE-64-6",
+          "title_ko": "Microsoft는 소프트웨어 공급망을 사용하여 테스트에서 프로덕션으로의 인프라 및 코드 변경을 추진합니다.",
+          "title_en": "We use a software supply chain to drive infrastructure and code changes from test to production."
+        },
+        {
+          "code": "GOLIVE-64-7",
+          "title_ko": "워크로드의 사용률 및 추세에 대한 인사이트를 제공하는 관찰성 플랫폼이 있습니다.",
+          "title_en": "We have an observability platform, providing insights into utilization and trends of our workload."
+        },
+        {
+          "code": "GOLIVE-64-8",
+          "title_ko": "우리는 효과적인 비상 작전 관행을 시행하고 있습니다.",
+          "title_en": "We have an effective emergency operation practice in place."
+        },
+        {
+          "code": "GOLIVE-64-9",
+          "title_ko": "고도로 절차적인 작업은 완전히 자동화됩니다.",
+          "title_en": "Highly procedural tasks are fully automated."
+        },
+        {
+          "code": "GOLIVE-64-10",
+          "title_ko": "자동화를 지원하도록 워크로드를 설계했습니다.",
+          "title_en": "We have designed our workload to support automation."
+        },
+        {
+          "code": "GOLIVE-64-11",
+          "title_ko": "안전한 배포 사례를 도입하여 배포 위험을 관리합니다.",
+          "title_en": "We manage the risk of deployments by introducing safe deployment practices."
+        },
+        {
+          "code": "GOLIVE-64-12",
+          "title_ko": "실패한 중간 출시 문제를 해결하기 위한 오류 완화 전략이 있습니다.",
+          "title_en": "We have a failure mitigation strategy to address failed mid-rollout issues."
+        },
+        {
+          "code": "GOLIVE-64-13",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-64] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:65",
+      "code": "GOLIVE-65",
+      "title": "What is your approach to ensure the performance efficiency of your workload?",
+      "title_ko": "워크로드의 성능 효율성을 보장하기 위한 방식은 무엇인가요?",
+      "area": "Go-Live - General Recommendations: Performance Efficiency",
+      "area_ko": "Go-Live - 일반 권장 사항: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-65-1",
+          "title_ko": "워크로드에 대해 잘 정의되고 조정된 성능 목표가 있습니다.",
+          "title_en": "There are well-defined, aligned performance targets for the workload."
+        },
+        {
+          "code": "GOLIVE-65-2",
+          "title_ko": "워크로드를 실행하기 위해 할당할 용량을 계획합니다.",
+          "title_en": "We plan the capacity we allocate to run our workload."
+        },
+        {
+          "code": "GOLIVE-65-3",
+          "title_ko": "성능 목표를 달성하기 위해 적절한 서비스가 선택됩니다.",
+          "title_en": "Appropriate services are selected to meet our performance targets."
+        },
+        {
+          "code": "GOLIVE-65-4",
+          "title_ko": "워크로드 성능을 이해하고 예측하기 위해 데이터를 수집합니다.",
+          "title_en": "We collect data to understand and forecast our workload performance."
+        },
+        {
+          "code": "GOLIVE-65-5",
+          "title_ko": "워크로드는 확장성을 고려하여 설계되었습니다.",
+          "title_en": "The workload is designed for scalability."
+        },
+        {
+          "code": "GOLIVE-65-6",
+          "title_ko": "워크로드 성능을 테스트합니다.",
+          "title_en": "We test our workload performance."
+        },
+        {
+          "code": "GOLIVE-65-7",
+          "title_ko": "성능을 위해 코드와 인프라를 최적화합니다.",
+          "title_en": "We optimize code and infrastructure for performance."
+        },
+        {
+          "code": "GOLIVE-65-8",
+          "title_ko": "성능을 위해 데이터(저장소)를 최적화합니다.",
+          "title_en": "We optimize our data (stores) for performance."
+        },
+        {
+          "code": "GOLIVE-65-9",
+          "title_ko": "중요한 흐름 성능의 우선 순위를 지정합니다.",
+          "title_en": "We prioritize the performance of critical flows."
+        },
+        {
+          "code": "GOLIVE-65-10",
+          "title_ko": "성과와 관련하여 운영 작업을 최적화합니다.",
+          "title_en": "We optimize operational tasks with respect to performance."
+        },
+        {
+          "code": "GOLIVE-65-11",
+          "title_ko": "성능 문제에 대응하기 위한 구조화된 프로세스가 있습니다.",
+          "title_en": "There is a structured process to respond to performance issues."
+        },
+        {
+          "code": "GOLIVE-65-12",
+          "title_ko": "워크로드 성능을 지속적으로 개선합니다.",
+          "title_en": "We continuously improve our workload performance."
+        },
+        {
+          "code": "GOLIVE-65-13",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-65] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:66",
+      "code": "GOLIVE-66",
+      "title": "Is everything in place to offer the required availability or SLA for a seamless experience for VMs?",
+      "title_ko": "VM에 대한 원활한 환경을 위해 필요한 가용성 또는 SLA를 제공하기 위한 모든 것이 준비되어 있나요?",
+      "area": "Go-Live - VM: Reliability",
+      "area_ko": "Go-Live - VM: 안정성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "VM",
+      "azure_service_types": [
+        "compute.vm",
+        "vm",
+        "microsoft.compute/virtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-66-1",
+          "title_ko": "VM 배포에서 제공하는 SLA에 대한 지식은 충분합니다.",
+          "title_en": "We have a good understanding of the SLAs offered by our VM deployments."
+        },
+        {
+          "code": "GOLIVE-66-2",
+          "title_ko": "VM Scale Sets가 사용되는 경우 유연한 오케스트레이션 모드를 사용하여 애플리케이션의 크기 조정 및 가용성을 나중에 입증하는 유연한 확장 집합을 사용합니다.",
+          "title_en": "Where VM Scale Sets are used, we use flexible scale sets by using Flexible Orchestration mode to future proof our applications for scaling and availability."
+        },
+        {
+          "code": "GOLIVE-66-3",
+          "title_ko": "VM 배포에 가용성 영역을 사용합니다.",
+          "title_en": "We use availability zones for our VM deployment."
+        },
+        {
+          "code": "GOLIVE-66-4",
+          "title_ko": "애플리케이션은 데이터 디스크에 설치됩니다.",
+          "title_en": "Applications are installed on data-disks."
+        },
+        {
+          "code": "GOLIVE-66-5",
+          "title_ko": "VM 유지 관리 시간을 제어하고 시스템 다시 시작 시간을 관리하기 위해 유지 관리 제어를 사용합니다.",
+          "title_en": "For controlling the time of VM maintenance and to manage timing of system restarts, we use maintenance control."
+        },
+        {
+          "code": "GOLIVE-66-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-66] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:67",
+      "code": "GOLIVE-67",
+      "title": "Are your Virtual Machines managed securely?",
+      "title_ko": "Virtual Machines를 안전하게 관리하고 계신가요?",
+      "area": "Go-Live - VM: Security",
+      "area_ko": "Go-Live - VM: 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:NS-1"
+      ],
+      "azure_service": "VM",
+      "azure_service_types": [
+        "compute.vm",
+        "vm",
+        "microsoft.compute/virtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-67-1",
+          "title_ko": "포털에서 TLS를 통해 RDP/SSH로 VM에 안전하게 액세스하기 위해 Azure Bastion을 사용합니다.",
+          "title_en": "For secure access to our VMs with RDP/SSH over TLS from the Portal, we use Azure Bastion."
+        },
+        {
+          "code": "GOLIVE-67-2",
+          "title_ko": "바이러스를 식별하고 제거하기 위해 VM에 맬웨어 방지 보호가 설치되어 있습니다.",
+          "title_en": "Antimalware protection is installed on our VMs to identify and remove viruses."
+        },
+        {
+          "code": "GOLIVE-67-3",
+          "title_ko": "자동화 솔루션(예: 자동 게스트 패치, Azure Automation)을 사용하여 운영 체제 업데이트가 운영 프로세스에 따라 정기적으로 설치되게 합니다.",
+          "title_en": "We use automation solutions (e.g. Automatic Guest Patching, Azure Automation) to ensure that operating system updates are installed regularly and according to our operational processes."
+        },
+        {
+          "code": "GOLIVE-67-4",
+          "title_ko": "클라우드용 Microsoft Defender는 보안 문제에 대한 Azure Windows/Linux VM을 모니터링합니다.",
+          "title_en": "Microsoft Defender for Cloud monitors our Azure Windows/Linux VMs for security issues."
+        },
+        {
+          "code": "GOLIVE-67-5",
+          "title_ko": "Azure Disk Encryption을 사용하여 Azure VM의 데이터를 보호합니다.",
+          "title_en": "We use Azure Disk Encryption to protect data on Azure VMs."
+        },
+        {
+          "code": "GOLIVE-67-6",
+          "title_ko": "VM에 적용되는 보안 관점에서 Azure Policy 사용하여 필요한 가드 레일을 리소스에 할당합니다.",
+          "title_en": "We use Azure Policy from the perspective of security applied to VMs to assign the required guard rails to the resources."
+        },
+        {
+          "code": "GOLIVE-67-7",
+          "title_ko": "VM 보안 확장은 모든 Azure VM 리소스에 자동 적용됩니다.",
+          "title_en": "VM security extensions are applied automatically for every Azure VM resource."
+        },
+        {
+          "code": "GOLIVE-67-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-67] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:68",
+      "code": "GOLIVE-68",
+      "title": "How do you control the cost of Virtual Machines in Azure?",
+      "title_ko": "Azure에서 Virtual Machines 비용을 어떻게 제어하나요?",
+      "area": "Go-Live - VM: Cost Optimization",
+      "area_ko": "라이브 상태로 전환 - VM: 비용 최적화",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "VM",
+      "azure_service_types": [
+        "compute.vm",
+        "vm",
+        "microsoft.compute/virtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-68-1",
+          "title_ko": "사용하지 않는 VM은 중지되거나 삭제됩니다.",
+          "title_en": "VMs that are not in use are either stopped or deleted."
+        },
+        {
+          "code": "GOLIVE-68-2",
+          "title_ko": "항상 실행할 필요가 없는 VM에 대해 자동 중지 속성을 사용합니다.",
+          "title_en": "We use auto-stop properties for VMs which are not required to run all the time."
+        },
+        {
+          "code": "GOLIVE-68-3",
+          "title_ko": "적절한 때에 스폿 VM을 사용합니다.",
+          "title_en": "We use Spot VMs when appropriate."
+        },
+        {
+          "code": "GOLIVE-68-4",
+          "title_ko": "VM이 수행해야 하는 작업에 올바른 인스턴스 크기를 사용하도록 하기 위한 단계를 수행했습니다.",
+          "title_en": "We have taken steps to ensure that our VMs use the correct instance sizes for the tasks they need to perform."
+        },
+        {
+          "code": "GOLIVE-68-5",
+          "title_ko": "예약 인스턴스를 활용하여 Azure 비용을 절감합니다.",
+          "title_en": "We utilize reserved instances to reduce Azure costs."
+        },
+        {
+          "code": "GOLIVE-68-6",
+          "title_ko": "경우에 따라 적합한 하이브리드 혜택 라이선스를 인식하고 사용합니다.",
+          "title_en": "We are aware of and use hybrid benefit licensing, when eligible."
+        },
+        {
+          "code": "GOLIVE-68-7",
+          "title_ko": "경우에 따라 VM의 지역, SKU, 크기를 적절하게 제한하도록 Azure Policy를 구성하였습니다.",
+          "title_en": "We have Azure Policy configured to restrict regions, SKUs, and sizes for VMs where appropriate."
+        },
+        {
+          "code": "GOLIVE-68-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-68] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:69",
+      "code": "GOLIVE-69",
+      "title": "What are the monitoring and management solutions used in Azure for VMs?",
+      "title_ko": "VM용 Azure에서 사용되는 모니터링 솔루션 및 관리 솔루션은 무엇인가요?",
+      "area": "Go-Live - VM: Operational Excellence",
+      "area_ko": "라이브 상태로 전환 - VM: 운영 우수성",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:10"
+      ],
+      "azure_service": "VM",
+      "azure_service_types": [
+        "compute.vm",
+        "vm",
+        "microsoft.compute/virtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-69-1",
+          "title_ko": "상태 및 성능은 Azure Monitor와 같은 Azure 네이티브 도구/솔루션을 사용하여 프로덕션 환경의 VM에 대해 모니터링됩니다.",
+          "title_en": "Health and performance is monitored for VMs in the production environment using Azure native tools/solutions like Azure Monitor."
+        },
+        {
+          "code": "GOLIVE-69-2",
+          "title_ko": "VM의 워크로드는 Azure Automation 같은 자동화 도구로 관리됩니다.",
+          "title_en": "Workloads on the VM are managed with automation tools like Azure Automation."
+        },
+        {
+          "code": "GOLIVE-69-3",
+          "title_ko": "테스트 환경은 VM에 배포된 워크로드 또는 애플리케이션이 프로덕션에서 잘 수행되도록 하는 데 도움이 됩니다.",
+          "title_en": "Testing environments help us ensure that workloads or applications that are deployed on VMs will perform well in production."
+        },
+        {
+          "code": "GOLIVE-69-4",
+          "title_ko": "사용 가능한 다양한 VM 제품군을 검토했으며 애플리케이션/워크로드의 요구 사항에 따라 VM에 적합한 크기 및 유형을 선택했습니다.",
+          "title_en": "We have reviewed the various VM families available and have picked the right size and types for our VMs according to the needs of our application/workload."
+        },
+        {
+          "code": "GOLIVE-69-5",
+          "title_ko": "워크로드의 확장과 발전에 대한 기대치에 맞추어, 필요한 Azure 할당량을 계획했습니다. 서비스 중단을 방지하기 위해 적시에 할당량 증가를 요청하는 프로세스가 있습니다.",
+          "title_en": "According to our expectations for the growth and evolution of the workload, we have planned the required Azure quota. We have a process in place to request a quota increase in a timely manner to avoid service disruption."
+        },
+        {
+          "code": "GOLIVE-69-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-69] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "GOLIVE:70",
+      "code": "GOLIVE-70",
+      "title": "What are the measures taken to provide the required performance for Azure VMs?",
+      "title_ko": "Azure VM에 필요한 성능을 제공하기 위해 수행되는 조치는 무엇인가요?",
+      "area": "Go-Live - VM: Performance Efficiency",
+      "area_ko": "Go-Live - VM: 성능 효율성",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "workload-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:07",
+        "WAF:PE:04"
+      ],
+      "azure_service": "VM",
+      "azure_service_types": [
+        "compute.vm",
+        "vm",
+        "microsoft.compute/virtualmachines"
+      ],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "GOLIVE-70-1",
+          "title_ko": "근접 배치 그룹을 사용하여 VM을 배포하고 있거나 그러한 배포를 고려했습니다.",
+          "title_en": "We are deploying or have considered deploying VMs using proximity placement groups."
+        },
+        {
+          "code": "GOLIVE-70-2",
+          "title_ko": "표준 HDD 대신 프리미엄 SSD를 사용하고 있습니다.",
+          "title_en": "We are using premium SSDs instead of standard HDD."
+        },
+        {
+          "code": "GOLIVE-70-3",
+          "title_ko": "가속화된 네트워킹이 구현되었습니다.",
+          "title_en": "Accelerated networking is implemented."
+        },
+        {
+          "code": "GOLIVE-70-4",
+          "title_ko": "VM Scale Sets를 사용하는 경우 자동 크기 조정을 활용하여 애플리케이션을 실행하는 VM 인스턴스 수를 줄이거나 늘입니다.",
+          "title_en": "Where we use VM Scale Sets, we leverage auto-scaling to decrease or increase the number of VM instances running the application."
+        },
+        {
+          "code": "GOLIVE-70-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[Go-Live · GOLIVE-70] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(workload-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

@@ -18,11 +18,21 @@ properties:
     required: true
     description: Resource subtype id from rule-catalog/vocabulary/resource-types.yaml
       (e.g. object-storage, kubernetes-cluster).
+    query_terms:
+    - type
+    - resource type
+    - 리소스 유형
+    - 리소스 타입
   name:
     type: string
     required: false
     description: Human-readable name emitted by the source system; never a customer-identifying
       value in tests or fixtures.
+    query_terms:
+    - name
+    - resource name
+    - 이름
+    - 리소스 이름
   parent_id:
     type: string
     required: false
@@ -34,6 +44,11 @@ properties:
     description: Provider-reported region code of the resource, such as koreacentral,
       or global for a resource without a region; lifted from the adapter property
       bag so it can be read and filtered against the reviewed region vocabulary.
+    query_terms:
+    - location
+    - region
+    - 위치
+    - 리전
   properties:
     type: object
     required: false
@@ -42,7 +57,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Resource@1.1.0
-  content_hash: sha256:cc0884c4a459bab4f88c6e239f8252026b516f398c391da3772ddfc28e3bf5a6
+  content_hash: sha256:1726da47da526e2a940da735f23303139f255affd7d53e74adde3755659109da
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: projection_owned

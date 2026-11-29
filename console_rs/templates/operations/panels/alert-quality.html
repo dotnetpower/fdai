@@ -1,0 +1,105 @@
+          <section class="panel-view" data-panel-id="alert-quality" data-hub-root="hil-queue" data-panel-title="알림 품질" data-panel-summary="오탐·중복 알림 억제 추이, 규칙별 노이즈 분해 및 단일 축 개선 제안 피드백" hidden>
+            <div class="ops-inline-bar">
+              <img class="ops-ico" src="/azure-icons/alerts.svg" alt="">
+              <strong style="font-size:13px">평가 범위</strong>
+              <select class="cs-select" id="aqScopeSelect" aria-label="알림 품질 범위">
+                <option value="scope:prod-core-kr">scope:prod-core-kr (최근 24시간)</option>
+                <option value="scope:prod-data-platform">scope:prod-data-platform (최근 24시간)</option>
+              </select>
+              <span class="cs-badge tone-live" id="aqSuppressionBadge"><span class="cs-dot"></span>노이즈 억제율 99.1% (1,258 / 1,270건 자동 처리)</span>
+              <span class="cs-badge tone-neutral" id="aqAckBadge"><span class="cs-dot"></span>확인 응답률: 데이터 없음 (미수집 · 0 대체 금지)</span>
+            </div>
+
+            <section class="split-2to1" aria-label="오탐·노이즈 억제 추이 및 개선 제안 폼">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title" id="aqChartTitle">최근 7일 알림 노이즈 억제 추이 및 오탐 상위 규칙</h3>
+                    <p class="card-desc" id="aqChartDesc">중복·일시 경보는 자동 처리로 억제하고, 사람이 반드시 판단해야 할 알림만 전달합니다.</p>
+                  </div>
+                </div>
+                <div id="aqChartHost">
+                <svg viewBox="0 0 640 165" style="width:100%;height:auto;display:block" role="img" aria-label="7일 알림 노이즈 억제 및 사람 알림 추이 차트">
+                  <line x1="40" y1="130" x2="620" y2="130" stroke="var(--cs-hairline)"/>
+                  <line x1="40" y1="80" x2="620" y2="80" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+                  <line x1="40" y1="30" x2="620" y2="30" stroke="var(--cs-hairline)" stroke-dasharray="3 3"/>
+                  <text x="34" y="134" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">0</text>
+                  <text x="34" y="84" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">100</text>
+                  <text x="34" y="34" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">200</text>
+                  <rect tabindex="0" x="64" y="42" width="38" height="88" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="월요일 · 자동 노이즈 억제" data-ut-val="176건" data-ut-meta="사람 알림 18건 · 억제율 90.7%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="64" y="32" width="38" height="9" rx="3" fill="var(--sig-human)" data-ut-title="월요일 · 사람 알림 전달" data-ut-val="18건" data-ut-meta="중복 억제 176건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="144" y="54" width="38" height="76" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="화요일 · 자동 노이즈 억제" data-ut-val="152건" data-ut-meta="사람 알림 16건 · 억제율 90.5%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="144" y="45" width="38" height="8" rx="3" fill="var(--sig-human)" data-ut-title="화요일 · 사람 알림 전달" data-ut-val="16건" data-ut-meta="중복 억제 152건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="224" y="36" width="38" height="94" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="수요일 · 자동 노이즈 억제" data-ut-val="188건" data-ut-meta="사람 알림 22건 · 억제율 89.5%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="224" y="24" width="38" height="11" rx="3" fill="var(--sig-human)" data-ut-title="수요일 · 사람 알림 전달" data-ut-val="22건" data-ut-meta="중복 억제 188건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="304" y="60" width="38" height="70" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="목요일 · 자동 노이즈 억제" data-ut-val="140건" data-ut-meta="사람 알림 14건 · 억제율 90.9%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="304" y="52" width="38" height="7" rx="3" fill="var(--sig-human)" data-ut-title="목요일 · 사람 알림 전달" data-ut-val="14건" data-ut-meta="중복 억제 140건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="384" y="48" width="38" height="82" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="금요일 · 자동 노이즈 억제" data-ut-val="164건" data-ut-meta="사람 알림 16건 · 억제율 91.1%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="384" y="39" width="38" height="8" rx="3" fill="var(--sig-human)" data-ut-title="금요일 · 사람 알림 전달" data-ut-val="16건" data-ut-meta="중복 억제 164건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="464" y="72" width="38" height="58" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="토요일 · 자동 노이즈 억제" data-ut-val="116건" data-ut-meta="사람 알림 10건 · 억제율 92.1%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="464" y="66" width="38" height="5" rx="3" fill="var(--sig-human)" data-ut-title="토요일 · 사람 알림 전달" data-ut-val="10건" data-ut-meta="중복 억제 116건 제외 핵심 경보" data-ut-tone="human"/>
+                  <rect tabindex="0" x="544" y="64" width="38" height="66" rx="4" fill="var(--sig-auto)" fill-opacity="0.55" data-ut-title="일요일 · 자동 노이즈 억제" data-ut-val="132건" data-ut-meta="사람 알림 12건 · 억제율 91.7%" data-ut-tone="auto"/>
+                  <rect tabindex="0" x="544" y="57" width="38" height="6" rx="3" fill="var(--sig-human)" data-ut-title="일요일 · 사람 알림 전달" data-ut-val="12건" data-ut-meta="중복 억제 132건 제외 핵심 경보" data-ut-tone="human"/>
+                  <text x="83" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">월</text>
+                  <text x="163" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">화</text>
+                  <text x="243" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">수</text>
+                  <text x="323" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">목</text>
+                  <text x="403" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">금</text>
+                  <text x="483" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">토</text>
+                  <text x="563" y="150" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">일</text>
+                </svg>
+                </div>
+                <div class="table-wrap">
+                  <table class="cs-table" id="aqFindingsTable" data-sortable>
+                    <thead><tr><th data-sort-key="rule">규칙 ID</th><th data-sort-key="reason">원인 분류</th><th data-sort-key="count">억제 건수</th><th data-sort-key="rec">권장 조정</th><th>선택</th></tr></thead>
+                    <tbody id="aqFindingsTableBody">
+                      <tr><td class="cell-strong ops-mono">rule.redis.transient_latency</td><td>일시 지연 반복 (Flapping)</td><td class="ops-mono">412건</td><td>임계치 120ms → 180ms</td><td><button type="button" class="cs-btn cs-btn-sm" data-aq-pick="rule.redis.transient_latency|evaluation|180">제안에 반영</button></td></tr>
+                      <tr><td class="cell-strong ops-mono">rule.aks.probe_jitter</td><td>헬스 프로브 중복 (Overlap)</td><td class="ops-mono">298건</td><td>평가 창 60s → 180s</td><td><button type="button" class="cs-btn cs-btn-sm" data-aq-pick="rule.aks.probe_jitter|evaluation|180">제안에 반영</button></td></tr>
+                      <tr><td class="cell-strong ops-mono">rule.batch.nightly_cpu</td><td>정기 배치 시간대 오탐</td><td class="ops-mono">164건</td><td>야간 억제 창 적용</td><td><button type="button" class="cs-btn cs-btn-sm" data-aq-pick="rule.batch.nightly_cpu|suppression|02:00-04:00">제안에 반영</button></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="surface-card cs-sticky-inspector" aria-label="단일 축 알림 개선 제안 피드백 폼">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">단일 축 개선 제안 (모의 실행 · Shadow)</h3>
+                    <p class="card-desc">제안 제출은 즉시 운영 규칙을 변경하지 않으며, 검토 대기 초안으로만 기록됩니다.</p>
+                  </div>
+                </div>
+                <form id="aqProposalForm" style="display:grid;gap:10px">
+                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
+                    <span>개선 축 선택</span>
+                    <select class="cs-select" id="aqAxisSelect" aria-label="알림 품질 개선 축 선택">
+                      <option value="evaluation">평가 임계·주기 조정</option>
+                      <option value="routing">알림 수신 그룹 라우팅 조정</option>
+                      <option value="suppression">사전 준비된 억제 규칙 적용</option>
+                    </select>
+                  </label>
+                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
+                    <span>대상 규칙</span>
+                    <select class="cs-select" id="aqRuleSelect" aria-label="알림 품질 대상 규칙 선택">
+                      <option value="rule.redis.transient_latency">rule.redis.transient_latency</option>
+                      <option value="rule.aks.probe_jitter">rule.aks.probe_jitter</option>
+                      <option value="rule.batch.nightly_cpu">rule.batch.nightly_cpu</option>
+                    </select>
+                  </label>
+                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
+                    <span>제안 값 (임계치 / 수신 그룹 / 억제 시간)</span>
+                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" value="180" required>
+                  </label>
+                  <label class="ops-check-label" style="font-size:12.5px">
+                    <input type="checkbox" id="aqPrecheck" aria-label="알림 처리 규칙 및 모의 실행 안전 기준 확인" checked>
+                    <span>사전 준비된 알림 처리 규칙 및 모의 실행 (Shadow) 안전 기준을 확인했습니다.</span>
+                  </label>
+                  <div class="diff-box" id="aqPreviewBox">
+                    <strong>제안 미리보기</strong>
+                    <div class="diff-line-del">- rule.redis.transient_latency (현재: 120ms)</div>
+                    <div class="diff-line-add">+ rule.redis.transient_latency (제안: 180)</div>
+                  </div>
+                  <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="알림 품질 초안 검토" data-ut-body="개선안 초안을 채팅에서 검토합니다. 실제 규칙 변경·큐 등록·알림 전송은 수행하지 않습니다.">개선안 초안 채팅 검토</button>
+                </form>
+              </aside>
+            </section>
+          </section>

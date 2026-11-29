@@ -1,0 +1,38 @@
+          <section class="panel-view" data-panel-id="workflow-apps" data-hub-root="workflow-apps" data-panel-title="자동화 실행" data-panel-summary="승격 등록된 자동화 워크플로의 단계별 칸반 보드와 스케줄 타임라인 전환" hidden>
+            <section class="surface-card" data-mode-switch-root aria-label="자동화 실행 단계 보드 및 스케줄 타임라인">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">자동화 실행 파이프라인 보드</h3>
+                  <p class="card-desc" id="wfFilterSummary">모의 실행 (Shadow)과 실제 적용 (Enforce) 상태를 구분해 단계별로 추적합니다.</p>
+                </div>
+                <div class="toolbar-inline">
+                  <div class="search-wrap" style="min-width:190px">
+                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                    <input type="search" class="cs-input search-input" id="wfSearchInput" placeholder="워크플로 검색..." aria-label="자동화 워크플로 검색">
+                    <button type="button" class="search-clear" id="wfSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                  </div>
+                  <div class="wb-filter-chips" id="wfModeFilter" role="group" aria-label="실행 모드 필터">
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-wf-mode="all">전체 (8)</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-wf-mode="enforce">실제 적용 (5)</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-wf-mode="shadow">모의 실행 (3)</button>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="보기 전환">
+                    <button type="button" class="seg-btn is-active" aria-pressed="true" data-mode-switch-btn="board">단계 보드</button>
+                    <button type="button" class="seg-btn" aria-pressed="false" data-mode-switch-btn="schedule">스케줄 타임라인</button>
+                  </div>
+                </div>
+              </div>
+
+              <div data-mode-switch-pane="board" id="wfBoardShell">
+                <div class="ops-wf-kpi-bar" id="wfStageKpiBar" hidden></div>
+                <div class="kanban-board" id="wfKanbanBoard"></div>
+                <div id="wfBoardPager"></div>
+              </div>
+
+              <div data-mode-switch-pane="schedule" id="wfSchedulePane" hidden>
+                <div class="ops-timeline-lane"><strong>02:00 매일 · 보안 기준선 스캔</strong><div class="ops-timeline-slots"><span class="ops-slot-pill">월 ●</span><span class="ops-slot-pill">화 ●</span><span class="ops-slot-pill">수 ●</span><span class="ops-slot-pill">목 ●</span><span class="ops-slot-pill">금 ●</span><span class="ops-slot-pill is-future">토 ○</span><span class="ops-slot-pill is-future">일 ○</span><span class="ops-slot-pill is-future">다음</span></div></div>
+                <div class="ops-timeline-lane"><strong>매 15분 · 예약된 후속 효과 점검</strong><div class="ops-timeline-slots"><span class="ops-slot-pill">18:30</span><span class="ops-slot-pill">18:45</span><span class="ops-slot-pill">19:00</span><span class="ops-slot-pill">19:15</span><span class="ops-slot-pill">19:30</span><span class="ops-slot-pill is-active">19:45</span><span class="ops-slot-pill is-future">20:00</span><span class="ops-slot-pill is-future">20:15</span></div></div>
+                <div class="ops-timeline-lane"><strong>월 09:00 · 주간 비용 거버넌스 집계</strong><div class="ops-timeline-slots"><span class="ops-slot-pill">11/02</span><span class="ops-slot-pill">11/09</span><span class="ops-slot-pill">11/16</span><span class="ops-slot-pill">11/23</span><span class="ops-slot-pill is-future">11/30</span><span class="ops-slot-pill is-future">12/07</span><span class="ops-slot-pill is-future">12/14</span><span class="ops-slot-pill is-future">12/21</span></div></div>
+              </div>
+            </section>
+          </section>

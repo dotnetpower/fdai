@@ -183,6 +183,26 @@ Rules:
 - Test English, Korean, timestamps, and long machine identifiers together.
 - Letter spacing stays `0` except an established compact label pattern that requires otherwise.
 
+### Plain Operator Terminology and Punctuation
+
+Apply one consistent plain-Korean terminology standard across every Console domain, report, PDF
+export, chat surface, shared shell, and backend humanizer (never only on one screen). Preserve
+machine keys, API contracts, and safety boundaries while keeping operator-facing prose clear:
+
+| Avoid in operator-facing UI | Prefer in operator-facing UI | Notes |
+|-----------------------------|------------------------------|-------|
+| `HIL`, `(HIL)`, `사람 승인` | `담당자 승인`, `승인 대기함` | Keep raw `hil.*` keys in machine payloads only. |
+| `감사 원장`, `추가 전용 감사 원장` | `운영 이력`, `변경 불가 운영 이력` | Use `기록 위변조 점검` for integrity checks. |
+| `조회 전용 투영`, `실측 투영` | `조회 전용`, `실제 운영 데이터` | Keep `execution_authority: false` read-only meaning explicit. |
+| Generic `근거` (`근거 성격`, `근거 기준 시각`, `근거 원천`, `근거 및 영향`) | `데이터 출처 구분`, `확인 시각`, `관련 화면`, `사유 및 영향`, `확인 결과` | Reserve `근거` only when explaining a specific causal judgment. |
+| `관측 사각지대` | `아직 수집되지 않은 항목` | Keep the honest no-zero-substitution rule explicit. |
+| `아티팩트`, `상태 전이`, `결정론적` | `수집 자료`, `상태 변경 이력`, `규칙 기반` | Keep technical names inside collapsible technical details only. |
+| Em-dash (`U+2014`) in titles, prose, or blank cells | `:`, `·`, parentheses, or `없음` / `-` for empty cells | Matches `language.instructions.md` ASCII punctuation policy. |
+
+- Route shared UI text through the common Console humanizer (`window.fdaiV4Humanize.plainKo` in
+  `console_rs/assets/js/fdai-console-live.js` and `crate::shell::plain_korean_ui_text` in
+  `console_rs/src/shell.rs`) so new panels inherit the same vocabulary automatically.
+
 ## Layout and Spacing
 
 - Use an 8px spacing rhythm. Common section gaps are `44-56px`; common content gaps are `8-24px`.

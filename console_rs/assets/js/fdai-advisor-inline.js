@@ -19,6 +19,8 @@
     riTerm: "P3Y",
     riLookback: 30,
     search: "",
+    advisorView: "",
+    retirementsOnly: false,
     inFlight: new Map(),
     overview: null,
     score: null,
@@ -28,6 +30,10 @@
     selectedResIds: new Set(),
     expandedResId: null,
     reviewFixPlan: null,
+    reviewFixLoading: false,
+    pendingConfirm: null,
+    statusBanner: "",
+    feedbackChoice: "",
     lastConfig: null,
   };
 
@@ -82,6 +88,22 @@
     }
   }
 
+  function hasAdvisorDeepLinkParams() {
+    try {
+      const sp = new URLSearchParams(location.search || "");
+      return Boolean(
+        sp.get("adv_pillar")
+        || sp.get("adv_rule")
+        || sp.get("adv_viewing")
+        || sp.get("adv_sort")
+        || sp.get("advisor_view")
+        || sp.get("framework") === "adv-waf"
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function syncAdvisorUrlState() {
     try {
       const sp = new URLSearchParams(location.search || "");
@@ -89,9 +111,21 @@
         if (!v || v === defVal) sp.delete(k);
         else sp.set(k, String(v));
       };
-      put("adv_pillar", st.pillar, "all");
-      put("adv_viewing", st.viewing, "active");
-      put("adv_sort", st.sort, "score_desc");
+      const pid = activePanelId();
+      if (pid === "rules") {
+        const host = document.querySelector('.panel-view[data-panel-id="rules"] #govAdvisorWafPane');
+        if (host && host.hidden) {
+          sp.delete("adv_pillar");
+          sp.delete("adv_viewing");
+          sp.delete("adv_sort");
+          sp.delete("advisor_view");
+        } else {
+          put("adv_pillar", st.pillar, "all");
+          put("adv_viewing", st.viewing, "active");
+          put("adv_sort", st.sort, "score_desc");
+          put("advisor_view", st.advisorView, "");
+        }
+      }
       put("adv_rule", st.activeRule?.id || "", "");
       const qs = sp.toString();
       const next = qs ? `${location.pathname}?${qs}` : location.pathname;
@@ -102,9 +136,18 @@
   function hydrateFromUrl() {
     try {
       const sp = new URLSearchParams(location.search || "");
-      if (sp.get("adv_pillar")) st.pillar = sp.get("adv_pillar");
-      if (sp.get("adv_viewing")) st.viewing = sp.get("adv_viewing");
-      if (sp.get("adv_sort")) st.sort = sp.get("adv_sort");
+      const pillar = sp.get("adv_pillar");
+      const viewing = sp.get("adv_viewing");
+      const sort = sp.get("adv_sort");
+      const advView = (sp.get("advisor_view") || "").toLowerCase();
+      st.pillar = pillar || "all";
+      st.viewing = viewing || "active";
+      st.sort = sort || "score_desc";
+      st.advisorView = advView === "retirements" || advView === "assessments" ? advView : "";
+      st.retirementsOnly = st.advisorView === "retirements";
+      if (st.retirementsOnly && !pillar) {
+        st.pillar = "reliability";
+      }
       return sp.get("adv_rule") || "";
     } catch (_e) {
       return "";
@@ -145,15 +188,21 @@
     scrim.innerHTML = `
       <section class="adv-drawer" role="dialog" aria-modal="true" aria-labelledby="advSharedDrawerTitle">
         <header class="adv-drawer-head">
-          <div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px;" id="advSharedDrawerBadges"></div>
-            <h2 id="advSharedDrawerTitle" style="margin:0;font-size:16.5px;line-height:1.35;">권장사항 상세</h2>
-            <div id="advSharedDrawerSub" style="font-size:12px;color:var(--cs-text-soft);margin-top:3px;"></div>
+          <div class="adv-drawer-head-top">
+            <div class="adv-drawer-badges" id="advSharedDrawerBadges"></div>
+            <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn" id="advSharedCloseBtn" aria-label="상세 드로어 닫기">닫기 (Esc)</button>
           </div>
-          <div>
-            <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn">Bragi에게 질문</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn">알림 규칙 만들기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="advSharedCloseBtn" aria-label="상세 드로어 닫기">닫기 (Esc)</button>
+          <div class="adv-drawer-title-block">
+            <h2 id="advSharedDrawerTitle">권장사항 상세</h2>
+            <div id="advSharedDrawerSub" class="adv-drawer-sub"></div>
+          </div>
+          <div class="adv-drawer-actions">
+            <div class="adv-drawer-actions-btns">
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedOpenInRulesBtn" data-ut-title="거버넌스 규칙 화면에서 보기" data-ut-body="현재 규칙이 필터링된 Well-Architected 규칙 목록으로 이동합니다.">규칙 화면에서 보기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn" data-ut-title="Bragi AI 채팅으로 분석 요청" data-ut-body="실제 리소스를 변경하지 않고 채팅창을 열어 비용·신뢰성 트레이드오프 분석을 요청합니다.">Bragi에게 질문</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn" data-ut-title="알림 규칙 생성 화면으로 이동" data-ut-body="이 규칙과 필러가 사전 입력된 경보 품질 알림 규칙 생성 화면으로 이동합니다.">알림 규칙 만들기</button>
+            </div>
+            <span class="adv-pill" data-ut-title="읽기 전용 안전 경계" data-ut-body="콘솔에서 버튼 클릭만으로 Azure 리소스가 즉시 변경되지 않습니다. 모든 변경은 사전 검증과 담당자 승인(승인 관리) 또는 코드 변경 요청(PR) 병합을 거칩니다.">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
           </div>
         </header>
         <div class="adv-drawer-body" id="advSharedDrawerBody"></div>
@@ -163,6 +212,8 @@
     const close = () => {
       scrim.hidden = true;
       st.activeRule = null;
+      st.pendingConfirm = null;
+      st.statusBanner = "";
       syncAdvisorUrlState();
     };
     document.getElementById("advSharedCloseBtn")?.addEventListener("click", close);
@@ -172,16 +223,22 @@
     });
     document.getElementById("advSharedAskBragiBtn")?.addEventListener("click", () => {
       const r = st.activeRule;
+      const prompt = r
+        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 활성 리소스 ${r.active_count}건의 비용·신뢰성 트레이드오프와 안전한 Fix PR 순서를 분석해줘.`
+        : "";
       close();
-      const chatBtn = document.querySelector("[data-open-chat-context], #fdaiChatToggleBtn");
-      if (chatBtn) chatBtn.click();
-      setTimeout(() => {
-        const input = document.querySelector("#chatInput, textarea[data-chat-input]");
-        if (input && r) {
-          input.value = `Advisor 규칙 ${r.id}(${r.title_ko}) 활성 리소스 ${r.active_count}건의 비용·신뢰성 트레이드오프와 안전한 Fix PR 순서를 분석해줘.`;
-          input.focus();
-        }
-      }, 120);
+      if (typeof window.fdaiOpenChatWithPrompt === "function") {
+        window.fdaiOpenChatWithPrompt(prompt);
+      } else {
+        location.href = prompt ? `/chat?prompt=${encodeURIComponent(prompt)}` : "/chat";
+      }
+    });
+    document.getElementById("advSharedOpenInRulesBtn")?.addEventListener("click", () => {
+      const r = st.activeRule;
+      if (!r) return;
+      const qs = new URLSearchParams({ framework: "adv-waf", adv_rule: r.id });
+      if (r.pillar) qs.set("adv_pillar", r.pillar);
+      location.href = `/governance/rules?${qs.toString()}`;
     });
     document.getElementById("advSharedCreateAlertBtn")?.addEventListener("click", () => {
       const r = st.activeRule;
@@ -199,7 +256,15 @@
     st.selectedResIds.clear();
     st.expandedResId = null;
     st.reviewFixPlan = null;
+    st.reviewFixLoading = false;
+    st.pendingConfirm = null;
+    st.statusBanner = "";
+    st.feedbackChoice = "";
     scrim.hidden = false;
+    const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
+    if (openInRulesBtn) {
+      openInRulesBtn.hidden = activePanelId() === "rules";
+    }
     document.getElementById("advSharedDrawerTitle").textContent = "온톨로지 근거 불러오는 중...";
     document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:20px;text-align:center;color:var(--cs-text-soft);font-size:13px;">실측 리소스·이웃 링크·권장 조치를 로드하고 있습니다...</div>`;
 
@@ -218,10 +283,10 @@
   function renderReviewFixHtml(plan) {
     if (!plan) return "";
     return `
-      <div class="adv-tradeoff-box">
+      <div class="adv-tradeoff-box" id="advReviewFixBox" tabindex="-1">
         <div class="adv-tradeoff-head">
-          <strong>15-에이전트 결정론적 Review + Fix (${plan.target_count}개 대상)</strong>
-          <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "Fail-Closed 차단됨 (7대 안전장치 미충족)" : "Canary Wave 1→2 · IaC Fix PR"}</span>
+          <strong>15-에이전트 결정론적 사전 검증 · Fix PR 초안 (${plan.target_count}개 대상 · 읽기 전용)</strong>
+          <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "Fail-Closed 차단됨 (7대 안전장치 미충족)" : "사전 검증 완료 · 실제 리소스 미변경"}</span>
         </div>
         <div style="font-size:12px;color:var(--cs-text-soft);">${esc(plan.execution_authority_notice)}</div>
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -229,7 +294,7 @@
             <div class="adv-step-row">
               <span class="adv-step-num">${s.step}</span>
               <strong>${esc(s.agent)}</strong>
-              <span>${esc(s.role)} — <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
+              <span>${esc(s.role)}: <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
               <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(s.status)}</span>
             </div>
           `).join("")}
@@ -243,7 +308,7 @@
             </div>
           `).join("")}
         </div>
-        <pre class="adv-code-box">${esc(plan.iac_fix_pr_preview || "")}</pre>
+        <pre class="adv-code-box" data-code-title="IaC Fix PR 초안 (읽기 전용 미리보기)">${esc(plan.iac_fix_pr_preview || "")}</pre>
       </div>
     `;
   }
@@ -261,9 +326,23 @@
     document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
     document.getElementById("advSharedDrawerSub").textContent = `${r.title_en} · ${r.waf_ref} · 관측 ${r.last_refreshed_at} · 다운타임: ${r.downtime_class}`;
 
+    const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
+    if (openInRulesBtn) openInRulesBtn.hidden = activePanelId() === "rules";
+
+    const DISP_LABELS = {
+      complete: "완료 표시 (수동 준수 기록)",
+      postpone: "14일 연기",
+      dismiss: "예외 처리 (Dismiss)",
+      reopen: "재활성화",
+    };
+
     const filtered = (r.instances || []).filter((i) => i.effective_bucket === st.detailTab);
     const body = document.getElementById("advSharedDrawerBody");
     body.innerHTML = `
+      <div class="adv-status-banner" id="advDrawerStatusBanner" role="status" aria-live="polite"${st.statusBanner ? "" : " hidden"}>
+        <span>${esc(st.statusBanner)}</span>
+        <button type="button" class="cs-btn cs-btn-sm" id="advDismissBannerBtn">확인</button>
+      </div>
       <div class="adv-two-col">
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>문제 요약 · 잠재 이점</strong><a class="cs-btn cs-btn-sm" href="${esc(r.learn_more_url)}" target="_blank" rel="noopener">공식 문서 ↗</a></div>
@@ -272,8 +351,8 @@
           <div style="font-size:12.5px;color:var(--cs-text-soft);"><strong>조치 가이드:</strong> ${esc(r.remediation_ko)}</div>
           <div class="adv-inline-bar" style="margin-top:4px;">
             <span style="font-size:12px;color:var(--cs-text-soft);">Norns 피드백:</span>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-fb="yes">유용함</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-fb="no">오탐 · 개선 필요</button>
+            <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "yes" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "yes"}" data-adv-fb="yes" data-ut-title="권장사항 유용함 기록" data-ut-body="Norns 학습 큐에 긍정 피드백을 기록합니다. 리소스는 변경되지 않습니다.">유용함</button>
+            <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "no" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "no"}" data-adv-fb="no" data-ut-title="오탐 · 개선 필요 기록" data-ut-body="Norns 학습 큐에 규칙 튜닝 요청을 기록합니다. 리소스는 변경되지 않습니다.">오탐 · 개선 필요</button>
             <span id="advSharedFbMsg" style="font-size:12px;color:var(--sig-live-text);"></span>
           </div>
         </div>
@@ -294,7 +373,7 @@
       ${(r.cluster_hints || []).length ? `
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>온톨로지 동일 패턴 클러스터링</strong><span class="adv-pill is-human">상위 템플릿 1곳 수정 권고</span></div>
-          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개) — ${esc(h.suggestion)}</div>`).join("")}
+          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개): ${esc(h.suggestion)}</div>`).join("")}
         </div>
       ` : ""}
 
@@ -316,14 +395,27 @@
         <div class="adv-bulk-bar">
           <span id="advSharedSelCnt">선택 ${st.selectedResIds.size}개</span>
           <div class="adv-inline-bar">
-            <input type="text" class="cs-input" id="advSharedReasonInput" value="다음 변경 창(ChangeWindow) 승인 반영 예정" placeholder="연기/예외 사유 (최소 8자)" style="min-width:190px;height:30px;font-size:12px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn">15-에이전트 Review + Fix</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete">완료 표시</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone">14일 연기</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="dismiss">예외 처리</button>
-            ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen">재활성화</button>` : ""}
+            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || "다음 변경 창(ChangeWindow) 승인 반영 예정")}" placeholder="연기/예외 사유 (최소 8자)" style="min-width:190px;height:30px;font-size:12px;">
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn" ${st.reviewFixLoading ? "disabled aria-busy=\"true\"" : ""} data-ut-title="안전 사전 검증 · Fix PR 초안 생성 (읽기 전용)" data-ut-body="실제 Azure 리소스를 즉시 변경하지 않습니다. 15-에이전트 7대 안전장치 검증 결과와 IaC Fix PR 초안만 생성해 아래에 표시합니다.">${st.reviewFixLoading ? "사전 검증 중…" : "사전 검증 · Fix PR 초안"}</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete" data-ut-title="거버넌스 완료 상태 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목을 FDAI 거버넌스 원장에서 완료로 기록합니다 (2단계 확인 필요).">완료 표시</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone" data-ut-title="14일 연기 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목의 권장사항 알림을 14일간 연기합니다 (사유·2단계 확인 필요).">14일 연기</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="dismiss" data-ut-title="예외 처리 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목을 감사 사유와 함께 예외로 분류합니다 (2단계 확인 필요).">예외 처리</button>
+            ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen" data-ut-title="활성 권장사항으로 복원" data-ut-body="선택한 항목을 다시 활성 검토 목록으로 되돌립니다 (2단계 확인 필요).">재활성화</button>` : ""}
           </div>
         </div>
+        ${st.pendingConfirm ? `
+          <div class="adv-inline-confirm" id="advPendingConfirmBox" role="region" aria-label="2단계 안전 확인">
+            <div class="adv-inline-confirm-head">
+              <strong>2단계 확인 · 선택 ${st.pendingConfirm.ids.length}개 리소스 → ${esc(DISP_LABELS[st.pendingConfirm.action] || st.pendingConfirm.action)}</strong>
+              <span class="adv-pill">Azure 리소스 미변경 · 거버넌스 상태만 기록</span>
+            </div>
+            <div style="color:var(--cs-text-soft);">기록 사유: ${esc(st.pendingConfirm.reason || "(사유 없음)")}</div>
+            <div class="adv-inline-confirm-actions">
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advConfirmExecBtn">확인 · 기록 적용</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advConfirmCancelBtn">취소</button>
+            </div>
+          </div>
+        ` : ""}
         <div class="adv-inline-table-wrap">
           <table class="adv-inline-table">
             <thead>
@@ -355,12 +447,12 @@
                     <td>${badge}</td>
                     <td>${esc(inst.resource_group)} (${esc(inst.location)})</td>
                     <td><span class="adv-pill">${inst.neighbors_count}개</span></td>
-                    <td onclick="event.stopPropagation();"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}">Fix</button></td>
+                    <td onclick="event.stopPropagation();"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="단일 리소스 사전 검증 (읽기 전용)" data-ut-body="실제 Azure 리소스를 변경하지 않습니다. '${esc(inst.resource_name)}' 대상 7대 안전장치 검증 및 IaC Fix PR 초안을 생성합니다.">사전 검증</button></td>
                   </tr>
                   ${exp ? `
                     <tr><td colspan="6" style="background:var(--cs-shade);">
                       <div class="adv-two-col">
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">실측 JSONB 근거</div><pre class="adv-code-box">${esc(JSON.stringify(inst.evidence, null, 2))}</pre></div>
+                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">실측 JSONB 근거</div><pre class="adv-code-box" data-code-lang="json" data-code-title="${esc(inst.resource_name)} · 실측 JSONB 근거">${esc(JSON.stringify(inst.evidence, null, 2))}</pre></div>
                         <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">온톨로지 이웃 (${inst.neighbors_count}건)</div>
                           ${(inst.neighbors || []).length ? `<ul class="adv-tradeoff-list">${inst.neighbors.map((n) => `<li><code>${esc(n.direction)}:${esc(n.link_type)}</code> → ${esc(n.target.split("/").slice(-2).join("/"))}</li>`).join("")}</ul>` : `<div style="font-size:12px;color:var(--cs-text-soft);">직접 연결된 이웃 링크 없음</div>`}
                         </div>
@@ -404,56 +496,124 @@
       });
       renderDrawerBody();
     });
-    const runFix = async (ids) => {
+    document.getElementById("advDismissBannerBtn")?.addEventListener("click", () => {
+      st.statusBanner = "";
+      renderDrawerBody();
+    });
+    const runFix = async (ids, label) => {
+      const targetIds = Array.isArray(ids) && ids.length ? ids : filtered.slice(0, 1).map((i) => i.resource_id);
+      if (!targetIds.length) {
+        st.statusBanner = "사전 검증할 대상 리소스가 없습니다.";
+        renderDrawerBody();
+        return;
+      }
+      st.reviewFixLoading = true;
+      st.pendingConfirm = null;
+      st.statusBanner = `${label || `${targetIds.length}개 리소스`} 대상 7대 안전장치 사전 검증 및 IaC Fix PR 초안을 생성하고 있습니다 (실제 리소스 미변경)…`;
+      renderDrawerBody();
       const plan = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/review-fix`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resource_ids: ids || [] }),
+        body: JSON.stringify({ resource_ids: targetIds }),
       }, "adv_review_fix");
+      st.reviewFixLoading = false;
       if (plan) {
         st.reviewFixPlan = plan;
+        st.statusBanner = `사전 검증 완료 (${plan.target_count}개 대상 · 실제 Azure 리소스 미변경 · IaC Fix PR 초안 생성됨)`;
+        renderDrawerBody();
+        const box = document.getElementById("advReviewFixBox");
+        if (box) {
+          box.scrollIntoView({ behavior: "smooth", block: "start" });
+          box.focus({ preventScroll: true });
+          window.fdaiV4Shimmer?.border?.(box, 1200);
+        }
+      } else {
+        st.statusBanner = "사전 검증 요청을 완료하지 못했습니다. 상단 오류 안내를 확인해 주세요.";
         renderDrawerBody();
       }
     };
-    document.getElementById("advSharedReviewFixBtn")?.addEventListener("click", () => runFix(Array.from(st.selectedResIds)));
+    document.getElementById("advSharedReviewFixBtn")?.addEventListener("click", () => {
+      const ids = Array.from(st.selectedResIds);
+      runFix(ids, ids.length ? `선택 ${ids.length}개 리소스` : "대표 리소스");
+    });
     body.querySelectorAll("[data-adv-sfix]").forEach((b) => {
-      b.addEventListener("click", () => runFix([b.getAttribute("data-adv-sfix")]));
+      b.addEventListener("click", () => {
+        const rid = b.getAttribute("data-adv-sfix");
+        const hit = filtered.find((i) => i.resource_id === rid);
+        runFix([rid], hit ? hit.resource_name : "단일 리소스");
+      });
     });
     body.querySelectorAll("[data-adv-disp]").forEach((b) => {
-      b.addEventListener("click", async () => {
+      b.addEventListener("click", () => {
         const action = b.getAttribute("data-adv-disp");
-        const ids = st.selectedResIds.size ? Array.from(st.selectedResIds) : filtered.slice(0, 1).map((i) => i.resource_id);
-        if (!ids.length) return;
+        const ids = Array.from(st.selectedResIds);
+        if (!ids.length) {
+          st.statusBanner = "거버넌스 상태를 기록할 리소스를 왼쪽 체크박스에서 1개 이상 선택해 주세요.";
+          renderDrawerBody();
+          document.getElementById("advSharedSelAll")?.focus();
+          return;
+        }
         const reason = (document.getElementById("advSharedReasonInput")?.value || "").trim();
         if ((action === "postpone" || action === "dismiss") && reason.length < 8) {
           advShowError("연기 또는 예외 처리 시 최소 8자 이상의 거버넌스 사유를 입력하세요.");
+          document.getElementById("advSharedReasonInput")?.focus();
           return;
         }
-        const ok = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/disposition`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ resource_ids: ids, action, reason, postpone_days: 14 }),
-        }, "adv_disp");
-        if (ok) {
-          await openRuleDrawer(r.id);
-          enhanceActivePanel(true);
-        }
+        st.pendingConfirm = { action, ids, reason };
+        renderDrawerBody();
+        document.getElementById("advPendingConfirmBox")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
+    });
+    document.getElementById("advConfirmCancelBtn")?.addEventListener("click", () => {
+      st.pendingConfirm = null;
+      renderDrawerBody();
+    });
+    document.getElementById("advConfirmExecBtn")?.addEventListener("click", async () => {
+      const pending = st.pendingConfirm;
+      if (!pending) return;
+      const execBtn = document.getElementById("advConfirmExecBtn");
+      if (execBtn) { execBtn.disabled = true; execBtn.textContent = "기록 중…"; }
+      const ok = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/disposition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resource_ids: pending.ids, action: pending.action, reason: pending.reason, postpone_days: 14 }),
+      }, "adv_disp");
+      st.pendingConfirm = null;
+      if (ok) {
+        await openRuleDrawer(r.id);
+        st.statusBanner = `${pending.ids.length}개 리소스의 거버넌스 상태가 '${DISP_LABELS[pending.action] || pending.action}'으로 기록되었습니다 (Azure 리소스 미변경).`;
+        renderDrawerBody();
+        enhanceActivePanel(true);
+      } else {
+        renderDrawerBody();
+      }
     });
     body.querySelectorAll("[data-adv-fb]").forEach((b) => {
       b.addEventListener("click", async () => {
-        const helpful = b.getAttribute("data-adv-fb") === "yes";
+        const val = b.getAttribute("data-adv-fb");
+        const helpful = val === "yes";
+        b.disabled = true;
         const res = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ helpful, reason: helpful ? "operator_helpful" : "needs_tuning" }),
         }, "adv_fb");
+        b.disabled = false;
         if (res) {
+          st.feedbackChoice = val;
+          body.querySelectorAll("[data-adv-fb]").forEach((btn) => {
+            const on = btn.getAttribute("data-adv-fb") === val;
+            btn.classList.toggle("is-active", on);
+            btn.setAttribute("aria-pressed", String(on));
+          });
           const el = document.getElementById("advSharedFbMsg");
-          if (el) el.textContent = `Norns 학습 큐 등록 (누적 ${res.total_feedback_for_rule}건)`;
+          if (el) el.textContent = `Norns 학습 큐 등록 완료 (누적 ${res.total_feedback_for_rule}건)`;
         }
       });
     });
+    if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
+      window.fdaiCodeHighlight.enhanceAll(body);
+    }
   }
 
   /* ── 1. /overview/dashboard (1-line KPI parity + synced #fdaiDrawer Advisor section + compact bottom disclosure) ── */
@@ -465,9 +625,13 @@
     const s = data.summary || {};
     const foots = govCard.querySelectorAll(".kpi-foot span");
     if (foots[1]) {
-      const nextText = data.measured
+      const rawNextText = data.measured
         ? `포스처 ${data.overall_score_pct}% · 은퇴 ${s.active_retirements ?? 0}건`
         : "포스처 미측정";
+      const nextText =
+        window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+          ? window.fdaiV4I18n.t(rawNextText)
+          : rawNextText;
       if (foots[1].textContent !== nextText) {
         foots[1].textContent = nextText;
       }
@@ -476,7 +640,7 @@
         "data-ut-body",
         data.measured
           ? `종합 ${data.overall_score_pct}% · 활성 권장 ${s.active_recommendations}/${s.total_rules_evaluated} · 서비스 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
-          : "PostgreSQL 실측 인벤토리 미연결 — 미측정(not-measured) 유지"
+          : "PostgreSQL 실제 자산 목록 미연결 (미측정 유지)"
       );
     }
 
@@ -523,7 +687,7 @@
     const pillarsHtml = (data.pillars || [])
       .map(
         (p) =>
-          `<a class="adv-pill" href="/governance/rules?adv_pillar=${encodeURIComponent(p.pillar)}">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`
+          `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`
       )
       .join("");
     const qw = (data.quick_wins || []).slice(0, 3);
@@ -546,7 +710,7 @@
       ` : ""}
       <div class="adv-inline-bar" style="margin-top:4px;">
         <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-        <a class="cs-btn cs-btn-sm" href="/governance/rules">전체 권장사항 · 은퇴 →</a>
+        <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 권장사항 · 은퇴 →</a>
       </div>
     `;
     sec.querySelectorAll("[data-adv-drawer-jump]").forEach((btn) => {
@@ -574,6 +738,11 @@
       }
     });
     obs.observe(govCard, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-drawer-facts"] });
+    window.addEventListener("fdai:locale-change", () => {
+      if (st.overview && document.contains(govCard)) {
+        syncGovCardFooterAndDrawer(govCard, st.overview);
+      }
+    });
 
     // Delegate click across dashboard triggers so #fdaiDrawer always matches the clicked card
     if (!document.body.dataset.advDrawerClickWired) {
@@ -604,55 +773,152 @@
       wireGovCardDrawerBridge(govCard);
     }
 
-    // 1b. Attach full-width compact inline disclosure below the existing dashboard grid (zero disruption to 2-column chart layout)
+    // 1b. Mount Well-Architected advisor summary inside dashboard right rail (#ovDashAdvisorSlot) when available, else fallback below dashboard grid
+    const railSlot = panel.querySelector("#ovDashAdvisorSlot");
     let box = panel.querySelector("#advDashInlineMount");
     if (!box) {
       box = document.createElement("details");
       box.id = "advDashInlineMount";
       box.className = "adv-inline-disclosure";
-      box.style.gridColumn = "1 / -1";
-      panel.appendChild(box);
+      if (railSlot) {
+        box.open = true;
+        railSlot.appendChild(box);
+      } else {
+        box.style.gridColumn = "1 / -1";
+        panel.appendChild(box);
+      }
+    } else if (railSlot && box.parentElement !== railSlot) {
+      box.style.gridColumn = "";
+      box.open = true;
+      railSlot.appendChild(box);
     }
     const s = data.summary || {};
     const pills = (data.pillars || [])
-      .map((p) => `<a class="adv-pill" href="/governance/rules?adv_pillar=${encodeURIComponent(p.pillar)}" onclick="event.stopPropagation();">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
+      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" onclick="event.stopPropagation();"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
       .join(" ");
-    const qw = data.quick_wins || [];
+    const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
     const shNote = data.service_health_status?.state === "not-measured"
-      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(data.service_health_status.message || "")}">Service Health: 미측정</span>`
+      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(data.service_health_status.message || "")}"><span>Service Health</span><strong>미측정</strong></span>`
       : "";
-    box.innerHTML = `
-      <summary>
-        <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
-        <span class="adv-inline-bar">${pills} ${shNote}</span>
-      </summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-bar" style="justify-content:space-between;">
-          <span style="font-size:12.5px;color:var(--cs-text-soft);">Odin·Njord·Freyr 선별 우선 개선 항목(클릭 시 4-상태·근거·15-에이전트 Review+Fix 드로어)</span>
-          <div class="adv-inline-bar">
+    if (railSlot) {
+      const shortPillarLabel = (p) => {
+        const key = String(p.pillar || "").toLowerCase();
+        if (key === "cost") return "비용";
+        if (key === "security") return "보안";
+        if (key === "reliability") return "신뢰성";
+        if (key === "operational_excellence") return "운영";
+        if (key === "performance") return "성능";
+        return String(p.label_ko || key).slice(0, 4);
+      };
+      const CIRC = 2 * Math.PI * 16; // ~100.53
+      const buildRingItem = ({ href, shortLbl, fullTitle, scorePct, measured, activeCnt, evalCnt, bodyText, tone, metaText }) => {
+        const pct = measured && typeof scorePct === "number" ? Math.max(0, Math.min(100, scorePct)) : 0;
+        const dashOffset = (CIRC * (1 - pct / 100)).toFixed(2);
+        const strokeColor = !measured
+          ? "var(--cs-hairline)"
+          : pct >= 70
+            ? "var(--sig-live)"
+            : pct >= 40
+              ? "var(--sig-auto)"
+              : "var(--sig-sre)";
+        const centerTxt = measured ? `${Math.round(pct)}%` : "—";
+        const valText = measured ? `${scorePct}%` : "미측정";
+        const defaultBody = measured
+          ? `${fullTitle} 실측 포스처 점수 ${scorePct}%${typeof activeCnt === "number" ? ` · 개선 권장 ${activeCnt}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${evalCnt}건)` : ""}`
+          : (bodyText || "연결된 실측 수집기가 없어 미측정 상태로 표시합니다 (0 대체 금지).");
+        const tag = href ? "a" : "div";
+        const hrefAttr = href ? ` href="${href}" onclick="event.stopPropagation();"` : ` tabindex="0" role="note"`;
+        return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
+          <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
+            <circle cx="22" cy="22" r="16" fill="none" stroke="var(--cs-hairline-soft)" stroke-width="3.6"${measured ? "" : ' stroke-dasharray="3 3"'} />
+            ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
+            <text x="22" y="22.5" text-anchor="middle" dominant-baseline="central" class="adv-ring-val">${esc(centerTxt)}</text>
+          </svg>
+          <span class="adv-ring-lbl">${esc(shortLbl)}</span>
+        </${tag}>`;
+      };
+      const pillarRings = (data.pillars || []).map((p) => buildRingItem({
+        href: `/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}`,
+        shortLbl: shortPillarLabel(p),
+        fullTitle: `Well-Architected · ${p.label_ko}`,
+        scorePct: p.score_pct,
+        measured: Boolean(p.measured),
+        activeCnt: p.active_recommendations,
+        evalCnt: p.evaluated_count,
+      }));
+      if (data.service_health_status?.state === "not-measured") {
+        pillarRings.push(buildRingItem({
+          href: "",
+          shortLbl: "Health",
+          fullTitle: "Azure Service Health",
+          scorePct: null,
+          measured: false,
+          bodyText: data.service_health_status.message || "Service Health 상태가 미수집되어 0이나 정상으로 대체하지 않고 미측정으로 분리 표시합니다.",
+          tone: "auto",
+          metaText: "미측정 · 0 대체 금지",
+        }));
+      }
+      box.innerHTML = `
+        <summary>
+          <span>Well-Architected 개선 권장</span>
+          <span class="disc-meta">${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
+        </summary>
+        <div class="adv-inline-body">
+          <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
+          <div class="adv-rail-qw-list">
+            ${qw.length ? qw.map((r) => `
+              <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}">
+                <span class="adv-rail-qw-title">${esc(r.title_ko)}</span>
+                <span class="adv-rail-qw-meta">
+                  <span>${esc(r.pillar_label_ko)} · ${r.active_count}/${r.total_evaluated}</span>
+                  <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+                </span>
+              </button>
+            `).join("") : `<div style="font-size:12px;color:var(--cs-text-soft);padding:6px 2px;">활성 Quick-Win 없음 또는 미측정 상태</div>`}
+          </div>
+          <div class="adv-inline-bar" style="justify-content:space-between;padding-top:2px;">
             <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-            <a class="cs-btn cs-btn-sm" href="/governance/rules">전체 32규칙 · 은퇴 →</a>
-            <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            <div class="adv-inline-bar">
+              <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            </div>
           </div>
         </div>
-        <div class="adv-inline-table-wrap">
-          <table class="adv-inline-table">
-            <thead><tr><th>권장사항 (Quick-Win Top 4)</th><th>필러 · 담당</th><th>활성 리소스</th><th>점수 상승</th><th>비용 파급 / 추정 절감</th></tr></thead>
-            <tbody>
-              ${qw.length ? qw.map((r) => `
-                <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                  <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-                  <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
-                  <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
-                  <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
-                  <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
-                </tr>
-              `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
-            </tbody>
-          </table>
+      `;
+    } else {
+      box.innerHTML = `
+        <summary>
+          <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
+          <span class="adv-inline-bar">${pills} ${shNote}</span>
+        </summary>
+        <div class="adv-inline-body">
+          <div class="adv-inline-bar" style="justify-content:space-between;">
+            <span style="font-size:12.5px;color:var(--cs-text-soft);">Odin·Njord·Freyr 선별 우선 개선 항목(클릭 시 4-상태·근거·15-에이전트 Review+Fix 드로어)</span>
+            <div class="adv-inline-bar">
+              <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
+              <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 · 은퇴 →</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+            </div>
+          </div>
+          <div class="adv-inline-table-wrap">
+            <table class="adv-inline-table">
+              <thead><tr><th>권장사항 (Quick-Win Top 4)</th><th>필러 · 담당</th><th>활성 리소스</th><th>점수 상승</th><th>비용 파급 / 추정 절감</th></tr></thead>
+              <tbody>
+                ${qw.length ? qw.map((r) => `
+                  <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
+                    <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
+                    <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
+                    <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
+                    <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
+                    <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
+                  </tr>
+                `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    }
     bindOpenTriggers(box);
   }
 
@@ -804,8 +1070,18 @@
     const panel = document.querySelector('.panel-view[data-panel-id="rules"]');
     if (!panel || panel.hidden) return;
     const host = explicitHost || panel.querySelector("#govAdvisorWafPane");
+    if (!host) return;
+    if (host.hidden && hasAdvisorDeepLinkParams()) {
+      if (typeof window.fdaiActivateGovernanceRulesRail === "function") {
+        window.fdaiActivateGovernanceRulesRail("adv-waf");
+      } else {
+        const railBtn = panel.querySelector('[data-rule-rail="adv-waf"], [data-rail="adv-waf"], [data-gov-rail="adv-waf"]');
+        if (railBtn) railBtn.click();
+        else host.hidden = false;
+      }
+    }
     // Only render into the dedicated rail tab pane (#govAdvisorWafPane) when active; never bolt onto bottom of rules table.
-    if (!host || host.hidden) return;
+    if (host.hidden) return;
 
     host.setAttribute("aria-busy", "true");
     const qs = new URLSearchParams({
@@ -824,10 +1100,13 @@
       fetchJson("/api/v4/advisor/assessments", null, "adv_gov_assess"),
     ]);
     host.setAttribute("aria-busy", "false");
-    if (!recs) return;
+    if (!recs || host.hidden) return;
     syncAdvisorUrlState();
 
-    const items = recs.items || [];
+    const rawItems = recs.items || [];
+    const items = st.retirementsOnly
+      ? rawItems.filter((r) => r.retirement_days_left !== null && r.retirement_days_left !== undefined)
+      : rawItems;
     const k = recs.kpi || {};
     const assessList = assess?.items || [];
     const railCnt = document.getElementById("govAdvWafCount");
@@ -835,6 +1114,7 @@
       railCnt.textContent = `${Number(k.matching_recommendations).toLocaleString("ko-KR")}건`;
     }
     const maxBoost = items.reduce((mx, r) => Math.max(mx, Number(r.potential_score_increase_pct || 0)), 0);
+    const activeRuleId = (st.activeRule && st.activeRule.id) || (new URLSearchParams(location.search || "").get("adv_rule") || "");
 
     host.innerHTML = `
       <div class="card-head" style="margin-bottom:10px;">
@@ -921,7 +1201,7 @@
           </thead>
           <tbody>
             ${items.length ? items.map((r) => `
-              <tr class="gov-rule-row adv-click-row" tabindex="0" data-adv-open="${esc(r.id)}">
+              <tr class="gov-rule-row adv-click-row${activeRuleId && activeRuleId === r.id ? " is-selected" : ""}" tabindex="0" aria-selected="${activeRuleId && activeRuleId === r.id ? "true" : "false"}" data-adv-open="${esc(r.id)}">
                 <td>
                   <button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button>
                   <div class="cell-muted" style="font-size:12px;margin-top:2px;">
@@ -940,7 +1220,7 @@
         </table>
       </div>
 
-      <details class="adv-inline-disclosure" style="margin-top:12px;">
+      <details class="adv-inline-disclosure" id="advGovAssessDetails" style="margin-top:12px;"${st.advisorView === "assessments" ? " open" : ""}>
         <summary><span>워크로드 평가 실행 · 이력 (WARA 393 · WAF 59 · 현재 ${assessList.length}건)</span><span class="cs-badge tone-neutral">실측 기반 생성</span></summary>
         <div class="adv-inline-body">
           <form id="advGovAssessForm" class="adv-form-inline">
@@ -975,7 +1255,7 @@
       advSearchTimer = window.setTimeout(() => enhanceGovernanceRules(host), 220);
     });
     host.querySelector("#advGovResetBtn")?.addEventListener("click", () => {
-      st.pillar = "all"; st.viewing = "active"; st.resourceType = "all"; st.sort = "score_desc"; st.search = "";
+      st.pillar = "all"; st.viewing = "active"; st.resourceType = "all"; st.sort = "score_desc"; st.search = ""; st.advisorView = ""; st.retirementsOnly = false;
       enhanceGovernanceRules(host);
     });
     host.querySelector("#advGovAssessForm")?.addEventListener("submit", async (e) => {
@@ -988,6 +1268,12 @@
       }, "adv_create_assess");
       if (ok) enhanceGovernanceRules(host);
     });
+    if (st.advisorView === "assessments") {
+      host.querySelector("#advGovAssessDetails")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else if (activeRuleId) {
+      const hitRow = host.querySelector(`tr.adv-click-row[data-adv-open="${CSS.escape(activeRuleId)}"]`);
+      if (hitRow) hitRow.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   }
 
   /* ── 5. /governance/ontology (Lazy IQL Workbooks) & /governance/scope (Lazy RG Inclusion/Exclusion) ── */
@@ -1144,7 +1430,7 @@
         <form id="advOpsAlertForm" class="adv-form-inline">
           <label class="adv-field-inline">알림 이름<input type="text" name="name" value="${preRule ? esc(`[Advisor] ${preRule}`) : ""}" placeholder="예: High 신뢰성·은퇴 알림" required></label>
           <label class="adv-field-inline">시그널<select name="signal"><option value="new_recommendation">신규 권장사항</option><option value="score_regression">점수 회귀</option><option value="retirement_approaching">은퇴 임박</option><option value="postpone_expired">연기 만료</option></select></label>
-          <label class="adv-field-inline">카테고리<select name="category"><option value="all" ${preCat === "all" ? "selected" : ""}>전체</option><option value="cost" ${preCat === "cost" ? "selected" : ""}>비용</option><option value="security" ${preCat === "security" ? "selected" : ""}>보안</option><option value="reliability" ${preCat === "reliability" ? "selected" : ""}>신뢰성</option><option value="operational_excellence">운영 우수성</option><option value="performance">성능</option></select></label>
+          <label class="adv-field-inline">카테고리<select name="category"><option value="all" ${preCat === "all" ? "selected" : ""}>전체</option><option value="cost" ${preCat === "cost" ? "selected" : ""}>비용</option><option value="security" ${preCat === "security" ? "selected" : ""}>보안</option><option value="reliability" ${preCat === "reliability" ? "selected" : ""}>신뢰성</option><option value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}>운영 우수성</option><option value="performance" ${preCat === "performance" ? "selected" : ""}>성능</option></select></label>
           <label class="adv-field-inline">Action Group<input type="text" name="action_group" value="ag-fdai-sre-stewards" required></label>
           <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">알림 생성</button>
         </form>
@@ -1327,13 +1613,33 @@
     else if (pid === "settings-runtime") enhanceSettingsRuntime();
   }
 
+  function closeAdvisorDrawer() {
+    const scrim = document.getElementById("advSharedDrawerScrim");
+    if (scrim && !scrim.hidden) scrim.hidden = true;
+    st.activeRule = null;
+    st.pendingConfirm = null;
+    st.statusBanner = "";
+  }
+
   window.fdaiAdvisor = {
     openRule: openRuleDrawer,
+    closeDrawer: closeAdvisorDrawer,
     loadRulesPane: (host) => enhanceGovernanceRules(host),
     refresh: () => enhanceActivePanel(true),
   };
 
-  window.addEventListener("fdai:panelchange", () => setTimeout(() => enhanceActivePanel(false), 60));
+  window.addEventListener("fdai:urlstatechange", () => {
+    hydrateFromUrl();
+  });
+  window.addEventListener("fdai:panelchange", () => setTimeout(() => {
+    hydrateFromUrl();
+    enhanceActivePanel(false);
+  }, 60));
+  window.addEventListener("popstate", () => setTimeout(() => {
+    const deepRule = hydrateFromUrl();
+    enhanceActivePanel(false);
+    if (deepRule) openRuleDrawer(deepRule);
+  }, 60));
   document.addEventListener("DOMContentLoaded", () => {
     const deepRule = hydrateFromUrl();
     setTimeout(() => {

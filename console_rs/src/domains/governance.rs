@@ -6,17 +6,225 @@
 //! and `not-measured` (never fabricating `0` when offline/uncollected) semantics.
 
 use axum::{
-    extract::{Path as AxumPath, RawQuery, State},
+    extract::{DefaultBodyLimit, Path as AxumPath, RawQuery, State},
+    handler::Handler,
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use serde_json::{json, Value};
+use std::sync::{OnceLock, RwLock};
+use std::time::Instant;
+
+struct RulesListCacheEntry {
+    fetched_at: Instant,
+    is_postgres: bool,
+    endpoint: String,
+    payload: Value,
+}
+
+const RULES_LIST_CACHE_TTL_SECS: u64 = 20;
+const RULES_LIST_CACHE_MAX_ENTRIES: usize = 32;
+
+static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> = OnceLock::new();
+
+fn rules_list_cache() -> &'static RwLock<HashMap<String, RulesListCacheEntry>> {
+    RULES_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn rules_cache_key(path: &str, auth: Option<&str>) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x9e3779b97f4a7c15;
+    let tag: u8 = match auth {
+        None => 0,
+        Some(_) => 1,
+    };
+    let len = auth.map_or(0usize, str::len);
+    h1 ^= u64::from(tag);
+    h1 = h1.wrapping_mul(0x100000001b3);
+    h2 ^= len as u64;
+    h2 = h2.wrapping_mul(0x94d049bb133111eb);
+    if let Some(a) = auth {
+        for b in a.as_bytes() {
+            h1 ^= u64::from(*b);
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.rotate_left(7) ^ u64::from(*b);
+            h2 = h2.wrapping_mul(0x94d049bb133111eb);
+        }
+    }
+    format!("{path}\u{0}{tag}:{len}:{h1:016x}{h2:016x}")
+}
+
+fn evict_stale_rules_list_cache(guard: &mut HashMap<String, RulesListCacheEntry>) {
+    guard.retain(|_, entry| entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS);
+    while guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        } else {
+            break;
+        }
+    }
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let low = origin.trim().to_ascii_lowercase();
+    low.starts_with("http://127.0.0.1")
+        || low.starts_with("http://localhost")
+        || low.starts_with("http://[::1]")
+        || low.starts_with("https://127.0.0.1")
+        || low.starts_with("https://localhost")
+}
+
+/// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
+fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
+    if let Some(sfs) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
+        if sfs == "cross-site" {
+            return Err("cross-site mutation requests are forbidden");
+        }
+    }
+    if let Some(origin) = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if origin.eq_ignore_ascii_case("null") {
+            return Err("null origin mutation requests are forbidden");
+        }
+        let host_match = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .is_some_and(|host| {
+                let low = origin.to_ascii_lowercase();
+                let h_low = host.to_ascii_lowercase();
+                low == format!("http://{h_low}") || low == format!("https://{h_low}")
+            });
+        if !host_match && !is_loopback_origin(origin) {
+            return Err("cross-origin mutation requests are forbidden");
+        }
+    }
+    Ok(())
+}
+
+fn sanitize_interview_responder(headers: &HeaderMap, raw: Option<&str>) -> String {
+    let header_actor = headers
+        .get("x-fdai-actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let candidate = header_actor.or_else(|| raw.map(str::trim).filter(|s| !s.is_empty()));
+    let Some(val) = candidate else {
+        return "console-operator".to_string();
+    };
+    let cleaned: String = val
+        .chars()
+        .filter(|c| !c.is_control() && (c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '@' | ':' | ' ')))
+        .take(96)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "console-operator".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn invalidate_rules_list_cache() {
+    if let Ok(mut guard) = rules_list_cache().write() {
+        guard.clear();
+    }
+    gov_repo::invalidate_rule_enrichment_cache();
+}
 
 const MAX_AUTH_HEADER_BYTES: usize = 4096;
 const MAX_RAW_QUERY_BYTES: usize = 2048;
 const MAX_QUERY_PAIRS: usize = 16;
+const MAX_GOVERNANCE_WRITE_BODY_BYTES: usize = 64 * 1024;
+const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
+
+fn governance_error_payload(code: &str, message: &str) -> Value {
+    json!({
+        "code": code,
+        "message": message
+    })
+}
+
+/// Fail-closed authentication check for governance write routes (`GOV-RT-01`).
+/// Requires a non-empty validated `Authorization` or `x-fdai-operator-token` header.
+fn require_governance_mutation_auth(headers: &HeaderMap) -> Result<String, (StatusCode, Value)> {
+    if let Err(msg) = validate_auth_header_strict(headers) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            governance_error_payload("invalid_authorization_header", msg),
+        ));
+    }
+    let has_bearer = extract_auth(headers).is_some();
+    let has_op_token = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty() && s.len() <= MAX_AUTH_HEADER_BYTES && !s.chars().any(char::is_control));
+    if !has_bearer && !has_op_token {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            governance_error_payload(
+                "unauthorized_mutation_caller",
+                "거버넌스 쓰기 작업에는 유효한 Authorization 또는 x-fdai-operator-token 인증 헤더가 필요합니다.",
+            ),
+        ));
+    }
+    let actor = headers
+        .get("x-fdai-actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 120
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'))
+        })
+        .unwrap_or("authenticated-console-operator")
+        .to_string();
+    Ok(actor)
+}
+
+fn should_fetch_live_shield_outcomes(
+    params: &HashMap<String, String>,
+    rule_id: Option<&str>,
+) -> bool {
+    if let Some(rid) = rule_id {
+        return rid.trim().to_ascii_lowercase().starts_with("sub-shield.")
+            || gov_repo::find_subscription_shield_rule(rid).is_some();
+    }
+    if let Some(cat) = params.get("category") {
+        let c = cat.trim().to_ascii_lowercase();
+        if !c.is_empty() && c != "all" && c != "security" && c != "보안" {
+            return false;
+        }
+    }
+    if let Some(fw) = params.get("framework").or_else(|| params.get("source")) {
+        let f = fw.trim().to_ascii_lowercase();
+        if !f.is_empty()
+            && f != "all"
+            && !f.contains("subscription-shield")
+            && !f.contains("subscription_shield")
+        {
+            return false;
+        }
+    }
+    true
+}
 
 fn is_mandatory_rule_severity(severity: &str) -> bool {
     let norm = severity.trim().to_ascii_lowercase();
@@ -66,7 +274,7 @@ fn validate_security_cves_query(raw_query: Option<&str>) -> Result<(), &'static 
         if raw.len() > MAX_RAW_QUERY_BYTES {
             return Err("query string exceeds maximum allowed length");
         }
-        if has_forbidden_query_sequence(raw) {
+        if has_forbidden_query_sequence(raw, false) {
             return Err("query string contains forbidden control or path traversal sequence");
         }
     }
@@ -232,9 +440,10 @@ fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> String {
     format!("{prefix}-{nanos}")
 }
 
-const TEMPLATE: &str = include_str!("../../templates/governance.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_GOVERNANCE;
 
-const PANELS: [&str; 13] = [
+const PANELS: [&str; 14] = [
     "rules",
     "trust-routing",
     "ontology",
@@ -242,6 +451,7 @@ const PANELS: [&str; 13] = [
     "architecture",
     "blast-radius",
     "promotion-gates",
+    "change-policies",
     "workflow-builder",
     "knowledge",
     "github",
@@ -288,15 +498,51 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/rules/{rule_id}/activation",
-            patch(api_governance_rule_activation_toggle),
+            patch(
+                api_governance_rule_activation_toggle
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/rules/enforce-mandatory",
-            post(api_governance_rules_enforce_mandatory),
+            post(
+                api_governance_rules_enforce_mandatory
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/rules/findings-summary",
             get(api_governance_rules_findings_summary),
+        )
+        .route(
+            "/api/v4/governance/assessments/interviews",
+            get(api_governance_assessment_interviews_list).post(
+                api_governance_assessment_interviews_save
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
+            "/api/v4/governance/exemptions",
+            get(api_governance_exemptions_list).post(
+                api_governance_exemptions_create
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
+            "/api/v4/governance/exemptions/{exemption_id}",
+            delete(api_governance_exemptions_revoke),
+        )
+        .route(
+            "/api/v4/governance/rules/candidates",
+            get(api_governance_rule_candidates_list).post(
+                api_governance_rule_candidates_register
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
+        .route(
+            "/api/v4/governance/rules/candidates/{candidate_id}/promote",
+            post(api_governance_rule_candidates_promote)
+                .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
         )
         .route(
             "/api/v4/governance/ontology/graph",
@@ -374,8 +620,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn page_governance(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("governance");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "governance",
         "rules",
         &state.operator_url,
@@ -400,7 +647,7 @@ fn extract_auth(headers: &HeaderMap) -> Option<&str> {
     Some(raw)
 }
 
-fn has_forbidden_query_sequence(value: &str) -> bool {
+fn has_forbidden_query_sequence(value: &str, allow_encoded_slash: bool) -> bool {
     if value
         .chars()
         .any(|c| c.is_control() || c == ' ' || c == '#' || c == '\\')
@@ -410,7 +657,12 @@ fn has_forbidden_query_sequence(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     if lower.contains("..")
         || lower.contains("%2e%2e")
-        || lower.contains("%2f")
+        || lower.contains("%2e.")
+        || lower.contains(".%2e")
+        || lower.contains("%252e")
+        || lower.contains("%252f")
+        || lower.contains("%255c")
+        || (!allow_encoded_slash && lower.contains("%2f"))
         || lower.contains("%5c")
         || lower.contains("%7f")
     {
@@ -444,7 +696,7 @@ fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&str]) -> Stri
         if kept.len() >= MAX_QUERY_PAIRS {
             break;
         }
-        if pair.is_empty() || pair.len() > 256 {
+        if pair.is_empty() {
             continue;
         }
         let (key, val) = match pair.split_once('=') {
@@ -454,8 +706,13 @@ fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&str]) -> Stri
         if !allowed_keys.contains(&key) {
             continue;
         }
+        let is_resource_id_key = matches!(key, "root" | "resource_id" | "target" | "scope");
+        let max_pair_len = if is_resource_id_key { 640 } else { 256 };
+        if pair.len() > max_pair_len {
+            continue;
+        }
         let is_safe_value = val
-            .map(|v| !has_forbidden_query_sequence(v))
+            .map(|v| !has_forbidden_query_sequence(v, is_resource_id_key))
             .unwrap_or(true);
         if !is_safe_value {
             continue;
@@ -570,6 +827,168 @@ fn not_measured_response(
     json_no_store_response(base)
 }
 
+fn is_gov_db_meta_key(key: &str) -> bool {
+    matches!(
+        key,
+        "measurement_status"
+            | "measurement_state"
+            | "source"
+            | "domain"
+            | "panel"
+            | "endpoint"
+            | "reason"
+    )
+}
+
+fn is_gov_enrichable_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "count"
+            | "total"
+            | "total_count"
+            | "source_count"
+            | "catalog_documents"
+            | "framework_projection_count"
+            | "knowledge_chunks"
+            | "link_count"
+            | "object_type_count"
+            | "total_resources"
+            | "total_links"
+    )
+}
+
+fn merge_gov_db_object(
+    target: &mut serde_json::Map<String, Value>,
+    db_obj: &serde_json::Map<String, Value>,
+    skip_meta: bool,
+) {
+    for (k, db_v) in db_obj {
+        if skip_meta && is_gov_db_meta_key(k) {
+            continue;
+        }
+        if let Some(existing) = target.get_mut(k) {
+            match (existing, db_v) {
+                (slot @ Value::Null, _) => {
+                    *slot = db_v.clone();
+                }
+                (Value::Array(up_arr), Value::Array(db_arr)) => {
+                    if up_arr.is_empty() && !db_arr.is_empty() {
+                        *up_arr = db_arr.clone();
+                    }
+                }
+                (Value::Object(up_map), Value::Object(db_map)) => {
+                    merge_gov_db_object(up_map, db_map, false);
+                }
+                (Value::Number(up_num), Value::Number(db_num)) => {
+                    if is_gov_enrichable_count_key(k)
+                        && up_num.as_i64() == Some(0)
+                        && db_num.as_i64().is_some_and(|n| n > 0)
+                    {
+                        *up_num = db_num.clone();
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            target.insert(k.clone(), db_v.clone());
+        }
+    }
+}
+
+fn enrich_gov_payload_with_db(payload: &mut Value, db_payload: &Value) {
+    if !is_repo_measured(db_payload) {
+        return;
+    }
+    if let (Some(target), Some(db_obj)) = (payload.as_object_mut(), db_payload.as_object()) {
+        merge_gov_db_object(target, db_obj, true);
+    }
+}
+
+fn normalize_ontology_graph_payload(payload: &mut Value) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(nodes) = obj.get_mut("nodes").and_then(Value::as_array_mut) {
+        for n in nodes.iter_mut() {
+            if let Some(nobj) = n.as_object_mut() {
+                if !nobj.contains_key("id") {
+                    if let Some(name) = nobj.get("name").and_then(Value::as_str).map(ToOwned::to_owned) {
+                        nobj.insert("id".to_string(), Value::String(name));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(edges) = obj.get_mut("edges").and_then(Value::as_array_mut) {
+        for e in edges.iter_mut() {
+            if let Some(eobj) = e.as_object_mut() {
+                if !eobj.contains_key("source") {
+                    if let Some(src) = eobj
+                        .get("from_type")
+                        .or_else(|| eobj.get("from_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("source".to_string(), Value::String(src));
+                    }
+                }
+                if !eobj.contains_key("target") {
+                    if let Some(dst) = eobj
+                        .get("to_type")
+                        .or_else(|| eobj.get("to_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("target".to_string(), Value::String(dst));
+                    }
+                }
+                if !eobj.contains_key("link_type") {
+                    if let Some(rel) = eobj
+                        .get("name")
+                        .or_else(|| eobj.get("kind"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("link_type".to_string(), Value::String(rel));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn normalize_ontology_explore_payload(payload: &mut Value) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(edges) = obj.get_mut("edges").and_then(Value::as_array_mut) {
+        for e in edges.iter_mut() {
+            if let Some(eobj) = e.as_object_mut() {
+                if !eobj.contains_key("source") {
+                    if let Some(src) = eobj
+                        .get("from_id")
+                        .or_else(|| eobj.get("from_type"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("source".to_string(), Value::String(src));
+                    }
+                }
+                if !eobj.contains_key("target") {
+                    if let Some(dst) = eobj
+                        .get("to_id")
+                        .or_else(|| eobj.get("to_type"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("target".to_string(), Value::String(dst));
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn proxy_governance_get_or_db<F, Fut>(
     state: &AppState,
     headers: &HeaderMap,
@@ -585,7 +1004,11 @@ where
     let auth = extract_auth(headers);
     let outcome = state.upstream.get_json(upstream_path, auth).await;
     if outcome.reachable && outcome.status == 200 {
-        if let Some(payload) = outcome.payload {
+        if let Some(mut payload) = outcome.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(upstream_path, payload, contract);
         }
     }
@@ -614,13 +1037,21 @@ where
     let auth = extract_auth(headers);
     let primary = state.upstream.get_json(primary_path, auth).await;
     if primary.reachable && primary.status == 200 {
-        if let Some(payload) = primary.payload {
+        if let Some(mut payload) = primary.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(primary_path, payload, contract);
         }
     }
     let fallback = state.upstream.get_json(fallback_path, auth).await;
     if fallback.reachable && fallback.status == 200 {
-        if let Some(payload) = fallback.payload {
+        if let Some(mut payload) = fallback.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(fallback_path, payload, contract);
         }
     }
@@ -737,6 +1168,26 @@ async fn api_governance_summary(State(state): State<AppState>, headers: HeaderMa
     }))
 }
 
+async fn fetch_live_shield_outcomes(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<std::collections::HashMap<String, gov_repo::SubscriptionShieldLiveRuleOutcome>> {
+    let auth = extract_auth(headers);
+    let outcome = state
+        .upstream
+        .get_json("/api/v1/operator/security/subscription-shield/rule-outcomes", auth)
+        .await;
+    if outcome.reachable && (200..300).contains(&outcome.status) {
+        if let Some(payload) = outcome.payload.as_ref() {
+            let parsed = gov_repo::parse_operator_shield_outcomes(payload);
+            if !parsed.is_empty() {
+                return Some(parsed);
+            }
+        }
+    }
+    None
+}
+
 async fn api_governance_rules(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -762,53 +1213,162 @@ async fn api_governance_rules(
     );
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        &path,
-        "/api/v4/governance/rules",
-        json!({
-            "panel": "rules",
-            "admin_toggle_supported": true,
-            "mandatory_severities": ["critical", "high"],
-            "critical_high_cannot_be_disabled": true,
-            "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices"]
-        }),
-        move || async move {
-            let search = params
-                .get("search")
-                .or_else(|| params.get("q"))
-                .map(String::as_str);
-            let act_state = params.get("activation_state").map(String::as_str);
-            let sev = params.get("severity").map(String::as_str);
-            let cat = params.get("category").map(String::as_str);
-            let orig = params.get("origin").map(String::as_str);
-            let fw = params
-                .get("framework")
-                .or_else(|| params.get("source"))
-                .map(String::as_str);
-            let lim = query_usize(&params, "limit");
-            let off = query_usize(&params, "offset");
-            let summary_only = params
-                .get("view")
-                .map(|v| v.eq_ignore_ascii_case("summary"))
-                .unwrap_or(false);
-            gov_repo::fetch_rules_filtered_view(
-                &db,
-                act_state,
-                search,
-                sev,
-                cat,
-                orig,
-                fw,
-                lim,
-                off,
-                summary_only,
-            )
-            .await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "rules",
+        "admin_toggle_supported": true,
+        "mandatory_severities": ["critical", "high"],
+        "critical_high_cannot_be_disabled": true,
+        "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices", "Subscription Shield"]
+    });
+    let auth = extract_auth(&headers);
+    let summary_only = params
+        .get("view")
+        .map(|v| v.eq_ignore_ascii_case("summary"))
+        .unwrap_or(false);
+    let cache_key = if state.db.is_configured() {
+        let key = rules_cache_key(&path, auth);
+        if let Ok(guard) = rules_list_cache().read() {
+            if let Some(entry) = guard.get(&key) {
+                if entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS {
+                    return if entry.is_postgres {
+                        postgres_measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    } else {
+                        measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    };
+                }
+            }
+        }
+        Some(key)
+    } else {
+        None
+    };
+    let fw_param = params
+        .get("framework")
+        .or_else(|| params.get("source"))
+        .map(String::as_str);
+    let act_param = params.get("activation_state").map(String::as_str);
+    let is_sub_shield_query = fw_param.is_some_and(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        low == "subscription-shield" || low == "subscription shield"
+    }) || act_param.is_some_and(|v| v.eq_ignore_ascii_case("locked_constitutional_floor"));
+    if is_sub_shield_query && state.db.is_configured() {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let sev = params.get("severity").map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let live_outcomes = fetch_live_shield_outcomes(&state, &headers).await;
+        let db_payload = gov_repo::fetch_subscription_shield_rules_fast(
+            &db,
+            act_param,
+            search,
+            sev,
+            lim,
+            off,
+            summary_only,
+            live_outcomes.as_ref(),
+        )
+        .await;
+        if is_repo_measured(&db_payload) {
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: true,
+                            endpoint: "/api/v4/governance/rules".to_string(),
+                            payload: db_payload.clone(),
+                        },
+                    );
+                }
+            }
+            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+        }
+    }
+    let outcome = state.upstream.get_json(&path, auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(mut payload) = outcome.payload {
+            gov_repo::enrich_upstream_rules_payload(&state.db, &mut payload, summary_only).await;
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: false,
+                            endpoint: path.clone(),
+                            payload: payload.clone(),
+                        },
+                    );
+                }
+            }
+            return measured_envelope(&path, payload, contract);
+        }
+    }
+    if state.db.is_configured() {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let act_state = params.get("activation_state").map(String::as_str);
+        let sev = params.get("severity").map(String::as_str);
+        let cat = params.get("category").map(String::as_str);
+        let orig = params.get("origin").map(String::as_str);
+        let fw = params
+            .get("framework")
+            .or_else(|| params.get("source"))
+            .map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let live_outcomes = if should_fetch_live_shield_outcomes(&params, None) {
+            fetch_live_shield_outcomes(&state, &headers).await
+        } else {
+            None
+        };
+        let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
+            &db,
+            act_state,
+            search,
+            sev,
+            cat,
+            orig,
+            fw,
+            lim,
+            off,
+            summary_only,
+            live_outcomes.as_ref(),
+        )
+        .await;
+        if is_repo_measured(&db_payload) {
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: true,
+                            endpoint: "/api/v4/governance/rules".to_string(),
+                            payload: db_payload.clone(),
+                        },
+                    );
+                }
+            }
+            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+        }
+    }
+    not_measured_response(&state, &path, &outcome, contract)
 }
 
 async fn api_governance_rule_detail(
@@ -826,7 +1386,14 @@ async fn api_governance_rule_detail(
             json!({"error": "유효하지 않은 규칙 ID 형식입니다."}),
         );
     }
-    let data = gov_repo::fetch_rule_detail(&state.db, trimmed).await;
+    let empty_params = HashMap::new();
+    let live_outcomes = if should_fetch_live_shield_outcomes(&empty_params, Some(trimmed)) {
+        fetch_live_shield_outcomes(&state, &headers).await
+    } else {
+        None
+    };
+    let data =
+        gov_repo::fetch_rule_detail_with_outcomes(&state.db, trimmed, live_outcomes.as_ref()).await;
     let mstate = data
         .get("measurement_status")
         .and_then(Value::as_str)
@@ -842,12 +1409,359 @@ async fn api_governance_rule_detail(
     )
 }
 
+async fn sync_exemption_to_core_gateway(
+    state: &AppState,
+    headers: &HeaderMap,
+    sync_payload: Value,
+) -> Result<&'static str, (StatusCode, Value)> {
+    let auth = extract_auth(headers);
+    let op_token = headers
+        .get(HEADER_OPERATOR_TOKEN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = op_token {
+        extra_hdrs.push((HEADER_OPERATOR_TOKEN, tok));
+    }
+
+    // Direct Core Control Plane sync when FDAI_CORE_URL is configured; otherwise forward via upstream.
+    let sync_outcome = if let Ok(core_base) = std::env::var("FDAI_CORE_URL") {
+        let trimmed_base = core_base.trim().trim_end_matches('/');
+        if trimmed_base.starts_with("http://") || trimmed_base.starts_with("https://") {
+            let core_client = crate::upstream::UpstreamClient::new(trimmed_base.to_string());
+            core_client
+                .post_json_with_headers(
+                    "/api/v1/security/subscription-shield/exemptions/sync",
+                    sync_payload,
+                    auth,
+                    &extra_hdrs,
+                )
+                .await
+        } else {
+            state
+                .upstream
+                .post_json_with_headers(
+                    "/api/v1/security/subscription-shield/exemptions/sync",
+                    sync_payload,
+                    auth,
+                    &extra_hdrs,
+                )
+                .await
+        }
+    } else {
+        state
+            .upstream
+            .post_json_with_headers(
+                "/api/v1/security/subscription-shield/exemptions/sync",
+                sync_payload,
+                auth,
+                &extra_hdrs,
+            )
+            .await
+    };
+    if sync_outcome.reachable {
+        if (200..300).contains(&sync_outcome.status) {
+            return Ok("synced");
+        }
+        if matches!(sync_outcome.status, 400 | 401 | 403 | 409) {
+            let st = StatusCode::from_u16(sync_outcome.status).unwrap_or(StatusCode::CONFLICT);
+            return Err((
+                st,
+                sync_outcome.payload.unwrap_or_else(|| {
+                    governance_error_payload(
+                        "locked_constitutional_floor",
+                        "upstream core-control-plane rejected exemption sync",
+                    )
+                }),
+            ));
+        }
+    }
+    Ok("pending_async_sync")
+}
+
+async fn api_governance_exemptions_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": governance_error_payload("invalid_authorization_header", msg) }),
+        );
+    }
+    let data = gov_repo::list_governance_exemptions(&state.db).await;
+    let mstate = data
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("not-measured");
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/exemptions",
+            "measurement_state": mstate,
+            "data": data
+        }),
+    )
+}
+
+async fn api_governance_exemptions_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<gov_repo::GovernanceExemptionCreateReq>,
+) -> Response {
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let (_, _, sync_payload) = match gov_repo::validate_governance_exemption_request(&req) {
+        Ok(v) => v,
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let core_sync_status = match sync_exemption_to_core_gateway(&state, &headers, sync_payload).await
+    {
+        Ok(st) => st,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "core_sync_status": "upstream_rejected",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-ex-{}", req.exemption_id.trim()));
+    match gov_repo::create_governance_exemption(&state.db, &req, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/exemptions",
+                "core_synced": core_sync_status == "synced",
+                "core_sync_status": core_sync_status,
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/exemptions",
+                    "error": err_val
+                }),
+            )
+        }
+    }
+}
+
+async fn api_governance_exemptions_revoke(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(exemption_id): AxumPath<String>,
+) -> Response {
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-ex-rev-{}", exemption_id.trim()));
+    match gov_repo::revoke_governance_exemption(&state.db, &exemption_id, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "domain": "governance",
+                "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "error": err_val
+                }),
+            )
+        }
+    }
+}
+
+async fn api_governance_rule_candidates_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": governance_error_payload("invalid_authorization_header", msg) }),
+        );
+    }
+    let data = gov_repo::list_candidate_rules(&state.db).await;
+    let mstate = data
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("not-measured");
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/rules/candidates",
+            "measurement_state": mstate,
+            "data": data
+        }),
+    )
+}
+
+async fn api_governance_rule_candidates_register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<gov_repo::CandidateRuleCreateReq>,
+) -> Response {
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/rules/candidates",
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let idem = mutation_idempotency_key(&headers, &format!("gov-cand-{}", req.candidate_id.trim()));
+    match gov_repo::register_candidate_rule(&state.db, &req, &actor, &idem).await {
+        Ok(val) => json_no_store_status(
+            StatusCode::CREATED,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/rules/candidates",
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/rules/candidates",
+                    "error": err_val
+                }),
+            )
+        }
+    }
+}
+
+async fn api_governance_rule_candidates_promote(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(candidate_id): AxumPath<String>,
+    Json(req): Json<gov_repo::CandidateRulePromoteReq>,
+) -> Response {
+    let actor = match require_governance_mutation_auth(&headers) {
+        Ok(a) => a,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/rules/candidates/{}/promote", candidate_id.trim()),
+                    "error": err_val
+                }),
+            );
+        }
+    };
+    let trimmed = candidate_id.trim();
+    if !is_safe_rule_id(trimmed) {
+        return json_no_store_status(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "governance",
+                "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                "error": governance_error_payload("invalid_candidate_id", "유효하지 않은 후보 규칙 ID입니다.")
+            }),
+        );
+    }
+    let idem = mutation_idempotency_key(&headers, &format!("gov-cand-prom-{trimmed}"));
+    match gov_repo::promote_candidate_rule(&state.db, trimmed, &req, &actor, &idem).await {
+        Ok(val) => {
+            invalidate_rules_list_cache();
+            json_no_store_status(
+                StatusCode::OK,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                    "data": val
+                }),
+            )
+        }
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                    "error": err_val
+                }),
+            )
+        }
+    }
+}
+
 async fn api_governance_rule_activation_toggle(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({ "domain": "governance", "error": governance_error_payload("cross_origin_forbidden", msg) }),
+        );
+    }
     let trimmed_id = rule_id.trim();
     if !is_safe_rule_id(trimmed_id) {
         return json_no_store_status(
@@ -951,6 +1865,7 @@ async fn api_governance_rule_activation_toggle(
 
     if outcome.reachable && outcome.status == 200 {
         if let Some(payload) = outcome.payload {
+            invalidate_rules_list_cache();
             return json_no_store_status(
                 StatusCode::OK,
                 json!({
@@ -999,6 +1914,7 @@ async fn api_governance_rule_activation_toggle(
             .await
             {
                 Ok(val) => {
+                    invalidate_rules_list_cache();
                     return json_no_store_status(
                         StatusCode::OK,
                         json!({
@@ -1109,6 +2025,15 @@ async fn api_governance_rules_enforce_mandatory(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({ "domain": "governance", "error": governance_error_payload("cross_origin_forbidden", msg) }),
+        );
+    }
     let auth = extract_auth(&headers);
     let upstream_path = "/rules/activation/enforce-mandatory";
     let outcome = state
@@ -1117,6 +2042,7 @@ async fn api_governance_rules_enforce_mandatory(
         .await;
     if outcome.reachable && outcome.status == 200 {
         if let Some(payload) = outcome.payload {
+            invalidate_rules_list_cache();
             return json_no_store_status(
                 StatusCode::OK,
                 json!({
@@ -1137,6 +2063,7 @@ async fn api_governance_rules_enforce_mandatory(
         let actor = "console-v4-operator";
         if state.db.mutations_allowed() {
             if let Ok(val) = gov_repo::enforce_mandatory_rules(&state.db, actor, &idem).await {
+                invalidate_rules_list_cache();
                 return json_no_store_status(
                     StatusCode::OK,
                     json!({
@@ -1213,25 +2140,96 @@ async fn api_governance_rules_findings_summary(
     .await
 }
 
+fn ontology_graph_payload_has_nodes(payload: &Value) -> bool {
+    payload
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty())
+}
+
+fn ontology_instances_payload_has_data(payload: &Value, has_filter: bool) -> bool {
+    let has_items = payload
+        .get("items")
+        .or_else(|| payload.get("resources"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let total = payload
+        .get("total_count")
+        .or_else(|| payload.get("total"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    has_items || (has_filter && total == 0 && payload.get("items").is_some())
+}
+
+fn ontology_states_payload_has_data(payload: &Value) -> bool {
+    payload
+        .get("total_resources")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0
+        && payload
+            .get("object_type_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+}
+
+fn ontology_explore_payload_has_data(payload: &Value) -> bool {
+    let has_center = payload
+        .get("center")
+        .or_else(|| payload.get("root"))
+        .is_some_and(|v| !v.is_null());
+    let has_nodes = payload
+        .get("nodes")
+        .or_else(|| payload.get("neighbors"))
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    has_center || has_nodes
+}
+
+fn ontology_lineage_payload_has_data(payload: &Value) -> bool {
+    let has_snaps = payload
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let has_obs = payload
+        .get("observations")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    let has_audits = payload
+        .get("audit_events")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    has_snaps || has_obs || has_audits
+}
+
 async fn api_governance_ontology_graph(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let db = state.db.clone();
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        "/ontology/graph",
-        "/api/v4/governance/ontology/graph",
-        json!({
-            "panel": "ontology",
-            "views": ["instance", "knowledge", "lineage", "schema", "semantic"],
-            "mutation_authority": false,
-            "meaning_validation_only": true
-        }),
-        move || async move { gov_repo::fetch_ontology_graph(&db).await },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "views": ["instance", "knowledge", "lineage", "schema", "semantic"],
+        "mutation_authority": false,
+        "meaning_validation_only": true
+    });
+    let auth = extract_auth(&headers);
+    let outcome = state.upstream.get_json("/ontology/graph", auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(mut payload) = outcome.payload.clone() {
+            if !state.db.is_configured() || ontology_graph_payload_has_nodes(&payload) {
+                normalize_ontology_graph_payload(&mut payload);
+                return measured_envelope("/ontology/graph", payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_graph(&state.db).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope("/api/v4/governance/ontology/graph", db_payload, contract);
+        }
+    }
+    not_measured_response(&state, "/ontology/graph", &outcome, contract)
 }
 
 async fn api_governance_ontology_instances(
@@ -1243,49 +2241,96 @@ async fn api_governance_ontology_instances(
     let primary = build_upstream_path("/ontology/instances", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances/states", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/instances",
-        json!({
-            "panel": "ontology",
-            "layout": "3-zone",
-            "state_axes": ["operational", "availability", "configuration"],
-            "mutation_authority": false
-        }),
-        move || async move {
-            let search = params.get("search").map(String::as_str);
-            let rtype = params.get("resource_type").map(String::as_str);
-            let lim = query_usize(&params, "limit");
-            let off = query_usize(&params, "offset");
-            gov_repo::fetch_ontology_instances(&db, search, rtype, lim, off).await
-        },
-    )
-    .await
+    let has_filter = params.contains_key("search") || params.contains_key("resource_type");
+    let contract = json!({
+        "panel": "ontology",
+        "layout": "3-zone",
+        "state_axes": ["operational", "availability", "configuration"],
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(mut payload) = primary_out.payload.clone() {
+            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+                if state.db.is_configured()
+                    && (payload.get("link_count").is_none() || payload.get("object_type_count").is_none())
+                {
+                    let db_states = gov_repo::fetch_ontology_instances_states(&state.db).await;
+                    if is_repo_measured(&db_states) {
+                        if let Some(map) = payload.as_object_mut() {
+                            if !map.contains_key("link_count") {
+                                if let Some(v) = db_states.get("total_links").or_else(|| db_states.get("link_count")) {
+                                    map.insert("link_count".to_string(), v.clone());
+                                }
+                            }
+                            if !map.contains_key("object_type_count") {
+                                if let Some(v) = db_states.get("object_type_count") {
+                                    map.insert("object_type_count".to_string(), v.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                return measured_envelope(&primary, payload, contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let search = params.get("search").map(String::as_str);
+        let rtype = params.get("resource_type").map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let db_payload = gov_repo::fetch_ontology_instances(&state.db, search, rtype, lim, off).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_ontology_instances_states(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let db = state.db.clone();
-    proxy_governance_get_or_db(
-        &state,
-        &headers,
-        "/ontology/instances/states",
-        "/api/v4/governance/ontology/instances/states",
-        json!({
-            "panel": "ontology",
-            "integrity_checked": true,
-            "mutation_authority": false,
-            "meaning_validation_only": true
-        }),
-        move || async move { gov_repo::fetch_ontology_instances_states(&db).await },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "integrity_checked": true,
+        "mutation_authority": false,
+        "meaning_validation_only": true
+    });
+    let auth = extract_auth(&headers);
+    let outcome = state.upstream.get_json("/ontology/instances/states", auth).await;
+    if outcome.reachable && outcome.status == 200 {
+        if let Some(ref payload) = outcome.payload {
+            if !state.db.is_configured() || ontology_states_payload_has_data(payload) {
+                return measured_envelope("/ontology/instances/states", payload.clone(), contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_instances_states(&state.db).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances/states",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, "/ontology/instances/states", &outcome, contract)
 }
 
 async fn api_governance_ontology_instances_explore(
@@ -1297,27 +2342,56 @@ async fn api_governance_ontology_instances_explore(
     let primary = build_upstream_path("/ontology/instances/explore", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &["limit"]);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/instances/explore",
-        json!({
-            "panel": "ontology",
-            "layout": "3-zone",
-            "mode": "explore-root",
-            "mutation_authority": false
-        }),
-        move || async move {
-            let root = params.get("root").map(String::as_str);
-            let depth = query_usize(&params, "depth");
-            let lim = query_usize(&params, "limit");
-            gov_repo::fetch_ontology_instances_explore(&db, root, depth, lim).await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "layout": "3-zone",
+        "mode": "explore-root",
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(mut payload) = primary_out.payload.clone() {
+            if !state.db.is_configured() || ontology_explore_payload_has_data(&payload) {
+                normalize_ontology_explore_payload(&mut payload);
+                if state.db.is_configured()
+                    && payload
+                        .get("edges")
+                        .and_then(Value::as_array)
+                        .map_or(true, Vec::is_empty)
+                {
+                    let root = params.get("root").map(String::as_str);
+                    let depth = query_usize(&params, "depth");
+                    let lim = query_usize(&params, "limit");
+                    let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+                    enrich_gov_payload_with_db(&mut payload, &db_payload);
+                }
+                return measured_envelope(&primary, payload, contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_explore_payload_has_data(&payload) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let root = params.get("root").map(String::as_str);
+        let depth = query_usize(&params, "depth");
+        let lim = query_usize(&params, "limit");
+        let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/instances/explore",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_ontology_lineage(
@@ -1329,28 +2403,44 @@ async fn api_governance_ontology_lineage(
     let primary = build_upstream_path("/ontology/instances/lineage", query.as_deref(), &allowed);
     let fallback = build_upstream_path("/ontology/instances", query.as_deref(), &["search", "limit"]);
     let params = parse_query_params(query.as_deref());
-    let db = state.db.clone();
-    proxy_governance_get_with_fallback_or_db(
-        &state,
-        &headers,
-        &primary,
-        &fallback,
-        "/api/v4/governance/ontology/lineage",
-        json!({
-            "panel": "ontology",
-            "view": "lineage",
-            "stages": ["source", "snapshot", "pipeline", "ontology_instance", "audit_events"],
-            "mutation_authority": false
-        }),
-        move || async move {
-            let rid = params
-                .get("resource_id")
-                .or_else(|| params.get("search"))
-                .map(String::as_str);
-            gov_repo::fetch_lineage(&db, rid).await
-        },
-    )
-    .await
+    let contract = json!({
+        "panel": "ontology",
+        "view": "lineage",
+        "stages": ["source", "snapshot", "pipeline", "ontology_instance", "audit_events"],
+        "mutation_authority": false
+    });
+    let auth = extract_auth(&headers);
+    let primary_out = state.upstream.get_json(&primary, auth).await;
+    if primary_out.reachable && primary_out.status == 200 {
+        if let Some(ref payload) = primary_out.payload {
+            if !state.db.is_configured() || ontology_lineage_payload_has_data(payload) {
+                return measured_envelope(&primary, payload.clone(), contract);
+            }
+        }
+    }
+    let fallback_out = state.upstream.get_json(&fallback, auth).await;
+    if fallback_out.reachable && fallback_out.status == 200 {
+        if let Some(payload) = fallback_out.payload {
+            if !state.db.is_configured() || ontology_lineage_payload_has_data(&payload) {
+                return measured_envelope(&fallback, payload, contract);
+            }
+        }
+    }
+    if state.db.is_configured() {
+        let rid = params
+            .get("resource_id")
+            .or_else(|| params.get("search"))
+            .map(String::as_str);
+        let db_payload = gov_repo::fetch_lineage(&state.db, rid).await;
+        if is_repo_measured(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v4/governance/ontology/lineage",
+                db_payload,
+                contract,
+            );
+        }
+    }
+    not_measured_response(&state, &primary, &primary_out, contract)
 }
 
 async fn api_governance_architecture(
@@ -1582,6 +2672,20 @@ async fn handle_governance_knowledge(
         "partial"
     };
 
+    let mut data_val = json!({
+        "cloud_knowledge": cloud_data,
+        "github_sources": github_data,
+        "provider_states": {
+            "github": if github_data.is_some() { "measured" } else { "not-measured" },
+            "gitlab": "not-connected",
+            "azure_devops": "not-connected"
+        }
+    });
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+        enrich_gov_payload_with_db(&mut data_val, &db_payload);
+    }
+
     json_no_store_response(json!({
         "source": "operator-service",
         "domain": "governance",
@@ -1592,15 +2696,7 @@ async fn handle_governance_knowledge(
         "auth_mode_supported": ["bearer", "local-session"],
         "no_store": true,
         "contract": contract,
-        "data": {
-            "cloud_knowledge": cloud_data,
-            "github_sources": github_data,
-            "provider_states": {
-                "github": if github_data.is_some() { "measured" } else { "not-measured" },
-                "gitlab": "not-connected",
-                "azure_devops": "not-connected"
-            }
-        }
+        "data": data_val
     }))
 }
 
@@ -1695,10 +2791,47 @@ async fn api_governance_frameworks(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
     let allowed = ["framework", "search", "q", "limit", "offset"];
     let path = build_upstream_path("/frameworks", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
+    if let Some(csa_key) = params
+        .get("framework")
+        .and_then(|f| gov_repo::is_csa_assessment_key(f))
+    {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let payload = gov_repo::fetch_csa_assessment(&db, csa_key, search, lim, off).await;
+        let contract = json!({
+            "panel": "rules",
+            "assessment": csa_key,
+            "is_csa_assessment": true,
+            "not_measured_never_zero": true,
+            "execution_authority": false
+        });
+        if state.db.is_configured() {
+            return postgres_measured_envelope("/api/v4/governance/frameworks", payload, contract);
+        }
+        return json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "official-catalog-offline",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/frameworks",
+                "measurement_state": "not-measured",
+                "measurement_status": "not-measured",
+                "contract": contract,
+                "data": payload
+            }),
+        );
+    }
     proxy_governance_get_or_db(
         &state,
         &headers,
@@ -1706,7 +2839,7 @@ async fn api_governance_frameworks(
         "/api/v4/governance/frameworks",
         json!({
             "panel": "rules",
-            "frameworks": ["mcsb", "caf", "wara", "waf", "msrc"],
+            "frameworks": ["mcsb", "caf", "wara", "waf", "msrc", "casa", "alz-review", "golive", "mission-critical", "waf-maturity", "finops", "devops"],
             "real_postgres_projections": true,
             "not_measured_never_zero": true
         }),
@@ -1722,6 +2855,114 @@ async fn api_governance_frameworks(
         },
     )
     .await
+}
+
+async fn api_governance_assessment_interviews_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    let responses = gov_repo::load_assessment_interviews(&state.db).await;
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "offline" },
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/assessments/interviews",
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "execution_authority": false,
+            "data": {
+                "response_count": responses.len(),
+                "responses": responses
+            }
+        }),
+    )
+}
+
+async fn api_governance_assessment_interviews_save(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "persisted": false,
+                "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    let assessment_key = body
+        .get("assessment_key")
+        .or_else(|| body.get("framework"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let control_id = body
+        .get("control_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let selected_choices: Vec<String> = body
+        .get("selected_choices")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let note = body.get("note").and_then(Value::as_str).unwrap_or("");
+    let evidence_ref = body
+        .get("evidence_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let responder = sanitize_interview_responder(&headers, body.get("responder").and_then(Value::as_str));
+    let idem = mutation_idempotency_key(&headers, &format!("csa-iv-{assessment_key}-{control_id}"));
+    match gov_repo::save_assessment_interview(
+        &state.db,
+        assessment_key,
+        control_id,
+        &selected_choices,
+        note,
+        evidence_ref,
+        &responder,
+        &idem,
+    )
+    .await
+    {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "postgres-direct",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "measurement_state": "measured",
+                "execution_authority": false,
+                "persisted": true,
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/assessments/interviews",
+                    "persisted": false,
+                    "error": err_val
+                }),
+            )
+        }
+    }
 }
 
 async fn api_governance_security_posture(
@@ -1900,9 +3141,9 @@ mod tests {
     }
 
     #[test]
-    fn governance_panel_manifest_has_exact_13_panels() {
+    fn governance_panel_manifest_has_exact_14_panels() {
         let ids = panel_ids();
-        assert_eq!(ids.len(), 13);
+        assert_eq!(ids.len(), 14);
         for required in [
             "rules",
             "trust-routing",
@@ -1911,6 +3152,7 @@ mod tests {
             "architecture",
             "blast-radius",
             "promotion-gates",
+            "change-policies",
             "workflow-builder",
             "knowledge",
             "github",
@@ -1941,6 +3183,94 @@ mod tests {
             &["search", "origin", "limit"],
         );
         assert_eq!(blocked, "/rules?limit=50");
+
+        let ontology_root = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=scope-ddcc51d93c16973d%2Fresource-group%2Frg-fdai-dev-wus3&depth=1&limit=150"),
+            &["root", "depth", "limit"],
+        );
+        assert_eq!(
+            ontology_root,
+            "/ontology/instances/explore?root=scope-ddcc51d93c16973d%2Fresource-group%2Frg-fdai-dev-wus3&depth=1&limit=150"
+        );
+
+        let traversal_blocked = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=..%2Fetc%2Fpasswd&origin=foo%2Fbar&depth=1"),
+            &["root", "origin", "depth"],
+        );
+        assert_eq!(traversal_blocked, "/ontology/instances/explore?depth=1");
+
+        // RT-GOV-03: mixed & double-encoded traversal MUST be blocked even on resource-ID keys.
+        let mixed_blocked = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=%2e.%2fetc&resource_id=.%2e%2fetc&target=%252e%252e%252fetc&depth=1"),
+            &["root", "resource_id", "target", "depth"],
+        );
+        assert_eq!(mixed_blocked, "/ontology/instances/explore?depth=1");
+    }
+
+    #[tokio::test]
+    async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() -> Result<(), String> {
+        // RT-GOV-08: None vs Some("") MUST produce distinct cache keys.
+        assert_ne!(
+            rules_cache_key("/rules", None),
+            rules_cache_key("/rules", Some(""))
+        );
+        // RT-GOV-11: responder sanitizer strips control chars.
+        let empty_headers = HeaderMap::new();
+        assert_eq!(
+            sanitize_interview_responder(&empty_headers, Some("ops\r\nadmin")),
+            "opsadmin"
+        );
+
+        let app = build_router(offline_state());
+
+        // RT-GOV-01: cross-site Origin MUST be blocked with 403 FORBIDDEN on interviews & activation.
+        let csrf_iv_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/assessments/interviews")
+            .header("content-type", "application/json")
+            .header("origin", "https://evil.example")
+            .body(Body::from(r#"{"assessment_key":"casa","control_id":"CASA-01","note":"x"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(csrf_iv_resp) = app.clone().oneshot(csrf_iv_req).await;
+        assert_eq!(csrf_iv_resp.status(), StatusCode::FORBIDDEN);
+
+        let csrf_act_req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v4/governance/rules/RULE-COST-011/activation")
+            .header("content-type", "application/json")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::from(r#"{"enabled":false,"severity":"medium"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(csrf_act_resp) = app.clone().oneshot(csrf_act_req).await;
+        assert_eq!(csrf_act_resp.status(), StatusCode::FORBIDDEN);
+
+        // RT-GOV-06: spoofed/unknown control_id MUST be rejected with 400 BAD_REQUEST.
+        let bad_cid_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/assessments/interviews")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:5290")
+            .body(Body::from(r#"{"assessment_key":"casa","control_id":"SPOOFED-BLOAT-9999","note":"x"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(bad_cid_resp) = app.clone().oneshot(bad_cid_req).await;
+        assert_eq!(bad_cid_resp.status(), StatusCode::BAD_REQUEST);
+
+        // RT-GOV-10: offline official assessment MUST NOT claim postgres-direct / measured.
+        let offline_fw_req = Request::builder()
+            .uri("/api/v4/governance/frameworks?framework=casa")
+            .body(Body::empty())
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(offline_fw_resp) = app.oneshot(offline_fw_req).await;
+        assert_eq!(offline_fw_resp.status(), StatusCode::OK);
+        let offline_fw_body = read_body_string(offline_fw_resp).await?;
+        let offline_fw_json: Value = serde_json::from_str(&offline_fw_body)
+            .map_err(|e| format!("json parse error: {e}"))?;
+        assert_eq!(offline_fw_json["source"], "official-catalog-offline");
+        assert_eq!(offline_fw_json["measurement_state"], "not-measured");
+        Ok(())
     }
 
     #[tokio::test]
@@ -2728,6 +4058,26 @@ mod tests {
             gov_repo::resource_type_label_ko("compute.vm-scale-set"),
             "가상 머신 확장 집합 (VMSS)"
         );
+        assert_eq!(
+            gov_repo::humanize_trust_domain_ko("interface"),
+            "네트워크 인터페이스 (NIC)"
+        );
+        assert_eq!(
+            gov_repo::collection_label_ko("sre-runbooks"),
+            "SRE 운영 런북"
+        );
+        assert_eq!(
+            gov_repo::collection_label_ko("arch-guides"),
+            "아키텍처 기준서"
+        );
+        assert_eq!(
+            gov_repo::humanize_governance_doc_title_ko(
+                "Require zone-redundant cache",
+                "cache.zone-redundant",
+                "cache"
+            ),
+            "캐시 서비스 (Redis) 가용 영역 중복 구성 필수"
+        );
     }
 
     #[tokio::test]
@@ -2770,7 +4120,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let html = read_body_string(resp).await?;
 
-        assert!(html.contains("<title>FDAI 운영 콘솔 — 거버넌스</title>"));
+        assert!(html.contains("<title>FDAI 운영 콘솔 · 거버넌스</title>"));
         assert!(!html.contains("href=\"#\""));
         assert!(!html.contains("Shared Design System"));
         assert!(!html.contains("소속 리소스 그룹"));
@@ -2779,6 +4129,95 @@ mod tests {
         assert!(html.contains("window.fdaiV4Shimmer"));
         assert!(html.contains("data-resource-id"));
         assert!(html.contains("node-hit-area"));
+        // Round 2 UI/UX & XSS-hardening invariants
+        assert!(!html.contains("renderLineageStageSvg"), "dead renderLineageStageSvg must be removed");
+        assert!(!html.contains("\"font-size\": \"11.5\""), "sub-12px SVG font-size must be 0");
+        assert!(!html.contains("font-size: 11.5px"), "sub-12px CSS font-size must be 0");
+        assert!(!html.contains(".innerHTML ="), "dynamic innerHTML assignments must be 0");
+        assert!(html.contains("cs-connector-empty"), "external connectors must use shared .cs-connector-empty");
+        assert!(html.contains("data-float-scrim=\"none\""), "graph panels must enable non-blocking floating inspector");
+        assert!(html.contains("cs-status-inline"), "tables must use low-noise .cs-status-inline");
+        assert!(html.contains("cs-active-filters"), "filtered tables must provide .cs-active-filters bar");
+        assert!(html.contains("data-sortable"), "key tables must enable click-to-sort");
+        // Wave 1 (R001-R010) anti-overlap, tooltip, typography & alignment invariants
+        assert!(html.contains("data-onto-hide-tree"), "ontology schema/semantic tabs must collapse left tree track cleanly");
+        assert!(html.contains("details.lin-acc-group:not([open]) > .lin-acc-body"), "closed lineage accordions must hide body cleanly");
+        assert!(html.contains("placedEdgeBoxes"), "architecture SVG must guard edge labels against overlaps");
+        assert!(html.contains("resolveLabelY"), "ontology 3-zone SVG must separate edge labels vertically");
+        assert!(html.contains("VNet 피어링"), "peered_with links must be humanized to Korean");
+        assert!(html.contains("font-variant-numeric: tabular-nums"), "numeric cells must enforce tabular-nums");
+        assert!(html.contains("word-break: keep-all"), "Korean headings/descriptions must use word-break: keep-all");
+        // Wave 2 (R011-R020) cognitive load diet, grouped filters, flattening & 3-second verdict invariants
+        assert!(html.contains("gov-filter-popover"), "secondary graph/workflow filters must be grouped in popovers");
+        assert!(html.contains("govPromoVerdictBar"), "promotion-gates must provide a 3-second verdict strip");
+        assert!(html.contains("govFwPager"), "framework controls matrix must paginate large lists");
+        assert!(html.contains("scopeTablePager"), "scope table must paginate large resource group lists");
+        assert!(html.contains("RULES_PAGE_SIZE = 20"), "rules default page size must stay concise at 20");
+        assert!(html.contains("cs-disclosure cs-subpanel"), "rules rail glossary must be flattened into collapsible subpanel");
+        // Wave 3 (R021-R030) P0 popover overlap fix & human-centered Korean terminology invariants
+        assert!(html.contains("details.gov-filter-popover:not([open]) > .gov-filter-popover-menu"), "closed filter popovers must hide menu cleanly to prevent overlap");
+        assert!(html.contains("권한 실행 역량"), "AuthorizationCapability must be humanized to Korean");
+        assert!(html.contains("아키텍처 제약 조건"), "ArchitectureConstraint must be humanized to Korean");
+        assert!(html.contains("관측 허용 (읽기)"), "scope monitoring column must use plain Korean");
+        assert!(html.contains("조치 허용 (변경)"), "scope action column must use plain Korean");
+        assert!(html.contains("function hShortSub"), "long subscription/UUID IDs must use hShortSub formatter");
+        assert!(html.contains("지식 검색 원칙"), "Retrieval Contract must be humanized to Korean");
+        // Wave 4 (R031-R040) performance: debounce, AbortController, delegation, lazy ontology tabs, passive/rAF, hidden pause
+        assert!(html.contains("function govDebounce"), "search inputs must share unified 220ms govDebounce");
+        assert!(html.contains("function govFetchAbortable"), "panel & explore fetches must cancel superseded requests via AbortController");
+        assert!(html.contains("function bindDelegatedTableRowClicks"), "table rows must use delegated event listeners");
+        assert!(html.contains("async function ensureOntologyTabHydrated"), "inactive ontology tabs must hydrate lazily");
+        assert!(html.contains("lastOnto3ZoneSig"), "ontology 3-zone SVG must cache render signature");
+        assert!(html.contains("lastOntoKgSig"), "ontology KG SVG must cache render signature");
+        assert!(html.contains("document.hidden"), "SSE pulse & WebGL render must pause in background tabs");
+        assert!(html.contains("passive: true"), "non-zoom canvas pointer listeners must be passive");
+        // Wave 5 (R041-R050) interaction completeness: CSV export, copy feedback, undo, 2-step recall, keyboard nav, seq guards
+        assert!(html.contains("data-gov-export-table"), "key governance tables must provide CSV export buttons");
+        assert!(html.contains("inFlightRuleToggles"), "rule toggle must guard against concurrent double clicks");
+        assert!(html.contains("promoRecallArmKey"), "promotion recall must require 2-step safety confirmation");
+        assert!(html.contains("ontoExploreSeq"), "ontology explore must guard against async race conditions");
+        assert!(html.contains("govPanelProbeSeq"), "panel probe must guard against async race conditions");
+        assert!(html.contains("wireWave5GovernanceInteractions"), "Wave 5 keyboard/CSV/copy/popover controller must be present");
+        // Wave 6 (R051-R060) inspector safety, 5-block links, deep-link copy, chat context, sub sync, sticky & popstate
+        assert!(html.contains("function setGovInspectorContentSafe"), "safe inline inspector wrapper must delegate to fdaiSetInlineInspectorContent");
+        assert!(html.contains("function syncGovernanceChatContext"), "AI chat buttons must receive selected governance item context");
+        assert!(html.contains("data-gov-copy-deeplink"), "inspectors must provide 1-click deep-link copy buttons");
+        assert!(html.contains("wireWave6GovernanceJourneys"), "Wave 6 cross-journey & focus return controller must be wired");
+        assert!(html.contains("position: sticky"), "2-column split inspectors must track scroll cleanly");
+        // Wave 7 (R061-R070) visualization polish: unmeasured tracks, KG arrows/dimming, empty-zone cards, 3-way sync, preserveAspectRatio
+        assert!(html.contains("cs-track-unmeasured"), "0-event ratio/progress bars must use .cs-track-unmeasured");
+        assert!(html.contains("kg-arr-live"), "knowledge graph highlighted edges must render directional arrowheads");
+        assert!(html.contains("onto-empty-zone"), "0-link ontology zones must render calm rounded placeholder cards");
+        assert!(html.contains("preserveAspectRatio"), "key SVG canvases must preserve crisp aspect ratio");
+        assert!(html.contains("data-wf-stage"), "workflow DAG nodes must synchronize 3-way with left tree & inspector");
+        // Wave 8 (R071-R080) empty states, unmeasured honesty, aria-busy loading, error/stale recovery & Live/Sample volatile reset
+        assert!(html.contains("gov-inline-notice"), "API errors/degraded/stale states must render calm inline recovery banner");
+        assert!(html.contains("function mkFilterEmptyTd"), "0-match filtered tables must provide 1-click filter reset CTA");
+        assert!(html.contains("function resetGovernanceVolatileState"), "Live/Sample transitions must wipe 5-tab caches & center stacks");
+        assert!(html.contains("function checkGovSnapshotFreshness"), "stale snapshots must warn with manual refresh CTA");
+        assert!(html.contains("data-gov-retry-panel"), "disconnected connectors must offer 1-click re-check CTA");
+        // Wave 9 (R081-R090) responsive 1440/1280/993, dark theme token sync, WCAG focus/aria, reduced motion & print
+        assert!(html.contains(":root[data-theme=\"dark\"]"), "governance template must style dark theme tokens explicitly");
+        assert!(html.contains("function getGovCanvasThemePalette"), "canvas cards must read live CSS tokens for light/dark sync");
+        assert!(html.contains("function govPrefersReducedMotion"), "WebGL/canvas animations must respect reduced motion");
+        assert!(html.contains("@media (prefers-reduced-motion: reduce)"), "CSS must honor prefers-reduced-motion");
+        assert!(html.contains("@media print"), "governance report views must provide clean print styles");
+        // Wave 10 (R091-R100) zero-defect lock: XSS sinks, broken links, authority boundary, SSE watchdog & reduced-motion shimmer
+        assert!(!html.contains(".outerHTML ="), "governance template must never assign outerHTML");
+        assert!(!html.contains("insertAdjacentHTML("), "governance template must never invoke insertAdjacentHTML");
+        assert!(!html.contains("document.write("), "governance template must never invoke document.write");
+        assert!(!html.contains("href=\"javascript:"), "governance template must never emit javascript: hrefs");
+        assert!(!html.contains("href=\"#\""), "governance template must never leave broken href=\"#\" placeholders");
+        assert!(!html.contains("console.log("), "governance template must not ship debug console.log calls");
+        assert!(html.contains("실행 권한을 부여하지 않습니다"), "ontology meaning-only authority boundary notice must stay intact");
+        assert!(html.contains("mandatory_active"), "Critical/High mandatory rule lock must stay intact");
+        assert!(html.contains("function startGovSseWatchdog"), "SSE delay watchdog must be wired for honest sync staleness");
+        assert!(html.contains("govPulseReceivedAt"), "SSE pulse receipt timestamp must track staleness cleanly");
+        assert!(html.contains("getLineageStableCardSet"), "lineage cards must use pan-invariant world-space stable layout across L1/L2/L3");
+        assert!(html.contains("linCardDims"), "lineage L1/L2/L3 nodes must share unified ontology card geometry");
+        assert!(html.contains("function isGovEnglishLocale"), "governance frameworks must respect ko/en user locale preference");
+        assert!(html.contains("rationale_ko"), "governance frameworks must consume Korean rationale_ko in Korean locale");
+        assert!(html.contains("purpose_ko"), "security analysis components must consume Korean purpose_ko in Korean locale");
         Ok(())
     }
 
@@ -2976,6 +4415,538 @@ mod tests {
             lin_json.get("measurement_state").and_then(Value::as_str),
             Some("not-measured")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn subscription_security_35_operational_rules_integrate_with_governance_workbench_and_locked_floor(
+    ) -> Result<(), String> {
+        let rules = gov_repo::load_subscription_security_operational_rules();
+        assert_eq!(rules.len(), 35, "expected 35 subscription security operational rules");
+
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or_else(|| String::from("missing repo root"))?
+            .to_path_buf();
+        let rule_set_yaml = std::fs::read_to_string(
+            repo_root.join("rule-catalog/rule-sets/subscription-security-ironclad.yaml"),
+        )
+        .map_err(|e| e.to_string())?;
+        for r in rules {
+            assert!(
+                rule_set_yaml.contains(&format!("rule_id: {}", r.id)),
+                "rule {} missing from subscription-security-ironclad.yaml",
+                r.id
+            );
+            let act_path = repo_root.join(format!("rule-catalog/action-types/{}.yaml", r.remediates));
+            assert!(
+                act_path.is_file(),
+                "action type `{}` for rule `{}` not found",
+                r.remediates,
+                r.id
+            );
+        }
+
+        // Verify detail lookup, filtered query, and non-overridable locked floor even with spoofed severity="low"
+        let db = crate::db::DbHandle::from_dsn_opt(None, false);
+        let detail = gov_repo::fetch_rule_detail(&db, "sub-shield.ap-13").await;
+        assert_eq!(
+            detail.pointer("/rule/locked_mandatory"),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            detail.pointer("/rule/exemption_allowed"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            detail.pointer("/rule/can_deactivate"),
+            Some(&Value::Bool(false))
+        );
+
+        let filtered = gov_repo::fetch_rules_filtered(
+            &db,
+            Some("mandatory"),
+            None,
+            None,
+            Some("security"),
+            None,
+            Some("subscription-shield"),
+            Some(50),
+            Some(0),
+        )
+        .await;
+        assert_eq!(
+            filtered.get("filtered_total").and_then(Value::as_u64),
+            Some(35)
+        );
+        assert_eq!(
+            filtered
+                .get("rules")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(35)
+        );
+
+        let deny = gov_repo::update_rule_activation(
+            &db,
+            "sub-shield.ap-13",
+            false,
+            "low",
+            "spoofed-actor",
+            "attempt bypass",
+            "idem-lock-test-1",
+        )
+        .await;
+        let Err((status, body)) = deny else {
+            return Err(String::from("expected 409 rejection for locked_mandatory rule"));
+        };
+        assert_eq!(status, 409);
+        assert_eq!(
+            body.get("code").and_then(Value::as_str),
+            Some("locked_constitutional_floor")
+        );
+
+        let posture = gov_repo::fetch_security_governance_posture(&db).await;
+        assert_eq!(
+            posture
+                .pointer("/security_rules/subscription_shield_rules/total")
+                .and_then(Value::as_u64),
+            Some(35)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<(), String> {
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or_else(|| String::from("missing repo root"))?
+            .to_path_buf();
+
+        // Stage 1 [P0 UI]: Verify governance.html exposes subscription-shield rail + locked_constitutional_floor filter
+        assert!(
+            TEMPLATE.contains("data-rule-rail=\"rules-subscription-shield\""),
+            "governance.html missing subscription-shield rail button"
+        );
+        assert!(
+            TEMPLATE.contains("value=\"locked_constitutional_floor\""),
+            "governance.html missing locked_constitutional_floor filter option"
+        );
+
+        // Stage 2 [P0 Live Outcomes]: Mock operator-service rule-outcomes projection flows into rule detail
+        let mock_upstream = Router::new()
+            .route(
+                "/api/v1/operator/security/subscription-shield/rule-outcomes",
+                get(|| async {
+                    Json(json!({
+                        "measurement_status": "measured",
+                        "evaluated": true,
+                        "total_evaluated_resources": 42,
+                        "stale_evidence_abstained": false,
+                        "observed_at_ms": 1_760_000_000_000_i64,
+                        "outcomes_by_signature": {
+                            "AP-01": {
+                                "evaluated": true,
+                                "violated": 3,
+                                "compliant": 39,
+                                "abstained": 0,
+                                "total_evaluated": 42,
+                                "sample_violated_resources": ["aks-prod-01"],
+                                "observed_at_ms": 1_760_000_000_000_i64
+                            }
+                        }
+                    }))
+                }),
+            )
+            .route(
+                "/api/v1/security/subscription-shield/exemptions/sync",
+                post(|| async {
+                    Json(json!({
+                        "status": "synced",
+                        "active_exemptions_for_scope": 1
+                    }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("bind failed: {e}"))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| format!("local_addr failed: {e}"))?;
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_upstream).await;
+        });
+
+        let app = router().with_state(AppState::from_repo_root(
+            repo_root.clone(),
+            format!("http://{addr}"),
+        ));
+
+        // Live rule detail reflects real violated=3, evaluated=true
+        let req_live_detail = Request::builder()
+            .uri("/api/v4/governance/rules/sub-shield.ap-01")
+            .body(Body::empty())
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_live) = app.clone().oneshot(req_live_detail).await;
+        assert_eq!(resp_live.status(), StatusCode::OK);
+        let live_json: Value = serde_json::from_str(&read_body_string(resp_live).await?)
+            .map_err(|e| format!("json err: {e}"))?;
+        assert_eq!(
+            live_json.pointer("/data/rule/baseline_outcomes/evaluated"),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            live_json.pointer("/data/rule/baseline_outcomes/violated").and_then(Value::as_u64),
+            Some(3)
+        );
+        assert_eq!(
+            live_json.pointer("/data/rule/findings_24h").and_then(Value::as_u64),
+            Some(3)
+        );
+
+        // Offline rule detail honestly returns evaluated=false & findings_24h=null (never fabricates 0)
+        let db_off = crate::db::DbHandle::from_dsn_opt(None, false);
+        let off_detail = gov_repo::fetch_rule_detail(&db_off, "sub-shield.ap-01").await;
+        assert_eq!(
+            off_detail.pointer("/rule/baseline_outcomes/evaluated"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(off_detail.pointer("/rule/findings_24h"), Some(&Value::Null));
+
+        // Stage 3 [P1 Exemptions + 409 Lock + Red-Team Auth/Wildcard/Revoke Hardening]:
+        let now_real_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let valid_future_expiry = now_real_ms.saturating_add(7 * 24 * 60 * 60 * 1000);
+
+        // 3.0 GOV-RT-01: Unauthenticated POST MUST return 401 unauthorized_mutation_caller
+        let req_ex_unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-unauth",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "sub-prod-01",
+                    "target_node_id": "aks-prod-01",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Unauthenticated attempt"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_unauth) = app.clone().oneshot(req_ex_unauth).await;
+        assert_eq!(resp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 3a. Locked mandatory rule (`sub-shield.ap-13`) MUST return HTTP 409 locked_constitutional_floor
+        let req_ex_locked = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-locked-attempt",
+                    "rule_id": "sub-shield.ap-13",
+                    "subscription_id": "sub-prod-01",
+                    "target_node_id": "kv-canary",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Attempting to exempt constitutional floor canary"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_ex_locked) = app.clone().oneshot(req_ex_locked).await;
+        assert_eq!(resp_ex_locked.status(), StatusCode::CONFLICT);
+        let ex_locked_json: Value = serde_json::from_str(&read_body_string(resp_ex_locked).await?)
+            .map_err(|e| format!("json err: {e}"))?;
+        assert_eq!(
+            ex_locked_json.pointer("/error/code").and_then(Value::as_str),
+            Some("locked_constitutional_floor")
+        );
+
+        // 3b. Hardening check: spoofed client `now_ms: 0` cannot smuggle an already-expired exemption
+        let req_ex_spoof_clock = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-spoof-clock",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "sub-prod-01",
+                    "target_node_id": "aks-prod-01",
+                    "expires_at_ms": 1_000_i64,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Spoofed past clock attempt",
+                    "now_ms": 0_i64
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_spoof) = app.clone().oneshot(req_ex_spoof_clock).await;
+        assert_eq!(resp_spoof.status(), StatusCode::BAD_REQUEST);
+
+        // 3b2. GOV-RT-04: Wildcard subscription or target node MUST be rejected with 400 wildcard_exemption_forbidden
+        let req_ex_wc = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-wc-attempt",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "*",
+                    "target_node_id": "*",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Wildcard suppression attempt"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_wc) = app.clone().oneshot(req_ex_wc).await;
+        assert_eq!(resp_wc.status(), StatusCode::BAD_REQUEST);
+
+        // 3c. Exemption-allowed rule (`sub-shield.ap-04`) succeeds & forwards sync to core-control-plane
+        let req_ex_ok = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/exemptions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
+            .body(Body::from(
+                json!({
+                    "exemption_id": "ex-var-ok-04",
+                    "rule_id": "sub-shield.ap-04",
+                    "subscription_id": "sub-prod-01",
+                    "target_node_id": "aks-prod-01",
+                    "expires_at_ms": valid_future_expiry,
+                    "approved_by": "var-owner@corp",
+                    "rationale": "Var-approved temporary maintenance exemption"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_ex_ok) = app.clone().oneshot(req_ex_ok).await;
+        assert_eq!(resp_ex_ok.status(), StatusCode::OK);
+        let ex_ok_json: Value = serde_json::from_str(&read_body_string(resp_ex_ok).await?)
+            .map_err(|e| format!("json err: {e}"))?;
+        assert_eq!(ex_ok_json.get("core_synced"), Some(&Value::Bool(true)));
+
+        // 3d. GOV-RT-17: Emergency kill-switch DELETE /api/v4/governance/exemptions/{id}
+        let req_ex_rev = Request::builder()
+            .method("DELETE")
+            .uri("/api/v4/governance/exemptions/ex-var-ok-04")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::empty())
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_ex_rev) = app.clone().oneshot(req_ex_rev).await;
+        assert_eq!(resp_ex_rev.status(), StatusCode::OK);
+
+        // Stage 4 [P1 Self-Evolving Candidate Promotion Closed-Loop]:
+        // 4a. Failed backtest rejected with 409
+        let req_cand_bad = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::from(
+                json!({
+                    "candidate_id": "rc-unknown-bad",
+                    "episode_id": "ep-bad",
+                    "invariant_id": "INV-01",
+                    "structural_pattern": "invariant=INV-01::layers=[network]",
+                    "backtest_samples": 10,
+                    "backtest_precision_bps": 6500,
+                    "backtest_false_positive_bps": 500,
+                    "eligible_for_shadow_promotion": false,
+                    "reason_ko": "오탐률 초과"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_cand_bad) = app.clone().oneshot(req_cand_bad).await;
+        assert_eq!(resp_cand_bad.status(), StatusCode::CONFLICT);
+
+        // 4b. Passed backtest registered with origin="candidate"
+        let req_cand_ok = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .body(Body::from(
+                json!({
+                    "candidate_id": "rc-unknown-ep-2026-01",
+                    "episode_id": "ep-2026-01",
+                    "invariant_id": "INV-01",
+                    "structural_pattern": "invariant=INV-01::layers=[control_plane+identity]",
+                    "backtest_samples": 52,
+                    "backtest_precision_bps": 9800,
+                    "backtest_false_positive_bps": 20,
+                    "eligible_for_shadow_promotion": true,
+                    "reason_ko": "30일 백테스트 통과"
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_cand_ok) = app.clone().oneshot(req_cand_ok).await;
+        assert_eq!(resp_cand_ok.status(), StatusCode::CREATED);
+
+        // 4c. GOV-RT-02: Self-approval (actor == approved_by) MUST be rejected with 403
+        let req_prom_self = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "var-lead@corp")
+            .body(Body::from(
+                json!({
+                    "approved_by": "var-lead@corp",
+                    "var_approval_id": "VAR-2026-001",
+                    "target_mode": "enforce",
+                    "shadow_verified": true
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_prom_self) = app.clone().oneshot(req_prom_self).await;
+        assert_eq!(resp_prom_self.status(), StatusCode::FORBIDDEN);
+
+        // 4d. Direct enforce without shadow_verified rejected with 409; with shadow_verified=true + distinct Var approver succeeds
+        let req_prom_deny = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
+            .body(Body::from(
+                json!({
+                    "approved_by": "var-lead@corp",
+                    "var_approval_id": "VAR-2026-001",
+                    "target_mode": "enforce",
+                    "shadow_verified": false
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_prom_deny) = app.clone().oneshot(req_prom_deny).await;
+        assert_eq!(resp_prom_deny.status(), StatusCode::CONFLICT);
+
+        let req_prom_ok = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-op-jwt")
+            .header("x-fdai-actor", "ops-requester@corp")
+            .body(Body::from(
+                json!({
+                    "approved_by": "var-lead@corp",
+                    "var_approval_id": "VAR-2026-001",
+                    "target_mode": "enforce",
+                    "shadow_verified": true
+                })
+                .to_string(),
+            ))
+            .map_err(|e| format!("req err: {e}"))?;
+        let Ok(resp_prom_ok) = app.oneshot(req_prom_ok).await;
+        assert_eq!(resp_prom_ok.status(), StatusCode::OK);
+
+        // Stage 5 [P2 5-Way Parity & Revision Lock Gate]:
+        // 1) config/subscription-security-attack-paths.json (14 signatures)
+        // 2) rule-catalog/subscription-security/rules.json (35 rules: 16 locked, 19 exemptable)
+        // 3) rule-catalog/rule-sets/subscription-security-ironclad.yaml (35 members)
+        // 4) rule-catalog/action-types/*.yaml (35 valid action types)
+        // 5) rule-catalog/rule-revision-identities.json (35 sub-shield.* SHA-256 digests)
+        let attack_paths_json: Value = serde_json::from_str(
+            &std::fs::read_to_string(repo_root.join("config/subscription-security-attack-paths.json"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let sigs = attack_paths_json
+            .get("signatures")
+            .and_then(Value::as_array)
+            .ok_or_else(|| String::from("missing signatures array"))?;
+        assert_eq!(sigs.len(), 14, "expected 14 attack-path signatures");
+
+        let rules = gov_repo::load_subscription_security_operational_rules();
+        assert_eq!(rules.len(), 35);
+        assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 16);
+        assert_eq!(rules.iter().filter(|r| r.exemption_allowed).count(), 19);
+        for sig in sigs {
+            let sig_id = sig
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| String::from("missing signature id"))?;
+            let sig_sev = sig.get("severity").and_then(Value::as_str).unwrap_or("");
+            let matched_rule = rules
+                .iter()
+                .find(|r| r.signature_id == sig_id)
+                .ok_or_else(|| {
+                    format!(
+                        "attack-path signature `{sig_id}` missing from rule-catalog/subscription-security/rules.json"
+                    )
+                })?;
+            assert!(
+                matched_rule.severity.eq_ignore_ascii_case(sig_sev),
+                "severity mismatch for `{sig_id}`: catalog=`{sig_sev}` vs rule=`{}`",
+                matched_rule.severity
+            );
+        }
+
+        let rev_reg: Value = serde_json::from_str(
+            &std::fs::read_to_string(repo_root.join("rule-catalog/rule-revision-identities.json"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let revisions = rev_reg
+            .get("revisions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| String::from("missing revisions array"))?;
+        let rules_live_sha = fdai_domain_core::ontology_catalog::sha256_prefixed(
+            &std::fs::read(repo_root.join("rule-catalog/subscription-security/rules.json"))
+                .map_err(|e| e.to_string())?,
+        );
+        let ruleset_live_sha = fdai_domain_core::ontology_catalog::sha256_prefixed(
+            &std::fs::read(
+                repo_root.join("rule-catalog/rule-sets/subscription-security-ironclad.yaml"),
+            )
+            .map_err(|e| e.to_string())?,
+        );
+        for r in rules {
+            let rev = revisions
+                .iter()
+                .find(|entry| entry.get("rule_id").and_then(Value::as_str) == Some(r.id.as_str()))
+                .ok_or_else(|| format!("rule `{}` missing from rule-revision-identities.json", r.id))?;
+            let rev_digest = rev
+                .get("revision_digest")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            assert!(
+                rev_digest.starts_with("sha256:") && rev_digest.len() == 71,
+                "invalid revision_digest for `{}`: `{rev_digest}`",
+                r.id
+            );
+            assert_eq!(
+                rev.pointer("/artifacts/0/content_digest").and_then(Value::as_str),
+                Some(rules_live_sha.as_str()),
+                "rules.json SHA-256 drift detected for `{}`",
+                r.id
+            );
+            assert_eq!(
+                rev.pointer("/artifacts/1/content_digest").and_then(Value::as_str),
+                Some(ruleset_live_sha.as_str()),
+                "subscription-security-ironclad.yaml SHA-256 drift detected for `{}`",
+                r.id
+            );
+        }
+
         Ok(())
     }
 }

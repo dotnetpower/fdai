@@ -186,6 +186,7 @@ dependencies = [
  "fdai-adapter-postgres",
  "fdai-contracts",
  "fdai-domain-core",
+ "fdai-http-runtime",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -209,11 +210,14 @@ dependencies = [
 name = "fdai-core-control-plane"
 version = "0.1.0"
 dependencies = [
+ "fdai-adapter-kafka",
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",
  "fdai-http-runtime",
  "fdai-ports",
+ "futures-util",
+ "serde",
  "tokio",
 ]
 

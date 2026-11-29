@@ -1,4 +1,7 @@
+pub mod aks_outbound_connector;
+pub mod change_management;
 pub mod azure_iam_groups;
+pub mod subscription_security;
 pub mod migrated;
 pub mod http_compat;
 

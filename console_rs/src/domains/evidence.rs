@@ -26,7 +26,8 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/evidence.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_EVIDENCE;
 
 const PANELS: [&str; 6] = [
     "audit",
@@ -119,8 +120,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn page_evidence(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("evidence");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "evidence",
         "audit",
         &state.operator_url,
@@ -142,7 +144,7 @@ async fn page_evidence(State(state): State<AppState>) -> Response {
 
 async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = extract_auth(&headers);
-    let (audit_up, browser_up, rca_up) = tokio::join!(
+    let (mut audit_up, mut browser_up, mut rca_up) = tokio::join!(
         state.upstream.get_json("/audit?limit=25", auth),
         state.upstream.get_json("/browser-evidence?limit=20", auth),
         state.upstream.get_json("/rca", auth),
@@ -152,19 +154,34 @@ async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap)
     let browser_measured = is_measured(&browser_up);
     let rca_measured = is_measured(&rca_up);
 
-    let audit_integrity = match (&audit_up.payload, audit_measured) {
+    let audit_has_data = audit_measured
+        && audit_up
+            .payload
+            .as_ref()
+            .is_some_and(|p| !payload_is_empty_items_or_stub(p));
+    let browser_has_data = browser_measured
+        && browser_up
+            .payload
+            .as_ref()
+            .is_some_and(|p| !payload_is_empty_items_or_stub(p));
+    let rca_has_data = rca_measured
+        && rca_up
+            .payload
+            .as_ref()
+            .is_some_and(|p| !payload_is_empty_rca_or_stub(p));
+
+    let any_auth_denied =
+        is_auth_denied(&audit_up) || is_auth_denied(&browser_up) || is_auth_denied(&rca_up);
+
+    let mut audit_integrity = match (&audit_up.payload, audit_measured) {
         (Some(payload), true) => extract_audit_integrity(payload),
         _ => not_measured_integrity(&upstream_unavailable_reason(&audit_up)),
     };
-    let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
+    let (mut integrity_verified, mut integrity_alert) = audit_integrity_flags(&audit_integrity);
 
     let any_measured = audit_measured || browser_measured || rca_measured;
-    if !any_measured
-        && !audit_up.reachable
-        && !browser_up.reachable
-        && !rca_up.reachable
-        && state.db.is_configured()
-    {
+    let any_effective = audit_has_data || browser_has_data || rca_has_data;
+    if !any_effective && !any_auth_denied && !integrity_alert && state.db.is_configured() {
         let db_summary = crate::repos::evidence::fetch_evidence_summary(&state.db).await;
         if is_db_measured(&db_summary) {
             let db_integrity = extract_audit_integrity(&db_summary);
@@ -182,7 +199,7 @@ async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap)
                     "measurement_status": "measured",
                     "availability": "complete",
                     "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
-                    "upstream_reachable": false,
+                    "upstream_reachable": audit_up.reachable || browser_up.reachable || rca_up.reachable,
                     "db_configured": true,
                     "read_only": true,
                     "append_only": true,
@@ -201,42 +218,155 @@ async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap)
         }
     }
 
-    let measurement_state = if any_measured {
+    let mut audit_source = source_status_json("/audit", &audit_up);
+    let mut browser_source = source_status_json("/browser-evidence", &browser_up);
+    let mut rca_source = source_status_json("/rca", &rca_up);
+
+    let mut audit_data = if audit_measured { audit_up.payload.take() } else { None };
+    let mut sanitized_browser = if browser_measured {
+        browser_up
+            .payload
+            .take()
+            .map(|p| scrub_browser_evidence_payload(p).0)
+    } else {
+        None
+    };
+    let mut rca_data = if rca_measured { rca_up.payload.take() } else { None };
+
+    let mut audit_ok = audit_measured;
+    let mut browser_ok = browser_measured;
+    let mut rca_ok = rca_measured;
+    let mut db_enriched = false;
+
+    if any_measured && !any_auth_denied && state.db.is_configured() {
+        let need_audit = !audit_has_data && !integrity_alert;
+        let need_browser = !browser_has_data;
+        let need_rca = !rca_has_data;
+        if need_audit || need_browser || need_rca {
+            let audit_fut = async {
+                if need_audit {
+                    Some(
+                        crate::repos::evidence::fetch_audit_chain_filtered(
+                            &state.db,
+                            &crate::repos::evidence::AuditChainFilter {
+                                limit: Some(25),
+                                ..Default::default()
+                            },
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            };
+            let browser_fut = async {
+                if need_browser {
+                    Some(
+                        crate::repos::evidence::fetch_browser_evidence_filtered(
+                            &state.db,
+                            None,
+                            None,
+                            None,
+                            Some(20),
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            };
+            let rca_fut = async {
+                if need_rca {
+                    Some(crate::repos::evidence::fetch_rca(&state.db, None, None).await)
+                } else {
+                    None
+                }
+            };
+            let (db_audit_opt, db_browser_opt, db_rca_opt) =
+                tokio::join!(audit_fut, browser_fut, rca_fut);
+
+            if let Some(db_audit) = db_audit_opt.filter(is_db_measured) {
+                if !audit_measured || payload_has_non_empty_array(&db_audit, &["items"]) {
+                    audit_integrity = extract_audit_integrity(&db_audit);
+                    let (v, a) = audit_integrity_flags(&audit_integrity);
+                    integrity_verified = v;
+                    integrity_alert = a;
+                    audit_data = Some(db_audit);
+                    audit_source = json!({
+                        "endpoint": "postgres-direct:audit_log",
+                        "measurement_state": "measured",
+                        "reachable": true,
+                        "status": 200
+                    });
+                    audit_ok = true;
+                    db_enriched = true;
+                }
+            }
+            if let Some(db_browser) = db_browser_opt.filter(is_db_measured) {
+                let upstream_stub_or_missing_summary = sanitized_browser
+                    .as_ref()
+                    .map_or(true, |p| is_migrated_stub_payload(p) || p.get("summary").is_none());
+                if !browser_measured
+                    || payload_has_non_empty_array(&db_browser, &["items"])
+                    || upstream_stub_or_missing_summary
+                {
+                    let (clean_db_browser, _) = scrub_browser_evidence_payload(db_browser);
+                    sanitized_browser = Some(clean_db_browser);
+                    browser_source = json!({
+                        "endpoint": "postgres-direct:browser_evidence_artifact",
+                        "measurement_state": "measured",
+                        "reachable": true,
+                        "status": 200
+                    });
+                    browser_ok = true;
+                    db_enriched = true;
+                }
+            }
+            if let Some(db_rca) = db_rca_opt.filter(is_db_measured) {
+                let upstream_stub = rca_data.as_ref().map_or(true, is_migrated_stub_payload);
+                if !rca_measured
+                    || payload_has_non_empty_array(&db_rca, &["cases", "transitions", "recent_hypotheses"])
+                    || upstream_stub
+                {
+                    rca_data = Some(db_rca);
+                    rca_source = json!({
+                        "endpoint": "postgres-direct:operator_incident_projection",
+                        "measurement_state": "measured",
+                        "reachable": true,
+                        "status": 200
+                    });
+                    rca_ok = true;
+                    db_enriched = true;
+                }
+            }
+        }
+    }
+
+    let final_any_measured = audit_ok || browser_ok || rca_ok;
+    let measurement_state = if final_any_measured {
         "measured"
     } else {
         "not-measured"
     };
-    let availability = if audit_measured && browser_measured && rca_measured {
+    let availability = if audit_ok && browser_ok && rca_ok {
         "complete"
-    } else if any_measured {
+    } else if final_any_measured {
         "partial"
     } else {
         "not-measured"
     };
 
-    let reason = if any_measured {
+    let reason = if final_any_measured {
         Value::Null
     } else {
         Value::String(upstream_unavailable_reason(&audit_up))
-    };
-
-    let audit_source = source_status_json("/audit", &audit_up);
-    let browser_source = source_status_json("/browser-evidence", &browser_up);
-    let rca_source = source_status_json("/rca", &rca_up);
-
-    let sanitized_browser = if browser_measured {
-        browser_up
-            .payload
-            .map(|p| scrub_browser_evidence_payload(p).0)
-    } else {
-        None
     };
 
     json_api_response(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": if any_measured { "operator-service" } else { "console-v4-rust" },
+            "source": if final_any_measured { "operator-service" } else { "console-v4-rust" },
             "domain": "evidence",
             "domain_panels_count": PANELS.len(),
             "endpoint": "/api/v4/evidence/summary",
@@ -244,6 +374,7 @@ async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap)
             "measurement_state": measurement_state,
             "availability": availability,
             "upstream_url": sanitize_upstream_url(state.upstream.base_url()),
+            "db_enriched": db_enriched,
             "read_only": true,
             "append_only": true,
             "reason": reason,
@@ -255,11 +386,11 @@ async fn api_evidence_summary(State(state): State<AppState>, headers: HeaderMap)
                 "browser_evidence": browser_source,
                 "rca": rca_source
             },
-            "data": if any_measured {
+            "data": if final_any_measured {
                 json!({
-                    "audit": if audit_measured { audit_up.payload } else { None },
+                    "audit": audit_data,
                     "browser_evidence": sanitized_browser,
-                    "rca": if rca_measured { rca_up.payload } else { None }
+                    "rca": rca_data
                 })
             } else {
                 Value::Null
@@ -323,36 +454,48 @@ async fn api_evidence_audit(
 
     let auth = extract_auth(&headers);
     let path = build_forwarded_path("/audit", &pairs, &AUDIT_QUERY_KEYS);
-    let up = state.upstream.get_json(&path, auth).await;
+    let mut up = state.upstream.get_json(&path, auth).await;
 
+    let mut upstream_audit_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "audit",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "read_only": true,
-                    "append_only": true,
-                    "upstream_reachable": true,
-                    "upstream_status": up.status,
-                    "audit_integrity": audit_integrity,
-                    "integrity_verified": integrity_verified,
-                    "integrity_alert": integrity_alert,
-                    "data": payload
-                }),
-            );
+            if !integrity_alert && payload_is_empty_items_or_stub(&payload) && state.db.is_configured() {
+                upstream_audit_fallback_payload =
+                    Some((payload, audit_integrity, integrity_verified, integrity_alert));
+            } else {
+                if state.db.is_configured() {
+                    crate::repos::evidence::enrich_upstream_audit_payload(&state.db, &mut payload)
+                        .await;
+                } else {
+                    normalize_upstream_audit_payload(&mut payload);
+                }
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "audit",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "read_only": true,
+                        "append_only": true,
+                        "upstream_reachable": true,
+                        "upstream_status": up.status,
+                        "audit_integrity": audit_integrity,
+                        "integrity_verified": integrity_verified,
+                        "integrity_alert": integrity_alert,
+                        "data": payload
+                    }),
+                );
+            }
         }
     }
 
-    if !up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let search_val = find_query(&pairs, "search")
             .filter(|s| !s.trim().is_empty())
@@ -375,30 +518,65 @@ async fn api_evidence_audit(
         };
         let db_payload = crate::repos::evidence::fetch_audit_chain_filtered(&state.db, &filter).await;
         if is_db_measured(&db_payload) {
-            let audit_integrity = extract_audit_integrity(&db_payload);
-            let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "audit",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "progressive_disclosure": true,
-                    "read_only": true,
-                    "append_only": true,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "audit_integrity": audit_integrity,
-                    "integrity_verified": integrity_verified,
-                    "integrity_alert": integrity_alert,
-                    "data": db_payload
-                }),
-            );
+            let prefer_db = upstream_audit_fallback_payload
+                .as_ref()
+                .map_or(true, |(up_p, _, _, _)| {
+                    payload_has_non_empty_array(&db_payload, &["items"])
+                        || is_migrated_stub_payload(up_p)
+                });
+            if prefer_db {
+                let audit_integrity = extract_audit_integrity(&db_payload);
+                let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "audit",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "progressive_disclosure": true,
+                        "read_only": true,
+                        "append_only": true,
+                        "upstream_reachable": up.reachable,
+                        "upstream_status": up.status,
+                        "db_configured": true,
+                        "audit_integrity": audit_integrity,
+                        "integrity_verified": integrity_verified,
+                        "integrity_alert": integrity_alert,
+                        "data": db_payload
+                    }),
+                );
+            }
         }
+    }
+
+    if let Some((mut payload, audit_integrity, integrity_verified, integrity_alert)) =
+        upstream_audit_fallback_payload
+    {
+        normalize_upstream_audit_payload(&mut payload);
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "audit",
+                "endpoint": path,
+                "measurement_state": "measured",
+                "measurement_status": "measured",
+                "read_only": true,
+                "append_only": true,
+                "upstream_reachable": true,
+                "upstream_status": up.status,
+                "audit_integrity": audit_integrity,
+                "integrity_verified": integrity_verified,
+                "integrity_alert": integrity_alert,
+                "data": payload
+            }),
+        );
     }
 
     let reason = upstream_unavailable_reason(&up);
@@ -461,64 +639,118 @@ async fn api_evidence_trace(
         }
     };
 
-    let up = state.upstream.get_json(&path, auth).await;
+    let mut up = state.upstream.get_json(&path, auth).await;
+    let mut upstream_trace_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "trace",
-                    "mode": mode,
-                    "correlation_id": corr,
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "read_only": true,
-                    "upstream_reachable": true,
-                    "upstream_status": up.status,
-                    "audit_integrity": audit_integrity,
-                    "integrity_verified": integrity_verified,
-                    "integrity_alert": integrity_alert,
-                    "data": payload
-                }),
-            );
+            let lacks_trace_projection = !payload_has_non_empty_array(&payload, &["spans"]);
+            if !integrity_alert
+                && (lacks_trace_projection || payload_is_empty_trace_or_stub(&payload))
+                && state.db.is_configured()
+            {
+                upstream_trace_fallback_payload =
+                    Some((payload, audit_integrity, integrity_verified, integrity_alert));
+            } else {
+                normalize_upstream_trace_timestamps(&mut payload);
+                enrich_trace_payload_from_audit_items_if_needed(&mut payload, corr, &audit_integrity);
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "trace",
+                        "mode": mode,
+                        "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
+                            payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+                        }),
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "read_only": true,
+                        "upstream_reachable": true,
+                        "upstream_status": up.status,
+                        "audit_integrity": audit_integrity,
+                        "integrity_verified": integrity_verified,
+                        "integrity_alert": integrity_alert,
+                        "data": payload
+                    }),
+                );
+            }
         }
     }
 
-    if !up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let db_payload = crate::repos::evidence::fetch_trace(&state.db, corr, limit_val).await;
         if is_db_measured(&db_payload) {
-            let audit_integrity = extract_audit_integrity(&db_payload);
-            let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "trace",
-                    "mode": mode,
-                    "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
-                        db_payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+            let prefer_db = upstream_trace_fallback_payload
+                .as_ref()
+                .map_or(true, |(up_p, _, _, _)| {
+                    payload_has_non_empty_array(
+                        &db_payload,
+                        &["spans", "available_correlations", "items"],
+                    ) || is_migrated_stub_payload(up_p)
+                });
+            if prefer_db {
+                let audit_integrity = extract_audit_integrity(&db_payload);
+                let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "trace",
+                        "mode": mode,
+                        "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
+                            db_payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+                        }),
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "read_only": true,
+                        "upstream_reachable": up.reachable,
+                        "upstream_status": up.status,
+                        "db_configured": true,
+                        "audit_integrity": audit_integrity,
+                        "integrity_verified": integrity_verified,
+                        "integrity_alert": integrity_alert,
+                        "data": db_payload
                     }),
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "read_only": true,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "audit_integrity": audit_integrity,
-                    "integrity_verified": integrity_verified,
-                    "integrity_alert": integrity_alert,
-                    "data": db_payload
-                }),
-            );
+                );
+            }
         }
+    }
+
+    if let Some((mut payload, audit_integrity, integrity_verified, integrity_alert)) =
+        upstream_trace_fallback_payload
+    {
+        normalize_upstream_trace_timestamps(&mut payload);
+        enrich_trace_payload_from_audit_items_if_needed(&mut payload, corr, &audit_integrity);
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "trace",
+                "mode": mode,
+                "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
+                    payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+                }),
+                "endpoint": path,
+                "measurement_state": "measured",
+                "read_only": true,
+                "upstream_reachable": true,
+                "upstream_status": up.status,
+                "audit_integrity": audit_integrity,
+                "integrity_verified": integrity_verified,
+                "integrity_alert": integrity_alert,
+                "data": payload
+            }),
+        );
     }
 
     let reason = upstream_unavailable_reason(&up);
@@ -563,31 +795,36 @@ async fn api_evidence_rca(
 
     let auth = extract_auth(&headers);
     let path = build_forwarded_path("/rca", &pairs, &RCA_QUERY_KEYS);
-    let up = state.upstream.get_json(&path, auth).await;
+    let mut up = state.upstream.get_json(&path, auth).await;
 
+    let mut upstream_rca_fallback_payload: Option<Value> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload {
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "rca",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "correlation_is_not_causation": true,
-                    "abstained_supported": true,
-                    "read_only": true,
-                    "upstream_reachable": true,
-                    "upstream_status": up.status,
-                    "data": payload
-                }),
-            );
+        if let Some(payload) = up.payload.take() {
+            if payload_is_empty_rca_or_stub(&payload) && state.db.is_configured() {
+                upstream_rca_fallback_payload = Some(payload);
+            } else {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "rca",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "correlation_is_not_causation": true,
+                        "abstained_supported": true,
+                        "read_only": true,
+                        "upstream_reachable": true,
+                        "upstream_status": up.status,
+                        "data": payload
+                    }),
+                );
+            }
         }
     }
 
-    if !up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&up) && state.db.is_configured() {
         let db_payload = crate::repos::evidence::fetch_rca(
             &state.db,
             find_query(&pairs, "correlation_id"),
@@ -595,25 +832,52 @@ async fn api_evidence_rca(
         )
         .await;
         if is_db_measured(&db_payload) {
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "rca",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "correlation_is_not_causation": true,
-                    "abstained_supported": true,
-                    "read_only": true,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "data": db_payload
-                }),
-            );
+            let prefer_db = upstream_rca_fallback_payload.as_ref().map_or(true, |up_p| {
+                payload_has_non_empty_array(&db_payload, &["cases", "transitions", "recent_hypotheses"])
+                    || is_migrated_stub_payload(up_p)
+            });
+            if prefer_db {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "rca",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "correlation_is_not_causation": true,
+                        "abstained_supported": true,
+                        "read_only": true,
+                        "upstream_reachable": up.reachable,
+                        "upstream_status": up.status,
+                        "db_configured": true,
+                        "data": db_payload
+                    }),
+                );
+            }
         }
+    }
+
+    if let Some(payload) = upstream_rca_fallback_payload {
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "rca",
+                "endpoint": path,
+                "measurement_state": "measured",
+                "correlation_is_not_causation": true,
+                "abstained_supported": true,
+                "read_only": true,
+                "upstream_reachable": true,
+                "upstream_status": up.status,
+                "data": payload
+            }),
+        );
     }
 
     let reason = upstream_unavailable_reason(&up);
@@ -663,32 +927,37 @@ async fn api_evidence_browser_evidence(
 
     let auth = extract_auth(&headers);
     let path = build_forwarded_path("/browser-evidence", &pairs, &BROWSER_QUERY_KEYS);
-    let up = state.upstream.get_json(&path, auth).await;
+    let mut up = state.upstream.get_json(&path, auth).await;
 
+    let mut upstream_browser_fallback_payload: Option<(Value, usize)> = None;
     if is_measured(&up) {
-        if let Some(payload) = up.payload {
+        if let Some(payload) = up.payload.take() {
             let (scrubbed, scrubbed_count) = scrub_browser_evidence_payload(payload);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "browser-evidence",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "raw_content_exposed": false,
-                    "scrubbed_sensitive_fields": scrubbed_count,
-                    "read_only": true,
-                    "upstream_reachable": true,
-                    "upstream_status": up.status,
-                    "data": scrubbed
-                }),
-            );
+            if payload_is_empty_items_or_stub(&scrubbed) && state.db.is_configured() {
+                upstream_browser_fallback_payload = Some((scrubbed, scrubbed_count));
+            } else {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "browser-evidence",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "raw_content_exposed": false,
+                        "scrubbed_sensitive_fields": scrubbed_count,
+                        "read_only": true,
+                        "upstream_reachable": true,
+                        "upstream_status": up.status,
+                        "data": scrubbed
+                    }),
+                );
+            }
         }
     }
 
-    if !up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let db_payload = crate::repos::evidence::fetch_browser_evidence_filtered(
             &state.db,
@@ -699,26 +968,56 @@ async fn api_evidence_browser_evidence(
         )
         .await;
         if is_db_measured(&db_payload) {
-            let (scrubbed, scrubbed_count) = scrub_browser_evidence_payload(db_payload);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "browser-evidence",
-                    "endpoint": path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "raw_content_exposed": false,
-                    "scrubbed_sensitive_fields": scrubbed_count,
-                    "read_only": true,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "data": scrubbed
-                }),
-            );
+            let prefer_db = upstream_browser_fallback_payload
+                .as_ref()
+                .map_or(true, |(up_p, _)| {
+                    payload_has_non_empty_array(&db_payload, &["items"])
+                        || is_migrated_stub_payload(up_p)
+                        || up_p.get("summary").is_none()
+                });
+            if prefer_db {
+                let (scrubbed, scrubbed_count) = scrub_browser_evidence_payload(db_payload);
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "browser-evidence",
+                        "endpoint": path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "raw_content_exposed": false,
+                        "scrubbed_sensitive_fields": scrubbed_count,
+                        "read_only": true,
+                        "upstream_reachable": up.reachable,
+                        "upstream_status": up.status,
+                        "db_configured": true,
+                        "data": scrubbed
+                    }),
+                );
+            }
         }
+    }
+
+    if let Some((scrubbed, scrubbed_count)) = upstream_browser_fallback_payload {
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "browser-evidence",
+                "endpoint": path,
+                "measurement_state": "measured",
+                "raw_content_exposed": false,
+                "scrubbed_sensitive_fields": scrubbed_count,
+                "read_only": true,
+                "upstream_reachable": true,
+                "upstream_status": up.status,
+                "data": scrubbed
+            }),
+        );
     }
 
     let reason = upstream_unavailable_reason(&up);
@@ -770,26 +1069,32 @@ async fn api_evidence_conversations(
 
     let auth = extract_auth(&headers);
     let search_path = build_forwarded_path("/conversations/search", &pairs, &CONVERSATION_QUERY_KEYS);
-    let primary = state.upstream.get_json(&search_path, auth).await;
+    let mut primary = state.upstream.get_json(&search_path, auth).await;
 
+    let mut upstream_conv_fallback_payload: Option<(String, u16, Value)> = None;
     if is_measured(&primary) {
-        if let Some(payload) = primary.payload {
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "conversation-search",
-                    "endpoint": search_path,
-                    "measurement_state": "measured",
-                    "redaction_applied": true,
-                    "read_only": true,
-                    "upstream_reachable": true,
-                    "upstream_status": primary.status,
-                    "data": payload
-                }),
-            );
+        if let Some(payload) = primary.payload.take() {
+            if payload_is_empty_conversations_or_stub(&payload) && state.db.is_configured() {
+                upstream_conv_fallback_payload =
+                    Some((search_path.clone(), primary.status, payload));
+            } else {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "conversation-search",
+                        "endpoint": search_path,
+                        "measurement_state": "measured",
+                        "redaction_applied": true,
+                        "read_only": true,
+                        "upstream_reachable": true,
+                        "upstream_status": primary.status,
+                        "data": payload
+                    }),
+                );
+            }
         }
     }
 
@@ -802,30 +1107,36 @@ async fn api_evidence_conversations(
                     .get("conversation_page")
                     .cloned()
                     .unwrap_or_else(|| json!({ "has_more": false, "next_cursor": Value::Null }));
-                return json_api_response(
-                    StatusCode::OK,
-                    json!({
-                        "schema_version": SCHEMA_VERSION,
-                        "source": "operator-service",
-                        "domain": "evidence",
-                        "panel": "conversation-search",
-                        "endpoint": "/me/context",
-                        "measurement_state": "measured",
-                        "redaction_applied": true,
-                        "read_only": true,
-                        "upstream_reachable": true,
-                        "upstream_status": context_up.status,
-                        "data": {
-                            "conversations": conversations,
-                            "conversation_page": page
-                        }
-                    }),
-                );
+                let ctx_data = json!({
+                    "conversations": conversations,
+                    "conversation_page": page
+                });
+                if payload_is_empty_conversations_or_stub(&ctx_data) && state.db.is_configured() {
+                    upstream_conv_fallback_payload =
+                        Some(("/me/context".to_string(), context_up.status, ctx_data));
+                } else {
+                    return json_api_response(
+                        StatusCode::OK,
+                        json!({
+                            "schema_version": SCHEMA_VERSION,
+                            "source": "operator-service",
+                            "domain": "evidence",
+                            "panel": "conversation-search",
+                            "endpoint": "/me/context",
+                            "measurement_state": "measured",
+                            "redaction_applied": true,
+                            "read_only": true,
+                            "upstream_reachable": true,
+                            "upstream_status": context_up.status,
+                            "data": ctx_data
+                        }),
+                    );
+                }
             }
         }
     }
 
-    if !primary.reachable && !context_up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&primary) && !is_auth_denied(&context_up) && state.db.is_configured() {
         let limit_val = find_query(&pairs, "limit").and_then(|v| v.parse::<usize>().ok());
         let db_payload = crate::repos::evidence::fetch_conversations(
             &state.db,
@@ -835,24 +1146,52 @@ async fn api_evidence_conversations(
         )
         .await;
         if is_db_measured(&db_payload) {
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "conversation-search",
-                    "endpoint": search_path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "redaction_applied": true,
-                    "read_only": true,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "data": db_payload
-                }),
-            );
+            let prefer_db = upstream_conv_fallback_payload
+                .as_ref()
+                .map_or(true, |(_, _, up_p)| {
+                    payload_has_non_empty_array(&db_payload, &["items", "conversations"])
+                        || is_migrated_stub_payload(up_p)
+                });
+            if prefer_db {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "conversation-search",
+                        "endpoint": search_path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "redaction_applied": true,
+                        "read_only": true,
+                        "upstream_reachable": primary.reachable || context_up.reachable,
+                        "upstream_status": if primary.status != 0 { primary.status } else { context_up.status },
+                        "db_configured": true,
+                        "data": db_payload
+                    }),
+                );
+            }
         }
+    }
+
+    if let Some((ep, st, payload)) = upstream_conv_fallback_payload {
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "conversation-search",
+                "endpoint": ep,
+                "measurement_state": "measured",
+                "redaction_applied": true,
+                "read_only": true,
+                "upstream_reachable": true,
+                "upstream_status": st,
+                "data": payload
+            }),
+        );
     }
 
     let reason = resolve_fallback_reason(&primary, &context_up);
@@ -900,7 +1239,7 @@ async fn api_evidence_reports(
 
     let auth = extract_auth(&headers);
     let reports_path = build_forwarded_path("/reports", &pairs, &REPORT_QUERY_KEYS);
-    let (reports_up, audit_up) = tokio::join!(
+    let (mut reports_up, audit_up) = tokio::join!(
         state.upstream.get_json(&reports_path, auth),
         state.upstream.get_json("/audit?limit=1", auth),
     );
@@ -911,32 +1250,37 @@ async fn api_evidence_reports(
     };
     let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
 
+    let mut upstream_reports_fallback_payload: Option<Value> = None;
     if is_measured(&reports_up) {
-        if let Some(payload) = reports_up.payload {
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "operator-service",
-                    "domain": "evidence",
-                    "panel": "reports",
-                    "endpoint": reports_path,
-                    "measurement_state": "measured",
-                    "signature_algorithm": "SHA-256",
-                    "read_only": true,
-                    "execution_authority": false,
-                    "upstream_reachable": true,
-                    "upstream_status": reports_up.status,
-                    "audit_integrity": audit_integrity,
-                    "integrity_verified": integrity_verified,
-                    "integrity_alert": integrity_alert,
-                    "data": payload
-                }),
-            );
+        if let Some(payload) = reports_up.payload.take() {
+            if payload_is_empty_items_or_stub(&payload) && state.db.is_configured() {
+                upstream_reports_fallback_payload = Some(payload);
+            } else {
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "operator-service",
+                        "domain": "evidence",
+                        "panel": "reports",
+                        "endpoint": reports_path,
+                        "measurement_state": "measured",
+                        "signature_algorithm": "SHA-256",
+                        "read_only": true,
+                        "execution_authority": false,
+                        "upstream_reachable": true,
+                        "upstream_status": reports_up.status,
+                        "audit_integrity": audit_integrity,
+                        "integrity_verified": integrity_verified,
+                        "integrity_alert": integrity_alert,
+                        "data": payload
+                    }),
+                );
+            }
         }
     }
 
-    if !reports_up.reachable && state.db.is_configured() {
+    if !is_auth_denied(&reports_up) && state.db.is_configured() {
         let db_payload = crate::repos::evidence::fetch_reports(
             &state.db,
             find_query(&pairs, "window"),
@@ -945,30 +1289,67 @@ async fn api_evidence_reports(
         )
         .await;
         if is_db_measured(&db_payload) {
-            let db_integrity = extract_audit_integrity(&db_payload);
-            let (db_verified, db_alert) = audit_integrity_flags(&db_integrity);
-            return json_api_response(
-                StatusCode::OK,
-                json!({
-                    "schema_version": SCHEMA_VERSION,
-                    "source": "postgres-direct",
-                    "domain": "evidence",
-                    "panel": "reports",
-                    "endpoint": reports_path,
-                    "measurement_state": "measured",
-                    "measurement_status": "measured",
-                    "signature_algorithm": "SHA-256",
-                    "read_only": true,
-                    "execution_authority": false,
-                    "upstream_reachable": false,
-                    "db_configured": true,
-                    "audit_integrity": db_integrity,
-                    "integrity_verified": db_verified,
-                    "integrity_alert": db_alert,
-                    "data": db_payload
-                }),
-            );
+            let prefer_db = upstream_reports_fallback_payload
+                .as_ref()
+                .map_or(true, |up_p| {
+                    payload_has_non_empty_array(&db_payload, &["items"])
+                        || is_migrated_stub_payload(up_p)
+                });
+            if prefer_db {
+                let (effective_integrity, effective_verified, effective_alert) = if integrity_alert {
+                    (audit_integrity, integrity_verified, integrity_alert)
+                } else {
+                    let db_integrity = extract_audit_integrity(&db_payload);
+                    let (db_verified, db_alert) = audit_integrity_flags(&db_integrity);
+                    (db_integrity, db_verified, db_alert)
+                };
+                return json_api_response(
+                    StatusCode::OK,
+                    json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "source": "postgres-direct",
+                        "domain": "evidence",
+                        "panel": "reports",
+                        "endpoint": reports_path,
+                        "measurement_state": "measured",
+                        "measurement_status": "measured",
+                        "signature_algorithm": "SHA-256",
+                        "read_only": true,
+                        "execution_authority": false,
+                        "upstream_reachable": reports_up.reachable || audit_up.reachable,
+                        "upstream_status": reports_up.status,
+                        "db_configured": true,
+                        "audit_integrity": effective_integrity,
+                        "integrity_verified": effective_verified,
+                        "integrity_alert": effective_alert,
+                        "data": db_payload
+                    }),
+                );
+            }
         }
+    }
+
+    if let Some(payload) = upstream_reports_fallback_payload {
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "operator-service",
+                "domain": "evidence",
+                "panel": "reports",
+                "endpoint": reports_path,
+                "measurement_state": "measured",
+                "signature_algorithm": "SHA-256",
+                "read_only": true,
+                "execution_authority": false,
+                "upstream_reachable": true,
+                "upstream_status": reports_up.status,
+                "audit_integrity": audit_integrity,
+                "integrity_verified": integrity_verified,
+                "integrity_alert": integrity_alert,
+                "data": payload
+            }),
+        );
     }
 
     let reason = upstream_unavailable_reason(&reports_up);
@@ -1040,6 +1421,151 @@ fn is_measured(up: &UpstreamOutcome) -> bool {
 
 fn is_db_measured(val: &Value) -> bool {
     val.get("measurement_status").and_then(Value::as_str) == Some("measured")
+}
+
+fn is_auth_denied(up: &UpstreamOutcome) -> bool {
+    up.reachable && matches!(up.status, 401 | 403)
+}
+
+fn is_migrated_stub_payload(payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return false;
+    };
+    obj.contains_key("handler")
+        && !obj.contains_key("items")
+        && !obj.contains_key("cases")
+        && !obj.contains_key("case_id")
+        && !obj.contains_key("spans")
+        && !obj.contains_key("conversations")
+}
+
+fn payload_has_non_empty_array(payload: &Value, keys: &[&str]) -> bool {
+    keys.iter().any(|key| {
+        payload
+            .get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|arr| !arr.is_empty())
+    })
+}
+
+fn payload_is_empty_items_or_stub(payload: &Value) -> bool {
+    if is_migrated_stub_payload(payload) {
+        return true;
+    }
+    match payload.get("items") {
+        Some(Value::Array(arr)) => arr.is_empty(),
+        Some(Value::Null) => true,
+        _ => false,
+    }
+}
+
+fn payload_is_empty_rca_or_stub(payload: &Value) -> bool {
+    if is_migrated_stub_payload(payload) {
+        return true;
+    }
+    if payload
+        .get("case_id")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return false;
+    }
+    if payload.get("items").is_some() || payload.get("cases").is_some() {
+        return !payload_has_non_empty_array(payload, &["cases", "items"]);
+    }
+    false
+}
+
+fn payload_is_empty_trace_or_stub(payload: &Value) -> bool {
+    if is_migrated_stub_payload(payload) {
+        return true;
+    }
+    if payload.get("spans").is_some() || payload.get("items").is_some() {
+        return !payload_has_non_empty_array(payload, &["spans", "items"]);
+    }
+    false
+}
+
+fn payload_is_empty_conversations_or_stub(payload: &Value) -> bool {
+    if is_migrated_stub_payload(payload) {
+        return true;
+    }
+    if payload.get("items").is_some() || payload.get("conversations").is_some() {
+        return !payload_has_non_empty_array(payload, &["items", "conversations"]);
+    }
+    false
+}
+
+fn normalize_upstream_audit_payload(payload: &mut Value) {
+    if let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                crate::repos::evidence::normalize_and_humanize_audit_item(obj);
+            }
+        }
+    }
+}
+
+fn normalize_timestamp_aliases(obj: &mut serde_json::Map<String, Value>) {
+    let ts = ["recorded_at", "timestamp", "occurred_at", "created_at", "event_time"]
+        .iter()
+        .find_map(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        });
+    if let Some(ts_val) = ts {
+        for alias in ["recorded_at", "timestamp", "created_at"] {
+            let missing = obj
+                .get(alias)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
+            if missing {
+                obj.insert(alias.to_string(), Value::String(ts_val.clone()));
+            }
+        }
+    }
+}
+
+fn normalize_upstream_trace_timestamps(payload: &mut Value) {
+    for array_key in ["spans", "items"] {
+        if let Some(arr) = payload.get_mut(array_key).and_then(Value::as_array_mut) {
+            for item in arr.iter_mut() {
+                if let Some(obj) = item.as_object_mut() {
+                    normalize_timestamp_aliases(obj);
+                }
+            }
+        }
+    }
+}
+
+fn enrich_trace_payload_from_audit_items_if_needed(
+    payload: &mut Value,
+    requested_corr: Option<&str>,
+    integrity: &Value,
+) {
+    if payload_has_non_empty_array(payload, &["spans"]) {
+        return;
+    }
+    let Some(items) = payload
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+        .cloned()
+    else {
+        return;
+    };
+    let synthesized =
+        crate::repos::evidence::build_trace_from_audit_items(&items, requested_corr, integrity);
+    if let (Some(dst), Some(src)) = (payload.as_object_mut(), synthesized.as_object()) {
+        for (k, v) in src {
+            dst.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
 }
 
 fn source_status_json(endpoint: &str, up: &UpstreamOutcome) -> Value {
@@ -1467,7 +1993,7 @@ mod tests {
         assert_eq!(cat, "approval");
         assert_eq!(
             title,
-            "가상 머신 필수 environment 태그 기준 — 필수 태그 자동 추가 승인 요청"
+            "가상 머신 필수 environment 태그 기준: 필수 태그 자동 추가 승인 요청"
         );
         assert!(summary.contains("fdai-ci-worker-docker-02eab480"));
         assert!(!summary.contains("구독 전체"));
@@ -1498,7 +2024,7 @@ mod tests {
         );
         assert_eq!(
             gate_title,
-            "가상 머신 필수 environment 태그 기준 — 위험 평가 결과 사람 승인 필요"
+            "가상 머신 필수 environment 태그 기준: 위험 평가 결과 담당자 승인 필요"
         );
         assert!(gate_summary.contains("fdai-ci-worker-docker-02eab480"));
         assert!(gate_summary.contains("필수 태그 자동 추가"));
@@ -1522,7 +2048,7 @@ mod tests {
         assert!(html.contains("\"/operations/incidents\""));
         assert!(html.contains("data-ut-title"));
         assert!(html.contains("/api/v4/evidence/audit"));
-        assert!(TEMPLATE.contains("<title>FDAI 운영 콘솔 — 감사 · 이력</title>"));
+        assert!(TEMPLATE.contains("<title>FDAI 운영 콘솔 · 감사 · 이력</title>"));
         assert!(!TEMPLATE.contains("공유 디자인 시스템(fdai-console-shared.css)"));
         assert!(!TEMPLATE.contains("innerHTML"), "evidence.html must not use innerHTML");
         assert!(TEMPLATE.contains("fdaiV4Humanize"), "evidence.html must use fdaiV4Humanize");
@@ -1540,7 +2066,7 @@ mod tests {
         assert!(TEMPLATE.contains("evRepDecisions"), "evidence.html must include executive decisions table");
         assert!(TEMPLATE.contains("evRepCharts"), "evidence.html must include visual analytics charts");
         assert!(TEMPLATE.contains("evRepBlindSpots"), "evidence.html must include honest blind spots section");
-        assert!(TEMPLATE.contains("콘텐츠 무결성 해시 (SHA-256)"));
+        assert!(TEMPLATE.contains("문서 위변조 확인 코드 (SHA-256)"));
         assert!(!TEMPLATE.contains("PDF 서명 다운로드"), "avoid overstating unsigned PDF as signed");
         assert!(!TEMPLATE.contains("created.slice(11, 19)"), "must not slice raw UTC clock strings");
         assert!(!TEMPLATE.contains("created.slice(11, 16)"), "must not slice raw UTC short clock strings");
@@ -1999,6 +2525,444 @@ mod tests {
         assert!(!rep_serialized.contains("prod-data-platform"));
         assert!(!rep_serialized.contains("sec-shared-hub"));
 
+        // 8. Audit server-side agent filter (Korean alias + raw actor)
+        let (st_ag, b_ag) =
+            fetch_body(&app, "/api/v4/evidence/audit?limit=10&agent=Odin").await?;
+        assert_eq!(st_ag, StatusCode::OK);
+        let aud_ag: Value = serde_json::from_slice(&b_ag)?;
+        assert_eq!(aud_ag.get("measurement_status"), Some(&json!("measured")));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
+        // 1. RCA incident text humanization converts raw English/resource prefixes cleanly
+        let ko_restart = crate::repos::evidence::humanize_incident_text_ko(
+            "Elevated container restart rate on resource:compute/vm/prod-worker-01",
+        );
+        assert!(ko_restart.contains("컨테이너 재시작"), "got: {ko_restart}");
+        assert!(!ko_restart.contains("resource:"), "raw prefix leaked: {ko_restart}");
+
+        let ko_drift = crate::repos::evidence::humanize_incident_text_ko(
+            "Configuration baseline drift reconciled on resource:compute/vm/vm-02",
+        );
+        assert!(ko_drift.contains("기준선 편차"), "got: {ko_drift}");
+        assert!(!ko_drift.contains("resource:"), "raw prefix leaked: {ko_drift}");
+
+        // 2. Template uses shared Calm Slate primitives & zero innerHTML / zero colored rails
+        assert!(!TEMPLATE.contains(".innerHTML"), "innerHTML must remain 0");
+        assert!(TEMPLATE.contains("aud-table-wrap cs-table-sticky"), "audit sticky table class missing");
+        assert!(TEMPLATE.contains("id=\"evAuditBackdrop\""), "audit drawer backdrop missing");
+        assert!(TEMPLATE.contains("id=\"evAuditDiffSection\""), "audit conditional diff section missing");
+        assert!(TEMPLATE.contains("ev-lifecycle-bar cs-stepper"), "trace shared cs-stepper missing");
+        assert!(TEMPLATE.contains("id=\"evTraceLookupReset\""), "trace lookup reset button missing");
+        assert!(TEMPLATE.contains("viewBox: \"0 0 760 204\""), "RCA expanded 760x204 non-overlapping SVG viewBox missing");
+        assert!(TEMPLATE.contains("details.drawer-tech-details:not([open]) > :not(summary)"), "closed details overlap guard missing");
+        assert!(TEMPLATE.contains("ev-wf-label-copy"), "trace 2-line non-clipping waterfall label missing");
+        assert!(TEMPLATE.contains("cs-status-inline"), "audit badge-diet shared .cs-status-inline missing");
+        assert!(TEMPLATE.contains("cs-subpanel"), "flattened shared .cs-subpanel missing");
+        assert!(TEMPLATE.contains("limit=25"), "audit 25-row initial DOM diet limit missing");
+        assert!(TEMPLATE.contains("id=\"evAuditExportMenu\""), "audit grouped export action menu missing");
+        assert!(TEMPLATE.contains("id=\"evTraceShareMenu\""), "trace grouped share action menu missing");
+        assert!(TEMPLATE.contains("id=\"evAuditLeadSummary\""), "audit 3-second lead summary missing");
+        assert!(TEMPLATE.contains(".aud-table-wrap.cs-table-sticky"), "audit pager non-overlap override missing");
+        assert!(TEMPLATE.contains("function hzClean("), "cleanParens helper missing");
+        assert!(TEMPLATE.contains("function hzShortSub("), "shortSubscription helper missing");
+        assert!(TEMPLATE.contains("function hzShortResId("), "shortResourceId helper missing");
+        assert!(TEMPLATE.contains("new AbortController()"), "Wave 4 AbortController fetch cancellation missing");
+        assert!(TEMPLATE.contains("bindAuditTableDelegation"), "Wave 4 audit table event delegation missing");
+        assert!(TEMPLATE.contains("document.hidden"), "Wave 4 background tab power-save guard missing");
+        assert!(TEMPLATE.contains("visibilitychange"), "Wave 4 visibilitychange resume listener missing");
+        assert!(TEMPLATE.contains("function debounce("), "Wave 4 unified 250ms debounce helper missing");
+        assert!(TEMPLATE.contains("{ passive: true }"), "Wave 4 passive resize listener missing");
+        assert!(TEMPLATE.contains("id=\"evAuditSeverity\""), "Wave 5 audit severity composite filter missing");
+        assert!(TEMPLATE.contains("data-sort-key=\"time\""), "Wave 5 audit sortable table header missing");
+        assert!(TEMPLATE.contains("id=\"evRepTableEl\""), "Wave 5 reports sortable table missing");
+        assert!(TEMPLATE.contains("id=\"evTraceLookupHint\""), "Wave 5 trace inline validation hint missing");
+        assert!(TEMPLATE.contains("function flashButtonFeedback("), "Wave 5 copy/export micro-feedback missing");
+        assert!(TEMPLATE.contains("function saveEvidenceUiPrefs("), "Wave 5 sessionStorage preference persistence missing");
+        assert!(TEMPLATE.contains("panelReqGen"), "Wave 5 per-panel monotonic race guard missing");
+        assert!(TEMPLATE.contains("cs-dr-section"), "Wave 6 5-block drawer structure missing");
+        assert!(TEMPLATE.contains("id=\"evAuditOpenHil\""), "Wave 6 audit->hil-queue cross journey missing");
+        assert!(TEMPLATE.contains("id=\"evAuditOpenIncident\""), "Wave 6 audit->incidents cross journey missing");
+        assert!(TEMPLATE.contains("id=\"evRepCrossLinks\""), "Wave 6 reports cross journey links missing");
+        assert!(TEMPLATE.contains("buildEvidenceChatContextPrompt"), "Wave 6 AI chat context injection missing");
+        assert!(TEMPLATE.contains("closeAuditDrawerAndClearUrl"), "Wave 6 unified drawer close + URL cleanup missing");
+        assert!(TEMPLATE.contains("ev-wf-legend"), "Wave 7 waterfall legend missing");
+        assert!(TEMPLATE.contains("id=\"evAuditRatioBar\""), "Wave 7 audit ratio visualization bar missing");
+        assert!(TEMPLATE.contains("cs-track-unmeasured"), "Wave 7 unmeasured track visualization missing");
+        assert!(TEMPLATE.contains("evUnmeasuredHatch"), "Wave 7 SVG unmeasured hatch pattern missing");
+        assert!(TEMPLATE.contains("handleReportChartBarActivate"), "Wave 7 report chart click linkage missing");
+        assert!(TEMPLATE.contains("shape-rendering: geometricPrecision"), "Wave 7 crisp SVG rendering missing");
+        assert!(TEMPLATE.contains("id=\"evAuditRefreshBtn\""), "Wave 8 manual audit refresh button missing");
+        assert!(TEMPLATE.contains("function makeEmptyStateCard("), "Wave 8 unified .cs-empty-state builder missing");
+        assert!(TEMPLATE.contains("function setPanelBusy("), "Wave 8 aria-busy loading feedback helper missing");
+        assert!(TEMPLATE.contains("function switchToSamplePreview("), "Wave 8 1-click sample preview helper missing");
+        assert!(TEMPLATE.contains("function resetAllEvidenceFiltersForModeSwitch("), "Wave 8 Live/Sample mode isolation reset missing");
+        assert!(TEMPLATE.contains(":root[data-theme=\"dark\"] .ev-toast"), "Wave 9 dark mode polish missing");
+        assert!(TEMPLATE.contains(":root[data-reduced-motion=\"true\"]"), "Wave 9 data-reduced-motion support missing");
+        assert!(TEMPLATE.contains("prefers-reduced-motion: reduce"), "Wave 9 OS reduced-motion media query missing");
+        assert!(TEMPLATE.contains("@media (max-width: 1320px)"), "Wave 9 1280px laptop responsive rules missing");
+        assert!(TEMPLATE.contains("display: table-header-group"), "Wave 9 reports print table header repeat missing");
+        assert!(TEMPLATE.contains("function prefersReducedMotion("), "Wave 9 JS reduced-motion helper missing");
+        assert!(TEMPLATE.contains("id=\"evBeEmptyUnified\""), "browser-evidence unified .cs-empty-state missing");
+
+        // 2c. Subscription UUID scope shortening removes raw scope UUIDs from primary labels
+        let short_sub = crate::repos::evidence::short_scope_label_ko("scope-660b8681-4f3b-4d02-a1b2-998877665544");
+        assert!(short_sub.starts_with("구독 660b86"), "got: {short_sub}");
+        assert!(!short_sub.contains("scope-"), "raw scope- prefix leaked: {short_sub}");
+        assert!(TEMPLATE.contains("id=\"evBeReset\""), "browser-evidence always-available reset button missing");
+        assert!(TEMPLATE.contains("id=\"evConvIncidentTitle\""), "conversation-search honest incident/delivery title missing");
+        assert!(TEMPLATE.contains("class=\"cs-action-menu\" id=\"evRepExportMenu\""), "reports shared .cs-action-menu missing");
+        assert!(TEMPLATE.contains("id=\"evRepMetricsCard\""), "reports duplicate-suppression metrics card id missing");
+        assert!(TEMPLATE.contains("id=\"evRepSearchClear\""), "reports search clear button missing");
+
+        // 2b. Trace correlation/step humanization removes raw IDs/machine step names
+        let corr_ko = crate::repos::evidence::humanize_trace_corr_ko("corr-arch-review-002");
+        assert!(corr_ko.contains("아키텍처 검토"), "got: {corr_ko}");
+        assert!(!corr_ko.contains("corr-"), "raw corr- prefix leaked: {corr_ko}");
+        let step_ko = crate::repos::evidence::humanize_step_id_ko("production_deploy_approval");
+        assert_eq!(step_ko, "운영 배포 승인");
+
+        // 3. Audit ?agent= API query validation passes through cleanly
+        let app = build_router(test_state("http://127.0.0.1:1".to_string()));
+        let (st, bytes) = fetch_body(&app, "/api/v4/evidence/audit?agent=Heimdall&limit=10").await?;
+        assert_eq!(st, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body.get("domain"), Some(&json!("evidence")));
+        Ok(())
+    }
+
+    #[test]
+    fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
+        // R093: Zero XSS sinks anywhere in evidence.html
+        for forbidden_xss in [
+            ".innerHTML",
+            ".outerHTML",
+            "insertAdjacentHTML",
+            "document.write(",
+            "eval(",
+            "new Function(",
+            "javascript:",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden_xss),
+                "forbidden XSS sink found in evidence.html: {forbidden_xss}"
+            );
+        }
+
+        // R096 & R099: Zero broken href="#", zero 404 icons, zero dead code
+        for forbidden_dead in [
+            "href=\"#\"",
+            "network-interfaces.svg",
+            "ev-status-inline",
+            "beSearchTimer",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden_dead),
+                "broken link/icon or dead code found in evidence.html: {forbidden_dead}"
+            );
+        }
+
+        // R097: Zero sub-12px screen font sizes
+        for forbidden_small_font in ["font-size: 10.5px", "font-size: 11px", "font-size: 11.5px"] {
+            assert!(
+                !TEMPLATE.contains(forbidden_small_font),
+                "sub-12px typography found in evidence.html: {forbidden_small_font}"
+            );
+        }
+
+        // R091-R094: Interactive manual sync badge, reduced-motion shimmer guard, read-only boundary
+        assert!(TEMPLATE.contains("triggerManualSync"));
+        assert!(TEMPLATE.contains("if (prefersReducedMotion()) return;"));
+        assert!(TEMPLATE.contains("없음 (읽기 전용 조회만 표시)"));
+        assert!(TEMPLATE.contains("추가 전용 무결성 원장 기반"));
+
+        // Gartner Editorial PDF contract: zero "경영진" in markup, zero rounded boxes in PDF generator, FDAI brand cover
+        let markup_only = TEMPLATE.split("<script>").next().unwrap_or("");
+        assert!(!markup_only.contains("경영진"), "evidence.html markup must not contain '경영진'");
+        assert!(!TEMPLATE.contains("경영진 핵심 결론"), "PDF must not use '경영진 핵심 결론'");
+        assert!(!TEMPLATE.contains("경영진 의사결정"), "PDF must not use '경영진 의사결정'");
+        assert!(!TEMPLATE.contains("경영진 보고서"), "PDF footer must not use '경영진 보고서'");
+        assert!(!TEMPLATE.contains("drawRoundRect"), "editorial PDF must not draw rounded boxes");
+        assert!(TEMPLATE.contains("renderEditorialCoverPage"), "FDAI brand full-bleed cover page missing");
+        assert!(TEMPLATE.contains("/brand/fdai-logo.png"), "FDAI brand logo loader missing");
+
+        // Canonical deep-link & query-filter contract across all 6 evidence panels
+        assert!(!TEMPLATE.contains("#tab="), "legacy #tab= hash links must be normalized to canonical paths");
+        assert!(TEMPLATE.contains("function applyUrlQueryFiltersForPanel("), "URL query filter applier missing");
+        assert!(TEMPLATE.contains("function setPanelDeepLinkNotice("), "deep-link honest notice banner helper missing");
+        assert!(TEMPLATE.contains("\"aria-selected\": String("), "canonical aria-selected state missing");
+        assert!(TEMPLATE.contains("is-active is-selected"), "canonical is-selected state missing on workbench items");
+
+        // Component-First code highlighting, shared chat handoff, and 2-tier full-width headers
+        assert!(TEMPLATE.contains("window.fdaiCodeHighlight"), "shared window.fdaiCodeHighlight integration missing");
+        assert!(TEMPLATE.contains("window.fdaiOpenChatWithPrompt"), "shared window.fdaiOpenChatWithPrompt integration missing");
+        assert!(TEMPLATE.contains("function createHighlightedCodeBlock("), "evidence code block wrapper missing");
+        assert!(TEMPLATE.contains("aud-drawer-head-top"), "2-tier full-width audit drawer header missing");
+
+        // Gartner 28-item Editorial PDF contract: 300 DPI, monochrome double rules, honest ratio-only meters, PDF outlines
+        assert!(TEMPLATE.contains("var SCALE = 2;"), "300 DPI 2x PDF canvas scale missing");
+        assert!(TEMPLATE.contains("function drawDoubleRule("), "monochrome double editorial rule helper missing");
+        assert!(TEMPLATE.contains("function drawTrackedText("), "editorial tracked kicker typography helper missing");
+        assert!(TEMPLATE.contains("function fmtPdfDateTime("), "full-year PDF timestamp formatter missing");
+        assert!(TEMPLATE.contains("function extractScorecardRatio("), "honest ratio-only scorecard extractor missing");
+        assert!(TEMPLATE.contains("function sortEditorialDecisions("), "priority-sorted decisions helper missing");
+        assert!(TEMPLATE.contains("function humanizePdfAgentOwner("), "agent role humanization helper missing");
+        assert!(TEMPLATE.contains("/Type /Outlines"), "clickable PDF bookmarks/outlines missing");
+        assert!(!TEMPLATE.contains("sc.tone === \"sec\" ? 0.76"), "hardcoded decorative scorecard ratio must be removed");
+        assert!(TEMPLATE.contains("function pickEventTimestamp("), "recorded_at/timestamp multi-alias extractor missing");
+        assert!(TEMPLATE.contains("#evAuditDrawer.aud-drawer:not(.is-open)"), "closed audit drawer overflow guard missing");
+        assert!(TEMPLATE.contains("width:160px"), "audit authority column non-overlap width missing");
+    }
+
+    #[tokio::test]
+    async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> TestResult {
+        let mut norm_audit = json!({
+            "items": [{
+                "seq": 9001,
+                "actor": "fdai.core.control_loop",
+                "action_kind": "control_loop.abstain",
+                "mode": "shadow",
+                "recorded_at": "2026-11-25T10:34:55.115384Z",
+                "entry": { "resource_id": "/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm-prod-01" }
+            }]
+        });
+        normalize_upstream_audit_payload(&mut norm_audit);
+        assert_eq!(
+            norm_audit.pointer("/items/0/timestamp"),
+            Some(&json!("2026-11-25T10:34:55.115384Z"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/created_at"),
+            Some(&json!("2026-11-25T10:34:55.115384Z"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/resource_name"),
+            Some(&json!("vm-prod-01"))
+        );
+        assert_eq!(
+            norm_audit.pointer("/items/0/mode_label_ko"),
+            Some(&json!("감시 전용"))
+        );
+        assert!(
+            norm_audit
+                .pointer("/items/0/title_ko")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        );
+
+        assert!(payload_is_empty_items_or_stub(&json!({ "items": [] })));
+        assert!(payload_is_empty_items_or_stub(&json!({ "handler": "get_browser_evidence", "byte_cap": "0" })));
+        assert!(!payload_is_empty_items_or_stub(&json!({ "items": [{ "id": "art-1" }] })));
+        assert!(payload_is_empty_rca_or_stub(&json!({ "cases": [] })));
+        assert!(!payload_is_empty_rca_or_stub(&json!({ "case_id": "RCA-2026-441", "status": "grounded" })));
+        assert!(is_auth_denied(&UpstreamOutcome {
+            reachable: true,
+            status: 401,
+            payload: None,
+        }));
+        assert!(!is_auth_denied(&UpstreamOutcome {
+            reachable: true,
+            status: 503,
+            payload: None,
+        }));
+
+        let mock_upstream = Router::new()
+            .route(
+                "/rca",
+                get(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({ "error": "projection unavailable" })),
+                    )
+                }),
+            )
+            .route(
+                "/reports",
+                get(|| async {
+                    (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({ "error": "not found" })),
+                    )
+                }),
+            )
+            .route(
+                "/browser-evidence",
+                get(|| async { Json(json!({ "items": [], "next_cursor": null })) }),
+            )
+            .route(
+                "/audit",
+                get(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({ "error": "unavailable" })),
+                    )
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_upstream).await;
+        });
+
+        // 1. Without DB configured, 503/404 preserve not-measured and empty items stay honest.
+        let no_db_app = build_router(test_state(format!("http://{addr}")));
+
+        let (rca_st, rca_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/rca").await?;
+        assert_eq!(rca_st, StatusCode::OK);
+        let rca_no_db: Value = serde_json::from_slice(&rca_bytes)?;
+        assert_eq!(rca_no_db.get("measurement_state"), Some(&json!("not-measured")));
+        assert_eq!(rca_no_db.get("upstream_reachable"), Some(&json!(true)));
+        assert_eq!(rca_no_db.get("upstream_status"), Some(&json!(503)));
+
+        let (rep_st, rep_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/reports?window=7d").await?;
+        assert_eq!(rep_st, StatusCode::OK);
+        let rep_no_db: Value = serde_json::from_slice(&rep_bytes)?;
+        assert_eq!(rep_no_db.get("measurement_state"), Some(&json!("not-measured")));
+        assert_eq!(rep_no_db.get("upstream_reachable"), Some(&json!(true)));
+        assert_eq!(rep_no_db.get("upstream_status"), Some(&json!(404)));
+
+        let (be_st, be_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/browser-evidence").await?;
+        assert_eq!(be_st, StatusCode::OK);
+        let be_no_db: Value = serde_json::from_slice(&be_bytes)?;
+        assert_eq!(be_no_db.get("source"), Some(&json!("operator-service")));
+        assert_eq!(be_no_db.pointer("/data/items"), Some(&json!([])));
+
+        // 2. With local DB configured, 503/404 and empty browser-evidence automatically fall back to postgres-direct.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let db_state = AppState::from_repo_root_with_local_db(root, format!("http://{addr}"));
+        if db_state.db.is_configured() {
+            let db_app = build_router(db_state);
+
+            let (rca_db_st, rca_db_bytes) = fetch_body(&db_app, "/api/v4/evidence/rca").await?;
+            assert_eq!(rca_db_st, StatusCode::OK);
+            let rca_db: Value = serde_json::from_slice(&rca_db_bytes)?;
+            if rca_db.get("source") == Some(&json!("postgres-direct")) {
+                assert_eq!(rca_db.get("measurement_state"), Some(&json!("measured")));
+                assert_eq!(rca_db.get("upstream_reachable"), Some(&json!(true)));
+                assert_eq!(rca_db.get("upstream_status"), Some(&json!(503)));
+                assert!(rca_db.pointer("/data/cases").and_then(Value::as_array).is_some());
+
+                let (rep_db_st, rep_db_bytes) =
+                    fetch_body(&db_app, "/api/v4/evidence/reports?window=7d").await?;
+                assert_eq!(rep_db_st, StatusCode::OK);
+                let rep_db: Value = serde_json::from_slice(&rep_db_bytes)?;
+                assert_eq!(rep_db.get("source"), Some(&json!("postgres-direct")));
+                assert_eq!(rep_db.get("measurement_state"), Some(&json!("measured")));
+                assert_eq!(rep_db.get("upstream_reachable"), Some(&json!(true)));
+                assert_eq!(rep_db.get("upstream_status"), Some(&json!(404)));
+                let rep_items = rep_db
+                    .pointer("/data/items")
+                    .and_then(Value::as_array)
+                    .ok_or("missing fallback report items")?;
+                assert!(!rep_items.is_empty());
+
+                let (be_db_st, be_db_bytes) =
+                    fetch_body(&db_app, "/api/v4/evidence/browser-evidence").await?;
+                assert_eq!(be_db_st, StatusCode::OK);
+                let be_db: Value = serde_json::from_slice(&be_db_bytes)?;
+                assert_eq!(be_db.get("source"), Some(&json!("postgres-direct")));
+                assert_eq!(be_db.get("measurement_state"), Some(&json!("measured")));
+                assert_eq!(be_db.get("upstream_reachable"), Some(&json!(true)));
+                assert_eq!(be_db.get("upstream_status"), Some(&json!(200)));
+                assert!(be_db.pointer("/data/items").and_then(Value::as_array).is_some());
+                assert!(be_db.pointer("/data/summary").and_then(Value::as_object).is_some());
+            }
+        }
+
+        server_handle.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn evidence_trace_discovery_synthesizes_spans_from_audit_items_and_uses_db_when_configured() -> TestResult {
+        let mock_upstream = Router::new().route(
+            "/audit",
+            get(|| async {
+                Json(json!({
+                    "items": [
+                        {
+                            "seq": 5001,
+                            "correlation_id": "corr-trace-synth-1",
+                            "actor": "fdai.pantheon.forseti",
+                            "action_kind": "risk_gate.unified",
+                            "mode": "shadow",
+                            "recorded_at": "2026-11-29T01:00:00Z",
+                            "entry": { "rule_id": "compute.vm.environment-tag.required", "decision": "hil" }
+                        },
+                        {
+                            "seq": 5002,
+                            "correlation_id": "corr-trace-synth-1",
+                            "actor": "fdai.core.hil_resume",
+                            "action_kind": "hil.requested",
+                            "mode": "enforce",
+                            "recorded_at": "2026-11-29T01:00:05Z",
+                            "entry": { "rule_id": "compute.vm.environment-tag.required" }
+                        }
+                    ],
+                    "next_cursor": null,
+                    "summary": {
+                        "integrity": { "status": "verified", "current_link_gap_count": 0 }
+                    }
+                }))
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_upstream).await;
+        });
+
+        // Without DB configured, /api/v4/evidence/trace still synthesizes spans, available_correlations & honest 6-stage lifecycle
+        let no_db_app = build_router(test_state(format!("http://{addr}")));
+        let (st, bytes) = fetch_body(&no_db_app, "/api/v4/evidence/trace").await?;
+        assert_eq!(st, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body.get("measurement_state"), Some(&json!("measured")));
+        assert_eq!(body.get("correlation_id"), Some(&json!("corr-trace-synth-1")));
+        let spans = body
+            .pointer("/data/spans")
+            .and_then(Value::as_array)
+            .ok_or("missing synthesized spans")?;
+        assert_eq!(spans.len(), 2);
+        let avail = body
+            .pointer("/data/available_correlations")
+            .and_then(Value::as_array)
+            .ok_or("missing synthesized available_correlations")?;
+        assert_eq!(avail.len(), 1);
+        let lifecycle = body
+            .pointer("/data/lifecycle_summary")
+            .and_then(Value::as_array)
+            .ok_or("missing honest 6-stage lifecycle_summary")?;
+        assert_eq!(lifecycle.len(), 6);
+        assert_eq!(lifecycle[4].get("state"), Some(&json!("미수행")));
+
+        // With local DB configured, /api/v4/evidence/trace enriches from repos::evidence::fetch_trace (postgres-direct)
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let db_state = AppState::from_repo_root_with_local_db(root, format!("http://{addr}"));
+        if db_state.db.is_configured() {
+            let db_app = build_router(db_state);
+            let (db_st, db_bytes) = fetch_body(&db_app, "/api/v4/evidence/trace").await?;
+            assert_eq!(db_st, StatusCode::OK);
+            let db_body: Value = serde_json::from_slice(&db_bytes)?;
+            if db_body.get("source") == Some(&json!("postgres-direct")) {
+                assert!(db_body.pointer("/data/spans").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+                assert!(db_body.pointer("/data/available_correlations").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+                assert_eq!(db_body.pointer("/data/lifecycle_summary").and_then(Value::as_array).map(Vec::len), Some(6));
+            }
+        }
+
+        server_handle.abort();
         Ok(())
     }
 }

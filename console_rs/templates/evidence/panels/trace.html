@@ -1,0 +1,117 @@
+<section class="panel-view" data-panel-id="trace" data-hub-root="trace" data-panel-title="실행 추적" data-panel-summary="하나의 운영 사건이 감지·관측·정책 평가·승인·실행·독립 검증·운영 이력까지 거친 단계별 흐름을 시간순으로 확인합니다" hidden>
+  <div class="stat-strip" aria-label="실행 추적 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="실행 추적 · 추적 사건" data-drawer-meta="실제 운영 데이터 조회" data-drawer-facts="상태|데이터 불러오는 중" data-drawer-body="하나의 장애나 요청에서 발생한 관측·정책 평가·승인·실행·검증 기록을 공통 사건 추적 번호로 묶어 보여줍니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">추적 사건</span>
+      <span class="stat-pill-v" id="evTraceStatCount">-</span>
+    </button>
+    <button type="button" class="stat-pill" data-drawer-title="실행 추적 · 선택 사건 소요 시간" data-drawer-meta="실시간 워터폴 측정" data-drawer-facts="상태|데이터 불러오는 중" data-drawer-body="각 담당 에이전트가 처리한 시작 경과와 구간별 소요 시간을 기록합니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">선택 추적 소요</span>
+      <span class="stat-pill-v" id="evTraceStatDuration">-</span>
+    </button>
+    <button type="button" class="stat-pill" data-drawer-title="실행 추적 · 기록 무결성 및 권한 경계" data-drawer-meta="감지 → 정책 → 승인 → 실행 → 독립 검증 → 이력" data-drawer-facts="상태|데이터 불러오는 중;권한 경계|조회 전용 (재실행·변조 불가)" data-drawer-body="모든 단계가 어떤 관측·규칙·승인을 거쳐 기록되었는지 끝까지 추적하며 콘솔에서 직접 재실행할 수 없습니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">기록 무결성 · 연결</span>
+      <span class="stat-pill-v" id="evTraceStatComplete">-</span>
+    </button>
+  </div>
+
+  <section class="waterfall-wb" id="evTraceWb" aria-label="분산 실행 워터폴 및 단계별 판단 흐름 워크벤치">
+    <div class="ev-trace-controls">
+      <div class="ev-trace-select-group">
+        <label for="evTraceSelector" class="cell-muted" style="font-size:12.5px;font-weight:600;white-space:nowrap">사건 선택</label>
+        <select class="cs-select" id="evTraceSelector" aria-label="사건 추적 번호 선택">
+          <option value="">추적 사건 불러오는 중...</option>
+        </select>
+        <input type="text" class="cs-input" id="evTraceLookupInput" placeholder="사건 추적 ID로 찾기" aria-label="사건 추적 번호 직접 조회" aria-describedby="evTraceLookupHint" style="width:170px;height:32px;font-size:12.5px">
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupBtn" aria-label="입력한 사건 추적 번호 조회" data-ut-title="사건 추적 ID 직접 조회" data-ut-body="입력한 correlation_id의 워크플로 및 운영 이력 단계를 실시간 조회합니다. (읽기 전용)" data-ut-tone="auto">조회</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="evTraceLookupReset" aria-label="최근 실행 추적 목록으로 복귀" data-ut-title="최근 실행 추적 목록 복귀" data-ut-body="직접 조회를 해제하고 최근 실행 추적 사건 목록으로 돌아갑니다." data-ut-tone="neutral" hidden>최근 목록</button>
+      </div>
+      <div class="ev-trace-actions">
+        <span class="cs-badge tone-neutral" id="evTraceModeBadge"><span class="cs-dot"></span>데이터 불러오는 중</span>
+        <div class="cs-action-menu" id="evTraceShareMenu">
+          <button type="button" class="cs-btn cs-btn-sm" id="evTraceShareMenuBtn" aria-label="실행 추적 링크 및 ID 복사 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evTraceShareMenuPop" data-ut-title="실행 추적 링크 · ID 복사" data-ut-body="현재 선택된 실행 추적의 고유 URL 또는 correlation_id를 클립보드에 복사합니다." data-ut-tone="neutral">복사 · 공유 ▾</button>
+          <div class="cs-action-menu-pop" id="evTraceShareMenuPop" role="menu" aria-label="실행 추적 복사 옵션" hidden>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyLink">추적 고유 링크 복사</button>
+            <button type="button" class="cs-action-menu-item" role="menuitem" id="evTraceCopyId">사건 추적 ID 복사</button>
+          </div>
+        </div>
+      </div>
+      <span class="ev-inline-hint" id="evTraceLookupHint" role="status" aria-live="polite" hidden></span>
+    </div>
+
+    <div class="wb-center-head">
+      <div>
+        <h3 class="wb-center-title" id="evTraceTitle">실행 추적 불러오는 중...</h3>
+        <p class="wb-center-sub" id="evTraceSub">각 단계를 선택하면 상세 요약과 단계별 판단 흐름이 함께 강조됩니다.</p>
+      </div>
+      <div class="ev-item-row">
+        <img class="ev-icon-md" id="evTraceResIcon" src="/azure-icons/monitor.svg" alt="">
+        <strong id="evTraceTarget" style="font-size:13px">-</strong>
+      </div>
+    </div>
+
+    <div class="ev-wf-legend" aria-label="실행 워터폴 범례">
+      <div class="ev-wf-legend-items">
+        <span class="ev-wf-legend-item"><span class="cs-dot" style="background:var(--sig-live)"></span>✓ 관측 · 정상 기록</span>
+        <span class="ev-wf-legend-item"><span class="cs-dot" style="background:var(--sig-auto)"></span>◆ 워크플로 · 정책 평가</span>
+        <span class="ev-wf-legend-item"><span class="cs-dot" style="background:var(--sig-human)"></span>▲ 담당자 승인 · 대기</span>
+        <span class="ev-wf-legend-item"><span class="cs-dot" style="background:var(--sig-sre)"></span>● 안전 실행 · 독립 검증</span>
+      </div>
+      <span>시각 기준: 한국 표준시(KST) · 조회 전용</span>
+    </div>
+
+    <div class="ev-wf-scale" aria-hidden="true">
+      <span>실행 단계 · 담당 에이전트</span>
+      <div class="ev-wf-ticks" id="evTraceTicks">
+        <span>-</span>
+      </div>
+      <span style="text-align:right">경과 · 상태</span>
+    </div>
+
+    <div class="wf-rows" id="evTraceRows"></div>
+
+    <div class="ev-lifecycle-bar cs-stepper" id="evTraceLifecycle" aria-label="FDAI 6단계 안전 실행 수명주기"></div>
+
+    <div class="wf-split-bottom">
+      <div class="wf-pane">
+        <div class="insp-title">FDAI 단계별 판단 흐름 (감지 → 정책·위험 → 승인 경계 → 실행·검증 → 이력)</div>
+        <div id="evTraceLineage" style="display:grid;gap:6px"></div>
+      </div>
+      <div class="wf-pane">
+        <div class="cs-subpanel">
+          <div class="insp-title">선택 단계 상세 요약</div>
+          <p class="drawer-summary-card" id="evTraceSelBody"></p>
+          <dl class="drawer-kv-grid">
+            <div class="drawer-kv-cell"><dt>선택 단계</dt><dd id="evTraceSelTitle">-</dd></div>
+            <div class="drawer-kv-cell"><dt>담당 주체</dt><dd id="evTraceSelActor">-</dd></div>
+            <div class="drawer-kv-cell"><dt>경과 시간 · 상태</dt><dd id="evTraceSelMeta">-</dd></div>
+            <div class="drawer-kv-cell"><dt>실행 모드 · 계층</dt><dd id="evTraceSelTier">-</dd></div>
+          </dl>
+          <details class="drawer-tech-details" id="evTraceSelTech">
+            <summary><span>기술 상세 (원본 이벤트 키·추적 번호)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+            <div class="drawer-tech-list" id="evTraceSelTechRows"></div>
+          </details>
+        </div>
+        <div class="cs-subpanel">
+          <div class="insp-title">관련 화면 바로가기</div>
+          <div id="evTraceLinks" style="display:grid;gap:6px"></div>
+        </div>
+        <details class="cs-disclosure">
+          <summary><span>전체 실행 단계 표 보기</span><span class="disc-meta" id="evTraceTableMeta">0개 단계</span></summary>
+          <div class="disc-body" style="padding:0">
+            <div class="table-wrap" style="border:0">
+              <table class="cs-table" aria-label="전체 실행 단계 목록">
+                <thead>
+                  <tr><th>순번</th><th>단계</th><th>담당 주체</th><th>경과</th><th>상태</th></tr>
+                </thead>
+                <tbody id="evTraceRawTable"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+</section>

@@ -98,6 +98,29 @@
     "description": {
       "type": "string"
     },
+    "causal_polarity": {
+      "type": "string",
+      "enum": ["excitatory", "inhibitory", "homeostatic"],
+      "description": "Optional causal directionality polarity for Plane B dynamical propagation."
+    },
+    "mechanism_kind": {
+      "type": "string",
+      "enum": ["linear", "piecewise_saturation", "queueing_kingman", "threshold_breaker"],
+      "description": "Optional dynamical response shape for causal/twin simulation."
+    },
+    "propagation_lag_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400,
+      "description": "Optional expected propagation lag in seconds along this link."
+    },
+    "unless_guard_predicates": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1, "maxLength": 128},
+      "uniqueItems": true,
+      "default": [],
+      "description": "Optional 3-valued unless inhibitor predicates that block propagation when active."
+    },
     "provenance": {
       "$ref": "#/$defs/provenance"
     }

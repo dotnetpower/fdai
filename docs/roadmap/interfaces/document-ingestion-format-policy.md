@@ -18,7 +18,7 @@ optical character recognition (OCR) provider is ready.
 
 ## OCR provider control
 
-Local Python OCR is the default provider. You can select Azure Document Intelligence from
+Rust OCR (`local_rust`) is the default provider. You can select Azure Document Intelligence from
 **Settings > Integrations > Document OCR**. Saving a selection writes a revision-fenced policy and
 a protected plan request. It doesn't run Terraform or grant apply authority.
 
@@ -27,19 +27,20 @@ The policy separates the active provider from the Azure resource lifecycle:
 | Operator intent | Runtime provider | Azure resource |
 |-----------------|------------------|----------------|
 | Keep the current state | Preserve the last applied provider | Preserve the current resource state |
-| Use local OCR | `local_python` | Retain an existing resource |
+| Use local OCR | `local_rust` (legacy alias: `local_python`) | Retain an existing resource |
 | Use Azure OCR | `azure_document_intelligence` | Provision or retain the resource |
-| Remove Azure OCR | `local_python` | Plan explicit deprovisioning |
+| Remove Azure OCR | `local_rust` | Plan explicit deprovisioning |
 
 The Settings projection reports the effective provider only after deployment readback. A requested
 provider doesn't become effective because a policy was saved or a plan was accepted.
 
 ## Local Korean OCR
 
-The local provider uses Tesseract with pinned `kor+eng` language data. Rasterization and OCR run in
-a spawned process with CPU, memory, elapsed-time, page-count, pixel-count, line-count, character,
-and inter-process output limits. PDF pages are rasterized with `pypdfium2`; PNG, JPEG, and TIFF
-frames use Pillow. Runtime language downloads aren't supported.
+The local provider uses a Pure-Rust isolated runner with Tesseract and pinned `kor+eng` language
+data. Byte-signature image validation, PDF rasterization (`pdftoppm` or Ghostscript `-dSAFER`),
+and Tesseract TSV extraction run in bounded child processes with elapsed-time, page-count,
+pixel-count, line-count, character, and output-size limits, with RAII temporary directory cleanup
+and no Python runtime dependency. Runtime language downloads aren't supported.
 
 Provider readiness checks require both Korean and English language data. Missing data, parser
 errors, timeouts, and output-bound violations produce an unavailable provider result without

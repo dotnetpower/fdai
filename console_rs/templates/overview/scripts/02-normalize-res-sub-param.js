@@ -1,0 +1,1069 @@
+      function normalizeResSubParam(raw) {
+        const trimmed = String(raw || "").trim();
+        if (!trimmed || trimmed.toLowerCase() === "all") return "all";
+        const low = trimmed.toLowerCase();
+        const rSel = document.getElementById("ovResSubFilter");
+        if (rSel) {
+          const hit = Array.from(rSel.options).find((o) => String(o.value || "").toLowerCase() === low);
+          if (hit) return hit.value;
+        }
+        const gSel = document.getElementById("ovGlobalSubFilter");
+        if (gSel) {
+          const hit = Array.from(gSel.options).find((o) => String(o.value || "").toLowerCase() === low);
+          if (hit) return hit.value;
+        }
+        return trimmed;
+      }
+
+      function ensureSelectValue(selEl, val, labelPrefix) {
+        if (!selEl) return;
+        const target = String(val || "all");
+        const exists = Array.from(selEl.options).some((o) => o.value === target);
+        if (!exists && target !== "all") {
+          const opt = document.createElement("option");
+          opt.value = target;
+          opt.textContent = labelPrefix ? `${labelPrefix}: ${target}` : target;
+          selEl.appendChild(opt);
+        }
+        if (Array.from(selEl.options).some((o) => o.value === target)) {
+          selEl.value = target;
+        }
+      }
+
+      function syncQuickStatusButtons() {
+        document.querySelectorAll("[data-res-quick]").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-res-quick") === resState.status));
+        });
+        const sel = document.getElementById("ovResStatusFilter");
+        if (sel) sel.value = resState.status;
+      }
+
+      function syncResFiltersToUrl() {
+        if (!window.FdaiUrlState || typeof window.FdaiUrlState.set !== "function") return;
+        const activePanel = resolveActivePanelId();
+        const sp = new URLSearchParams(location.search || "");
+        if (activePanel !== "dashboard-v2") {
+          if (sp.has("sub") || sp.has("subscription") || sp.has("scope")) {
+            window.FdaiUrlState.set({
+              sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
+              subscription: null,
+              scope: null,
+            });
+          }
+          return;
+        }
+        const patch = {
+          status: resState.status && resState.status !== "all" ? resState.status : null,
+          sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
+          type: resState.type && resState.type !== "all" ? resState.type : null,
+          q: resState.query && resState.query.trim() ? resState.query.trim() : null,
+        };
+        if (sp.has("subscription")) patch.subscription = null;
+        if (sp.has("scope")) patch.scope = null;
+        if (sp.has("resource_type")) patch.resource_type = null;
+        if (sp.has("search")) patch.search = null;
+        window.FdaiUrlState.set(patch);
+      }
+
+      function syncResFiltersFromUrl(opts) {
+        const o = opts || {};
+        const resetMissing = Boolean(o.resetMissing);
+        let sp;
+        try {
+          sp = new URLSearchParams(location.search || "");
+        } catch (_e) {
+          return { changed: false, hasUrlFilter: false };
+        }
+
+        const hasStatus = sp.has("status");
+        const hasSub = sp.has("sub") || sp.has("subscription") || sp.has("scope");
+        const hasType = sp.has("type") || sp.has("resource_type");
+        const hasQ = sp.has("q") || sp.has("search");
+        const hasUrlFilter = hasStatus || hasSub || hasType || hasQ;
+
+        let changed = false;
+        if (hasStatus) {
+          const nextStatus = normalizeResStatusParam(sp.get("status"));
+          if (resState.status !== nextStatus) {
+            resState.status = nextStatus;
+            changed = true;
+          }
+        } else if (resetMissing && resState.status !== "all") {
+          resState.status = "all";
+          changed = true;
+        }
+
+        if (hasSub) {
+          const rawSub = sp.get("sub") || sp.get("subscription") || sp.get("scope") || "all";
+          const nextSub = normalizeResSubParam(rawSub);
+          if (resState.sub !== nextSub) {
+            resState.sub = nextSub;
+            changed = true;
+          }
+        } else if (resetMissing && resState.sub !== "all") {
+          resState.sub = "all";
+          changed = true;
+        }
+
+        if (hasType) {
+          const rawType = sp.get("type") || sp.get("resource_type") || "all";
+          const nextType = normalizeResTypeParam(rawType);
+          if (resState.type !== nextType) {
+            resState.type = nextType;
+            changed = true;
+          }
+        } else if (resetMissing && resState.type !== "all") {
+          resState.type = "all";
+          changed = true;
+        }
+
+        if (hasQ) {
+          const nextQ = String(sp.get("q") || sp.get("search") || "").trim();
+          if (resState.query !== nextQ) {
+            resState.query = nextQ;
+            changed = true;
+          }
+        } else if (resetMissing && resState.query !== "") {
+          resState.query = "";
+          changed = true;
+        }
+
+        ensureSelectValue(document.getElementById("ovResSubFilter"), resState.sub, "스코프");
+        const gSub = document.getElementById("ovGlobalSubFilter");
+        if (gSub && Array.from(gSub.options).some((opt) => opt.value === resState.sub)) {
+          gSub.value = resState.sub;
+        }
+        ensureSelectValue(document.getElementById("ovResTypeFilter"), resState.type, "유형");
+        const sInp = document.getElementById("ovResSearch");
+        if (sInp && sInp.value !== resState.query) sInp.value = resState.query;
+        syncQuickStatusButtons();
+        updateResActiveFilterChip();
+        if (changed) liveResState.offset = 0;
+        return { changed, hasUrlFilter };
+      }
+
+      document.querySelectorAll("[data-res-quick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.getAttribute("data-res-quick") || "all";
+          resState.status = resState.status === val && val !== "all" ? "all" : val;
+          syncQuickStatusButtons();
+          syncResFiltersToUrl();
+          triggerLiveResourceRefresh(true);
+        });
+      });
+
+      const globalSub = document.getElementById("ovGlobalSubFilter");
+      const resSub = document.getElementById("ovResSubFilter");
+      const costBudgetSel = document.getElementById("ovCostBudgetSelect");
+
+      /* R058: Bidirectional global subscription/scope sync across all 7 overview panels */
+      function applySubFilter(val, opts) {
+        const nextVal = String(val || "all");
+        if (globalSub && globalSub.value !== nextVal && Array.from(globalSub.options).some((o) => o.value === nextVal)) {
+          globalSub.value = nextVal;
+        }
+        if (resSub && resSub.value !== nextVal && Array.from(resSub.options).some((o) => o.value === nextVal)) {
+          resSub.value = nextVal;
+        }
+        if (costBudgetSel && !(opts && opts.fromCost) && Array.from(costBudgetSel.options).some((o) => o.value === nextVal)) {
+          costBudgetSel.value = nextVal;
+          activeCostBudget = nextVal;
+        }
+        resState.sub = nextVal;
+        saveOvViewPrefs({ sub: nextVal });
+        updateResActiveFilterChip();
+        if (!(opts && opts.fromUrl)) syncResFiltersToUrl();
+        if (!isLiveModeActive()) {
+          const k = SUB_KPI[nextVal] || SUB_KPI.all;
+          document.querySelectorAll("[data-ov-kpi]").forEach((el) => {
+            const key = el.getAttribute("data-ov-kpi");
+            if (key && k[key]) el.textContent = k[key];
+          });
+          renderResourceViews();
+          if (typeof renderCostTrend === "function" && resolveActivePanelId() === "cost-governance") {
+            renderCostTrend(activeCostBudget);
+          }
+          return;
+        }
+        liveResState.offset = 0;
+        const active = resolveActivePanelId();
+        hydrateActivePanel(active, { force: true });
+      }
+      globalSub?.addEventListener("change", () => applySubFilter(globalSub.value));
+      resSub?.addEventListener("change", () => applySubFilter(resSub.value));
+
+      document.getElementById("ovResTypeFilter")?.addEventListener("change", (ev) => {
+        resState.type = ev.target.value;
+        syncResFiltersToUrl();
+        triggerLiveResourceRefresh(true);
+      });
+      document.getElementById("ovResStatusFilter")?.addEventListener("change", (ev) => {
+        resState.status = normalizeResStatusParam(ev.target.value);
+        syncQuickStatusButtons();
+        syncResFiltersToUrl();
+        triggerLiveResourceRefresh(true);
+      });
+      let prevResFilterSnap = null;
+      let resUndoTimer = null;
+
+      function updateResActiveFilterChip() {
+        const chip = document.getElementById("ovResActiveFilterChip");
+        const clr = document.getElementById("ovResSearchClear");
+        if (clr) clr.hidden = !String(resState.query || "").trim();
+        if (!chip) return;
+        let cnt = 0;
+        if (resState.sub && resState.sub !== "all") cnt += 1;
+        if (resState.type && resState.type !== "all") cnt += 1;
+        if (resState.status && resState.status !== "all") cnt += 1;
+        if (String(resState.query || "").trim()) cnt += 1;
+        chip.hidden = cnt === 0;
+        if (cnt > 0) chip.textContent = `필터 ${cnt}개 적용 중 · 초기화 ×`;
+      }
+
+      function resetResourceFiltersWithUndo() {
+        const hasAny = (resState.sub && resState.sub !== "all")
+          || (resState.type && resState.type !== "all")
+          || (resState.status && resState.status !== "all")
+          || Boolean(String(resState.query || "").trim());
+        if (hasAny) {
+          prevResFilterSnap = {
+            sub: resState.sub,
+            type: resState.type,
+            status: resState.status,
+            query: resState.query,
+          };
+          const undoBtn = document.getElementById("ovResUndoResetBtn");
+          if (undoBtn) {
+            undoBtn.hidden = false;
+            if (resUndoTimer) window.clearTimeout(resUndoTimer);
+            resUndoTimer = window.setTimeout(() => { undoBtn.hidden = true; }, 8000);
+          }
+        }
+        resState.sub = "all";
+        resState.type = "all";
+        resState.status = "all";
+        resState.query = "";
+        liveResState.offset = 0;
+        if (globalSub) globalSub.value = "all";
+        if (resSub) resSub.value = "all";
+        const tSel = document.getElementById("ovResTypeFilter");
+        if (tSel) tSel.value = "all";
+        const sInp = document.getElementById("ovResSearch");
+        if (sInp) sInp.value = "";
+        syncQuickStatusButtons();
+        updateResActiveFilterChip();
+        syncResFiltersToUrl();
+        triggerLiveResourceRefresh(true);
+      }
+
+      const debouncedResSearch = ovDebounce(() => {
+        updateResActiveFilterChip();
+        syncResFiltersToUrl();
+        if (isLiveModeActive() && resolveActivePanelId() === "dashboard-v2") {
+          triggerLiveResourceRefresh(true);
+        } else {
+          renderResourceViews();
+        }
+      }, 240);
+      document.getElementById("ovResSearch")?.addEventListener("input", (ev) => {
+        resState.query = ev.target.value;
+        updateResActiveFilterChip();
+        debouncedResSearch();
+      });
+      document.getElementById("ovResSearch")?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && ev.target.value) {
+          ev.target.value = "";
+          resState.query = "";
+          updateResActiveFilterChip();
+          syncResFiltersToUrl();
+          triggerLiveResourceRefresh(true);
+        }
+      });
+      document.getElementById("ovResSearchClear")?.addEventListener("click", () => {
+        const sInp = document.getElementById("ovResSearch");
+        if (sInp) { sInp.value = ""; sInp.focus(); }
+        resState.query = "";
+        updateResActiveFilterChip();
+        syncResFiltersToUrl();
+        triggerLiveResourceRefresh(true);
+      });
+      document.getElementById("ovResActiveFilterChip")?.addEventListener("click", resetResourceFiltersWithUndo);
+      document.getElementById("ovResResetBtn")?.addEventListener("click", resetResourceFiltersWithUndo);
+      document.getElementById("ovResUndoResetBtn")?.addEventListener("click", () => {
+        if (!prevResFilterSnap) return;
+        resState.sub = prevResFilterSnap.sub || "all";
+        resState.type = prevResFilterSnap.type || "all";
+        resState.status = prevResFilterSnap.status || "all";
+        resState.query = prevResFilterSnap.query || "";
+        if (globalSub) globalSub.value = resState.sub;
+        if (resSub) ensureSelectValue(resSub, resState.sub, "스코프");
+        const tSel = document.getElementById("ovResTypeFilter");
+        if (tSel) ensureSelectValue(tSel, resState.type, "유형");
+        const sInp = document.getElementById("ovResSearch");
+        if (sInp) sInp.value = resState.query;
+        const undoBtn = document.getElementById("ovResUndoResetBtn");
+        if (undoBtn) undoBtn.hidden = true;
+        prevResFilterSnap = null;
+        syncQuickStatusButtons();
+        updateResActiveFilterChip();
+        syncResFiltersToUrl();
+        triggerLiveResourceRefresh(true);
+      });
+      let resPagingBusy = false;
+      document.getElementById("ovResPrevBtn")?.addEventListener("click", async () => {
+        if (!isLiveModeActive() || resPagingBusy || liveResState.offset <= 0) return;
+        resPagingBusy = true;
+        liveResState.offset = Math.max(0, liveResState.offset - liveResState.limit);
+        try { await hydrateActivePanel("dashboard-v2", { force: true }); } finally { resPagingBusy = false; }
+      });
+      document.getElementById("ovResNextBtn")?.addEventListener("click", async () => {
+        if (!isLiveModeActive() || resPagingBusy) return;
+        if (liveResState.offset + liveResState.limit >= liveResState.filteredCount) return;
+        resPagingBusy = true;
+        liveResState.offset += liveResState.limit;
+        try { await hydrateActivePanel("dashboard-v2", { force: true }); } finally { resPagingBusy = false; }
+      });
+      document.getElementById("ovInspCopyLinkBtn")?.addEventListener("click", async (ev) => {
+        if (!resState.selectedId) return;
+        const btn = ev.currentTarget;
+        const url = new URL(ovBuildItemUrl("dashboard-v2", resState.selectedId), window.location.origin).toString();
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(url);
+          }
+          flashBtnFeedback(btn, "복사됨 ✓", 1800);
+          if (window.fdaiShowToast) window.fdaiShowToast("선택 리소스 고유 링크를 복사했습니다.");
+        } catch (_e) {
+          flashBtnFeedback(btn, "링크 준비됨 ✓", 1800);
+          if (window.fdaiShowToast) window.fdaiShowToast(`고유 링크: ${url}`);
+        }
+      });
+      document.getElementById("ovResExpandAllBtn")?.addEventListener("click", () => {
+        activeResourceList().forEach((r) => {
+          const k = r.sub || r.rg || "default";
+          resBandOpenState.set(k, true);
+        });
+        renderResourceViews();
+        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 펼쳤습니다.");
+      });
+      document.getElementById("ovResCollapseAllBtn")?.addEventListener("click", () => {
+        activeResourceList().forEach((r) => {
+          const k = r.sub || r.rg || "default";
+          resBandOpenState.set(k, false);
+        });
+        renderResourceViews();
+        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 접었습니다.");
+      });
+      document.getElementById("ovResCsvBtn")?.addEventListener("click", () => {
+        const tbl = document.getElementById("tbl-ov-resources");
+        if (tbl && window.fdaiV4Table?.exportCsv) {
+          window.fdaiV4Table.exportCsv(tbl, `fdai-resources-${resState.lens || "resource"}.csv`);
+          if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
+          return;
+        }
+        const items = activeResourceList();
+        const safe = window.fdaiV4Table?.csvSafeCell || csvSafeCell;
+        const lines = [["리소스", "유형", "스코프", "리소스 그룹", LENS_NAMES[resState.lens] || "리소스 종합 상태", "상태"].map(safe).join(",")];
+        items.forEach((r) => {
+          lines.push([
+            r.name || r.id || "",
+            ovHumanize.resourceType(r.resource_type || r.type || ""),
+            r.sub || "",
+            r.rg || "",
+            humanizeResourceAxis(resState.lens, r),
+            r.statusLabel || "",
+          ].map(safe).join(","));
+        });
+        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `fdai-resources-${resState.lens || "resource"}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 저장했습니다.`);
+        if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 내보냈습니다.`);
+      });
+
+      /* 3. Operating Outcomes: Detection & Core-Alert-First (1d / 7d / 30d / 90d) */
+      const OUTCOME_AUTH_META = {
+        observe: { label: "감시 전용", tone: "neutral", tip: "변경 권한 없음: 문제 탐지·기록·핵심 알림만 수행 (Shadow)" },
+        approval: { label: "승인 후 조치", tone: "human", tip: "운영자의 명시적 승인 이후에만 조치 실행" },
+        auto: { label: "자동 조치", tone: "live", tip: "7대 안전장치 검증 통과 범위에서 자동 복구·조치 (Enforce)" },
+      };
+      const OUTCOME_DOMAIN_META = {
+        sre: { label: "SRE", tone: "sre" },
+        sec: { label: "보안", tone: "sec" },
+        cfg: { label: "설정·변경", tone: "neutral" },
+        cost: { label: "비용", tone: "live" },
+      };
+      const OUTCOME_RULES_BASE = [
+        { id: "rule.aks.cpu_saturation", name: "AKS CPU 포화 예측", domain: "sre", auth: "observe", resource: "prod-aks-02", icon: "/azure-icons/kubernetes-services.svg", d1: 2, d7: 11, d30: 42, d90: 124, a1: 1, a7: 2, a30: 5, a90: 14, auto30: null, ch: "Teams · 확인 완료 (3분)", href: "/operations/incidents", desc: "노드 풀 CPU 사용률이 5분 내 85% 임계치에 도달할 추세를 사전 포착했습니다. 감시 전용 권한이므로 변경 없이 핵심 알림만 발송합니다." },
+        { id: "rule.oom.memory_pressure", name: "컨테이너 메모리 부족 위험", domain: "sre", auth: "observe", resource: "orders-api-pod", icon: "/azure-icons/kubernetes-services.svg", d1: 1, d7: 7, d30: 24, d90: 71, a1: 1, a7: 2, a30: 4, a90: 11, auto30: null, ch: "Teams · 메모리 한도 검토", href: "/operations/incidents", desc: "컨테이너 작업 세트 메모리가 OOM 한도의 88%를 지속 초과해 재시작 위험을 사전에 감지하고 운영자에게 알렸습니다." },
+        { id: "rule.kv.temp_ip_expiry", name: "Key Vault 임시 예외 만료", domain: "sec", auth: "approval", resource: "kv-prod-kr", icon: "/azure-icons/key-vault.svg", d1: 1, d7: 8, d30: 31, d90: 88, a1: 1, a7: 2, a30: 6, a90: 16, auto30: 4, ch: "승인 요청 HIL-8841 대기", href: "/operations/hil-queue", desc: "임시 허용 IP 예외 규칙이 만료 시각을 경과해 보안 노출 위험을 감지하고 승인 후 회수 초안을 생성했습니다." },
+        { id: "rule.pg.pool_exhaustion", name: "PostgreSQL 연결 풀 포화", domain: "sre", auth: "approval", resource: "pg-orders-kr", icon: "/azure-icons/postgresql.svg", d1: 1, d7: 6, d30: 28, d90: 79, a1: 0, a7: 1, a30: 4, a90: 10, auto30: 8, ch: "Pager · 읽기 복제본 분산", href: "/operations/hil-queue", desc: "연결 풀 점유율 92% 급증과 p95 지연 상승을 포착하고 읽기 복제본 분산 조치를 승인 관문으로 전달했습니다." },
+        { id: "rule.redis.latency_spike", name: "Redis 응답 지연 급증", domain: "sre", auth: "auto", resource: "kr-central-redis", icon: "/azure-icons/cache-redis.svg", d1: 3, d7: 14, d30: 52, d90: 158, a1: 0, a7: 0, a30: 1, a90: 3, auto30: 51, ch: "자동 회복 · 알림 억제", href: "/evidence/audit", desc: "일시적 응답 지연 급증을 자동 조치 권한으로 즉시 완화하고 반복 알림 51건을 억제했습니다." },
+        { id: "rule.nsg.open_port_drift", name: "방화벽 개방 포트 변경 감지", domain: "cfg", auth: "observe", resource: "nsg-prod-edge", icon: "/azure-icons/network-security-group.svg", d1: 1, d7: 5, d30: 19, d90: 54, a1: 0, a7: 1, a30: 3, a90: 8, auto30: null, ch: "Slack · 변경 담당자 확인", href: "/operations/configuration-baselines", desc: "기준선 외 포트 개방 변경을 즉시 감지해 보안·네트워크 담당자에게 변경 이력과 함께 알렸습니다." },
+        { id: "rule.finops.idle_gpu", name: "유휴 GPU 장기 미사용", domain: "cost", auth: "observe", resource: "kr-batch-gpu01", icon: "/azure-icons/virtual-machine.svg", d1: 0, d7: 4, d30: 14, d90: 41, a1: 0, a7: 1, a30: 2, a90: 5, auto30: null, ch: "Slack · 월 $1,420 절감 후보", href: "/overview/cost-governance", desc: "14일 이상 사용률 5% 미만인 유휴 GPU 노드를 식별해 비용 절감 대상 알림을 전달했습니다." },
+      ];
+      const OUTCOME_PERIODS = {
+        "1d": { label: "1일", scale: 0.05, samples: "58건", precision: "100%", validTxt: "유효 3 / 3건 · 오탐 0건", chChat: "2건 (평균 확인 2분)", chHil: "1건 (대기 1)", chPager: "0건", labels: ["00시", "04시", "08시", "12시", "16시", "20시", "현재"], detSeries: [1, 1, 2, 1, 2, 1, 1], alertSeries: [0, 0, 1, 0, 1, 0, 1], auto: { v: "75.0%", w: 75, d: "기준 대비 +27.0%p" }, human: { v: "3.4건", w: 14, d: "-81.1% 감소" }, mttr: { v: "5m 20s", w: 21, d: "-75.8% 단축" } },
+        "7d": { label: "7일", scale: 0.28, samples: "312건", precision: "96.0%", validTxt: "유효 9 / 9건 · 오탐 0건", chChat: "5건 (평균 확인 3분)", chHil: "3건 (대기 1 · 승인 2)", chPager: "1건 (확인 완료)", labels: ["6일 전", "5일 전", "4일 전", "3일 전", "2일 전", "어제", "오늘"], detSeries: [6, 8, 7, 9, 8, 9, 8], alertSeries: [1, 1, 1, 2, 1, 2, 1], auto: { v: "73.1%", w: 73, d: "기준 대비 +25.1%p" }, human: { v: "3.8건", w: 15, d: "-78.9% 감소" }, mttr: { v: "5m 48s", w: 23, d: "-73.6% 단축" } },
+        "30d": { label: "30일", scale: 1.0, samples: "1,280건", precision: "94.7%", validTxt: "유효 24 / 25건 · 오탐 1건", chChat: "13건 (평균 확인 3분)", chHil: "9건 (대기 2 · 승인 7)", chPager: "3건 (전원 확인 완료)", labels: ["30일 전", "25일 전", "20일 전", "15일 전", "10일 전", "5일 전", "오늘"], detSeries: [26, 30, 29, 34, 31, 32, 28], alertSeries: [3, 4, 3, 5, 4, 3, 3], auto: { v: "72.0%", w: 72, d: "기준 대비 +24.0%p" }, human: { v: "4.2건", w: 17, d: "-76.7% 감소" }, mttr: { v: "6m 12s", w: 25, d: "-71.8% 단축" } },
+        "90d": { label: "90일", scale: 2.9, samples: "3,840건", precision: "93.8%", validTxt: "유효 63 / 67건 · 오탐 4건", chChat: "36건 (평균 확인 4분)", chHil: "22건 (승인 20 · 보류 2)", chPager: "9건 (전원 확인 완료)", labels: ["90일 전", "75일 전", "60일 전", "45일 전", "30일 전", "15일 전", "오늘"], detSeries: [82, 88, 91, 96, 85, 89, 84], alertSeries: [10, 11, 9, 12, 9, 8, 8], auto: { v: "69.0%", w: 69, d: "기준 대비 +21.0%p" }, human: { v: "5.1건", w: 21, d: "-71.7% 감소" }, mttr: { v: "7m 05s", w: 29, d: "-67.8% 단축" } },
+      };
+      let outPeriod = "30d";
+      let outDomain = "all";
+      let outSearch = "";
+
+      function ruleCountsForPeriod(r, period) {
+        const det = period === "1d" ? r.d1 : period === "7d" ? r.d7 : period === "90d" ? r.d90 : r.d30;
+        const alt = period === "1d" ? r.a1 : period === "7d" ? r.a7 : period === "90d" ? r.a90 : r.a30;
+        const autoN = r.auto30 === null ? null : Math.max(0, Math.round(r.auto30 * (OUTCOME_PERIODS[period]?.scale || 1)));
+        const suppress = det > 0 ? Math.max(0, Math.round(((det - alt) / det) * 100)) : 100;
+        return { det, alt, autoN, suppress };
+      }
+
+      function renderOutcomeTrend() {
+        const p = OUTCOME_PERIODS[outPeriod] || OUTCOME_PERIODS["30d"];
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        const q = outSearch.trim().toLowerCase();
+        const filtered = OUTCOME_RULES_BASE.filter((r) => {
+          if (outDomain !== "all" && r.domain !== outDomain) return false;
+          if (q && !(r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) || r.resource.toLowerCase().includes(q))) return false;
+          return true;
+        });
+
+        let totDet = 0, totAlt = 0, totAuto = 0, totObsOnly = 0;
+        const byDom = { sre: 0, sec: 0, cfg: 0, cost: 0 };
+        filtered.forEach((r) => {
+          const c = ruleCountsForPeriod(r, outPeriod);
+          totDet += c.det;
+          totAlt += c.alt;
+          byDom[r.domain] = (byDom[r.domain] || 0) + c.det;
+          if (c.autoN === null) totObsOnly += c.det;
+          else totAuto += c.autoN;
+        });
+        const suppressPct = totDet > 0 ? (((totDet - totAlt) / totDet) * 100).toFixed(1) : "100.0";
+        const obsShare = totDet > 0 ? ((totObsOnly / totDet) * 100).toFixed(1) : "0.0";
+
+        set("ovOutKpiPeriodTag", p.label);
+        set("ovOutKpiDetected", `${totDet.toLocaleString()}건`);
+        set("ovOutKpiBreakdown", `SRE ${byDom.sre} · 보안 ${byDom.sec} · 설정 ${byDom.cfg} · 비용 ${byDom.cost}`);
+        set("ovOutKpiAlerts", `${totAlt.toLocaleString()}건`);
+        set("ovOutKpiSuppress", `노이즈 ${suppressPct}% 억제`);
+        set("ovOutKpiAlertSplit", `중복·일시 알림 ${Math.max(0, totDet - totAlt)}건 자동 억제`);
+        set("ovOutKpiPrecision", p.precision);
+        set("ovOutKpiPrecMeta", p.validTxt);
+        set("ovOutKpiAuto", totAuto > 0 ? `${totAuto.toLocaleString()}건` : "미실행");
+        set("ovOutKpiAutoMeta", `감시 전용 ${totObsOnly}건은 변경 미실행`);
+        set("ovOutRuleCountBadge", `${filtered.length}개 활성 규칙`);
+        set("ovOutAlertSub", `${p.label} 동안 운영자에게 전달된 최우선 문제`);
+        set("ovOutChChat", p.chChat);
+        set("ovOutChHil", p.chHil);
+        set("ovOutChPager", p.chPager);
+        set("ovOutChShadow", `${obsShare}% (안전 관찰 우선)`);
+        set("ovOutAutoTierMeta", `권한 부여 ${totAuto}건 기준 · 감시 전용 규칙 제외 · 정책 위반 0건`);
+        set("ovOutcomeTrendTitle", `${p.label} 규칙 탐지 문제 vs 사람에게 보낸 핵심 알림`);
+
+        set("ovCmpValAuto", p.auto.v);
+        set("ovCmpDeltaAuto", p.auto.d);
+        set("ovCmpValHuman", p.human.v);
+        set("ovCmpDeltaHuman", p.human.d);
+        set("ovCmpValMttr", p.mttr.v);
+        set("ovCmpDeltaMttr", p.mttr.d);
+        const barAuto = document.getElementById("ovCmpBarAuto");
+        const barHuman = document.getElementById("ovCmpBarHuman");
+        const barMttr = document.getElementById("ovCmpBarMttr");
+        if (barAuto) barAuto.style.width = `${p.auto.w}%`;
+        if (barHuman) barHuman.style.width = `${p.human.w}%`;
+        if (barMttr) barMttr.style.width = `${p.mttr.w}%`;
+        const metaEl = document.getElementById("ovOutcomeEvidenceMeta");
+        if (metaEl) {
+          const strongS = document.createElement("strong");
+          strongS.textContent = String(p.samples || "");
+          const monoS = document.createElement("span");
+          monoS.className = "cell-mono";
+          monoS.textContent = "실시간 감사 기록";
+          metaEl.replaceChildren(
+            document.createTextNode("표본 "),
+            strongS,
+            document.createTextNode(" · 출처 "),
+            monoS,
+            document.createTextNode(" · 감시 전용 + 승인 후 조치 우선")
+          );
+        }
+
+        // Render Rule Outcomes Table
+        const tbody = document.getElementById("ovOutcomeRuleTbody");
+        if (tbody) {
+          tbody.innerHTML = filtered.length ? filtered.map((r) => {
+            const c = ruleCountsForPeriod(r, outPeriod);
+            const auth = OUTCOME_AUTH_META[r.auth];
+            const dom = OUTCOME_DOMAIN_META[r.domain];
+            const autoCell = c.autoN === null
+              ? `<span class="cell-muted" data-tip="감시 전용 규칙: 변경 권한 없음">-</span>`
+              : `<span class="cell-strong cell-mono">${c.autoN}건</span>`;
+            const facts = `규칙명|${r.name};규칙 ID|${r.id};조치 권한|${auth.label};대표 리소스|${r.resource};${p.label} 탐지|${c.det}건;사람 핵심 알림|${c.alt}건 (노이즈 ${c.suppress}% 억제);자동 조치|${c.autoN === null ? "미실행 (감시 전용)" : `${c.autoN}건`}`;
+            return `<tr data-rule-id="${escapeHtml(r.id)}" tabindex="0">
+              <td class="cell-strong" data-tip="규칙 ID: ${escapeHtml(r.id)} · 대표 리소스: ${escapeHtml(r.resource)}">${escapeHtml(r.name)}</td>
+              <td><span class="cs-badge tone-${dom.tone}">${dom.label}</span></td>
+              <td><span class="cs-badge tone-${auth.tone}" data-tip="${escapeHtml(auth.tip)}"><span class="cs-dot"></span>${auth.label}</span></td>
+              <td class="cell-mono">${c.det}건</td>
+              <td class="cell-mono cell-strong">${c.alt}건</td>
+              <td class="cell-mono">${c.suppress}%</td>
+              <td>${autoCell}</td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="rule:${escapeHtml(r.id)}" data-drawer-title="${escapeHtml(r.name)}" data-drawer-meta="${escapeHtml(dom.label)} · ${escapeHtml(auth.label)} · ${escapeHtml(p.label)}" data-drawer-facts="${escapeHtml(facts)}" data-drawer-body="${escapeHtml(r.desc)}" data-drawer-href="${safeRouteHref(r.href)}" data-drawer-href-label="관련 운영 화면 열기 →">규칙 상세</button></td>
+            </tr>`;
+          }).join("") : `<tr class="empty-row"><td colspan="8">선택한 영역·검색 조건에 해당하는 규칙 성과가 없습니다.</td></tr>`;
+        }
+
+        // Render Top 5 Core Human Escalations
+        const topBox = document.getElementById("ovOutcomeTopAlerts");
+        if (topBox) {
+          const topItems = [...filtered]
+            .map((r) => ({ r, c: ruleCountsForPeriod(r, outPeriod) }))
+            .filter((x) => x.c.alt > 0)
+            .sort((a, b) => b.c.alt - a.c.alt)
+            .slice(0, 5);
+          set("ovOutTopAlertCount", `${topItems.length}건`);
+          topBox.innerHTML = topItems.length ? topItems.map(({ r, c }) => {
+            const dom = OUTCOME_DOMAIN_META[r.domain];
+            const auth = OUTCOME_AUTH_META[r.auth];
+            const facts = `문제 유형|${r.name};대상 리소스|${r.resource};조치 권한|${auth.label};핵심 알림|${c.alt}건 (${p.label});전달 상태|${r.ch}`;
+            return `<button type="button" class="insp-action-item" style="display:grid;gap:4px;text-align:left;padding:9px 10px" data-drawer-title="${escapeHtml(r.name)} · ${escapeHtml(r.resource)}" data-drawer-meta="사람에게 보낸 핵심 알림 · ${escapeHtml(p.label)}" data-drawer-facts="${escapeHtml(facts)}" data-drawer-body="${escapeHtml(r.desc)}" data-drawer-href="${safeRouteHref(r.href)}" data-drawer-href-label="관련 화면으로 이동 →">
+              <span style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%">
+                <span class="ov-icon-row"><img class="ov-az-ico" src="${r.icon}" alt="" aria-hidden="true"><strong>${escapeHtml(r.name)}</strong></span>
+                <span class="cs-badge tone-${dom.tone}">${c.alt}건</span>
+              </span>
+              <span style="font-size:12px;color:var(--cs-text-soft)">${escapeHtml(r.resource)} · ${escapeHtml(auth.label)} · ${escapeHtml(r.ch)}</span>
+            </button>`;
+          }).join("") : `<div style="font-size:12.5px;color:var(--cs-text-soft);padding:8px 0">선택한 조건에서 사람에게 전송된 핵심 알림이 없습니다.</div>`;
+        }
+
+        // Render Combo SVG Chart: Bars = Detected Issues, Line + Dots = Core Human Alerts
+        const svg = document.getElementById("ovOutcomeTrendSvg");
+        if (!svg) return;
+        svg.setAttribute("viewBox", "0 0 720 190");
+        svg.setAttribute("data-orig-vb", "0 0 720 190");
+        svg.setAttribute("data-orig-vbw", "720");
+        svg.setAttribute("data-orig-vbh", "190");
+        svg.style.height = "";
+        svg.style.maxHeight = "";
+        const ratio = OUTCOME_RULES_BASE.length ? Math.max(0.15, filtered.length / OUTCOME_RULES_BASE.length) : 1;
+        const detS = p.detSeries.map((v) => Math.max(1, Math.round(v * ratio)));
+        const altS = p.alertSeries.map((v) => Math.round(v * ratio));
+        const maxY = Math.max(...detS, 6) * 1.18;
+        const xs = detS.map((_, i) => 56 + (i / (detS.length - 1)) * 612);
+        const barW = 34;
+        const bars = detS.map((v, i) => {
+          const h = Math.max(4, (v / maxY) * 124);
+          const y = 152 - h;
+          return `<rect x="${(xs[i] - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="3" fill="var(--sig-auto)" fill-opacity="0.38" data-ut-title="${p.labels[i]} · 규칙 탐지 문제" data-ut-val="${v}건" data-ut-meta="사람 핵심 알림 ${altS[i]}건 · 억제 ${Math.max(0, v - altS[i])}건" data-ut-tone="live"/>`;
+        }).join("");
+        const altCoords = altS.map((v, i) => ({ x: xs[i], y: 152 - (v / maxY) * 124, v }));
+        const lineD = altCoords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+        svg.innerHTML = `
+          <line x1="44" y1="152" x2="688" y2="152" stroke="var(--cs-hairline)"/>
+          <line x1="44" y1="90" x2="688" y2="90" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 4"/>
+          <line x1="44" y1="28" x2="688" y2="28" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 4"/>
+          <text x="38" y="156" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">0</text>
+          <text x="38" y="94" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">${Math.round(maxY / 2)}</text>
+          <text x="38" y="32" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">${Math.round(maxY)}</text>
+          ${bars}
+          <path d="${lineD}" fill="none" stroke="var(--sig-human)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          ${altCoords.map((c, i) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="var(--sig-human)" stroke="var(--cs-card)" stroke-width="1.5" data-ut-title="${p.labels[i]} · 사람에게 보낸 핵심 알림" data-ut-val="${c.v}건" data-ut-meta="규칙 탐지 ${detS[i]}건 중 선별 · 기간 ${p.label}" data-ut-tone="human"/><text x="${c.x.toFixed(1)}" y="174" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${p.labels[i]}</text>`).join("")}
+        `;
+      }
+
+      document.querySelectorAll("[data-out-period]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          outPeriod = btn.getAttribute("data-out-period") || "30d";
+          document.querySelectorAll("[data-out-period]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          if (isLiveModeActive() && resolveActivePanelId() === "operating-outcomes") {
+            hydrateActivePanel("operating-outcomes");
+          } else {
+            renderOutcomeTrend();
+          }
+        });
+      });
+      let outDomainClickSeq = 0;
+      const OUT_DOMAIN_LABELS = {
+        all: "전체",
+        sre: "SRE",
+        sec: "보안",
+        cfg: "설정·변경",
+        cost: "비용",
+      };
+
+      document.querySelectorAll("[data-out-domain]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextDom = btn.getAttribute("data-out-domain") || "all";
+          const wasSameAll = nextDom === "all" && outDomain === "all";
+          outDomain = nextDom;
+          outDomainClickSeq += 1;
+          if (nextDom === "all") {
+            outSearch = "";
+            const sInp = document.getElementById("ovOutcomeRuleSearch");
+            if (sInp) sInp.value = "";
+          }
+          const domGroup = document.getElementById("ovOutcomeDomainGroup");
+          if (domGroup) {
+            domGroup.setAttribute("data-active-domain", outDomain);
+            domGroup.setAttribute("data-filter-seq", String(outDomainClickSeq));
+          }
+          document.querySelectorAll("[data-out-domain]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          saveOvViewPrefs({ outDomain });
+          updateOutcomeFilterChrome();
+          if (isLiveModeActive()) {
+            if (liveOutData) {
+              applyLiveOutcomes(liveOutData);
+              if (wasSameAll) hydrateActivePanel("operating-outcomes");
+            } else {
+              hydrateActivePanel("operating-outcomes");
+            }
+          } else {
+            renderOutcomeTrend();
+          }
+        });
+      });
+      function updateOutcomeFilterChrome() {
+        const clr = document.getElementById("ovOutSearchClear");
+        if (clr) clr.hidden = !String(outSearch || "").trim();
+        const rst = document.getElementById("ovOutResetFilterBtn");
+        if (rst) {
+          const active = outDomain !== "all" || Boolean(String(outSearch || "").trim());
+          rst.hidden = !active;
+        }
+      }
+      const debouncedOutcomeSearch = ovDebounce(() => {
+        updateOutcomeFilterChrome();
+        if (isLiveModeActive()) {
+          if (liveOutData) applyLiveOutcomes(liveOutData);
+        } else {
+          renderOutcomeTrend();
+        }
+      }, 240);
+      document.getElementById("ovOutcomeRuleSearch")?.addEventListener("input", (e) => {
+        outSearch = e.target.value || "";
+        updateOutcomeFilterChrome();
+        debouncedOutcomeSearch();
+      });
+      document.getElementById("ovOutcomeRuleSearch")?.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && e.target.value) {
+          e.target.value = "";
+          outSearch = "";
+          updateOutcomeFilterChrome();
+          if (isLiveModeActive() && liveOutData) applyLiveOutcomes(liveOutData);
+          else renderOutcomeTrend();
+        }
+      });
+      document.getElementById("ovOutSearchClear")?.addEventListener("click", () => {
+        const inp = document.getElementById("ovOutcomeRuleSearch");
+        if (inp) { inp.value = ""; inp.focus(); }
+        outSearch = "";
+        updateOutcomeFilterChrome();
+        if (isLiveModeActive() && liveOutData) applyLiveOutcomes(liveOutData);
+        else renderOutcomeTrend();
+      });
+      document.getElementById("ovOutResetFilterBtn")?.addEventListener("click", () => {
+        outDomain = "all";
+        outSearch = "";
+        saveOvViewPrefs({ outDomain: "all" });
+        const inp = document.getElementById("ovOutcomeRuleSearch");
+        if (inp) inp.value = "";
+        document.querySelectorAll("[data-out-domain]").forEach((b) => {
+          const on = b.getAttribute("data-out-domain") === "all";
+          b.classList.toggle("is-active", on);
+          b.setAttribute("aria-pressed", String(on));
+        });
+        updateOutcomeFilterChrome();
+        if (isLiveModeActive()) hydrateActivePanel("operating-outcomes", { force: true });
+        else renderOutcomeTrend();
+      });
+      document.getElementById("ovOutcomeRuleTbody")?.addEventListener("click", (e) => {
+        if (!(e.target instanceof Element)) return;
+        if (e.target.closest("button")) return;
+        const tr = e.target.closest("tr[data-rule-id]");
+        tr?.querySelector("button[data-drawer-title]")?.click();
+      });
+
+      /* 4. Verticals: Interactive 3-Axis Scorecard Selection */
+      const VERTICAL_DETAILS = {
+        resilience: {
+          title: "복원력 (Resilience) · 세부 성과 및 추이",
+          desc: "SRE 장애 감지, 자동 복구, 카오스 롤백 검증 결과를 기준선과 대조합니다.",
+          link: "/operations/incidents",
+          linkText: "장애 대응 열기 →",
+          metrics: [["관측 이벤트", "480건"], ["자동 해결", "358건 (74.6%)"], ["평균 복구(MTTR)", "5m 40s (-62%)"], ["미해결 리스크", "2건"]],
+        },
+        "change-safety": {
+          title: "변경 안전 (Change Safety) · 세부 성과 및 추이",
+          desc: "배포 변경 사전 모의검증, 안전 정책 위반 0건, 승인 기반 실행 결과를 비교합니다.",
+          link: "/governance/promotion-gates",
+          linkText: "자동화 적용 심사 열기 →",
+          metrics: [["관측 이벤트", "510건"], ["자동 해결", "372건 (72.9%)"], ["변경 실패율", "0.8% (기준 4.5%)"], ["정책 위반", "0건"]],
+        },
+        "cost-governance": {
+          title: "비용 거버넌스 (FinOps) · 세부 성과 및 추이",
+          desc: "유휴 리소스 절감 후보($4,820/월)와 청구 검증 절감액($2,140/월)을 구분 추적합니다.",
+          link: "/overview/cost-governance",
+          linkText: "비용 거버넌스 열기 →",
+          metrics: [["관측 이벤트", "254건"], ["절감 후보 (추정)", "$4,820 / 월"], ["청구 검증 (확정)", "$2,140 / 월"], ["유휴 리소스", "11개"]],
+        },
+      };
+      let activeVerticalKey = "resilience";
+      let vertSelectSeq = 0;
+      const VERT_SHORT_LABELS = {
+        resilience: "복원력",
+        "change-safety": "변경 안전",
+        "cost-governance": "비용 거버넌스",
+      };
+
+      function renderVerticalDetail(key, fromUserClick) {
+        activeVerticalKey = key || "resilience";
+        const shortLabel = VERT_SHORT_LABELS[activeVerticalKey] || activeVerticalKey;
+        const d = isLiveModeActive()
+          ? (liveVertDetails && liveVertDetails[activeVerticalKey]) || {
+              title: `${shortLabel} · 실측 데이터 미측정`,
+              desc: "Live 모드에서 아직 해당 영역의 실측 집계 응답을 받지 못했습니다. 예제 수치나 0으로 대체하지 않습니다.",
+              link: "/overview/verticals",
+              linkText: "실측 새로고침",
+              metrics: [
+                ["관측 이벤트", "미측정"],
+                ["규칙 준수", "미측정"],
+                ["기준선 위반", "미측정"],
+                ["미해결 리스크", "미측정"],
+              ],
+            }
+          : VERTICAL_DETAILS[activeVerticalKey];
+        if (!d) return;
+        const cardsWrap = document.getElementById("ovVerticalCards");
+        if (cardsWrap) {
+          cardsWrap.setAttribute("data-active-vertical", activeVerticalKey);
+          cardsWrap.setAttribute("data-select-seq", String(vertSelectSeq));
+        }
+        const t = document.getElementById("ovVertDetailTitle");
+        const desc = document.getElementById("ovVertDetailDesc");
+        const lnk = document.getElementById("ovVertDetailLink");
+        const strip = document.getElementById("ovVertMetricStrip");
+        const badge = document.getElementById("ovVertSelectedBadge");
+        const note = document.getElementById("ovVertFocusNote");
+        if (t) t.textContent = d.title;
+        if (desc) desc.textContent = d.desc;
+        if (lnk) { lnk.setAttribute("href", safeRouteHref(d.link, "/overview")); lnk.textContent = d.linkText; }
+        if (badge) {
+          badge.textContent = fromUserClick ? `포커스: ${shortLabel} (#${vertSelectSeq})` : `선택: ${shortLabel}`;
+        }
+        if (note && fromUserClick) {
+          const firstMetric = Array.isArray(d.metrics) && d.metrics[0] ? `${d.metrics[0][0]} ${d.metrics[0][1]}` : "";
+          note.textContent = `선택된 영역: ${shortLabel}${firstMetric ? " · " + firstMetric : ""}: 하단 세부 지표 및 비교표 행이 강조되었습니다.`;
+        }
+        if (strip) {
+          const frag = document.createDocumentFragment();
+          (d.metrics || []).forEach(([k, v]) => {
+            const box = createEl("div", "ov-fin-metric");
+            box.appendChild(createEl("span", "", k));
+            box.appendChild(createEl("strong", "", v));
+            frag.appendChild(box);
+          });
+          strip.replaceChildren(frag);
+        }
+        const vertSec = document.querySelector('.panel-view[data-panel-id="verticals"]');
+        if (vertSec) {
+          const idxMap = { resilience: 0, "change-safety": 1, "cost-governance": 2 };
+          const targetIdx = idxMap[activeVerticalKey];
+          vertSec.querySelectorAll("table.cs-table tbody tr").forEach((tr, i) => {
+            const matched = tr.getAttribute("data-vert-row")
+              ? tr.getAttribute("data-vert-row") === activeVerticalKey
+              : i === targetIdx;
+            tr.classList.toggle("is-active", Boolean(matched));
+          });
+        }
+      }
+      document.querySelectorAll("[data-vert-key]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.getAttribute("data-vert-key") || "resilience";
+          vertSelectSeq += 1;
+          document.querySelectorAll("[data-vert-key]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-selected", on);
+            b.setAttribute("aria-selected", String(on));
+            b.setAttribute("aria-pressed", String(on));
+          });
+          ovSetSelectedItem(`vertical:${key}`);
+          renderVerticalDetail(key, true);
+        });
+      });
+
+      /* 5. Cost Governance: 4 Surfaces + Budget Selector + Trend SVG */
+      const COST_BUDGETS = {
+        all: { title: "전체 구독 · 30일 비용 추이 및 월말 예산 예측", observed: "$42,800", forecast: "$48,600 (81%)", cand: "$4,820/월", ver: "$2,140/월", budget: 60000, pts: [28400, 31200, 34100, 37600, 40200, 42800], fcast: 48600 },
+        "prod-core-kr": { title: "prod-core-kr · 30일 비용 추이 및 월말 예산 예측", observed: "$24,900", forecast: "$28,200 (81%)", cand: "$2,960/월", ver: "$1,320/월", budget: 35000, pts: [16200, 17900, 19800, 21400, 23200, 24900], fcast: 28200 },
+        "prod-data-platform": { title: "prod-data-platform · 30일 비용 추이 및 월말 예산 예측", observed: "$13,100", forecast: "$14,800 (82%)", cand: "$1,480/월", ver: "$620/월", budget: 18000, pts: [8600, 9400, 10200, 11100, 12100, 13100], fcast: 14800 },
+      };
+
+      function renderCostTrend(key) {
+        const b = COST_BUDGETS[key] || COST_BUDGETS.all;
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set("ovCostTrendTitle", b.title);
+        set("ovCostObserved", b.observed);
+        set("ovCostForecast", b.forecast);
+        set("ovCostCandidate", b.cand);
+        set("ovCostVerified", b.ver);
+        set("ovSpendTotal", b.observed);
+        const svg = document.getElementById("ovCostTrendSvg");
+        if (!svg) return;
+        const maxVal = b.budget * 1.12;
+        const yOf = (v) => 168 - (v / maxVal) * 136;
+        const xs = [64, 152, 240, 328, 416, 504];
+        const fX = 616;
+        const budY = yOf(b.budget);
+        const fY = yOf(b.fcast);
+        const lineD = b.pts.map((v, i) => `${i === 0 ? "M" : "L"}${xs[i]} ${yOf(v).toFixed(1)}`).join(" ");
+        const areaD = `M${xs[0]} 168 ${b.pts.map((v, i) => `L${xs[i]} ${yOf(v).toFixed(1)}`).join(" ")} L${xs[xs.length - 1]} 168 Z`;
+        const labels = ["D-25", "D-20", "D-15", "D-10", "D-5", "오늘", "월말 예측"];
+        svg.innerHTML = `
+          <line x1="48" y1="168" x2="652" y2="168" stroke="var(--cs-hairline)"/>
+          <line x1="48" y1="${budY.toFixed(1)}" x2="652" y2="${budY.toFixed(1)}" stroke="var(--sig-sec)" stroke-width="1.4" stroke-dasharray="5 4"/>
+          <text x="648" y="${(budY - 6).toFixed(1)}" text-anchor="end" fill="var(--sig-sec-text)" font-size="12">월 예산 $${b.budget.toLocaleString()}</text>
+          <path d="${areaD}" fill="var(--sig-live)" fill-opacity="0.12"/>
+          <path d="${lineD}" fill="none" stroke="var(--sig-live)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="${xs[xs.length - 1]}" y1="${yOf(b.pts[b.pts.length - 1]).toFixed(1)}" x2="${fX}" y2="${fY.toFixed(1)}" stroke="var(--sig-sre)" stroke-width="2" stroke-dasharray="4 3"/>
+          ${b.pts.map((v, i) => `<circle cx="${xs[i]}" cy="${yOf(v).toFixed(1)}" r="4.5" fill="var(--sig-live)" data-ut-title="${labels[i]} 누적 비용" data-ut-val="$${v.toLocaleString()}" data-ut-meta="월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((v / b.budget) * 100)}%" data-ut-tone="live"/><text x="${xs[i]}" y="190" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${labels[i]}</text>`).join("")}
+          <circle cx="${fX}" cy="${fY.toFixed(1)}" r="5.5" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2" data-ut-title="월말 예상 비용 (EWMA)" data-ut-val="$${b.fcast.toLocaleString()}" data-ut-meta="월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((b.fcast / b.budget) * 100)}%" data-ut-tone="sre"/>
+          <text x="${fX}" y="190" text-anchor="middle" fill="var(--sig-sre-text)" font-size="12" font-weight="600">${labels[6]}</text>
+        `;
+      }
+
+      document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-cost-surface") || "overview";
+          document.querySelectorAll("[data-cost-surface]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-selected", String(on));
+          });
+          document.querySelectorAll("[data-cost-pane]").forEach((pane) => {
+            pane.hidden = pane.getAttribute("data-cost-pane") !== target;
+          });
+        });
+      });
+      document.getElementById("ovCostBudgetSelect")?.addEventListener("change", (ev) => {
+        if (!isLiveModeActive()) renderCostTrend(ev.target.value);
+      });
+
+      /* 6. LLM Cost: UTC Range (24h / 7d / 30d) + T1/T2 Stacked Token Chart + Safe CSV */
+      const LLM_RANGES = {
+        "24h": {
+          window: "2026-11-25 04:00 ~ 2026-11-26 04:00 (UTC)",
+          title: "24시간 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
+          badge: "합계 168k 토큰 · $14.60/일",
+          t0: "95.8%", cost: "$14.60 / 일", cache: "83.1%",
+          tierT0: "95.8% · 492회", tierT1: "3.9% · 20회", tierT2: "0.3% · 2회",
+          bars: [
+            { l: "04:00", t1: 12, t2: 18, c: "82%" }, { l: "08:00", t1: 16, t2: 24, c: "84%" },
+            { l: "12:00", t1: 22, t2: 28, c: "81%" }, { l: "16:00", t1: 18, t2: 20, c: "85%" },
+            { l: "20:00", t1: 14, t2: 16, c: "83%" }, { l: "00:00", t1: 10, t2: 12, c: "84%" },
+          ],
+        },
+        "7d": {
+          window: "2026-11-19 ~ 2026-11-26 (UTC)",
+          title: "7일 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
+          badge: "합계 1.18M 토큰 · $14.20/일",
+          t0: "95.4%", cost: "$14.20 / 일", cache: "82.0%",
+          tierT0: "95.4% · 3,280회", tierT1: "4.3% · 148회", tierT2: "0.3% · 10회",
+          bars: [
+            { l: "11/20", t1: 42, t2: 96, c: "80%" }, { l: "11/21", t1: 48, t2: 112, c: "81%" },
+            { l: "11/22", t1: 38, t2: 84, c: "83%" }, { l: "11/23", t1: 54, t2: 128, c: "82%" },
+            { l: "11/24", t1: 46, t2: 108, c: "84%" }, { l: "11/25", t1: 50, t2: 118, c: "82%" },
+          ],
+        },
+        "30d": {
+          window: "2026-10-27 ~ 2026-11-26 (UTC)",
+          title: "30일 T0/T1/T2 호출 절감 스택 & 모델 토큰 추이",
+          badge: "합계 4.82M 토큰 · $14.60/일",
+          t0: "95.2%", cost: "$14.60 / 일", cache: "81.4%",
+          tierT0: "95.2% · 14,001회", tierT1: "4.5% · 684회", tierT2: "0.3% · 42회",
+          bars: [
+            { l: "10/30", t1: 210, t2: 490, c: "78%" }, { l: "11/04", t1: 240, t2: 560, c: "80%" },
+            { l: "11/09", t1: 225, t2: 520, c: "81%" }, { l: "11/14", t1: 260, t2: 610, c: "82%" },
+            { l: "11/19", t1: 245, t2: 580, c: "83%" }, { l: "11/25", t1: 240, t2: 640, c: "81%" },
+          ],
+        },
+      };
+
+      function renderLlmRange(key) {
+        const d = LLM_RANGES[key] || LLM_RANGES["30d"];
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        const winEl = document.getElementById("ovLlmWindowText");
+        if (winEl) {
+          const st = document.createElement("strong");
+          st.textContent = String(d.window || "");
+          winEl.replaceChildren(document.createTextNode("기간: "), st);
+        }
+        set("ovLlmChartTitle", d.title);
+        const badge = document.getElementById("ovLlmTotalBadge");
+        if (badge) {
+          const dot = document.createElement("span");
+          dot.className = "cs-dot";
+          badge.replaceChildren(dot, document.createTextNode(String(d.badge || "")));
+        }
+        set("ovLlmKpiT0", d.t0);
+        set("ovLlmKpiCost", d.cost);
+        set("ovLlmKpiCache", d.cache);
+        set("ovLlmTierT0", d.tierT0);
+        set("ovLlmTierT1", d.tierT1);
+        set("ovLlmTierT2", d.tierT2);
+
+        const svg = document.getElementById("ovLlmTrendSvg");
+        const tip = document.getElementById("ovLlmTip");
+        if (!svg) return;
+        const maxSum = Math.max(...d.bars.map((b) => b.t1 + b.t2), 1) * 1.15;
+        const barW = 56;
+        const gap = 42;
+        const startX = 72;
+        const baseY = 172;
+        const scaleH = 136;
+        svg.innerHTML = `
+          <line x1="48" y1="${baseY}" x2="652" y2="${baseY}" stroke="var(--cs-hairline)"/>
+          <line x1="48" y1="104" x2="652" y2="104" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 3"/>
+          <line x1="48" y1="36" x2="652" y2="36" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 3"/>
+          <text x="648" y="26" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">■ T1 경량 (하단) · ■ T2 심층 추론 (상단) · 단위 k토큰</text>
+          ${d.bars.map((b, i) => {
+            const x = startX + i * (barW + gap);
+            const h1 = Math.max(8, (b.t1 / maxSum) * scaleH);
+            const h2 = Math.max(8, (b.t2 / maxSum) * scaleH);
+            const y1 = baseY - h1;
+            const y2 = y1 - h2 - 2;
+            const total = b.t1 + b.t2;
+            const msg = `${b.l} (UTC) · T1 경량 ${b.t1}k · T2 심층 ${b.t2}k · 합계 ${total}k 토큰 · 캐시 적중 ${b.c}`;
+            return `<g class="ov-llm-bar" tabindex="0" role="button" aria-label="${msg}" data-llm-msg="${msg}" style="cursor:pointer">
+              <rect x="${x}" y="${y1.toFixed(1)}" width="${barW}" height="${h1.toFixed(1)}" rx="3" fill="var(--sig-auto)" data-ut-title="${b.l} · T1 경량 모델" data-ut-val="${b.t1}k 토큰" data-ut-body="합계 ${total}k 중 ${Math.round((b.t1 / total) * 100)}% · T2 ${b.t2}k" data-ut-meta="캐시 적중률 ${b.c}" data-ut-tone="auto"/>
+              <rect x="${x}" y="${y2.toFixed(1)}" width="${barW}" height="${h2.toFixed(1)}" rx="3" fill="var(--sig-human)" data-ut-title="${b.l} · T2 심층 추론" data-ut-val="${b.t2}k 토큰" data-ut-body="합계 ${total}k 중 ${Math.round((b.t2 / total) * 100)}% · T1 ${b.t1}k" data-ut-meta="캐시 적중률 ${b.c}" data-ut-tone="human"/>
+              <text x="${x + barW / 2}" y="194" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${b.l}</text>
+            </g>`;
+          }).join("")}
+        `;
+        svg.querySelectorAll(".ov-llm-bar").forEach((bar) => {
+          const show = () => { if (tip) tip.textContent = bar.getAttribute("data-llm-msg") || ""; };
+          bar.addEventListener("mouseenter", show);
+          bar.addEventListener("focus", show);
+        });
+      }
+
+      let activeLlmRange = "30d";
+      document.querySelectorAll("[data-llm-range]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const r = btn.getAttribute("data-llm-range") || "30d";
+          activeLlmRange = r;
+          document.querySelectorAll("[data-llm-range]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          if (isLiveModeActive()) {
+            hydrateActivePanel("llm-cost");
+          } else {
+            renderLlmRange(r);
+          }
+        });
+      });
+
+      function csvSafeCell(raw) {
+        const cleaned = String(raw == null ? "" : raw).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
+        const guarded = /^[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
+        return `"${guarded.replace(/"/g, '""')}"`;
+      }
+
+      let liveOutData = null;
+      let liveVertDetails = null;
+      let liveLlmData = null;
+
+      document.getElementById("ovLlmCsvBtn")?.addEventListener("click", () => {
+        const liveOn = isLiveModeActive();
+        const useLive = liveOn && liveLlmData && Array.isArray(liveLlmData.models);
+        if (liveOn && !useLive) {
+          const notice = document.getElementById("ovLlmCsvNotice");
+          if (notice) {
+            notice.textContent = "실측 LLM 계량 데이터가 없어 CSV를 생성할 수 없습니다 (예제 대체 금지).";
+            notice.hidden = false;
+          }
+          return;
+        }
+        let rows;
+        if (useLive) {
+          const winLabel = liveLlmData.window_utc || activeLlmRange;
+          rows = [
+            ["window_utc", "model_key", "tier", "capability_id", "invocations", "prompt_tokens", "completion_tokens", "cost_usd", "unit_price_policy"],
+            ...liveLlmData.models.map((m) => [
+              winLabel,
+              m.model_key || "",
+              m.tier || "",
+              m.capability_id || "",
+              m.invocations != null ? m.invocations : 0,
+              m.prompt_tokens != null ? m.prompt_tokens : 0,
+              m.completion_tokens != null ? m.completion_tokens : 0,
+              m.cost_total_usd != null ? m.cost_total_usd : "",
+              "internal_unit_prices_omitted",
+            ]),
+          ];
+        } else {
+          const d = LLM_RANGES[activeLlmRange] || LLM_RANGES["30d"];
+          rows = [
+            ["window_utc", "bucket", "t1_k_tokens", "t2_k_tokens", "cache_hit_rate", "unit_price_policy"],
+            ...d.bars.map((b) => [d.window, b.l, b.t1, b.t2, b.c, "internal_unit_prices_omitted"]),
+          ];
+        }
+        const csv = "\uFEFF" + rows.map((row) => row.map(csvSafeCell).join(",")).join("\n");
+        const filename = `fdai-llm-invocations-${activeLlmRange}.csv`;
+        if (typeof Blob === "function" && window.URL && typeof window.URL.createObjectURL === "function") {
+          try {
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const objUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = objUrl;
+            a.download = filename;
+            a.rel = "noopener noreferrer";
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(objUrl);
+          } catch (_err) {
+            /* Headless fallback: status notice still updated safely */
+          }
+        }
+        const notice = document.getElementById("ovLlmCsvNotice");
+        if (notice) {
+          notice.textContent = `수식 주입 방어 CSV(${filename} · ${Math.max(0, rows.length - 1)}행 · 내부 단가 비노출) 준비 완료`;
+          notice.setAttribute("data-csv-bytes", String(csv.length));
+          notice.hidden = false;
+        }
+      });
+
+      /* 7. Pure-Rust Live Hydration (/api/v4/overview/* with race guard, XSS-safe DOM & Sample restore) */
+      let activeCostSurface = "overview";
+      let activeCostBudget = "all";
+      let activeDashWindow = "15m";
+      let liveReqSeq = 0;
+      let liveAbortCtrl = null;
+
+      function fmtNum(v) {
+        return typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—";
+      }
+
+      function fmtPct(v) {
+        return typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)}%` : "미측정";
+      }
+

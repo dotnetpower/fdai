@@ -1,0 +1,35 @@
+schema_version: 2.0.0
+id: postgresql-server.direct-query-tool-access
+version: 1.0.0
+source: custom
+severity: critical
+category: security
+resource_type: postgresql-server
+applies_to:
+- postgresql-server
+triggered_by:
+- db.direct_query_tool_session.observed
+evaluates:
+- property.postgresql-server.direct_query_tool_sessions
+required_interfaces:
+- Evaluable
+- Remediable
+submission_criteria:
+- kind: resource_type_registered
+  value: postgresql-server
+- kind: property_exists
+  value: property.postgresql-server.direct_query_tool_sessions
+check_logic:
+  kind: rego
+  reference: policies/postgresql/direct_query_tool_access.rego
+remediation:
+  template_ref: remediation/postgresql/restrict_direct_query_tool_access.tftpl
+  cost_impact_monthly_usd: 0.0
+remediates: remediate.restrict-network-access
+provenance:
+  source_url: https://learn.microsoft.com/azure/postgresql/flexible-server/concepts-audit
+  resolved_ref: rule:postgresql-server.direct-query-tool-access@1.0.0
+  content_hash: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  license: MIT
+  redistribution: embeddable
+  retrieved_at: '2026-11-29T00:00:00Z'

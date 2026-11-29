@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: authorization_decision_governs_action_run
+version: 1.0.0
+from_type: AuthorizationDecision
+to_type: ActionRun
+cardinality: one_to_one
+forward_role: governs_action_run
+reverse_role: governed_by_authorization_decision
+semantic_traits:
+- authorization
+description: Links an explicit AuthorizationDecision to the ActionRun it permits or
+  denies.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:authorization_decision_governs_action_run@1.0.0
+  content_hash: sha256:ccb15567b68c8d48e0c605a169eda565bebb29c07cd7326df03fb6e5e34b0915
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

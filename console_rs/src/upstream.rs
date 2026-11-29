@@ -64,8 +64,25 @@ impl UpstreamClient {
         body: Value,
         auth_header: Option<&str>,
     ) -> UpstreamOutcome {
-        self.request_json(Method::POST, path_and_query, Some(body), auth_header)
+        self.request_json_with_headers(Method::POST, path_and_query, Some(body), auth_header, &[])
             .await
+    }
+
+    pub async fn post_json_with_headers(
+        &self,
+        path_and_query: &str,
+        body: Value,
+        auth_header: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> UpstreamOutcome {
+        self.request_json_with_headers(
+            Method::POST,
+            path_and_query,
+            Some(body),
+            auth_header,
+            extra_headers,
+        )
+        .await
     }
 
     pub async fn patch_json(
@@ -74,7 +91,7 @@ impl UpstreamClient {
         body: Value,
         auth_header: Option<&str>,
     ) -> UpstreamOutcome {
-        self.request_json(Method::PATCH, path_and_query, Some(body), auth_header)
+        self.request_json_with_headers(Method::PATCH, path_and_query, Some(body), auth_header, &[])
             .await
     }
 
@@ -84,6 +101,18 @@ impl UpstreamClient {
         path_and_query: &str,
         body: Option<Value>,
         auth_header: Option<&str>,
+    ) -> UpstreamOutcome {
+        self.request_json_with_headers(method, path_and_query, body, auth_header, &[])
+            .await
+    }
+
+    async fn request_json_with_headers(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<Value>,
+        auth_header: Option<&str>,
+        extra_headers: &[(&str, &str)],
     ) -> UpstreamOutcome {
         let now_ms = now_epoch_ms();
         let backoff_until = self.unreachable_until_ms.load(Ordering::Relaxed);
@@ -123,6 +152,11 @@ impl UpstreamClient {
         if let Some(auth) = auth_header {
             if !auth.trim().is_empty() {
                 builder = builder.header("authorization", auth);
+            }
+        }
+        for (hk, hv) in extra_headers {
+            if !hk.trim().is_empty() && !hv.trim().is_empty() {
+                builder = builder.header(*hk, *hv);
             }
         }
         let Ok(req) = builder.body(Full::new(bytes)) else {

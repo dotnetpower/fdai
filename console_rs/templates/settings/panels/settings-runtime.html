@@ -1,0 +1,104 @@
+          <section class="panel-view" data-panel-id="settings-runtime" data-hub-root="settings-models" data-panel-title="운영 정책" data-panel-summary="Shadow 불변식, 자율성·위험 한도, 고영향 변경 위험 확인 및 실행 가드레일" hidden>
+            <section class="settings-2col" aria-label="운영 정책 워크벤치">
+              <nav class="settings-nav" aria-label="설정 카테고리">
+                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-sep" aria-hidden="true"></div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
+              </nav>
+              <div class="settings-body" data-sl-form-panel="settings-runtime" data-sl-form-label="운영 정책" data-sl-requires-risk-ack="true" data-sl-autosave="true">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">운영 정책 · 자율성 및 위험 한도</h3>
+                    <p class="card-desc">헌법 불변식은 잠금 보호되며, 일반 한도는 자동 저장되고 고영향 정책 변경 시 인라인 위험 확인 후 저장됩니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <span class="sl-scope-meta" id="slRuntimeAutoSaveState" data-sl-autosave-status aria-live="polite">일반 항목 자동 저장</span>
+                    <span class="cs-badge tone-human" id="slRuntimeRevBadge"><span class="cs-dot"></span>rev #42 · 정책 우회 0건</span>
+                  </div>
+                </div>
+                <div class="settings-group sl-readonly-group">
+                  <div class="insp-title">잠금 보호 핵심 안전 규칙 (해제 불가)</div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:shadow-invariant" tabindex="0">
+                    <div><strong>신규 자동화 시범 관찰(Shadow) 모드 시작</strong><div class="wb-item-sub">심사 게이트를 통과하기 전까지 신규 기능은 실제 인프라를 바꾸지 않고 제안만 기록합니다.</div></div>
+                    <span class="cs-status-inline tone-live" data-ut-title="시범 관찰 시작 규칙" data-ut-body="신규 자동화 기능은 승격 심사를 통과하기 전까지 시범 관찰(Shadow) 모드로만 동작해 실제 변경을 막습니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:no-zero-invariant" tabindex="0">
+                    <div><strong>미수집 지표 0 대체 금지 · 무응답 자동 거부</strong><div class="wb-item-sub">수집 실패 값은 미수집으로 분리하고, 승인 시간이 지나 응답이 없으면 항상 자동 거부합니다.</div></div>
+                    <span class="cs-status-inline tone-live" data-ut-title="침묵 자동 거부 · 미수집 분리" data-ut-body="승인 요청이 만료되면 자동으로 거부 처리되며, 수집되지 않은 지표는 0으로 꾸미지 않고 미수집으로 표시합니다." data-ut-tone="live"><span class="cs-dot"></span>고정 보호</span>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="insp-title">조정 가능한 실행 · 위험 한도 정책</div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:autonomy-profile" tabindex="0">
+                    <div><strong>자율성 프로필 (고영향 변경)</strong><div class="wb-item-sub">변경 시 조치를 제안만 할지, 단일·다중 승인 후 실행할지 전체 제어 방식이 바뀝니다.</div></div>
+                    <select class="cs-select" id="slAutonomyProfile" aria-label="자율성 프로필" data-sl-control data-high-impact="true" data-initial-value="multi-operator-shadow">
+                      <option value="multi-operator-shadow" selected>다중 운영자 · 시범 관찰 기본</option>
+                      <option value="single-operator-prod">단일 운영자 운영 모드 (비승인 차단 유지)</option>
+                      <option value="strict-readonly">엄격 조회 전용 (모든 변경 차단)</option>
+                    </select>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:approval-expiry" tabindex="0">
+                    <div><strong>승인 요청 만료 시간 (고영향 변경)</strong><div class="wb-item-sub">지정 시간 내 응답이 없으면 요청이 자동 취소되며 어떤 변경도 실행되지 않습니다.</div></div>
+                    <select class="cs-select" id="slApprovalExpiry" aria-label="승인 요청 만료 시간" data-sl-control data-high-impact="true" data-initial-value="15">
+                      <option value="10">10분 (엄격)</option>
+                      <option value="15" selected>15분 (기본 권장)</option>
+                      <option value="30">30분 (확장)</option>
+                    </select>
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:turn-budget" tabindex="0">
+                    <div><strong>조사 에이전트 단일 턴 최대 예산 (초)</strong><div class="wb-item-sub" id="slTurnBudgetHint">환경 기본값: 30초 · 허용 범위 10~300초</div></div>
+                    <input type="number" class="cs-input" id="slTurnBudget" min="10" max="300" value="60" style="min-width:100px;width:100px" aria-label="조사 턴 예산 초" aria-describedby="slTurnBudgetHint" aria-invalid="false" data-sl-control data-initial-value="60">
+                  </div>
+                  <div class="settings-row sl-selectable" data-sl-item-id="policy:batch-concurrency" tabindex="0">
+                    <div><strong>배치 동시 실행 상한</strong><div class="wb-item-sub" id="slBatchConcHint">환경 기본값: 2 · 폭주 방지를 위한 동시성 제한 (1~4)</div></div>
+                    <input type="number" class="cs-input" id="slBatchConcurrency" min="1" max="4" value="2" style="min-width:100px;width:100px" aria-label="배치 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="2">
+                  </div>
+                  <details class="cs-disclosure sl-selectable" id="slRuntimeJsonDisclosure" data-sl-item-id="policy:availability-policy" style="margin-top:4px">
+                    <summary><span>고급 · 리소스 가용성 탐지 정책 (JSON)</span><span class="disc-meta" id="slJsonStatus">JSON 구문 유효 · 정적 안전 규칙 검증 통과</span></summary>
+                    <div class="disc-body" style="display:grid;gap:8px;padding-top:10px">
+                      <div class="toolbar-inline" style="justify-content:flex-end">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slFormatJsonBtn">JSON 정렬</button>
+                      </div>
+                      <textarea class="sl-textarea" id="slRuntimeJson" aria-label="리소스 가용성 탐지 정책 JSON" aria-describedby="slJsonStatus" data-sl-control data-initial-value='{"enabled": true, "window_sec": 120, "max_blast_radius": 3}'>{"enabled": true, "window_sec": 120, "max_blast_radius": 3}</textarea>
+                      <div id="slRuntimeJsonPreview" aria-label="정책 JSON 읽기 전용 미리보기"></div>
+                    </div>
+                  </details>
+                </div>
+                <div class="sl-risk-box" id="slRuntimeRiskBox" role="alert" hidden>
+                  <div class="card-head">
+                    <div class="toolbar-inline">
+                      <span class="cs-badge tone-sre"><span class="cs-dot"></span>고영향 변경</span>
+                      <strong>운영 정책 변경 영향 확인 필요</strong>
+                    </div>
+                  </div>
+                  <div class="wb-item-sub" id="slRuntimeRiskSummary">자율성 프로필 또는 승인 만료 시간 변경은 전체 운영 제어 루프에 영향을 미칩니다.</div>
+                  <label class="check-row">
+                    <input type="checkbox" id="slRuntimeRiskAck">
+                    <span>변경 영향 범위와 7대 안전장치(중단 조건·롤백·영향 제한·사전검증·잠금·멱등키·2단계 감사) 유지 조건을 확인했습니다.</span>
+                  </label>
+                </div>
+                <div class="dirty-bar sl-dirty-sticky" data-sl-dirty-bar hidden>
+                  <div class="sl-dirty-meta">
+                    <span class="cs-badge tone-sre" data-sl-dirty-badge>1건 변경</span>
+                    <span data-sl-dirty-text>저장되지 않은 운영 정책 변경 1건이 있습니다.</span>
+                    <span class="sl-readonly-pill" data-sl-readonly-pill hidden>읽기 전용 모드 · 저장 비활성화됨</span>
+                  </div>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>정책 리비전 저장 요청</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>

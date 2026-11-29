@@ -1,0 +1,1867 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "alz-review",
+  "short_label": "ALZ Review",
+  "title_ko": "랜딩 존 준비도 (ALZ Review)",
+  "title_en": "Azure Landing Zone Review",
+  "description_ko": "Azure Landing Zone 8대 설계 영역 및 플랫폼 준비도 38문항 공식 평가",
+  "duration_label": "30분",
+  "source_version": "20231107152629.879",
+  "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+  "source_digest": "sha256:8a6e0addcfb3359332e43b29c23a0b44f92c4c86a065fc60b4a8efde5bee431b",
+  "retrieved_at": "2026-11-28T23:47:56Z",
+  "has_official_ko": true,
+  "category_count": 9,
+  "question_count": 38,
+  "controls": [
+    {
+      "control_id": "ALZ:01",
+      "code": "ALZ-01",
+      "title": "Which of the following options best describes your current Azure environment?",
+      "title_ko": "다음 중 현재 Azure 환경을 가장 잘 설명하는 옵션은 무엇인가요?",
+      "area": "About your organization",
+      "area_ko": "조직 정보",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-01-1",
+          "title_ko": "배포된 항목이 없는 Azure 테넌트가 있습니다.",
+          "title_en": "We have an Azure tenant with nothing deployed in it."
+        },
+        {
+          "code": "ALZ-01-2",
+          "title_ko": "Azure 테넌트가 있고 단일 구독에 리소스를 배포했습니다.",
+          "title_en": "We have an Azure tenant and have deployed resources in a single subscription."
+        },
+        {
+          "code": "ALZ-01-3",
+          "title_ko": "Azure 테넌트가 있고 여러 구독에 리소스를 배포했습니다.",
+          "title_en": "We have an Azure tenant and have deployed resources in multiple subscriptions."
+        },
+        {
+          "code": "ALZ-01-4",
+          "title_ko": "Azure 테넌트가 있고 관리 그룹을 사용하여 구성하는 여러 구독에 리소스를 배포했습니다.",
+          "title_en": "We have an Azure tenant and have deployed resources in multiple subscriptions that we organize using management groups."
+        },
+        {
+          "code": "ALZ-01-5",
+          "title_ko": "많은 구독 및 관리 그룹을 포함하는 완성도 높은 Azure 환경이 있습니다. Azure 랜딩 존 개념 아키텍처로의 마이그레이션을 계획하기 위해 그린필드 관리 그룹 계층 구조를 배포하려고 합니다.",
+          "title_en": "We have a mature Azure environment containing many subscriptions and management groups. We want to deploy a greenfield management group hierarchy to plan our migration to the Azure Landing Zone conceptual architecture."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:02",
+      "code": "ALZ-02",
+      "title": "What is your organization's current operating model?",
+      "title_ko": "조직의 현재 운영 모델은 무엇인가요?",
+      "area": "About your organization",
+      "area_ko": "조직 정보",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-02-1",
+          "title_ko": "탈중앙화 운영 - 운영 범위를 하나의 워크로드 또는 작은 작업 컬렉션으로 제한하면 복잡성을 제어할 수 있습니다. 따라서 분산 운영은 일반적인 운영 모델 중 가장 덜 복잡합니다.",
+          "title_en": "Decentralized operations - If you limit the scope of operations to one workload or a small collection of workloads, complexity can be controlled. As such, decentralized operations are the least complex of the common operating models."
+        },
+        {
+          "code": "ALZ-02-2",
+          "title_ko": "중앙 집중식 운영 - 중앙 작업은 주로 안정적인 상태의 워크로드로 구성된 기술 환경에서 표준이 되는 경향이 있습니다. 안정적인 상태 작업의 예에는 COTS(상용 기성품) 애플리케이션 또는 릴리스 주기가 느린 잘 정립된 사용자 지정 애플리케이션과 같은 것들이 포함됩니다.",
+          "title_en": "Centralized operations - Central operations tend to be the norm for technology environments that consist primarily of stable-state workloads. Examples of a stable-state of operations include things like commercial-off-the-shelf (COTS) applications or well-established custom applications that have a slow-release cadence."
+        },
+        {
+          "code": "ALZ-02-3",
+          "title_ko": "엔터프라이즈 작업 - 엔터프라이즈 작업은 모든 클라우드 작업에 대해 제안된 대상 상태입니다. 기업 운영은 의사 결정과 책임을 보편화함으로써 제어와 혁신의 필요성 사이에서 균형을 이룹니다.",
+          "title_en": "Enterprise operations - Enterprise operations are the suggested target state for all cloud operations. Enterprise operations balance the need for control and innovation by democratizing decisions and responsibilities."
+        },
+        {
+          "code": "ALZ-02-4",
+          "title_ko": "분산 운영 - 조직 전체가 새로운 운영 모델로 전환하기에는 기존 운영 모델이 너무 깊이 박혀 있을 수 있습니다. 다른 기업의 경우 글로벌 운영 및 다양한 규정 준수 요구 사항으로 인해 특정 사업부가 변경하지 못할 수 있습니다. 이러한 회사에는 분산 운영 방법이 필요할 수 있습니다. 이 방법은 지금까지 가장 복잡한 접근 방식입니다. 이는 이전에 언급된 운영 모델 중 하나 이상을 통합해야 합니다.",
+          "title_en": "Distributed operations - The existing operating model might be too engrained for the entire organization to shift to a new operating model. For others, global operations and various compliance requirements might prevent specific business units from making a change. A distributing operations approach might be required for those companies. This approach is by far the most complex approach. It requires an integration of one or more of the previously mentioned operating models."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:03",
+      "code": "ALZ-03",
+      "title": "Which of the following options best describes your organization's infrastructure as code capabilities?",
+      "title_ko": "다음 중 코드 기능으로 조직의 인프라를 가장 잘 설명하는 옵션은 무엇인가요?",
+      "area": "About your organization",
+      "area_ko": "조직 정보",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-03-1",
+          "title_ko": "None",
+          "title_en": "None"
+        },
+        {
+          "code": "ALZ-03-2",
+          "title_ko": "Azure Policy",
+          "title_en": "Azure Policy"
+        },
+        {
+          "code": "ALZ-03-3",
+          "title_ko": "GitHub",
+          "title_en": "Github"
+        },
+        {
+          "code": "ALZ-03-4",
+          "title_ko": "Azure DevOps",
+          "title_en": "Azure DevOps"
+        },
+        {
+          "code": "ALZ-03-5",
+          "title_ko": "HashiCorp Terraform",
+          "title_en": "HashiCorp Terraform"
+        },
+        {
+          "code": "ALZ-03-6",
+          "title_ko": "Azure Resource Manager",
+          "title_en": "Azure Resource Manager"
+        },
+        {
+          "code": "ALZ-03-7",
+          "title_ko": "Azure Blueprints",
+          "title_en": "Azure Blueprints"
+        },
+        {
+          "code": "ALZ-03-8",
+          "title_ko": "Azure Bicep",
+          "title_en": "Azure Bicep"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:04",
+      "code": "ALZ-04",
+      "title": "Select an Azure Billing Arrangement for your organization.",
+      "title_ko": "조직의 Azure 청구 계약을 선택합니다.",
+      "area": "Azure Billing and Active Directory",
+      "area_ko": "Azure 청구 및 Active Directory",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-04-1",
+          "title_ko": "기업계약",
+          "title_en": "Enterprise Agreement"
+        },
+        {
+          "code": "ALZ-04-2",
+          "title_ko": "Microsoft 고객 계약",
+          "title_en": "Microsoft Customer Agreement"
+        },
+        {
+          "code": "ALZ-04-3",
+          "title_ko": "클라우드 서비스 공급자",
+          "title_en": "Cloud Service Provider"
+        },
+        {
+          "code": "ALZ-04-4",
+          "title_ko": "종량제",
+          "title_en": "Pay-as-You-Go"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:05",
+      "code": "ALZ-05",
+      "title": "Which option best describes your current Azure identity services infrastructure?",
+      "title_ko": "현재 Azure ID 서비스 인프라를 가장 잘 설명하는 옵션은 무엇인가요?",
+      "area": "Azure Billing and Active Directory",
+      "area_ko": "Azure 청구 및 Active Directory",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-05-1",
+          "title_ko": "Microsoft Entra 테넌트가 없음.",
+          "title_en": "No Microsoft Entra tenant."
+        },
+        {
+          "code": "ALZ-05-2",
+          "title_ko": "One Microsoft Entra 테넌트. 온-프레미스 AD DS(Active Directory Domain Services)에서는 ID 동기화가 없지만 AD DS는 온-프레미스에서 사용 중입니다. 사용자에게는 두 개의 계정이 있습니다. 하나는 온-프레미스용이고 다른 하나는 Microsoft Entra ID 페더레이션된 리소스(예: Microsoft 365)용입니다.",
+          "title_en": "One Microsoft Entra tenant. No identity synchronization from on-premises Active Directory Domain Services (AD DS), but AD DS are in use on-premises. Users have two accounts: one for on-premises, and one for Microsoft Entra ID federated resources (like Microsoft 365)."
+        },
+        {
+          "code": "ALZ-05-3",
+          "title_ko": "각 환경(프로덕션, 테스트, 개발)마다 하나의 테넌트가 있는 여러 Microsoft Entra 테넌트.",
+          "title_en": "Multiple Microsoft Entra tenants, with one tenant for each environment (prod, test, dev)."
+        },
+        {
+          "code": "ALZ-05-4",
+          "title_ko": "여러 조직 간의 인수 또는 합병으로 인한 여러 Microsoft Entra 테넌트.",
+          "title_en": "Multiple Microsoft Entra tenants due to acquisitions of or mergers between multiple organizations."
+        },
+        {
+          "code": "ALZ-05-5",
+          "title_ko": "Microsoft Entra Connect를 통해 온-프레미스 Active Directory Domain Services에서 ID를 동기화하는 One Microsoft Entra 테넌트. 사용자는 온-프레미스 및 Microsoft Entra ID 페더레이션된 리소스(예: Microsoft 365)에서 단일 계정을 갖습니다.",
+          "title_en": "One Microsoft Entra tenant with identity synchronization from on-premises Active Directory Domain Services via Microsoft Entra Connect. Users have a single account across on-premises and Microsoft Entra ID federated resources (such as Microsoft 365)."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:06",
+      "code": "ALZ-06",
+      "title": "Which Dev/Test Azure Subscriptions features are most appropriate for your organization? (Choose all that apply)",
+      "title_ko": "조직에 가장 적합한 개발/테스트 Azure 구독 기능은 무엇인가요? (해당하는 항목을 모두 선택)",
+      "area": "Azure Billing and Active Directory",
+      "area_ko": "Azure 청구 및 Active Directory",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:ready"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-06-1",
+          "title_ko": "Visual Studio IDE",
+          "title_en": "Visual Studio IDE"
+        },
+        {
+          "code": "ALZ-06-2",
+          "title_ko": "CI/CD 워크플로에 대한 자동화된 테스트",
+          "title_en": "Automated testing for CI/CD workflow"
+        },
+        {
+          "code": "ALZ-06-3",
+          "title_ko": "Microsoft 365 개발자 구독",
+          "title_en": "Microsoft 365 Developer subscription"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:07",
+      "code": "ALZ-07",
+      "title": "Which services/features do you use to authenticate and authorize access to Azure resources?",
+      "title_ko": "Azure 리소스에 대한 액세스를 인증하고 권한을 부여하는 데 사용하는 서비스/기능은 무엇인가요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-07-1",
+          "title_ko": "사용자 이름 및 암호",
+          "title_en": "Username & password"
+        },
+        {
+          "code": "ALZ-07-2",
+          "title_ko": "사용자 이름 및 암호 + MFA(Microsoft Entra 다단계 인증 또는 타사 MFA)",
+          "title_en": "Username & Password + MFA (Microsoft Entra multifactor authentication or 3rd party MFA)"
+        },
+        {
+          "code": "ALZ-07-3",
+          "title_ko": "Microsoft Entra 조건부 액세스 정책",
+          "title_en": "Microsoft Entra Conditional Access policies"
+        },
+        {
+          "code": "ALZ-07-4",
+          "title_ko": "사용자 이름 및 암호 + MFA(Microsoft Entra 다단계 인증 또는 타사 MFA) + Microsoft Entra 조건부 액세스 정책",
+          "title_en": "Username & Password + MFA (Microsoft Entra multifactor authentication or 3rd party MFA) + Microsoft Entra Conditional Access policies"
+        },
+        {
+          "code": "ALZ-07-5",
+          "title_ko": "Microsoft Entra PIM(Privileged Identity Management)",
+          "title_en": "Microsoft Entra Privileged Identity Management (PIM)"
+        },
+        {
+          "code": "ALZ-07-6",
+          "title_ko": "Microsoft Entra 보안 기본값",
+          "title_en": "Microsoft Entra Security Defaults"
+        },
+        {
+          "code": "ALZ-07-7",
+          "title_ko": "Microsoft Entra ID 보호",
+          "title_en": "Microsoft Entra ID Protection"
+        },
+        {
+          "code": "ALZ-07-8",
+          "title_ko": "Microsoft Defender for Identity",
+          "title_en": "Microsoft Defender for Identity"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:08",
+      "code": "ALZ-08",
+      "title": "Which users do you apply those selected services/features to?",
+      "title_ko": "선택한 서비스/기능을 적용하는 사용자는 누구인가요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-08-1",
+          "title_ko": "모든 사용자",
+          "title_en": "All users"
+        },
+        {
+          "code": "ALZ-08-2",
+          "title_ko": "IT 관리자만",
+          "title_en": "IT Administrators only"
+        },
+        {
+          "code": "ALZ-08-3",
+          "title_ko": "IT 관리자 및 VIP 사용자",
+          "title_en": "IT Administrators & VIP users"
+        },
+        {
+          "code": "ALZ-08-4",
+          "title_ko": "어떤 사용자도 필요하지 않음",
+          "title_en": "No users"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:09",
+      "code": "ALZ-09",
+      "title": "Have you implemented and configured emergency access accounts (aka \"break glass accounts\") for Microsoft Entra ID?",
+      "title_ko": "Microsoft Entra ID에 대해 비상 액세스 계정(비상 계정)을 구현하고 구성했나요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-09-1",
+          "title_ko": "아니요",
+          "title_en": "No"
+        },
+        {
+          "code": "ALZ-09-2",
+          "title_ko": "예, 하지만 MFA 또는 조건부 액세스 정책에서 제외되거나 Microsoft Entra PIM 영구 역할이 할당된 것이 없습니다.",
+          "title_en": "Yes, but none are excluded from MFA or Conditional Access policies or have a Microsoft Entra PIM permanent role assignment"
+        },
+        {
+          "code": "ALZ-09-3",
+          "title_ko": "예, 하나 이상이 MFA 및 조건부 액세스 정책에서 제외되었고 Microsoft Entra ID 전역 관리자의 Microsoft Entra PIM 영구 역할이 할당되어 있습니다.",
+          "title_en": "Yes, and at least one is excluded from MFA and Conditional Access polices and has an Microsoft Entra PIM permanent role assignment of Global Admin to Microsoft Entra ID"
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:10",
+      "code": "ALZ-10",
+      "title": "Which option describes your current monitoring, logging, and alerting implementation for authentication, authorization and activity in Microsoft Entra ID and Azure Subscriptions?",
+      "title_ko": "Microsoft Entra ID 및 Azure 구독의 인증, 권한 부여 및 작업에 대한 현재 모니터링, 로깅 및 경고 구현을 설명하는 옵션은 무엇인가요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-10-1",
+          "title_ko": "모니터링, 로깅 또는 경고가 없습니다.",
+          "title_en": "No monitoring, logging or alerting."
+        },
+        {
+          "code": "ALZ-10-2",
+          "title_ko": "모든 Microsoft Entra 감사 및 로그인 로그는 중앙 Log Analytics 작업 영역으로 전송되지만 경고는 구성되지 않습니다.",
+          "title_en": "All Microsoft Entra audit & sign-in logs are sent to a central Log Analytics workspace, but no alerting is configured."
+        },
+        {
+          "code": "ALZ-10-3",
+          "title_ko": "모든 Microsoft Entra 감사 및 로그인 로그 + 모든 Azure 구독 활동 로그는 중앙 Log Analytics 작업 영역으로 전송되지만 경고는 구성되지 않습니다.",
+          "title_en": "All Microsoft Entra audit & sign-in logs + all Azure Subscription Activity logs are sent to a central Log Analytics workspace, but no alerting is configured."
+        },
+        {
+          "code": "ALZ-10-4",
+          "title_ko": "모든 Microsoft Entra 감사 및 로그인 로그는 중앙 Log Analytics 작업 영역으로 전송됩니다. 경고는 긴급 액세스 계정 사용과 같은 시나리오에서 이러한 로그를 기반으로 구성됩니다.",
+          "title_en": "All Microsoft Entra audit & sign-in logs are sent to a central Log Analytics workspace. Alerting is configured based on these logs for scenarios like the use of emergency access accounts."
+        },
+        {
+          "code": "ALZ-10-5",
+          "title_ko": "모든 Microsoft Entra 감사 및 로그인 로그 + 모든 Azure 구독 활동 로그는 중앙 Log Analytics 작업 영역으로 전송됩니다. 경고는 긴급 액세스 계정 사용과 같은 시나리오에서 이러한 로그를 기반으로 구성됩니다.",
+          "title_en": "All Microsoft Entra audit & sign-in logs + all Azure Subscription Activity logs are sent to a central Log Analytics workspace. Alerting is configured based on these logs for scenarios like the use of emergency access accounts."
+        },
+        {
+          "code": "ALZ-10-6",
+          "title_ko": "모든 Microsoft Entra 감사 및 로그인 로그 + 모든 Azure 구독 활동 로그는 중앙 Log Analytics 작업 영역으로 전송됩니다. 경고는 긴급 액세스 계정 사용과 같은 시나리오에서 이러한 로그를 기반으로 구성되며 Microsoft Sentinel은 분석 및 경고를 제공합니다.",
+          "title_en": "All Microsoft Entra audit & sign-in logs + all Azure Subscription Activity logs are sent to a central Log Analytics workspace. Alerting is configured based on these logs for scenarios like the use of emergency access accounts, and Microsoft Sentinel provides analysis and alerts."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:11",
+      "code": "ALZ-11",
+      "title": "How do external users, like partners, gain access to manage your Azure resources within your Azure subscriptions?",
+      "title_ko": "파트너와 같은 외부 사용자가 Azure 구독 내에서 Azure 리소스를 관리하기 위한 액세스 권한을 얻으려면 어떻게 해야 하나요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-11-1",
+          "title_ko": "액세스 권한이 없거나 액세스가 필요하지 않습니다.",
+          "title_en": "No access, or access isn't needed."
+        },
+        {
+          "code": "ALZ-11-2",
+          "title_ko": "Microsoft Entra 게스트 사용자(B2B)는 Microsoft Entra 테넌트에 초대됩니다.",
+          "title_en": "Microsoft Entra guest users (B2B) are invited into our Microsoft Entra tenant."
+        },
+        {
+          "code": "ALZ-11-3",
+          "title_ko": "Azure Lighthouse 위임.",
+          "title_en": "Azure Lighthouse delegation."
+        },
+        {
+          "code": "ALZ-11-4",
+          "title_ko": "Microsoft Entra 게스트 사용자(B2B) 초대와 Azure Lighthouse 위임이 혼합되어 있습니다.",
+          "title_en": "A mixture of both Microsoft Entra guest users (B2B) invitation and Azure Lighthouse delegation."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:12",
+      "code": "ALZ-12",
+      "title": "Which of the following practices do you use when you grant access to resources in your Azure environments via Azure RBAC (IAM)?",
+      "title_ko": "다음 중 Azure RBAC(IAM)를 통해 Azure 환경의 리소스에 대한 액세스 권한을 부여할 때 사용하는 방법은 무엇인가요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-12-1",
+          "title_ko": "RBAC 할당은 개별 사용자에게 제공됩니다.",
+          "title_en": "RBAC assignments are given to individual users."
+        },
+        {
+          "code": "ALZ-12-2",
+          "title_ko": "RBAC 할당은 그룹에만 제공됩니다(클라우드 전용 또는 동기화됨). 사용자가 그룹에 추가됩니다.",
+          "title_en": "RBAC assignments are only given to groups (cloud only or synchronized). Users are added to the groups."
+        },
+        {
+          "code": "ALZ-12-3",
+          "title_ko": "RBAC 할당은 그룹에만 제공됩니다(클라우드에만 해당). 사용자가 그룹에 추가됩니다.",
+          "title_en": "RBAC assignments are only given to groups (cloud only). Users are added to the groups."
+        },
+        {
+          "code": "ALZ-12-4",
+          "title_ko": "RBAC 할당은 그룹에만 제공됩니다(클라우드 전용 또는 동기화됨). 그룹에 추가된 사용자 및 모든 할당(\"읽기 전용\" 권한 제외)은 Microsoft Entra PIM을 사용하여 적용됩니다.",
+          "title_en": "RBAC assignments are only given to groups (cloud only or synchronized). Users added to groups, and all assignments (except \"read only\" permissions) are enforced using Microsoft Entra PIM."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:13",
+      "code": "ALZ-13",
+      "title": "Which of the following practices do you use when you define Azure RBAC (IAM) roles to assign to identities?",
+      "title_ko": "다음 중 ID에 할당할 Azure RBAC(IAM) 역할을 정의할 때 어떤 방법을 사용하나요?",
+      "area": "Identity and access management",
+      "area_ko": "ID 및 액세스 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-13-1",
+          "title_ko": "기본 제공 RBAC 역할만 할당됩니다. 이러한 역할은 필요하지 않을 수 있는 작업(예: 모든 사람에게 소유자 또는 기여자 할당)에 대해서도 필요한 모든 권한을 포함할 수 있는 더 높은 수준의 역할을 부여합니다.",
+          "title_en": "Only built-in RBAC roles are assigned. These roles grant higher level roles to cover all required permissions, even for actions that may not be required (like assigning Owner or Contributor to everyone)"
+        },
+        {
+          "code": "ALZ-13-2",
+          "title_ko": "기본 제공 RBAC 역할만 할당됩니다. 이러한 역할은 다양한 기본 제공 역할을 여러 번 할당하여 권한 범위를 엄격하게 지정하고 제어하며 필요한 권한만 부여되도록 합니다.",
+          "title_en": "Only built-in RBAC roles are assigned. These roles assign numerous built-in roles multiple times to tightly scope and control permissions and ensure that only required permissions are given."
+        },
+        {
+          "code": "ALZ-13-3",
+          "title_ko": "사용자 지정 RBAC 역할은 모든 요구 사항에 대해 할당됩니다.",
+          "title_en": "Custom RBAC roles are assigned for all requirements."
+        },
+        {
+          "code": "ALZ-13-4",
+          "title_ko": "사용자 지정 RBAC 역할 할당은 기본 제공 역할 할당과 함께 기본 제공 역할에 포함되지 않은 권한을 제공하는 데 사용됩니다. 사용자 지정 RBAC 역할은 사용자 지정 요구 사항이 기본 제공 역할 또는 기본 제공 역할의 조합에 포함되지 않으므로 절대적으로 필요한 경우에만 할당됩니다.",
+          "title_en": "Custom RBAC role assignments are used alongside built-in role assignments to provide what permissions the built-in roles don't include. Custom RBAC roles are only assigned when absolutely necessary, since custom requirements are not covered by the built-in roles or any combination of built-in roles."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:14",
+      "code": "ALZ-14",
+      "title": "Our organization created a Hub and Spoke topology using Virtual Networks, and the following statements are true about our requirements/environment",
+      "title_ko": "조직이 가상 네트워크를 사용하여 허브 및 스포크 토폴로지를 만들었으며, 다음 설명은 요구 사항/환경에 대한 설명입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-14-1",
+          "title_ko": "기존 가상 네트워크를 기반으로 하는 허브 및 스포크 토폴로지가 없습니다. 대신 Azure VWAN을 사용합니다. (이 대안을 선택하는 경우 다음 옵션을 건너뛰고 다음 질문으로 이동).",
+          "title_en": "We do not have a Hub and Spoke topology based on traditional Virtual Networks. We use Azure VWAN instead. (If you select this alternative, skip the following options and move on to the next question)."
+        },
+        {
+          "code": "ALZ-14-2",
+          "title_ko": "조직에서 하나 이상의 Azure 지역에 리소스를 배포했습니다. Azure 지역 간 일부 트래픽(예: 서로 다른 두 Azure 지역의 두 가상 네트워크 간 트래픽)이 예상되지만 모든 Azure 지역에 전체 메시 네트워크가 필요하지는 않습니다.",
+          "title_en": "Our organization deployed resources across one or multiple Azure regions. While some traffic across Azure regions is expected (such as traffic between two virtual networks across two different Azure regions), we do not require a full mesh network across all Azure regions."
+        },
+        {
+          "code": "ALZ-14-3",
+          "title_ko": "Azure 네트워크 라우팅 정책을 수동으로 구성하려면 모든 권한과 세분성이 필요합니다.",
+          "title_en": "We require full control and granularity for manual configuration of our Azure network routing policy."
+        },
+        {
+          "code": "ALZ-14-4",
+          "title_ko": "지역당 원격 또는 분기 위치 수가 적습니다(100개 미만의 IPsec 사이트 간 터널).",
+          "title_en": "We have a low number of remote or branch locations per region (fewer than 100 IPsec Site-to-Site tunnels)."
+        },
+        {
+          "code": "ALZ-14-5",
+          "title_ko": "ExpressRoute를 통한 프레미스 간 연결의 경우 Vnet 피어링을 통해, 분기 연결의 경우 VPN을 통해, 스포크 간 연결의 경우 NVA 및 UDR을 통해, 인터넷 아웃바운드 보호의 경우 파트너 Azure Firewall 또는 NVA(필요에 따라)를 통해 랜딩 존 Virtual Network를 중앙 허브 가상 네트워크에 연결합니다.",
+          "title_en": "We connect our Landing zone Virtual Networks to a Central Hub virtual network through Vnet Peering for cross-premises connectivity via ExpressRoute, VPN for branch connectivity, NVAs and UDRs for spoke-to-spoke connectivity, Azure Firewall or a partner NVA (as required) for internet-outbound protection."
+        },
+        {
+          "code": "ALZ-14-6",
+          "title_ko": "다음 조건 중 하나가 충족되면 여러 허브 가상 네트워크 또는 여러 ExpressRoute 회로로 연결된 랜딩 존 가상 네트워크의 토폴로지도 사용합니다. 이 경우 더 높은 수준의 격리가 필요합니다. - 특정 사업부를 위한 전용 ExpressRoute 대역폭이 필요합니다. - ExpressRoute 게이트웨이당 최대 연결 수에 도달했습니다.",
+          "title_en": "When one of the following conditions is true, we use a topology of multiple Hub Virtual networks or even Landing Zones Virtual Networks connected with multiple ExpressRoute circuits: - We need a higher level of isolation. - We need dedicated ExpressRoute bandwidth for specific business units. - We have reached the maximum number of connections per ExpressRoute gateway."
+        },
+        {
+          "code": "ALZ-14-7",
+          "title_ko": "멀티프로토콜 레이블 전환, SD-WAN 및 기존 네트워크를 사용하여 지점 위치를 본사와 연결합니다. ExpressRoute와 VPN Gateway 간 전송이 필요한 경우 Azure Route Server를 사용합니다.",
+          "title_en": "We use multiprotocol label switching, SD-WAN, and our existing network to connect branch locations with corporate headquarters. We use Azure Route Server when transit between ExpressRoute and VPN gateways is required."
+        },
+        {
+          "code": "ALZ-14-8",
+          "title_ko": "여러 Azure 지역에 허브 및 스포크 네트워크가 있습니다. 몇 개의 랜딩 존이 지역 간에 연결해야 하는 경우 전역 가상 네트워크 피어링을 사용하여 트래픽을 서로 라우팅해야 하는 랜딩 존 가상 네트워크를 직접 연결합니다.",
+          "title_en": "We have hub-and-spoke networks in multiple Azure regions. When a few of our landing zones need to connect across regions, we use global virtual network peering to directly connect landing zone virtual networks that need to route traffic to each other."
+        },
+        {
+          "code": "ALZ-14-9",
+          "title_ko": "서로 다른 Azure 지역의 랜딩 존 가상 네트워크가 통신해야 하는 경우 다음 중 하나를 수행합니다. 파트너 NVA 또는 허브에 Azure Firewall을 배포한 다음 허브 간에 글로벌 Vnet 피어링을 시작합니다. - 지역 간에 ExpressRoute 게이트웨이 및 회로를 상호 연결합니다. 이 시나리오에서 두 게이트웨이는 연결 리소스에서 서로 다른 가중치를 사용하여 두 회로에 연결됩니다.",
+          "title_en": "When our Landing Zone Virtual Networks from different Azure regions need to communicate, we either: - Deploy a partner NVA or Azure Firewall in the Hub, then initiate Global Vnet peering between the hubs. - Interconnect ExpressRoute Gateways and Circuits across regions. In this scenario, both gateways are connected to both circuits, with different weights in the connection resource."
+        },
+        {
+          "code": "ALZ-14-10",
+          "title_ko": "각 지역의 허브 네트워크 리소스를 별도의 리소스 그룹에 배포하고, 배포된 각 지역으로 정렬합니다.",
+          "title_en": "We deploy each region's hub network resources into separate resource groups and sort them into each deployed region."
+        },
+        {
+          "code": "ALZ-14-11",
+          "title_ko": "네트워크용 Azure Monitor를 사용하여 가상 네트워크의 엔드투엔드 상태를 모니터링합니다.",
+          "title_en": "We use Azure Monitor for Networks to monitor our virtual networks' end-to-end state."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(11개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:15",
+      "code": "ALZ-15",
+      "title": "Our organization created a Global Network using Azure VWAN, and the following statements are true about our requirements/deployment",
+      "title_ko": "조직에서는 Azure VWAN을 사용하여 글로벌 네트워크를 만들었으며, 다음은 요구 사항/배포에 대한 설명입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-15-1",
+          "title_ko": "Azure VWAN을 기반으로 하는 허브 및 스포크 토폴로지가 없습니다. 대신 기존 가상 네트워크를 사용합니다. (이 대안을 선택하는 경우 다음 옵션을 건너뛰고 다음 질문으로 이동).",
+          "title_en": "We do not have a Hub and Spoke topology based on Azure VWAN. We use traditional Virtual Networks instead. (If you select this alternative, skip the following options and move on to the next question)."
+        },
+        {
+          "code": "ALZ-15-2",
+          "title_ko": "요구 사항/환경에 대한 다음 설명 중 하나 이상이 해당됩니다. 조직에는 여러 Azure 지역에 배포된 리소스가 있습니다. 이러한 Azure 지역의 VNet 간 및 Azure 글로벌 네트워크를 통해 여러 온-프레미스 위치 간에 글로벌 연결이 있습니다. - Microsoft 조직은 SD-WAN(소프트웨어 정의 WAN) 배포를 사용하여 네이티브 IPsec을 종료하려면 100개 이상의 분기 사이트가 필요한 대규모 분기 네트워크를 Azure에 직접 통합하려고 합니다. - 조직에서는 VPN과 ExpressRoute 간의 전이적 라우팅이 필요합니다. 지점 및 사이트간 VPN을 통해 연결된 사이트 및/또는 원격 사용자를 통해 연결된 원격 분기는 ExpressRoute 프라이빗 인프라를 사용하여 Azure를 통해 온-프레미스 데이터 센터에 연결합니다. - 조직에서는 Azure와 온-프레미스 위치 간에 10Gbps보다 높은 집계 처리량이 필요합니다.",
+          "title_en": "At least one of the following statements is true about our requirements/environment: - Our organization has resources deployed across several Azure regions and. We have global connectivity between VNets in these Azure regions and between multiple on-premises locations through the Azure Global Network. - Our organization intends to integrate a large-scale branch network that requires more than 100 branch sites for native IPsec termination directly into Azure using a software-defined WAN (SD-WAN) deployment. - Our organization requires transitive routing between VPN and ExpressRoute. Remote branches linked via site-to-site VPN and/or remote users linked via point-to-site VPN connect to on-premises datacenters via Azure using the ExpressRoute private infrastructure. - Our organization needs an aggregated throughput higher than 10 Gbps between Azure and on-premises locations."
+        },
+        {
+          "code": "ALZ-15-3",
+          "title_ko": "각 Azure 지역에 대한 Virtual WAN 허브 및 공통 글로벌 Azure Virtual WAN 사용하여 Azure 지역 간에 여러 랜딩 존을 함께 연결합니다.",
+          "title_en": "We connect multiple landing zones together across Azure regions using a Virtual WAN hub for each Azure region and a common global Azure Virtual WAN."
+        },
+        {
+          "code": "ALZ-15-4",
+          "title_ko": "여러 지역에 배포하는 경우에도 모든 Virtual WAN 리소스를 연결 구독의 단일 리소스 그룹에 배포합니다.",
+          "title_en": "We deploy all Virtual WAN resources into a single resource group in our connectivity subscription, even when we deploy across multiple regions."
+        },
+        {
+          "code": "ALZ-15-5",
+          "title_ko": "가상 허브 라우팅 기능을 사용하여 VNet과 분기 간의 트래픽을 더욱 세분화합니다.",
+          "title_en": "We use virtual hub routing features to further segment traffic between VNets and branches."
+        },
+        {
+          "code": "ALZ-15-6",
+          "title_ko": "ExpressRoute를 사용하여 Virtual WAN 허브를 온-프레미스 데이터 센터에 연결합니다.",
+          "title_en": "We use ExpressRoute to connect Virtual WAN hubs to on-premises datacenters."
+        },
+        {
+          "code": "ALZ-15-7",
+          "title_ko": "전용 스포크 가상 네트워크에 DNS 서버와 같은 필수 공유 서비스를 배포합니다.",
+          "title_en": "We deploy required shared services, like DNS servers, in a dedicated spoke virtual network."
+        },
+        {
+          "code": "ALZ-15-8",
+          "title_ko": "사이트 간 VPN을 사용하여 가장 가까운 Virtual WAN 허브에 분기 및 원격 위치를 연결하거나, SD-WAN 파트너 솔루션을 통해 분기에서 Virtual WAN에 연결할 수 있도록 설정합니다.",
+          "title_en": "We connect branches and remote locations to the nearest Virtual WAN hub using Site-to-Site VPN, or we enable branch connectivity to Virtual WAN via an SD-WAN partner solution."
+        },
+        {
+          "code": "ALZ-15-9",
+          "title_ko": "필요한 경우 지점 및 사이트 간 VPN을 통해 사용자를 Virtual WAN 허브에 연결합니다.",
+          "title_en": "When required, we connect users to our Virtual WAN hub via a Point-to-Site VPN."
+        },
+        {
+          "code": "ALZ-15-10",
+          "title_ko": "리소스가 다른 지역에 있는 경우에도 Microsoft 백본 네트워크를 통해 Azure의 리소스 간 통신이 수행되도록 “Azure의 트래픽은 Azure에 유지” 원칙을 따릅니다.",
+          "title_en": "We follow the principle of \"traffic in Azure stays in Azure\" so that communication across resources in Azure occurs via the Microsoft backbone network, even when the resources are in different regions."
+        },
+        {
+          "code": "ALZ-15-11",
+          "title_ko": "연결 구독 내에서 Azure Virtual WAN 및 Azure Firewall 리소스를 수용합니다.",
+          "title_en": "We house the Azure Virtual WAN and Azure Firewall resources within our connectivity subscription."
+        },
+        {
+          "code": "ALZ-15-12",
+          "title_ko": "연결 구독에 단일 Azure DDoS 표준 보호 계획을 배포합니다.",
+          "title_en": "We have a single Azure DDoS standard protection plan deployed in our connectivity subscription."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(12개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:16",
+      "code": "ALZ-16",
+      "title": "The following statements about our connectivity to Azure are true",
+      "title_ko": "Azure에 대한 연결에 대한 다음 설명은 참입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-16-1",
+          "title_ko": "Azure에 대한 프라이빗 연결이 필요하며 현재 VPN을 사용합니다.",
+          "title_en": "We require private connectivity to Azure, and we currently use VPN."
+        },
+        {
+          "code": "ALZ-16-2",
+          "title_ko": "Azure에 대한 프라이빗 연결이 필요하며 현재 ExpressRoute 회로를 사용합니다.",
+          "title_en": "We require private connectivity to Azure, and we currently use ExpressRoute circuits."
+        },
+        {
+          "code": "ALZ-16-3",
+          "title_ko": "Azure에 대한 암호화 및 프라이빗 연결이 필요하며, 현재 경로와 Microsoft Edge 라우터 간에 MacSec을 사용하는 ExpressRoute Direct를 사용합니다.",
+          "title_en": "We require encryption and private connectivity for Azure, and we currently use ExpressRoute Direct with MacSec enabled between our routes and Microsoft Edge routers."
+        },
+        {
+          "code": "ALZ-16-4",
+          "title_ko": "프라이빗 피어링이 구성된 ExpressRoute 회로를 사용하며 ExpressRoute 연결을 만들 때 FastPath를 사용하도록 설정했습니다.",
+          "title_en": "We use ExpressRoute circuit with private peering configured, and we enabled FastPath when we created the ExpressRoute connection."
+        },
+        {
+          "code": "ALZ-16-5",
+          "title_ko": "전반적인 안정성을 높이기 위해 두 개의 ExpressRoute 피어링 위치에 연결된 온-프레미스 데이터 센터가 있습니다.",
+          "title_en": "We have an on-premises datacenter that's connected to two ExpressRoute peering locations to increase overall reliability."
+        },
+        {
+          "code": "ALZ-16-6",
+          "title_ko": "Azure 지역에서 가용성 영역을 지원하는 경우 VpnGw[x]AZ sku와 같은 영역 배포를 지원하는 ExpressRoute 게이트웨이만 배포합니다.",
+          "title_en": "When an Azure region supports availability zones, we deploy only ExpressRoute gateways that support zonal deployment, like VpnGw[x]AZ sku."
+        },
+        {
+          "code": "ALZ-16-7",
+          "title_ko": "온-프레미스 데이터 센터는 특정 Azure 지역에서 하나 이상의 허브 Virtual Networks/Virtual WAN 허브에 연결합니다. 결합된 총 대역폭에는 10Gbps 이상의 처리량이 필요하지 않으며 서비스 공급자를 통해 ExpressRoute를 사용합니다. 10Gbps 이상이 필요한 경우 ExpressRoute Direct 회로를 사용합니다.",
+          "title_en": "Our on-premises datacenter connects to one or more Hub Virtual Networks/Virtual WAN hubs in a particular Azure region. The total combined bandwidth requires no more than 10Gbps throughput, and we use ExpressRoute through a service provider. When more than 10Gbps is needed, we use ExpressRoute Direct circuits."
+        },
+        {
+          "code": "ALZ-16-8",
+          "title_ko": "ExpressRoute 네트워크 인사이트를 사용하여 ExpressRoute 구성 요소(피어링, 연결, 게이트웨이)를 모니터링합니다.",
+          "title_en": "We use ExpressRoute network insights to monitor our ExpressRoute components (peerings, connections, and gateways)."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:17",
+      "code": "ALZ-17",
+      "title": "The following statements about our strategy for assigning IP addresses to Azure, on-premises, and other cloud providers are true",
+      "title_ko": "Azure, 온-프레미스 및 기타 클라우드 공급자에 IP 주소를 할당하는 전략에 대한 다음 설명은 참입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-17-1",
+          "title_ko": "개인 온-프레미스 네트워크 및/또는 Azure Virtual Network에는 RFC 1918의 개인 IP 주소 범위만 사용합니다.",
+          "title_en": "We use only private IP address ranges from RFC 1918 for our private On-premises networks and/or Azure Virtual Networks."
+        },
+        {
+          "code": "ALZ-17-2",
+          "title_ko": "Azure 또는 온-프레미스 네트워크의 주소 공간으로 다음 IP 주소 범위를 사용하지 않습니다. 224.0.0.0/4(멀티캐스트), 255.255.255.255/32(브로드캐스트), 127.0.0.0/8(루프백), 169.254.0.0/16(링크 로컬) 및 168.63.129.16/32(내부 DNS).",
+          "title_en": "We do not use any of the following IP address ranges as Address Space of our Azure or On-Premises networks: 224.0.0.0/4 (multicast), 255.255.255.255/32 (broadcast), 127.0.0.0/8 (loopback), 169.254.0.0/16 (link-local), and 168.63.129.16/32 (internal DNS)."
+        },
+        {
+          "code": "ALZ-17-3",
+          "title_ko": "Azure Kubernetes 또는 Azure Databricks와 같이 수천 개의 IP 주소가 필요할 수 있는 랜딩 존 Virtual Network 호스팅 서비스를 사용하지 않는 한(/16) 대규모 Azure Virtual Network를 만들지 않습니다.",
+          "title_en": "We do not create large Azure Virtual Networks like (/16), unless for Landing Zone Virtual Networks hosting services that may require thousands of IP Addresses, such as Azure Kubernetes or Azure Databricks."
+        },
+        {
+          "code": "ALZ-17-4",
+          "title_ko": "IP 주소 범위를 예약 및 할당하고 관리자가 IP가 겹치는 네트워크를 만들지 않도록 하는 데 도움이 되는 IP 주소 관리 솔루션을 사용합니다.",
+          "title_en": "We use an IP address management solution that helps us to reserve and assign IP addresses ranges and ensure admins don't create networks with IP overlap."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:18",
+      "code": "ALZ-18",
+      "title": "The following statements about our connectivity to Azure PaaS services are true",
+      "title_ko": "다음은 Azure PaaS 서비스 연결에 대한 설명입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-18-1",
+          "title_ko": "지원되는 Azure 서비스에 가상 네트워크 삽입을 사용하여 가상 네트워크 내에서 사용할 수 있도록 하고, UDR 및 NSG를 사용하여 가상 네트워크 내에서 통신을 잠그고 있습니다.",
+          "title_en": "We use virtual network injection for supported Azure services to make them available from within your virtual network, and we are locking down the communication within the virtual network by using UDRs and NSGs."
+        },
+        {
+          "code": "ALZ-18-2",
+          "title_ko": "사용 가능한 경우 항상 공용 액세스가 필요하지 않은 Azure PaaS 서비스에 대한 Private Link 엔드포인트를 사용합니다.",
+          "title_en": "When available we always use Private Link Endpoints for Azure PaaS services that do not require public access."
+        },
+        {
+          "code": "ALZ-18-3",
+          "title_ko": "가상 네트워크 삽입 또는 Private Link 엔드포인트를 사용할 수 없는 경우 Microsoft 피어링과 함께 ExpressRoute를 사용하고 각 서비스의 방화벽 설정에서 서비스에 개별적으로 연결할 수 있는 네트워크를 제한했습니다.",
+          "title_en": "When virtual network injection or Private Link Endpoints are not available, we use ExpressRoute with Microsoft peering, and we have restricted the Networks that can reach out to the services separately, in the Firewall setting of each service."
+        },
+        {
+          "code": "ALZ-18-4",
+          "title_ko": "가상 네트워크 삽입 또는 Private Link 엔드포인트를 사용할 수 없는 경우 서비스 엔드포인트를 사용합니다. 특정 Azure PaaS 서비스에 실제로 액세스해야 하는 서브넷에서만 사용하도록 설정하고 데이터 반출 문제가 없는 경우에만 사용합니다.",
+          "title_en": "When Virtual Network Injection or Private Link Endpoints are not available, we use Service Endpoints. We only enable them on the subnets that really need access to a particular Azure PaaS service, and we only use them when there are no data exfiltration concerns."
+        },
+        {
+          "code": "ALZ-18-5",
+          "title_ko": "회사 보안 정책을 사용하려면 Azure에서 테넌트 간 Private Link 엔드포인트 연결을 제한해야 하며, 이 요구 사항을 충족하기 위해 Azure 정책을 구현합니다.",
+          "title_en": "Our corporate security policy requires that we limit Cross-Tenant Private Link Endpoint connections in Azure, and in order to achieve that we have implemented Azure Policies to meet that requirement."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:19",
+      "code": "ALZ-19",
+      "title": "The following statements are true about how we secure our workloads from inbound HTTP/S connectivity from the internet",
+      "title_ko": "다음 문은 인터넷에서 인바운드 HTTP/S 연결로부터 워크로드를 보호하는 방법에 대한 내용입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-19-1",
+          "title_ko": "Application Gateway v2를 사용하여 HTTP/S 애플리케이션을 안전하게 전달하려면 WAF 보호 및 정책이 사용하도록 설정되어 있는지 확인합니다.",
+          "title_en": "We use Application Gateway v2 for secure delivery of HTTP/S applications and ensure that WAF protection and policies are enabled."
+        },
+        {
+          "code": "ALZ-19-2",
+          "title_ko": "(단일 지역) Application Gateway v2(또는 파트너 NVA)를 사용하고 WAF 보호 및 정책이 외부 연결 HTTP/S 애플리케이션의 보안 제공을 위해 사용하도록 설정되어 있는지 확인하고, 랜딩 존 가상 네트워크 내에서 그리고 보안이 유지되는 애플리케이션을 사용하여 배포합니다.",
+          "title_en": "(Single region) We use Application Gateway v2 (or a partner NVA) and ensure that WAF protection and policies are enabled for secure delivery of external-facing HTTP/S applications, and we deploy them within the landing-zone virtual network and with the applications that they're securing."
+        },
+        {
+          "code": "ALZ-19-3",
+          "title_ko": "(다중 지역) Azure Front Door 및 Application Gateway v2를 사용하여 HTTP/S 애플리케이션을 보호하는 경우 Front Door의 WAF 정책을 사용하고 Front Door의 트래픽만 허용하도록 Application Gateway를 잠급니다.",
+          "title_en": "(Multi-region) When using Azure Front Door and Application Gateway v2 to protect HTTP/S applications, we use WAF policies in Front Door and lock Application Gateway down to only receive traffic from Front Door."
+        },
+        {
+          "code": "ALZ-19-4",
+          "title_ko": "공용 애플리케이션이 없습니다.",
+          "title_en": "We have no public facing application."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:20",
+      "code": "ALZ-20",
+      "title": "The following statements are true about our requirements and strategy for \"Outbound Internet\" access",
+      "title_ko": "다음은 “아웃바운드 인터넷” 액세스에 대한 요구 사항 및 전략에 대해 설명합니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-20-1",
+          "title_ko": "모든 시나리오에 Azure의 기본 인터넷 아웃바운드(SNAT)를 사용하지 마세요. Azure Firewall 또는 파트너 NVA를 사용하여 인터넷에 대한 Azure 아웃바운드 트래픽을 제어합니다.",
+          "title_en": "We do not use Azure's default internet outbound (SNAT) for any scenario. We use Azure Firewall or a partner NVA to govern Azure outbound traffic to the internet."
+        },
+        {
+          "code": "ALZ-20-2",
+          "title_ko": "온라인 랜딩 존에 NAT 게이트웨이를 사용합니다. Vnets은 컴퓨팅 리소스에 인터넷 아웃바운드 액세스가 필요하고 Azure Firewall 또는 타사 NVA에서 제공하는 보안 기능이 필요하지 않은 허브 VNet에 연결되지 않은 랜딩 존입니다.",
+          "title_en": "We use NAT gateway for Online Landing Zones Vnets not connected to the Hub VNet, where compute resources require internet outbound access and do not need any of the security features provided by Azure Firewall or a third-party NVA."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(2개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:21",
+      "code": "ALZ-21",
+      "title": "The following statements are true about our requirements and strategy for our inbound and outbound internet connectivity",
+      "title_ko": "다음 설명은 인바운드 및 아웃바운드 인터넷 연결에 대한 요구 사항 및 전략에 대해 설명합니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-21-1",
+          "title_ko": "공용 IP가 연결된 VM 생성을 방지하기 위해 Azure Policy를 사용하여 VM 관리 포트가 인터넷에 노출되는 것을 방지합니다.",
+          "title_en": "We prevent exposure of VM management ports to the internet by using Azure Policy to prevent VM creation with a public IP attached."
+        },
+        {
+          "code": "ALZ-21-2",
+          "title_ko": "Azure Bastion을 사용하여 관리 목적으로 점프 박스 가상 머신에 액세스합니다.",
+          "title_en": "We use Azure Bastion to access jump-box virtual machines for management purposes."
+        },
+        {
+          "code": "ALZ-21-3",
+          "title_ko": "Azure DDoS Protection 표준 보호 계획을 사용하여 공용 IP를 통해 리소스를 호스트하는 모든 가상 네트워크를 보호합니다.",
+          "title_en": "We use Azure DDoS Protection Standard protection plans to help protect all Virtual Networks hosting any resource with a Public IP."
+        },
+        {
+          "code": "ALZ-21-4",
+          "title_ko": "온-프레미스 경계 네트워크 개념 및 아키텍처를 Azure로 복제하지 않습니다. Azure에서 유사한 보안 기능을 사용할 수 있지만 구현 및 아키텍처를 클라우드에 맞게 조정해야 합니다.",
+          "title_en": "We do not replicate on-premises perimeter network concepts and architectures into Azure. Similar security capabilities are available in Azure, but the implementation and architecture must be adapted to the cloud."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:22",
+      "code": "ALZ-22",
+      "title": "The following statements are true about our requirements and strategy of how we implement NSG to protect traffic across subnets, as well as east-west traffic across the platform",
+      "title_ko": "다음은 서브넷 간 트래픽과 플랫폼 간 동서 트래픽을 보호하기 위해 NSG를 구현하는 방법에 대한 요구 사항 및 전략에 대한 설명합니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-22-1",
+          "title_ko": "NSG를 사용하여 서브넷 간 트래픽과 플랫폼 간 동/서 트래픽(랜딩 존 간 트래픽)을 보호할 수 있습니다.",
+          "title_en": "We use NSGs to help protect traffic across subnets, as well as east/west traffic across the platform (traffic between landing zones)."
+        },
+        {
+          "code": "ALZ-22-2",
+          "title_ko": "애플리케이션 팀은 서브넷 수준에서 애플리케이션 보안 그룹을 사용하여 랜딩 존 내의 다계층 VM을 보호합니다.",
+          "title_en": "Application teams use application security groups at the subnet-level to help protect multitier VMs within landing zones."
+        },
+        {
+          "code": "ALZ-22-3",
+          "title_ko": "NSG 및 애플리케이션 보안 그룹을 사용하여 랜딩 존 내에서 트래픽을 마이크로 분할하고 중앙 NVA를 사용하여 트래픽 흐름을 필터링하지 마세요.",
+          "title_en": "We use NSGs and Application Security Groups to micro-segment traffic within the landing zone and avoid using a central NVA to filter traffic flows."
+        },
+        {
+          "code": "ALZ-22-4",
+          "title_ko": "감사 기능 및 보안 모범 사례로 구독의 모든 중요한 VNet/서브넷에서 NSG 흐름 로그를 사용하도록 설정합니다.",
+          "title_en": "We enable NSG flow logs on all critical VNets/subnets in our subscription as an audit-ability and security best practice."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:23",
+      "code": "ALZ-23",
+      "title": "The following statements are true about our requirements and strategy for Traffic Inspection",
+      "title_ko": "다음은 트래픽 검사 요구 사항 및 전략에 대한 설명입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-23-1",
+          "title_ko": "고급 방화벽 기능이 필요한 경우(TLS 검사, IDPS(네트워크 침입 감지 및 방지 시스템), URL 필터링, 웹 범주), 모든 인바운드 연결 및 동부/서부 트래픽 필터링(필요한 경우)에 대해 Azure Firewall Premium 또는 파트너 NVA를 사용합니다.",
+          "title_en": "We use Azure Firewall Premium or a partner NVA if advanced firewall capabilities are required (TLS inspection, network intrusion detection and prevention system (IDPS), URL filtering, web categories), for all inbound connections and for East/west traffic filtering (when required)."
+        },
+        {
+          "code": "ALZ-23-2",
+          "title_ko": "Azure Firewall을 사용하는 경우 Azure Firewall Manager를 사용하여 Virtual WAN 허브 간에 또는 허브 가상 네트워크에서 Azure Firewall을 배포하고 관리합니다. 파트너 NVA를 사용하는 경우 파트너 NVA 공급업체에서 제공하는 유사한 기능을 활용하여 대규모로 배포, 구성 및 관리합니다.",
+          "title_en": "When we use Azure Firewall we use Azure Firewall Manager to deploy and manage Azure firewalls across Virtual WAN hubs or in hub virtual networks. When we use partner NVAs, we leverage similar capabilities provided by the vendor of the partner NVA, to deploy, configure and manage them at scale."
+        },
+        {
+          "code": "ALZ-23-3",
+          "title_ko": "글로벌 네트워크 환경에서 보안 태세를 제어하는 글로벌 Azure Firewall 정책이 있으며, Azure 역할 기반 액세스 제어를 통해 로컬 보안 팀에 증분 방화벽 정책을 위임하여 특정 지역의 요구 사항을 충족하기 위해 좀 더 세분화된 Azure Firewall 정책을 사용합니다. 파트너 NVA를 사용하는 경우 파트너 NVA 공급업체에서 제공하는 유사한 기능을 사용하여 대규모로 방화벽 정책을 배포, 구성 및 관리합니다.",
+          "title_en": "We have a Global Azure Firewall Policy to govern security posture across the global network environment, and we also use some more granular Azure Firewall policies to meet the requirements of specific regions by delegating incremental firewall policies to local security teams via Azure role-based access control. When using partner NVAs we use similar capabilities provided by the vendor of the partner NVA, to deploy, configure and manage firewall policies at scale."
+        },
+        {
+          "code": "ALZ-23-4",
+          "title_ko": "동부/서부 및/또는 남부/북부 트래픽 보호 및 필터링을 위해 파트너 NVA를 사용한다면 Virtual WAN 네트워크 토폴로지의 경우 파트너 NVA를 별도의 가상 네트워크(예: NVA Vnet)에 배포한 다음, 지역 Virtual WAN 허브 및 NVA에 대한 액세스가 필요한 랜딩 존에 연결합니다. Virtual WAN 네트워크 토폴로지(기존 가상 네트워크)가 아닌 경우 허브 가상 네트워크에 파트너 NVA를 배포합니다.",
+          "title_en": "When we use partner NVAs for East/West and/or North/South traffic protection and filtering, for Virtual WAN network topologies we deploy the partner NVAs to a separate virtual network (for example, NVA Vnet), and then we connect it to the regional Virtual WAN hub and to the landing zones that require access to NVAs; and for non-Virtual WAN network topologies (Traditional Virtual Networks), we deploy the partner NVAs in the Hub virtual network."
+        },
+        {
+          "code": "ALZ-23-5",
+          "title_ko": "제한된 캡처 기간에도 불구하고 Network Watcher 패킷을 사용하여 캡처합니다.",
+          "title_en": "Use Network Watcher packets to capture despite the limited capture window."
+        },
+        {
+          "code": "ALZ-23-6",
+          "title_ko": "상세 패킷 검사가 필요한 시나리오에 파트너 솔루션을 사용합니다.",
+          "title_en": "Use partner solutions for scenarios that require deep packet inspection."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:24",
+      "code": "ALZ-24",
+      "title": "The following statements about our central DNS name resolution implementation are true",
+      "title_ko": "중앙 DNS 이름 확인 구현에 대한 다음 설명은 사실입니다.",
+      "area": "Network topology and connectivity",
+      "area_ko": "네트워크 토폴로지 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-24-1",
+          "title_ko": "이름 확인을 위해 위임된 영역(예: azure.contoso.com)이 있음",
+          "title_en": "We have a delegated zone for name resolution (such as azure.contoso.com)"
+        },
+        {
+          "code": "ALZ-24-2",
+          "title_ko": "Azure 프라이빗 DNS 자동 등록을 사용하도록 설정하여 가상 네트워크에 배포된 가상 머신에 대한 DNS 레코드의 수명 주기를 자동으로 관리합니다.",
+          "title_en": "We automatically manage the lifecycle of DNS records for virtual machines deployed in a virtual network by enabling auto-registration for Azure Private DNS."
+        },
+        {
+          "code": "ALZ-24-3",
+          "title_ko": "온-프레미스 및 Azure에서 환경에 이름 확인이 필요한 경우 두 개 이상의 VM에 배포된 기존 DNS 인프라(예: Active Directory 통합 DNS)를 사용합니다. 이러한 DNS 서버를 사용하도록 가상 네트워크 DNS 설정을 구성합니다.",
+          "title_en": "When an environment requires name resolution across on-premises and Azure, we use existing DNS infrastructure (like Active Directory integrated DNS) deployed on at least two VMs. We configure our virtual network DNS settings to use those DNS servers."
+        },
+        {
+          "code": "ALZ-24-4",
+          "title_ko": "Azure 프라이빗 DNS에서 크로스-프레미스 DNS 확인을 위한 확인자로 DNS 프록시 또는 가상 머신의 Azure Firewall을 사용합니다.",
+          "title_en": "We use Azure Firewall with DNS proxy or a Virtual Machine as a resolver for cross-premises DNS resolution with Azure Private DNS."
+        },
+        {
+          "code": "ALZ-24-5",
+          "title_ko": "Azure 프라이빗 DNS 영역을 가상 네트워크에 연결하고, 온-프레미스 DNS 이름(예: corporate.contoso.com)에 조건부 전달을 통해 DNS 서버를 하이브리드 확인자로 사용합니다. Azure 프라이빗 DNS 영역(예: azure.contoso.com)에 대해 Azure의 확인자 VM에 대한 조건부 전달자가 있는 온-프레미스 서버를 구성합니다.",
+          "title_en": "We link Azure Private DNS zones to virtual networks, and we use DNS servers as hybrid resolvers with conditional forwarding to on-premises DNS names (for example, corporate.contoso.com). We configure on-premises servers with conditional forwarders to resolver VMs in Azure for our Azure Private DNS zone (for example, azure.contoso.com)."
+        },
+        {
+          "code": "ALZ-24-6",
+          "title_ko": "전역 연결 구독 내에서 Azure 프라이빗 DNS 영역을 만듭니다. 우리가 만드는 영역에는 프라이빗 엔드포인트(예: privatelink.database.windows.net 또는 privatelink.blob.core.windows.net)를 통해 Azure PaaS 서비스에 액세스하는 데 필요한 영역이 포함됩니다.",
+          "title_en": "We create Azure Private DNS zones within a global connectivity subscription. The zones we create include zones required for accessing Azure PaaS services via a private endpoint (for example, privatelink.database.windows.net, or privatelink.blob.core.windows.net)."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:25",
+      "code": "ALZ-25",
+      "title": "Which option best describes your current usage of Management Groups?",
+      "title_ko": "관리 그룹의 현재 사용량을 가장 잘 설명하는 옵션은 무엇인가요?",
+      "area": "Resource organization",
+      "area_ko": "리소스 조직",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-25-1",
+          "title_ko": "관리 그룹을 사용하지 않거나 테넌트 루트 관리 그룹만 사용하지 않습니다.",
+          "title_en": "No usage of management groups, or use of the Tenant Root Management Group only."
+        },
+        {
+          "code": "ALZ-25-2",
+          "title_ko": "테넌트 루트 관리 그룹 위에 있는 단일 관리 그룹",
+          "title_en": "A single management group on top of the Tenant Root Management Group"
+        },
+        {
+          "code": "ALZ-25-3",
+          "title_ko": "관리 그룹은 조직 계층 및 부서를 반영합니다. 관리 그룹에는 각 부서에 대한 연결된 구독이 포함됩니다.",
+          "title_en": "Management groups reflect organizational hierarchy and departments. The management groups contain associated subscriptions for each department."
+        },
+        {
+          "code": "ALZ-25-4",
+          "title_ko": "관리 그룹은 애플리케이션/서비스 및 다양한 환경(예: prod, test, dev)을 반영합니다.",
+          "title_en": "Management groups reflect applications/services and their various environments (e.g. prod, test, dev)."
+        },
+        {
+          "code": "ALZ-25-5",
+          "title_ko": "관리 그룹은 다양한 워크로드 요구 사항을 정의하기 위해 Azure Policy 및 RBAC 할당을 사용하여 빌드된 원형을 반영합니다. 예를 들어 Azure 랜딩 존 개념 아키텍처 관리 그룹 계층 구조가 있습니다.",
+          "title_en": "Management groups reflect archetypes built using Azure Policy & RBAC assignments to define different workload requirements. An example of this is the Azure Landing Zone conceptual architecture management group hierarchy."
+        },
+        {
+          "code": "ALZ-25-6",
+          "title_ko": "관리 그룹은 원형을 반영하며 “카나리아” 테스트 계층이 사용 중입니다.",
+          "title_en": "Management Groups reflect archetypes and a \"canary\" testing hierarchy is in use."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:26",
+      "code": "ALZ-26",
+      "title": "Which of these options best describes your current usage of Subscriptions and how you democratize their usage?",
+      "title_ko": "이러한 옵션 중 현재 구독 사용량과 사용량을 민주화하는 방법을 가장 잘 설명하는 옵션은 무엇인가요?",
+      "area": "Resource organization",
+      "area_ko": "리소스 조직",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-26-1",
+          "title_ko": "민주화는 없습니다. Azure에서 호스트되는 모든 리소스에 대한 하나의 구독입니다.",
+          "title_en": "No democratization. One subscription for all resources hosted in Azure."
+        },
+        {
+          "code": "ALZ-26-2",
+          "title_ko": "플랫폼 공유 서비스용 구독과 애플리케이션/워크로드용 구독 두 개.",
+          "title_en": "Two subscriptions, one for platform shared services and another for applications/workloads."
+        },
+        {
+          "code": "ALZ-26-3",
+          "title_ko": "다양한 환경(예: prod, test, dev)에 대한 별도의 구독입니다. 구독은 모든 애플리케이션/워크로드 및 해당 팀에서 공유합니다.",
+          "title_en": "Separate subscriptions for different environments (e.g. prod, test, dev). The subscriptions are shared by all applications/workloads and their teams."
+        },
+        {
+          "code": "ALZ-26-4",
+          "title_ko": "각 애플리케이션/워크로드 팀에 대한 별도의 구독입니다. 각 팀은 특정 애플리케이션/워크로드 요구 사항에 따라 여러 구독을 가질 수 있습니다.",
+          "title_en": "Separate subscriptions for each application/workload team. Each team can have multiple subscriptions depending on their particular application/workload requirements."
+        },
+        {
+          "code": "ALZ-26-5",
+          "title_ko": "각 애플리케이션/워크로드 팀에 대한 별도의 구독입니다. 각 팀은 특정 애플리케이션/워크로드 요구 사항에 따라 여러 구독을 가질 수 있습니다. 중앙 공유 플랫폼 서비스에 대한 별도의 구독도 있습니다.",
+          "title_en": "Separate subscriptions for each application/workload team. Each team can have multiple subscriptions depending on their particular application/workload requirements. There are also separate subscriptions for central shared platform services."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:27",
+      "code": "ALZ-27",
+      "title": "How do you currently create/provision subscriptions within your environment?",
+      "title_ko": "현재 사용자 환경 내에서 구독을 만들거나 프로비저닝하려면 어떻게 해야 하나요?",
+      "area": "Resource organization",
+      "area_ko": "리소스 조직",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-27-1",
+          "title_ko": "수동으로 Azure Portal 또는 EA 포털에서 “구독 추가”를 클릭합니다.",
+          "title_en": "Manually, by clicking \"Add Subscription\" in the Azure Portal or EA portal."
+        },
+        {
+          "code": "ALZ-27-2",
+          "title_ko": "수동으로 파트너/CSP와 티켓을 올려 티켓을 만듭니다.",
+          "title_en": "Manually, by raising a ticket with our partner/CSP to create one."
+        },
+        {
+          "code": "ALZ-27-3",
+          "title_ko": "수동 요청(메일, ITSM 도구의 티켓)에서 API 호출(ARM, REST, Bicep, Terraform 등)을 통해 수동으로 수행합니다.",
+          "title_en": "Manually, via an API call (ARM, REST, Bicep, Terraform, etc.), from a manual request (e-mail, ticket from ITSM tool)."
+        },
+        {
+          "code": "ALZ-27-4",
+          "title_ko": "파이프라인/통합 도구를 통해 트리거되는 API 호출(ARM, REST, Bicep, Terraform 등)을 통해 자동으로 트리거됩니다.",
+          "title_en": "Automatically, via an API call (ARM, REST, Bicep, Terraform, etc.) triggered through a pipeline/integration tool."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-27] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:28",
+      "code": "ALZ-28",
+      "title": "How do you track costs for Azure resources?",
+      "title_ko": "Azure 리소스에 대한 비용을 추적하려면 어떻게 해야 하나요?",
+      "area": "Governance",
+      "area_ko": "거버넌스",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-28-1",
+          "title_ko": "Azure에 대한 비용을 추적하지 않습니다.",
+          "title_en": "We don't track costs for Azure."
+        },
+        {
+          "code": "ALZ-28-2",
+          "title_ko": "구독 수준에서 비용을 추적합니다.",
+          "title_en": "We track costs at the subscription level."
+        },
+        {
+          "code": "ALZ-28-3",
+          "title_ko": "일부 개별 워크로드에 대한 비용을 추적합니다.",
+          "title_en": "We track costs for some individual workloads."
+        },
+        {
+          "code": "ALZ-28-4",
+          "title_ko": "비용 관리 도구를 사용하여 모든 워크로드에 대한 비용을 추적합니다.",
+          "title_en": "We use a cost management tool to track costs for all workloads."
+        },
+        {
+          "code": "ALZ-28-5",
+          "title_ko": "워크로드 소유자는 비용 관리 도구를 사용하여 리소스 비용을 추적하고 지출을 최적화할 책임이 있습니다.",
+          "title_en": "Workload owners use a cost management tool to track their resource costs, and they are responsible for optimizing their spending."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-28] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:29",
+      "code": "ALZ-29",
+      "title": "How do you use Azure resource tagging within your environment?",
+      "title_ko": "환경 내에서 Azure 리소스 태그 지정을 어떻게 사용하나요?",
+      "area": "Governance",
+      "area_ko": "거버넌스",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-29-1",
+          "title_ko": "메타데이터를 사용하여 Azure 리소스에 태그를 지정하지 않습니다.",
+          "title_en": "We don't tag Azure resources with metadata."
+        },
+        {
+          "code": "ALZ-29-2",
+          "title_ko": "Azure 리소스 태그 지정은 임시 및 수동입니다.",
+          "title_en": "Azure resource tagging is ad-hoc and manual."
+        },
+        {
+          "code": "ALZ-29-3",
+          "title_ko": "일부 Azure 리소스에는 정의된 태그 집합이 있어야 하며 규정 준수에 대해 감사됩니다.",
+          "title_en": "Some Azure resources must have a defined set of tags and are audited for compliance."
+        },
+        {
+          "code": "ALZ-29-4",
+          "title_ko": "모든 Azure 리소스에는 정의된 태그 집합이 있어야 하며 규정 준수에 대해 감사됩니다.",
+          "title_en": "All azure resources must have a defined set of tags and are audited for compliance."
+        },
+        {
+          "code": "ALZ-29-5",
+          "title_ko": "모든 Azure 리소스에는 정의된 태그 집합이 있어야 하며 자동화 및/또는 정책을 통해 규정 준수를 적용합니다.",
+          "title_en": "All Azure resources must have a defined set of tags, and we enforce compliance via automation and/or policy."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-29] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:30",
+      "code": "ALZ-30",
+      "title": "How do you ensure you're optimizing your spending on Azure services?",
+      "title_ko": "Azure 서비스에 대한 지출을 최적화하려면 어떻게 해야 하나요?",
+      "area": "Governance",
+      "area_ko": "거버넌스",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-30-1",
+          "title_ko": "비용 최적화 기회에 대한 리소스 사용률을 적극적으로 검토하지 않습니다.",
+          "title_en": "We don't actively review resource utilization for cost optimization opportunities."
+        },
+        {
+          "code": "ALZ-30-2",
+          "title_ko": "일부 팀은 워크로드 비용이 예상을 초과하는 경우 권장 사항에 대한 Azure 어드바이저를 검토합니다.",
+          "title_en": "Some teams review Azure Advisor for recommendations when workload costs exceed expectations."
+        },
+        {
+          "code": "ALZ-30-3",
+          "title_ko": "일부 팀은 비용 최적화 기회에 대한 Azure 어드바이저(또는 유사한 도구) 권장 사항을 사전에 검토합니다.",
+          "title_en": "Some teams proactively review Azure Advisor (or a similar tool) recommendations for cost optimization opportunities."
+        },
+        {
+          "code": "ALZ-30-4",
+          "title_ko": "팀은 비용 최적화 기회에 대한 Azure 어드바이저(또는 유사한 도구) 권장 사항을 사전에 검토합니다.",
+          "title_en": "Teams proactively review Azure Advisor (or similar tool) recommendations for cost optimization opportunities."
+        },
+        {
+          "code": "ALZ-30-5",
+          "title_ko": "팀은 비용 최적화 기회에 대한 Azure 어드바이저(또는 유사한 도구) 권장 사항을 사전에 검토하고 예약 인스턴스를 활용합니다.",
+          "title_en": "Teams proactively review Azure Advisor (or similar tool) recommendations for cost optimization opportunities and also leverage Reserved Instances."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-30] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:31",
+      "code": "ALZ-31",
+      "title": "How do you retain logs for insights and analytics?",
+      "title_ko": "인사이트 및 분석을 위해 로그를 유지하려면 어떻게 해야 하나요?",
+      "area": "Management",
+      "area_ko": "관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-31-1",
+          "title_ko": "Azure 서비스의 로그는 보존하지 않습니다.",
+          "title_en": "We don't retain logs from Azure services."
+        },
+        {
+          "code": "ALZ-31-2",
+          "title_ko": "로그 보존은 임시이며 수동으로 구성됩니다.",
+          "title_en": "Log retention is ad-hoc and configured manually."
+        },
+        {
+          "code": "ALZ-31-3",
+          "title_ko": "로그 보존은 일부 리소스의 경우 자동화되고 다른 리소스의 경우에는 수동입니다.",
+          "title_en": "Log retention is automated for some resources and manual for others."
+        },
+        {
+          "code": "ALZ-31-4",
+          "title_ko": "로그 보존이 적용되고 Azure 로그가 온-프레미스 시스템으로 전송됩니다.",
+          "title_en": "Log retention is enforced, and Azure logs are sent to an on-premises system."
+        },
+        {
+          "code": "ALZ-31-5",
+          "title_ko": "로그 보존이 적용되고 Azure 로그가 Azure에 저장됩니다.",
+          "title_en": "Log retention is enforced, and Azure logs are stored in Azure."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-31] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:32",
+      "code": "ALZ-32",
+      "title": "How do you ensure Azure resource configurations are compliant with organizational and regulatory standards?",
+      "title_ko": "Azure 리소스 구성이 조직 및 규정 표준을 준수하도록 하려면 어떻게 해야 하나요?",
+      "area": "Management",
+      "area_ko": "관리",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-32-1",
+          "title_ko": "Azure 리소스 구성을 평가하고 규정 준수를 보장하는 메커니즘이 없습니다.",
+          "title_en": "We have no mechanism in place to evaluate Azure resource configurations and ensure compliance."
+        },
+        {
+          "code": "ALZ-32-2",
+          "title_ko": "규정 준수에 대한 Azure 리소스 구성 평가는 수동 프로세스입니다.",
+          "title_en": "Azure resource configuration evaluation for compliance is a manual process."
+        },
+        {
+          "code": "ALZ-32-3",
+          "title_ko": "일부 Azure 리소스 구성은 문서화된 표준에 대해 자동으로 감사됩니다.",
+          "title_en": "Some Azure resource configurations are automatically audited against documented standards."
+        },
+        {
+          "code": "ALZ-32-4",
+          "title_ko": "모든 Azure 리소스 구성은 문서화된 표준에 대해 자동으로 감사됩니다. 수정 작업은 수동으로 수행됩니다.",
+          "title_en": "All Azure resource configurations are automatically audited against documented standards. Remediation activities are done manually."
+        },
+        {
+          "code": "ALZ-32-5",
+          "title_ko": "모든 Azure 리소스 구성은 문서화된 표준에 대해 자동으로 감사됩니다. 수정 작업은 자동화되거나 비준수 리소스 배포가 차단됩니다.",
+          "title_en": "All Azure resource configurations are automatically audited against documented standards. Remediation activities are automated, and/or non-compliant resource deployments are blocked."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-32] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:33",
+      "code": "ALZ-33",
+      "title": "How do you meet your security requirements in Azure?",
+      "title_ko": "Azure에서 보안 요구 사항을 충족하려면 어떻게 해야 하나요?",
+      "area": "Security",
+      "area_ko": "보안",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-33-1",
+          "title_ko": "Azure에 대한 보안 요구 사항을 정의하거나 문서화하지 않았습니다.",
+          "title_en": "We haven't defined or documented security requirements for Azure."
+        },
+        {
+          "code": "ALZ-33-2",
+          "title_ko": "일부 Azure 리소스는 보안 평가 및 SIEM 솔루션과 통합됩니다.",
+          "title_en": "Some Azure resources are integrated with our security assessment and SIEM solutions."
+        },
+        {
+          "code": "ALZ-33-3",
+          "title_ko": "일부 Azure 구독 및 리소스는 보안 평가 및 SIEM 솔루션과 통합됩니다. 보안 리소스 구성은 정의되지만 적용되지 않습니다.",
+          "title_en": "Some Azure subscriptions and resources are integrated with our security assessment and SIEM solutions. Secure resource configurations are defined, but not enforced."
+        },
+        {
+          "code": "ALZ-33-4",
+          "title_ko": "모든 Azure 구독 및 리소스는 보안 평가 및 SIEM 솔루션과 수동으로 통합됩니다. 보안 리소스 구성은 정의되지만 적용되지 않습니다.",
+          "title_en": "All Azure subscriptions and resources are manually integrated with our security assessment and SIEM solutions. Secure resource configurations are defined, but not enforced."
+        },
+        {
+          "code": "ALZ-33-5",
+          "title_ko": "모든 Azure 구독 및 리소스는 배포 시 보안 평가 및 SIEM 솔루션과 자동으로 통합됩니다. 보안 리소스 구성이 정의되고 적용됩니다.",
+          "title_en": "All Azure subscriptions and resources are automatically integrated at time of deployment with our security assessment and SIEM solutions. Secure resource configurations are defined and enforced."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-33] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:34",
+      "code": "ALZ-34",
+      "title": "How do you determine whether to allow Azure services in your environment or not?",
+      "title_ko": "How do you determine whether to allow Azure services in your environment or not?",
+      "area": "Security",
+      "area_ko": "보안",
+      "question_type": "singleSelect",
+      "automation_tier": "automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:IM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-34-1",
+          "title_ko": "We have no defined process for evaluating Azure resource types before allowing them in our environment.",
+          "title_en": "We have no defined process for evaluating Azure resource types before allowing them in our environment."
+        },
+        {
+          "code": "ALZ-34-2",
+          "title_ko": "We assess the security configurations of some Azure services in our environment.",
+          "title_en": "We assess the security configurations of some Azure services in our environment."
+        },
+        {
+          "code": "ALZ-34-3",
+          "title_ko": "We assess the security configurations of most Azure services in our environment.",
+          "title_en": "We assess the security configurations of most Azure services in our environment."
+        },
+        {
+          "code": "ALZ-34-4",
+          "title_ko": "We have a well-defined process for assessing Azure service security configurations as well as monitoring, alerting, and integrating services with existing systems. Secure resource configurations are defined but not enforced.",
+          "title_en": "We have a well-defined process for assessing Azure service security configurations as well as monitoring, alerting, and integrating services with existing systems. Secure resource configurations are defined but not enforced."
+        },
+        {
+          "code": "ALZ-34-5",
+          "title_ko": "We have a well-defined process for assessing Azure service security configurations as well as monitoring, alerting, and integrating services with existing systems. Secure resource configurations are defined and automatically enforced.",
+          "title_en": "We have a well-defined process for assessing Azure service security configurations as well as monitoring, alerting, and integrating services with existing systems. Secure resource configurations are defined and automatically enforced."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-34] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:35",
+      "code": "ALZ-35",
+      "title": "How do you manage and deploy changes to your Azure Landing Zone environment(s)?",
+      "title_ko": "Azure 랜딩 존 환경에 대한 변경 내용을 관리하고 배포하려면 어떻게 해야 하나요?",
+      "area": "Platform automation and DevOps",
+      "area_ko": "플랫폼 자동화 및 DevOps",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-35-1",
+          "title_ko": "Azure Portal을 통해 수동으로",
+          "title_en": "Manually, through the Azure Portal."
+        },
+        {
+          "code": "ALZ-35-2",
+          "title_ko": "Azure PowerShell 또는 Azure CLI와 같은 명령적 도구를 통해 수동으로",
+          "title_en": "Manually, through imperative tools like Azure PowerShell or Azure CLI."
+        },
+        {
+          "code": "ALZ-35-3",
+          "title_ko": "ARM 템플릿, Bicep, Terraform 등과 같은 선언적 코드로서의 인프라 도구를 통해 수동으로",
+          "title_en": "Manually, via declarative Infrastructure-as-Code tools like ARM Template, Bicep, Terraform, etc."
+        },
+        {
+          "code": "ALZ-35-4",
+          "title_ko": "CI/CD 파이프라인을 통해 Azure PowerShell 또는 Azure CLI와 같은 명령적 도구를 사용하여 자동으로 코드는 중앙에서 Git 리포지토리에 저장됩니다.",
+          "title_en": "Automatically, through a CI/CD pipeline, using imperative tools like Azure PowerShell or Azure CLI. Code is stored centrally in a Git repository."
+        },
+        {
+          "code": "ALZ-35-5",
+          "title_ko": "CI/CD 파이프라인을 통해 ARM 템플릿, Bicep, Terraform 등과 같은 코드로서의 인프라 도구를 사용하여 자동으로. 코드는 Git 중앙에서 리포지토리에 저장됩니다.",
+          "title_en": "Automatically, through a CI/CD pipeline, using Infrastructure-as-Code tools like ARM Template, Bicep, Terraform, etc. Code is stored centrally in a Git repository."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-35] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:36",
+      "code": "ALZ-36",
+      "title": "How do different teams work together and deploy and manage their Azure resource deployments?",
+      "title_ko": "다른 팀이 Azure 리소스 배포를 함께 사용하고 배포 및 관리하려면 어떻게 해야 하나요?",
+      "area": "Platform automation and DevOps",
+      "area_ko": "플랫폼 자동화 및 DevOps",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-36-1",
+          "title_ko": "Teams에서는 공동 CI/CD 파이프라인(또는 여러 CI/CD 파이프라인) 및 Git 리포지토리를 사용하여 Azure에 배포합니다.",
+          "title_en": "Teams use a common CI/CD pipeline (or multiple CI/CD pipelines) and Git repository to deploy to Azure."
+        },
+        {
+          "code": "ALZ-36-2",
+          "title_ko": "모든 팀은 선언적 코드로서의 인프라 도구를 사용하지만 목표와 SLA를 달성하기 위한 요구 사항에 맞는 방식으로 리소스를 배포하는 것이 좋습니다. 팀은 자체 Git 리포지토리 및 CI/CD 파이프라인(또는 파이프라인)에서 서로 별도로 작업하여 각 팀에 자율성을 부여합니다.",
+          "title_en": "All teams are encouraged to deploy resources in whatever way fits their requirements for achieving their goals and SLAs whilst using declarative Infrastructure-as-Code tooling. Teams work separately from each other in their own Git repository and CI/CD pipeline (or pipelines), which gives each team autonomy."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-36] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(2개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:37",
+      "code": "ALZ-37",
+      "title": "Which Azure Policy effect(s) do you use in your Azure Landing Zones environment to control and audit subscriptions and their resources?",
+      "title_ko": "Azure 랜딩 존 환경에서 구독 및 해당 리소스를 제어하고 감사하는 데 사용하는 Azure Policy 효과는 무엇인가요?",
+      "area": "Platform automation and DevOps",
+      "area_ko": "플랫폼 자동화 및 DevOps",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-37-1",
+          "title_ko": "거부, 사용 안 함",
+          "title_en": "Deny, Disabled"
+        },
+        {
+          "code": "ALZ-37-2",
+          "title_ko": "Append, Modify, DeployIfNotExists",
+          "title_en": "Append, Modify, DeployIfNotExists"
+        },
+        {
+          "code": "ALZ-37-3",
+          "title_ko": "정책 할당에 대한 감사, AuditIfNotExists 및/또는 “적용 모드”를 “사용 안 함”으로 설정합니다(이는 Modify 및 DeployIfNotExists에 대한 감사 효과와 동일한 결과를 달성).",
+          "title_en": "Audit, AuditIfNotExists, and/or setting \"Enforcement Mode\" on Policy Assignments to \"Disabled\" (which achieves same result as the Audit effect for Modify & DeployIfNotExists)."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-37] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "ALZ:38",
+      "code": "ALZ-38",
+      "title": "How do your structure you teams internally, and how do they interact to deploy and manage Azure?",
+      "title_ko": "How do your structure you teams internally, and how do they interact to deploy and manage Azure?",
+      "area": "Platform automation and DevOps",
+      "area_ko": "플랫폼 자동화 및 DevOps",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "WAF:OE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-areas",
+      "choices": [
+        {
+          "code": "ALZ-38-1",
+          "title_ko": "We don't have team structures defined. Everyone has the same access and can deploy whatever they need, wherever they need.",
+          "title_en": "We don't have team structures defined. Everyone has the same access and can deploy whatever they need, wherever they need."
+        },
+        {
+          "code": "ALZ-38-2",
+          "title_ko": "A single central IT team deploys and manages everything in Azure, platform, and applications.",
+          "title_en": "A single central IT team deploys and manages everything in Azure, platform, and applications."
+        },
+        {
+          "code": "ALZ-38-3",
+          "title_ko": "A platform team (or teams) deploys and manages platform resources like Management Groups, Policy, RBAC, Hub Networking & Hybrid Connectivity (like VPN/ExpressRoute), Identity, etc. Platform functions might be split further between teams, such as networking resources being managed by a networking team and additional teams being in charge of identity and Azure platform/governance resources.",
+          "title_en": "A platform team (or teams) deploys and manages platform resources like Management Groups, Policy, RBAC, Hub Networking & Hybrid Connectivity (like VPN/ExpressRoute), Identity, etc. Platform functions might be split further between teams, such as networking resources being managed by a networking team and additional teams being in charge of identity and Azure platform/governance resources."
+        }
+      ],
+      "interview_guide_ko": "[ALZ Review · ALZ-38] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+<section class="panel-view" data-panel-id="handover" data-hub-root="pantheon" data-panel-title="담당자 · 인수인계" data-panel-summary="15개 에이전트별 주·백업 담당자 매핑, 단독 담당 위험 점검 및 교대 인수인계 체크리스트" hidden>
+  <div class="stat-strip" aria-label="담당자 · 인수인계 핵심 요약">
+    <span class="stat-pill" style="cursor:default"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">담당자 배정</span><span class="stat-pill-v" id="hoStatAssigned">미측정</span></span>
+    <button type="button" class="stat-pill" id="hoQuickBusFactor" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span class="stat-pill-k">단독 담당 위험</span><span class="stat-pill-v" id="hoStatRisk">미측정</span></button>
+    <span class="cs-status-inline" id="hoFilterSummary" role="status" style="margin-left:auto"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>담당자 현황 확인 중</span>
+  </div>
+  <div class="ag-ho-diff-bar" id="hoDirtyBar" hidden>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <strong id="hoDirtyCountLabel">임시 변경 0건</strong>
+      <span style="font-size:12px;color:var(--cs-text-soft)">이 브라우저에 임시 저장되며 실제 실행 권한을 변경하지 않습니다.</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <button type="button" class="cs-btn cs-btn-sm" id="hoCopyYamlBtn">변경안 복사</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="hoResetAllBtn">전체 되돌리기</button>
+    </div>
+    <details class="drawer-tech-details" id="hoYamlDetails" style="width:100%">
+      <summary><span>담당자 변경안 미리보기</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+      <div class="drawer-tech-list">
+        <div id="hoYamlPreview"></div>
+      </div>
+    </details>
+  </div>
+  <section class="ag-handover-grid" aria-label="15명 담당자 매핑 및 교대 인수인계 워크벤치">
+    <div class="surface-card">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">15개 에이전트 주 · 백업 담당자 매핑</h3>
+          <p class="card-desc">단독 담당 위험: 1명 부재 시 대응 공백이 없도록 주·백업 2인 체계를 점검합니다. 행을 누르면 우측 체크리스트가 전환됩니다.</p>
+        </div>
+        <div class="ag-filter-row">
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" id="hoSearchInput" placeholder="에이전트, 주·백업 담당자 검색..." aria-label="담당자 매핑 검색">
+            <button type="button" class="search-clear" id="hoSearchClear" aria-label="검색어 지우기" hidden>×</button>
+          </div>
+          <select class="cs-select" id="hoFilterSelect" aria-label="단독 담당 위험 필터">
+            <option value="all">필터: 전체 (15)</option>
+            <option value="risk">단독 담당 위험만</option>
+            <option value="safe">백업 완비(2인 이상)</option>
+            <option value="proposal">변경 제안 대기 있음</option>
+          </select>
+          <button type="button" class="ag-pill-btn" id="hoFilterResetBtn" hidden>필터 해제 ×</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoExportCsvBtn" aria-label="담당자 매핑 CSV 내보내기">CSV 내보내기</button>
+        </div>
+      </div>
+
+      <div class="ag-inline-edit-box" id="hoEditBox" hidden>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <strong id="hoEditTitle" style="font-size:13.5px">담당자 인라인 수정 미리보기</strong>
+          <button type="button" class="cs-btn cs-btn-sm" id="hoEditCancel">닫기</button>
+        </div>
+        <div class="ag-edit-invariant-note" id="hoEditInvariantNote" role="note">책임 연결 전용 · 변경 사항은 직접 적용되지 않고 거버넌스 변경 제안 미리보기로 기록됩니다.</div>
+        <div class="ag-inline-edit-fields">
+          <label class="ag-field-stack">
+            <span>주 담당자 (Primary)</span>
+            <input type="text" class="cs-input" id="hoEditPrimary" maxlength="80" placeholder="예: 김관측 (SRE-A)">
+          </label>
+          <label class="ag-field-stack">
+            <span>백업 담당자 (Backup)</span>
+            <input type="text" class="cs-input" id="hoEditBackup" maxlength="80" placeholder="예: SRE 온콜 B팀">
+          </label>
+          <label class="ag-field-stack">
+            <span>에스컬레이션 기준</span>
+            <select class="cs-select" id="hoEditSla">
+              <option value="15분 내 2차 호출">15분 내 2차 호출</option>
+              <option value="30분 내 백업 전환">30분 내 백업 전환</option>
+              <option value="즉시 동시 알림">즉시 동시 알림</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <p class="ag-form-error" id="hoEditError" role="alert" hidden></p>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-left:auto">
+            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="hoEditApply" data-ut-body="이 브라우저의 미리보기만 저장합니다. 서버의 담당자 매핑이나 실행 권한은 변경하지 않습니다.">미리보기 저장</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="cs-table ag-ho-table" aria-label="15개 에이전트 주 백업 담당자 매핑 표">
+          <thead>
+            <tr>
+              <th data-sortable="agent" tabindex="0" aria-sort="none">에이전트</th>
+              <th data-sortable="primary" tabindex="0" aria-sort="none">주 담당자</th>
+              <th data-sortable="backup" tabindex="0" aria-sort="none">백업 담당자</th>
+              <th data-sortable="risk" tabindex="0" aria-sort="none">단독 담당 위험</th>
+              <th data-sortable="sla" tabindex="0" aria-sort="none">에스컬레이션 · 제안</th>
+              <th>조치</th>
+            </tr>
+          </thead>
+          <tbody id="hoTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <aside class="surface-card" aria-label="교대 인수인계 체크리스트">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">에이전트별 인수인계 체크리스트</h3>
+          <p class="card-desc">선택한 에이전트의 점검 항목과 교대 메모를 이 브라우저에 기록합니다. 서버 운영 이력에는 저장하지 않습니다.</p>
+        </div>
+        <span class="cs-status-inline" id="hoChecklistBadge"><span class="cs-dot" style="background:var(--cs-text-soft)"></span>미측정</span>
+      </div>
+      <label class="ag-field-stack">
+        <span>인수인계 대상 에이전트</span>
+        <select class="cs-select" id="hoTargetSelect" aria-label="인수인계 대상 에이전트 선택"></select>
+      </label>
+      <div class="ag-ho-findings-box" id="hoAgentFindingsBox" aria-label="선택 에이전트 커버리지 진단"></div>
+      <div class="ag-check-progress">
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--cs-text-soft)">
+          <span id="hoProgressMeta">실측 프로젝션 확인 중</span>
+          <strong id="hoProgressPct">—</strong>
+        </div>
+        <div class="ag-progress-track"><div class="ag-progress-fill" id="hoProgressFill" style="width:0%"></div></div>
+      </div>
+      <ul class="ag-check-list" id="hoCheckList"></ul>
+      <label class="ag-field-stack">
+        <span style="display:flex;justify-content:space-between;gap:8px"><span>교대 인계 메모</span><span id="hoMemoStatus" style="font-size:12px;color:var(--cs-text-soft)">자동 저장</span></span>
+        <textarea class="ag-textarea" id="hoMemoInput" placeholder="다음 교대 담당자에게 전달할 후속 확인 사항이나 특이점을 입력하세요..."></textarea>
+      </label>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
+        <span id="hoLastSaved" style="font-size:12px;color:var(--cs-text-soft)">마지막 기록: 미측정</span>
+        <button type="button" class="cs-btn cs-btn-accent" id="hoSaveBtn" data-ut-body="교대 확인을 이 브라우저에만 저장합니다. 담당자 권한이나 서버 운영 이력은 변경하지 않습니다.">브라우저에 확인 기록</button>
+      </div>
+    </aside>
+  </section>
+</section>

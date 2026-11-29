@@ -1,0 +1,2286 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "mission-critical",
+  "short_label": "Mission-Critical",
+  "title_ko": "미션 크리티컬 리뷰 (Mission-Critical)",
+  "title_en": "Mission Critical | Well-Architected Review",
+  "description_ko": "핵심(Mission-Critical) 워크로드 8개 기술 설계 영역 43문항 심화 평가",
+  "duration_label": "30~60분",
+  "source_version": "20231128171225.484",
+  "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+  "source_digest": "sha256:a6602f683bba932b8762ed506e43b1a6561156ae3c266657cbf37682832fd405",
+  "retrieved_at": "2026-11-28T23:47:56Z",
+  "has_official_ko": true,
+  "category_count": 8,
+  "question_count": 43,
+  "controls": [
+    {
+      "control_id": "MC:01",
+      "code": "MC-01",
+      "title": "Can you scale the solution independently as logical scale-units?",
+      "title_ko": "솔루션을 논리적 배율 단위로 독립적으로 크기를 조정할 수 있나요?",
+      "area": "Mission Critical: Application Design",
+      "area_ko": "중요 업무용: 애플리케이션 디자인",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-01-1",
+          "title_ko": "중요한 시스템/사용자 흐름의 성능 및 가용성에 대한 주요 비기능적 요구 사항이 정의됩니다.",
+          "title_en": "Key non-functional requirements for performance and availability are defined for critical system/user flows."
+        },
+        {
+          "code": "MC-01-2",
+          "title_ko": "모든 애플리케이션 구성 요소와 기본 Azure 리소스의 크기 제한을 이해합니다.",
+          "title_en": "The scale limits of all application components and underlying Azure resources are understood."
+        },
+        {
+          "code": "MC-01-3",
+          "title_ko": "모든 애플리케이션 구성 요소는 독립적인 배율 단위로 크기가 조정되거나 여러 관련 구성 요소를 포함하는 논리적 배율 단위의 일부로 크기가 조정될 수 있습니다.",
+          "title_en": "All application components are able to scale, either as independent scale-units or as part of a logical scale-unit that encompasses multiple related components."
+        },
+        {
+          "code": "MC-01-4",
+          "title_ko": "배율 단위 간의 관계는 용량 모델과 비기능적 요구 사항에 따라 정의됩니다.",
+          "title_en": "The relationship between scale-units is defined according to a capacity model and non-functional requirements."
+        },
+        {
+          "code": "MC-01-5",
+          "title_ko": "전체 지역 스탬프를 하나의 논리적 배율 단위로 배포할 수 있습니다.",
+          "title_en": "An entire regional stamp can be deployed as one logical scale-unit."
+        },
+        {
+          "code": "MC-01-6",
+          "title_ko": "스케일 아웃 및 스케일 인 작업을 수행하는 데 걸리는 시간은 애플리케이션에서 고려하는 모든 배율 단위에서 측정됩니다.",
+          "title_en": "The time it takes to perform scale-out and scale-in operations is measured across all scale-units considered by the application."
+        },
+        {
+          "code": "MC-01-7",
+          "title_ko": "개발, 테스트, 프로덕션 등 각 환경 형식은 하나 이상의 전용 구독을 사용합니다.",
+          "title_en": "Each environment type, such as development, test, and production, uses at least one dedicated subscription."
+        },
+        {
+          "code": "MC-01-8",
+          "title_ko": "이 애플리케이션은 구독이 배율 단위 역할을 하는 여러 Azure 프로덕션 구독을 사용하도록 설계되었습니다.",
+          "title_en": "The application is designed to use multiple Azure production subscriptions, with a subscription serving as a scale-unit."
+        },
+        {
+          "code": "MC-01-9",
+          "title_ko": "하나 이상의 테넌트는 독립적으로 크기를 조정할 수 있는 배율 단위로 분리됩니다.",
+          "title_en": "One or more tenants are segregated as a scale-unit that can be scaled independently."
+        },
+        {
+          "code": "MC-01-10",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(10개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:02",
+      "code": "MC-02",
+      "title": "Have you distributed the application globally across multiple Azure regions and availability zones?",
+      "title_ko": "여러 Azure 지역 및 가용성 영역에 걸쳐 애플리케이션을 전 세계적으로 배포했나요?",
+      "area": "Mission Critical: Application Design",
+      "area_ko": "중요 업무용: 애플리케이션 디자인",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-02-1",
+          "title_ko": "이 솔루션은 지역 중단으로부터 보호하기 위해 두 개 이상의 Azure 지역에 배포됩니다.",
+          "title_en": "The solution is deployed across two or more Azure regions to protect against regional outages."
+        },
+        {
+          "code": "MC-02-2",
+          "title_ko": "애플리케이션의 글로벌 배포는 단일 지역으로 제한되지 않습니다.",
+          "title_en": "Global distribution of the application is not restricted to a single geographical region."
+        },
+        {
+          "code": "MC-02-3",
+          "title_ko": "애플리케이션은 여러 Azure 지역에서 활성-활성 배포 전략을 사용합니다.",
+          "title_en": "The application uses an active-active deployment strategy across multiple Azure regions."
+        },
+        {
+          "code": "MC-02-4",
+          "title_ko": "이 솔루션은 Azure 지역당 두 개 이상의 Azure 가용성 영역에 활성-활성으로 배포됩니다.",
+          "title_en": "The solution is deployed active-active across two or more Azure availability zones per Azure region."
+        },
+        {
+          "code": "MC-02-5",
+          "title_ko": "선택한 모든 배포 지역은 가용성 영역과 애플리케이션에 필요한 기타 모든 서비스 또는 기능을 지원합니다.",
+          "title_en": "All selected deployment regions support availability zones and all other services or capabilities required by the application."
+        },
+        {
+          "code": "MC-02-6",
+          "title_ko": "선택한 배포 지역은 최종 사용자 또는 종속 시스템 근처에 Azure 리소스를 배치합니다.",
+          "title_en": "The selected deployment regions colocate Azure resources near end-users or dependent systems."
+        },
+        {
+          "code": "MC-02-7",
+          "title_ko": "선택한 Azure 지역에서는 데이터가 상주해야 하는 위치에 대한 관련 규정 준수 요구 사항을 고려합니다.",
+          "title_en": "The selected Azure regions consider any relevant compliance requirements for where data must reside."
+        },
+        {
+          "code": "MC-02-8",
+          "title_ko": "애플리케이션은 활성-활성 구성으로 여러 클라우드 공급자에 배포됩니다.",
+          "title_en": "The application is deployed across multiple cloud providers in an active-active configuration."
+        },
+        {
+          "code": "MC-02-9",
+          "title_ko": "모든 사용자 흐름에 대해 복합 SLA 목표가 정의되고 유효성 검사되었습니다.",
+          "title_en": "The composite SLA target has been defined and validated for all user flows."
+        },
+        {
+          "code": "MC-02-10",
+          "title_ko": "RPO(복구 지점 목표) 및 RTO(복구 시간 목표)가 정의되고 유효성 검사되었습니다.",
+          "title_en": "The recovery point objective (RPO) and recovery time objective (RTO) have been defined and validated."
+        },
+        {
+          "code": "MC-02-11",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(11개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:03",
+      "code": "MC-03",
+      "title": "Have you designed your application to use loosely coupled microservices with asynchronous event-driven communication?",
+      "title_ko": "비동기 이벤트 중심 통신과 느슨하게 결합된 마이크로 서비스를 사용하도록 애플리케이션을 설계했나요?",
+      "area": "Mission Critical: Application Design",
+      "area_ko": "중요 업무용: 애플리케이션 디자인",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-03-1",
+          "title_ko": "서비스는 고유한 요구 사항에 따라 다양한 기술과 디자인 패턴을 자유롭게 사용할 수 있습니다.",
+          "title_en": "Services are free to use different technologies and design patterns based on their unique requirements."
+        },
+        {
+          "code": "MC-03-2",
+          "title_ko": "서비스는 기본 Azure 플랫폼 리소스의 사용을 최적화하기 위해 독립적으로 크기 조정될 수 있습니다.",
+          "title_en": "Services can scale independently to optimize the use of underlying Azure platform resources."
+        },
+        {
+          "code": "MC-03-3",
+          "title_ko": "애플리케이션은 서비스 경계를 포괄하는 엔드투엔드 계측 및 추적을 구현합니다.",
+          "title_en": "The application implements end-to-end instrumentation and tracing that spans service boundaries."
+        },
+        {
+          "code": "MC-03-4",
+          "title_ko": "오류는 별도로 처리될 수 있으며 클라이언트 트랜잭션에 영향을 주지 않습니다.",
+          "title_en": "Failures can be handled separately and don't affect client transactions."
+        },
+        {
+          "code": "MC-03-5",
+          "title_ko": "이 솔루션은 다양한 서비스 전반에서 트랜잭션 무결성을 관리하도록 설계되었습니다.",
+          "title_en": "The solution is designed to manage transactional integrity across different services."
+        },
+        {
+          "code": "MC-03-6",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:04",
+      "code": "MC-04",
+      "title": "Has the application code been designed and developed to be resilient?",
+      "title_ko": "애플리케이션 코드가 복원력 있도록 설계되고 개발되었나요?",
+      "area": "Mission Critical: Application Design",
+      "area_ko": "중요 업무용: 애플리케이션 디자인",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-04-1",
+          "title_ko": "애플리케이션 구성 요소는 백오프 및 회로 차단기를 사용한 재시도와 같이 자체 복구를 위한 주요 복원력 패턴을 적용하도록 설계되었습니다.",
+          "title_en": "Application components have been designed to apply key resiliency patterns for self-healing, such as retries with back-off and circuit breaker."
+        },
+        {
+          "code": "MC-04-2",
+          "title_ko": "Azure 서비스 SDK 내의 기본 제공 복원력 기능(예: 재시도 메커니즘)이 적용됩니다.",
+          "title_en": "Built-in resiliency capabilities within Azure service SDKs, such as retry mechanisms, are applied."
+        },
+        {
+          "code": "MC-04-3",
+          "title_ko": "애플리케이션 코드는 표준화된 패키지를 사용하여 C#용 Polly 또는 Java용 Microsoft Sentinel과 같은 복원력 패턴을 구현합니다.",
+          "title_en": "Application code uses standardized packages to implement resiliency patterns, such as Polly for C# or Microsoft Sentinel for Java."
+        },
+        {
+          "code": "MC-04-4",
+          "title_ko": "애플리케이션 코드는 다시 시도 패턴을 구현하여 일시적 오류를 효과적이고 투명하게 처리합니다.",
+          "title_en": "Application code implements the retry pattern to handle transient failures effectively and transparently."
+        },
+        {
+          "code": "MC-04-5",
+          "title_ko": "기능 검사는 외부 모니터링 솔루션이 애플리케이션 구성 요소 상태를 검색하기 위해 폴링할 수 있는 상태 엔드포인트를 통해 노출됩니다.",
+          "title_en": "Functional checks are exposed through health endpoints that external monitoring solutions can poll to retrieve application component health statuses."
+        },
+        {
+          "code": "MC-04-6",
+          "title_ko": "상관 관계 ID는 모든 추적 이벤트 및 로그 메시지에 대해 사용되어 이를 특정 요청에 연결합니다.",
+          "title_en": "Correlation IDs are used for all trace events and log messages to tie them to a given request."
+        },
+        {
+          "code": "MC-04-7",
+          "title_ko": "공통 엔지니어링 기준은 모든 마이크로 서비스 팀이 애플리케이션 수준의 복원력 패턴을 사용하여 일관성을 높이기 위해 정의됩니다.",
+          "title_en": "Common engineering criteria is defined for all microservice teams to drive consistency in the use of application-level resiliency patterns."
+        },
+        {
+          "code": "MC-04-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:05",
+      "code": "MC-05",
+      "title": "Have you evaluated the reliability and performance characteristics of utilized programming languages and frameworks?",
+      "title_ko": "사용된 프로그래밍 언어 및 프레임워크의 안정성 및 성능 특성을 평가했나요?",
+      "area": "Mission Critical: Application Platform",
+      "area_ko": "중요 업무용: 애플리케이션 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-05-1",
+          "title_ko": "애플리케이션은 여러 프로그래밍 언어 또는 프레임워크를 사용하여 고유한 서비스 요구 사항을 지원합니다.",
+          "title_en": "The application uses multiple programming languages or frameworks to support distinct service requirements."
+        },
+        {
+          "code": "MC-05-2",
+          "title_ko": "불필요한 운영 복잡성을 방지하기 위해 광범위한 기술 확산은 피합니다.",
+          "title_en": "Extensive technology sprawl is avoided to prevent unnecessary operational complexity."
+        },
+        {
+          "code": "MC-05-3",
+          "title_ko": "모든 관련 Azure SDK를 평가하여 선택한 프로그래밍 언어에 필요한 기능의 가용성을 확인했습니다.",
+          "title_en": "All relevant Azure SDKs were evaluated to confirm the availability of required capabilities for selected programming languages."
+        },
+        {
+          "code": "MC-05-4",
+          "title_ko": "추가 기본 제공 안정성 및 성능 기능에 액세스하기 위해 .NET SDK에 우선 순위가 지정됩니다.",
+          "title_en": "The .NET SDK is prioritized to access additional built-in reliability and performance features."
+        },
+        {
+          "code": "MC-05-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:06",
+      "code": "MC-06",
+      "title": "Have you designed the application to use containers as the unit of deployment?",
+      "title_ko": "컨테이너를 배포 단위로 사용하도록 애플리케이션을 설계했나요?",
+      "area": "Mission Critical: Application Platform",
+      "area_ko": "중요 업무용: 애플리케이션 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-06-1",
+          "title_ko": "모든 애플리케이션 구성 요소는 애플리케이션 코드와 모든 소프트웨어 종속성으로 구성된 이미지로 컨테이너화됩니다.",
+          "title_en": "All application components are containerized as images comprised of application code and all software dependencies."
+        },
+        {
+          "code": "MC-06-2",
+          "title_ko": "가능할 때마다 경량 Linux 기반 컨테이너 런타임이 사용됩니다.",
+          "title_en": "Lightweight Linux-based container runtimes are used whenever possible."
+        },
+        {
+          "code": "MC-06-3",
+          "title_ko": "모든 컨테이너는 상태 비저장이며 외부 데이터 플랫폼에 쓰거나 외부 스토리지를 탑재하여 데이터가 유지됩니다.",
+          "title_en": "All containers are stateless and data is persisted by writing to an external data platform or by mounting external storage."
+        },
+        {
+          "code": "MC-06-4",
+          "title_ko": "모든 관련 로그 및 메트릭은 컨테이너, 컨테이너 호스트, 기본 클러스터에서 수집됩니다.",
+          "title_en": "All relevant logs and metrics are gathered from the container, container host, and underlying cluster."
+        },
+        {
+          "code": "MC-06-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:07",
+      "code": "MC-07",
+      "title": "Does the application use a container orchestrator to manage and operate containers?",
+      "title_ko": "애플리케이션이 컨테이너 오케스트레이터를 사용하여 컨테이너를 관리하고 운영하나요?",
+      "area": "Mission Critical: Application Platform",
+      "area_ko": "중요 업무용: 애플리케이션 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-07-1",
+          "title_ko": "AKS(Azure Kubernetes Service)는 모든 컨테이너화된 워크로드를 오케스트레이션하는 데 사용됩니다.",
+          "title_en": "Azure Kubernetes Service (AKS) is used to orchestrate all containerized workloads."
+        },
+        {
+          "code": "MC-07-2",
+          "title_ko": "AKS 이외의 컨테이너 오케스트레이터는 컨테이너화된 워크로드를 호스팅하고 오케스트레이션하는 데 사용됩니다.",
+          "title_en": "A container orchestrator other than AKS is used to host and orchestrate containerized workloads."
+        },
+        {
+          "code": "MC-07-3",
+          "title_ko": "여러 가용성 영역의 사용은 애플리케이션 디자인 및 아키텍처에 따라 단일 클러스터 또는 다중 클러스터로 고려됩니다.",
+          "title_en": "The use of multiple availability zones is factored into either a single cluster or multiple clusters based on the application design and architecture."
+        },
+        {
+          "code": "MC-07-4",
+          "title_ko": "컨테이너는 여러 Azure 가용성 영역에 분산됩니다.",
+          "title_en": "Containers are distributed across multiple Azure availability zones."
+        },
+        {
+          "code": "MC-07-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:08",
+      "code": "MC-08",
+      "title": "Is a serverless platform used to host application code?",
+      "title_ko": "애플리케이션 코드를 호스팅하는 데 서버리스 플랫폼이 사용되나요?",
+      "area": "Mission Critical: Application Platform",
+      "area_ko": "중요 업무용: 애플리케이션 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-08-1",
+          "title_ko": "Azure Functions는 간단한 비즈니스 프로세스 시나리오에 사용되어 마찰이 거의 없는 개발 및 운영 환경을 갖춘 신뢰할 수 있는 애플리케이션 플랫폼을 제공합니다.",
+          "title_en": "Azure Functions are used for simple business process scenarios to provide a reliable application platform with near-zero friction development and operational experience."
+        },
+        {
+          "code": "MC-08-2",
+          "title_ko": "내부 워크로드의 경우 서비스 엔드포인트 또는 프라이빗 엔드포인트를 사용하여 프라이빗 가상 네트워크에 대한 액세스를 제한합니다.",
+          "title_en": "For internal workloads, service endpoints or private endpoints are used to restrict access to private virtual networks."
+        },
+        {
+          "code": "MC-08-3",
+          "title_ko": "Functions 코드는 다른 코드와 마찬가지로 처리되며 CI/CD 파이프라인과 통합된 코드 검사 도구의 적용을 받습니다.",
+          "title_en": "Functions code is treated like any other code and subject to code scanning tools integrated with CI/CD pipelines."
+        },
+        {
+          "code": "MC-08-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:09",
+      "code": "MC-09",
+      "title": "How are individual application components decoupled?",
+      "title_ko": "개별 애플리케이션 구성 요소는 어떻게 분리되나요?",
+      "area": "Mission Critical: Application Platform",
+      "area_ko": "중요 업무용: 애플리케이션 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-09-1",
+          "title_ko": "Event Hubs는 높은 처리량이 필요하고 파티션 기반의 메시지 순서로 작업할 수 있는 시나리오에 사용됩니다.",
+          "title_en": "Event Hubs are used for scenarios that require high throughput and that can work with message ordering on a partition-basis."
+        },
+        {
+          "code": "MC-09-2",
+          "title_ko": "개별 애플리케이션 구성 요소는 비동기 이벤트 기반 통신을 사용하여 분리됩니다.",
+          "title_en": "Individual application components are decoupled using asynchronous event-driven communication between them."
+        },
+        {
+          "code": "MC-09-3",
+          "title_ko": "Azure Service Bus는 2단계 커밋을 구현하여 더 높은 QoS 및 메시지 보장이 필요한 시나리오에 사용됩니다.",
+          "title_en": "Azure Service Bus is used for scenarios that require a higher QoS and message guarantee by implementing two-phase commits."
+        },
+        {
+          "code": "MC-09-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:10",
+      "code": "MC-10",
+      "title": "How is the volume of data and growth factored into the application design?",
+      "title_ko": "데이터의 양과 성장은 애플리케이션 디자인에 어떻게 고려되나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-10-1",
+          "title_ko": "데이터 볼륨은 데이터 플랫폼 용량을 초과할 것으로 예상되지 않습니다.",
+          "title_en": "Data volumes are not expected to exceed data platform capabilities."
+        },
+        {
+          "code": "MC-10-2",
+          "title_ko": "데이터는 사용량과 중요도('웜', '콜드')를 기준으로 분류됩니다.",
+          "title_en": "Data is classified based on usage and criticality ('warm', 'cold')."
+        },
+        {
+          "code": "MC-10-3",
+          "title_ko": "적절한 데이터 볼륨 모니터링이 이루어지고 있습니다.",
+          "title_en": "Proper data volume monitoring is in place."
+        },
+        {
+          "code": "MC-10-4",
+          "title_ko": "데이터 볼륨은 용량 모델을 기준으로 유효성이 검사됩니다.",
+          "title_en": "Data volume is validated against a capacity model."
+        },
+        {
+          "code": "MC-10-5",
+          "title_ko": "하우스키핑 절차가 마련되어 있습니다. 예를 들면 TTL(Time to Live) 또는 콜드 스토리지가 있습니다.",
+          "title_en": "Housekeeping procedures are in place. For example, Time to Live or cold storage."
+        },
+        {
+          "code": "MC-10-6",
+          "title_ko": "요구 사항에 따라 여러 데이터 플랫폼이 사용됩니다.",
+          "title_en": "Multiple data platforms are used based on requirements."
+        },
+        {
+          "code": "MC-10-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:11",
+      "code": "MC-11",
+      "title": "How is data throughput factored into the application design?",
+      "title_ko": "데이터 처리량은 애플리케이션 디자인에 어떻게 고려되나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-11-1",
+          "title_ko": "다양한 데이터 워크로드(트랜잭션, 분석)가 분리됩니다.",
+          "title_en": "Different data workloads (transactional, analytical) are separated."
+        },
+        {
+          "code": "MC-11-2",
+          "title_ko": "읽기 및 쓰기 처리량은 예상되는 부하 패턴에 따라 크기 조정될 수 있습니다.",
+          "title_en": "Read and write throughput can scale according to expected load patterns."
+        },
+        {
+          "code": "MC-11-3",
+          "title_ko": "처리량이 많은 시나리오를 위해 부하 평준화 패턴이 구현됩니다.",
+          "title_en": "Load-leveling patterns are implemented for high-throughput scenarios."
+        },
+        {
+          "code": "MC-11-4",
+          "title_ko": "데이터 플랫폼은 민첩한 크기 조정을 위한 준비가 되어 있습니다.",
+          "title_en": "Data platform is ready for agile scaling."
+        },
+        {
+          "code": "MC-11-5",
+          "title_ko": "자동화된 규모 작업을 갖춘 Azure 네이티브 데이터 서비스가 우선적으로 적용됩니다.",
+          "title_en": "Azure-native data services with automated scale-operations are prioritized."
+        },
+        {
+          "code": "MC-11-6",
+          "title_ko": "읽기 및 쓰기 처리량은 애플리케이션 용량 모델을 기준으로 모니터링됩니다.",
+          "title_en": "Read and write throughput is monitored against application capacity model."
+        },
+        {
+          "code": "MC-11-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:12",
+      "code": "MC-12",
+      "title": "How is data variety factored into the application design?",
+      "title_ko": "데이터 다양성은 애플리케이션 디자인에 어떻게 영향을 주나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-12-1",
+          "title_ko": "개별 마이크로 서비스는 시나리오에 최적화된 고유 데이터 저장소를 사용합니다.",
+          "title_en": "Individual microservices use distinct data stores optimized for their scenario."
+        },
+        {
+          "code": "MC-12-2",
+          "title_ko": "선택한 데이터 기술에 필요한 기능을 사용할 수 있는지 확인되었습니다.",
+          "title_en": "It was validated that required capabilities are available for selected data technologies."
+        },
+        {
+          "code": "MC-12-3",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:13",
+      "code": "MC-13",
+      "title": "What measures were adopted to maintain data availability and accuracy?",
+      "title_ko": "데이터 가용성과 정확도를 유지하기 위해 어떤 측정값이 채택되었나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-13-1",
+          "title_ko": "다중 지역 데이터 플랫폼 디자인이 채택되었습니다.",
+          "title_en": "A multi-region data platform design is adopted."
+        },
+        {
+          "code": "MC-13-2",
+          "title_ko": "데이터 복제본은 지역 내의 가용성 영역에 분산됩니다.",
+          "title_en": "Data replicas are distributed across availability zones within a region."
+        },
+        {
+          "code": "MC-13-3",
+          "title_ko": "요구되는 일관성 수준에 따라 다중 지역 쓰기 데이터 플랫폼 디자인이 사용됩니다.",
+          "title_en": "A multi-region write data platform design is used according to required consistency level."
+        },
+        {
+          "code": "MC-13-4",
+          "title_ko": "이 애플리케이션은 로컬 데이터베이스 복제본의 사용에 우선 순위를 두도록 설계되었습니다.",
+          "title_en": "The application is designed to prioritize the use of local database replica."
+        },
+        {
+          "code": "MC-13-5",
+          "title_ko": "서비스 관리형 키는 암호화에 사용됩니다.",
+          "title_en": "Service-managed keys are used for encryption."
+        },
+        {
+          "code": "MC-13-6",
+          "title_ko": "충돌 해결이 올바르게 구성되었습니다.",
+          "title_en": "Conflict resolution is properly configured."
+        },
+        {
+          "code": "MC-13-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:14",
+      "code": "MC-14",
+      "title": "How is the global distributed data store configured and used?",
+      "title_ko": "글로벌 분산 데이터 저장소는 어떻게 구성되고 사용되나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-14-1",
+          "title_ko": "Cosmos DB용 SQL API와 같은 네이티브 API가 기본 설정됩니다.",
+          "title_en": "Native APIs are preferred, such as SQL API for Cosmos DB."
+        },
+        {
+          "code": "MC-14-2",
+          "title_ko": "추가 네트워크 오버헤드 없이 직접 연결 모드가 사용됩니다.",
+          "title_en": "Direct connection mode is used without additional network overhead."
+        },
+        {
+          "code": "MC-14-3",
+          "title_ko": "분할 전략은 논리적 및 실제 파티션을 최적으로 사용하도록 설계되었습니다.",
+          "title_en": "Partitioning strategy is designed for optimal use of logical and physical partitions."
+        },
+        {
+          "code": "MC-14-4",
+          "title_ko": "인덱싱이 올바르게 구성되었습니다.",
+          "title_en": "Indexing is configured properly."
+        },
+        {
+          "code": "MC-14-5",
+          "title_ko": "다시 시도 논리는 클라이언트 쪽에서 구현됩니다.",
+          "title_en": "Retry logic is implemented on the client side."
+        },
+        {
+          "code": "MC-14-6",
+          "title_ko": "프로비전된 처리량은 애플리케이션 트래픽 패턴을 기반으로 합니다.",
+          "title_en": "Provisioned throughput is based on application traffic patterns."
+        },
+        {
+          "code": "MC-14-7",
+          "title_ko": "데이터 복구 절차는 정기적으로 테스트됩니다.",
+          "title_en": "Data recovery procedures are tested regularly."
+        },
+        {
+          "code": "MC-14-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:15",
+      "code": "MC-15",
+      "title": "How are the relational data technologies configured and used?",
+      "title_ko": "관계형 데이터 기술은 어떻게 구성되고 사용되나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-15-1",
+          "title_ko": "가용성 영역을 지원하는 데이터베이스 계층이 사용됩니다.",
+          "title_en": "Database tiers that support availability zones are used."
+        },
+        {
+          "code": "MC-15-2",
+          "title_ko": "(Azure SQL) 가능하면 비즈니스에 중요한 계층이 사용됩니다.",
+          "title_en": "(Azure SQL) Business-critical tier is used when possible."
+        },
+        {
+          "code": "MC-15-3",
+          "title_ko": "(Azure SQL) vCore 기반 사용량 모델이 사용됩니다.",
+          "title_en": "(Azure SQL) vCore-based consumption model is used."
+        },
+        {
+          "code": "MC-15-4",
+          "title_ko": "분할이 적절한 경우 고려되고 구현되었습니다.",
+          "title_en": "Sharding was considered and implemented when appropriate."
+        },
+        {
+          "code": "MC-15-5",
+          "title_ko": "Azure SQL Database는 관계형 기능에 우선 순위를 두었습니다.",
+          "title_en": "Azure SQL Database was prioritized for relational capabilities."
+        },
+        {
+          "code": "MC-15-6",
+          "title_ko": "(Azure SQL) 활성 지역 복제 및 자동 장애 조치(failover) 그룹이 고려되었습니다.",
+          "title_en": "(Azure SQL) Active geo-replication and auto failover groups were considered."
+        },
+        {
+          "code": "MC-15-7",
+          "title_ko": "애플리케이션은 성능을 최적화하기 위해 로컬 복제본을 쿼리하도록 구성되었습니다.",
+          "title_en": "Application is configured to query local replicas to optimize performance."
+        },
+        {
+          "code": "MC-15-8",
+          "title_ko": "크기 조정이 올바른지 확인하기 위해 데이터베이스 사용량을 평가합니다.",
+          "title_en": "Database usage is evaluated to determine if sizing is correct."
+        },
+        {
+          "code": "MC-15-9",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:16",
+      "code": "MC-16",
+      "title": "How does the application utilize caching?",
+      "title_ko": "애플리케이션은 캐싱을 어떻게 활용하나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-16-1",
+          "title_ko": "최적화된 캐싱 계층은 ‘핫’ 데이터 시나리오에 대해 구현됩니다.",
+          "title_en": "An optimized caching layer is implemented for 'hot' data scenarios."
+        },
+        {
+          "code": "MC-16-2",
+          "title_ko": "캐시 만료는 백업 데이터 변경 내용에 따라 구성됩니다.",
+          "title_en": "Cache expiration is configured based on backing data changes."
+        },
+        {
+          "code": "MC-16-3",
+          "title_ko": "Azure Cache for Redis Premium 또는 Enterprise SKU가 사용됩니다.",
+          "title_en": "Azure Cache for Redis Premium or Enterprise SKU is used."
+        },
+        {
+          "code": "MC-16-4",
+          "title_ko": "캐싱 계층은 고려되는 모든 배포 지역 및 가용성 영역에서 지역 복제됩니다.",
+          "title_en": "Caching layer is geo-replicated across all considered deployment regions and across availability zones."
+        },
+        {
+          "code": "MC-16-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:17",
+      "code": "MC-17",
+      "title": "How are analytical scenarios covered?",
+      "title_ko": "분석 시나리오는 어떻게 다루나요?",
+      "area": "Mission Critical: Data Platform",
+      "area_ko": "중요 업무용: 데이터 플랫폼",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-17-1",
+          "title_ko": "데이터는 분석을 위해 별도의 데이터 플랫폼으로 추출됩니다.",
+          "title_en": "Data is extracted into a separate data platform for analytics."
+        },
+        {
+          "code": "MC-17-2",
+          "title_ko": "Azure Synapse Link를 사용하는 Azure Cosmos DB 분석 저장소는 운영 데이터에 대한 분석을 수행하는 데 사용됩니다.",
+          "title_en": "Azure Cosmos DB Analytical Store with Azure Synapse Link is used to perform analytics on operational data."
+        },
+        {
+          "code": "MC-17-3",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:18",
+      "code": "MC-18",
+      "title": "What global traffic management / routing service is used?",
+      "title_ko": "어떤 글로벌 트래픽 관리/라우팅 서비스가 사용되었나요?",
+      "area": "Mission Critical: Networking and Connectivity",
+      "area_ko": "중요 업무용: 네트워킹 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-18-1",
+          "title_ko": "Azure Front Door가 기본 라우팅 서비스로 사용됩니다.",
+          "title_en": "Azure Front Door is used as the primary routing service."
+        },
+        {
+          "code": "MC-18-2",
+          "title_ko": "Azure Traffic Manager가 기본 라우팅 서비스로 사용됩니다.",
+          "title_en": "Azure Traffic Manager is used as the primary routing service."
+        },
+        {
+          "code": "MC-18-3",
+          "title_ko": "클라이언트 쪽 라우팅 논리는 서로 다른 엔드포인트 간에 장애 조치(failover)하도록 구현됩니다.",
+          "title_en": "Client-side routing logic is implemented to failover between different endpoints."
+        },
+        {
+          "code": "MC-18-4",
+          "title_ko": "타사 글로벌 트래픽 관리 솔루션이 기본 라우팅 서비스로 사용됩니다.",
+          "title_en": "A third-party global traffic management solution is used as the primary routing service."
+        },
+        {
+          "code": "MC-18-5",
+          "title_ko": "보조 글로벌 라우팅 서비스가 기본 라우팅 서비스를 보완합니다.",
+          "title_en": "A secondary global routing service complements the primary routing service."
+        },
+        {
+          "code": "MC-18-6",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:19",
+      "code": "MC-19",
+      "title": "Does the network ingress path for the application include application delivery services?",
+      "title_ko": "애플리케이션의 네트워크 수신 경로에 애플리케이션 배달 서비스가 포함되나요?",
+      "area": "Mission Critical: Networking and Connectivity",
+      "area_ko": "중요 업무용: 네트워킹 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-19-1",
+          "title_ko": "WAF(Web Application Firewall)가 방지 모드에서 사용되고 있고 실행 중입니다.",
+          "title_en": "A Web Application Firewall (WAF) is being used and is running in prevention mode."
+        },
+        {
+          "code": "MC-19-2",
+          "title_ko": "Azure WAF(Web Application Firewall)는 트래픽 검사에 사용됩니다.",
+          "title_en": "Azure Web Application Firewall (WAF) is used for traffic inspection."
+        },
+        {
+          "code": "MC-19-3",
+          "title_ko": "WAF는 Azure Front Door에서 사용하도록 설정되어 네트워크 에지에서 트래픽 검사를 수행합니다.",
+          "title_en": "WAF is enabled in Azure Front Door to do traffic inspection at the network edge."
+        },
+        {
+          "code": "MC-19-4",
+          "title_ko": "Edge 캐시(또는 CDN)를 사용하여 콘텐츠 배달을 최적화하고 있습니다.",
+          "title_en": "An edge cache (or CDN) is being used to optimize content delivery."
+        },
+        {
+          "code": "MC-19-5",
+          "title_ko": "Azure DDoS Protection이 사용으로 설정되었습니다.",
+          "title_en": "Azure DDoS Protection is enabled."
+        },
+        {
+          "code": "MC-19-6",
+          "title_ko": "모든 Azure 부하 분산 장치는 표준 SKU에 배포됩니다.",
+          "title_en": "All Azure load balancers are deployed in Standard SKU."
+        },
+        {
+          "code": "MC-19-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:20",
+      "code": "MC-20",
+      "title": "Does your virtual network design take specific requirements into consideration?",
+      "title_ko": "가상 네트워크 디자인에서는 특정 요구 사항을 고려하나요?",
+      "area": "Mission Critical: Networking and Connectivity",
+      "area_ko": "중요 업무용: 네트워킹 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-20-1",
+          "title_ko": "애플리케이션 공격 표면을 제한하기 위해 불필요한 공용 엔드포인트가 제거되었습니다.",
+          "title_en": "Unnecessary public endpoints were removed to limit the application attack surface."
+        },
+        {
+          "code": "MC-20-2",
+          "title_ko": "회사 네트워크 연결이 필요하지 않은 가상 네트워크는 새로운 지역 배포가 수행될 때 바뀌는 임시 리소스로 처리됩니다.",
+          "title_en": "Virtual networks that don't require corporate network connectivity are treated as ephemeral resources that are replaced when a new regional deployment is conducted."
+        },
+        {
+          "code": "MC-20-3",
+          "title_ko": "기업 연결 시나리오에서는 IP 주소 공간이 연결된 네트워크와 겹치지 않고 크기가 적절하게 지정되었는지 확인됩니다.",
+          "title_en": "In corp-connected scenarios, it's ensured that IP address spaces don't overlap with connected networks and are properly sized."
+        },
+        {
+          "code": "MC-20-4",
+          "title_ko": "중요한 네트워크 경로의 모든 구성 요소는 관련 사용자 흐름의 안정성 및 가용성 요구 사항과 일치합니다.",
+          "title_en": "All components on critical network paths are in line with the reliability and availability requirements of associated user flows."
+        },
+        {
+          "code": "MC-20-5",
+          "title_ko": "온-프레미스 네트워크 통합이 필요한 시나리오의 경우 안전하고 확장성 있는 연결을 보장하기 위해 Express Route 사용이 우선시됩니다.",
+          "title_en": "For scenarios requiring on-premises network integration, the use of Express Route is prioritized to ensure secure and scalable connectivity."
+        },
+        {
+          "code": "MC-20-6",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:21",
+      "code": "MC-21",
+      "title": "What are the inter-zone and inter-region connectivity requirements?",
+      "title_ko": "영역 간 및 지역 간 연결 요구 사항은 무엇인가요?",
+      "area": "Mission Critical: Networking and Connectivity",
+      "area_ko": "중요 업무용: 네트워킹 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-21-1",
+          "title_ko": "가상 네트워크 피어링은 지역 내 및 여러 지역에 걸쳐 네트워크를 연결하는 데 사용됩니다.",
+          "title_en": "Virtual network peering is used to connect networks within a region and across different regions."
+        },
+        {
+          "code": "MC-21-2",
+          "title_ko": "Private Link/프라이빗 엔드포인트는 동일한 지역의 서비스 또는 지역 간에 직접 통신을 설정하는 데 사용됩니다.",
+          "title_en": "Private Link / Private Endpoints are used to establish communication directly between services in the same region or across regions."
+        },
+        {
+          "code": "MC-21-3",
+          "title_ko": "채팅이 많은 애플리케이션 워크로드의 경우 단일 가용성 영역으로 제한되는 배포 스탬프와 다른 영역에 여러 스탬프가 있는 여러 스탬프가 사용됩니다.",
+          "title_en": "For chatty application workloads, a deployment stamp constrained to a single availability zone and multiple stamps across different zones is used."
+        },
+        {
+          "code": "MC-21-4",
+          "title_ko": "대기 시간에 민감한 애플리케이션 시나리오의 경우 지역 네트워크 게이트웨이가 있는 가용성 영역이 사용됩니다.",
+          "title_en": "For latency-sensitive application scenarios, the availability zones with regional network gateways are used."
+        },
+        {
+          "code": "MC-21-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:22",
+      "code": "MC-22",
+      "title": "Is micro-segmentation on a Kubernetes level taken into consideration?",
+      "title_ko": "Kubernetes 수준의 마이크로 구분이 고려되나요?",
+      "area": "Mission Critical: Networking and Connectivity",
+      "area_ko": "중요 업무용: 네트워킹 및 연결",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-22-1",
+          "title_ko": "적용 가능한 모든 NSG의 RDP 및 SSH 포트에서는 공용 인터넷 트래픽이 사용하지 않도록 설정됩니다.",
+          "title_en": "Public internet traffic is disabled on RDP and SSH ports across all applicable NSGs."
+        },
+        {
+          "code": "MC-22-2",
+          "title_ko": "Kubenet 사용보다 Azure CNI 네트워크 플러그 인 사용이 우선적으로 적용됩니다.",
+          "title_en": "The use of Azure CNI network plugin is prioritized over the use of Kubenet."
+        },
+        {
+          "code": "MC-22-3",
+          "title_ko": "서비스 간 통신은 서로 통신해야 하는 서비스로 제한됩니다.",
+          "title_en": "Inter-service communication is restricted to services that need to communicate with each other."
+        },
+        {
+          "code": "MC-22-4",
+          "title_ko": "Kubernetes의 네트워크 정책 기능은 클러스터의 Pod 간 수신 및 송신 트래픽에 대한 규칙을 정의하는 데 사용됩니다.",
+          "title_en": "Network Policy feature in Kubernetes is used to define rules for ingress and egress traffic between pods in a cluster."
+        },
+        {
+          "code": "MC-22-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:23",
+      "code": "MC-23",
+      "title": "How is the overall health status of the application represented?",
+      "title_ko": "애플리케이션의 전반적인 상태는 어떻게 표현되는가?",
+      "area": "Mission Critical: Health Modeling",
+      "area_ko": "중요 업무용: 상태 모델링",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-23-1",
+          "title_ko": "계층화된 상태 모델이 존재하며 애플리케이션 구조를 반영합니다.",
+          "title_en": "A layered health model exists and reflects the application structure."
+        },
+        {
+          "code": "MC-23-2",
+          "title_ko": "기본 구성 요소는 비즈니스 상황별 렌즈를 빌드하기 위한 주요 비기능적 요구 사항과 함께 집계됩니다.",
+          "title_en": "Foundational components are aggregated alongside key non-functional requirements to build a business-contextualized lens."
+        },
+        {
+          "code": "MC-23-3",
+          "title_ko": "시스템 흐름은 비즈니스 중요도에 따라 적절한 가중치로 집계됩니다.",
+          "title_en": "System flows are aggregated with appropriate weights based on business criticality."
+        },
+        {
+          "code": "MC-23-4",
+          "title_ko": "재정적으로 중요하거나 고객에 대한 사용자 흐름이 우선 순위가 지정됩니다.",
+          "title_en": "Financially significant or customer-facing user flows are prioritized."
+        },
+        {
+          "code": "MC-23-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:24",
+      "code": "MC-24",
+      "title": "Is all operational data stored in a unified data sink?",
+      "title_ko": "모든 작동 데이터가 통합 데이터 싱크에 저장되어 있나요?",
+      "area": "Mission Critical: Health Modeling",
+      "area_ko": "중요 업무용: 상태 모델링",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-24-1",
+          "title_ko": "통합 데이터 싱크는 모든 작동 데이터 세트에 걸쳐 단일 창을 제공하는 데 사용됩니다.",
+          "title_en": "A unified data sink is used to provide a single pane across all operational data sets."
+        },
+        {
+          "code": "MC-24-2",
+          "title_ko": "장기 보존이 필요한 중요한 작동 데이터는 스토리지로 내보내집니다.",
+          "title_en": "Critical operational data that requires long-term retention is exported to storage."
+        },
+        {
+          "code": "MC-24-3",
+          "title_ko": "작동 데이터 형식에 대한 적절한 보존 기간이 정의되고 구성됩니다.",
+          "title_en": "Appropriate retention periods for operational data types are defined and configured."
+        },
+        {
+          "code": "MC-24-4",
+          "title_ko": "애플리케이션 성능 모니터링 솔루션은 애플리케이션 로그, 메트릭 및 추적을 수집하는 데 사용됩니다.",
+          "title_en": "An Application Performance Monitoring solution is used to collect application logs, metrics and traces."
+        },
+        {
+          "code": "MC-24-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:25",
+      "code": "MC-25",
+      "title": "How is the application health visualized?",
+      "title_ko": "애플리케이션 상태는 어떻게 시각화되나요?",
+      "area": "Mission Critical: Health Modeling",
+      "area_ko": "중요 업무용: 상태 모델링",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-25-1",
+          "title_ko": "\"신호등\" 모델은 \"정상\" 및 \"비정상\" 상태를 시각적으로 나타내는 데 사용됩니다.",
+          "title_en": "A \"traffic light\" model is used to visually represent \"healthy\" and \"unhealthy\" states."
+        },
+        {
+          "code": "MC-25-2",
+          "title_ko": "대시보드는 운영 효율성을 높이도록 맞춤화되어 있으며, 실패 시나리오에서 얻은 학습 내용을 주입하여 DevOps 팀이 주요 메트릭에 대한 직접적인 표시 여부를 확보할 수 있도록 합니다.",
+          "title_en": "Dashboards are tailored to drive operational effectiveness, infusing learnings from failure scenarios to ensure DevOps teams have direct visibility into key metrics."
+        },
+        {
+          "code": "MC-25-3",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:26",
+      "code": "MC-26",
+      "title": "Do proper alerts and automated responses to events exist?",
+      "title_ko": "적절한 경고와 이벤트에 대한 자동 응답이 존재하나요?",
+      "area": "Mission Critical: Health Modeling",
+      "area_ko": "중요 업무용: 상태 모델링",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-26-1",
+          "title_ko": "경고 규칙은 리소스 중심 경고에 사용됩니다.",
+          "title_en": "Alert rules are used for resource-centric alerting."
+        },
+        {
+          "code": "MC-26-2",
+          "title_ko": "자동화된 작업은 서비스 팀과 연계된 최소한의 작업 그룹 내에 통합됩니다.",
+          "title_en": "Automated actions are consolidated within a minimal number of Action Groups aligned with service teams."
+        },
+        {
+          "code": "MC-26-3",
+          "title_ko": "과도한 리소스 사용률에 대응하기 위해 자동화된 크기 조정 작업이 사용됩니다.",
+          "title_en": "Automated scale operations are used to respond to excessive resource utilization."
+        },
+        {
+          "code": "MC-26-4",
+          "title_ko": "운영 준비 테스트는 CI/CD 프로세스의 일부로 수행되어 주요 경고 규칙의 유효성을 검사합니다.",
+          "title_en": "Operational readiness tests are conducted as part of CI/CD processes to validate key alert rules."
+        },
+        {
+          "code": "MC-26-5",
+          "title_ko": "자동화된 응답으로 충족할 수 없는 심각한 오류 시나리오에 대해 Runbook이 정의됩니다.",
+          "title_en": "A runbook is defined for critical failure scenarios that can't be met with an automated response."
+        },
+        {
+          "code": "MC-26-6",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:27",
+      "code": "MC-27",
+      "title": "Is an AIOps methodology used to gain critical insights?",
+      "title_ko": "중요한 인사이트를 얻는 데 AIOps 방법론이 사용되나요?",
+      "area": "Mission Critical: Health Modeling",
+      "area_ko": "중요 업무용: 상태 모델링",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-27-1",
+          "title_ko": "모든 Azure 리소스 및 애플리케이션 구성 요소는 완전히 계측됩니다.",
+          "title_en": "All Azure resources and application components are fully instrumented."
+        },
+        {
+          "code": "MC-27-2",
+          "title_ko": "Log Analytics 작동 데이터는 분석을 위해 Azure Synapse로 수집됩니다.",
+          "title_en": "Log Analytics operational data is ingested into Azure Synapse for analysis."
+        },
+        {
+          "code": "MC-27-3",
+          "title_ko": "Azure Monitor 경고 API는 기록 경고를 검색하고 이를 작동 데이터용 콜드 스토리지에 저장하는 데 사용됩니다.",
+          "title_en": "Azure Monitor Alerts API is used to retrieve historic alerts and store it within cold storage for operational data."
+        },
+        {
+          "code": "MC-27-4",
+          "title_ko": "Azure Cognitive Services는 특정 예측 시나리오에 사용됩니다.",
+          "title_en": "Azure Cognitive Services are used for specific predictive scenarios."
+        },
+        {
+          "code": "MC-27-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-27] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:28",
+      "code": "MC-28",
+      "title": "How are infrastructure and application updates handled?",
+      "title_ko": "인프라 및 애플리케이션 업데이트는 어떻게 처리하나요?",
+      "area": "Mission Critical: Operational Procedures",
+      "area_ko": "중요 업무용: 운영 절차",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-28-1",
+          "title_ko": "애플리케이션 구성 요소는 자동화된 파이프라인을 사용하여 배포됩니다.",
+          "title_en": "Application components are deployed using automated pipelines."
+        },
+        {
+          "code": "MC-28-2",
+          "title_ko": "인프라 구성 요소는 IaC를 사용하여 정의되며 자동화된 파이프라인을 사용하여 배포됩니다.",
+          "title_en": "Infrastructure components are defined using IaC and deployed using automated pipelines."
+        },
+        {
+          "code": "MC-28-3",
+          "title_ko": "모든 배포 및 변경 내용은 DevOps 파이프라인에 적용됩니다. 자동화된 파이프라인 외부에는 수동 변경 내용이 적용되지 않습니다.",
+          "title_en": "All deployments and changes are applied with DevOps pipelines. There are no manual changes applied outside automated pipelines."
+        },
+        {
+          "code": "MC-28-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-28] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:29",
+      "code": "MC-29",
+      "title": "What are the roles and responsibilities within the DevOps team?",
+      "title_ko": "DevOps 팀의 역할 및 책임은 무엇인가요?",
+      "area": "Mission Critical: Operational Procedures",
+      "area_ko": "중요 업무용: 운영 절차",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-29-1",
+          "title_ko": "DevOps 팀은 애플리케이션 구성 요소를 개발하고 배포하는 역할을 담당합니다.",
+          "title_en": "A DevOps team is responsible for developing and deploying application components."
+        },
+        {
+          "code": "MC-29-2",
+          "title_ko": "인프라 및 애플리케이션 구성 요소는 중요 업무용 애플리케이션을 담당하는 DevOps 팀의 책임 범위에 있습니다.",
+          "title_en": "Infrastructure and application components are in scope for the DevOps team responsible for the mission-critical applications."
+        },
+        {
+          "code": "MC-29-3",
+          "title_ko": "해당 팀은 IaC 구성 요소 외에 자체 배포 파이프라인도 관리합니다.",
+          "title_en": "In addition to the IaC components, the team manages their deployment pipelines."
+        },
+        {
+          "code": "MC-29-4",
+          "title_ko": "애플리케이션 팀은 Azure 컨트롤 플레인에 대한 액세스를 제어할 수 있습니다. 애플리케이션 범위 내에서 RBAC 역할을 할당하는 것을 예로 들 수 있습니다.",
+          "title_en": "The application team is able to control access to the Azure control plane. For example, to assign RBAC roles within the application scope."
+        },
+        {
+          "code": "MC-29-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-29] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:30",
+      "code": "MC-30",
+      "title": "What process is in place to apply changes?",
+      "title_ko": "변경 내용을 적용하기 위해 어떤 프로세스가 마련되어 있나요?",
+      "area": "Mission Critical: Operational Procedures",
+      "area_ko": "중요 업무용: 운영 절차",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-30-1",
+          "title_ko": "인프라는 애플리케이션 코드와 함께 배포됩니다. 업데이트, 구성 및 애플리케이션 변경 내용은 동일한 자동화 단계 및 절차 내에서 처리됩니다.",
+          "title_en": "Infrastructure is deployed together with application code. Update, configuration, and application changes are handled within the same automation steps and procedures."
+        },
+        {
+          "code": "MC-30-2",
+          "title_ko": "인프라 업데이트는 중앙 팀에서 관리하며 플랫폼 팀의 범위에 속하지 않습니다.",
+          "title_en": "Infrastructure updates are managed by a central team and aren't in scope for the platform team."
+        },
+        {
+          "code": "MC-30-3",
+          "title_ko": "인프라 업데이트를 수행하기 위해 독립적인 자동화 또는 파이프라인이 사용됩니다.",
+          "title_en": "Independent automation or pipelines are used to perform updates on the infrastructure."
+        },
+        {
+          "code": "MC-30-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-30] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:31",
+      "code": "MC-31",
+      "title": "How are scaling operations performed for the workload?",
+      "title_ko": "워크로드에 대한 크기 조정 작업은 어떻게 수행되나요?",
+      "area": "Mission Critical: Operational Procedures",
+      "area_ko": "중요 업무용: 운영 절차",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:01",
+        "WAF:RE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-31-1",
+          "title_ko": "모든 Azure 서비스 및 애플리케이션 리소스는 자동 크기 조정되도록 구성됩니다.",
+          "title_en": "All Azure services and application resources are configured to auto-scale."
+        },
+        {
+          "code": "MC-31-2",
+          "title_ko": "메트릭을 기반으로 서비스의 크기를 조정하기 위해 사용자 지정 크기 조정 자동화 스크립트가 마련되어 있습니다.",
+          "title_en": "Custom scaling automation scripts are in place to scale services based on metrics."
+        },
+        {
+          "code": "MC-31-3",
+          "title_ko": "수동 조정 작업은 잘 알려진 사용 패턴을 기반으로 적용됩니다.",
+          "title_en": "Manual scaling operations are applied based on well-known usage patterns."
+        },
+        {
+          "code": "MC-31-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-31] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:32",
+      "code": "MC-32",
+      "title": "How are different application environments deployed?",
+      "title_ko": "다양한 애플리케이션 환경은 어떻게 배포되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-32-1",
+          "title_ko": "개발 환경에서 규모와 안정성 설정의 크기를 조정한 경우에만 프로덕션을 최대한 반영합니다.",
+          "title_en": "Development environments reflect production as much as possible, only with reduced scale and reliability settings."
+        },
+        {
+          "code": "MC-32-2",
+          "title_ko": "개발 환경이 영구적이지 않습니다. 개발자의 요청에 따라 여러 환경을 만들고 제거할 수 있습니다.",
+          "title_en": "Development environments are not permanent. Multiple environments can be created and destroyed on demand by developers."
+        },
+        {
+          "code": "MC-32-3",
+          "title_ko": "안정성, 용량 및 보안에 대한 프로덕션 요구 사항과 유사한 스테이징 환경이 하나 이상 있습니다.",
+          "title_en": "There is at least one staging environment that resembles production requirements for reliability, capacity, and security."
+        },
+        {
+          "code": "MC-32-4",
+          "title_ko": "프로덕션 로드가 없으면 스테이징 환경에 대한 지속적인 가상 사용자 로드가 사용됩니다.",
+          "title_en": "In absence of a production load, a constant synthetic user load against a staging environment is used."
+        },
+        {
+          "code": "MC-32-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-32] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:33",
+      "code": "MC-33",
+      "title": "Are deployments done using a blue-green approach?",
+      "title_ko": "파란색-녹색 방식을 사용하여 배포가 수행되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-33-1",
+          "title_ko": "파란색-녹색 배포가 사용되며 새(녹색) 배포만 완료 및 테스트되며 트래픽은 점차 파란색 배포에서 녹색 배포로 전환됩니다.",
+          "title_en": "A blue-green deployment is used and only the new (green) deployment is completed and tested, traffic is gradually switched from the blue deployment to the green."
+        },
+        {
+          "code": "MC-33-2",
+          "title_ko": "파란색-녹색 배포는 애플리케이션 수준에서 수행됩니다.",
+          "title_en": "Blue-green deployments are done on an application level."
+        },
+        {
+          "code": "MC-33-3",
+          "title_ko": "파란색-녹색 배포는 인프라 수준에서 수행됩니다.",
+          "title_en": "Blue-green deployments are done on an infrastructure level."
+        },
+        {
+          "code": "MC-33-4",
+          "title_ko": "인프라 수준에서 파란색 환경과 녹색 환경 간의 사용자 트래픽 오케스트레이션은 Azure Front Door와 같은 글로벌 부하 분산 장치를 사용하여 제어할 수 있습니다.",
+          "title_en": "At an infrastructure level, the orchestration of user traffic between the blue and green environments can be controlled using a global load balancer, such as Azure Front Door."
+        },
+        {
+          "code": "MC-33-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-33] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:34",
+      "code": "MC-34",
+      "title": "Is infrastructure as code (IaC) being used?",
+      "title_ko": "IaC(Infrastructure as Code)가 사용되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-34-1",
+          "title_ko": "Azure ARM 템플릿, Bicep 또는 Terraform과 같은 IaC 도구가 인프라를 정의하는 데 사용됩니다.",
+          "title_en": "An IaC tool such as Azure ARM templates, Bicep, or Terraform is being used to define the infrastructure."
+        },
+        {
+          "code": "MC-34-2",
+          "title_ko": "인프라는 명령형 스크립트가 아닌 선언적 템플릿으로 정의됩니다.",
+          "title_en": "Infrastructure is defined as declarative templates, not in imperative scripts."
+        },
+        {
+          "code": "MC-34-3",
+          "title_ko": "IaC 외부에서는 수동 단계가 필요하지 않습니다.",
+          "title_en": "There are no manual steps required outside of IaC."
+        },
+        {
+          "code": "MC-34-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-34] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:35",
+      "code": "MC-35",
+      "title": "How is the container registry used for containerized workloads?",
+      "title_ko": "컨테이너화된 워크로드에 컨테이너 레지스트리는 어떻게 사용되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-35-1",
+          "title_ko": "컨테이너 레지스트리는 특정 워크로드 전용이며 조직의 다른 부분과 공유되지 않는 별도의 애플리케이션 구성 요소입니다.",
+          "title_en": "Container registry is a separate application component dedicated to a specific workload and not shared with other parts of the organization."
+        },
+        {
+          "code": "MC-35-2",
+          "title_ko": "Azure Container Registry는 가용성 영역 지원이 사용하도록 설정된 프리미엄 SKU에서 사용됩니다.",
+          "title_en": "Azure Container Registry is used in Premium SKU with availability zone support enabled."
+        },
+        {
+          "code": "MC-35-3",
+          "title_ko": "Azure Container Registry는 여러 Azure 지역에 걸쳐 복제됩니다.",
+          "title_en": "Azure Container Registry is replicated across multiple Azure regions."
+        },
+        {
+          "code": "MC-35-4",
+          "title_ko": "Azure Container Registry는 네트워크 제한 및/또는 프라이빗 엔드포인트로 보호됩니다.",
+          "title_en": "Azure Container Registry is protected with network restrictions and/or Private Endpoints."
+        },
+        {
+          "code": "MC-35-5",
+          "title_ko": "Microsoft Entra ID 기반 액세스 제어는 액세스 키에 의존하는 대신 이미지 푸시/풀에 사용됩니다.",
+          "title_en": "Microsoft Entra ID-based access control is being used for image push/pull instead of relying on access keys."
+        },
+        {
+          "code": "MC-35-6",
+          "title_ko": "Azure 외부의 모든 컨테이너 레지스트리에는 가용성 및 성능 측면에서 워크로드 요구 사항에 맞춰 조정된 SLA가 있습니다.",
+          "title_en": "For any container registry outside of Azure, there are SLAs in place and aligned with the requirements of the workload, both in terms of availability and performance."
+        },
+        {
+          "code": "MC-35-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-35] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:36",
+      "code": "MC-36",
+      "title": "What kind of automated testing is conducted as part of build and deployment processes?",
+      "title_ko": "빌드 및 배포 프로세스의 일부로 어떤 종류의 자동화된 테스트가 수행되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-36-1",
+          "title_ko": "단위 테스트는 모든 애플리케이션 빌드에서 실행됩니다.",
+          "title_en": "Unit tests are executed on every application build."
+        },
+        {
+          "code": "MC-36-2",
+          "title_ko": "스모크 테스트는 인프라 및 애플리케이션 구성 요소가 사용 가능하고 예상대로 작동하는지 확인하는 데 사용됩니다.",
+          "title_en": "Smoke testing is used to identify whether infrastructure and application components are available and act as expected."
+        },
+        {
+          "code": "MC-36-3",
+          "title_ko": "UI 테스트는 애플리케이션 사용자 인터페이스가 예상대로 배포되고 작동하는지 검증합니다.",
+          "title_en": "UI tests validate that application user interfaces are deployed and functioning as expected."
+        },
+        {
+          "code": "MC-36-4",
+          "title_ko": "자동화된 부하 테스트는 배포 파이프라인의 일부로 정기적으로 실행됩니다.",
+          "title_en": "Automated load tests are regularly executed as part of the deployment pipeline."
+        },
+        {
+          "code": "MC-36-5",
+          "title_ko": "스트레스 테스트는 정기적으로 수행됩니다.",
+          "title_en": "Stress tests are performed on a regular basis."
+        },
+        {
+          "code": "MC-36-6",
+          "title_ko": "실패 주입 테스트(카오스 테스트)는 배포 파이프라인의 일부로 실행됩니다.",
+          "title_en": "Failure injection testing (chaos testing) is executed as part of the deployment pipeline."
+        },
+        {
+          "code": "MC-36-7",
+          "title_ko": "자동화된 보안 검사 및 침투 테스트는 애플리케이션과 해당 환경이 필요한 보안 태세를 충족하는지 확인하는 데 사용됩니다.",
+          "title_en": "Automated security scanning and penetration testing is used to ensure that an application and its environment satisfy an expected security posture."
+        },
+        {
+          "code": "MC-36-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-36] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:37",
+      "code": "MC-37",
+      "title": "Is telemetry from deployment and operations used to make automated decisions?",
+      "title_ko": "자동화된 결정을 내리는 데 배포 및 운영의 원격 분석이 사용되나요?",
+      "area": "Mission Critical: Deployment and Testing",
+      "area_ko": "중요 업무용: 배포 및 테스트",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:11"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-37-1",
+          "title_ko": "DevOps 프로세스 데이터가 수집되고 분석됩니다.",
+          "title_en": "DevOps process data is collected and analyzed."
+        },
+        {
+          "code": "MC-37-2",
+          "title_ko": "기계 학습/AI를 활용하여 데이터 분석을 자동화합니다.",
+          "title_en": "Data analysis is automated using machine learning / AI."
+        },
+        {
+          "code": "MC-37-3",
+          "title_ko": "기계 학습/AI를 활용하여 운영 의사 결정이 자동화됩니다.",
+          "title_en": "Operational decisions are automated using machine learning / AI."
+        },
+        {
+          "code": "MC-37-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-37] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:38",
+      "code": "MC-38",
+      "title": "Which access controls were adopted?",
+      "title_ko": "어떤 액세스 제어가 채택되었나요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-38-1",
+          "title_ko": "보안 및 안정성 제어는 Azure Policy를 통해 적용됩니다.",
+          "title_en": "Security and reliability controls are enforced with Azure Policy."
+        },
+        {
+          "code": "MC-38-2",
+          "title_ko": "프로덕션 환경은 PIM(Privileged Identity Management)으로 보호됩니다.",
+          "title_en": "Production environments are protected with Privileged Identity Management (PIM)."
+        },
+        {
+          "code": "MC-38-3",
+          "title_ko": "Azure 관리 ID는 지원되는 모든 서비스에 사용됩니다.",
+          "title_en": "Azure Managed Identities are used for all supported services."
+        },
+        {
+          "code": "MC-38-4",
+          "title_ko": "Microsoft Entra RBAC(역할 기반 액세스 제어)는 지원되는 경우 데이터 평면 권한 부여에 사용됩니다.",
+          "title_en": "Microsoft Entra role-based access control (RBAC) is used for data plane authorization where supported."
+        },
+        {
+          "code": "MC-38-5",
+          "title_ko": "클라우드용 Microsoft Defender는 모든 업무상 중요한 구독에 대해 사용하도록 설정됩니다.",
+          "title_en": "Microsoft Defender for Cloud is enabled for all mission-critical subscriptions."
+        },
+        {
+          "code": "MC-38-6",
+          "title_ko": "자사 ID 플랫폼 인증 라이브러리가 사용됩니다.",
+          "title_en": "First-party identity platform authentication libraries are used."
+        },
+        {
+          "code": "MC-38-7",
+          "title_ko": "모든 애플리케이션 업데이트는 자동화된 CI/CD 파이프라인을 통해서만 이루어집니다.",
+          "title_en": "All application updates are driven only through automated CI/CD pipelines."
+        },
+        {
+          "code": "MC-38-8",
+          "title_ko": "하위 환경에는 적절한 보안 태세를 적용하였습니다.",
+          "title_en": "A proper security posture was applied to lower environments."
+        },
+        {
+          "code": "MC-38-9",
+          "title_ko": "CI/CD 파이프라인의 보안 테스트가 구현되었습니다.",
+          "title_en": "Security testing in CI/CD pipelines was implemented."
+        },
+        {
+          "code": "MC-38-10",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-38] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(10개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:39",
+      "code": "MC-39",
+      "title": "Are security threats managed systematically?",
+      "title_ko": "보안 위협이 체계적으로 관리되고 있나요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-39-1",
+          "title_ko": "애플리케이션에 대한 위협 모델이 있습니다.",
+          "title_en": "A threat model exists for the application."
+        },
+        {
+          "code": "MC-39-2",
+          "title_ko": "위협 모델은 정기적으로 검토 및 업데이트됩니다.",
+          "title_en": "The threat model is regularly reviewed and updated."
+        },
+        {
+          "code": "MC-39-3",
+          "title_ko": "엔지니어링 예산은 새로운 위협을 평가하기 위해 각 스프린트 내에 할당됩니다.",
+          "title_en": "Engineering budget is allocated within each sprint to evaluate new threats."
+        },
+        {
+          "code": "MC-39-4",
+          "title_ko": "위협 완화는 공통 엔지니어링 기준으로 캡처됩니다.",
+          "title_en": "Threat mitigations are captured as common engineering criteria."
+        },
+        {
+          "code": "MC-39-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-39] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:40",
+      "code": "MC-40",
+      "title": "How is the application's network protected?",
+      "title_ko": "애플리케이션의 네트워크 보호 상태가 어떤가요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-40-1",
+          "title_ko": "네트워크 액세스는 애플리케이션이 목적을 달성하는 데 필요한 절대 최소 수준으로 제한됩니다.",
+          "title_en": "Network access is limited to the absolute minimum required for the application to fulfill its purpose."
+        },
+        {
+          "code": "MC-40-2",
+          "title_ko": "RDP 또는 SSH는 사용되는 경우 프라이빗 빌드 에이전트에서는 사용하지 않도록 설정됩니다.",
+          "title_en": "RDP or SSH is disabled on private build agents, if used."
+        },
+        {
+          "code": "MC-40-3",
+          "title_ko": "Azure DDoS Standard 보호 계획은 모든 공용 IP 주소에서 사용됩니다.",
+          "title_en": "Azure DDoS Standard protection plan is used on all public IP addresses."
+        },
+        {
+          "code": "MC-40-4",
+          "title_ko": "Azure Front Door 및 웹 애플리케이션 방화벽은 웹 애플리케이션을 보호하는 데 사용됩니다.",
+          "title_en": "Azure Front Door and web application firewall are used to protect web applications."
+        },
+        {
+          "code": "MC-40-5",
+          "title_ko": "네트워크 보안 그룹 및 애플리케이션 보안 그룹은 애플리케이션 트래픽을 마이크로 세분화하는 데 사용됩니다.",
+          "title_en": "Network security groups and application security groups are used to micro-segment application traffic."
+        },
+        {
+          "code": "MC-40-6",
+          "title_ko": "네트워크 보안 그룹 흐름 로그를 사용하도록 설정하고 분석합니다.",
+          "title_en": "Network security group flow logs are enabled and analyzed."
+        },
+        {
+          "code": "MC-40-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-40] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:41",
+      "code": "MC-41",
+      "title": "Is cross-service access secured properly?",
+      "title_ko": "서비스 간 액세스가 제대로 보호되나요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-41-1",
+          "title_ko": "가능한 경우 프라이빗 링크와 프라이빗 엔드포인트가 사용됩니다.",
+          "title_en": "Private link and private endpoints are used where available."
+        },
+        {
+          "code": "MC-41-2",
+          "title_ko": "서비스 엔드포인트는 프라이빗 엔드포인트를 사용할 수 없는 가상 네트워크에서 사용됩니다.",
+          "title_en": "Service endpoints are used on virtual networks where private endpoints are unavailable."
+        },
+        {
+          "code": "MC-41-3",
+          "title_ko": "Azure PaaS 서비스는 개인 피어링을 사용하는 ExpressRoute를 통해 온-프레미스에서 액세스됩니다.",
+          "title_en": "Azure PaaS services are accessed from on-premises via ExpressRoute with private peering."
+        },
+        {
+          "code": "MC-41-4",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-41] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:42",
+      "code": "MC-42",
+      "title": "How are secrets managed?",
+      "title_ko": "비밀은 어떻게 관리되나요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-42-1",
+          "title_ko": "서비스 관리형 키는 가능한 경우 사용됩니다.",
+          "title_en": "Service-managed keys are used where possible."
+        },
+        {
+          "code": "MC-42-2",
+          "title_ko": "Azure Key Vault는 모든 애플리케이션 키 및 인증서를 저장하는 데 사용됩니다.",
+          "title_en": "Azure Key Vault is used to store all application keys and certificates."
+        },
+        {
+          "code": "MC-42-3",
+          "title_ko": "각 지역 배포 스탬프에는 별도의 Azure Key Vault 인스턴스가 있습니다.",
+          "title_en": "Each regional deployment stamp has a separate Azure Key Vault instance."
+        },
+        {
+          "code": "MC-42-4",
+          "title_ko": "비밀에 대한 액세스는 최소 권한 모델을 따릅니다.",
+          "title_en": "Access to secrets follows the least-privilege model."
+        },
+        {
+          "code": "MC-42-5",
+          "title_ko": "키와 인증서는 자동으로 회전됩니다.",
+          "title_en": "Keys and certificates are rotated automatically."
+        },
+        {
+          "code": "MC-42-6",
+          "title_ko": "비밀 사용이 모니터링됩니다.",
+          "title_en": "Usage of secrets is monitored."
+        },
+        {
+          "code": "MC-42-7",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-42] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "MC:43",
+      "code": "MC-43",
+      "title": "What measures are implemented for compliance?",
+      "title_ko": "규정 준수를 위해 구현되는 조치는 무엇인가요?",
+      "area": "Mission Critical: Security",
+      "area_ko": "중요 업무용 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "sre-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:SE:06",
+        "WAF:RE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/mission-critical/mission-critical-overview",
+      "choices": [
+        {
+          "code": "MC-43-1",
+          "title_ko": "규제 및 규정 준수 요구 사항은 Azure Policy 정의에 매핑됩니다.",
+          "title_en": "Regulatory and compliance requirements are mapped to Azure Policy definitions."
+        },
+        {
+          "code": "MC-43-2",
+          "title_ko": "안전하고 신뢰할 수 있는 구성은 엔지니어링 조건의 일부이며 Azure Policy 할당에 매핑됩니다.",
+          "title_en": "Secure and reliable configuration is part of engineering criteria and mapped to Azure Policy assignments."
+        },
+        {
+          "code": "MC-43-3",
+          "title_ko": "Azure Policy는 Kubernetes 클러스터의 컨테이너에 대해 보안 조치를 적용하고 감사하는 데 사용됩니다.",
+          "title_en": "Azure Policy is used to enforce and audit security measures for containers on Kubernetes clusters."
+        },
+        {
+          "code": "MC-43-4",
+          "title_ko": "기본 제공 정책이 사용자 지정 정의보다 선호됩니다.",
+          "title_en": "Built-in policies are preferred to custom definitions."
+        },
+        {
+          "code": "MC-43-5",
+          "title_ko": "사용자 지정 정책 정의는 적절한 관리 그룹 범위에 배포됩니다.",
+          "title_en": "Custom policy definitions are deployed at suitable management group scope."
+        },
+        {
+          "code": "MC-43-6",
+          "title_ko": "Microsoft Entra 활동 로그는 애플리케이션의 전체 Log Analytics 작업 영역으로 내보내집니다.",
+          "title_en": "Microsoft Entra activity logs are exported to the global Log Analytics workspace of the application."
+        },
+        {
+          "code": "MC-43-7",
+          "title_ko": "보안 정보 및 이벤트 관리는 클라우드용 Microsoft Defender에 통합됩니다.",
+          "title_en": "Security information and event management is integrated with Microsoft Defender for Cloud."
+        },
+        {
+          "code": "MC-43-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[Mission-Critical · MC-43] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

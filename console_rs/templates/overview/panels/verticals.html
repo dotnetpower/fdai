@@ -1,0 +1,149 @@
+<section class="panel-view" data-panel-id="verticals" data-hub-root="operating-outcomes" data-panel-title="영역별 성과" data-panel-summary="복원력(Resilience) · 변경 안전(Change Safety) · 비용 거버넌스(FinOps) 3축 심층 비교 스코어카드 및 드릴다운" hidden>
+  <div class="ov-evidence-bar">
+    <span class="cs-badge tone-live"><span class="cs-dot"></span>30일 실측</span>
+    <span>귀속 완료 이벤트: <strong>1,244 / 1,280건 (97.2%)</strong></span>
+    <span>미귀속 별도 분리: <strong>36건</strong> (0으로 합산 금지)</span>
+    <span id="ovVertFocusNote">카드를 클릭하면 하단 세부 지표와 근거 계약이 전환됩니다.</span>
+  </div>
+
+  <!-- 3-Axis Interactive Vertical Scorecards -->
+  <div class="ov-grid-3" id="ovVerticalCards" role="tablist" aria-label="3대 운영 영역 선택" data-active-vertical="resilience">
+    <button type="button" role="tab" class="ov-vertical-card is-selected" aria-selected="true" aria-pressed="true" data-vert-key="resilience">
+      <div class="card-head">
+        <strong>1. 서비스 복원력</strong>
+        <span class="cs-badge tone-sre"><span class="cs-dot"></span>미해결 장애 2건</span>
+      </div>
+      <div>
+        <div class="cell-muted" style="font-size:12px">핵심 지표: 자동 해결률</div>
+        <div class="ov-vertical-num">74.6%</div>
+      </div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="서비스 복원력 · 자동 해결률 추이" aria-hidden="true"><path d="M4 28 L34 24 L64 22 L94 18 L124 15 L154 12 L176 9 L176 32 L4 32 Z" fill="var(--sig-live)" fill-opacity="0.14"/><polyline fill="none" stroke="var(--sig-live)" stroke-width="2" points="4,28 34,24 64,22 94,18 124,15 154,12 176,9"/></svg>
+      <div class="kpi-foot"><span>자동 358 / 480건 · 평균 복구 5분 40초</span><span>복구 검증 8/8 통과</span></div>
+    </button>
+
+    <button type="button" role="tab" class="ov-vertical-card" aria-selected="false" aria-pressed="false" data-vert-key="change-safety">
+      <div class="card-head">
+        <strong>2. 변경 안전</strong>
+        <span class="cs-badge tone-human"><span class="cs-dot"></span>승인 검토 9건</span>
+      </div>
+      <div>
+        <div class="cell-muted" style="font-size:12px">핵심 지표: 변경 실패율 (낮을수록 좋음)</div>
+        <div class="ov-vertical-num">0.8%</div>
+      </div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="변경 안전 · 변경 실패율 추이" aria-hidden="true"><polyline fill="none" stroke="var(--sig-human)" stroke-width="2" points="4,10 34,13 64,16 94,19 124,22 154,25 176,27"/><circle cx="176" cy="27" r="3" fill="var(--sig-human)"/></svg>
+      <div class="kpi-foot"><span>자동 372 / 510건 · 정책 위반 0건</span><span>롤백 18초 검증</span></div>
+    </button>
+
+    <button type="button" role="tab" class="ov-vertical-card" aria-selected="false" aria-pressed="false" data-vert-key="cost-governance">
+      <div class="card-head">
+        <strong>3. 비용 거버넌스</strong>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>장애 0건</span>
+      </div>
+      <div>
+        <div class="cell-muted" style="font-size:12px">핵심 지표: 월간 절감 후보 (확정 $2,140)</div>
+        <div class="ov-vertical-num">$4,820/월</div>
+      </div>
+      <svg class="kpi-spark" viewBox="0 0 180 34" data-ut-chart-title="비용 거버넌스 · 월간 절감 추이" aria-hidden="true"><path d="M4 28 L38 28 L38 24 L76 24 L76 20 L114 20 L114 15 L150 15 L150 10 L176 10 L176 32 L4 32 Z" fill="var(--sig-sre)" fill-opacity="0.14"/><path d="M4 28 L38 28 L38 24 L76 24 L76 20 L114 20 L114 15 L150 15 L150 10 L176 10" fill="none" stroke="var(--sig-sre)" stroke-width="2"/></svg>
+      <div class="kpi-foot"><span>자동 188 / 254건 · 유휴 11개</span><span>규칙 처리 95.2% 절감</span></div>
+    </button>
+  </div>
+
+  <!-- 2:1 Lower Detail & Cross-Vertical Comparison -->
+  <div class="ov-bento-2to1">
+    <section class="surface-card" aria-label="선택 영역 상세 및 교차 비교">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title" id="ovVertDetailTitle">복원력 (Resilience) · 세부 성과 및 추이</h3>
+          <p class="card-desc" id="ovVertDetailDesc">SRE 장애 감지, 자동 복구, 카오스 롤백 검증 결과를 기준선과 대조합니다.</p>
+        </div>
+        <div class="toolbar-inline">
+          <div class="search-wrap" style="min-width:160px">
+            <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input type="search" class="cs-input search-input" placeholder="영역 검색..." aria-label="영역 교차 비교 검색" data-table-search="tbl-ov-verticals">
+            <button type="button" class="search-clear" aria-label="검색어 지우기" data-clear-search="tbl-ov-verticals" hidden>×</button>
+          </div>
+          <span class="ov-kpi-meta-tag" id="ovVertSelectedBadge">선택: 복원력</span>
+          <button type="button" class="cs-btn cs-btn-sm" data-csv-table="#tbl-ov-verticals" data-csv-name="fdai-verticals-comparison.csv">CSV</button>
+          <a class="cs-btn cs-btn-sm" id="ovVertDetailLink" href="/operations/incidents">장애 대응 열기 →</a>
+        </div>
+      </div>
+
+      <div class="ov-fin-metrics" id="ovVertMetricStrip">
+        <div class="ov-fin-metric"><span>관측 이벤트</span><strong>480건</strong></div>
+        <div class="ov-fin-metric"><span>자동 해결</span><strong>358건 (74.6%)</strong></div>
+        <div class="ov-fin-metric"><span>평균 복구(MTTR)</span><strong>5m 40s (-62%)</strong></div>
+        <div class="ov-fin-metric"><span>미해결 리스크</span><strong>2건</strong></div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="cs-table" id="tbl-ov-verticals" data-sortable aria-label="3대 운영 영역 교차 비교표">
+          <thead>
+            <tr>
+              <th data-sort-key="vertical">운영 영역</th>
+              <th data-sort-key="events">관측 이벤트</th>
+              <th data-sort-key="compliant">자동 해결</th>
+              <th data-sort-key="rate">자동률</th>
+              <th data-sort-key="risks">미해결 리스크</th>
+              <th data-sort-key="savings">월간 절감 (검증)</th>
+              <th>상세</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="cell-strong">복원력 (Resilience)</td>
+              <td class="cell-mono">480</td>
+              <td class="cell-mono">358</td>
+              <td class="cell-mono">74.6%</td>
+              <td><span class="cs-badge tone-sre">2건</span></td>
+              <td class="cell-muted">해당 없음</td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-title="복원력 (Resilience) 성과 상세" data-drawer-meta="30일 실측 · 출처: SRE 인시던트 및 카오스 피드" data-drawer-facts="관측 이벤트|480건;자동 해결|358건 (74.6%);평균 복구(MTTR)|5m 40s;카오스 검증|8 / 8 통과" data-drawer-body="prod-aks-02 CPU 포화 예측 및 pg-orders-kr 연결 풀 주의 2건이 추적 중입니다." data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 열기 →">상세</button></td>
+            </tr>
+            <tr>
+              <td class="cell-strong">변경 안전 (Change Safety)</td>
+              <td class="cell-mono">510</td>
+              <td class="cell-mono">372</td>
+              <td class="cell-mono">72.9%</td>
+              <td><span class="cs-badge tone-human">1건</span></td>
+              <td class="cell-muted">해당 없음</td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:change-safety" data-drawer-title="변경 안전 (Change Safety) 성과 상세" data-drawer-meta="30일 실측 · 출처: 정책 심사 및 배포 게이트" data-drawer-facts="관측 이벤트|510건;자동 해결|372건 (72.9%);변경 실패율|0.8%;정책 위반|0건" data-drawer-body="고위험 A3 변경은 모두 담당자 승인과 사전 모의검증을 통과했습니다." data-drawer-href="/governance/promotion-gates" data-drawer-href-label="자동화 적용 심사 열기 →">영역 상세</button></td>
+            </tr>
+            <tr>
+              <td class="cell-strong">비용 거버넌스 (FinOps)</td>
+              <td class="cell-mono">254</td>
+              <td class="cell-mono">188</td>
+              <td class="cell-mono">74.0%</td>
+              <td><span class="cs-badge tone-live">0건</span></td>
+              <td class="cell-mono">$4,820 ($2,140)</td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:cost-governance" data-drawer-title="비용 거버넌스 (FinOps) 성과 상세" data-drawer-meta="30일 실측 · 출처: 비용 관측·정산 프로젝션" data-drawer-facts="관측 이벤트|254건;절감 후보|$4,820/월 (유휴 11개);청구 검증 절감|$2,140/월 (6건);예산 초과|0건" data-drawer-body="유휴 AKS 노드 및 미연결 디스크 11건의 절감 후보가 승인 검토 대기 중입니다." data-drawer-href="/overview/cost-governance" data-drawer-href-label="비용 거버넌스로 이동 →">영역 상세</button></td>
+            </tr>
+            <tr>
+              <td class="cell-muted">미귀속 (별도 분리)</td>
+              <td class="cell-mono">36</td>
+              <td class="cell-mono">4</td>
+              <td class="cell-mono">11.1%</td>
+              <td><span class="cs-badge">분류 대기</span></td>
+              <td class="cell-muted">- (미측정)</td>
+              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="vertical:unattributed" data-drawer-title="미귀속 이벤트 36건" data-drawer-meta="영역 귀속 미완료" data-drawer-facts="건수|36건 (전체 2.8%);원인|태그·서비스 매핑 누락;조치|온톨로지 태그 보강 필요" data-drawer-body="특정 운영 영역으로 귀속되지 않은 이벤트는 기존 영역 수치에 임의로 합산하지 않고 별도 추적합니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지에서 확인 →">영역 상세</button></td>
+            </tr>
+            <tr class="empty-row" data-empty-row="tbl-ov-verticals" hidden><td colspan="7">검색 조건과 일치하는 운영 영역이 없습니다.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="ov-stack cs-sticky-inspector ov-sticky-aside" aria-label="영역별 근거 계약 및 담당 에이전트">
+      <div class="ov-inspector-card">
+        <div class="insp-title">영역별 근거 출처 및 담당 에이전트</div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true"><span>복원력</span></span><strong>Heimdall · Loki</strong></div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/saga.svg" alt="" aria-hidden="true"><span>변경 안전</span></span><strong>Forseti · Saga</strong></div>
+        <div class="insp-kv"><span class="ov-icon-row"><img class="ov-agent-ico" src="/agent-icons/njord.svg" alt="" aria-hidden="true"><span>비용 거버넌스</span></span><strong>Njord (비용 분석)</strong></div>
+      </div>
+      <div class="ov-inspector-card">
+        <div class="insp-title">근거 경계 안내</div>
+        <p class="insp-summary">비용 영역의 월간 절감 후보(추정)는 청구 원장과 대조된 검증 절감액과 분리해 표기합니다. 관측이 0건인 영역은 0%가 아닌 미측정으로 표시합니다.</p>
+        <button type="button" class="insp-action-item" data-jump-panel="cost-governance"><span>비용 거버넌스 상세 분석</span><span>→</span></button>
+        <button type="button" class="insp-action-item" data-open-chat-context><span>AI에게 영역 비교 질의</span><span>→</span></button>
+      </div>
+    </aside>
+  </div>
+</section>

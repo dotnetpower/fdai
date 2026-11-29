@@ -1,0 +1,94 @@
+<section class="panel-view" data-panel-id="github" data-hub-root="knowledge" data-panel-title="GitHub 연동" data-panel-summary="GitHub 조직 저장소 런북·기준선 읽기 전용 동기화, 커밋 SHA 증적 및 런북 인용 현황" hidden>
+  <div class="stat-strip" id="githubStatStrip" aria-label="GitHub 연동 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 동기화 저장소" data-drawer-meta="도메인: governance · 상태: GitHub App 인증 정상" data-drawer-facts="항목|동기화 저장소;현재 값|14개;상태|GitHub App 인증 정상;설명|최신 커밋 반영;보조|연결됨" data-drawer-body="조직 허용 목록에 등록된 14개 저장소를 읽기 전용으로 동기화 중입니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">동기화 저장소</span><span class="stat-pill-v">14개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 색인 파일" data-drawer-meta="도메인: governance · 상태: 6분 전 갱신" data-drawer-facts="항목|색인 파일;현재 값|184개;상태|6분 전 갱신;설명|런북·IaC 기준선 포함;보조|최신" data-drawer-body="런북 Markdown 및 Terraform 기준선 184개 파일이 검색 색인에 반영되었습니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">색인 파일</span><span class="stat-pill-v">184개</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 24h 런북 인용" data-drawer-meta="도메인: governance · 상태: 근거 링크 첨부" data-drawer-facts="항목|24h 런북 인용;현재 값|28회;최다 인용|aks-oomkill.md (14회);증적|커밋 SHA 보존" data-drawer-body="장애 분석과 AI 채팅 답변에서 GitHub 런북이 28회 인용되었습니다."><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">24h 런북 인용</span><span class="stat-pill-v">28회</span></button>
+    <button type="button" class="stat-pill" data-drawer-title="GitHub 연동 · 쓰기 권한" data-drawer-meta="도메인: governance · 상태: 조회 전용 / PR 전용" data-drawer-facts="항목|직접 푸시 권한;현재 값|차단;상태|조회 전용;설명|직접 푸시 불가;보조|보호됨" data-drawer-body="지식 커넥터 토큰에는 읽기 권한만 부여되어 저장소 직접 수정이 불가능합니다."><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">직접 쓰기 권한</span><span class="stat-pill-v">차단</span></button>
+  </div>
+  <section class="cs-connector-empty" id="githubEmptyOnboarding" hidden aria-label="GitHub 연동 미연결 안내">
+    <div class="card-head" style="margin:0">
+      <div>
+        <h3 class="card-title">GitHub 저장소 연동 · 미연결 상태</h3>
+        <p class="card-desc">외부 GitHub 조직 저장소가 아직 연결되지 않았습니다. 읽기 전용 GitHub App을 등록하면 운영 런북과 IaC 기준선 동기화가 자동으로 시작됩니다.</p>
+      </div>
+      <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미연결 · 설정 필요</span></span>
+    </div>
+    <div class="cs-connector-empty-steps">
+      <div class="cs-connector-step"><strong>1. 읽기 전용 GitHub App 연결</strong><span class="cell-muted">조직 읽기 전용 권한(직접 푸시 차단)으로 인증합니다.</span></div>
+      <div class="cs-connector-step"><strong>2. 허용 저장소 · 브랜치 선택</strong><span class="cell-muted">색인할 런북·Terraform 저장소와 기본 브랜치를 지정합니다.</span></div>
+      <div class="cs-connector-step"><strong>3. 커밋 SHA 증적 자동 동기화</strong><span class="cell-muted">최신 커밋 다이제스트와 신선도 근거가 자동으로 기록됩니다.</span></div>
+    </div>
+    <div class="toolbar-inline">
+      <a class="cs-btn cs-btn-accent" href="/settings/integrations">연동 설정 열기 →</a>
+      <button type="button" class="cs-btn" data-gov-retry-panel="github">연결 상태 다시 확인</button>
+      <button type="button" class="cs-btn" data-jump-panel="knowledge">지식 관리로 이동</button>
+    </div>
+    <details class="drawer-tech-details">
+      <summary><span>기술 상세 · 저장소 카탈로그 스키마</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+      <div class="drawer-tech-body">
+        <div class="drawer-tech-row"><span>조회 테이블</span><code>document_knowledge_source (provider=github)</code></div>
+        <div class="drawer-tech-row"><span>권한 경계</span><code>read-only · zero direct push</code></div>
+      </div>
+    </details>
+  </section>
+  <section class="wb-3pane" id="githubConnectedWorkbench" style="grid-template-columns:320px minmax(0,1fr)" data-wb-root aria-label="GitHub 저장소 동기화 및 인용 런북">
+    <div class="wb-col-list">
+      <div class="wb-list-head">
+        <strong>연결된 GitHub 저장소 (3)</strong>
+        <div class="search-wrap" style="width:100%">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" style="width:100%" placeholder="GitHub 저장소 이름 검색..." aria-label="GitHub 저장소 이름 검색..." data-wb-search>
+        </div>
+      </div>
+      <div class="wb-list-body">
+        <button type="button" class="wb-item is-active" data-wb-item data-wb-title="org/ops-runbooks" data-wb-sub="GitHub App (읽기 전용) · main@8f3a1c9 · 19:35:00" data-wb-body="운영 런북 92건 동기화 완료 · 최근 24시간 장애 분석 19회 인용 (주요 문서: aks-oomkill.md, pg-pool-tuning.md, kv-cert-rotate.md)" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="19:35:00" data-wb-ai="커밋 8f3a1c9 · README 다이제스트 검증 일치">
+          <div class="wb-item-top"><span>org/ops-runbooks</span></div>
+          <div class="wb-item-sub">main@8f3a1c9 · 런북 92건 · 24h 인용 19회</div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">19:35:00</span></div>
+        </button>
+        <button type="button" class="wb-item" data-wb-item data-wb-title="org/infra-terraform" data-wb-sub="GitHub App (읽기 전용) · main@2d9e0a1 · 19:22:00" data-wb-body="Azure Landing Zone 및 VNet/NSG IaC 기준선 58건 연동 · 구성 드리프트 대조에 6회 인용" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="19:22:00" data-wb-ai="커밋 2d9e0a1 · 기준선 해시 검증 완료">
+          <div class="wb-item-top"><span>org/infra-terraform</span></div>
+          <div class="wb-item-sub">main@2d9e0a1 · IaC 기준선 58건 · 인용 6회</div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">19:22:00</span></div>
+        </button>
+        <button type="button" class="wb-item" data-wb-item data-wb-title="org/sec-policies-rego" data-wb-sub="GitHub App (읽기 전용) · main@c41b7e0 · 18:50:00" data-wb-body="MCSB 보안 정책 및 예외 만료 규칙 문서 34건 동기화 · 보안 검토 3회 인용" data-wb-tone="live" data-wb-status="동기화 완료" data-wb-time="18:50:00" data-wb-ai="커밋 c41b7e0 · 정책 출처 검증 일치">
+          <div class="wb-item-top"><span>org/sec-policies-rego</span></div>
+          <div class="wb-item-sub">main@c41b7e0 · 보안 문서 34건 · 인용 3회</div>
+          <div class="wb-item-meta"><span class="cs-badge tone-live">동기화 완료</span><span class="cell-mono">18:50:00</span></div>
+        </button>
+      </div>
+    </div>
+    <div class="wb-col-center">
+      <div class="wb-center-head">
+        <div>
+          <h3 class="wb-center-title" data-wb-detail-title>org/ops-runbooks</h3>
+          <p class="wb-center-sub" data-wb-detail-sub>GitHub App (읽기 전용) · main@8f3a1c9 · 19:35:00</p>
+        </div>
+        <div class="toolbar-inline">
+          <span class="cs-badge tone-live" data-wb-detail-badge><span class="cs-dot"></span>동기화 완료</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="githubCopyShaBtn" data-copy-text="8f3a1c9d4e71b208f5a3">커밋 SHA 복사</button>
+        </div>
+      </div>
+      <div class="wb-center-body">
+        <div class="insp-card">
+          <div class="insp-title">저장소 동기화 요약 · 런북 인용 현황</div>
+          <p class="insp-summary" data-wb-detail-body>운영 런북 92건 동기화 완료 · 최근 24시간 장애 분석 19회 인용 (주요 문서: aks-oomkill.md, pg-pool-tuning.md, kv-cert-rotate.md)</p>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">최근 인용된 런북 파일</div>
+          <ul class="gov-timeline-list">
+            <li class="gov-timeline-item"><strong>runbooks/aks-oomkill.md</strong><span class="cell-muted">24h 14회 인용 · 연결: prod-aks-02 · RULE-SRE-014</span></li>
+            <li class="gov-timeline-item"><strong>runbooks/pg-pool-tuning.md</strong><span class="cell-muted">24h 9회 인용 · 연결: pg-orders-kr · RULE-SRE-022</span></li>
+            <li class="gov-timeline-item"><strong>runbooks/kv-firewall-revoke.md</strong><span class="cell-muted">24h 5회 인용 · 연결: kv-prod-kr · RULE-SEC-008</span></li>
+          </ul>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">출처 증적 · 권한 경계</div>
+          <div class="insp-kv"><span>README 다이제스트</span><strong class="cell-mono" id="githubReadmeDigest">sha256:9f4a7c2e10b8</strong></div>
+          <div class="insp-kv"><span>민감 정보 마스킹</span><strong id="githubMaskingStatus">100% 적용 (비밀값·구독 키 제외)</strong></div>
+          <div class="insp-kv"><span>권한 범위</span><strong>조회 전용 · 직접 푸시 차단</strong></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</section>

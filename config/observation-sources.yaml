@@ -101,3 +101,13 @@ sources:
     max_results: 500
     max_output_bytes: 512000
     required: true
+  - id: pg-direct-access
+    domain: logs
+    owner_agent: Heimdall
+    interval_seconds: 60
+    lookback_seconds: 600
+    timeout_seconds: 30
+    max_targets: 16
+    max_results: 500
+    max_output_bytes: 256000
+    required: false

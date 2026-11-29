@@ -31,7 +31,8 @@ use crate::{
     AppState,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/overview.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_OVERVIEW;
 
 const PANELS: [&str; 7] = [
     "dashboard",
@@ -87,9 +88,14 @@ struct DashboardQuery {
 #[derive(Debug, Default, Deserialize)]
 struct ResourcesQuery {
     subscription: Option<String>,
+    sub: Option<String>,
+    scope: Option<String>,
     resource_type: Option<String>,
+    #[serde(rename = "type")]
+    resource_type_alias: Option<String>,
     status: Option<String>,
     search: Option<String>,
+    q: Option<String>,
     lens: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
@@ -144,6 +150,7 @@ fn auth_header(headers: &HeaderMap) -> Option<&str> {
 
 fn sanitize_window(raw: Option<&str>) -> &'static str {
     match raw.map(str::trim) {
+        Some("1m") => "1m",
         Some("1h") => "1h",
         Some("24h") => "24h",
         _ => "15m",
@@ -426,6 +433,149 @@ fn should_fallback_to_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)])
     !auth_required
 }
 
+fn should_enrich_with_db(state: &AppState, sources: &[(&str, &UpstreamOutcome)]) -> bool {
+    if !state.db.is_configured() {
+        return false;
+    }
+    let (_, _, auth_required) = summarize_upstream_status(sources);
+    !auth_required
+}
+
+fn is_zero_override_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "hil_pending"
+            | "pending_approvals"
+            | "hil_requested_total"
+            | "active_incidents"
+            | "total_incidents"
+            | "event_count"
+            | "total_count"
+            | "observed_resources"
+            | "azure_resources"
+            | "code_security_issues"
+            | "analyzer_findings_count"
+    )
+}
+
+fn json_is_zero_number(v: &Value) -> bool {
+    v.as_u64() == Some(0) || v.as_i64() == Some(0) || v.as_f64() == Some(0.0)
+}
+
+fn json_is_positive_number(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n > 0)
+        || v.as_i64().is_some_and(|n| n > 0)
+        || v.as_f64().is_some_and(|n| n > 0.0)
+}
+
+/// Deep-merge local PostgreSQL measured data into a partial upstream payload:
+/// fills missing, `null`, empty-array, empty-string, `"not-measured"`, or stale zero-count
+/// fields from `db_data` while preserving valid non-empty upstream values.
+fn merge_db_enrichment(target: &mut Value, db_data: &Value) {
+    match (target, db_data) {
+        (Value::Object(t_map), Value::Object(d_map)) => {
+            for (k, dv) in d_map {
+                match t_map.get_mut(k) {
+                    None => {
+                        t_map.insert(k.clone(), dv.clone());
+                    }
+                    Some(tv) => {
+                        if tv.is_null() {
+                            *tv = dv.clone();
+                        } else if tv.is_object() && dv.is_object() {
+                            merge_db_enrichment(tv, dv);
+                        } else if is_zero_override_count_key(k)
+                            && json_is_zero_number(tv)
+                            && json_is_positive_number(dv)
+                        {
+                            *tv = dv.clone();
+                        } else if matches!(
+                            (&*tv, dv),
+                            (Value::Array(ta), Value::Array(da)) if ta.is_empty() && !da.is_empty()
+                        ) || matches!(
+                            (&*tv, dv),
+                            (Value::String(ts), Value::String(ds))
+                                if (ts.trim().is_empty() && !ds.trim().is_empty())
+                                    || (ts == "not-measured" && ds == "measured")
+                        ) {
+                            *tv = dv.clone();
+                        }
+                    }
+                }
+            }
+            // If `hil_pending` is still 0 while `pending_approvals` has a measured positive count,
+            // align `hil_pending` with the measured DB pending count.
+            let pending_alt = d_map
+                .get("pending_approvals")
+                .filter(|v| json_is_positive_number(v))
+                .cloned();
+            if let (Some(alt), Some(cur)) = (pending_alt, t_map.get_mut("hil_pending")) {
+                if cur.is_null() || json_is_zero_number(cur) {
+                    *cur = alt;
+                }
+            }
+        }
+        (t, d) if t.is_null() && !d.is_null() => {
+            *t = d.clone();
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_enriched_envelope(
+    state: &AppState,
+    panel: &str,
+    endpoint: &str,
+    sources: &[(&str, &UpstreamOutcome)],
+    mut upstream_payload: Value,
+    repo_val: Value,
+    db_not_measured_fields: &[&str],
+    upstream_missing: &[&str],
+) -> Response {
+    let status = repo_val
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("not-measured");
+    if status != "measured" {
+        return build_envelope(
+            state,
+            panel,
+            endpoint,
+            sources,
+            Some(upstream_payload),
+            upstream_missing,
+        );
+    }
+
+    let db_data = repo_val.get("data").unwrap_or(&repo_val);
+    merge_db_enrichment(&mut upstream_payload, db_data);
+
+    let (upstream_status, upstream_reachable, auth_required) = summarize_upstream_status(sources);
+    let upstream_sources: Vec<Value> = sources
+        .iter()
+        .map(|(p, o)| source_record(p, o))
+        .collect();
+
+    json_ok_no_store(json!({
+        "source": "operator-service+postgres",
+        "domain": "overview",
+        "panel": panel,
+        "endpoint": endpoint,
+        "measurement_state": "measured",
+        "measurement_status": "measured",
+        "zero_substitution_forbidden": true,
+        "upstream_url": state.upstream.base_url(),
+        "upstream_status": upstream_status,
+        "upstream_reachable": upstream_reachable,
+        "auth_required": auth_required,
+        "upstream_sources": upstream_sources,
+        "not_measured_fields": db_not_measured_fields,
+        "reason": Value::Null,
+        "data": upstream_payload,
+    }))
+}
+
 fn build_db_envelope(
     state: &AppState,
     panel: &str,
@@ -485,8 +635,9 @@ fn value_f64(v: &Value, key: &str) -> Option<f64> {
 }
 
 async fn page_overview(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("overview");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "overview",
         "dashboard",
         &state.operator_url,
@@ -699,7 +850,7 @@ async fn api_overview_dashboard(
 
     let payload = json!({
         "filters": {
-            "subscription": subscription,
+            "subscription": &subscription,
             "window": window,
         },
         "kpi": kpi.payload.clone().unwrap_or(Value::Null),
@@ -735,6 +886,20 @@ async fn api_overview_dashboard(
         },
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_dashboard(&state.db, &subscription, window).await;
+        return build_enriched_envelope(
+            &state,
+            "dashboard",
+            "/api/v4/overview/dashboard",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "dashboard",
@@ -751,12 +916,30 @@ async fn api_overview_resources(
     Query(query): Query<ResourcesQuery>,
 ) -> Response {
     let auth = auth_header(&headers);
-    let subscription = sanitize_filter_token(query.subscription.as_deref(), "all");
-    let resource_type = sanitize_filter_token(query.resource_type.as_deref(), "all");
-    let status_filter = sanitize_filter_token(query.status.as_deref(), "all");
+    let subscription = sanitize_filter_token(
+        query
+            .subscription
+            .as_deref()
+            .or(query.sub.as_deref())
+            .or(query.scope.as_deref()),
+        "all",
+    );
+    let resource_type = sanitize_filter_token(
+        query
+            .resource_type
+            .as_deref()
+            .or(query.resource_type_alias.as_deref()),
+        "all",
+    );
+    let raw_status = sanitize_filter_token(query.status.as_deref(), "all");
+    let status_filter = if raw_status.eq_ignore_ascii_case("unobserved") {
+        String::from("uncollected")
+    } else {
+        raw_status
+    };
     let lens = sanitize_lens(query.lens.as_deref());
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
-    let search = sanitize_search_query(query.search.as_deref());
+    let search = sanitize_search_query(query.search.as_deref().or(query.q.as_deref()));
 
     let states_path = match &search {
         Some(q) => format!(
@@ -852,10 +1035,10 @@ async fn api_overview_resources(
 
     let payload = json!({
         "filters": {
-            "subscription": subscription,
-            "resource_type": resource_type,
-            "status": status_filter,
-            "search": search,
+            "subscription": &subscription,
+            "resource_type": &resource_type,
+            "status": &status_filter,
+            "search": &search,
             "lens": lens,
             "limit": limit,
         },
@@ -870,6 +1053,29 @@ async fn api_overview_resources(
             "recovery_route": "/settings/integrations",
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let filter = overview_repo::ResourceFilter {
+            subscription: &subscription,
+            resource_type: &resource_type,
+            status: &status_filter,
+            search: search.as_deref(),
+            lens,
+            limit: Some(limit),
+            offset: query.offset,
+        };
+        let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
+        return build_enriched_envelope(
+            &state,
+            "dashboard-v2",
+            "/api/v4/overview/resources",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -1001,6 +1207,30 @@ async fn api_overview_outcomes(
         }
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_outcomes(&state.db, period, metric).await;
+        let db_missing: &[&str] = if has_cost_per_event
+            || db_val
+                .pointer("/data/metric_states/cost-per-event")
+                .and_then(Value::as_str)
+                == Some("measured")
+        {
+            &[]
+        } else {
+            &["cost-per-event"]
+        };
+        return build_enriched_envelope(
+            &state,
+            "operating-outcomes",
+            "/api/v4/overview/outcomes",
+            &sources,
+            payload,
+            db_val,
+            db_missing,
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "operating-outcomes",
@@ -1119,6 +1349,30 @@ async fn api_overview_control_assurance(
         "control_path": kpi.payload.as_ref().and_then(|v| v.get("by_outcome").cloned()).unwrap_or(Value::Null),
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_control_assurance(&state.db).await;
+        let unmeasured_guards: &[&str] = if has_external_settlement
+            || db_val
+                .pointer("/data/guard_boundaries/external_settlement_guard/measurement_state")
+                .and_then(Value::as_str)
+                == Some("measured")
+        {
+            &[]
+        } else {
+            &["external_settlement_guard"]
+        };
+        return build_enriched_envelope(
+            &state,
+            "control-assurance",
+            "/api/v4/overview/control-assurance",
+            &sources,
+            payload,
+            db_val,
+            unmeasured_guards,
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "control-assurance",
@@ -1220,6 +1474,20 @@ async fn api_overview_verticals(
         },
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_verticals(&state.db, period).await;
+        return build_enriched_envelope(
+            &state,
+            "verticals",
+            "/api/v4/overview/verticals",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "verticals",
@@ -1314,6 +1582,42 @@ async fn api_overview_cost_governance(
     if collector_available == Some(false) {
         missing.push("focus_cost_export");
         if !is_measured(&surface_out) && !is_measured(&finops) {
+            if should_enrich_with_db(&state, &sources) {
+                let db_val =
+                    overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
+                let uncollected: &[&str] = if db_val
+                    .pointer("/data/collector_available")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    &[]
+                } else {
+                    &[
+                        "observed_spend",
+                        "forecast_spend",
+                        "savings_candidates",
+                        "verified_savings",
+                    ]
+                };
+                return build_enriched_envelope(
+                    &state,
+                    "cost-governance",
+                    "/api/v4/overview/cost-governance",
+                    &sources,
+                    json!({
+                        "filters": { "surface": ui_surface, "budget": &budget },
+                        "collector_available": false,
+                        "availability": availability.payload.clone().unwrap_or(Value::Null),
+                        "uncollected_policy": {
+                            "zero_substitution_forbidden": true,
+                            "recovery_route": "/settings/integrations",
+                        },
+                    }),
+                    db_val,
+                    uncollected,
+                    &missing,
+                );
+            }
             return build_envelope(
                 &state,
                 "cost-governance",
@@ -1328,7 +1632,7 @@ async fn api_overview_cost_governance(
     let payload = json!({
         "filters": {
             "surface": ui_surface,
-            "budget": budget,
+            "budget": &budget,
         },
         "collector_available": collector_available,
         "availability": availability.payload.clone().unwrap_or(Value::Null),
@@ -1339,6 +1643,35 @@ async fn api_overview_cost_governance(
             "recovery_route": "/settings/integrations",
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
+        let uncollected: &[&str] = if collector_available == Some(true)
+            || db_val
+                .pointer("/data/collector_available")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            &[]
+        } else {
+            &[
+                "observed_spend",
+                "forecast_spend",
+                "savings_candidates",
+                "verified_savings",
+            ]
+        };
+        return build_enriched_envelope(
+            &state,
+            "cost-governance",
+            "/api/v4/overview/cost-governance",
+            &sources,
+            payload,
+            db_val,
+            uncollected,
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -1412,6 +1745,20 @@ async fn api_overview_llm_cost(
         "csv_formula_injection_guarded": true,
         "metering": llm_out.payload.clone().unwrap_or(Value::Null),
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_llm_cost(&state.db, range).await;
+        return build_enriched_envelope(
+            &state,
+            "llm-cost",
+            "/api/v4/overview/llm-cost",
+            &sources,
+            payload,
+            db_val,
+            &["prompt_cache_hit_rate"],
+            &[],
+        );
+    }
 
     build_envelope(
         &state,
@@ -1532,8 +1879,8 @@ mod tests {
                 "missing canonical live JS path"
             );
             assert!(
-                html.contains("\"/code-security\""),
-                "expected canonical /code-security route"
+                html.contains("\"/operations/code-security\""),
+                "expected canonical /operations/code-security route"
             );
         }
         Ok(())
@@ -1850,6 +2197,7 @@ mod tests {
 
     #[test]
     fn overview_query_sanitizers_enforce_allowlists() {
+        assert_eq!(sanitize_window(Some("1m")), "1m");
         assert_eq!(sanitize_window(Some("1h")), "1h");
         assert_eq!(sanitize_window(Some("../etc")), "15m");
         assert_eq!(sanitize_period(Some("90d")), "90d");
@@ -2492,5 +2840,299 @@ mod tests {
             overview_repo::infer_resource_type_from_ref(&extracted, "compute.vm.environment-tag.required"),
             "compute.vm"
         );
+    }
+
+    #[test]
+    fn overview_repo_humanized_collector_and_source_labels_cover_known_codes() {
+        assert_eq!(overview_repo::collector_status_label_ko("disabled"), "비활성");
+        assert_eq!(overview_repo::collector_status_label_ko("enabled"), "정상 활성");
+        assert_eq!(overview_repo::collector_status_label_ko("completed"), "정상 활성");
+        assert_eq!(overview_repo::collector_status_label_ko("degraded"), "부분 수집");
+        assert_eq!(overview_repo::collector_status_label_ko("unconfigured"), "미설정");
+        assert_eq!(overview_repo::collector_status_label_ko("failed"), "오류");
+        assert_eq!(overview_repo::collector_status_label_ko("unknown_xyz"), "확인 필요");
+
+        assert_eq!(
+            overview_repo::source_label_ko("focus-cost-export"),
+            "Azure 비용 수집기"
+        );
+        assert_eq!(
+            overview_repo::source_label_ko("postgres-llm-invocation"),
+            "AI 호출 기록"
+        );
+        assert_eq!(
+            overview_repo::source_label_ko("postgres-direct"),
+            "실시간 운영 기록"
+        );
+        assert_eq!(overview_repo::source_label_ko("cost-observation"), "비용 관측 기록");
+        assert_eq!(overview_repo::source_label_ko("audit_log"), "감사 기록");
+        assert_eq!(overview_repo::resource_type_label_ko("subscription"), "Azure 구독");
+        assert_eq!(overview_repo::resource_type_label_ko("log workspace"), "로그 분석 작업 영역");
+        assert_eq!(overview_repo::resource_type_label_ko("action group"), "알림 작업 그룹");
+        assert_eq!(overview_repo::resource_type_label_ko("object storage"), "스토리지 계정");
+
+        let (p1, i1, h1) = overview_repo::resolve_audit_deep_link(
+            42,
+            Some("hil-req-77"),
+            "corr-1",
+            "human",
+            "hil.requested",
+        );
+        assert_eq!(p1, "hil-queue");
+        assert_eq!(i1, "hil-req-77");
+        assert_eq!(h1, "/operations/hil-queue?item=hil-req-77");
+
+        let (p2, i2, h2) = overview_repo::resolve_audit_deep_link(
+            43,
+            None,
+            "corr-inc-09",
+            "sre",
+            "incident.detected",
+        );
+        assert_eq!(p2, "incidents");
+        assert_eq!(i2, "corr-inc-09");
+        assert_eq!(h2, "/operations/incidents?item=corr-inc-09");
+
+        let (p3, i3, h3) = overview_repo::resolve_audit_deep_link(
+            44,
+            None,
+            "corr-wf-12",
+            "auto",
+            "workflow.executed",
+        );
+        assert_eq!(p3, "trace");
+        assert_eq!(i3, "corr-wf-12");
+        assert_eq!(h3, "/evidence/trace?item=corr-wf-12");
+
+        let (p4, i4, h4) = overview_repo::resolve_audit_deep_link(
+            45,
+            None,
+            "",
+            "auto",
+            "measurement.control_loop.v1",
+        );
+        assert_eq!(p4, "audit");
+        assert_eq!(i4, "audit:45");
+        assert_eq!(h4, "/evidence/audit?item=audit%3A45");
+    }
+
+    #[test]
+    fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
+        // Wave 1: Closed <details> overlap guard & atomic SVG viewBox reflow helper
+        assert!(TEMPLATE.contains(".ov-res-band:not([open]) > .ov-res-band-body"));
+        assert!(TEMPLATE.contains("function setSvgViewBox("));
+
+        // Wave 2: Cognitive-load diet primitives (inline status, action menu, flat subpanel)
+        assert!(TEMPLATE.contains("cs-status-inline"));
+        assert!(TEMPLATE.contains("cs-action-menu"));
+        assert!(TEMPLATE.contains("cs-subpanel"));
+
+        // Wave 3: Human-centered localization & zero broken unprefixed domain links
+        assert!(TEMPLATE.contains("OV_RES_TYPE_KO"));
+        assert!(!TEMPLATE.contains("href=\"/rules\""));
+        assert!(!TEMPLATE.contains("href=\"/hil-queue\""));
+        assert!(!TEMPLATE.contains("href=\"/promotion-gates\""));
+
+        // Wave 4: Performance guards (debounce, SVG memoization, lazy panel reset, hidden-tab pause)
+        assert!(TEMPLATE.contains("function ovDebounce("));
+        assert!(TEMPLATE.contains("function shouldRedrawSvg("));
+        assert!(TEMPLATE.contains("function ensurePanelLiveReset("));
+        assert!(TEMPLATE.contains("visibilitychange"));
+
+        // Wave 5: Interaction completeness (micro-feedback, filter count/undo, session prefs, paging lock)
+        assert!(TEMPLATE.contains("function flashBtnFeedback("));
+        assert!(TEMPLATE.contains("function loadOvViewPrefs("));
+        assert!(TEMPLATE.contains("id=\"ovResActiveFilterChip\""));
+        assert!(TEMPLATE.contains("id=\"ovResUndoResetBtn\""));
+        assert!(TEMPLATE.contains("resPagingBusy"));
+
+        // Wave 6: Floating inspector scrim safety, 5-block drawer, chat context & popstate/selectionchange
+        assert!(TEMPLATE.contains("id=\"ovResInspector\" data-float-scrim=\"none\""));
+        assert!(TEMPLATE.contains("data-no-float-open"));
+        assert!(TEMPLATE.contains("fdaiSetInlineInspectorContent"));
+        assert!(TEMPLATE.contains("function buildOverviewChatContextPrompt("));
+        assert!(TEMPLATE.contains("fdai:selectionchange"));
+        assert!(TEMPLATE.contains("ov-sticky-aside"));
+
+        // Wave 7: Visualization polish (KST dedupe, crosshair, colorblind shapes, unmeasured hatch, aspect ratio)
+        assert!(TEMPLATE.contains("function dedupeAxisTicks("));
+        assert!(TEMPLATE.contains("function attachSvgCrosshair("));
+        assert!(TEMPLATE.contains("function createScatterShapeEl("));
+        assert!(TEMPLATE.contains("function highlightDashboardItem("));
+        assert!(TEMPLATE.contains("cs-track-unmeasured"));
+        assert!(TEMPLATE.contains("preserveAspectRatio=\"xMidYMid meet\""));
+
+        // Wave 8: Empty state, 12s timeout recovery, Live<->Sample isolation, Stale warning & graceful catch
+        assert!(TEMPLATE.contains("function buildOvEmptyStateCard("));
+        assert!(TEMPLATE.contains("id=\"ovLiveErrorCallout\""));
+        assert!(TEMPLATE.contains("id=\"ovLiveRetryBtn\""));
+        assert!(TEMPLATE.contains("fdai:data-mode-change"));
+        assert!(TEMPLATE.contains("aria-busy"));
+        assert!(TEMPLATE.contains("동기화 지연 (Stale)"));
+
+        // Wave 9: Responsive 1040px stack, dark theme tokens, focus-visible, reduced-motion & print
+        assert!(TEMPLATE.contains("@media (max-width: 1040px)"));
+        assert!(TEMPLATE.contains(":root[data-theme=\"dark\"] .ov-res-chip"));
+        assert!(TEMPLATE.contains("@media (prefers-reduced-motion: reduce)"));
+        assert!(TEMPLATE.contains(":root[data-reduced-motion=\"true\"]"));
+        assert!(TEMPLATE.contains("@media print"));
+        assert!(TEMPLATE.contains("break-inside: avoid;"));
+
+        // Wave 10: SSE reconnect/drop resilience, throttled shimmer, zero Live XSS & zero href="#"
+        assert!(TEMPLATE.contains("ovDroppedPulseCount"));
+        assert!(TEMPLATE.contains("SSE 재연결 중"));
+        assert!(TEMPLATE.contains("lastShimmerAt"));
+        assert!(TEMPLATE.contains("ov-svg-crosshair-host"));
+        assert!(TEMPLATE.contains("function formatAxisTick("));
+        assert!(TEMPLATE.contains("id=\"ovScatterWebglCanvas\""));
+        assert!(TEMPLATE.contains("id=\"ovGlLoadingOverlay\""));
+        assert!(TEMPLATE.contains("data-chart-win=\"1m\""));
+        assert!(TEMPLATE.contains("const ovScatterGl ="));
+        assert!(!TEMPLATE.contains("id=\"ovScatterSvg\" class=\"main-chart-svg cs-ut-interactive-svg\""));
+        assert!(!TEMPLATE.contains("class=\"main-chart-svg cs-ut-interactive-svg\" id=\"ovScatterSvg\""));
+        assert!(!TEMPLATE.contains("href=\"#\""));
+
+        let live_idx = TEMPLATE
+            .find("/* 7. Pure-Rust Live Hydration")
+            .expect("live hydration section marker must exist");
+        let live_slice = &TEMPLATE[live_idx..];
+        assert!(
+            !live_slice.contains("innerHTML")
+                && !live_slice.contains("outerHTML")
+                && !live_slice.contains("insertAdjacentHTML")
+                && !live_slice.contains("eval("),
+            "Live overview hydration/drawer/ticker code must never use innerHTML or eval"
+        );
+    }
+
+    #[test]
+    fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
+        // Zero legacy 308 flat paths or #tab= links inside overview.html
+        for forbidden in [
+            "href: \"/incidents\"",
+            "href: \"/hil-queue\"",
+            "href: \"/audit\"",
+            "href: \"/configuration-baselines\"",
+            "href: \"/cost-governance\"",
+            "href: \"/code-security\"",
+            "#tab=",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "overview.html still contains legacy flat/hash link: {forbidden}"
+            );
+        }
+
+        // Canonical routes & dashboard-v2 URL query filter bidirectional sync + hydration-safe ?item= deep link
+        // + Component-First code highlight, chat handoff, 2-row full-width drawer header & 2-step safety bar
+        for required in [
+            "href: \"/operations/incidents\"",
+            "href: \"/operations/hil-queue\"",
+            "href: \"/evidence/audit\"",
+            "href: \"/operations/configuration-baselines\"",
+            "href: \"/overview/cost-governance\"",
+            "href: \"/operations/code-security\"",
+            "function normalizeResStatusParam(",
+            "function syncResFiltersFromUrl(",
+            "function syncResFiltersToUrl(",
+            "FdaiUrlState",
+            "unobserved",
+            "liveHydratedPanels",
+            "fromHydration",
+            "window.fdaiCodeHighlight",
+            "function buildOvCodeBlock(",
+            "window.fdaiOpenChatWithPrompt",
+            "drawer-head adv-drawer-head",
+            "adv-drawer-title-block",
+            "adv-inline-confirm",
+            "id=\"ovInspCodeHost\"",
+        ] {
+            assert!(
+                TEMPLATE.contains(required),
+                "overview.html missing deep-link/filter/UX invariant: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_db_enrichment_fills_missing_fields_while_preserving_valid_upstream_values() {
+        let mut upstream = json!({
+            "filters": { "subscription": "all", "window": "15m" },
+            "kpi": { "hil_pending": 7 },
+            "posture": {
+                "event_count": null,
+                "shadow_share": 0.91,
+                "enforce_share": null,
+                "audit_sample": null
+            },
+            "signals": {
+                "active_incidents": 3,
+                "hil_pending": 0
+            },
+            "scatter_points": [],
+            "timeline_meta": {
+                "window": "15m",
+                "forecast_status": "not-measured"
+            },
+            "metric_states": {
+                "auto-resolution": "not-measured",
+                "mttr": "measured"
+            }
+        });
+
+        let db = json!({
+            "azure_resources": 816,
+            "observed_resources": 2221,
+            "coverage_pct": 86.6,
+            "time_buckets": [{ "label": "13:50", "total": 12 }],
+            "recent_observations": [{ "id": "obs-1", "target": "aks-store-demo" }],
+            "scatter_points": [{ "id": "journal:9379", "series": "auto" }],
+            "kpi": { "hil_pending": 18, "event_count": 371 },
+            "posture": {
+                "event_count": 371,
+                "shadow_share": 1.0,
+                "enforce_share": 0.0,
+                "audit_sample": { "row_count": 371 }
+            },
+            "signals": {
+                "active_incidents": 1,
+                "hil_pending": 18
+            },
+            "timeline_meta": {
+                "window": "15m",
+                "anchor_epoch_ms": 1795874374000_i64,
+                "point_count": 16
+            },
+            "metric_states": {
+                "auto-resolution": "measured",
+                "mttr": "not-measured"
+            }
+        });
+
+        merge_db_enrichment(&mut upstream, &db);
+
+        // Missing / null / empty-array fields filled from PostgreSQL measured data
+        assert_eq!(upstream["azure_resources"], json!(816));
+        assert_eq!(upstream["observed_resources"], json!(2221));
+        assert_eq!(upstream["coverage_pct"], json!(86.6));
+        assert_eq!(upstream["time_buckets"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["recent_observations"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["scatter_points"].as_array().map(Vec::len), Some(1));
+        assert_eq!(upstream["posture"]["event_count"], json!(371));
+        assert_eq!(upstream["posture"]["enforce_share"], json!(0.0));
+        assert_eq!(upstream["posture"]["audit_sample"]["row_count"], json!(371));
+        assert_eq!(upstream["signals"]["hil_pending"], json!(18));
+        assert_eq!(upstream["timeline_meta"]["anchor_epoch_ms"], json!(1795874374000_i64));
+        assert_eq!(upstream["timeline_meta"]["point_count"], json!(16));
+        assert_eq!(upstream["kpi"]["event_count"], json!(371));
+
+        // Valid upstream values preserved without overwrite
+        assert_eq!(upstream["kpi"]["hil_pending"], json!(7));
+        assert_eq!(upstream["posture"]["shadow_share"], json!(0.91));
+        assert_eq!(upstream["signals"]["active_incidents"], json!(3));
+
+        // "not-measured" upgraded to "measured" while upstream "measured" is preserved
+        assert_eq!(upstream["metric_states"]["auto-resolution"], json!("measured"));
+        assert_eq!(upstream["metric_states"]["mttr"], json!("measured"));
     }
 }

@@ -1,0 +1,153 @@
+          <section class="panel-view" data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기" hidden>
+            <section class="settings-2col" aria-label="외부 연동 워크벤치">
+              <nav class="settings-nav" aria-label="설정 카테고리">
+                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
+                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
+                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
+                <button type="button" class="settings-nav-btn" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
+                <div class="settings-nav-sep" aria-hidden="true"></div>
+                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
+              </nav>
+              <div class="settings-body" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">외부 연동 · 전송 및 신뢰 경계 분리</h3>
+                    <p class="card-desc">A1 승인(양방향 콜백)과 A2/A4 알림(단방향 웹훅·이메일)을 분리해 알림 정상을 승인 정상으로 오인하지 않습니다.</p>
+                  </div>
+                  <span class="cs-status-inline tone-live" id="slIntegrationsBadge"><span class="cs-dot"></span>시크릿 콘솔 미노출</span>
+                </div>
+                <div class="sl-venue-strip" id="slIntegrationsDbSummary" role="status" aria-live="polite">
+                  <div class="sl-venue-item"><span>도구 카탈로그 (MCP)</span><strong id="slIntMcpRev">버전 #0</strong></div>
+                  <div class="sl-venue-item"><span>채널 연결</span><strong id="slIntChannelLinks">0건</strong></div>
+                  <div class="sl-venue-item"><span>문서 글자 인식 (OCR)</span><strong id="slIntOcrEffective">로컬 문서 추출기</strong></div>
+                  <div class="sl-venue-item"><span>기본 전송 계층</span><strong id="slIntPrimaryTransport">확인 중</strong></div>
+                </div>
+                <div class="settings-group sl-selectable" data-sl-item-id="integration:a1-teams-approval" tabindex="0">
+                  <div class="card-head">
+                    <div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt=""><div><div class="insp-title">승인 전용 양방향 채널 · Microsoft Teams</div><p class="card-desc">운영 조치 승인 카드 발송과 서명 응답 수신 전용 채널입니다. 일반 알림 채널과 분리해 관리합니다.</p></div></div>
+                    <span class="cs-status-inline tone-live" id="slA1StateBadge" data-ut-title="승인 전용 양방향 경계" data-ut-body="승인 응답 채널은 단방향 알림(웹훅·이메일)과 분리되어 있으며 서명 검증을 통과한 응답만 허용합니다." data-ut-tone="live"><span class="cs-dot"></span>양방향 연결 정상</span>
+                  </div>
+                  <div class="sl-2col-cards">
+                    <div class="insp-card">
+                      <div class="insp-title">자동화 준비 범위 (FDAI)</div>
+                      <div class="wb-item-sub">1. Teams 봇 등록 정보 및 통합 로그인 식별자 검증</div>
+                      <div class="wb-item-sub">2. 서명 키(관리 ID) 자동 연결</div>
+                    </div>
+                    <div class="insp-card">
+                      <div class="insp-title">관리자 직접 승인 단계 (비밀값 미수집)</div>
+                      <div class="wb-item-sub">1. Azure 포털 권한 동의 · Teams 관리 센터 앱 허용</div>
+                      <div class="toolbar-inline" style="margin-top:4px">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1PlanBtn">연동 계획 채팅 질문</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slA1TestBtn">승인 연결 확인</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="card-head"><div class="insp-title">단방향 알림 채널 · Teams · Slack 웹훅 · 이메일</div><span class="sl-scope-meta">최소 1개 채널 유지</span></div>
+                  <div id="slWebhookList" style="display:grid;gap:10px">
+                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:teams-ops-webhook" tabindex="0">
+                      <div>
+                        <strong>Teams 운영 알림 웹훅 (A2 경보 · A4 요약)</strong>
+                        <div class="sl-url-code" id="slTeamsUrlCode" data-masked="https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers" data-revealed="https://prod-21.eastasia.logic.azure.com/workflows/synthetic-demo-9a2f/triggers">https://prod-21.eastasia.logic.azure.com/workflows/****9a2f/triggers</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleTeamsUrlBtn" data-sl-mask-toggle="slTeamsUrlCode" aria-pressed="false">표시</button>
+                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Teams Operations Webhook" data-sl-url-target="slTeamsUrlCode">테스트 발송</button>
+                      </div>
+                    </div>
+                    <div class="settings-row sl-selectable" data-sl-item-id="integration:webhook:slack-incident-webhook" tabindex="0">
+                      <div>
+                        <strong>Slack 장애 알림 웹훅 (A2 경보)</strong>
+                        <div class="sl-url-code" id="slSlackUrlCode" data-masked="https://hooks.slack.com/services/T00****/B00****/****4c10" data-revealed="https://hooks.slack.com/services/T00DEMO/B00DEMO/synthetic4c10">https://hooks.slack.com/services/T00****/B00****/****4c10</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slToggleSlackUrlBtn" data-sl-mask-toggle="slSlackUrlCode" aria-pressed="false">표시</button>
+                        <button type="button" class="cs-btn cs-btn-sm" data-sl-webhook-test="Slack Incident Webhook" data-sl-url-target="slSlackUrlCode">테스트 발송</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wb-item-sub" id="slWebhookLastResult" role="status">최근 웹훅 테스트: HTTP 200 OK · 04:35:00</div>
+                  <details class="cs-disclosure" id="slWebhookProbeBox" hidden>
+                    <summary><span>웹훅 주소 안전성 사전 점검 (내부망 우회 차단 · 주소 마스킹)</span><span class="disc-meta">실제 전송 없음 · 경계 검증</span></summary>
+                    <div class="disc-body" style="display:grid;gap:8px">
+                      <div class="wb-item-sub">HTTPS 공용 주소 여부와 사설 IP·내부망 우회(SSRF) 차단, 비밀 경로 마스킹 규칙을 사전 확인합니다.</div>
+                      <div class="toolbar-inline" style="width:100%">
+                        <input type="url" class="cs-input" id="slWebhookProbeInput" style="flex:1 1 260px" placeholder="https://hooks.slack.com/services/..." aria-label="점검할 웹훅 URL">
+                        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slWebhookProbeBtn">경계 검증</button>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+                <div class="sl-2col-cards">
+                  <div class="settings-group sl-selectable" data-sl-item-id="integration:email-advisory" tabindex="0">
+                    <div class="card-head">
+                      <div class="insp-title">이메일 수신자 · 알림 템플릿 미리보기</div>
+                      <span class="sl-scope-meta" id="slEmailAutoSaveState" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
+                    </div>
+                    <fieldset class="sl-fieldset">
+                      <legend class="sl-sr-only">이메일 수신 대상 선택</legend>
+                      <div class="sl-radio-grid">
+                        <label class="sl-radio-card is-selected"><input type="radio" name="slEmailMode" value="login" checked data-sl-control data-initial-checked="true"><div><strong>로그인 계정</strong><div class="wb-item-sub" id="slEmailLoginSub">ops.owner@org</div></div></label>
+                        <label class="sl-radio-card"><input type="radio" name="slEmailMode" value="custom" data-sl-control data-initial-checked="false"><div><strong>직접 지정</strong><div class="wb-item-sub">전용 온콜 메일함</div></div></label>
+                      </div>
+                    </fieldset>
+                    <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
+                      <input type="email" class="cs-input" id="slCustomEmailInput" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
+                      <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.</div>
+                    </div>
+                    <div class="card-head" style="margin-top:4px">
+                      <span class="cell-strong" style="font-size:13px">이메일 미리보기 (외부 스크립트 차단)</span>
+                      <div class="seg-group" role="tablist" aria-label="이메일 미리보기 형식">
+                        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-email-preview-mode="html">HTML</button>
+                        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-email-preview-mode="text">일반텍스트</button>
+                      </div>
+                    </div>
+                    <div class="wb-item-sub" id="slEmailRecipientLine">수신 대상: ops.owner@org (로그인 계정)</div>
+                    <div class="sl-email-preview" id="slEmailPreviewHtml">
+                      <div><strong>제목:</strong> [FDAI] prod-aks-02 CPU 포화 사전 경고 (+5분 예측)</div>
+                      <div class="wb-item-sub">근거: prom-01 지표 · 온톨로지 2-Hop 영향 리소스 3건 · 정책 위반 0건</div>
+                      <div class="toolbar-inline"><span class="cs-status-inline tone-sre"><span class="cs-dot"></span>SRE 주의</span><span class="sl-scope-meta">조회 전용 알림</span></div>
+                    </div>
+                    <div class="sl-email-preview" id="slEmailPreviewText" hidden>
+                      <pre class="cs-code-pre ed-hl" data-settings-code-lang="email" data-settings-code-title="알림 이메일 · 일반텍스트">Subject: [FDAI] prod-aks-02 CPU saturation forecast (+5m)
+Scope: prod-core-kr / aks-prod-02
+Evidence: prom-01, ontology rev #4812
+Action boundary: Notification only (approval required in Console)</pre>
+                    </div>
+                  </div>
+                  <div class="settings-group sl-selectable" data-sl-item-id="integration:document-ocr" tabindex="0">
+                    <div class="card-head">
+                      <div class="insp-title">문서 OCR 공급자 설정</div>
+                      <span class="sl-scope-meta" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
+                    </div>
+                    <p class="card-desc">변경 시 새로 업로드하는 런북·PDF 문서의 텍스트 추출 엔진과 외부 전송 여부가 결정됩니다.</p>
+                    <fieldset class="sl-fieldset">
+                      <legend class="sl-sr-only">문서 OCR 공급자 선택</legend>
+                      <label class="sl-radio-card is-selected"><input type="radio" name="slOcrProvider" value="local_rust" checked data-sl-control data-initial-checked="true"><div><strong>Rust OCR (기본 · 외부 전송 없음)</strong><div class="wb-item-sub" id="slOcrLocalSub">한국어+영어 인식 준비 완료 · Pure-Rust + Tesseract</div></div></label>
+                      <label class="sl-radio-card"><input type="radio" name="slOcrProvider" value="azure_doc_intel" data-sl-control data-initial-checked="false"><div><strong>Azure Document Intelligence</strong><div class="wb-item-sub" id="slOcrAzureSub">리소스 상태: 미생성 · 전환 시 보호 계획 승인이 필요합니다.</div></div></label>
+                    </fieldset>
+                  </div>
+                </div>
+                <div class="dirty-bar sl-dirty-sticky" data-sl-dirty-bar hidden>
+                  <div class="sl-dirty-meta">
+                    <span class="cs-badge tone-sre" data-sl-dirty-badge>1건 변경</span>
+                    <span data-sl-dirty-text>저장되지 않은 외부 연동 변경 1건이 있습니다.</span>
+                    <span class="sl-readonly-pill" data-sl-readonly-pill hidden>읽기 전용 모드 · 저장 비활성화됨</span>
+                  </div>
+                  <div class="toolbar-inline">
+                    <button type="button" class="cs-btn cs-btn-sm" data-sl-reset>변경 취소</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-sl-save>연동 설정 저장 요청</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>

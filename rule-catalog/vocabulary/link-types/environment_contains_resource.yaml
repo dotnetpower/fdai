@@ -1,0 +1,17 @@
+schema_version: 1.0.0
+name: environment_contains_resource
+version: 1.0.0
+from_type: Environment
+to_type: Resource
+cardinality: one_to_many
+forward_role: contains_resource
+reverse_role: belongs_to_environment
+semantic_traits:
+- containment
+description: Links an Environment boundary to the Resources deployed within it.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:environment_contains_resource@1.0.0
+  content_hash: sha256:882cef02115f0a2e3ea036516dee49ffa606e93e4a9b3979591ad702fa94e857
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

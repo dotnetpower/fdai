@@ -1,0 +1,1327 @@
+    function normalizeSeverityParam(raw) {
+      var v = String(raw || "").trim().toLowerCase();
+      if (!v || v === "all") return "all";
+      if (v === "critical" || v === "high" || v === "error" || v === "blocked" || v === "긴급" || v === "높음") return "critical";
+      if (v === "attention" || v === "medium" || v === "warn" || v === "warning" || v === "pending" || v === "approval" || v === "주의" || v === "보통") return "attention";
+      if (v === "normal" || v === "low" || v === "info" || v === "ok" || v === "일반" || v === "낮음") return "normal";
+      return "all";
+    }
+
+    function applyUrlQueryFiltersForPanel(panelId) {
+      var sp = getEvidenceUrlParams();
+      var qParam = (sp.get("q") || sp.get("search") || "").trim();
+      var sevParam = (sp.get("severity") || sp.get("sev") || "").trim();
+      var actorParam = (sp.get("actor") || sp.get("agent") || "").trim();
+      var statusParam = (sp.get("status") || "").trim();
+      var winParam = (sp.get("window") || sp.get("win") || "").trim();
+      var scopeParam = (sp.get("scope") || "").trim();
+      var modeParam = (sp.get("mode") || "").trim();
+      var catParam = (sp.get("category") || "").trim();
+      var roleParam = (sp.get("role") || "").trim();
+      var retParam = (sp.get("retention") || "").trim();
+      var findParam = (sp.get("finding") || "").trim();
+      var corrParam = (sp.get("corr") || sp.get("correlation_id") || "").trim();
+      var changed = false;
+
+      if (panelId === "audit") {
+        if (sp.has("q") || sp.has("search")) {
+          if (auditState.q !== qParam) changed = true;
+          auditState.q = qParam;
+          var aq = document.getElementById("evAuditSearch");
+          if (aq) aq.value = qParam;
+        }
+        if (sevParam) {
+          var normSev = normalizeSeverityParam(sevParam);
+          if (auditState.sev !== normSev) changed = true;
+          auditState.sev = normSev;
+          var as = document.getElementById("evAuditSeverity");
+          if (as) as.value = normSev;
+        }
+        if (actorParam) {
+          if (auditState.agent !== actorParam) changed = true;
+          auditState.agent = actorParam;
+          var aa = document.getElementById("evAuditAgent");
+          if (aa) ensureSelectHasOption(aa, actorParam, "주체: " + hzActor(actorParam));
+        }
+        if (winParam && ["all", "24h", "7d", "30d"].indexOf(winParam) !== -1) {
+          if (auditState.win !== winParam) changed = true;
+          auditState.win = winParam;
+          var aw = document.getElementById("evAuditWindow");
+          if (aw) aw.value = winParam;
+        }
+        if (catParam && ["all", "approval", "action", "observe", "shadow"].indexOf(catParam) !== -1) {
+          if (auditState.cat !== catParam) changed = true;
+          auditState.cat = catParam;
+        }
+        if (modeParam) {
+          var mLow = modeParam.toLowerCase();
+          var mappedMode = mLow === "shadow" ? "감시 전용"
+            : (mLow === "enforce" ? "승인 후 조치"
+            : (mLow === "auto" ? "자동 조치" : modeParam));
+          if (["all", "승인 후 조치", "자동 조치", "감시 전용"].indexOf(mappedMode) !== -1) {
+            if (auditState.mode !== mappedMode) changed = true;
+            auditState.mode = mappedMode;
+            var am = document.getElementById("evAuditMode");
+            if (am) am.value = mappedMode;
+          }
+        }
+        if (statusParam) {
+          var stLow = statusParam.toLowerCase();
+          if (stLow === "shadow" || stLow === "observe") {
+            if (auditState.mode !== "감시 전용") changed = true;
+            auditState.mode = "감시 전용";
+            var ams = document.getElementById("evAuditMode");
+            if (ams) ams.value = "감시 전용";
+          } else if (stLow === "approval" || stLow === "pending") {
+            if (auditState.cat !== "approval") changed = true;
+            auditState.cat = "approval";
+          } else if (stLow === "all") {
+            if (auditState.status !== "") changed = true;
+            auditState.status = "";
+          } else {
+            if (auditState.status !== statusParam) changed = true;
+            auditState.status = statusParam;
+          }
+        }
+        if (corrParam) {
+          if (auditState.corr !== corrParam) changed = true;
+          auditState.corr = corrParam;
+        }
+      } else if (panelId === "trace") {
+        var inp = document.getElementById("evTraceLookupInput");
+        var explicitTraceItem = parseDeepLinkItem("trace", getUrlSelectedItem());
+        if (inp) {
+          if (qParam) inp.value = qParam;
+          else if (explicitTraceItem) inp.value = explicitTraceItem;
+        }
+      } else if (panelId === "browser-evidence") {
+        if (sp.has("q") || sp.has("search")) {
+          if (beState.q !== qParam) changed = true;
+          beState.q = qParam;
+          var bq = document.getElementById("evBeSearch");
+          if (bq) bq.value = qParam;
+        }
+        if (retParam && ["all", "retained", "held", "expiring"].indexOf(retParam) !== -1) {
+          if (beState.retention !== retParam) changed = true;
+          beState.retention = retParam;
+          var br = document.getElementById("evBeRetention");
+          if (br) br.value = retParam;
+        }
+        if (findParam && ["all", "present", "clear"].indexOf(findParam) !== -1) {
+          if (beState.finding !== findParam) changed = true;
+          beState.finding = findParam;
+          var bf = document.getElementById("evBeFinding");
+          if (bf) bf.value = findParam;
+        }
+        if (statusParam) {
+          var bsLow = statusParam.toLowerCase();
+          if (bsLow === "held" || bsLow === "legal_hold" || bsLow === "보류") {
+            if (beState.retention !== "held") changed = true;
+            beState.retention = "held";
+            var br2 = document.getElementById("evBeRetention");
+            if (br2) br2.value = "held";
+          } else if (bsLow === "retained" || bsLow === "expiring") {
+            if (beState.retention !== bsLow) changed = true;
+            beState.retention = bsLow;
+            var br3 = document.getElementById("evBeRetention");
+            if (br3) br3.value = bsLow;
+          } else if (bsLow === "blocked" || bsLow === "injection" || bsLow === "present" || bsLow === "차단") {
+            if (beState.finding !== "present") changed = true;
+            beState.finding = "present";
+            var bf2 = document.getElementById("evBeFinding");
+            if (bf2) bf2.value = "present";
+          } else if (bsLow === "verified" || bsLow === "clear" || bsLow === "clean" || bsLow === "정상") {
+            if (beState.finding !== "clear") changed = true;
+            beState.finding = "clear";
+            var bf3 = document.getElementById("evBeFinding");
+            if (bf3) bf3.value = "clear";
+          }
+        }
+        if (sevParam) {
+          var bSev = normalizeSeverityParam(sevParam);
+          var mappedFinding = bSev === "critical" || bSev === "attention" ? "present" : (bSev === "normal" ? "clear" : "all");
+          if (beState.finding !== mappedFinding) changed = true;
+          beState.finding = mappedFinding;
+          var bf4 = document.getElementById("evBeFinding");
+          if (bf4) bf4.value = mappedFinding;
+        }
+        if (actorParam) {
+          if (beState.actor !== actorParam) changed = true;
+          beState.actor = actorParam;
+        }
+      } else if (panelId === "conversation-search") {
+        if (sp.has("q") || sp.has("search")) {
+          if (convState.q !== qParam) changed = true;
+          convState.q = qParam;
+          var cq = document.getElementById("evConvSearch");
+          if (cq) cq.value = qParam;
+        }
+        if (modeParam && ["terms", "phrase"].indexOf(modeParam) !== -1) {
+          if (convState.mode !== modeParam) changed = true;
+          convState.mode = modeParam;
+          var cm = document.getElementById("evConvMode");
+          if (cm) cm.value = modeParam;
+        }
+        var effectiveRole = roleParam || actorParam;
+        if (effectiveRole) {
+          var rLow = effectiveRole.toLowerCase();
+          if (rLow === "operator" || rLow === "user" || rLow === "운영자") {
+            if (convState.role !== "operator") changed = true;
+            convState.role = "operator";
+            var cr1 = document.getElementById("evConvRole");
+            if (cr1) cr1.value = "operator";
+          } else if (rLow === "assistant" || rLow === "agent" || rLow === "에이전트") {
+            if (convState.role !== "assistant") changed = true;
+            convState.role = "assistant";
+            var cr2 = document.getElementById("evConvRole");
+            if (cr2) cr2.value = "assistant";
+          } else if (rLow === "all") {
+            if (convState.role !== "all") changed = true;
+            convState.role = "all";
+            convState.actor = "";
+            var cr3 = document.getElementById("evConvRole");
+            if (cr3) cr3.value = "all";
+          } else {
+            if (convState.actor !== effectiveRole) changed = true;
+            convState.actor = effectiveRole;
+          }
+        }
+        if (statusParam) {
+          var nextCStatus = statusParam.toLowerCase() === "all" ? "" : statusParam;
+          if (convState.status !== nextCStatus) changed = true;
+          convState.status = nextCStatus;
+        }
+        if (sevParam) {
+          var nextCSev = normalizeSeverityParam(sevParam);
+          if (convState.severity !== nextCSev) changed = true;
+          convState.severity = nextCSev;
+        }
+      } else if (panelId === "reports") {
+        if (sp.has("q") || sp.has("search")) {
+          if (repState.q !== qParam) changed = true;
+          repState.q = qParam;
+          var rq = document.getElementById("evRepSearch");
+          if (rq) rq.value = qParam;
+        }
+        if (winParam && ["24h", "7d", "30d", "90d"].indexOf(winParam) !== -1) {
+          if (repState.win !== winParam) changed = true;
+          repState.win = winParam;
+          var rw = document.getElementById("evRepWindow");
+          if (rw) ensureSelectHasOption(rw, winParam, windowLabelKo(winParam));
+        }
+        if (scopeParam) {
+          if (repState.scope !== scopeParam) changed = true;
+          repState.scope = scopeParam;
+          var rs = document.getElementById("evRepScope");
+          if (rs) ensureSelectHasOption(rs, scopeParam, hzShortSub(scopeParam));
+        }
+        if (statusParam) {
+          var nextRStatus = statusParam.toLowerCase() === "all" ? "" : statusParam;
+          if (repState.status !== nextRStatus) changed = true;
+          repState.status = nextRStatus;
+        }
+        if (sevParam) {
+          var nextRSev = normalizeSeverityParam(sevParam);
+          if (repState.severity !== nextRSev) changed = true;
+          repState.severity = nextRSev;
+        }
+        if (actorParam) {
+          if (repState.actor !== actorParam) changed = true;
+          repState.actor = actorParam;
+        }
+      }
+      return changed;
+    }
+
+    function parseDeepLinkItem(panelId, rawItem) {
+      var raw = String(rawItem || "").trim();
+      if (!raw) return "";
+      var prefixes = {
+        audit: ["audit:", "seq:"],
+        trace: ["trace:", "corr:", "correlation:"],
+        rca: ["rca:", "case:", "incident:"],
+        "browser-evidence": ["artifact:", "browser:", "capture:", "be:"],
+        "conversation-search": ["conv:", "conversation:", "session:", "delivery:"],
+        reports: ["report:", "rep:"]
+      };
+      var low = raw.toLowerCase();
+      var list = prefixes[panelId] || [];
+      for (var i = 0; i < list.length; i++) {
+        if (low.indexOf(list[i]) === 0) {
+          return raw.slice(list[i].length).trim();
+        }
+      }
+      var colonIdx = raw.indexOf(":");
+      if (colonIdx > 0) {
+        var head = low.slice(0, colonIdx);
+        if (
+          head === "audit" || head === "trace" || head === "corr" || head === "correlation" ||
+          head === "rca" || head === "case" || head === "incident" || head === "artifact" ||
+          head === "browser" || head === "capture" || head === "be" || head === "conv" ||
+          head === "conversation" || head === "session" || head === "delivery" ||
+          head === "report" || head === "rep" || head === "seq" || head === "id"
+        ) {
+          return raw.slice(colonIdx + 1).trim();
+        }
+      }
+      return raw;
+    }
+
+    function resolveTraceSpanIndex(tr, sp) {
+      if (!tr || !Array.isArray(tr.spans) || tr.spans.length === 0) return 0;
+      var spanParam = (sp.get("span") || "").trim();
+      if (spanParam) {
+        var cleanedNum = Number(spanParam.replace(/^span[-:]/i, ""));
+        if (Number.isFinite(cleanedNum) && cleanedNum >= 0 && cleanedNum < tr.spans.length) {
+          return cleanedNum;
+        }
+        var spLow = spanParam.toLowerCase();
+        var byField = tr.spans.findIndex(function (s) {
+          return String(s.seq || "") === spanParam ||
+            String(s.rawStepId || "").toLowerCase() === spLow ||
+            String(s.name || "").toLowerCase().indexOf(spLow) !== -1;
+        });
+        if (byField !== -1) return byField;
+      }
+      var actorQ = (sp.get("actor") || sp.get("agent") || "").trim().toLowerCase();
+      var statusQ = (sp.get("status") || "").trim().toLowerCase();
+      var sevQ = normalizeSeverityParam(sp.get("severity") || sp.get("sev") || "");
+      var qQ = (sp.get("q") || sp.get("search") || "").trim().toLowerCase();
+      if (actorQ || statusQ || sevQ !== "all" || qQ) {
+        var matchedIdx = tr.spans.findIndex(function (s) {
+          if (actorQ && String(s.actor || "").toLowerCase().indexOf(actorQ) === -1) return false;
+          if (statusQ && (String(s.status || "") + " " + String(s.tier || "")).toLowerCase().indexOf(statusQ) === -1) return false;
+          if (sevQ !== "all") {
+            var t = toneFromCssVar(s.color);
+            if (sevQ === "critical" && t !== "sec") return false;
+            if (sevQ === "attention" && t !== "human" && t !== "sre") return false;
+            if (sevQ === "normal" && (t === "sec" || t === "human")) return false;
+          }
+          if (qQ) {
+            var hay = (String(s.name || "") + " " + String(s.actor || "") + " " + String(s.body || "") + " " + String(s.status || "")).toLowerCase();
+            if (hay.indexOf(qQ) === -1) return false;
+          }
+          return true;
+        });
+        if (matchedIdx !== -1) return matchedIdx;
+      }
+      return Math.min(traceState.spanIdx || 0, tr.spans.length - 1);
+    }
+
+    function applyDeepLinkForPanel(panelId, explicitRaw) {
+      var sp = getEvidenceUrlParams();
+      var filtersChanged = applyUrlQueryFiltersForPanel(panelId);
+      var rawItem = explicitRaw !== undefined ? explicitRaw : (getUrlSelectedItem() || (panelId === "reports" ? (sp.get("report_id") || "").trim() : ""));
+      var urlNode = (sp.get("node") || "").trim();
+      var urlSpan = (sp.get("span") || "").trim();
+      var urlQ = (sp.get("q") || sp.get("search") || "").trim();
+      var urlActor = (sp.get("actor") || sp.get("agent") || "").trim();
+      var urlStatus = (sp.get("status") || "").trim();
+      var urlSev = (sp.get("severity") || sp.get("sev") || "").trim();
+
+      if (!rawItem) {
+        setPanelDeepLinkNotice(panelId, null);
+        if (panelId === "audit") {
+          if (auditState.drawerOpen) {
+            pinnedDeepLinkAuditRecord = null;
+            setAuditDrawerOpen(false);
+          }
+          if (filtersChanged || urlQ || urlActor || urlStatus || urlSev) renderAuditList();
+        } else if (panelId === "trace") {
+          var trKeysNoItem = Object.keys(TRACES);
+          if (trKeysNoItem.length > 0 && (urlSpan || urlQ || urlActor || urlStatus || urlSev)) {
+            var pickTraceKey = traceState.id && TRACES[traceState.id] ? traceState.id : trKeysNoItem[0];
+            if (urlQ) {
+              var qLowT = urlQ.toLowerCase();
+              var matchedT = trKeysNoItem.find(function (k) {
+                var t = TRACES[k];
+                return k.toLowerCase().indexOf(qLowT) !== -1 ||
+                  (t && String(t.title || "").toLowerCase().indexOf(qLowT) !== -1) ||
+                  (t && Array.isArray(t.spans) && t.spans.some(function (s) {
+                    return (String(s.name || "") + " " + String(s.actor || "") + " " + String(s.body || "")).toLowerCase().indexOf(qLowT) !== -1;
+                  }));
+              });
+              if (matchedT) pickTraceKey = matchedT;
+            }
+            traceState.id = pickTraceKey;
+            traceState.spanIdx = resolveTraceSpanIndex(TRACES[pickTraceKey], sp);
+            var trSel0 = document.getElementById("evTraceSelector");
+            if (trSel0 && Array.prototype.some.call(trSel0.options, function (o) { return o.value === pickTraceKey; })) trSel0.value = pickTraceKey;
+            lastTraceRenderSig = "";
+            renderTrace();
+            var spEl0 = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
+            if (spEl0 && (urlSpan || urlActor || urlStatus || urlSev)) focusDeepLinkElement(spEl0);
+          }
+        } else if (panelId === "rca") {
+          var rcaKeys0 = Object.keys(RCA_CASES);
+          if (rcaKeys0.length > 0 && (urlNode || urlQ || urlStatus || urlSev || urlActor)) {
+            var pickRcaKey = rcaState.caseId && RCA_CASES[rcaState.caseId] ? rcaState.caseId : rcaKeys0[0];
+            if (urlQ || urlStatus || urlSev || urlActor) {
+              var rMatched = rcaKeys0.find(function (k) {
+                var rc = RCA_CASES[k];
+                if (!rc) return false;
+                var hay = (k + " " + (rc.corr || "") + " " + (rc.title || "") + " " + (rc.sub || "") + " " + (rc.badgeLabel || "") + " " + (rc.statusRaw || "") + " " + (rc.severityRaw || "") + " " + (rc.actorRaw || "")).toLowerCase();
+                if (urlQ && hay.indexOf(urlQ.toLowerCase()) === -1) return false;
+                if (urlStatus && hay.indexOf(urlStatus.toLowerCase()) === -1) return false;
+                if (urlActor && hay.indexOf(urlActor.toLowerCase()) === -1) return false;
+                if (urlSev) {
+                  var ns = normalizeSeverityParam(urlSev);
+                  if (ns === "critical" && rc.badgeTone !== "sec" && String(rc.severityRaw || "").toLowerCase() !== "high" && String(rc.severityRaw || "").toLowerCase() !== "critical") return false;
+                  if (ns === "attention" && rc.badgeTone !== "human") return false;
+                }
+                return true;
+              });
+              if (rMatched) pickRcaKey = rMatched;
+            }
+            rcaState.caseId = pickRcaKey;
+            var rObj0 = RCA_CASES[pickRcaKey];
+            if (urlNode && rObj0) {
+              var inEx0 = (rObj0.excluded || []).some(function (ex) { return ex.id === urlNode; });
+              if (inEx0) rcaState.showExcluded = true;
+              rcaState.selectedId = urlNode;
+            }
+            var rSel0 = document.getElementById("evRcaCaseSelect");
+            if (rSel0 && Array.prototype.some.call(rSel0.options, function (o) { return o.value === pickRcaKey; })) rSel0.value = pickRcaKey;
+            lastRcaSvgSig = "";
+            renderRca();
+            if (urlNode) {
+              var nEl0 = document.querySelector('[data-rca-node="' + urlNode + '"]') || document.querySelector('[data-rca-ex="' + urlNode + '"]');
+              if (nEl0) focusDeepLinkElement(nEl0);
+            }
+          }
+        } else if (panelId === "browser-evidence") {
+          if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderBrowserEvidence();
+        } else if (panelId === "conversation-search") {
+          if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderConversations();
+        } else if (panelId === "reports") {
+          if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderReports();
+        }
+        return;
+      }
+
+      var value = parseDeepLinkItem(panelId, rawItem);
+      if (!value) return;
+      var dlKey = panelId + "|" + (isEvidenceLiveMode() ? "live" : "sample") + "|" + value + "|" + urlNode + "|" + urlSpan;
+
+      function clearAndReloadPanel(pid) {
+        clearUrlSelectedItem();
+        setPanelDeepLinkNotice(pid, null);
+        lastAppliedDeepLinkKey = "";
+        if (pid === "audit") resetAuditFilters(false);
+        else if (pid === "trace") {
+          var rb = document.getElementById("evTraceLookupReset");
+          if (rb && !rb.hidden) rb.click();
+          else if (isEvidenceLiveMode()) hydrateEvidencePanel("trace");
+          else renderTrace();
+        } else if (pid === "browser-evidence") resetBrowserFilters();
+        else if (pid === "conversation-search") {
+          var cb = document.getElementById("evConvClear");
+          if (cb) cb.click();
+        } else if (pid === "reports") {
+          repState.q = "";
+          repState.status = "";
+          repState.severity = "";
+          repState.actor = "";
+          var ri = document.getElementById("evRepSearch");
+          if (ri) ri.value = "";
+          renderReports();
+        } else if (pid === "rca") {
+          if (isEvidenceLiveMode()) hydrateEvidencePanel("rca");
+          else renderRca();
+        }
+      }
+
+      if (panelId === "audit") {
+        var seqNum = Number(value.replace(/^#/, ""));
+        var isNumericSeq = Number.isFinite(seqNum) && seqNum > 0;
+        var existing = isNumericSeq
+          ? AUDIT_RECORDS.find(function (r) { return r.seq === seqNum; })
+          : AUDIT_RECORDS.find(function (r) {
+              var vl = value.toLowerCase();
+              return String(r.corr || "").toLowerCase() === vl || String(r.entryHash || "").toLowerCase() === vl;
+            });
+        if (existing) {
+          var visibleAudit = filteredAuditRecords();
+          var relaxedAudit = false;
+          if (!visibleAudit.some(function (r) { return r.seq === existing.seq; })) {
+            auditState.q = "";
+            auditState.cat = "all";
+            auditState.win = "all";
+            auditState.agent = "all";
+            auditState.mode = "all";
+            auditState.sev = "all";
+            auditState.status = "";
+            auditState.corr = "";
+            var aSet = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+            aSet("evAuditSearch", "");
+            aSet("evAuditWindow", "all");
+            aSet("evAuditMode", "all");
+            aSet("evAuditAgent", "all");
+            aSet("evAuditSeverity", "all");
+            relaxedAudit = true;
+          }
+          auditState.selectedSeq = existing.seq;
+          setAuditDrawerOpen(true);
+          renderAuditList();
+          if (relaxedAudit) {
+            setPanelDeepLinkNotice("audit", {
+              tone: "neutral",
+              text: "요청한 감사 기록(#" + existing.seq + ")을 표시하기 위해 기존 필터 조건을 자동 완화했습니다."
+            });
+          } else {
+            setPanelDeepLinkNotice("audit", null);
+          }
+          var rowEl = document.querySelector('#evAuditTbody tr[data-audit-seq="' + existing.seq + '"]');
+          if (rowEl && dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            focusDeepLinkElement(rowEl);
+          }
+          return;
+        }
+        if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+          deepLinkFallbackTried[dlKey] = true;
+          var singleUrl = isNumericSeq
+            ? ("/api/v4/evidence/audit?from_seq=" + encodeURIComponent(String(seqNum)) + "&through_seq=" + encodeURIComponent(String(seqNum)) + "&limit=1")
+            : ("/api/v4/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1");
+          liveFetchJson(singleUrl, "audit-deeplink").then(function (res) {
+            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
+            var items = res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data && Array.isArray(res.data.data.items)
+              ? res.data.data.items
+              : [];
+            if (items.length === 0) {
+              setPanelDeepLinkNotice("audit", {
+                tone: "human",
+                text: "요청한 감사 기록(" + value + ")을 현재 원장 범위에서 찾을 수 없습니다.",
+                actionLabel: "전체 목록 보기",
+                onAction: function () { clearAndReloadPanel("audit"); }
+              });
+              return;
+            }
+            var mapped = mapLiveAuditItem(items[0]);
+            pinnedDeepLinkAuditRecord = mapped;
+            if (!AUDIT_RECORDS.some(function (x) { return x.seq === mapped.seq; })) {
+              AUDIT_RECORDS.unshift(mapped);
+            }
+            if (!filteredAuditRecords().some(function (r) { return r.seq === mapped.seq; })) {
+              auditState.q = "";
+              auditState.cat = "all";
+              auditState.win = "all";
+              auditState.agent = "all";
+              auditState.mode = "all";
+              auditState.sev = "all";
+              auditState.status = "";
+              auditState.corr = "";
+            }
+            auditState.selectedSeq = mapped.seq;
+            setAuditDrawerOpen(true);
+            setPanelDeepLinkNotice("audit", null);
+            renderAuditList();
+            lastAppliedDeepLinkKey = dlKey;
+            var insertedRow = document.querySelector('#evAuditTbody tr[data-audit-seq="' + mapped.seq + '"]');
+            if (insertedRow) focusDeepLinkElement(insertedRow);
+          });
+        } else if (!isEvidenceLiveMode()) {
+          setPanelDeepLinkNotice("audit", {
+            tone: "human",
+            text: "요청한 감사 기록(" + value + ")을 Sample 표본 목록에서 찾을 수 없습니다.",
+            actionLabel: "기본 목록 보기",
+            onAction: function () { clearAndReloadPanel("audit"); }
+          });
+        }
+      } else if (panelId === "trace") {
+        var trValLow = value.toLowerCase();
+        var trMatchedKey = Object.keys(TRACES).find(function (k) {
+          return k === value || k.toLowerCase() === trValLow;
+        });
+        if (trMatchedKey && TRACES[trMatchedKey]) {
+          traceState.id = trMatchedKey;
+          traceState.spanIdx = resolveTraceSpanIndex(TRACES[trMatchedKey], sp);
+          var trSel = document.getElementById("evTraceSelector");
+          if (trSel) ensureSelectHasOption(trSel, trMatchedKey, trMatchedKey);
+          var trInp = document.getElementById("evTraceLookupInput");
+          if (trInp && !trInp.value) trInp.value = trMatchedKey;
+          setPanelDeepLinkNotice("trace", null);
+          lastTraceRenderSig = "";
+          renderTrace();
+          if (dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            var spanTarget = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
+            focusDeepLinkElement(spanTarget || document.getElementById("evTraceWb"));
+          }
+        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+          deepLinkFallbackTried[dlKey] = true;
+          hydrateEvidencePanel("trace", value);
+        } else if (!isEvidenceLiveMode() || livePanelStatus.trace === "measured") {
+          setPanelDeepLinkNotice("trace", {
+            tone: "human",
+            text: "요청한 실행 추적 사건(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
+            actionLabel: "최근 목록으로 복귀",
+            onAction: function () { clearAndReloadPanel("trace"); }
+          });
+        }
+      } else if (panelId === "rca") {
+        var rcaCaseTarget = value;
+        var embeddedNode = "";
+        var rcaColonIdx = value.indexOf(":");
+        if (rcaColonIdx > 0) {
+          rcaCaseTarget = value.slice(0, rcaColonIdx).trim();
+          embeddedNode = value.slice(rcaColonIdx + 1).trim();
+        }
+        var targetNode = urlNode || embeddedNode;
+        var rcaKeys = Object.keys(RCA_CASES);
+        var rcaValLow = rcaCaseTarget.toLowerCase();
+        var matchKey = rcaKeys.find(function (k) {
+          var rc = RCA_CASES[k];
+          return k === rcaCaseTarget ||
+            k.toLowerCase() === rcaValLow ||
+            (rc && rc.corr && String(rc.corr).toLowerCase() === rcaValLow) ||
+            (rc && rc.incidentId && String(rc.incidentId).toLowerCase() === rcaValLow);
+        });
+        if (matchKey) {
+          rcaState.caseId = matchKey;
+          var rcObj = RCA_CASES[matchKey];
+          var resolvedNodeId = "root";
+          if (targetNode && rcObj) {
+            var tnLow = targetNode.toLowerCase();
+            var nMatch = (rcObj.nodes || []).find(function (n) {
+              return n.id === targetNode || String(n.id || "").toLowerCase() === tnLow || String(n.role || "").toLowerCase() === tnLow;
+            });
+            var exMatch = !nMatch && (rcObj.excluded || []).find(function (ex) {
+              return ex.id === targetNode || String(ex.id || "").toLowerCase() === tnLow;
+            });
+            if (nMatch) {
+              resolvedNodeId = nMatch.id;
+            } else if (exMatch) {
+              rcaState.showExcluded = true;
+              resolvedNodeId = exMatch.id;
+            } else {
+              resolvedNodeId = targetNode;
+            }
+          }
+          rcaState.selectedId = resolvedNodeId;
+          var rcaSel = document.getElementById("evRcaCaseSelect");
+          if (rcaSel) ensureSelectHasOption(rcaSel, matchKey, matchKey);
+          setPanelDeepLinkNotice("rca", null);
+          lastRcaSvgSig = "";
+          renderRca();
+          if (dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            var nodeEl = document.querySelector('[data-rca-node="' + resolvedNodeId + '"]') || document.querySelector('[data-rca-ex="' + resolvedNodeId + '"]');
+            focusDeepLinkElement(nodeEl || document.getElementById("evRcaWb"));
+          }
+        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
+          deepLinkFallbackTried[dlKey] = true;
+          liveFetchJson("/api/v4/evidence/rca?case_id=" + encodeURIComponent(rcaCaseTarget), "rca-deeplink").then(function (res) {
+            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
+            var payload = res && res.ok && res.data && res.data.measurement_state === "measured" ? res.data : null;
+            var foundCases = payload && payload.data && Array.isArray(payload.data.cases) ? payload.data.cases : [];
+            if (foundCases.length === 0) {
+              setPanelDeepLinkNotice("rca", {
+                tone: "human",
+                text: "요청한 원인 분석 사건(" + rcaCaseTarget + ")을 현재 조회 범위에서 찾을 수 없습니다.",
+                actionLabel: "기본 목록 보기",
+                onAction: function () { clearAndReloadPanel("rca"); }
+              });
+              return;
+            }
+            hydrateRcaFromLive(payload, false);
+          });
+        } else if (!isEvidenceLiveMode() || livePanelStatus.rca === "measured") {
+          setPanelDeepLinkNotice("rca", {
+            tone: "human",
+            text: "요청한 원인 분석 사건(" + rcaCaseTarget + ")을 현재 조회 범위에서 찾을 수 없습니다.",
+            actionLabel: "기본 목록 보기",
+            onAction: function () { clearAndReloadPanel("rca"); }
+          });
+        }
+      } else if (panelId === "browser-evidence") {
+        var beValLow = value.toLowerCase();
+        var beMatch = ARTIFACTS.find(function (a) {
+          return a.id === value ||
+            String(a.id || "").toLowerCase() === beValLow ||
+            String(a.hash || "").toLowerCase() === beValLow ||
+            String(a.host || "").toLowerCase() === beValLow;
+        });
+        if (beMatch) {
+          var relaxedBe = false;
+          if (
+            (beState.retention !== "all" && beMatch.retention !== beState.retention) ||
+            (beState.finding !== "all" && beMatch.finding !== beState.finding) ||
+            (beState.q.trim() && (beMatch.id + " " + beMatch.host + " " + beMatch.finalHost + " " + beMatch.policy + " " + beMatch.hash).toLowerCase().indexOf(beState.q.trim().toLowerCase()) === -1) ||
+            (beState.actor && (String(beMatch.policy || "") + " " + String(beMatch.runtime || "") + " " + String(beMatch.host || "")).toLowerCase().indexOf(beState.actor.toLowerCase()) === -1)
+          ) {
+            beState.q = "";
+            beState.retention = "all";
+            beState.finding = "all";
+            beState.actor = "";
+            var bElQ = document.getElementById("evBeSearch");
+            var bElR = document.getElementById("evBeRetention");
+            var bElF = document.getElementById("evBeFinding");
+            if (bElQ) bElQ.value = "";
+            if (bElR) bElR.value = "all";
+            if (bElF) bElF.value = "all";
+            relaxedBe = true;
+          }
+          beState.selectedId = beMatch.id;
+          renderBrowserEvidence();
+          setPanelDeepLinkNotice("browser-evidence", relaxedBe ? {
+            tone: "neutral",
+            text: "요청한 웹 수집 아티팩트(" + beMatch.id + ")를 표시하기 위해 현재 필터 조건을 자동 완화했습니다."
+          } : null);
+          var card = Array.prototype.find.call(document.querySelectorAll("#evBeGallery [data-be-id]"), function (el) {
+            return el.getAttribute("data-be-id") === beMatch.id;
+          });
+          if (card && dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            focusDeepLinkElement(card);
+          }
+        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey] && (beState.q || beState.retention !== "all" || beState.finding !== "all")) {
+          deepLinkFallbackTried[dlKey] = true;
+          beState.q = "";
+          beState.retention = "all";
+          beState.finding = "all";
+          beState.actor = "";
+          hydrateEvidencePanel("browser-evidence");
+        } else if (!isEvidenceLiveMode() || livePanelStatus["browser-evidence"] === "measured") {
+          setPanelDeepLinkNotice("browser-evidence", {
+            tone: "human",
+            text: "요청한 웹 수집 아티팩트(" + value + ")를 현재 보관 범위에서 찾을 수 없습니다.",
+            actionLabel: "전체 목록 보기",
+            onAction: function () { clearAndReloadPanel("browser-evidence"); }
+          });
+        }
+      } else if (panelId === "conversation-search") {
+        var cvValLow = value.toLowerCase();
+        var cvMatch = CONVERSATIONS.find(function (c) {
+          return c.id === value ||
+            String(c.id || "").toLowerCase() === cvValLow ||
+            String(c.corr || "").toLowerCase() === cvValLow ||
+            (c.incident && String(c.incident.id || "").toLowerCase() === cvValLow);
+        });
+        if (cvMatch) {
+          var relaxedCv = false;
+          var cvQ = convState.q.trim().toLowerCase();
+          var cvHay = (cvMatch.id + " " + cvMatch.title + " " + (cvMatch.incident ? cvMatch.incident.id : "") + " " + (cvMatch.turns || []).map(function (t) { return t.text; }).join(" ")).toLowerCase();
+          var hiddenByConvQ = cvQ && (convState.mode === "phrase" ? cvHay.indexOf(cvQ) === -1 : !cvQ.split(/\s+/).every(function (w) { return cvHay.indexOf(w) !== -1; }));
+          if (
+            hiddenByConvQ ||
+            (convState.role !== "all" && cvMatch.roles.indexOf(convState.role) === -1) ||
+            convState.actor || convState.status || (convState.severity && convState.severity !== "all")
+          ) {
+            convState.q = "";
+            convState.role = "all";
+            convState.actor = "";
+            convState.status = "";
+            convState.severity = "";
+            var cElQ = document.getElementById("evConvSearch");
+            var cElR = document.getElementById("evConvRole");
+            if (cElQ) cElQ.value = "";
+            if (cElR) cElR.value = "all";
+            relaxedCv = true;
+          }
+          convState.selectedId = cvMatch.id;
+          renderConversations();
+          setPanelDeepLinkNotice("conversation-search", relaxedCv ? {
+            tone: "neutral",
+            text: "요청한 대화 이력(" + cvMatch.id + ")을 표시하기 위해 현재 검색·필터 조건을 자동 완화했습니다."
+          } : null);
+          var cvBtn = Array.prototype.find.call(document.querySelectorAll("#evConvList [data-conv-id]"), function (el) {
+            return el.getAttribute("data-conv-id") === cvMatch.id;
+          });
+          if (cvBtn && dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            focusDeepLinkElement(cvBtn);
+          }
+        } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey] && (convState.q || convState.role !== "all")) {
+          deepLinkFallbackTried[dlKey] = true;
+          convState.q = "";
+          convState.role = "all";
+          convState.actor = "";
+          convState.status = "";
+          convState.severity = "";
+          hydrateEvidencePanel("conversation-search");
+        } else if (!isEvidenceLiveMode() || livePanelStatus["conversation-search"] === "measured") {
+          setPanelDeepLinkNotice("conversation-search", {
+            tone: "human",
+            text: "요청한 대화 이력(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
+            actionLabel: "전체 목록 보기",
+            onAction: function () { clearAndReloadPanel("conversation-search"); }
+          });
+        }
+      } else if (panelId === "reports") {
+        var rpValLow = value.toLowerCase();
+        var rpMatch = REPORTS.find(function (r) {
+          var rl = String(r.id || "").toLowerCase();
+          return r.id === value || rl === rpValLow || rpValLow.indexOf(rl + "-") === 0 || rl.indexOf(rpValLow) === 0;
+        });
+        if (rpMatch) {
+          var relaxedRp = false;
+          if (
+            (repState.q.trim() && (rpMatch.id + " " + rpMatch.title + " " + rpMatch.category).toLowerCase().indexOf(repState.q.trim().toLowerCase()) === -1) ||
+            repState.status || (repState.severity && repState.severity !== "all") || repState.actor
+          ) {
+            repState.q = "";
+            repState.status = "";
+            repState.severity = "";
+            repState.actor = "";
+            var rElQ = document.getElementById("evRepSearch");
+            if (rElQ) rElQ.value = "";
+            relaxedRp = true;
+          }
+          repState.selectedId = rpMatch.id;
+          renderReports();
+          setPanelDeepLinkNotice("reports", relaxedRp ? {
+            tone: "neutral",
+            text: "요청한 운영 보고서(" + rpMatch.id + ")를 표시하기 위해 현재 검색·필터 조건을 자동 완화했습니다."
+          } : null);
+          var rpBtn = Array.prototype.find.call(document.querySelectorAll("#evRepList [data-rep-id]"), function (el) {
+            return el.getAttribute("data-rep-id") === rpMatch.id;
+          });
+          if (rpBtn && dlKey !== lastAppliedDeepLinkKey) {
+            lastAppliedDeepLinkKey = dlKey;
+            focusDeepLinkElement(rpBtn);
+          }
+        } else if (!isEvidenceLiveMode() || livePanelStatus.reports === "measured") {
+          setPanelDeepLinkNotice("reports", {
+            tone: "human",
+            text: "요청한 운영 보고서(" + value + ")를 현재 보고서 라이브러리에서 찾을 수 없습니다.",
+            actionLabel: "전체 목록 보기",
+            onAction: function () { clearAndReloadPanel("reports"); }
+          });
+        }
+      }
+    }
+
+    function evidenceApiForPanel(panelId, corrId) {
+      if (panelId === "audit") {
+        var params = ["limit=25"];
+        if (corrId || auditState.corr) params.push("correlation_id=" + encodeURIComponent(corrId || auditState.corr));
+        if (auditState.q && auditState.q.trim()) params.push("q=" + encodeURIComponent(auditState.q.trim()));
+        if (auditState.cat && auditState.cat !== "all") params.push("category=" + encodeURIComponent(auditState.cat));
+        if (auditState.agent && auditState.agent !== "all") params.push("agent=" + encodeURIComponent(auditState.agent));
+        var modeParam = auditModeParamValue(auditState.mode);
+        if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
+        if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
+        return "/api/v4/evidence/audit?" + params.join("&");
+      }
+      if (panelId === "trace") {
+        var effectiveCid = corrId || parseDeepLinkItem("trace", getUrlSelectedItem());
+        return effectiveCid ? ("/api/v4/evidence/trace?correlation_id=" + encodeURIComponent(effectiveCid)) : "/api/v4/evidence/trace";
+      }
+      if (panelId === "rca") return "/api/v4/evidence/rca";
+      if (panelId === "browser-evidence") {
+        var beParams = [];
+        if (beState.retention && beState.retention !== "all") beParams.push("retention=" + encodeURIComponent(beState.retention));
+        if (beState.finding && beState.finding !== "all") beParams.push("finding=" + encodeURIComponent(beState.finding));
+        if (beState.q && beState.q.trim()) beParams.push("q=" + encodeURIComponent(beState.q.trim()));
+        return beParams.length ? ("/api/v4/evidence/browser-evidence?" + beParams.join("&")) : "/api/v4/evidence/browser-evidence";
+      }
+      if (panelId === "conversation-search") {
+        var cvParams = [];
+        if (convState.q && convState.q.trim()) cvParams.push("q=" + encodeURIComponent(convState.q.trim()));
+        if (convState.mode && convState.mode !== "terms") cvParams.push("mode=" + encodeURIComponent(convState.mode));
+        if (convState.role && convState.role !== "all") cvParams.push("role=" + encodeURIComponent(convState.role));
+        return cvParams.length ? ("/api/v4/evidence/conversations?" + cvParams.join("&")) : "/api/v4/evidence/conversations";
+      }
+      if (panelId === "reports") return "/api/v4/evidence/reports?window=" + encodeURIComponent(repState.win) + "&scope=" + encodeURIComponent(repState.scope);
+      return "/api/v4/evidence/summary";
+    }
+
+    var lastHydrateKey = "";
+    var lastHydrateAt = 0;
+    var panelReqGen = {};
+
+    function hydrateEvidencePanel(panelId, corrId, opts) {
+      opts = opts || {};
+      var badge = document.getElementById("evLiveBridgeBadge");
+      if (!badge) return;
+      var targetPanel = panelId || "audit";
+      liveBridgeState.panel = targetPanel;
+      if (!isEvidenceLiveMode()) {
+        liveBridgeState.measurement_state = "sample";
+        setBadge(badge, "human", "Sample 표본 모드");
+        badge.setAttribute("data-ut-val", "Sample");
+        badge.setAttribute("data-ut-body", "시뮬레이션 표본 데이터를 표시 중입니다. Live 원장 무결성을 대체하지 않습니다.");
+        syncStreamingIndicators(false);
+        if (lastAppliedMode !== "sample") {
+          lastAppliedMode = "sample";
+          restoreSampleDatasets();
+        } else {
+          applyDeepLinkForPanel(targetPanel);
+        }
+        return;
+      }
+      if (lastAppliedMode !== "live") {
+        var wasSample = lastAppliedMode === "sample";
+        lastAppliedMode = "live";
+        clearAllPanelsForLive(wasSample);
+      }
+      var endpoint = evidenceApiForPanel(targetPanel, corrId);
+      var now = Date.now();
+      var dedupeKey = targetPanel + "|" + endpoint;
+      if (!opts.fromPulse && dedupeKey === lastHydrateKey && (now - lastHydrateAt) < 180) {
+        return;
+      }
+      lastHydrateKey = dedupeKey;
+      lastHydrateAt = now;
+      var myPanelGen = (panelReqGen[targetPanel] || 0) + 1;
+      panelReqGen[targetPanel] = myPanelGen;
+      if (!opts.fromPulse) setPanelBusy(targetPanel, true);
+      liveFetchJson(endpoint, targetPanel).then(function (res) {
+        if (panelReqGen[targetPanel] !== myPanelGen) return;
+        setPanelBusy(targetPanel, false);
+        if ((res && res.aborted) || !isEvidenceLiveMode()) return;
+        if (!res || !res.ok || !res.data) {
+          if (opts.fromPulse) return;
+          liveBridgeState.measurement_state = "not-measured";
+          setBadge(badge, "neutral", "실측 대기 · 미측정");
+          badge.setAttribute("data-ut-val", "미측정");
+          badge.setAttribute("data-ut-body", "백엔드 응답을 확인할 수 없어 미측정 상태로 유지합니다. (0 대체 금지)");
+          syncStreamingIndicators(false);
+          renderPanelNotMeasured(targetPanel, "백엔드 API 응답 없음");
+          return;
+        }
+        var d = res.data;
+        var integrity = (d.audit_integrity && d.audit_integrity.status) || "verified";
+        liveBridgeState.measurement_state = d.measurement_state || "not-measured";
+        liveBridgeState.integrity = integrity;
+        liveBridgeState.integrityAlert = !!d.integrity_alert;
+        if (d.integrity_alert) {
+          renderLiveBridgeBadge();
+        }
+        if (d.measurement_state === "measured") {
+          renderLiveBridgeBadge();
+          stalePanels[targetPanel] = false;
+          if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
+          badge.setAttribute("data-ut-body", "실시간 운영 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          if (d.data && Array.isArray(d.data.available_scopes)) {
+            applyLiveScopesToSelects(d.data.available_scopes, d.data.ontology_resource_count);
+          }
+          if (targetPanel === "audit") hydrateAuditFromLive(d, false, !!opts.fromPulse);
+          else if (targetPanel === "trace") { lastTraceRenderSig = ""; hydrateTraceFromLive(d, !!opts.fromPulse); }
+          else if (targetPanel === "rca") { lastRcaSvgSig = ""; hydrateRcaFromLive(d, !!opts.fromPulse); }
+          else if (targetPanel === "browser-evidence") hydrateBrowserFromLive(d, !!opts.fromPulse);
+          else if (targetPanel === "conversation-search") hydrateConversationsFromLive(d, !!opts.fromPulse);
+          else if (targetPanel === "reports") { lastReportChartsSig = ""; hydrateReportsFromLive(d, !!opts.fromPulse); }
+        } else if (!opts.fromPulse) {
+          setBadge(badge, "neutral", "실측 대기 · 미측정");
+          badge.setAttribute("data-ut-val", "미측정");
+          badge.setAttribute("data-ut-body", (d.reason || "운영자 서비스 오프라인 또는 미인증") + ": 미측정 항목을 0으로 대체하지 않습니다.");
+          syncStreamingIndicators(false);
+          renderPanelNotMeasured(targetPanel, d.reason || "실측 원천 미연결 (not-measured)");
+        }
+      });
+    }
+
+    function hydrateLiveScopesFromSummary() {
+      if (!isEvidenceLiveMode()) return;
+      clearMockScopesForLive();
+      liveFetchJson("/api/v4/evidence/summary").then(function (res) {
+        if (!isEvidenceLiveMode()) return;
+        if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
+        applyLiveScopesToSelects(res.data.data.available_scopes, res.data.data.ontology_resource_count);
+      });
+    }
+
+    function shimmerActivePanelOnPulse(activePanel) {
+      var badge = document.getElementById("evLiveBridgeBadge");
+      if (badge) shimmerBorder(badge, 950);
+      if (activePanel === "audit") {
+        shimmerBg(document.getElementById("evAuditLeadSummary"), 950);
+        var topAuditRow = document.querySelector("#evAuditTbody tr.aud-row");
+        if (topAuditRow) shimmerBorder(topAuditRow, 1000);
+      } else if (activePanel === "trace") {
+        shimmerBorder(document.getElementById("evTraceModeBadge"), 950);
+        var activeSpanBtn = document.querySelector("#evTraceRows .ev-wf-row.is-active") || document.querySelector("#evTraceRows .ev-wf-row");
+        if (activeSpanBtn) shimmerBg(activeSpanBtn, 950);
+      } else if (activePanel === "rca") {
+        shimmerBorder(document.getElementById("evRcaStatusBadge"), 950);
+        var rcaDonePill = document.getElementById("evRcaStatDone") && document.getElementById("evRcaStatDone").closest(".stat-pill");
+        if (rcaDonePill) shimmerBg(rcaDonePill, 950);
+      } else if (activePanel === "browser-evidence") {
+        shimmerBorder(document.getElementById("evBeBadge"), 950);
+        var bePill = document.getElementById("evBeStatTotal") && document.getElementById("evBeStatTotal").closest(".stat-pill");
+        if (bePill) shimmerBg(bePill, 950);
+      } else if (activePanel === "conversation-search") {
+        shimmerBorder(document.getElementById("evConvBadge"), 950);
+        var topConv = document.querySelector("#evConvList .wb-item.is-active") || document.querySelector("#evConvList .wb-item");
+        if (topConv) shimmerBg(topConv, 950);
+      } else if (activePanel === "reports") {
+        shimmerBorder(document.getElementById("evRepAvailBadge"), 950);
+        var topRepCard = document.querySelector("#evRepScorecards .ev-scorecard") || document.querySelector("#evRepMetrics .ev-report-kpi");
+        if (topRepCard) shimmerBg(topRepCard, 950);
+      }
+    }
+
+    function handleLivePulse(payload) {
+      if (!isEvidenceLiveMode() || !payload || payload.measurement_status !== "measured") return;
+      /* R037: Power-save when tab is backgrounded — defer until tab becomes visible */
+      if (document.hidden) {
+        deferredPulsePending = true;
+        return;
+      }
+      if (typeof payload.tick === "number") {
+        if (payload.tick === lastPulseTick) return;
+        lastPulseTick = payload.tick;
+      }
+      var seq = typeof payload.audit_latest_seq === "number" ? payload.audit_latest_seq : null;
+      var total = typeof payload.audit_total === "number" ? payload.audit_total : null;
+      var latency = typeof payload.db_latency_ms === "number" ? payload.db_latency_ms : null;
+      var delta = typeof payload.delta_audit === "number" ? payload.delta_audit : 0;
+
+      lastPulseMeta.seq = seq;
+      lastPulseMeta.latency = latency;
+      lastPulseMeta.total = total;
+      renderLiveBridgeBadge();
+      var badge = document.getElementById("evLiveBridgeBadge");
+      if (badge && !liveBridgeState.integrityAlert) {
+        var ev = payload.latest_event || {};
+        var evSummary = ev.action_kind ? hzEventSummary(ev) : null;
+        var evNote = evSummary ? ("최근 기록: " + evSummary.title) : "실시간 원장 감시 중";
+        var latNote = latency !== null ? (" · 응답 " + latency + "ms") : "";
+        badge.setAttribute("data-ut-body", "실시간 동기화 중 · 누적 감사 " + (total !== null ? fmtNum(total) + "건" : "—") + latNote + " · " + evNote);
+      }
+
+      var activePanel = activeEvidencePanelId();
+      var totalChanged = false;
+      if (total !== null && activePanel === "audit" && liveHydrationFlags.audit) {
+        var elAll = document.getElementById("evAuditKpiAll");
+        if (elAll) {
+          var v = elAll.querySelector(".aud-kpi-val");
+          var nextTxt = fmtNum(total) + "건";
+          if (v && v.textContent !== nextTxt) {
+            v.textContent = nextTxt;
+            totalChanged = true;
+          }
+          elAll.setAttribute("data-ut-val", nextTxt);
+        }
+      }
+
+      var hasNewAudit = delta > 0 || (seq !== null && lastPulseAuditSeq > 0 && seq > lastPulseAuditSeq);
+      if (seq !== null && seq > lastPulseAuditSeq) {
+        lastPulseAuditSeq = seq;
+      }
+
+      /* R032: Differential refresh ONLY for the currently active panel when sequence actually advanced */
+      if (hasNewAudit) {
+        ["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].forEach(function (pid) {
+          if (pid !== activePanel) stalePanels[pid] = true;
+        });
+        if (badge) shimmerPulse(badge, 1400);
+        var panelSeqChanged = seq === null || lastSyncedSeqByPanel[activePanel] !== seq;
+        if (!panelSeqChanged) return;
+        if (activePanel === "audit" && liveHydrationFlags.audit && !auditLiveMeta.loading) {
+          fetchLiveAudit({ append: false, fromPulse: true });
+          var moreInfo = document.getElementById("evAuditMoreInfo");
+          if (moreInfo) {
+            moreInfo.textContent = "실시간 동기화 · 신규 감사 기록 +" + Math.max(1, delta) + "건 자동 반영됨";
+          }
+        } else if (activePanel === "trace" && liveHydrationFlags.trace) {
+          hydrateEvidencePanel("trace", traceState.id || undefined, { fromPulse: true });
+        } else if (activePanel === "rca" && liveHydrationFlags.rca) {
+          hydrateEvidencePanel("rca", undefined, { fromPulse: true });
+        } else if (activePanel === "browser-evidence" && liveHydrationFlags.browser) {
+          hydrateEvidencePanel("browser-evidence", undefined, { fromPulse: true });
+        } else if (activePanel === "conversation-search" && liveHydrationFlags.conv) {
+          hydrateEvidencePanel("conversation-search", undefined, { fromPulse: true });
+        } else if (activePanel === "reports" && liveHydrationFlags.reports) {
+          hydrateEvidencePanel("reports", undefined, { fromPulse: true });
+        }
+      } else {
+        shimmerActivePanelOnPulse(activePanel);
+        if (totalChanged) {
+          shimmerPulse(document.getElementById("evAuditKpiAll"), 1200);
+        }
+      }
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && deferredPulsePending && isEvidenceLiveMode()) {
+        deferredPulsePending = false;
+        var active = activeEvidencePanelId();
+        hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined, { fromPulse: true });
+      }
+    });
+
+    var pulseBound = false;
+    function bindLivePulseSubscription() {
+      if (pulseBound) return;
+      pulseBound = true;
+      window.addEventListener("fdai:live-pulse", function (ev) {
+        handleLivePulse(ev && ev.detail);
+      });
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+        window.fdaiV4Live.onPulse(handleLivePulse);
+      }
+      var syncBadge = document.getElementById("evLiveBridgeBadge");
+      if (syncBadge && !syncBadge.dataset.syncBound) {
+        syncBadge.dataset.syncBound = "1";
+        function triggerManualSync() {
+          if (!isEvidenceLiveMode()) {
+            showToast("현재 Sample 체험 모드입니다. Live 모드에서 실시간 동기화를 재조회할 수 있습니다.");
+            return;
+          }
+          var active = activeEvidencePanelId();
+          lastHydrateKey = "";
+          hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined);
+          shimmerPulse(syncBadge, 1100);
+          showToast("현재 화면의 실시간 원장 데이터를 다시 조회했습니다.");
+        }
+        syncBadge.addEventListener("click", triggerManualSync);
+        syncBadge.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            triggerManualSync();
+          }
+        });
+      }
+    }
+
+    function activeEvidencePanelId() {
+      if (typeof window.fdaiResolvePanelFromLocation === "function") {
+        var resolved = window.fdaiResolvePanelFromLocation();
+        if (resolved) return resolved;
+      }
+      var hashMatch = location.hash.match(/tab=([a-z0-9-]+)/i);
+      if (hashMatch && hashMatch[1]) return hashMatch[1];
+      var vis = document.querySelector("section.panel-view[data-panel-id]:not([hidden])");
+      if (vis) return vis.getAttribute("data-panel-id") || "audit";
+      return "audit";
+    }
+
+    function hydrateEvidenceLive() {
+      var activePid = activeEvidencePanelId();
+      if (isEvidenceLiveMode()) {
+        if (lastAppliedMode !== "live") {
+          var switchedFromSample = lastAppliedMode === "sample";
+          lastAppliedMode = "live";
+          clearAllPanelsForLive(switchedFromSample);
+        }
+        applyUrlQueryFiltersForPanel(activePid);
+        hydrateEvidencePanel(activePid);
+        /* R040: Defer secondary summary scope fetch until idle unless user landed directly on reports */
+        if (activePid !== "reports") {
+          var deferScopes = function () { hydrateLiveScopesFromSummary(); };
+          if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(deferScopes, { timeout: 600 });
+          } else {
+            setTimeout(deferScopes, 320);
+          }
+        }
+      } else {
+        lastAppliedMode = "sample";
+        hydrateEvidencePanel(activePid);
+        restoreSampleDatasets();
+      }
+    }
+
+    function buildEvidenceChatContextPrompt() {
+      var panel = activeEvidencePanelId();
+      if (panel === "audit") {
+        var rec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; }) || AUDIT_RECORDS[0];
+        if (rec) {
+          return "감사 기록 #" + rec.seq + " (" + rec.title + " · 대상: " + (rec.targetLabel || rec.target || "미지정") + " · 주체: " + rec.actor + " · 상태: " + rec.status + ")의 발생 배경과 후속 확인 사항을 요약해 줘.";
+        }
+        return "현재 운영 이력의 최근 운영 이벤트와 무결성 상태를 요약해 줘.";
+      }
+      if (panel === "trace") {
+        var tr = TRACES[traceState.id] || TRACES[Object.keys(TRACES)[0]];
+        var sp = tr && tr.spans ? (tr.spans[traceState.spanIdx] || tr.spans[0]) : null;
+        if (tr && sp) {
+          return "실행 추적 '" + tr.title + "'의 '" + sp.name + "' 단계(" + sp.actor + " · " + sp.status + ")가 왜 이렇게 처리됐는지 판단 근거를 설명해 줘.";
+        }
+        return "현재 실행 추적 사건의 단계별 흐름과 병목 구간을 설명해 줘.";
+      }
+      if (panel === "rca") {
+        var rc = RCA_CASES[rcaState.caseId] || RCA_CASES[Object.keys(RCA_CASES)[0]];
+        var rn = rc && rc.nodes ? (rc.nodes.find(function (n) { return n.id === rcaState.selectedId; }) || rc.nodes[0]) : null;
+        if (rc && rn) {
+          return "원인 분석 '" + rc.title + "'에서 '" + rn.title + "'(" + rn.role + ")의 핵심 근거와 권장 대응 순서를 정리해 줘.";
+        }
+        return "현재 원인 분석(RCA) 사건의 검증된 원인과 보류 가설 차이를 설명해 줘.";
+      }
+      if (panel === "browser-evidence") {
+        var art = ARTIFACTS.find(function (a) { return a.id === beState.selectedId; }) || ARTIFACTS[0];
+        if (art) {
+          return "웹 수집 기록 '" + art.host + "' (" + art.status + " · 정책 " + art.policy + ")의 보안 검증 결과와 주의할 점을 알려 줘.";
+        }
+        return "격리 브라우저 웹 수집 보관소의 현재 보안 경계 및 3종 지문 검증 상태를 요약해 줘.";
+      }
+      if (panel === "conversation-search") {
+        var cv = CONVERSATIONS.find(function (c) { return c.id === convState.selectedId; }) || CONVERSATIONS[0];
+        if (cv) {
+          return "대화 기록 '" + cv.title + "' (" + cv.channel + " · " + cv.status + ")과 연결된 운영 근거를 요약해 줘.";
+        }
+        return "최근 운영자-에이전트 대화 전달 이력 요약과 주요 근거를 알려 줘.";
+      }
+      if (panel === "reports") {
+        var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
+        if (rep) {
+          return "운영 보고서 '" + rep.title + "' (" + windowLabelKo(repState.win) + " · " + hzShortSub(repState.scope) + ")의 핵심 리스크와 우선 조치 3가지를 요약해 줘.";
+        }
+      }
+      return "감사 · 이력 화면의 현재 주요 운영 이벤트와 주의가 필요한 항목을 요약해 줘.";
+    }
+
+    var _injectingChatCtx = false;
+    function injectEvidenceChatContext(clickedBtn) {
+      if (_injectingChatCtx) return;
+      _injectingChatCtx = true;
+      var promptText = buildEvidenceChatContextPrompt();
+      if (typeof window.fdaiOpenChatWithPrompt === "function") {
+        try {
+          window.fdaiOpenChatWithPrompt(promptText);
+        } finally {
+          _injectingChatCtx = false;
+        }
+        if (clickedBtn && clickedBtn.classList && clickedBtn.classList.contains("cs-btn")) {
+          flashButtonFeedback(clickedBtn, "채팅 연결됨 ✓", 1400);
+        }
+        showToast("현재 선택 항목 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
+        return;
+      }
+      var sidebar = document.getElementById("fdaiChatSidebar");
+      if (sidebar && sidebar.hidden) {
+        var headerChatBtn = document.querySelector(".page-head [data-open-chat-context], [data-chat-toggle]");
+        if (headerChatBtn && headerChatBtn !== clickedBtn) {
+          headerChatBtn.click();
+        }
+      }
+      _injectingChatCtx = false;
+      setTimeout(function () {
+        var input = document.getElementById("chatInput") || document.querySelector("#fdaiChatSidebar textarea");
+        if (!input) return;
+        input.value = promptText;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        try { input.focus(); } catch (_e) {}
+        showToast("현재 선택 항목 컨텍스트를 AI 채팅 입력창에 채웠습니다.");
+      }, 60);
+    }
+
+    var lastObservedPanel = null;
+    window.addEventListener("DOMContentLoaded", function () {
+      var initialPanel = activeEvidencePanelId();
+      lastObservedPanel = initialPanel;
+      restoreEvidenceUiPrefs();
+      applyUrlQueryFiltersForPanel(initialPanel);
+      enhanceEvidenceCodeBlocks(document.getElementById("fdaiMain") || document);
+      bindLivePulseSubscription();
+      hydrateEvidenceLive();
+      var sections = document.querySelectorAll("section.panel-view[data-panel-id]");
+      if (typeof MutationObserver === "function" && sections.length > 0) {
+        var obs = new MutationObserver(function () {
+          var active = activeEvidencePanelId();
+          if (active && active !== lastObservedPanel) {
+            lastObservedPanel = active;
+            applyUrlQueryFiltersForPanel(active);
+            hydrateEvidencePanel(active);
+          }
+        });
+        sections.forEach(function (sec) {
+          obs.observe(sec, { attributes: true, attributeFilter: ["hidden"] });
+        });
+        /* R085: Immediately sync SVG charts/nodes when light <-> dark theme toggles */
+        var themeObs = new MutationObserver(function () {
+          lastTraceRenderSig = "";
+          lastRcaSvgSig = "";
+          lastReportChartsSig = "";
+          var active = activeEvidencePanelId();
+          if (active === "rca" || active === "reports" || active === "trace") {
+            renderPanelById(active);
+          }
+        });
+        themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      }
+      function syncFromBrowserUrl() {
+        var active = activeEvidencePanelId();
+        lastObservedPanel = active;
+        lastAppliedDeepLinkKey = "";
+        deepLinkFallbackTried = {};
+        lastTraceRenderSig = "";
+        lastRcaSvgSig = "";
+        lastReportChartsSig = "";
+        var filtersChanged = applyUrlQueryFiltersForPanel(active);
+        var dlTrace = active === "trace" ? parseDeepLinkItem("trace", getUrlSelectedItem()) : "";
+        var flagKey = active === "browser-evidence" ? "browser" : (active === "conversation-search" ? "conv" : active);
+        var needsServerReload = isEvidenceLiveMode() && (
+          !liveHydrationFlags[flagKey] ||
+          (active === "trace" && dlTrace && dlTrace !== traceState.id) ||
+          (filtersChanged && (active === "audit" || active === "browser-evidence" || active === "conversation-search" || active === "reports"))
+        );
+        if (needsServerReload) {
+          hydrateEvidencePanel(active, dlTrace || undefined);
+        } else {
+          applyDeepLinkForPanel(active);
+        }
+      }
+      window.addEventListener("hashchange", function () {
+        setTimeout(syncFromBrowserUrl, 25);
+      });
+      window.addEventListener("popstate", function () {
+        setTimeout(syncFromBrowserUrl, 25);
+      });
+      window.addEventListener("fdai:urlstatechange", function () {
+        setTimeout(syncFromBrowserUrl, 25);
+      });
+      window.addEventListener("fdai:data-mode-change", function () {
+        lastObservedPanel = null;
+        lastPulseTick = -1;
+        lastHydrateKey = "";
+        lastAppliedMode = null;
+        setTimeout(hydrateEvidenceLive, 60);
+      });
+      var topSubFilter = document.querySelector("[data-sub-filter]");
+      if (topSubFilter) {
+        topSubFilter.addEventListener("change", function (e) {
+          var v = e.target.value || "all";
+          var repScopeEl = document.getElementById("evRepScope");
+          if (repScopeEl && Array.prototype.some.call(repScopeEl.options, function (o) { return o.value === v; })) {
+            repScopeEl.value = v;
+            repState.scope = v;
+            saveEvidenceUiPrefs();
+          }
+          var active = activeEvidencePanelId();
+          if (active === "reports") {
+            if (isEvidenceLiveMode()) hydrateEvidencePanel("reports");
+            else renderReports();
+          } else if (active === "audit") {
+            var scopeQ = (v && v !== "all" && v.indexOf("scope-") !== 0) ? v : "";
+            var auditSearchEl = document.getElementById("evAuditSearch");
+            if (auditSearchEl && (scopeQ || auditState.q)) {
+              auditState.q = scopeQ;
+              auditSearchEl.value = scopeQ;
+              renderAuditList();
+              if (isEvidenceLiveMode()) fetchLiveAudit({ append: false });
+            }
+            showToast("범위 필터를 '" + hzShortSub(v) + "' 기준으로 동기화했습니다.");
+          } else if (active === "rca") {
+            showToast("원인 분석 범위를 '" + hzShortSub(v) + "' 기준으로 확인 중입니다.");
+          }
+        });
+      }
+      document.addEventListener("click", function (e) {
+        if (!e.target || !e.target.closest) return;
+        var chatTriggerBtn = e.target.closest("[data-open-chat-context]");
+        if (chatTriggerBtn) {
+          injectEvidenceChatContext(chatTriggerBtn);
+          return;
+        }
+        if (e.target.closest("[data-data-mode]")) {
+          lastObservedPanel = null;
+          lastPulseTick = -1;
+          lastHydrateKey = "";
+          lastAppliedMode = null;
+          setTimeout(hydrateEvidenceLive, 60);
+        }
+        var tabBtn = e.target.closest("[data-panel-tab], [data-hub-trigger], [data-nav-panel]");
+        if (tabBtn) {
+          var pid = tabBtn.getAttribute("data-panel-tab") || tabBtn.getAttribute("data-hub-trigger") || tabBtn.getAttribute("data-nav-panel");
+          setTimeout(function () {
+            var active = pid || activeEvidencePanelId();
+            lastObservedPanel = active;
+            hydrateEvidencePanel(active);
+          }, 40);
+        }
+      });
+    });
+  })();

@@ -1,0 +1,66 @@
+<section class="panel-view" data-panel-id="rca" data-hub-root="trace" data-panel-title="원인 분석(RCA)" data-panel-summary="시간 선행성 · 리소스 의존 관계 · 관측 근거를 대조해 검증된 원인과 관련 없는 이벤트를 명확히 분리합니다" hidden>
+  <div class="stat-strip" aria-label="원인 분석 핵심 요약">
+    <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 분석 사건 현황" data-drawer-meta="PostgreSQL 실측 조회" data-drawer-facts="상태|실측 조회 중" data-drawer-body="근거가 부족한 가설은 추측해 확정하지 않고 명시적으로 보류합니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">분석 사건</span>
+      <span class="stat-pill-v" id="evRcaStatDone">—</span>
+    </button>
+    <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 근거 충족률" data-drawer-meta="헌법 제3조 상관≠인과 준수" data-drawer-facts="상태|실측 조회 중;상관·인과 분리|100% 적용" data-drawer-body="동시에 발생한 관련 없는 이벤트는 별도 영역으로 분리해 원인으로 오인하지 않습니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">근거 충족률</span>
+      <span class="stat-pill-v" id="evRcaStatRate">—</span>
+    </button>
+    <button type="button" class="stat-pill" data-drawer-title="원인 분석 · 평균 분석 시간" data-drawer-meta="토폴로지·시계열 상관 탐색" data-drawer-facts="상태|실측 조회 중" data-drawer-body="배포 이력, 지표 급변 시점, 리소스 의존 관계를 결합해 인과 사슬을 도출합니다.">
+      <span class="cs-dot" style="background:var(--sig-live)"></span>
+      <span class="stat-pill-k">평균 분석 시간</span>
+      <span class="stat-pill-v" id="evRcaStatTime">—</span>
+    </button>
+  </div>
+
+  <section class="split-2to1" id="evRcaWb" aria-label="원인 분석 인과 사슬 및 3구역 근거 바인더">
+    <div class="surface-card" style="display:grid;gap:12px">
+      <div class="ev-rca-head">
+        <div>
+          <h3 class="card-title" id="evRcaTitle">원인 분석(RCA) 불러오는 중...</h3>
+          <p class="card-desc" id="evRcaSub">각 단계를 누르면 검증된 인과 근거가 아래에 표시됩니다.</p>
+        </div>
+        <div class="toolbar-inline">
+          <select class="cs-select" id="evRcaCaseSelect" aria-label="원인 분석 사건 선택" style="height:32px;font-size:12.5px">
+            <option value="">원인 분석 사건 불러오는 중...</option>
+          </select>
+          <span class="cs-badge tone-neutral" id="evRcaStatusBadge"><span class="cs-dot"></span>실측 조회 중</span>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyLink" data-ut-title="원인 분석 고유 링크 복사" data-ut-body="현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
+        </div>
+      </div>
+
+      <div id="evRcaSvgWrap"></div>
+
+      <div class="ev-rca-node-detail" id="evRcaNodeDetail" aria-live="polite"></div>
+
+      <div class="ev-excluded-panel" id="evRcaExcludedBox">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <span class="insp-title">관련 없는 이벤트 (동시 발생했으나 인과 관계 없음)</span>
+          <span class="cs-status-inline tone-neutral"><span class="cs-dot" style="background:var(--cs-hairline)"></span>상관관계 ≠ 인과관계</span>
+        </div>
+        <div class="ev-excluded-grid" id="evRcaExcludedGrid"></div>
+      </div>
+    </div>
+
+    <aside class="surface-card cs-sticky-inspector" aria-label="원인 분석 3구역 근거 바인더">
+      <div class="cs-subpanel">
+        <div class="insp-title">1. 근거 인용</div>
+        <div id="evRcaCitations" style="display:grid;gap:6px"></div>
+      </div>
+      <div class="cs-subpanel">
+        <div class="insp-title">2. 권장 다음 행동</div>
+        <p class="ev-glossary-note" id="evRcaActionNote"></p>
+        <div id="evRcaActions" style="display:grid;gap:6px"></div>
+      </div>
+      <div class="cs-subpanel">
+        <div class="insp-title">3. 근거 부족 보류 가설</div>
+        <div class="ev-unavail-box" id="evRcaAbstained"></div>
+      </div>
+    </aside>
+  </section>
+</section>

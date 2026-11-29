@@ -1,0 +1,1196 @@
+    /* deferred via registerPanelRenderer("processes") (Wave 4 R040) */
+
+    /* ---------------- 13. SCHEDULER-RUNS TIMELINE ---------------- */
+    const SCHED_LANES = [
+      { task: "inventory-reconciliation", slots: [
+        { id: "run-9036", t: "14:00", st: "발행됨", tone: "live", ms: "1,120ms", err: "-" },
+        { id: "run-9038", t: "16:00", st: "발행됨", tone: "live", ms: "1,080ms", err: "-" },
+        { id: "run-9040", t: "18:00", st: "발행됨", tone: "live", ms: "1,240ms", err: "-" },
+        { id: "run-9041", t: "19:00", st: "발행됨", tone: "live", ms: "1,210ms", err: "-" },
+        { id: "run-9043", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+        { id: "run-9045", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+      ]},
+      { task: "local-analyzer", slots: [
+        { id: "run-8810", t: "14:00", st: "발행됨", tone: "live", ms: "2,410ms", err: "-" },
+        { id: "run-8812", t: "16:00", st: "지연", tone: "sre", ms: "6,820ms", err: "slow_source" },
+        { id: "run-8814", t: "18:00", st: "발행됨", tone: "live", ms: "2,190ms", err: "-" },
+        { id: "run-8815", t: "19:00", st: "발행됨", tone: "live", ms: "2,050ms", err: "-" },
+        { id: "run-8817", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+        { id: "run-8819", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+      ]},
+      { task: "observation-campaign", slots: [
+        { id: "run-7701", t: "14:00", st: "발행됨", tone: "live", ms: "940ms", err: "-" },
+        { id: "run-7702", t: "16:00", st: "실패", tone: "sec", ms: "8,400ms", err: "timeout" },
+        { id: "run-7703", t: "18:00", st: "발행됨", tone: "live", ms: "910ms", err: "-" },
+        { id: "run-7704", t: "19:00", st: "발행됨", tone: "live", ms: "890ms", err: "-" },
+        { id: "run-7705", t: "20:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+        { id: "run-7706", t: "21:00", st: "예정", tone: "neutral", ms: "-", err: "-", future: true },
+      ]},
+    ];
+    let selectedSched = { task: "inventory-reconciliation", slot: SCHED_LANES[0].slots[3] };
+    let lastSchedSig = "";
+    function renderScheduler() {
+      const body = document.getElementById("schedTimelineBody");
+      const insp = document.getElementById("schedInspectorPane");
+      const filter = document.getElementById("schedTaskFilter")?.value || "all";
+      if (!body || !insp) return;
+      const lanes = SCHED_LANES.filter((l) => filter === "all" || l.task === filter);
+      const nextSig = `${filter}|${selectedSched.slot?.id || ""}|${lanes.map((l) => `${l.task}:${(l.slots || []).map((s) => `${s.id}:${s.st}`).join(",")}`).join(";")}`;
+      if (nextSig === lastSchedSig && body.childElementCount > 0) return;
+      lastSchedSig = nextSig;
+      if (!lanes.length) {
+        body.replaceChildren(mkEmptyBox("정기 실행 이력 없음 (미측정 또는 0건)", "PostgreSQL 스케줄러·인벤토리·비용 분석 실행 기록이 없습니다."));
+        replaceInspectorBody(insp, mkEmptyBox("선택된 실행 시도 없음", "실행 기록이 수집되면 시도별 시각, 규모, 오류 상세가 표시됩니다."));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      const nowH = new Date().getHours();
+      const axisTicks = [-12, -9, -6, -3, 0].map((dh) => {
+        const h = ((nowH + dh) % 24 + 24) % 24;
+        return dh === 0 ? `현재 (${String(h).padStart(2, "0")}:00 KST)` : `${String(h).padStart(2, "0")}:00`;
+      });
+      frag.appendChild(
+        domEl(
+          "div",
+          { className: "ops-sched-axis" },
+          ...axisTicks.map((t) => domEl("span", { text: t })),
+          domEl(
+            "span",
+            { className: "ops-sched-legend" },
+            domEl("span", { text: "✓ 정상" }),
+            domEl("span", { text: "▲ 지연·주의" }),
+            domEl("span", { text: "× 실패" }),
+            domEl("span", { text: "○ 예정" })
+          )
+        )
+      );
+      lanes.forEach((l) => {
+        const laneLabel = l.humanTask || humanizeWorkflowSlug(l.task);
+        const slotCount = (l.slots || []).length;
+        const slotsWrap = domEl("div", {
+          className: "ops-timeline-slots",
+          style: slotCount <= 2
+            ? `grid-template-columns:repeat(${Math.max(1, slotCount)},minmax(92px,156px))`
+            : `grid-template-columns:repeat(${Math.min(6, slotCount)},minmax(0,1fr))`,
+        });
+        (l.slots || []).forEach((s) => {
+          const st = safeTone(s.tone);
+          const sym = st === "live" ? "✓" : st === "sec" ? "×" : st === "sre" ? "▲" : "○";
+          slotsWrap.appendChild(
+            domEl("button", {
+              type: "button",
+              className: `ops-slot-pill ${s.future ? "is-future" : ""} ${selectedSched.slot && selectedSched.slot.id === s.id ? "is-active" : ""}`,
+              text: `${s.t} ${sym}`,
+              attrs: {
+                "data-sched-task": l.task,
+                "data-sched-id": s.id,
+                "data-ut-title": `${laneLabel} · ${s.st}`,
+                "data-ut-val": `${s.st} (${s.ms})`,
+                "data-ut-meta": `실행 ${s.t} · 오류 ${s.err}`,
+                "data-ut-tone": st,
+              },
+              on: {
+                click: (e) => {
+                  selectedSched = { task: l.task, humanTask: laneLabel, slot: s };
+                  clearDeepLinkNotFound("scheduler-runs");
+                  reflectSelectedItemUrl(s.id);
+                  renderScheduler();
+                  openInlineInspectorPane(insp, e.currentTarget);
+                },
+              },
+            })
+          );
+        });
+        frag.appendChild(domEl("div", { className: "ops-timeline-lane" }, domEl("strong", { text: laneLabel }), slotsWrap));
+      });
+      body.replaceChildren(frag);
+      const s = selectedSched.slot || (lanes[0] && lanes[0].slots && lanes[0].slots[0]);
+      if (!s) {
+        replaceInspectorBody(insp, mkEmptyBox("선택된 실행 시도 없음", "타임라인 슬롯을 선택하세요."));
+        return;
+      }
+      const selTaskKo = selectedSched.humanTask || humanizeWorkflowSlug(selectedSched.task);
+      replaceInspectorBody(
+        insp,
+        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc", text: `실행 시각 ${s.t} · 상태 ${s.st}` })), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
+        mkSummaryCard(`${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 규모: ${s.ms}.`),
+        mkKvGrid([
+          ["실행 시각", s.t],
+          ["완료 소요 / 규모", s.ms],
+          ["오류 상태", s.err === "-" ? "오류 없음" : s.err],
+          ["원장 저장소", "영구 (Durable)"],
+        ]),
+        mkTechDetails([
+          ["실행 ID", s.rawId || s.id],
+          ["작업 키", selectedSched.task],
+          ["오류 코드", s.err],
+        ])
+      );
+    }
+    document.getElementById("schedTaskFilter")?.addEventListener("change", renderScheduler);
+    /* deferred via registerPanelRenderer("scheduler-runs") (Wave 4 R040) */
+
+    /* ---------------- 14. BACKGROUND-TASKS ---------------- */
+    const BG_TASKS = [
+      { id: "bg-204", summary: "prod-aks-02 6시간 OOMKill 패턴 심층 조사", agent: "Mimir", tone: "sre", status: "진행 중", step: "3 / 4 분석", time: "19:40:10" },
+      { id: "bg-203", summary: "orders-api 의존성 CVE 영향 경로 집계", agent: "Forseti", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "19:18:45" },
+      { id: "bg-201", summary: "주간 유휴 디스크 비용 리포트 생성", agent: "Njord", tone: "live", status: "완료됨", step: "4 / 4 완료", time: "18:50:00" },
+    ];
+    function renderBgTasks() {
+      const tbody = document.getElementById("bgTaskTableBody");
+      if (!tbody) return;
+      if (!BG_TASKS.length) {
+        tbody.replaceChildren(
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: "수집된 백그라운드 조사 작업이 없습니다 (0건). 우측 폼에서 조회 전용 작업을 등록할 수 있습니다." }))
+        );
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      BG_TASKS.forEach((t) => {
+        frag.appendChild(
+          domEl(
+            "tr",
+            {
+              style: "cursor:pointer",
+              attrs: { "data-bg-id": t.id },
+              on: {
+                click: () => {
+                  clearDeepLinkNotFound("background-tasks");
+                  openDetailDrawer(
+                    t.summary,
+                    `담당 ${hActor(t.agent)} · 갱신 ${t.time}`,
+                    [["담당 에이전트", hActor(t.agent)], ["상태", t.status], ["진행 단계", t.step], ["권한 경계", "조회 전용 (변경 없음)"]],
+                    `${hActor(t.agent)}가 수행한 비동기 조회 전용 작업입니다. 클라우드 리소스 변경 없이 원인 분석·수집 결과만 기록합니다.`,
+                    {
+                      itemId: t.id,
+                      badgeText: t.status,
+                      badgeTone: t.tone,
+                      techFacts: [["작업 ID", t.id], ["갱신 시각", t.time]],
+                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.id) }],
+                    }
+                  );
+                },
+              },
+            },
+            domEl("td", null, domEl("div", { className: "cell-strong", text: t.summary }), domEl("div", { className: "ops-muted", text: t.humanSub || "비동기 조회 전용 작업" })),
+            domEl("td", { text: hActor(t.agent) }),
+            domEl("td", null, mkBadge(t.tone, t.status, true)),
+            domEl("td", { className: "ops-mono", text: t.step }),
+            domEl("td", { className: "ops-mono", text: t.time })
+          )
+        );
+      });
+      tbody.replaceChildren(frag);
+    }
+    document.getElementById("bgCreateForm")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const prEl = document.getElementById("bgPromptInput");
+      const rsEl = document.getElementById("bgResourceInput");
+      const fbEl = document.getElementById("bgFormFeedback");
+      const pr = (prEl?.value || "").trim();
+      const rs = (rsEl?.value || "").trim();
+      if (!pr || !rs) {
+        const msg = !pr && !rs
+          ? "조사 질의와 대상 리소스를 입력한 뒤 조회 전용 조사 작업을 등록해 주세요."
+          : (!pr ? "조사 질의를 입력해 주세요." : "대상 리소스를 입력해 주세요.");
+        if (fbEl) {
+          fbEl.textContent = msg;
+          fbEl.hidden = false;
+        }
+        (!pr ? prEl : rsEl)?.focus();
+        showToast(msg);
+        return;
+      }
+      if (!openChatWithPrompt(`대상 ${rs}: ${pr}. 조회 전용 조사 요청 초안을 검토해 줘. 백그라운드 작업 등록이나 리소스 변경은 하지 마.`)) return;
+      if (fbEl) {
+        fbEl.textContent = "조사 요청 초안을 채팅에서 검토하세요. 실제 백그라운드 작업 등록·실행은 수행하지 않았습니다.";
+        fbEl.hidden = false;
+      }
+      showToast("조사 요청 초안을 준비했습니다. 작업 큐 등록이나 실제 실행은 수행하지 않았습니다.");
+    });
+    /* deferred via registerPanelRenderer("background-tasks") (Wave 4 R040) */
+
+    /* ---------------- 15. SCHEDULED-CONTINUATIONS ---------------- */
+    const CONTINUATIONS = [
+      { id: "cont-881", task: "kr-central-redis 효과 재검증", scope: "prod-core-kr · console:sess-882", state: "active", tone: "live", label: "예약 활성", exp: "오늘 20:15", digest: "sha256:4a9c8f12e0b4" },
+      { id: "cont-879", task: "pg-orders-kr 승인 후 추이 점검", scope: "prod-core-kr · teams:ops-kr", state: "active", tone: "human", label: "승인 대기 연계", exp: "오늘 20:30", digest: "sha256:9f31d204a7c8" },
+      { id: "cont-876", task: "kv-prod-kr ACL 회수 재확인", scope: "sec-shared-hub · console:sess-874", state: "active", tone: "sre", label: "예약 활성", exp: "오늘 21:00", digest: "sha256:7c22e918b5f1" },
+      { id: "cont-862", task: "aks-batch-pool 야간 점검", scope: "prod-data-platform · scheduler", state: "expired", tone: "neutral", label: "만료 회수됨", exp: "어제 23:00", digest: "sha256:1b84a630d2e9" },
+    ];
+    let contState = "all";
+    function syncContinuationCounts() {
+      const total = CONTINUATIONS.length;
+      const activeCnt = CONTINUATIONS.filter((c) => c.state === "active").length;
+      const expiredCnt = CONTINUATIONS.filter((c) => c.state !== "active").length;
+      const labels = {
+        all: `전체 (${total})`,
+        active: `예약 활성 (${activeCnt})`,
+        expired: `만료 회수 (${expiredCnt})`,
+      };
+      document.querySelectorAll("[data-cont-state]").forEach((btn) => {
+        const k = btn.getAttribute("data-cont-state") || "all";
+        if (labels[k]) btn.textContent = labels[k];
+        const on = k === contState;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    }
+    function renderContinuations() {
+      syncContinuationCounts();
+      const tbody = document.getElementById("contTableBody");
+      if (!tbody) return;
+      const rows = CONTINUATIONS.filter((c) => contState === "all" || c.state === contState);
+      const sumEl = document.getElementById("contFilterSummary");
+      if (sumEl) {
+        const stLbl = contState === "all" ? "전체" : (contState === "active" ? "예약 활성" : "만료 회수");
+        sumEl.textContent = `표시 ${rows.length} / 전체 ${CONTINUATIONS.length}건 · 상태 필터: ${stLbl} (만료 시 자동 회수)`;
+      }
+      if (!rows.length) {
+        const msg = !CONTINUATIONS.length && isLiveDataMode()
+          ? "수집된 예약 후속 점검 항목이 없습니다 (0건)."
+          : "선택한 상태의 예약 후속 점검 항목이 없습니다.";
+        tbody.replaceChildren(
+          domEl("tr", null, domEl("td", { attrs: { colspan: "6" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: msg }))
+        );
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      rows.forEach((c) => {
+        frag.appendChild(
+          domEl(
+            "tr",
+            { attrs: { "data-cont-id": c.id } },
+            domEl("td", null, domEl("div", { className: "cell-strong", text: c.humanTask || c.task }), domEl("div", { className: "ops-muted ops-mono", text: c.id })),
+            domEl("td", { text: c.scope }),
+            domEl("td", null, mkBadge(c.tone, c.label, true)),
+            domEl("td", { className: "ops-mono", text: c.exp }),
+            domEl("td", { className: "ops-mono", text: c.digest, attrs: { title: c.rawDigest || c.digest } }),
+            domEl("td", null, domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              text: "상세",
+              on: {
+                click: () => {
+                  clearDeepLinkNotFound("scheduled-continuations");
+                  openDetailDrawer(
+                    c.humanTask || c.task,
+                    `상태: ${c.label} · 만료 예정: ${c.exp}`,
+                    [["관측 범위 · 원점", c.scope], ["예약 상태", c.label], ["만료 예정", c.exp], ["만료 정책", "만료 시각 경과 시 자동 회수"]],
+                    "승인된 조치의 효과가 유지되는지 독립 관측으로 재검증하는 예약 후속 점검 앵커입니다.",
+                    {
+                      itemId: c.id,
+                      badgeText: c.label,
+                      badgeTone: c.tone,
+                      techFacts: [["앵커 ID", c.id], ["결과 다이제스트", c.rawDigest || c.digest]],
+                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", c.id) }],
+                    }
+                  );
+                },
+              },
+            }))
+          )
+        );
+      });
+      tbody.replaceChildren(frag);
+    }
+    let contFilterSeq = 0;
+    document.querySelectorAll("[data-cont-state]").forEach((b) => b.addEventListener("click", () => {
+      contState = b.getAttribute("data-cont-state") || "all";
+      contFilterSeq += 1;
+      renderContinuations();
+      const sumEl = document.getElementById("contFilterSummary");
+      if (sumEl) sumEl.setAttribute("data-filter-seq", String(contFilterSeq));
+      const cnt = CONTINUATIONS.filter((c) => contState === "all" || c.state === contState).length;
+      showToast(`후속 점검 필터 적용: ${b.textContent || contState} (${cnt}건)`);
+    }));
+    /* deferred via registerPanelRenderer("scheduled-continuations") (Wave 4 R040) */
+
+    /* ---------------- 16. PROVISION (3 PATHS + 3 EVIDENCE TABS) ---------------- */
+    const PROV_PATHS = {
+      hub: { title: "Hub 서명 이미지 · 7단계 배포 재생 현황", desc: "hub.msfdai.com 공개키 신뢰 및 다이제스트 고정 이미지로 배포합니다. 실패 시 임의로 소스 빌드로 우회하지 않습니다." },
+      source: { title: "로컬 소스 빌드 (--source) · 7단계 배포 현황", desc: "로컬 체크아웃에서 Hub 없이 직접 컨테이너를 빌드합니다. 기본 30일 Trial이며 업스트림 서명 키 선택 시 전체 권한이 활성화됩니다." },
+      offline: { title: "서명 오프라인 패키지 · 7단계 배포 현황", desc: "폐쇄망 내부 저장소로 반입한 서명 패키지의 체크섬 검증 후 배포합니다." },
+    };
+    const PROV_TAB_DEFAULTS = {
+      stages: [
+        { id: "stage-1", label: "1. 서명 및 다이제스트 무결성 검증", detail: "공개키 서명 및 고정 다이제스트 일치 확인", tone: "live", badge: "완료 · 19:10" },
+        { id: "stage-2", label: "2. 상태 저장소 및 네트워크 사전 점검", detail: "PostgreSQL 접근 및 비공개 네트워크 사전 검증", tone: "live", badge: "완료 · 19:11" },
+        { id: "stage-3", label: "3. PostgreSQL 스키마 마이그레이션", detail: "원장·인벤토리·승인 스키마 적용 완료", tone: "live", badge: "완료 · 19:12" },
+        { id: "stage-4", label: "4. 코어 제어 평면 기동", detail: "제어 루프 및 15 에이전트 판테온 준비됨", tone: "live", badge: "완료 · 19:14" },
+        { id: "stage-5", label: "5. 관측 수집기 및 인벤토리 초기 동기화", detail: "리소스 스냅샷 및 텔레메트리 스트림 연결 중", tone: "sre", badge: "진행 중 (68%)" },
+        { id: "stage-6", label: "6. 운영자 서비스 인증·헬스 검증", detail: "Entra ID RS256 및 /readyz 상태 대기", tone: "neutral", badge: "대기" },
+        { id: "stage-7", label: "7. 콘솔 HTTPS 주소 게시 및 완료", detail: "최종 엔드포인트 게시 대기", tone: "neutral", badge: "대기" },
+      ],
+      readiness: [
+        { id: "ready-1", label: "Entra ID RS256 인증 검증", tone: "live", badge: "통과" },
+        { id: "ready-2", label: "PostgreSQL 격리 역할 (fdai_core)", tone: "live", badge: "통과" },
+        { id: "ready-3", label: "이벤트 버스 (Redpanda) 연결", tone: "live", badge: "통과" },
+        { id: "ready-4", label: "관측 수집기 초기 스냅샷", tone: "sre", badge: "동기화 중" },
+      ],
+      resources: [
+        { id: "res-1", label: "ca-fdai-operator-prod", icon: "/azure-icons/container-apps.svg", tone: "live", badge: "실행 중" },
+        { id: "res-2", label: "pg-fdai-state-prod", icon: "/azure-icons/postgresql.svg", tone: "live", badge: "준비됨" },
+        { id: "res-3", label: "kv-fdai-secrets-prod", icon: "/azure-icons/key-vault.svg", tone: "live", badge: "준비됨" },
+        { id: "res-4", label: "id-fdai-observer-prod", icon: "/azure-icons/managed-identity.svg", tone: "live", badge: "바인딩됨" },
+      ],
+    };
+    const PROV_TAB_ROWS = { stages: null, readiness: null, resources: null };
+    let provTab = "stages";
+    let provStageStep = 0;
+    function renderProvisionTab() {
+      const el = document.getElementById("provTabBody");
+      const statusEl = document.getElementById("provStageStatus");
+      if (!el) return;
+      const customRows = Array.isArray(PROV_TAB_ROWS[provTab])
+        ? PROV_TAB_ROWS[provTab]
+        : (!isLiveDataMode() ? (PROV_TAB_DEFAULTS[provTab] || []) : null);
+      if (Array.isArray(customRows)) {
+        if (!customRows.length) {
+          el.replaceChildren(mkEmptyBox("수집된 배포 근거 없음 (미측정)", "PostgreSQL에서 해당 배포 근거 항목이 아직 수집되지 않았습니다."));
+        } else {
+          const frag = document.createDocumentFragment();
+          if (provTab === "stages" && customRows.length > 0) {
+            const doneCnt = customRows.filter((r) => r.tone === "live").length;
+            const pct = Math.round((doneCnt / customRows.length) * 100);
+            frag.appendChild(
+              domEl(
+                "div",
+                { className: "ops-prov-progress" },
+                domEl(
+                  "div",
+                  { className: "ops-prov-progress-head" },
+                  domEl("span", { text: `배포 파이프라인 진행률 (${doneCnt} / ${customRows.length}단계 확인)` }),
+                  domEl("strong", { className: "ops-mono", text: `${pct}%` })
+                ),
+                domEl("div", { className: "ops-meter-track" }, domEl("div", { className: "ops-meter-fill", style: `width:${pct}%` }))
+              )
+            );
+          }
+          customRows.forEach((r, idx) => {
+            const rowId = r.id || `${provTab}-${idx + 1}`;
+            if (r.detail) {
+              const st = safeTone(r.tone || "neutral");
+              const sym = st === "live" ? "✓" : st === "sre" ? "●" : st === "sec" ? "×" : "○";
+              const copyEl = domEl(
+                "div",
+                { className: "ops-prov-stage-copy" },
+                domEl("strong", { text: `${sym} ${r.label}` }),
+                domEl("span", { text: r.detail })
+              );
+              frag.appendChild(
+                domEl(
+                  "div",
+                  {
+                    className: "ops-prov-stage-row",
+                    attrs: {
+                      role: "button",
+                      tabindex: "0",
+                      "data-prov-row-id": rowId,
+                      "data-ut-title": r.label,
+                      "data-ut-val": `${sym} ${r.badge || "대기"}`,
+                      "data-ut-meta": r.detail,
+                      "data-ut-tone": st,
+                    },
+                    on: {
+                      click: () => {
+                        provStageStep = idx;
+                        clearDeepLinkNotFound("provision");
+                        reflectSelectedItemUrl(rowId);
+                        renderProvisionTab();
+                      },
+                      keydown: (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.currentTarget.click();
+                        }
+                      },
+                    },
+                  },
+                  copyEl,
+                  mkStatusInline(st, r.badge || "—", true)
+                )
+              );
+              return;
+            }
+            const left = r.icon
+              ? domEl("span", { className: "ops-inline-flex" }, mkIcon(r.icon, "ops-ico-sm"), domEl("span", { className: r.mono ? "ops-mono" : "", text: r.label }))
+              : domEl("span", { className: r.mono ? "ops-mono" : "", text: r.label });
+            frag.appendChild(domEl("div", {
+              className: "insp-kv",
+              style: "cursor:pointer",
+              attrs: { "data-prov-row-id": rowId },
+              on: {
+                click: () => {
+                  clearDeepLinkNotFound("provision");
+                  reflectSelectedItemUrl(rowId);
+                },
+              },
+            }, left, mkStatusInline(r.tone || "neutral", r.badge || "—", true)));
+          });
+          el.replaceChildren(frag);
+        }
+      } else {
+        el.replaceChildren(mkEmptyBox("수집된 배포 근거 없음 (미측정)", "해당 배포 근거 탭에 기록된 항목이 없습니다."));
+      }
+      const rows = Array.from(el.querySelectorAll(".ops-prov-stage-row, .insp-kv"));
+      const total = rows.length;
+      if (provTab === "stages" && total > 0) {
+        const idx = provStageStep % total;
+        rows.forEach((row, i) => {
+          row.style.background = i === idx ? "var(--cs-bg)" : "";
+          row.style.borderRadius = i === idx ? "var(--cs-radius-sm)" : "";
+          row.setAttribute("data-stage-focused", String(i === idx));
+        });
+        el.setAttribute("data-active-step", String(idx + 1));
+        if (statusEl) {
+          statusEl.className = "cs-badge tone-live";
+          statusEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`단계 ${idx + 1} / ${total}`));
+        }
+      } else if (statusEl) {
+        const tabName = provTab === "stages"
+          ? "단계 근거 미측정"
+          : provTab === "readiness"
+            ? (total > 0 ? `준비 프로브 ${total}건` : "준비 프로브 미측정")
+            : (total > 0 ? `스냅샷/리소스 ${total}건` : "생성 리소스 미측정");
+        statusEl.className = `cs-badge tone-${total > 0 ? "live" : "neutral"}`;
+        statusEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(tabName));
+      }
+    }
+    document.querySelectorAll("[data-prov-path]").forEach((b) => b.addEventListener("click", () => {
+      const k = b.getAttribute("data-prov-path") || "hub";
+      document.querySelectorAll("[data-prov-path]").forEach((x) => { const on = x === b; x.classList.toggle("is-selected", on); x.setAttribute("aria-checked", String(on)); });
+      const meta = PROV_PATHS[k];
+      if (meta) {
+        const t = document.getElementById("provPathTitle");
+        const d = document.getElementById("provPathDesc");
+        if (t) t.textContent = meta.title;
+        if (d) d.textContent = meta.desc;
+      }
+      showToast(`배포 경로 선택: ${meta ? meta.title : k}`);
+    }));
+    document.querySelectorAll("[data-prov-tab]").forEach((b) => b.addEventListener("click", () => {
+      const nextTab = b.getAttribute("data-prov-tab") || "stages";
+      if (nextTab === "stages" && provTab === "stages") {
+        provStageStep += 1;
+      } else {
+        provTab = nextTab;
+        if (nextTab === "stages") provStageStep = 0;
+      }
+      document.querySelectorAll("[data-prov-tab]").forEach((x) => { const on = x === b; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
+      renderProvisionTab();
+      const statusTxt = document.getElementById("provStageStatus")?.textContent || nextTab;
+      showToast(`배포 근거 전환: ${statusTxt}`);
+    }));
+    /* deferred via registerPanelRenderer("provision") (Wave 4 R040) */
+
+    /* ---------------- 17. ONBOARDING INTERACTIVE CHECKLIST ---------------- */
+    const ONB_ITEMS = [
+      { id: "onb-1", done: true, title: "Azure 구독 읽기 전용(Reader) 연결", detail: "prod-core-kr, prod-data-platform, sec-shared-hub 3개 구독 확인", link: null },
+      { id: "onb-2", done: true, title: "모의 실행 (Shadow) 기본 안전 모드 잠금", detail: "신규 자동화 규칙은 승인 심사 전까지 실제 리소스를 변경하지 않음", link: null },
+      { id: "onb-3", done: true, title: "Console Web · Teams 알림 채널 테스트 통과", detail: "최근 테스트 전송 240ms 정상 도달", link: null },
+      { id: "onb-4", done: true, title: "관리 ID (id-fdai-observer) 생성 확인", detail: "Managed Identity 바인딩 완료", link: null },
+      { id: "onb-5", done: false, title: "Log Analytics 워크스페이스 연결 (누락 리소스 1개)", detail: "log-analytics-workspace-prod-kr 진단 설정 연결 필요", link: "provision" },
+      { id: "onb-6", done: false, title: "Monitoring Reader RBAC 역할 할당 (누락 역할 1건)", detail: "id-fdai-observer → sub/prod-core-kr 읽기 권한 부여 필요", link: "iam" },
+    ];
+    function renderOnboarding() {
+      const box = document.getElementById("onbChecklist");
+      if (!box) return;
+      const doneCnt = ONB_ITEMS.filter((i) => i.done).length;
+      const hasItems = ONB_ITEMS.length > 0;
+      const pct = hasItems ? Math.round((doneCnt / ONB_ITEMS.length) * 100) : 0;
+      const fill = document.getElementById("onbProgressFill");
+      const track = document.getElementById("onbProgressTrack");
+      const badge = document.getElementById("onbStatusBadge");
+      const pTxt = document.getElementById("onbPercentText");
+      if (fill) fill.style.width = `${pct}%`;
+      if (track) track.setAttribute("aria-valuenow", String(pct));
+      if (pTxt) pTxt.textContent = hasItems ? `${pct}% (${doneCnt} / ${ONB_ITEMS.length})` : "미측정";
+      if (badge) {
+        const tone = !hasItems ? "neutral" : (doneCnt === ONB_ITEMS.length ? "live" : "sre");
+        const txt = !hasItems ? "미측정 · 수집 대기" : `${doneCnt === ONB_ITEMS.length ? "준비 완료" : "보완 필요"} · ${doneCnt} / ${ONB_ITEMS.length} 완료`;
+        badge.className = `cs-badge tone-${tone}`;
+        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(txt));
+      }
+      if (!hasItems) {
+        box.replaceChildren(mkEmptyBox("초기 설정 상태 없음 (미측정)", "초기 설정 원장 데이터가 아직 수집되지 않았습니다."));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      ONB_ITEMS.forEach((it) => {
+        const cb = domEl("input", {
+          type: "checkbox",
+          attrs: { "data-onb-id": it.id },
+          on: { change: () => { it.done = cb.checked; renderOnboarding(); } },
+        });
+        cb.checked = Boolean(it.done);
+        const actions = [mkStatusInline(it.done ? "live" : "sre", it.done ? "완료" : "보완 필요", true)];
+        if (it.link === "iam") {
+          actions.push(domEl("a", { className: "cs-btn cs-btn-sm", href: "/settings/iam", text: "IAM 요청 →" }));
+        } else if (it.link === "provision") {
+          actions.push(domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "배포 관리 →",
+            on: { click: () => { if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("provision"); else location.hash = "tab=provision"; } },
+          }));
+        }
+        frag.appendChild(
+          domEl(
+            "div",
+            {
+              className: "ops-check-row",
+              attrs: { "data-onb-row": it.id },
+              on: {
+                click: (ev) => {
+                  if (ev.target instanceof Element && ev.target.closest("a, button, input")) return;
+                  clearDeepLinkNotFound("onboarding");
+                  reflectSelectedItemUrl(it.id);
+                },
+              },
+            },
+            domEl("label", { className: "ops-check-label" }, cb, domEl("div", null, domEl("strong", { text: it.title }), domEl("div", { className: "ops-muted", text: it.detail }))),
+            domEl("div", { className: "toolbar-inline" }, ...actions)
+          )
+        );
+      });
+      box.replaceChildren(frag);
+    }
+    /* deferred via registerPanelRenderer("onboarding") (Wave 4 R040) */
+
+    /* ---------------- 18. PURE-RUST V4 LIVE API, DB HYDRATION & SSE BRIDGE ---------------- */
+    const PANEL_API_MAP = {
+      live: "/api/v4/operations/live",
+      gpu: "/api/v4/operations/gpu",
+      incidents: "/api/v4/operations/incidents",
+      "code-security": "/api/v4/operations/security",
+      "vulnerability-risk": "/api/v4/operations/security",
+      "configuration-baselines": "/api/v4/operations/baselines",
+      "hil-queue": "/api/v4/operations/hil-queue",
+      "alert-quality": "/api/v4/operations/alert-quality",
+      "detection-readiness": "/api/v4/operations/detection-readiness",
+      "conversation-delivery": "/api/v4/operations/conversation-delivery",
+      "workflow-apps": "/api/v4/operations/workflow-apps",
+      "automation-blueprints": "/api/v4/operations/automation-blueprints",
+      processes: "/api/v4/operations/processes",
+      "scheduler-runs": "/api/v4/operations/scheduler-runs",
+      "background-tasks": "/api/v4/operations/background-tasks",
+      "scheduled-continuations": "/api/v4/operations/scheduled-continuations",
+      provision: "/api/v4/operations/provision",
+      "change-requests": "/api/v4/changes/requests",
+      "change-calendar": "/api/v4/changes/calendar",
+      onboarding: "/api/v4/operations/onboarding",
+    };
+
+    const SAMPLE_SNAPSHOT = {
+      liveTiles: JSON.parse(JSON.stringify(LIVE_TILES)),
+      gpuNodes: JSON.parse(JSON.stringify(GPU_NODES)),
+      incidents: JSON.parse(JSON.stringify(INCIDENTS)),
+      hilItems: JSON.parse(JSON.stringify(HIL_ITEMS)),
+      csIssues: JSON.parse(JSON.stringify(CS_ISSUES)),
+      vrItems: JSON.parse(JSON.stringify(VR_ITEMS)),
+      baselines: JSON.parse(JSON.stringify(BASELINES)),
+      detRows: JSON.parse(JSON.stringify(DET_ROWS)),
+      delivRows: JSON.parse(JSON.stringify(DELIV_ROWS)),
+      wfCards: JSON.parse(JSON.stringify(WF_CARDS)),
+      blueprints: JSON.parse(JSON.stringify(BLUEPRINTS)),
+      processes: JSON.parse(JSON.stringify(PROCESSES)),
+      schedLanes: JSON.parse(JSON.stringify(SCHED_LANES)),
+      bgTasks: JSON.parse(JSON.stringify(BG_TASKS)),
+      continuations: JSON.parse(JSON.stringify(CONTINUATIONS)),
+      onbItems: JSON.parse(JSON.stringify(ONB_ITEMS)),
+      opsSubOptions: Array.from(document.getElementById("opsSubFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      incNewSubOptions: Array.from(document.getElementById("incNewSub")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      codeSecRepoOptions: Array.from(document.getElementById("codeSecRepoSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      aqScopeOptions: Array.from(document.getElementById("aqScopeSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      aqRuleOptions: Array.from(document.getElementById("aqRuleSelect")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      aqValueDefault: document.getElementById("aqValueInput")?.value || "180",
+      schedTaskOptions: Array.from(document.getElementById("schedTaskFilter")?.options || []).map((o) => ({ value: o.value, label: o.textContent || "" })),
+      hubBadges: {
+        incidents: document.getElementById("hubBadgeIncidents")?.textContent || "3",
+        codeSecurity: document.getElementById("hubBadgeCodeSecurity")?.textContent || "4",
+        hilQueue: document.getElementById("hubBadgeHilQueue")?.textContent || "3",
+      },
+      liveActiveRulesLabel: document.getElementById("liveActiveRulesLabel")?.textContent || "활성 규칙",
+      liveActiveRulesCount: document.getElementById("liveActiveRulesCount")?.textContent || "48 / 52",
+      liveObservedCount: document.getElementById("liveObservedCount")?.textContent || "1,240개",
+      liveDroppedFrames: document.getElementById("liveDroppedFrames")?.textContent || "0건",
+      liveUnmeasuredNode: captureDomClone("liveUnmeasuredNotice"),
+      liveHeatmapTitle: document.getElementById("liveHeatmapTitle")?.textContent || "",
+      liveHeatmapDesc: document.getElementById("liveHeatmapDesc")?.textContent || "",
+      liveHeatmapBadgeNode: captureDomClone("liveHeatmapBadge"),
+      liveHeatmapLegendNode: captureDomClone("liveHeatmapLegend"),
+      liveSourceNode: captureDomClone("liveSourceHealthList"),
+      liveTickerNode: captureDomClone("liveTickerList"),
+      liveTickerCountLabel: document.getElementById("liveTickerCountLabel")?.textContent || "최근 확정 5건",
+      gpuCoverageNode: captureDomClone("gpuCoverageItems"),
+      codeSecWorkerNode: captureDomClone("codeSecWorkerBadge"),
+      csLangFacetNode: captureDomClone("csLangFacetGroup"),
+      vrCoverageNode: captureDomClone("vrCoverageItems"),
+      vrUnscannedNode: captureDomClone("vrUnscannedBox"),
+      blMetaNode: captureDomClone("blMetaCard"),
+      blBaselineTabText: document.querySelector('[data-bl-view="baseline"]')?.textContent || "활성 기준선 (v2026.11)",
+      blViewHeadingText: document.getElementById("blViewHeading")?.textContent || "설정 변경 감지 (Drift) 목록",
+      aqSuppressionNode: captureDomClone("aqSuppressionBadge"),
+      aqAckNode: captureDomClone("aqAckBadge"),
+      aqChartTitle: document.getElementById("aqChartTitle")?.textContent || "",
+      aqChartDesc: document.getElementById("aqChartDesc")?.textContent || "",
+      aqChartNode: captureDomClone("aqChartHost"),
+      aqTableNode: captureDomClone("aqFindingsTableBody"),
+      detCoverageNode: captureDomClone("detCoverageSummaryItems"),
+      delivRatioNode: captureDomClone("delivRatioBars"),
+      delivBreakersNode: captureDomClone("delivBreakersBody"),
+      schedSourceNode: captureDomClone("schedSourceBadge"),
+      schedMetricsText: document.getElementById("schedMetricsSummary")?.textContent || "",
+      bgWorkerText: document.getElementById("bgWorkerSummary")?.textContent || "",
+      provCoverageNode: captureDomClone("provCoverageItems"),
+      provSummaryNode: captureDomClone("provSummaryPane"),
+      provHubBadgeNode: captureDomClone("provHubCardBadge"),
+      provProgressPct: Number(document.getElementById("provProgressTrack")?.getAttribute("aria-valuenow") || 72),
+      onbPresentText: document.getElementById("onbPresentRes")?.textContent || "11개",
+      onbMissingResText: document.getElementById("onbMissingRes")?.textContent || "1개 (log-analytics-prod-kr)",
+      onbMissingRoleText: document.getElementById("onbMissingRole")?.textContent || "1건",
+      onbProbeDescText: document.getElementById("onbProbeModeDesc")?.textContent || "프로브 모드: 구성됨 (실시간 확인)",
+      onbMissingTupleNode: captureDomClone("onbMissingTupleCard"),
+    };
+
+    let liveEventSource = null;
+    let livePaused = false;
+    let sseErrorCount = 0;
+
+    function syncLiveScopeSelects(effectiveScope) {
+      if (!isLiveDataMode()) return;
+      const entries = effectiveScope?.monitoring?.entries;
+      const subs = Array.isArray(entries)
+        ? entries.map((e) => String(e.subscription || e.address || "").trim()).filter(Boolean)
+        : [];
+      const uniqueSubs = Array.from(new Set(subs));
+      if (uniqueSubs.length) liveKnownSubs = uniqueSubs;
+      const effectiveSubs = uniqueSubs.length ? uniqueSubs : liveKnownSubs;
+      const incSel = document.getElementById("incNewSub");
+      if (incSel) {
+        setSelectOptions(
+          incSel,
+          effectiveSubs.map((s) => ({ value: s, label: s })),
+          "연결된 구독 없음 (미등록)"
+        );
+      }
+      const opsSel = document.getElementById("opsSubFilter");
+      if (opsSel) {
+        const prev = opsSel.value || "all";
+        const opts = effectiveSubs.length
+          ? [{ value: "all", label: `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => ({ value: s, label: `구독: ${s}` }))]
+          : [{ value: "all", label: "구독: 연결된 구독 없음 (미등록)" }];
+        setSelectOptions(opsSel, opts);
+        if (opts.some((o) => o.value === prev)) opsSel.value = prev;
+        else { opsSel.value = "all"; currentSub = "all"; }
+      }
+    }
+
+    function bindAqPickButtons(container) {
+      if (!container) return;
+      container.querySelectorAll("[data-aq-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const [rule, axis, val] = (btn.getAttribute("data-aq-pick") || "").split("|");
+          const rEl = document.getElementById("aqRuleSelect");
+          const aEl = document.getElementById("aqAxisSelect");
+          const vEl = document.getElementById("aqValueInput");
+          if (rEl && rule) rEl.value = rule;
+          if (aEl && axis) aEl.value = axis;
+          if (vEl && val) vEl.value = val;
+          updateAqPreview();
+          showToast(`${rule} 항목을 개선 제안 폼에 불러왔습니다.`);
+        });
+      });
+    }
+
+    function bindCsLangButtons() {
+      document.querySelectorAll("[data-cs-lang]").forEach((b) => {
+        b.setAttribute("data-no-float-open", "1");
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          csLang = b.getAttribute("data-cs-lang") || "all";
+          csPage = 1;
+          document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x === b));
+          renderCodeSecurity();
+        });
+      });
+    }
+
+    function clearPanelForLive(panelId, reasonMsg) {
+      const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
+      switch (panelId) {
+        case "live": {
+          const lbl = document.getElementById("liveActiveRulesLabel");
+          if (lbl) lbl.textContent = "승인 대기";
+          const rulesEl = document.getElementById("liveActiveRulesCount");
+          if (rulesEl) rulesEl.textContent = "미측정";
+          const obsEl = document.getElementById("liveObservedCount");
+          if (obsEl) obsEl.textContent = "미측정";
+          const dropEl = document.getElementById("liveDroppedFrames");
+          if (dropEl) dropEl.textContent = "미측정";
+          const unmEl = document.getElementById("liveUnmeasuredNotice");
+          if (unmEl) {
+            unmEl.className = "cs-badge tone-neutral";
+            unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(msg));
+          }
+          const srcList = document.getElementById("liveSourceHealthList");
+          if (srcList) srcList.replaceChildren(mkEmptyBox("관측 소스 상태 없음", msg));
+          replaceArray(LIVE_TILES, []);
+          LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
+          lastLiveSseRxAt = 0;
+          const freshBadge = document.getElementById("liveTileFreshnessBadge");
+          if (freshBadge) {
+            freshBadge.className = "cs-badge tone-neutral";
+            freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("관측 대기"));
+          }
+          syncLiveTileFilterLabels();
+          renderLiveTiles();
+          renderLiveHeatmap([], "—", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
+          renderLiveTickerFromItems([], msg);
+          break;
+        }
+        case "gpu": {
+          replaceArray(GPU_NODES, []);
+          selectedGpuId = "";
+          const gpuCovEl = document.getElementById("gpuCoverageItems");
+          if (gpuCovEl) {
+            gpuCovEl.replaceChildren(
+              mkBadge("neutral", "수집 GPU 노드 미측정 (0 대체 금지)", true),
+              domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg"), "평균 VRAM 점유 ", domEl("strong", { text: "미측정" })),
+              domEl("span", { className: "ops-coverage-item" }, "이상 징후 ", domEl("strong", { text: "미측정" }))
+            );
+          }
+          renderGpu();
+          break;
+        }
+        case "incidents": {
+          replaceArray(INCIDENTS, []);
+          selectedIncId = "";
+          renderIncidents();
+          break;
+        }
+        case "hil-queue": {
+          hilTotalCountFromDb = null;
+          replaceArray(HIL_ITEMS, []);
+          selectedHilId = "";
+          renderHilQueue();
+          break;
+        }
+        case "code-security":
+        case "vulnerability-risk": {
+          replaceArray(CS_ISSUES, []);
+          selectedCsId = "";
+          csLang = "all";
+          const repoSel = document.getElementById("codeSecRepoSelect");
+          if (repoSel) setSelectOptions(repoSel, [], "등록된 저장소 없음 (미수집)");
+          const workerBadge = document.getElementById("codeSecWorkerBadge");
+          if (workerBadge) {
+            workerBadge.className = "cs-badge tone-neutral";
+            workerBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("스캔 이력 미측정"));
+          }
+          const langGrp = document.getElementById("csLangFacetGroup");
+          if (langGrp) {
+            langGrp.replaceChildren(
+              domEl("button", { type: "button", className: "tree-node-btn is-active", attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }))
+            );
+            bindCsLangButtons();
+          }
+          renderCodeSecurity();
+          replaceArray(VR_ITEMS, []);
+          selectedVrId = "";
+          const vrUnEl = document.getElementById("vrUnscannedBox");
+          if (vrUnEl) {
+            vrUnEl.replaceChildren(
+              domEl("strong", { text: "커버리지 경계 (미측정)" }),
+              domEl("span", { className: "ops-muted", text: `${msg} · 미스캔 대상은 0건 안전으로 대체하지 않습니다.` })
+            );
+          }
+          renderVulnRisk();
+          break;
+        }
+        case "configuration-baselines": {
+          baselineCoverageFromDb = null;
+          replaceArray(BASELINES, []);
+          selectedBlId = "";
+          const heading = document.getElementById("blViewHeading");
+          if (heading) heading.textContent = "설정 기준 평가 (미측정)";
+          const metaCard = document.getElementById("blMetaCard");
+          if (metaCard) {
+            metaCard.replaceChildren(
+              domEl("div", { className: "insp-title", text: "기준선 메타 (실측)" }),
+              mkKv("활성 세대", "미측정", { mono: true }),
+              mkKv("준수 / 이탈", "미측정"),
+              mkKv("최근 평가", "미측정", { mono: true })
+            );
+          }
+          renderBaselines();
+          break;
+        }
+        case "alert-quality": {
+          const aqScopeSel = document.getElementById("aqScopeSelect");
+          if (aqScopeSel) setSelectOptions(aqScopeSel, [], "등록된 평가 범위 없음 (미측정)");
+          const aqSupBadge = document.getElementById("aqSuppressionBadge");
+          if (aqSupBadge) {
+            aqSupBadge.className = "cs-badge tone-neutral";
+            aqSupBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`알림 품질: ${msg}`));
+          }
+          const aqAckBadge = document.getElementById("aqAckBadge");
+          if (aqAckBadge) {
+            aqAckBadge.className = "cs-badge tone-neutral";
+            aqAckBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("확인 응답률: 미측정 (0 대체 금지)"));
+          }
+          const titleEl = document.getElementById("aqChartTitle");
+          const descEl = document.getElementById("aqChartDesc");
+          const hostEl = document.getElementById("aqChartHost");
+          if (titleEl) titleEl.textContent = "규칙별 실측 알림 전달 · 에피소드 현황";
+          if (descEl) descEl.textContent = "PostgreSQL 알림 품질 평가 리포트 실측 기준입니다. 미수집 일별 시계열은 임의 생성하지 않습니다.";
+          if (hostEl) hostEl.replaceChildren(mkEmptyBox("알림 품질 평가 그래프 미측정", msg));
+          const tbody = document.getElementById("aqFindingsTableBody");
+          if (tbody) {
+            tbody.replaceChildren(
+              domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: msg }))
+            );
+          }
+          const rSel = document.getElementById("aqRuleSelect");
+          if (rSel) setSelectOptions(rSel, [], "선택 가능한 규칙 없음");
+          const vEl = document.getElementById("aqValueInput");
+          if (vEl) vEl.value = "";
+          updateAqPreview();
+          break;
+        }
+        case "detection-readiness": {
+          const sumEl = document.getElementById("detCoverageSummaryItems");
+          if (sumEl) {
+            sumEl.replaceChildren(
+              mkBadge("neutral", `탐지 커버리지: ${msg}`, true),
+              domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: "미측정" }))
+            );
+          }
+          replaceArray(DET_ROWS, []);
+          detSel = { row: 0, col: "메트릭" };
+          renderDetectionMatrix();
+          break;
+        }
+        case "conversation-delivery": {
+          replaceArray(DELIV_ROWS, []);
+          const ratioEl = document.getElementById("delivRatioBars");
+          if (ratioEl) ratioEl.replaceChildren(mkEmptyBox("채널별 전송 비율 미측정", msg));
+          const brkEl = document.getElementById("delivBreakersBody");
+          if (brkEl) brkEl.replaceChildren(mkEmptyBox("서킷 브레이커 상태 미측정", msg));
+          renderDelivery();
+          break;
+        }
+        case "workflow-apps": {
+          replaceArray(WF_CARDS, []);
+          renderWfKanban();
+          break;
+        }
+        case "automation-blueprints": {
+          replaceArray(BLUEPRINTS, []);
+          const sel = document.getElementById("bpStateFilter");
+          if (sel && sel.options.length >= 3) {
+            sel.options[0].textContent = "상태: 전체 (0)";
+            sel.options[1].textContent = "승격 완료 (0)";
+            sel.options[2].textContent = "초안 · 모의 실행 (0)";
+          }
+          renderBlueprints();
+          break;
+        }
+        case "processes": {
+          replaceObj(PROCESSES, {});
+          selectedProcId = "";
+          renderProcesses();
+          break;
+        }
+        case "scheduler-runs": {
+          replaceArray(SCHED_LANES, []);
+          selectedSched = { task: "", slot: null };
+          const srcBadge = document.getElementById("schedSourceBadge");
+          if (srcBadge) {
+            srcBadge.className = "cs-badge tone-neutral";
+            srcBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("영구 스케줄러 원장 · 상태 확인 중"));
+          }
+          const metEl = document.getElementById("schedMetricsSummary");
+          if (metEl) metEl.textContent = "실행 통계: 미측정 (지연·성공률 0 대체 금지)";
+          const sel = document.getElementById("schedTaskFilter");
+          if (sel) setSelectOptions(sel, [{ value: "all", label: "작업: 전체 정기 작업 (0)" }]);
+          renderScheduler();
+          break;
+        }
+        case "background-tasks": {
+          const desc = document.getElementById("bgWorkerSummary");
+          if (desc) desc.textContent = "PostgreSQL 실측 비동기 작업 원장 기준 (워커 수 미측정 · 조회 전용).";
+          replaceArray(BG_TASKS, []);
+          renderBgTasks();
+          break;
+        }
+        case "scheduled-continuations": {
+          replaceArray(CONTINUATIONS, []);
+          renderContinuations();
+          break;
+        }
+        case "provision": {
+          provStageStep = 0;
+          PROV_TAB_ROWS.stages = [];
+          PROV_TAB_ROWS.readiness = [];
+          PROV_TAB_ROWS.resources = [];
+          const covEl = document.getElementById("provCoverageItems");
+          if (covEl) {
+            covEl.replaceChildren(
+              mkBadge("neutral", `배포 상태: ${msg}`, true),
+              domEl("span", { className: "ops-coverage-item" }, "최근 실행 ", domEl("strong", { className: "ops-mono", text: "—" })),
+              domEl("span", { className: "ops-coverage-item" }, "준비 프로브 ", domEl("strong", { text: "미측정" }))
+            );
+          }
+          const hubBadge = document.getElementById("provHubCardBadge");
+          if (hubBadge) {
+            hubBadge.className = "cs-badge tone-neutral";
+            hubBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("기본 배포 경로 · 실측 참조"));
+          }
+          const pTrack = document.getElementById("provProgressTrack");
+          const pFill = document.getElementById("provProgressFill");
+          if (pTrack) pTrack.setAttribute("aria-valuenow", "0");
+          if (pFill) pFill.style.width = "0%";
+          const sumEl = document.getElementById("provSummaryPane");
+          if (sumEl) {
+            sumEl.replaceChildren(
+              domEl("div", { className: "card-head" }, domEl("h3", { className: "card-title", text: "배포 요약 · 준비 상태" })),
+              mkEmptyBox("배포 근거 미측정", msg)
+            );
+          }
+          renderProvisionTab();
+          break;
+        }
+        case "onboarding": {
+          replaceArray(ONB_ITEMS, []);
+          const presEl = document.getElementById("onbPresentRes");
+          if (presEl) presEl.textContent = "미측정";
+          const missResEl = document.getElementById("onbMissingRes");
+          if (missResEl) missResEl.textContent = "미측정";
+          const missRoleEl = document.getElementById("onbMissingRole");
+          if (missRoleEl) missRoleEl.textContent = "미측정";
+          const probeDesc = document.getElementById("onbProbeModeDesc");
+          if (probeDesc) probeDesc.textContent = "프로브 모드: 미측정";
+          const tupleCard = document.getElementById("onbMissingTupleCard");
+          if (tupleCard) tupleCard.replaceChildren(mkEmptyBox("RBAC · 유효 범위 미측정", msg));
+          renderOnboarding();
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    function clearAllPanelsForLive(reasonMsg) {
+      hydratedPanels.clear();
+      currentSub = "all";
+      liveFilter = "all";
+      incFilter = "all";
+      hilFilter = "all";
+      csSev = "all";
+      csLang = "all";
+      vrTier = "all";
+      vrExp = "all";
+      vrConf = "all";
+      blFilter = "all";
+      delivCh = "all";
+      wfMode = "all";
+      contState = "all";
+      setHubBadge("hubBadgeIncidents", "—", "장애 대응 실측 조회 중");
+      setHubBadge("hubBadgeCodeSecurity", "—", "코드 보안 실측 조회 중");
+      setHubBadge("hubBadgeHilQueue", "—", "승인 요청 실측 조회 중");
+      const opsSel = document.getElementById("opsSubFilter");
+      if (opsSel) {
+        const opts = liveKnownSubs.length
+          ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => ({ value: s, label: `구독: ${s}` }))]
+          : [{ value: "all", label: "구독: Live 구독 조회 중" }];
+        setSelectOptions(opsSel, opts);
+        opsSel.value = "all";
+      }
+      const incSel = document.getElementById("incNewSub");
+      if (incSel) {
+        setSelectOptions(
+          incSel,
+          liveKnownSubs.map((s) => ({ value: s, label: s })),
+          "연결된 구독 없음 (미등록)"
+        );
+      }
+      updateLiveStreamBadge("not-measured", "Live SSE 연결 준비 중", "neutral");
+      [
+        "live", "gpu", "incidents", "hil-queue", "code-security",
+        "configuration-baselines", "alert-quality", "detection-readiness",
+        "conversation-delivery", "workflow-apps", "automation-blueprints",
+        "processes", "scheduler-runs", "background-tasks",
+        "scheduled-continuations", "provision", "onboarding",
+      ].forEach((pid) => clearPanelForLive(pid, reasonMsg || "수집된 데이터 없음 (미측정)"));
+    }
+
+    function restoreSampleDatasets() {
+      stopLiveSse();
+      lastLiveSseRxAt = 0;
+      lastLiveSseLatencyMs = null;
+      LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
+      hydratedPanels.clear();
+      hilTotalCountFromDb = null;
+      baselineCoverageFromDb = null;
+      provStageStep = 0;
+      PROV_TAB_ROWS.stages = null;
+      PROV_TAB_ROWS.readiness = null;
+      PROV_TAB_ROWS.resources = null;
+      currentSub = "all";
+      const pulseFeed = document.getElementById("opsLivePulseFeed");
+      if (pulseFeed) { pulseFeed.hidden = true; pulseFeed.textContent = ""; }
+      setHubBadge("hubBadgeIncidents", SAMPLE_SNAPSHOT.hubBadges.incidents, `진행 중 ${SAMPLE_SNAPSHOT.hubBadges.incidents}건`);
+      setHubBadge("hubBadgeCodeSecurity", SAMPLE_SNAPSHOT.hubBadges.codeSecurity, `치명·높음 ${SAMPLE_SNAPSHOT.hubBadges.codeSecurity}건`);
+      setHubBadge("hubBadgeHilQueue", SAMPLE_SNAPSHOT.hubBadges.hilQueue, `대기 중 ${SAMPLE_SNAPSHOT.hubBadges.hilQueue}건`);
+      setSelectOptions(document.getElementById("opsSubFilter"), SAMPLE_SNAPSHOT.opsSubOptions);
+      setSelectOptions(document.getElementById("incNewSub"), SAMPLE_SNAPSHOT.incNewSubOptions);
+      setSelectOptions(document.getElementById("codeSecRepoSelect"), SAMPLE_SNAPSHOT.codeSecRepoOptions);
+      setSelectOptions(document.getElementById("aqScopeSelect"), SAMPLE_SNAPSHOT.aqScopeOptions);
+      setSelectOptions(document.getElementById("aqRuleSelect"), SAMPLE_SNAPSHOT.aqRuleOptions);
+      const aqValEl = document.getElementById("aqValueInput");
+      if (aqValEl) aqValEl.value = SAMPLE_SNAPSHOT.aqValueDefault;
+      setSelectOptions(document.getElementById("schedTaskFilter"), SAMPLE_SNAPSHOT.schedTaskOptions);
+
+      replaceArray(LIVE_TILES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.liveTiles)));
+      replaceArray(GPU_NODES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.gpuNodes)));
+      replaceArray(INCIDENTS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.incidents)));
+      replaceArray(HIL_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.hilItems)));
+      replaceArray(CS_ISSUES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.csIssues)));
+      replaceArray(VR_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.vrItems)));
+      replaceArray(BASELINES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.baselines)));
+      replaceArray(DET_ROWS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.detRows)));
+      replaceArray(DELIV_ROWS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.delivRows)));
+      replaceArray(WF_CARDS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.wfCards)));
+      replaceArray(BLUEPRINTS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.blueprints)));
+      replaceObj(PROCESSES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.processes)));
+      replaceArray(SCHED_LANES, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.schedLanes)));
+      replaceArray(BG_TASKS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.bgTasks)));
+      replaceArray(CONTINUATIONS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.continuations)));
+      replaceArray(ONB_ITEMS, JSON.parse(JSON.stringify(SAMPLE_SNAPSHOT.onbItems)));
+
+      const rLbl = document.getElementById("liveActiveRulesLabel");
+      if (rLbl) rLbl.textContent = SAMPLE_SNAPSHOT.liveActiveRulesLabel;
+      const rCnt = document.getElementById("liveActiveRulesCount");
+      if (rCnt) rCnt.textContent = SAMPLE_SNAPSHOT.liveActiveRulesCount;
+      const obsEl = document.getElementById("liveObservedCount");
+      if (obsEl) obsEl.textContent = SAMPLE_SNAPSHOT.liveObservedCount;
+      const dropEl = document.getElementById("liveDroppedFrames");
+      if (dropEl) dropEl.textContent = SAMPLE_SNAPSHOT.liveDroppedFrames;
+      updateLiveDataFreshnessBadge("", 0, 0, 0);
+      updateLiveTileSyncNotice({ deltaCount: 0 });
+      restoreDomClone("liveUnmeasuredNotice", SAMPLE_SNAPSHOT.liveUnmeasuredNode);
+      const unmEl = document.getElementById("liveUnmeasuredNotice");
+      if (unmEl) unmEl.className = "cs-badge tone-neutral";
+      const hmTitle = document.getElementById("liveHeatmapTitle");
+      if (hmTitle) hmTitle.textContent = SAMPLE_SNAPSHOT.liveHeatmapTitle;
+      const hmDesc = document.getElementById("liveHeatmapDesc");
+      if (hmDesc) hmDesc.textContent = SAMPLE_SNAPSHOT.liveHeatmapDesc;
+      restoreDomClone("liveHeatmapBadge", SAMPLE_SNAPSHOT.liveHeatmapBadgeNode);
+      const hmBadge = document.getElementById("liveHeatmapBadge");
+      if (hmBadge) hmBadge.className = "cs-badge tone-live";
+      restoreDomClone("liveHeatmapLegend", SAMPLE_SNAPSHOT.liveHeatmapLegendNode);
+      restoreDomClone("liveSourceHealthList", SAMPLE_SNAPSHOT.liveSourceNode);
+      restoreDomClone("liveTickerList", SAMPLE_SNAPSHOT.liveTickerNode);
+      const tickLbl = document.getElementById("liveTickerCountLabel");
+      if (tickLbl) tickLbl.textContent = SAMPLE_SNAPSHOT.liveTickerCountLabel;
+      restoreDomClone("gpuCoverageItems", SAMPLE_SNAPSHOT.gpuCoverageNode);
+      restoreDomClone("codeSecWorkerBadge", SAMPLE_SNAPSHOT.codeSecWorkerNode);
+      const wBadge = document.getElementById("codeSecWorkerBadge");
+      if (wBadge) wBadge.className = "cs-badge tone-live";
+      restoreDomClone("csLangFacetGroup", SAMPLE_SNAPSHOT.csLangFacetNode);
+      csLang = "all";
+      bindCsLangButtons();
+      restoreDomClone("vrCoverageItems", SAMPLE_SNAPSHOT.vrCoverageNode);
+      restoreDomClone("vrUnscannedBox", SAMPLE_SNAPSHOT.vrUnscannedNode);
+      restoreDomClone("blMetaCard", SAMPLE_SNAPSHOT.blMetaNode);
+      const blBaseTab = document.querySelector('[data-bl-view="baseline"]');
+      if (blBaseTab) blBaseTab.textContent = SAMPLE_SNAPSHOT.blBaselineTabText;
+      const blHead = document.getElementById("blViewHeading");
+      if (blHead) blHead.textContent = SAMPLE_SNAPSHOT.blViewHeadingText;
+      restoreDomClone("aqSuppressionBadge", SAMPLE_SNAPSHOT.aqSuppressionNode);
+      const aqSup = document.getElementById("aqSuppressionBadge");
+      if (aqSup) aqSup.className = "cs-badge tone-live";
+      restoreDomClone("aqAckBadge", SAMPLE_SNAPSHOT.aqAckNode);
+      const aqAck = document.getElementById("aqAckBadge");
+      if (aqAck) aqAck.className = "cs-badge tone-neutral";
+      const aqTitle = document.getElementById("aqChartTitle");
+      if (aqTitle) aqTitle.textContent = SAMPLE_SNAPSHOT.aqChartTitle;
+      const aqDesc = document.getElementById("aqChartDesc");
+      if (aqDesc) aqDesc.textContent = SAMPLE_SNAPSHOT.aqChartDesc;
+      restoreDomClone("aqChartHost", SAMPLE_SNAPSHOT.aqChartNode);
+      restoreDomClone("aqFindingsTableBody", SAMPLE_SNAPSHOT.aqTableNode);
+      bindAqPickButtons(document.getElementById("aqFindingsTableBody"));
+      restoreDomClone("detCoverageSummaryItems", SAMPLE_SNAPSHOT.detCoverageNode);
+      restoreDomClone("delivRatioBars", SAMPLE_SNAPSHOT.delivRatioNode);
+      restoreDomClone("delivBreakersBody", SAMPLE_SNAPSHOT.delivBreakersNode);
+      restoreDomClone("schedSourceBadge", SAMPLE_SNAPSHOT.schedSourceNode);
+      const schedSrc = document.getElementById("schedSourceBadge");
+      if (schedSrc) schedSrc.className = "cs-badge tone-live";
+      const schedMet = document.getElementById("schedMetricsSummary");
+      if (schedMet) schedMet.textContent = SAMPLE_SNAPSHOT.schedMetricsText;
+      const bgDesc = document.getElementById("bgWorkerSummary");
+      if (bgDesc) bgDesc.textContent = SAMPLE_SNAPSHOT.bgWorkerText;
+      restoreDomClone("provCoverageItems", SAMPLE_SNAPSHOT.provCoverageNode);
+      restoreDomClone("provSummaryPane", SAMPLE_SNAPSHOT.provSummaryNode);
+      restoreDomClone("provHubCardBadge", SAMPLE_SNAPSHOT.provHubBadgeNode);
+      const provHub = document.getElementById("provHubCardBadge");
+      if (provHub) provHub.className = "cs-badge tone-live";
+      const pTrack = document.getElementById("provProgressTrack");
+      const pFill = document.getElementById("provProgressFill");
+      if (pTrack) pTrack.setAttribute("aria-valuenow", String(SAMPLE_SNAPSHOT.provProgressPct));
+      if (pFill) pFill.style.width = `${SAMPLE_SNAPSHOT.provProgressPct}%`;
+      const onbPresEl = document.getElementById("onbPresentRes");
+      if (onbPresEl) onbPresEl.textContent = SAMPLE_SNAPSHOT.onbPresentText;
+      const onbMissResEl = document.getElementById("onbMissingRes");
+      if (onbMissResEl) onbMissResEl.textContent = SAMPLE_SNAPSHOT.onbMissingResText;
+      const onbMissRoleEl = document.getElementById("onbMissingRole");
+      if (onbMissRoleEl) onbMissRoleEl.textContent = SAMPLE_SNAPSHOT.onbMissingRoleText;
+      const onbProbeEl = document.getElementById("onbProbeModeDesc");
+      if (onbProbeEl) onbProbeEl.textContent = SAMPLE_SNAPSHOT.onbProbeDescText;
+      restoreDomClone("onbMissingTupleCard", SAMPLE_SNAPSHOT.onbMissingTupleNode);
+
+      const bpSel = document.getElementById("bpStateFilter");
+      if (bpSel && bpSel.options.length >= 3) {
+        const matCnt = BLUEPRINTS.filter((x) => x.state === "materialized").length;
+        const draftCnt = BLUEPRINTS.filter((x) => x.state === "draft").length;
+        bpSel.options[0].textContent = `상태: 전체 (${BLUEPRINTS.length})`;
+        bpSel.options[1].textContent = `승격 완료 (${matCnt})`;
+        bpSel.options[2].textContent = `초안 · 모의 실행 (${draftCnt})`;
+      }
+
+      selectedGpuId = GPU_NODES[0]?.id || "";
+      selectedIncId = INCIDENTS[0]?.id || "";
+      selectedHilId = HIL_ITEMS[0]?.id || "";
+      selectedCsId = CS_ISSUES[0]?.id || "";
+      selectedVrId = VR_ITEMS[0]?.id || "";
+      selectedBlId = BASELINES[0]?.id || "";
+      selectedProcId = Object.keys(PROCESSES)[0] || "";
+      selectedSched = SCHED_LANES[0] ? { task: SCHED_LANES[0].task, slot: SCHED_LANES[0].slots[3] || SCHED_LANES[0].slots[0] } : { task: "", slot: null };
+      detSel = { row: 3, col: "진단 설정" };
+
+      renderLiveHeatmap(null, null);
+      syncLiveTileFilterLabels();
+      updateAqPreview();
+      renderLiveTiles();
+      renderGpu();
+      renderIncidents();
+      renderHilQueue();
+      renderCodeSecurity();
+      renderVulnRisk();
+      renderBaselines();
+      renderDetectionMatrix();
+      renderDelivery();
+      renderWfKanban();
+      renderBlueprints();
+      renderProcesses();
+      renderScheduler();
+      renderBgTasks();
+      renderContinuations();
+      renderProvisionTab();
+      renderOnboarding();
+      const deepItem = getUrlSelectedItem();
+      if (deepItem) applyDeepLinkSelection(activePanelId(), deepItem);
+      window.fdaiTip?.enhance?.(document);
+    }
+

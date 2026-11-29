@@ -1,8 +1,11 @@
-//! Domain registry uniting all 8 top-level menus (65 panels) + Component Catalog.
-//! Advisor REST APIs (`/api/v4/advisor/*`) are mounted inline across existing domains.
+//! Domain registry uniting all 8 top-level menus (68 panels) + Component Catalog.
+//! Advisor (`/api/v4/advisor/*`) and Change Management (`/api/v4/changes/*`) REST APIs
+//! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
 pub mod advisor;
+pub mod agent_gateway;
 pub mod agents;
+pub mod changes;
 pub mod chat;
 pub mod components;
 pub mod evidence;
@@ -10,7 +13,9 @@ pub mod governance;
 pub mod labs;
 pub mod operations;
 pub mod overview;
+pub mod private_aks;
 pub mod settings;
+pub mod subscription_shield;
 
 use axum::{
     extract::{OriginalUri, State},
@@ -25,23 +30,15 @@ use crate::{
     AppState,
 };
 
-const TPL_OVERVIEW: &str = include_str!("../../templates/overview.html");
-const TPL_OPERATIONS: &str = include_str!("../../templates/operations.html");
-const TPL_AGENTS: &str = include_str!("../../templates/agents.html");
-const TPL_GOVERNANCE: &str = include_str!("../../templates/governance.html");
-const TPL_EVIDENCE: &str = include_str!("../../templates/evidence.html");
-const TPL_SETTINGS: &str = include_str!("../../templates/settings.html");
-const TPL_LABS: &str = include_str!("../../templates/labs.html");
-
-fn domain_template(domain: &str) -> (&'static str, &'static [&'static str]) {
+fn domain_panel_ids(domain: &str) -> &'static [&'static str] {
     match domain {
-        "overview" => (TPL_OVERVIEW, overview::panel_ids()),
-        "operations" => (TPL_OPERATIONS, operations::panel_ids()),
-        "agents" => (TPL_AGENTS, agents::panel_ids()),
-        "governance" => (TPL_GOVERNANCE, governance::panel_ids()),
-        "evidence" => (TPL_EVIDENCE, evidence::panel_ids()),
-        "settings" => (TPL_SETTINGS, settings::panel_ids()),
-        _ => (TPL_LABS, labs::panel_ids()),
+        "overview" => overview::panel_ids(),
+        "operations" => operations::panel_ids(),
+        "agents" => agents::panel_ids(),
+        "governance" => governance::panel_ids(),
+        "evidence" => evidence::panel_ids(),
+        "settings" => settings::panel_ids(),
+        _ => labs::panel_ids(),
     }
 }
 
@@ -63,9 +60,10 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
                 continue;
             }
             let handler = move |State(state): State<AppState>| async move {
-                let (tpl, all_ids) = domain_template(dom);
+                let tpl = crate::template_loader::domain_html(dom);
+                let all_ids = domain_panel_ids(dom);
                 let html = finalize_v4_html(
-                    tpl,
+                    &tpl,
                     dom,
                     pid,
                     &state.operator_url,
@@ -102,19 +100,23 @@ pub fn router() -> Router<AppState> {
     let base = Router::new()
         .merge(overview::router())
         .merge(advisor::router())
+        .merge(changes::router())
+        .merge(private_aks::router())
+        .merge(subscription_shield::router())
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())
         .merge(evidence::router())
         .merge(settings::router())
         .merge(labs::router())
+        .merge(agent_gateway::router())
         .merge(chat::router())
         .merge(components::router());
     register_clean_panel_routes(base)
 }
 
 pub fn all_panel_ids() -> Vec<&'static str> {
-    let mut ids = Vec::with_capacity(65);
+    let mut ids = Vec::with_capacity(69);
     ids.extend_from_slice(overview::panel_ids());
     ids.extend_from_slice(operations::panel_ids());
     ids.extend_from_slice(agents::panel_ids());

@@ -23,6 +23,9 @@ properties:
   mode:
     type: string
     required: true
+    query_terms:
+    - mode
+    - 실행 모드
   idempotency_key:
     type: string
     required: true
@@ -54,7 +57,7 @@ lifecycle:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:ActionRun@1.0.0
-  content_hash: sha256:66d5ede3361e91d1642439468975216ec6fe0f073e653a7f0040c366434070cc
+  content_hash: sha256:8b9bdc2f78c7a41e3752773d15544a908d7cd94c21e81ea2c5ea3640ec3deba5
   license: MIT
   retrieved_at: '2026-07-31T00:00:00Z'
 authority_class: pantheon_owned

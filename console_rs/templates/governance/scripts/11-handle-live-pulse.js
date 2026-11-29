@@ -1,0 +1,612 @@
+    function handleLivePulse(detail) {
+      if (!detail || !isGovernanceLiveMode() || document.hidden) return;
+      govPulseReceivedAt = Date.now();
+      const tick = typeof detail.tick === "number" ? detail.tick : -1;
+      if (tick >= 0 && tick === lastPulseTickHandled) return;
+      if (tick >= 0) lastPulseTickHandled = tick;
+      lastLivePulse = detail;
+
+      const pid = activeGovernancePanelId();
+      renderLiveBadgeWithPulse(pid, panelStates.get(pid) || "measured", panelSources.get(pid) || "postgres-direct");
+
+      const pulseSig = `${pid}|${detail.delta_watermark ?? 0}|${detail.journal_watermark ?? 0}|${detail.resource_count ?? 0}`;
+      const sigChanged = pulseSig !== lastPulseSigHandled;
+      lastPulseSigHandled = pulseSig;
+      if (!sigChanged) return;
+
+      // Emphasize real-time freshness via localized border/bg/pulse shimmer on ontology, trust-routing & promotion-gates (R091)
+      const liveBadge = document.getElementById("govLiveStatusBadge");
+      shimmerStream(liveBadge, true);
+      shimmerPulse(liveBadge, 1100);
+      const activePanelEl = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+      if (activePanelEl) {
+        const activeSyncBar = activePanelEl.querySelector("#govOntologyIntegrityBadge, #archSummaryBadge, #blastToolbarBadge, #govRulePolicySummaryBadge, #scopePolicyBadge, #govPromoVerdictBar, .card-head .cs-badge");
+        if (activeSyncBar) {
+          shimmerStream(activeSyncBar, true);
+          shimmerBorder(activeSyncBar, 1050);
+        }
+        const activeCtrlBar = activePanelEl.querySelector("#ontoInstCoverage, #trustCardDesc, .gov-stack-bar, .graph-toolbar, .gov-note-bar");
+        if (activeCtrlBar) shimmerBg(activeCtrlBar, 1050);
+        const selSvgNode = activePanelEl.querySelector("svg.graph-canvas-svg g.graph-node.is-selected");
+        if (selSvgNode) shimmerPulse(selSvgNode, 1100);
+        const firstLiveCard = activePanelEl.querySelector("#govRulesTbody tr.is-selected, #govPromoList .gov-promo-row.is-active, #govPromoList .kanban-card.is-active, #tbl-trust-routing tbody tr:first-child, .stat-strip .stat-pill");
+        if (firstLiveCard) shimmerBorder(firstLiveCard, 1000);
+      }
+
+      const nowClock = hLocalClock(Date.now());
+      const ontoTlTitle = document.getElementById("ontoInstTimelineTitle");
+      if (ontoTlTitle && pid === "ontology") {
+        const latestObs = Array.isArray(liveLineagePayload?.observations) ? liveLineagePayload.observations[0] : null;
+        const latestAt = latestObs?.observed_at ? hTimestamp(latestObs.observed_at) : "실시간 원장 기준";
+        ontoTlTitle.textContent = `시간별 상태 · 감사 타임라인 (최신 관측: ${latestAt} · 동기화 ${nowClock} KST)`;
+        shimmerBg(ontoTlTitle, 850);
+      }
+
+      if (typeof detail.journal_watermark === "number" && detail.journal_watermark > 0) {
+        const meta = document.getElementById("linSourceModeMeta");
+        if (meta) {
+          const ll = detail.latest_lineage || {};
+          const latestShort = ll.subject_ref ? ` · 최근 대상 ${truncateAsciiEllipsis(shortRefName(ll.subject_ref), 18)}` : "";
+          meta.textContent = `실시간 동기화 ${nowClock} KST${latestShort}`;
+          shimmerBg(meta, 950);
+        }
+      }
+
+      const nowMs = Date.now();
+      const deltaWm = Number(detail.delta_watermark || 0);
+      if (pid === "ontology") {
+        // Non-destructive live-pulse refresh on Ontology Studio: NEVER reset camera zoom/pan, selected node, or open explorer every 15s!
+        const prevOntoWm = Number(window.__govLastOntoPulseWm || 0);
+        if (deltaWm > prevOntoWm && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 60000) {
+          window.__govLastOntoPulseWm = deltaWm;
+          livePulseRefreshing = true;
+          lastPulseGraphRefreshMs = nowMs;
+          Promise.resolve(typeof probeLiveOntologyStates === "function" ? probeLiveOntologyStates() : null)
+            .then(() => (isGovernanceLiveMode() && typeof probeLiveLineageSummary === "function" ? probeLiveLineageSummary() : null))
+            .finally(() => { livePulseRefreshing = false; });
+        }
+        return;
+      }
+      if (deltaWm > 0 && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 15000) {
+        livePulseRefreshing = true;
+        lastPulseGraphRefreshMs = nowMs;
+        ["architecture", "blast-radius", "scope", "trust-routing", "rules"].forEach((k) => panelStates.delete(k));
+        Promise.resolve(probeGovernanceApi(pid, true))
+          .finally(() => { livePulseRefreshing = false; });
+      }
+    }
+
+    // Wave 10 (R092): Honest SSE delay/disconnect watchdog with 1-click manual refresh recovery
+    function startGovSseWatchdog() {
+      if (window.__govSseWatchdogTimer) return;
+      window.__govSseWatchdogTimer = window.setInterval(() => {
+        if (document.hidden || !isGovernanceLiveMode() || !govPulseReceivedAt) return;
+        const gapSec = Math.floor((Date.now() - govPulseReceivedAt) / 1000);
+        if (gapSec >= 45) {
+          const badge = document.getElementById("govLiveStatusBadge");
+          if (badge) {
+            shimmerStream(badge, false);
+            setBadgeEl(badge, "sre", `실시간 동기화 지연 (${gapSec}초) · 클릭해 새로고침`, true);
+            badge.setAttribute("data-ut-tip", `마지막 SSE 펄스 수신 후 ${gapSec}초가 경과했습니다. 클릭하면 현재 거버넌스 화면을 수동 새로고침합니다.`);
+          }
+        }
+      }, 30000);
+    }
+    startGovSseWatchdog();
+
+    /* ── Wave 5 (R041-R050) Global Interaction Polish: CSV Export, Copy Micro-Feedback, Popover Esc/Outside-Close, Keyboard Tablist & State Persistence ── */
+    (function wireWave5GovernanceInteractions() {
+      const flashBtn = (btn, label, ms) => {
+        if (!btn) return;
+        const orig = btn.dataset.origLabel || btn.textContent || "";
+        btn.dataset.origLabel = orig;
+        btn.textContent = label;
+        window.setTimeout(() => { btn.textContent = btn.dataset.origLabel || orig; }, ms || 1800);
+      };
+
+      // 1. Delegated CSV export & Copy micro-feedback (1.8s)
+      document.addEventListener("click", (ev) => {
+        if (!(ev.target instanceof Element)) return;
+        const expBtn = ev.target.closest("[data-gov-export-table]");
+        if (expBtn) {
+          const tblId = expBtn.getAttribute("data-gov-export-table") || "";
+          const fname = expBtn.getAttribute("data-gov-export-name") || `${tblId || "governance"}.csv`;
+          const tbl = document.getElementById(tblId);
+          if (tbl && window.fdaiV4Table && typeof window.fdaiV4Table.exportCsv === "function") {
+            window.fdaiV4Table.exportCsv(tbl, fname);
+            flashBtn(expBtn, "내보냄 ✓", 1800);
+          }
+          return;
+        }
+        const cpBtn = ev.target.closest("[data-copy-text]");
+        if (cpBtn && cpBtn.closest('.panel-view[data-panel-id]')) {
+          const val = cpBtn.getAttribute("data-copy-text") || "";
+          if (val) {
+            try { navigator.clipboard?.writeText(val).catch(() => {}); } catch (_e) {}
+            flashBtn(cpBtn, "복사됨 ✓", 1800);
+          }
+        }
+        // Close open filter popovers when clicking outside
+        document.querySelectorAll("details.gov-filter-popover[open]").forEach((det) => {
+          if (!det.contains(ev.target)) det.open = false;
+        });
+      });
+
+      // 2. Keyboard navigation: Esc closes popovers; ArrowLeft/Right/Home/End on [role="tablist"]; ArrowUp/Down on tables/lists
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          const openPops = document.querySelectorAll("details.gov-filter-popover[open]");
+          if (openPops.length) {
+            openPops.forEach((det) => {
+              det.open = false;
+              det.querySelector("summary")?.focus();
+            });
+          }
+          return;
+        }
+        if (!(ev.target instanceof Element)) return;
+        const tab = ev.target.closest('[role="tablist"] [role="tab"]');
+        if (tab && (ev.key === "ArrowRight" || ev.key === "ArrowLeft" || ev.key === "Home" || ev.key === "End")) {
+          const list = tab.closest('[role="tablist"]');
+          const tabs = list ? Array.from(list.querySelectorAll('[role="tab"]:not([hidden])')) : [];
+          const idx = tabs.indexOf(tab);
+          if (idx >= 0 && tabs.length > 1) {
+            ev.preventDefault();
+            const nextIdx = ev.key === "Home" ? 0 : (ev.key === "End" ? tabs.length - 1 : (idx + (ev.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length);
+            tabs[nextIdx].focus();
+            tabs[nextIdx].click();
+          }
+          return;
+        }
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          const row = ev.target.closest("#govRulesTbody tr, #govDocTbody tr, #govPromoList [data-promo-id]");
+          if (row && row.parentElement) {
+            const sibs = Array.from(row.parentElement.children).filter((c) => !c.hidden && c.hasAttribute("tabindex") || c.tagName === "BUTTON");
+            const idx = sibs.indexOf(row);
+            const next = sibs[idx + (ev.key === "ArrowDown" ? 1 : -1)];
+            if (next) {
+              ev.preventDefault();
+              next.focus();
+            }
+          }
+        }
+      });
+
+      // 3. Persist active Ontology view tab within sessionStorage when URL has no explicit ?tab=
+      document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-graph-view-btn]').forEach((btn) => {
+        btn.addEventListener("click", () => {
+          try {
+            window.sessionStorage.setItem("fdai:gov:ontoTab", btn.getAttribute("data-graph-view-btn") || "instance");
+          } catch (_e) {}
+        });
+      });
+      try {
+        const hasUrlTab = new URLSearchParams(location.search || "").has("tab");
+        const savedTab = !hasUrlTab ? window.sessionStorage.getItem("fdai:gov:ontoTab") : null;
+        if (savedTab && savedTab !== "instance" && activeGovernancePanelId() === "ontology") {
+          document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(savedTab)}"]`)?.click();
+        }
+      } catch (_e) {}
+    })();
+
+    window.addEventListener("fdai:live-pulse", (ev) => {
+      if (ev && ev.detail) handleLivePulse(ev.detail);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && isGovernanceLiveMode()) {
+        if (lastLivePulse) {
+          lastPulseSigHandled = "";
+          handleLivePulse(lastLivePulse);
+        }
+        if (activeGovernancePanelId() === "ontology" && document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") === "lineage") {
+          scheduleLineageRender();
+        }
+      }
+    });
+    // Wave 9 (R085/R088): Immediate Light ↔ Dark theme sync for WebGL/2D Canvas & SVG graphs + keyboard refresh on live badge
+    if (typeof MutationObserver === "function") {
+      const govThemeObserver = new MutationObserver(() => {
+        lastOnto3ZoneSig = "";
+        lastOntoKgSig = "";
+        lastOntoSchemaSig = "";
+        if (typeof scheduleLineageRender === "function") scheduleLineageRender();
+        if (isGovernanceLiveMode() && activeGovernancePanelId() === "ontology" && liveOntologyGraphData) {
+          const ontoPanel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+          const tab = ontoPanel?.getAttribute("data-active-graph-view") || "instance";
+          if (tab === "knowledge") renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
+          else if (tab === "schema") renderLiveOntologySchemaSvg(liveOntologyGraphData);
+        }
+      });
+      govThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      const govLangObserver = new MutationObserver(() => {
+        if (activeRail.startsWith("fw-")) renderFrameworkMatrix(activeRail);
+        else if (activeRail === "sec-unknown" && secUnknownCache) renderSecUnknownView(secUnknownCache);
+      });
+      govLangObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    }
+    document.getElementById("govLiveStatusBadge")?.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Enter" || ev.key === " ") && isGovernanceLiveMode()) {
+        ev.preventDefault();
+        const pid = activeGovernancePanelId();
+        if (pid) probeGovernanceApi(pid, true);
+      }
+    });
+    if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+      window.fdaiV4Live.onPulse(handleLivePulse);
+    }
+
+    let bgPrehydrateStarted = false;
+    async function prehydrateRemainingLivePanels() {
+      if (bgPrehydrateStarted || !isGovernanceLiveMode()) return;
+      bgPrehydrateStarted = true;
+      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "github", "gitlab", "azure-devops", "promotion-gates", "workflow-builder", "documents"];
+      for (const pid of order) {
+        if (!isGovernanceLiveMode()) break;
+        if (!panelStates.has(pid)) {
+          await probeGovernanceApi(pid, false);
+        }
+      }
+      if (!isGovernanceLiveMode()) return;
+      const activePid = activeGovernancePanelId();
+      renderLiveBadgeWithPulse(activePid, panelStates.get(activePid) || "measured", panelSources.get(activePid) || "postgres-direct");
+    }
+
+    document.addEventListener("click", (e) => {
+      if (!(e.target instanceof Element)) return;
+      const retryPanelBtn = e.target.closest("[data-gov-retry-panel]");
+      if (retryPanelBtn) {
+        const targetPid = retryPanelBtn.getAttribute("data-gov-retry-panel") || activeGovernancePanelId();
+        const orig = retryPanelBtn.dataset.origLabel || retryPanelBtn.textContent || "";
+        retryPanelBtn.dataset.origLabel = orig;
+        retryPanelBtn.disabled = true;
+        retryPanelBtn.textContent = "확인 중...";
+        Promise.resolve(probeGovernanceApi(targetPid, true)).finally(() => {
+          retryPanelBtn.disabled = false;
+          retryPanelBtn.textContent = panelStates.get(targetPid) === "measured" ? "조회 응답 확인" : "연결·측정 미확인";
+          window.setTimeout(() => { retryPanelBtn.textContent = orig; }, 1600);
+        });
+        return;
+      }
+      const liveBadgeClick = e.target.closest("#govLiveStatusBadge");
+      if (liveBadgeClick && isGovernanceLiveMode()) {
+        const pid = activeGovernancePanelId();
+        if (pid) probeGovernanceApi(pid, true);
+        return;
+      }
+      const modeBtn = e.target.closest("[data-data-mode]");
+      if (modeBtn) {
+        const nextMode = modeBtn.getAttribute("data-data-mode") || "live";
+        window.setTimeout(() => setGovernanceDataMode(nextMode), 30);
+        return;
+      }
+      if (e.target.closest("[data-panel-tab], [data-hub-trigger]")) {
+        window.setTimeout(() => syncActiveGovernancePanelApi(false), 40);
+      }
+      if (e.target.closest('[data-graph-view-btn="lineage"]')) {
+        if (isGovernanceLiveMode()) window.setTimeout(probeLiveLineageSummary, 40);
+      }
+      if (e.target.closest('[data-graph-view-btn="knowledge"], [data-graph-view-btn="schema"], [data-graph-view-btn="semantic"]')) {
+        if (isGovernanceLiveMode() && !liveOntologyGraphData) window.setTimeout(probeLiveOntologyGraph, 40);
+      }
+      const ontoPicked = e.target.closest('.panel-view[data-panel-id="ontology"] .graph-node[data-resource-id], .panel-view[data-panel-id="ontology"] .graph-node[data-gnode-id], .panel-view[data-panel-id="ontology"] .tree-node-btn[data-gnode-id]');
+      if (ontoPicked) {
+        const rid = ontoPicked.getAttribute("data-resource-id") || ontoPicked.getAttribute("data-gnode-id") || "";
+        if (rid) selSetItem(rid);
+      }
+    });
+    window.addEventListener("hashchange", () => {
+      window.setTimeout(() => {
+        syncActiveGovernancePanelApi(false);
+        applyDeepLinkSelection(activeGovernancePanelId());
+      }, 30);
+    });
+    /* ── Wave 6 (R051-R060): Safe Inline Inspector, Deep-Link Copy, Focus Return, AI Chat Context, Global Sub Filter & Popstate Restore ── */
+    function setGovInspectorContentSafe(asideEl, nodes) {
+      if (!asideEl) return;
+      if (typeof window.fdaiSetInlineInspectorContent === "function") {
+        window.fdaiSetInlineInspectorContent(asideEl, nodes);
+        return;
+      }
+      const head = asideEl.querySelector(":scope > .cs-float-inline-head");
+      const items = Array.isArray(nodes) ? nodes.filter(Boolean) : (nodes ? [nodes] : []);
+      if (head) asideEl.replaceChildren(head, ...items);
+      else asideEl.replaceChildren(...items);
+    }
+
+    function buildGovernanceChatContextSummary() {
+      const pid = activeGovernancePanelId();
+      const item = selGetItem();
+      const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+      const panelTitle = panel?.getAttribute("data-panel-title") || pid;
+      let selectedTitle = "";
+      if (pid === "rules") selectedTitle = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
+      else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
+      else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
+      else selectedTitle = panel?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
+      const subVal = document.querySelector("select[data-sub-filter]")?.value || "all";
+      return {
+        domain: "governance",
+        panel: pid,
+        panelTitle,
+        selectedItemId: item || null,
+        selectedTitle: selectedTitle || null,
+        subscription: subVal,
+        url: location.href
+      };
+    }
+
+    function syncGovernanceChatContext() {
+      const ctx = buildGovernanceChatContextSummary();
+      window.__FDAI_GOV_ACTIVE_CONTEXT__ = ctx;
+      const prompt = ctx.selectedTitle
+        ? `[거버넌스 · ${ctx.panelTitle}] 선택 항목 '${ctx.selectedTitle}'${ctx.selectedItemId ? ` (${ctx.selectedItemId})` : ""}의 현재 상태·위험 근거·권장 조치를 설명해 주세요.`
+        : `[거버넌스 · ${ctx.panelTitle}] 현재 화면의 핵심 운영 상태와 주의 항목을 요약해 주세요.`;
+      document.querySelectorAll("[data-open-chat-context]").forEach((btn) => {
+        btn.setAttribute("data-chat-prompt", prompt);
+      });
+    }
+
+    (function wireWave6GovernanceJourneys() {
+      let lastGovDrawerTrigger = null;
+
+      // Track last clicked trigger for focus restoration on drawer/inspector close (R056)
+      document.addEventListener("click", (ev) => {
+        if (!(ev.target instanceof Element)) return;
+        const copyLinkBtn = ev.target.closest("[data-gov-copy-deeplink]");
+        if (copyLinkBtn) {
+          const url = location.href;
+          try { navigator.clipboard?.writeText(url).catch(() => {}); } catch (_e) {}
+          const orig = copyLinkBtn.dataset.origLabel || copyLinkBtn.textContent || "";
+          copyLinkBtn.dataset.origLabel = orig;
+          copyLinkBtn.textContent = "고유 링크 복사됨 ✓";
+          window.setTimeout(() => { copyLinkBtn.textContent = copyLinkBtn.dataset.origLabel || orig; }, 1800);
+          return;
+        }
+        const chatBtn = ev.target.closest("[data-open-chat-context]");
+        if (chatBtn) {
+          syncGovernanceChatContext();
+          return;
+        }
+        const closeBtn = ev.target.closest(".cs-float-inline-head button, #fdaiFloatDrawerClose, #fdaiFloatDrawerDismiss, #fdaiFloatDrawerScrim");
+        if (closeBtn) {
+          const trig = lastGovDrawerTrigger;
+          window.setTimeout(() => {
+            if (trig && trig.isConnected && typeof trig.focus === "function") {
+              try { trig.focus(); } catch (_e) {}
+            }
+          }, 40);
+          return;
+        }
+        const trigger = ev.target.closest("tr.gov-rule-row, g.graph-node, .gov-promo-row, .tree-node-btn");
+        if (trigger && trigger.closest('.panel-view[data-panel-id]')) {
+          lastGovDrawerTrigger = trigger;
+          window.setTimeout(syncGovernanceChatContext, 30);
+        }
+      }, true);
+
+      // Global subscription filter two-way synchronization across Governance panels (R058)
+      const globalSubSel = document.querySelector("select[data-sub-filter]");
+      globalSubSel?.addEventListener("change", () => {
+        const subVal = globalSubSel.value || "all";
+        const pid = activeGovernancePanelId();
+        if (pid === "scope") {
+          const sInp = document.getElementById("govScopeSearch");
+          if (sInp) {
+            sInp.value = subVal === "all" ? "" : subVal;
+            if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
+          }
+        } else if (pid === "architecture") {
+          const archSel = document.getElementById("archScopeSelect");
+          if (archSel) {
+            const match = Array.from(archSel.options).find((o) => o.value === subVal || (subVal !== "all" && o.value.includes(subVal)));
+            if (match && archSel.value !== match.value) {
+              archSel.value = match.value;
+              archSel.dispatchEvent(new Event("change"));
+            }
+          }
+        } else if (pid === "ontology") {
+          const ontoInp = document.getElementById("ontoInstSearch");
+          if (ontoInp && subVal !== "all") {
+            ontoInp.value = subVal;
+            ontoInp.dispatchEvent(new Event("input"));
+          }
+        }
+        syncGovernanceChatContext();
+      });
+
+      syncGovernanceChatContext();
+    })();
+
+    window.addEventListener("popstate", () => {
+      window.setTimeout(() => {
+        const pid = activeGovernancePanelId();
+        if (pid === "ontology") {
+          const sp = new URLSearchParams(location.search || "");
+          const tabParam = sp.get("tab") || "";
+          const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
+          const mappedTab = aliasMap[tabParam] || tabParam || "instance";
+          const curTab = document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") || "instance";
+          if (mappedTab !== curTab) {
+            document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(mappedTab)}"]`)?.click();
+          }
+        }
+        applyDeepLinkSelection(pid);
+        syncGovernanceChatContext();
+      }, 30);
+    });
+    let applyingGovernanceUrlState = false;
+    function applyUrlStateToActivePanel(params, restoreSelection = true) {
+      if (!params || applyingGovernanceUrlState) return Promise.resolve();
+      const pid = activeGovernancePanelId();
+      const selItem = selGetItem();
+      applyingGovernanceUrlState = true;
+      try {
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch" }[pid];
+        const searchInput = searchId ? document.getElementById(searchId) : null;
+        if (searchInput && searchInput.value !== (params.q || "")) {
+          searchInput.value = params.q || "";
+          searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (pid === "architecture") {
+          const desiredScope = params.scope || "all";
+          const targetNode = selItem || params.node || "";
+          if (desiredScope !== archCurrentScope) {
+            archCurrentScope = desiredScope;
+            selectedArchNodeId = targetNode || null;
+            panelStates.delete("architecture");
+            if (isGovernanceLiveMode()) probeGovernanceApi("architecture", true);
+          } else if (targetNode && archNodesById.has(targetNode) && targetNode !== selectedArchNodeId) {
+            selectArchNode(targetNode, { updateUrl: false });
+          }
+          if (params.view === "netpath") {
+            switchArchViewMode("netpath", false);
+            const srcSel = document.getElementById("archPathSrc");
+            const dstSel = document.getElementById("archPathDst");
+            if (srcSel && params.src && archNodesById.has(params.src)) srcSel.value = params.src;
+            if (dstSel && params.dst && archNodesById.has(params.dst)) dstSel.value = params.dst;
+            updateArchPath(false);
+          } else if (params.view === "topology" || params.view === "topo") {
+            switchArchViewMode("topo", false);
+          }
+        } else if (pid === "ontology") {
+          const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
+          const mapped = aliasMap[params.tab] || params.tab || "instance";
+          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+          const btn = panel?.querySelector(`[data-graph-view-btn="${CSS.escape(mapped)}"]`);
+          if (btn && panel.getAttribute("data-active-graph-view") !== mapped) btn.click();
+        } else if (pid === "rules") {
+          const inp = document.getElementById("govRuleSearch");
+          if (inp) inp.value = params.q || "";
+          if (params.sec_q) {
+            const sinp = document.getElementById("govSecCveSearch");
+            if (sinp && sinp.value !== params.sec_q) sinp.value = params.sec_q;
+          }
+          if (params.sec_sev) {
+            const ssev = document.getElementById("govSecCveSev");
+            if (ssev && ssev.value !== params.sec_sev) ssev.value = params.sec_sev;
+          }
+          if (params.sec_exp) {
+            const sexp = document.getElementById("govSecCveExploit");
+            if (sexp && sexp.value !== params.sec_exp) sexp.value = params.sec_exp;
+          }
+          const advisorLink = params.framework === "adv-waf" || params.adv_pillar || params.adv_rule || params.adv_viewing || params.adv_sort || params.advisor_view;
+          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
+          const button = document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
+          if (button) {
+            if (advisorLink) {
+              const advHidden = Boolean(document.getElementById("govAdvisorWafPane")?.hidden);
+              if (activeRail !== "adv-waf" || advHidden) activateRulesRail("adv-waf");
+            } else if (activeRail !== rail) {
+              activateRulesRail(rail);
+            } else if (rail.startsWith("rules-")) {
+              renderRulesTable();
+            }
+          } else {
+            setGovPanelInlineNotice("rules", "degraded", "Unsupported governance framework", "Select a registered framework from the rules rail.");
+          }
+        }
+      } finally {
+        applyingGovernanceUrlState = false;
+      }
+      const targetItem = selItem || (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : "")) || "";
+      return restoreSelection ? applyDeepLinkSelection(pid, targetItem) : Promise.resolve();
+    }
+
+    /* Immediately neutralize active panel only in default Live mode before first paint; remaining panels neutralize lazily on visit */
+    if (isGovernanceLiveMode()) {
+      applyActiveLiveNeutralState();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      wireGovernanceCodeHighlight();
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+        window.fdaiV4Live.onPulse(handleLivePulse);
+      }
+      if (window.FdaiUrlState && typeof window.FdaiUrlState.onChange === "function") {
+        window.FdaiUrlState.onChange((params) => {
+          applyUrlStateToActivePanel(params);
+        });
+      }
+      window.addEventListener("fdai:panelchange", (ev) => {
+        const nextPid = ev?.detail?.panelId || activeGovernancePanelId();
+        if (!nextPid) return;
+        if (isGovernanceLiveMode()) ensurePanelLiveNeutralized(nextPid);
+        const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
+        Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
+          if (isGovernanceLiveMode()) {
+            await probeGovernanceApi(nextPid, false);
+          }
+          if (nextPid === "ontology") {
+            window.requestAnimationFrame(() => {
+              const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+              const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
+              if (!isGovernanceLiveMode()) return;
+              if (activeTab === "instance") {
+                const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
+                if (liveOntologyItems.length > 0 && (!instSvg || instSvg.childElementCount <= 1) && typeof loadLiveOntologyExplore === "function") {
+                  loadLiveOntologyExplore("");
+                }
+              } else if (activeTab === "knowledge") {
+                lastOntoKgSig = "";
+                if (liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
+                  renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("knowledge");
+                }
+              } else if (activeTab === "schema") {
+                lastOntoSchemaSig = "";
+                if (liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
+                  renderLiveOntologySchemaSvg(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("schema");
+                }
+              } else if (activeTab === "semantic") {
+                if (liveOntologyGraphData && typeof renderLiveOntologySemanticTriples === "function") {
+                  renderLiveOntologySemanticTriples(liveOntologyGraphData);
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("semantic");
+                }
+              } else if (activeTab === "lineage") {
+                if (linGraphState?.data && typeof scheduleLineageRender === "function") {
+                  scheduleLineageRender();
+                } else if (typeof ensureOntologyTabHydrated === "function") {
+                  ensureOntologyTabHydrated("lineage");
+                }
+              }
+            });
+          }
+        });
+      });
+      Promise.resolve().then(async () => {
+        if (!isGovernanceLiveMode()) {
+          restoreAllSampleStates();
+          await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
+          return;
+        }
+        const initParams = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
+        const pid = activeGovernancePanelId();
+        const initItem = selGetItem();
+        if (pid === "architecture" && initParams.scope) {
+          archCurrentScope = initParams.scope;
+        }
+        if (pid === "architecture" && (initItem || initParams.node)) {
+          selectedArchNodeId = initItem || initParams.node;
+        }
+        if (pid === "rules" && initParams.q) {
+          const inp = document.getElementById("govRuleSearch");
+          if (inp) inp.value = initParams.q;
+        }
+        await applyUrlStateToActivePanel(initParams, false);
+        const probeTask = probeGovernanceApi(pid, false);
+        if (pid === "rules") {
+          if (!loadedLiveFrameworks.size && typeof loadLiveFramework === "function") {
+            loadLiveFramework("fw-mcsb", true);
+          }
+          if (!secPostureCache && typeof loadLiveSecurityPosture === "function") {
+            loadLiveSecurityPosture();
+          }
+        }
+        await probeTask;
+      });
+    });
+  })();

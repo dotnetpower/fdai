@@ -1,0 +1,1359 @@
+    async function probeSummaryForBadges() {
+      const live = window.fdaiV4Live;
+      if (!live || !isLiveDataMode()) return;
+      const res = await live.fetchJson("/api/v4/operations/summary");
+      if (!isLiveDataMode()) return;
+      if (res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_status === "partial")) {
+        hydrateSummaryBadges(res.data.data);
+      } else {
+        setHubBadge("hubBadgeIncidents", "—", "장애 대응 미측정");
+        setHubBadge("hubBadgeCodeSecurity", "—", "코드 보안 미측정");
+        setHubBadge("hubBadgeHilQueue", "—", "승인 요청 미측정");
+      }
+    }
+
+    const OPS_QUERY_PANELS = new Set(["incidents", "hil-queue", "code-security", "vulnerability-risk", "configuration-baselines", "alert-quality"]);
+    const opsQueryFilters = new Map();
+    const opsQueryLocations = new Map();
+    let opsAlertQualityRows = [];
+    let opsAlertQualityData = null;
+
+    function normalizeOpsFilter(value, kind) {
+      const token = String(value || "").trim().toLowerCase().replace(/^scope:/, "");
+      const aliases = kind === "severity"
+        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "치명": "critical", "높음": "high", "보통": "medium" }
+        : kind === "status"
+          ? { closed: "resolved", "해결됨": "resolved", "조사 중": "in_progress", "대응 중": "in_progress", "조사·대응 중": "in_progress", "승인 대기": "pending", approve: "approved", "승인 기록됨": "approved", "거절/종결": "rejected", "기준 이탈": "violated", "기준 일치": "compliant" }
+          : {};
+      return aliases[token] || token;
+    }
+
+    function matchesOpsQuery(panelId, row) {
+      const filters = opsQueryFilters.get(panelId) || {};
+      const facts = row.filterFacts || {};
+      const values = {
+        severity: facts.severity || row.rawSeverity || row.sev || row.sevCode || row.severity,
+        status: facts.status || row.status || row.state || row.label,
+        scope: facts.scope || row.rawSub || row.sub,
+      };
+      for (const key of ["severity", "status", "scope"]) {
+        const wanted = normalizeOpsFilter(filters[key], key);
+        if (wanted && wanted !== "all" && normalizeOpsFilter(values[key], key) !== wanted) return false;
+      }
+      const q = String(filters.q || "").trim().toLowerCase();
+      return !q || [row.id, row.canonicalId, row.correlationId, row.rawTitle, row.title, row.humanTitle,
+        row.resource, row.rawResource, row.rawResourceRef, row.repo, row.filePath, row.path,
+        row.rule, row.reason, row.rec, row.rawRuleRef, row.rawRuleId, row.rawKey, row.rawTarget, row.action, row.sub,
+        row.rawAdv, row.tool, row.packageName, row.tierLabel, row.confLabel, row.severity,
+        (row.agents || []).join(" "), (row.advisoryIds || []).join(" ")]
+        .some((value) => String(value || "").toLowerCase().includes(q));
+    }
+
+    function renderOpsQueryPanel(panelId) {
+      if (isLiveDataMode() && !hydratedPanels.has(panelId)) return;
+      if (panelId === "alert-quality") {
+        if (isLiveDataMode() && opsAlertQualityData) hydrateAlertQualityPanel(opsAlertQualityData);
+        else if (!isLiveDataMode()) {
+          document.querySelectorAll("#aqFindingsTableBody tr[data-aq-rule]").forEach((row) => {
+            row.hidden = !matchesOpsQuery(panelId, { rule: row.getAttribute("data-aq-rule"), title: row.textContent });
+          });
+        }
+      } else {
+        OPS_PANEL_RENDERERS.get(panelId)?.();
+      }
+    }
+
+    function writeOpsQueryFilters(panelId, changes) {
+      const url = new URL(location.href);
+      for (const [key, value] of Object.entries(changes)) {
+        if (key === "scope") {
+          url.searchParams.delete("sub");
+          url.searchParams.delete("subscription");
+        }
+        if (value && value !== "all") url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      opsQueryLocations.set(panelId, `${url.pathname}${url.search}`);
+      applyOpsUrlFilters(panelId);
+      renderOpsQueryPanel(panelId);
+    }
+
+    function syncOpsFilterControls(panelId) {
+      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
+      if (!panel) return;
+      const filters = opsQueryFilters.get(panelId) || {};
+      const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
+      const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
+      let bar = panel.querySelector("[data-ops-query-filters]");
+      if (!bar) {
+        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : "ops-inline-bar", style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
+          attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
+        const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
+          "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
+        for (const [key, label] of [["severity", "심각도"], ["status", "상태"], ["scope", "범위"], ["q", "검색"]]) {
+          const input = key === "q" && nativeSearchId ? document.getElementById(nativeSearchId)
+            : domEl("input", { type: "search", className: "cs-input", style: "width:100%;min-width:0;font-size:12px",
+              attrs: { "aria-label": `${label} 필터`, placeholder: "전체" } });
+          if (!input) continue;
+          input.setAttribute("data-ops-query-key", key);
+          input.addEventListener("input", () => writeOpsQueryFilters(panelId, { [key]: input.value.trim() }));
+          if (!(key === "q" && nativeSearchId)) {
+            bar.appendChild(domEl("label", { style: "flex:1 1 120px;min-width:0;display:grid;gap:3px;color:var(--cs-text-soft)" }, document.createTextNode(label), input));
+          }
+        }
+        bar.appendChild(domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "URL 필터 초기화",
+          on: { click: () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }) } }));
+        const clearSearchId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear" }[panelId];
+        if (clearSearchId) document.getElementById(clearSearchId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { q: "" }));
+        const resetId = { "code-security": "csResetFiltersBtn", "vulnerability-risk": "vrResetFiltersBtn" }[panelId];
+        if (resetId) document.getElementById(resetId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }));
+        bar.appendChild(domEl("span", { attrs: { "data-ops-filter-notice": "", role: "status" } }));
+        const host = panel.querySelector(".wb-list-head") || panel;
+        if (isInboxWorkbench) {
+          bar.hidden = activeExtraCount === 0;
+          const toggleLabel = domEl("span", { attrs: { "data-ops-filter-fold-label": "" }, text: activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)" });
+          const toggleChevron = domEl("span", { attrs: { "data-ops-filter-fold-caret": "", "aria-hidden": "true" }, text: activeExtraCount > 0 ? "▴" : "▾" });
+          const toggleBtn = domEl("button", {
+            type: "button",
+            className: "cs-inbox-filter-toggle",
+            attrs: { "aria-expanded": String(activeExtraCount > 0), "data-ops-filter-fold-btn": "", "data-no-float-open": "true" },
+            on: {
+              click: () => {
+                bar.hidden = !bar.hidden;
+                const open = !bar.hidden;
+                toggleBtn.setAttribute("aria-expanded", String(open));
+                toggleChevron.textContent = open ? "▴" : "▾";
+              },
+            },
+          }, toggleLabel, toggleChevron);
+          const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
+          host.appendChild(foldWrap);
+        } else {
+          host.prepend(bar);
+        }
+      }
+      if (isInboxWorkbench) {
+        const foldLabel = panel.querySelector("[data-ops-filter-fold-label]");
+        const foldBtn = panel.querySelector("[data-ops-filter-fold-btn]");
+        const foldCaret = panel.querySelector("[data-ops-filter-fold-caret]");
+        if (foldLabel) {
+          foldLabel.textContent = activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)";
+        }
+        if (activeExtraCount > 0 && bar.hidden) {
+          bar.hidden = false;
+          if (foldBtn) foldBtn.setAttribute("aria-expanded", "true");
+          if (foldCaret) foldCaret.textContent = "▴";
+        }
+      }
+      panel.querySelectorAll("[data-ops-query-key]").forEach((input) => {
+        input.value = filters[input.getAttribute("data-ops-query-key")] || "";
+      });
+      if (panelId === "incidents") incQuery = filters.q || "";
+      if (panelId === "hil-queue") hilQuery = filters.q || "";
+      if (panelId === "code-security") csQuery = filters.q || "";
+      if (panelId === "vulnerability-risk") vrQuery = filters.q || "";
+      const clearId = { incidents: "incSearchClear", "hil-queue": "hilSearchClear" }[panelId];
+      const clear = clearId ? document.getElementById(clearId) : null;
+      if (clear) clear.hidden = !filters.q;
+    }
+
+    function applyOpsUrlFilters(panelId) {
+      if (!OPS_QUERY_PANELS.has(panelId)) return;
+      const params = new URLSearchParams(location.search);
+      opsQueryFilters.set(panelId, {
+        severity: params.get("severity") || "",
+        status: params.get("status") || "",
+        scope: params.get("scope") || params.get("sub") || params.get("subscription") || "",
+        q: params.get("q") || "",
+      });
+      const route = `${location.pathname}${location.search}`;
+      if (opsQueryLocations.get(panelId) !== route) {
+        opsQueryLocations.set(panelId, route);
+        if (panelId === "incidents") incFilter = "all";
+        if (panelId === "hil-queue") hilFilter = "all";
+        if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
+        if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
+        if (panelId === "configuration-baselines") { blFilter = "all"; blPage = 1; }
+        const scope = opsQueryFilters.get(panelId).scope;
+        if (scope && normalizeOpsFilter(scope, "scope") !== normalizeOpsFilter(currentSub, "scope")) {
+          currentSub = "all";
+          const select = document.getElementById("opsSubFilter");
+          if (select) select.value = "all";
+        }
+        const chipAttrs = { incidents: ["data-inc-filter"], "hil-queue": ["data-hil-filter"],
+          "code-security": ["data-cs-sev", "data-cs-lang"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
+          "configuration-baselines": ["data-bl-filter"] }[panelId] || [];
+        for (const attr of chipAttrs) {
+          document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
+            const active = chip.getAttribute(attr) === "all";
+            chip.classList.toggle("is-active", active);
+            chip.setAttribute("aria-pressed", String(active));
+          });
+        }
+      }
+      syncOpsFilterControls(panelId);
+      const notice = document.querySelector(`[data-panel-id="${panelId}"] [data-ops-filter-notice]`);
+      if (notice) notice.textContent = "";
+    }
+
+    function prepareOpsDeepLink(panelId, hit) {
+      if (!OPS_QUERY_PANELS.has(panelId)) return;
+      if (!matchesOpsQuery(panelId, hit)) {
+        opsQueryFilters.set(panelId, {});
+        syncOpsFilterControls(panelId);
+        const notice = document.querySelector(`[data-panel-id="${panelId}"] [data-ops-filter-notice]`);
+        if (notice) notice.textContent = "딥링크 대상을 표시하기 위해 목록 필터를 완화했습니다. 원래 URL 조건은 유지됩니다.";
+      }
+      if (!matchesSub(hit.sub)) {
+        currentSub = "all";
+        const select = document.getElementById("opsSubFilter");
+        if (select) select.value = "all";
+      }
+    }
+
+    function applyDeepLinkSelection(panelId, rawItemId) {
+      const targetId = String(rawItemId || "").trim();
+      clearDeepLinkNotFound(panelId);
+      if (!targetId) return false;
+      let matched = false;
+      const focusAfter = (selector) => {
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector(selector);
+          if (el) {
+            Array.from(el.parentElement?.children || []).forEach((sibling) => {
+              sibling.classList.remove("is-selected");
+              if (sibling.hasAttribute("aria-selected")) sibling.setAttribute("aria-selected", "false");
+            });
+            el.classList.add("is-selected");
+            el.setAttribute("aria-selected", "true");
+            if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+            highlightItemEl(el);
+            el.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+            el.focus({ preventScroll: true });
+          }
+        });
+      };
+
+      switch (panelId) {
+        case "live": {
+          const hit = LIVE_TILES.find((t) => matchesDeepLinkToken(targetId, [t.id, t.rawId, t.rawTarget, t.target, t.title]));
+          if (hit) {
+            matched = true;
+            if (liveFilter !== "all") {
+              liveFilter = "all";
+              document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-live-filter") === "all"));
+              renderLiveTiles();
+            }
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-tile-id="${CSS.escape(hit.id)}"]`);
+              if (el) { highlightItemEl(el); el.click(); }
+            });
+          } else {
+            const tickEls = Array.from(document.querySelectorAll("#liveTickerList li[data-ticker-id], #liveTickerList li[data-pulse-id]"));
+            const tickHit = tickEls.find((li) => matchesDeepLinkToken(targetId, [li.getAttribute("data-ticker-id"), li.getAttribute("data-pulse-id"), li.getAttribute("data-audit-seq"), li.textContent]));
+            if (tickHit) {
+              matched = true;
+              highlightItemEl(tickHit);
+              tickHit.click();
+            }
+          }
+          break;
+        }
+        case "gpu": {
+          const hit = GPU_NODES.find((n) => matchesDeepLinkToken(targetId, [n.id, n.rawResourceRef, n.rawKey, n.model, n.sub]));
+          if (hit) {
+            matched = true;
+            if (!matchesSub(hit.sub)) {
+              currentSub = "all";
+              const subSel = document.getElementById("opsSubFilter");
+              if (subSel) subSel.value = "all";
+            }
+            selectedGpuId = hit.id;
+            renderGpu();
+            const sel = `[data-gpu-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("gpuDetailPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "incidents": {
+          const hit = INCIDENTS.find((it) => {
+            const histSeqs = (it.timeline || []).map((t) => t.seq).filter(Boolean);
+            return matchesDeepLinkToken(targetId, [it.id, it.canonicalId, it.correlationId, it.lastSeq, it.rawResource, it.resource, it.title, ...histSeqs]);
+          });
+          if (hit) {
+            matched = true;
+            prepareOpsDeepLink(panelId, hit);
+            if (!matchesSub(hit.sub)) currentSub = "all";
+            incFilter = "all";
+            incQuery = "";
+            const inp = document.getElementById("incSearchInput");
+            if (inp) inp.value = "";
+            document.querySelectorAll("[data-inc-filter]").forEach((c) => {
+              const on = c.getAttribute("data-inc-filter") === "all";
+              c.classList.toggle("is-active", on);
+              c.setAttribute("aria-pressed", String(on));
+            });
+            selectedIncId = hit.id;
+            renderIncidents();
+            const sel = `[data-inc-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("incInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "hil-queue": {
+          const hitIdx = HIL_ITEMS.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawKey, it.linkedInc, it.auditSeq, it.rawTarget, it.targetHuman, it.rawRuleId, it.title]));
+          if (hitIdx >= 0) {
+            const hit = HIL_ITEMS[hitIdx];
+            matched = true;
+            prepareOpsDeepLink(panelId, hit);
+            if (!matchesSub(hit.sub)) currentSub = "all";
+            hilFilter = "all";
+            hilQuery = "";
+            if (hitIdx >= 10) window._opsHilExpanded = true;
+            const inp = document.getElementById("hilSearchInput");
+            if (inp) inp.value = "";
+            document.querySelectorAll("[data-hil-filter]").forEach((c) => {
+              const on = c.getAttribute("data-hil-filter") === "all";
+              c.classList.toggle("is-active", on);
+              c.setAttribute("aria-pressed", String(on));
+            });
+            selectedHilId = hit.id;
+            renderHilQueue();
+            const sel = `[data-hil-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("hilInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "code-security": {
+          const hitIdx = CS_ISSUES.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
+          if (hitIdx >= 0) {
+            const hit = CS_ISSUES[hitIdx];
+            matched = true;
+            prepareOpsDeepLink(panelId, hit);
+            csSev = "all";
+            csLang = "all";
+            csQuery = "";
+            csPage = Math.floor(CS_ISSUES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / CS_PAGE_SIZE) + 1;
+            const csInp = document.getElementById("csSearchInput");
+            if (csInp) csInp.value = "";
+            document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
+            document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
+            selectedCsId = hit.id;
+            renderCodeSecurity();
+            const sel = `[data-cs-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("csInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "vulnerability-risk": {
+          const hitIdx = VR_ITEMS.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawTargetId, it.resource, it.title]));
+          if (hitIdx >= 0) {
+            const hit = VR_ITEMS[hitIdx];
+            matched = true;
+            prepareOpsDeepLink(panelId, hit);
+            vrTier = "all";
+            vrExp = "all";
+            vrConf = "all";
+            vrQuery = "";
+            vrPage = Math.floor(VR_ITEMS.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / VR_PAGE_SIZE) + 1;
+            const vrInp = document.getElementById("vrSearchInput");
+            if (vrInp) vrInp.value = "";
+            selectedVrId = hit.id;
+            renderVulnRisk();
+            const sel = `[data-vr-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("vrInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "configuration-baselines": {
+          const hitIdx = BASELINES.findIndex((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
+          if (hitIdx >= 0) {
+            const hit = BASELINES[hitIdx];
+            matched = true;
+            prepareOpsDeepLink(panelId, hit);
+            blFilter = "all";
+            blPage = Math.floor(BASELINES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / BL_PAGE_SIZE) + 1;
+            selectedBlId = hit.id;
+            renderBaselines();
+            const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("blInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "alert-quality": {
+          const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
+          if (target) {
+            prepareOpsDeepLink(panelId, target);
+            renderOpsQueryPanel(panelId);
+          }
+          const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
+          const hit = rows.find((tr) => matchesDeepLinkToken(targetId, [tr.getAttribute("data-aq-rule"), tr.querySelector("[data-aq-pick]")?.getAttribute("data-aq-pick"), tr.textContent]));
+          if (hit) {
+            if (hit.hidden) {
+              prepareOpsDeepLink(panelId, { rule: hit.getAttribute("data-aq-rule"), title: hit.textContent });
+              renderOpsQueryPanel(panelId);
+            }
+            matched = true;
+            highlightItemEl(hit);
+            hit.click();
+            focusAfter(`#aqFindingsTableBody tr[data-aq-rule="${CSS.escape(hit.getAttribute("data-aq-rule"))}"]`);
+          }
+          break;
+        }
+        case "detection-readiness": {
+          const idx = DET_ROWS.findIndex((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
+          if (idx >= 0) {
+            matched = true;
+            detSel = { row: idx, col: "메트릭" };
+            renderDetectionMatrix();
+            const sel = `#detMatrixBody tr:nth-child(${idx + 1})`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("detDetailPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "conversation-delivery": {
+          const hit = DELIV_ROWS.find((r) => matchesDeepLinkToken(targetId, [r.id, r.rawConversationId, r.rawRef, r.ref]));
+          if (hit) {
+            matched = true;
+            delivCh = "all";
+            renderDelivery();
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-deliv-id="${CSS.escape(hit.id)}"]`);
+              if (el) { highlightItemEl(el); el.click(); }
+            });
+          }
+          break;
+        }
+        case "workflow-apps": {
+          const hitIdx = WF_CARDS.findIndex((c) => matchesDeepLinkToken(targetId, [c.id, c.rawSlug, c.title, c.meta]));
+          if (hitIdx >= 0) {
+            const hit = WF_CARDS[hitIdx];
+            matched = true;
+            wfMode = "all";
+            wfStageFilter = "all";
+            wfQuery = "";
+            wfPage = Math.floor(hitIdx / WF_PAGE_SIZE) + 1;
+            const wfInp = document.getElementById("wfSearchInput");
+            if (wfInp) wfInp.value = "";
+            renderWfKanban();
+            const wfId = hit.id || hit.title;
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-wf-id="${CSS.escape(wfId)}"]`);
+              if (el) { highlightItemEl(el); el.click(); }
+            });
+          }
+          break;
+        }
+        case "automation-blueprints": {
+          const hit = BLUEPRINTS.find((b) => matchesDeepLinkToken(targetId, [b.id, b.title, b.scope]));
+          if (hit) {
+            matched = true;
+            const stEl = document.getElementById("bpStateFilter");
+            if (stEl) stEl.value = "all";
+            renderBlueprints();
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-bp-id="${CSS.escape(hit.id)}"]`);
+              if (el) { highlightItemEl(el); el.querySelector("button")?.click(); }
+            });
+          }
+          break;
+        }
+        case "processes": {
+          const hitId = Object.keys(PROCESSES).find((pid) => {
+            const p = PROCESSES[pid];
+            return matchesDeepLinkToken(targetId, [pid, p.correlationId, p.target, p.workflow, p.title]);
+          });
+          if (hitId) {
+            matched = true;
+            selectedProcId = hitId;
+            renderProcesses();
+            const sel = `[data-proc-id="${CSS.escape(hitId)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("procMetaPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "scheduler-runs": {
+          let found = null;
+          for (const lane of SCHED_LANES) {
+            for (const slot of (lane.slots || [])) {
+              if (matchesDeepLinkToken(targetId, [slot.id, slot.rawId, lane.task])) {
+                found = { task: lane.task, slot };
+                break;
+              }
+            }
+            if (found) break;
+          }
+          if (found) {
+            matched = true;
+            const fEl = document.getElementById("schedTaskFilter");
+            if (fEl) fEl.value = "all";
+            selectedSched = found;
+            renderScheduler();
+            const sel = `[data-sched-id="${CSS.escape(found.slot.id)}"]`;
+            focusAfter(sel);
+            openInlineInspectorPane(document.getElementById("schedInspectorPane"), document.querySelector(sel));
+          }
+          break;
+        }
+        case "background-tasks": {
+          const hit = BG_TASKS.find((t) => matchesDeepLinkToken(targetId, [t.id, t.summary]));
+          if (hit) {
+            matched = true;
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-bg-id="${CSS.escape(hit.id)}"]`);
+              if (el) { highlightItemEl(el); el.click(); }
+            });
+          }
+          break;
+        }
+        case "scheduled-continuations": {
+          const hit = CONTINUATIONS.find((c) => matchesDeepLinkToken(targetId, [c.id, c.task, c.digest, c.scope]));
+          if (hit) {
+            matched = true;
+            contState = "all";
+            renderContinuations();
+            window.requestAnimationFrame(() => {
+              const el = document.querySelector(`[data-cont-id="${CSS.escape(hit.id)}"]`);
+              if (el) { highlightItemEl(el); el.querySelector("button")?.click(); }
+            });
+          }
+          break;
+        }
+        case "provision": {
+          for (const tabKey of ["stages", "readiness", "resources"]) {
+            const rows = PROV_TAB_ROWS[tabKey];
+            if (Array.isArray(rows)) {
+              const idx = rows.findIndex((r, i) => matchesDeepLinkToken(targetId, [r.id || `${tabKey}-${i + 1}`, r.label, r.badge]));
+              if (idx >= 0) {
+                matched = true;
+                provTab = tabKey;
+                document.querySelectorAll("[data-prov-tab]").forEach((x) => {
+                  const on = x.getAttribute("data-prov-tab") === tabKey;
+                  x.classList.toggle("is-active", on);
+                  x.setAttribute("aria-selected", String(on));
+                });
+                renderProvisionTab();
+                focusAfter(`[data-prov-row-id="${CSS.escape(rows[idx].id || `${tabKey}-${idx + 1}`)}"]`);
+                break;
+              }
+            }
+          }
+          break;
+        }
+        case "onboarding": {
+          const hit = ONB_ITEMS.find((it) => matchesDeepLinkToken(targetId, [it.id, it.title, it.detail]));
+          if (hit) {
+            matched = true;
+            focusAfter(`[data-onb-row="${CSS.escape(hit.id)}"]`);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+
+      if (!matched) {
+        showDeepLinkNotFound(panelId, targetId);
+      }
+      if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
+      return matched;
+    }
+
+    function hydrateOperationsPanel(panelId, envelope) {
+      if (!isLiveDataMode()) return;
+      if (!envelope || typeof envelope !== "object") {
+        clearPanelForLive(panelId, "운영 API 응답 없음 (미측정)");
+        return;
+      }
+      const st = envelope.measurement_status || envelope.measurement_state || "not-measured";
+      if (st !== "measured" && st !== "partial") {
+        hydratedPanels.delete(panelId);
+        clearPanelForLive(panelId, "미측정 (0 대체 금지)");
+        return;
+      }
+      const d = envelope.data;
+      if (!d || typeof d !== "object") {
+        hydratedPanels.delete(panelId);
+        clearPanelForLive(panelId, "수집된 데이터 없음 (미측정)");
+        return;
+      }
+      applyOpsUrlFilters(panelId);
+      hydratedPanels.add(panelId);
+      if (panelId === "code-security" || panelId === "vulnerability-risk") {
+        hydratedPanels.add("code-security");
+        hydratedPanels.add("vulnerability-risk");
+      }
+      switch (panelId) {
+        case "live": hydrateLivePanel(d); break;
+        case "gpu": hydrateGpuPanel(d); break;
+        case "incidents": hydrateIncidentsPanel(d); break;
+        case "hil-queue": hydrateHilPanel(d); break;
+        case "code-security":
+        case "vulnerability-risk": hydrateSecurityPanels(d); break;
+        case "configuration-baselines": hydrateBaselinesPanel(d); break;
+        case "alert-quality": hydrateAlertQualityPanel(d); break;
+        case "detection-readiness": hydrateDetectionReadinessPanel(d); break;
+        case "conversation-delivery": hydrateDeliveryPanel(d); break;
+        case "workflow-apps": hydrateWorkflowAppsPanel(d); break;
+        case "automation-blueprints": hydrateBlueprintsPanel(d); break;
+        case "processes": hydrateProcessesPanel(d); break;
+        case "scheduler-runs": hydrateSchedulerPanel(d); break;
+        case "background-tasks": hydrateBgTasksPanel(d); break;
+        case "scheduled-continuations": hydrateContinuationsPanel(d); break;
+        case "provision": hydrateProvisionPanel(d); break;
+        case "onboarding": hydrateOnboardingPanel(d); break;
+        default: break;
+      }
+      const deepItem = getUrlSelectedItem();
+      if (deepItem && panelId === activePanelId() && Date.now() - opsDrawerDismissedAt > 3000) {
+        applyDeepLinkSelection(panelId, deepItem);
+      }
+      if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
+      triggerActivePanelShimmer(panelId, false);
+      window.fdaiTip?.enhance?.(document);
+    }
+
+    function activePanelId() {
+      if (typeof window.fdaiResolvePanelFromLocation === "function") {
+        const fromUrl = window.fdaiResolvePanelFromLocation();
+        if (fromUrl) return fromUrl;
+      }
+      const visible = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
+      if (visible) return visible.getAttribute("data-panel-id") || "live";
+      const match = location.hash.match(/tab=([a-z0-9-]+)/i);
+      return (match && match[1]) || "live";
+    }
+
+    function updateLiveStreamBadge(stateLabel, text, tone) {
+      const badge = document.getElementById("liveStreamStatusBadge");
+      if (!badge) return;
+      badge.className = `cs-badge tone-${safeTone(tone)}`;
+      badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(String(text ?? "")));
+      badge.setAttribute("data-measurement-state", stateLabel);
+    }
+
+    function updateLiveMeasurementBar(stateLabel, endpoint, detailText, tone, sourceLabel, panelId) {
+      const bar = document.getElementById("opsLiveMeasurementBar");
+      const badge = document.getElementById("opsLiveMeasurementBadge");
+      const detail = document.getElementById("opsLiveMeasurementDetail");
+      const ep = document.getElementById("opsLiveMeasurementEndpoint");
+      const retryBtn = document.getElementById("opsLiveRetryBtn");
+      const trySampleBtn = document.getElementById("opsTrySampleBtn");
+      if (!bar) return;
+      if (!isLiveDataMode()) {
+        bar.hidden = true;
+        if (retryBtn) retryBtn.hidden = true;
+        if (trySampleBtn) trySampleBtn.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      bar.setAttribute("data-measurement-state", stateLabel);
+      bar.setAttribute("data-measurement-source", sourceLabel || "");
+      bar.setAttribute("data-measurement-panel", panelId || activePanelId());
+      if (badge) {
+        badge.className = `cs-badge tone-${safeTone(tone)}`;
+        const label = stateLabel === "loading"
+          ? "실측 데이터 조회 중…"
+          : stateLabel === "measured"
+            ? (sourceLabel === "postgres-direct" ? "PostgreSQL 실측 연결" : "Live 실측 연결")
+            : stateLabel === "partial"
+              ? "Live 부분 관측"
+              : stateLabel === "error"
+                ? "운영 API 연결 오류"
+                : "Live 미측정 (0 대체 금지)";
+        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
+      }
+      if (detail) detail.textContent = detailText;
+      if (ep) ep.textContent = endpoint;
+      const showRecovery = stateLabel === "error" || stateLabel === "not-measured";
+      if (retryBtn) retryBtn.hidden = !showRecovery;
+      if (trySampleBtn) trySampleBtn.hidden = !showRecovery;
+    }
+
+    function stopLiveSse() {
+      if (liveEventSource) {
+        try { liveEventSource.close(); } catch (_e) {}
+        liveEventSource = null;
+      }
+      if (liveAgeTimer) {
+        clearInterval(liveAgeTimer);
+        liveAgeTimer = null;
+      }
+      setStreamingVisual(false);
+    }
+
+    function applyLiveStreamFrameToTiles(payload) {
+      const defaultSub = liveKnownSubs[0] || "미지정";
+      const nextTiles = buildLiveTilesFromPayload(payload, defaultSub);
+      if (!nextTiles.length) {
+        updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: payload.latest_event_at });
+        return;
+      }
+
+      const prevById = new Map(LIVE_TILES.map((t) => [t.id, t]));
+      const hadExisting = LIVE_TILES.length > 0;
+      const changedIds = [];
+      let structuralChange = nextTiles.length !== LIVE_TILES.length;
+      nextTiles.forEach((nt, idx) => {
+        const old = prevById.get(nt.id);
+        if (
+          !old ||
+          old.status !== nt.status ||
+          old.title !== nt.title ||
+          old.reason !== nt.reason ||
+          old.eventAt !== nt.eventAt ||
+          old.stage !== nt.stage ||
+          LIVE_TILES[idx]?.id !== nt.id
+        ) {
+          structuralChange = true;
+          if (hadExisting) changedIds.push(nt.id);
+        }
+      });
+
+      if (structuralChange || !hadExisting) {
+        replaceArray(LIVE_TILES, nextTiles);
+        syncLiveTileFilterLabels();
+        renderLiveTiles();
+        /* Shimmer ONLY genuinely changed or newly arrived tiles (zero fake rotation shimmer!) */
+        changedIds.slice(0, 6).forEach((id) => {
+          const el = document.querySelector(`#liveTileWall [data-tile-id="${CSS.escape(id)}"]`);
+          if (el) shimmerPulse(el, 1400);
+        });
+      }
+      updateLiveTileSyncNotice({ deltaCount: changedIds.length, latestEventAt: payload.latest_event_at });
+    }
+
+    function startLiveSse() {
+      stopLiveSse();
+      if (livePaused) {
+        updateLiveStreamBadge("paused", "스트림 일시정지됨", "sre");
+        const freshBadge = document.getElementById("liveTileFreshnessBadge");
+        if (freshBadge) {
+          freshBadge.className = "cs-badge tone-sre";
+          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("관측 일시정지"));
+        }
+        return;
+      }
+      const live = window.fdaiV4Live;
+      if (!isLiveDataMode()) {
+        updateLiveStreamBadge("sample", "Sample 시연 스트림 · 46.8/s · 지연 84ms", "live");
+        const freshBadge = document.getElementById("liveTileFreshnessBadge");
+        if (freshBadge) {
+          freshBadge.className = "cs-badge tone-neutral";
+          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("Sample 시연"));
+        }
+        return;
+      }
+      if (!live || document.hidden || activePanelId() !== "live") {
+        return;
+      }
+      sseErrorCount = 0;
+      if (!liveAgeTimer) {
+        liveAgeTimer = setInterval(tickLiveRelativeAges, 1000);
+      }
+      lastLiveSseFrameSig = "";
+      const handleFrame = (payload) => {
+        if (!isLiveDataMode() || !payload || typeof payload !== "object") return;
+        if (document.hidden || activePanelId() !== "live") return;
+        if (sseErrorCount > 0) {
+          showToast("실시간 SSE 스트림 재연결이 복구되었습니다.");
+        }
+        sseErrorCount = 0;
+        const st = payload.measurement_status || payload.measurement_state || "not-measured";
+        if (st === "measured") {
+          liveSseTickCount += 1;
+          lastLiveSseRxAt = Date.now();
+          lastLiveSseLatencyMs = typeof payload.db_latency_ms === "number" ? payload.db_latency_ms : lastLiveSseLatencyMs;
+          setStreamingVisual(true);
+          const srcTag = payload.source === "postgres-direct" ? "PostgreSQL 실측" : "실측 활성";
+          const c = payload.counts;
+          const latTxt = typeof lastLiveSseLatencyMs === "number" ? ` · DB ${lastLiveSseLatencyMs}ms` : "";
+          updateLiveStreamBadge("measured", `실시간 스트림 연결 · ${srcTag}${latTxt} · #${liveSseTickCount}`, "live");
+
+          const dropEl = document.getElementById("liveDroppedFrames");
+          if (dropEl) {
+            const serverDropped = typeof payload.dropped_frames === "number" ? payload.dropped_frames : 0;
+            const totalDropped = serverDropped + liveSseDroppedCount;
+            dropEl.textContent = `${totalDropped}건 (수신 #${liveSseTickCount})`;
+          }
+
+          /* Wave 4 R032: Diff-gate heavy DOM/tile/source-health updates by frame signature */
+          const recent5m = Array.isArray(payload.recent_5m_buckets) ? payload.recent_5m_buckets : [];
+          const normalizedSrcHealth = normalizeLiveSourceHealth(payload);
+          const srcHash = normalizedSrcHealth
+            .map((s) => `${s.source_id}:${s.status}:${s.coverage}:${s.updated_at}`)
+            .join(",");
+          const incidentCountSig = c?.incidents ?? normalizeLiveIncidents(payload.incidents).length;
+          const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
+          const nowMs = payload.server_now_utc ? Date.parse(payload.server_now_utc) : Date.now();
+          const curSlotMs = Math.floor((Number.isFinite(nowMs) ? nowMs : Date.now()) / stepMs) * stepMs;
+          const rtHead = Array.isArray(payload.realtime_resources) && payload.realtime_resources[0]
+            ? `${payload.realtime_resources[0].resource_id || ""}:${payload.realtime_resources[0].observed_at || ""}`
+            : "";
+          const recent5mSum = recent5m.reduce((acc, b) => acc + (Number(b?.total) || 0), 0);
+          const frameSig = [
+            payload.latest_audit_seq ?? "",
+            payload.latest_event_at ?? "",
+            payload.events_last_1h ?? 0,
+            payload.events_last_24h ?? 0,
+            c?.hil_pending ?? "",
+            incidentCountSig,
+            c?.observed_resources ?? "",
+            c?.realtime_resources ?? "",
+            rtHead,
+            recent5m.length,
+            recent5mSum,
+            srcHash,
+          ].join("|");
+          const hasDataDelta = frameSig !== lastLiveSseFrameSig;
+          const slotRolled = curSlotMs > liveHeatmapLastNowSlotMs;
+
+          if (!hasDataDelta && !slotRolled) {
+            tickLiveRelativeAges();
+            const syncNoticeEl = document.getElementById("liveTileSyncNotice");
+            const syncMono = syncNoticeEl?.querySelector(".ops-mono");
+            if (syncMono && /SSE/.test(syncMono.textContent || "")) {
+              syncMono.textContent = `SSE 연결 정상 (#${liveSseTickCount})`;
+            }
+            return;
+          }
+          lastLiveSseFrameSig = frameSig;
+          shimmerPulse(document.getElementById("liveStreamStatusBadge"), 1150);
+
+          updateLiveDataFreshnessBadge(payload.latest_event_at, payload.events_last_1h, payload.events_last_24h);
+
+          if (c && typeof c === "object") {
+            const obsEl = document.getElementById("liveObservedCount");
+            if (obsEl && typeof c.observed_resources === "number") {
+              obsEl.textContent = `${c.observed_resources.toLocaleString()}개 (링크 ${(c.observed_links || 0).toLocaleString()})`;
+            }
+            const rLbl = document.getElementById("liveActiveRulesLabel");
+            if (rLbl) rLbl.textContent = "승인 대기";
+            const rulesEl = document.getElementById("liveActiveRulesCount");
+            if (rulesEl && typeof c.hil_pending === "number") {
+              rulesEl.textContent = `${c.hil_pending.toLocaleString()}건`;
+            }
+          }
+
+          /* Merge live 5m buckets into heatmap and keep NOW last box aligned & pulsing */
+          if (liveHeatmapState.isLive) {
+            let hmChanged = false;
+            if (recent5m.length) {
+              const dayBySlot = new Map((liveHeatmapState.dayBuckets || []).map((b) => [b.slot_utc, Object.assign({}, b)]));
+              recent5m.forEach((b) => {
+                if (!b || !b.slot_utc) return;
+                const prev = dayBySlot.get(b.slot_utc);
+                if (!prev || prev.total !== b.total || prev.hil !== b.hil || prev.deny !== b.deny) {
+                  dayBySlot.set(b.slot_utc, b);
+                  hmChanged = true;
+                }
+              });
+              liveHeatmapState.dayBuckets = Array.from(dayBySlot.values());
+              const weekBySlot = new Map((liveHeatmapState.weekBuckets || []).map((b) => [b.slot_utc, Object.assign({}, b)]));
+              const roll30m = new Map();
+              recent5m.forEach((b) => {
+                const ms = Date.parse(String(b.slot_utc || ""));
+                if (!Number.isFinite(ms)) return;
+                const slot30 = new Date(Math.floor(ms / 1800000) * 1800000).toISOString().replace(".000Z", "Z");
+                const agg = roll30m.get(slot30) || { slot_utc: slot30, total: 0, shadow: 0, hil: 0, deny: 0 };
+                agg.total += Number(b.total) || 0;
+                agg.shadow += Number(b.shadow) || 0;
+                agg.hil += Number(b.hil) || 0;
+                agg.deny += Number(b.deny) || 0;
+                roll30m.set(slot30, agg);
+              });
+              roll30m.forEach((agg, k) => {
+                const prev = weekBySlot.get(k);
+                if (!prev || agg.total > prev.total) {
+                  weekBySlot.set(k, agg);
+                  hmChanged = true;
+                }
+              });
+              liveHeatmapState.weekBuckets = Array.from(weekBySlot.values());
+            }
+            if (hmChanged || slotRolled) {
+              renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
+                dayBuckets: liveHeatmapState.dayBuckets || [],
+                anchorAt: payload.server_now_utc || new Date().toISOString(),
+                latestEventAt: payload.latest_event_at || liveHeatmapState.latestEventAt,
+                emptyMessage: liveHeatmapState.emptyMessage,
+              });
+            }
+            const nowCell = document.querySelector('#liveHeatmapGrid [data-hm-now="1"]');
+            if (nowCell) shimmerPulse(nowCell, 950);
+          }
+
+          tickLiveRelativeAges();
+          if (normalizedSrcHealth.length) {
+            renderLiveSourceHealth(normalizedSrcHealth, { detectDelta: true });
+          }
+          applyLiveStreamFrameToTiles(payload);
+        } else if (st === "partial") {
+          setStreamingVisual(true);
+          updateLiveStreamBadge("partial", "실시간 스트림 연결 · 부분 관측", "sre");
+        } else {
+          setStreamingVisual(false);
+          updateLiveStreamBadge("not-measured", "실시간 스트림 연결 · 미측정 (0 대체 금지)", "neutral");
+        }
+      };
+      const es = live.openSse("/api/v4/operations/live/stream", handleFrame, () => {
+        sseErrorCount += 1;
+        liveSseDroppedCount += 1;
+        const dropEl = document.getElementById("liveDroppedFrames");
+        if (dropEl) dropEl.textContent = `${liveSseDroppedCount}건 (재연결 대기)`;
+        if (sseErrorCount >= 3) {
+          stopLiveSse();
+          updateLiveStreamBadge("not-measured", "SSE 재연결 중단 (3회 실패 · 지금 새로고침으로 재시도)", "neutral");
+          return;
+        }
+        if (!livePaused && isLiveDataMode()) {
+          updateLiveStreamBadge("not-measured", `SSE 재연결 대기 (${sseErrorCount}/3) · 미측정`, "sre");
+        }
+      });
+      if (es) {
+        liveEventSource = es;
+        const parseAndHandle = (ev) => {
+          try {
+            handleFrame(JSON.parse(ev.data));
+          } catch (_e) {
+            liveSseDroppedCount += 1;
+          }
+        };
+        es.addEventListener("snapshot", parseAndHandle);
+        es.addEventListener("tick", parseAndHandle);
+        es.addEventListener("heartbeat", parseAndHandle);
+      }
+    }
+
+    let opsProbeSeq = 0;
+    let opsActiveAbortCtrl = null;
+    const opsPanelFetchedAt = new Map();
+    const OPS_PANEL_TTL_MS = 4000;
+    async function probeActivePanelApi(forcedPanelId, opts = {}) {
+      const live = window.fdaiV4Live;
+      const panelId = forcedPanelId || activePanelId();
+      if (!isLiveDataMode()) {
+        updateLiveMeasurementBar("sample", "", "", "neutral", "sample", panelId);
+        return;
+      }
+      if (!live) return;
+      const lastFetched = opsPanelFetchedAt.get(panelId) || 0;
+      if (!opts.force && hydratedPanels.has(panelId) && Date.now() - lastFetched < OPS_PANEL_TTL_MS) {
+        return;
+      }
+      if (opsActiveAbortCtrl) {
+        try { opsActiveAbortCtrl.abort(); } catch (_e) {}
+      }
+      opsActiveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      const seq = ++opsProbeSeq;
+      const url = PANEL_API_MAP[panelId] || "/api/v4/operations/summary";
+      const panelEl = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
+      if (panelEl) panelEl.setAttribute("aria-busy", "true");
+      if (!hydratedPanels.has(panelId) || opts.force) {
+        updateLiveMeasurementBar("loading", url, "실측 운영 데이터를 조회하는 중입니다…", "neutral", "", panelId);
+      }
+      try {
+        const res = await live.fetchJson(url, opsActiveAbortCtrl ? { signal: opsActiveAbortCtrl.signal } : undefined);
+        if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
+        if (res && res.aborted) return;
+        if (res && res.ok && res.data) {
+          opsPanelFetchedAt.set(panelId, Date.now());
+          const st = res.data.measurement_status || res.data.measurement_state || "not-measured";
+          const src = res.data.source || "";
+          if (st === "measured") {
+            const msg = src === "postgres-direct"
+              ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않습니다."
+              : "권위 관측 데이터 연결됨.";
+            hydrateOperationsPanel(panelId, res.data);
+            updateLiveMeasurementBar("measured", url, msg, "live", src, panelId);
+          } else if (st === "partial") {
+            hydrateOperationsPanel(panelId, res.data);
+            const sh = Array.isArray(res.data.source_health) ? res.data.source_health : [];
+            const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
+            const unmSrc = Math.max(0, sh.length - okSrc);
+            const partialMsg = sh.length
+              ? `부분 관측 범위: 연결 소스 ${okSrc}개 · 지연/미수집 ${unmSrc}개 (미수집 소스는 0으로 대체하지 않습니다).`
+              : "일부 수집기만 연결됨: 미수집 소스는 0으로 대체하지 않습니다.";
+            updateLiveMeasurementBar("partial", url, partialMsg, "sre", src, panelId);
+          } else {
+            hydratedPanels.delete(panelId);
+            clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)");
+            updateLiveMeasurementBar("not-measured", url, "운영 제어 서비스 및 DB 미연결: 미측정 항목을 0으로 대체하지 않습니다.", "neutral", src, panelId);
+          }
+        } else {
+          hydratedPanels.delete(panelId);
+          const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
+          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 Sample 모드로 체험하세요.`);
+          updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
+        }
+      } catch (err) {
+        if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
+        console.warn("[fdai-ops] panel probe/hydrate error:", panelId, err);
+        hydratedPanels.delete(panelId);
+        clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
+        updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류: 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);
+      } finally {
+        if (panelEl) panelEl.removeAttribute("aria-busy");
+      }
+    }
+
+    document.getElementById("opsLiveRetryBtn")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      flashBtnFeedback(btn, "재조회 중…", 1200);
+      opsPanelFetchedAt.delete(activePanelId());
+      probeActivePanelApi(activePanelId(), { force: true });
+      if (activePanelId() === "live" && !livePaused) startLiveSse();
+    });
+    document.getElementById("opsTrySampleBtn")?.addEventListener("click", switchToSampleMode);
+    document.getElementById("liveRefreshNowBtn")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      flashBtnFeedback(btn, "갱신 요청됨 ✓", 1600);
+      opsPanelFetchedAt.delete("live");
+      probeActivePanelApi("live", { force: true });
+      if (!livePaused && isLiveDataMode()) startLiveSse();
+      showToast("실시간 운영 스트림과 DB 현황을 새로고침했습니다.");
+    });
+
+    const pauseBtn = document.getElementById("livePauseBtn");
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", () => {
+        livePaused = pauseBtn.getAttribute("aria-pressed") !== "true";
+        pauseBtn.setAttribute("aria-pressed", String(livePaused));
+        pauseBtn.textContent = livePaused ? "스트림 재개" : "스트림 일시정지";
+        if (livePaused) {
+          stopLiveSse();
+          updateLiveStreamBadge("paused", "스트림 일시정지됨", "sre");
+        } else {
+          startLiveSse();
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-panel-id="alert-quality"] svg rect[data-ut-title]').forEach((rect) => {
+      rect.addEventListener("focus", () => {
+        if (!window.fdaiTip) return;
+        const box = rect.getBoundingClientRect();
+        window.fdaiTip.show({
+          title: rect.getAttribute("data-ut-title") || "",
+          val: rect.getAttribute("data-ut-val") || "",
+          meta: rect.getAttribute("data-ut-meta") || "",
+          tone: rect.getAttribute("data-ut-tone") || "auto",
+          x: box.left + box.width / 2,
+          y: box.top,
+        });
+      });
+      rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
+    });
+
+    const onOpsPanelChange = (ev) => {
+      if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
+      const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
+      applyOpsUrlFilters(nextPanelId);
+      ensurePanelRendered(nextPanelId);
+      if (isLiveDataMode() && !hydratedPanels.has(nextPanelId)) {
+        clearPanelForLive(nextPanelId, "실측 데이터 조회 중");
+      } else {
+        renderOpsQueryPanel(nextPanelId);
+        const deepItem = getUrlSelectedItem();
+        if (deepItem) applyDeepLinkSelection(nextPanelId, deepItem);
+      }
+      if (nextPanelId === "live") startLiveSse();
+      else stopLiveSse();
+      probeActivePanelApi(nextPanelId);
+      window.fdaiTip?.enhance?.(document);
+    };
+    window.addEventListener("hashchange", onOpsPanelChange);
+    window.addEventListener("popstate", onOpsPanelChange);
+    window.addEventListener("fdai:panelchange", onOpsPanelChange);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopLiveSse();
+      else if (activePanelId() === "live") startLiveSse();
+    });
+    let lastSyncedOpsMode = isLiveDataMode() ? "live" : "sample";
+    function syncOpsDataModeChange() {
+      const nextMode = isLiveDataMode() ? "live" : "sample";
+      if (nextMode === lastSyncedOpsMode) return;
+      lastSyncedOpsMode = nextMode;
+      if (opsActiveAbortCtrl) {
+        try { opsActiveAbortCtrl.abort(); } catch (_e) {}
+        opsActiveAbortCtrl = null;
+      }
+      opsPanelFetchedAt.clear();
+      lastAqChartSig = "";
+      lastProcDagSig = "";
+      lastSchedSig = "";
+      lastLiveSseFrameSig = "";
+      opsAlertQualityData = null;
+      opsAlertQualityRows = [];
+      applyOpsUrlFilters(activePanelId());
+      if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer(true);
+      if (nextMode === "sample") {
+        stopLiveSse();
+        liveLastDataFreshness = { latestEventAt: "", events1h: null, events24h: null, events7d: null };
+        restoreSampleDatasets();
+        updateLiveStreamBadge("sample", "Sample 시연 스트림 · 46.8/s · 지연 84ms", "live");
+        updateLiveDataFreshnessBadge("", null, null, null);
+        updateLiveMeasurementBar("sample", "", "", "neutral", "sample", activePanelId());
+      } else {
+        liveLastDataFreshness = { latestEventAt: "", events1h: null, events24h: null, events7d: null };
+        clearAllPanelsForLive("Live 실측 데이터 조회 중");
+        probeSummaryForBadges();
+        if (activePanelId() === "live") startLiveSse();
+        probeActivePanelApi(activePanelId(), { force: true });
+      }
+    }
+    window.addEventListener("fdai:data-mode-change", syncOpsDataModeChange);
+    const syncOpsThemeVisuals = () => {
+      document.querySelectorAll(".ops-responsive-svg").forEach((svg) => {
+        if (typeof window.fdaiReflowChartSvg === "function") window.fdaiReflowChartSvg(svg);
+      });
+    };
+    window.addEventListener("fdai:theme-change", syncOpsThemeVisuals);
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(syncOpsThemeVisuals).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
+    document.addEventListener("click", (ev) => {
+      if (ev.target instanceof Element && ev.target.closest("[data-data-mode]")) {
+        window.setTimeout(syncOpsDataModeChange, 25);
+      }
+    });
+    window.addEventListener("beforeunload", stopLiveSse);
+    let lastPulseKey = "";
+    let lastDeltaRefreshAt = 0;
+
+    function handleLivePulse(payload) {
+      if (!payload || typeof payload !== "object") return;
+      if (!isLiveDataMode()) return;
+      const key = `${payload.tick ?? ""}:${payload.audit_latest_seq ?? ""}:${payload.journal_watermark ?? ""}`;
+      if (key === lastPulseKey) return;
+      lastPulseKey = key;
+
+      const feed = document.getElementById("opsLivePulseFeed");
+      const seq = payload.audit_latest_seq ?? payload.audit_total ?? "";
+      const wm = payload.journal_watermark ?? "";
+      const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "—";
+      const ev = payload.latest_event && typeof payload.latest_event === "object" ? payload.latest_event : null;
+      const lin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
+      const evSum = ev ? hEvent(ev) : null;
+      const linTargetKo = lin && lin.subject_ref ? `${hRes(lin.subject_ref)} (${shortRef(lin.subject_ref)})` : "";
+      const latestLabel = evSum ? evSum.title : (linTargetKo ? `${linTargetKo} 상태 갱신` : "운영 원장 정상 감시 중");
+
+      if (feed) {
+        feed.hidden = false;
+        feed.setAttribute("data-pulse-tick", String(payload.tick ?? 0));
+        if (seq !== "") feed.setAttribute("data-audit-seq", String(seq));
+        feed.textContent = `실시간 감지 정상 · 최신: ${latestLabel} · 응답 ${lat}`;
+        shimmerBg(feed, 1100);
+      }
+      shimmerBorder(document.getElementById("opsLiveMeasurementBadge"), 1100);
+
+      if (typeof payload.open_incidents === "number") {
+        const prevInc = document.getElementById("hubBadgeIncidents")?.textContent;
+        setHubBadge("hubBadgeIncidents", String(payload.open_incidents), `진행 중 ${payload.open_incidents}건`);
+        if (prevInc !== String(payload.open_incidents)) {
+          shimmerPulse(document.getElementById("hubBadgeIncidents"), 1200);
+          if (activePanelId() === "incidents") shimmerPulse(document.getElementById("incListCount"), 1100);
+        }
+      }
+      if (typeof payload.hil_pending === "number") {
+        const prevHil = document.getElementById("hubBadgeHilQueue")?.textContent;
+        hilTotalCountFromDb = payload.hil_pending;
+        const rLbl = document.getElementById("liveActiveRulesLabel");
+        if (rLbl) rLbl.textContent = "승인 대기";
+        const rulesEl = document.getElementById("liveActiveRulesCount");
+        if (rulesEl) rulesEl.textContent = `${payload.hil_pending.toLocaleString()}건`;
+        setHubBadge("hubBadgeHilQueue", String(payload.hil_pending), `승인 대기 ${payload.hil_pending}건`);
+        if (prevHil !== String(payload.hil_pending)) {
+          shimmerPulse(document.getElementById("hubBadgeHilQueue"), 1200);
+          if (activePanelId() === "hil-queue") shimmerPulse(document.getElementById("hilListCount"), 1100);
+        }
+        const hilCountEl = document.getElementById("hilListCount");
+        if (hilCountEl && activePanelId() === "hil-queue") {
+          const shownRows = filteredHil();
+          const pendingShown = shownRows.filter((it) => it.pending && !hilDecisions[it.id]).length;
+          hilCountEl.textContent = `표시 ${shownRows.length}건 · 대기 ${pendingShown}건`;
+        }
+      }
+
+      /* Stabilized auto-refresh & active-panel shimmer across all 18 operations panels */
+      const deltaAudit = Number(payload.delta_audit) || 0;
+      const deltaWm = Number(payload.delta_watermark) || 0;
+      const hasDelta = deltaAudit > 0 || deltaWm > 0;
+      if (activePanelId() !== "live") {
+        triggerActivePanelShimmer(activePanelId(), hasDelta);
+      }
+      const nowMs = Date.now();
+      const activeTag = (document.activeElement?.tagName || "").toUpperCase();
+      const isEditing = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
+      const modalOpen = Boolean(document.getElementById("incCreateModal") && !document.getElementById("incCreateModal").hidden);
+      const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
+      if (hasDelta && !isEditing && !modalOpen && !hoveringChart && nowMs - lastDeltaRefreshAt >= 10000) {
+        lastDeltaRefreshAt = nowMs;
+        probeActivePanelApi();
+      }
+    }
+
+    let opsDrawerDismissedAt = 0;
+    function buildActiveOpsChatContextPrompt() {
+      const pid = activePanelId();
+      const titleEl = document.getElementById("activePanelTitle");
+      const panelTitle = titleEl ? titleEl.textContent.trim() : pid;
+      if (pid === "incidents" && selectedIncId) {
+        const it = INCIDENTS.find((x) => x.id === selectedIncId);
+        if (it) return `[장애 대응 · ${it.id}] ${it.title} (${it.sevCode} · ${it.status})의 원인 근거와 권장 대응 절차를 설명해 줘.`;
+      }
+      if (pid === "hil-queue" && selectedHilId) {
+        const it = HIL_ITEMS.find((x) => x.id === selectedHilId);
+        if (it) return `[승인 요청 · ${it.id.slice(0, 12)}] ${it.humanTitle || it.title} (${it.action})의 안전장치 검증 상태와 승인 시 영향을 요약해 줘.`;
+      }
+      if (pid === "code-security" && selectedCsId) {
+        const it = CS_ISSUES.find((x) => x.id === selectedCsId);
+        if (it) return `[코드 보안 · ${it.id}] ${it.humanTitle || it.title} (${it.sevLabel} · ${it.prio}, ${it.filePath || it.path})의 실제 영향과 패치 방법을 알려줘.`;
+      }
+      if (pid === "vulnerability-risk" && selectedVrId) {
+        const it = VR_ITEMS.find((x) => x.id === selectedVrId);
+        if (it) return `[취약점·위험 예측 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 공격 경로와 완화 조치를 분석해 줘.`;
+      }
+      if (pid === "configuration-baselines" && selectedBlId) {
+        const it = BASELINES.find((x) => x.id === selectedBlId);
+        if (it) return `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`;
+      }
+      if (pid === "gpu" && selectedGpuId) {
+        const it = GPU_NODES.find((x) => x.id === selectedGpuId);
+        if (it) return `[GPU 현황 · ${it.displayName || it.id}] ${it.model} (${it.status})의 현재 메모리·온도 추세와 점검 포인트를 요약해 줘.`;
+      }
+      if (pid === "processes" && selectedProcId && PROCESSES[selectedProcId]) {
+        const it = PROCESSES[selectedProcId];
+        return `[실행 중인 작업 · ${selectedProcId}] ${it.humanTitle || it.title}의 현재 게이트 상태와 다음 단계를 설명해 줘.`;
+      }
+      if (pid === "scheduler-runs" && selectedSched?.slot) {
+        return `[정기 작업 이력 · ${selectedSched.humanTask || selectedSched.task}] ${selectedSched.slot.t} 실행 (${selectedSched.slot.st}) 결과를 요약해 줘.`;
+      }
+      return `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`;
+    }
+    document.addEventListener("click", (ev) => {
+      if (!(ev.target instanceof Element)) return;
+      const chatBtn = ev.target.closest("[data-open-chat-context]");
+      if (!chatBtn) return;
+      const prompt = buildActiveOpsChatContextPrompt();
+      openChatWithPrompt(prompt);
+    });
+
+    window.addEventListener("fdai:selectionchange", (ev) => {
+      if (!ev || !ev.detail) return;
+      const pid = ev.detail.panelId || activePanelId();
+      const nextId = ev.detail.itemId ? ev.detail.itemId : getUrlSelectedItem();
+      if (!nextId) {
+        opsDrawerDismissedAt = Date.now();
+        clearDeepLinkNotFound(pid);
+        if (ev.detail.source === "popstate" && typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.fdaiCloseFloatingDrawer(true);
+        }
+        return;
+      }
+      if (ev.detail.source !== "popstate") return;
+      ensurePanelRendered(pid);
+      applyDeepLinkSelection(pid, nextId);
+    });
+
+    /* Wave 4 R040: Register lazy panel renderers & defer inactive 17 panels until visited */
+    registerPanelRenderer("live", () => { renderLiveHeatmap(null, null); renderLiveTiles(); });
+    registerPanelRenderer("gpu", renderGpu);
+    registerPanelRenderer("incidents", renderIncidents);
+    registerPanelRenderer("hil-queue", renderHilQueue);
+    registerPanelRenderer("code-security", renderCodeSecurity);
+    registerPanelRenderer("vulnerability-risk", renderVulnRisk);
+    registerPanelRenderer("configuration-baselines", renderBaselines);
+    registerPanelRenderer("detection-readiness", renderDetectionMatrix);
+    registerPanelRenderer("conversation-delivery", renderDelivery);
+    registerPanelRenderer("workflow-apps", renderWfKanban);
+    registerPanelRenderer("automation-blueprints", renderBlueprints);
+    registerPanelRenderer("processes", renderProcesses);
+    registerPanelRenderer("scheduler-runs", renderScheduler);
+    registerPanelRenderer("background-tasks", renderBgTasks);
+    registerPanelRenderer("scheduled-continuations", renderContinuations);
+    registerPanelRenderer("provision", renderProvisionTab);
+    registerPanelRenderer("onboarding", renderOnboarding);
+
+    /* Immediately clear ONLY the active panel before first paint in Live mode (lazy hydration for remaining 17 panels) */
+    applyOpsUrlFilters(activePanelId());
+    if (isLiveDataMode()) {
+      clearPanelForLive(activePanelId(), "초기 Live 데이터 조회 중");
+    } else {
+      ensurePanelRendered(activePanelId());
+    }
+
+    window.addEventListener("fdai:live-pulse", (ev) => {
+      if (ev && ev.detail) handleLivePulse(ev.detail);
+    });
+    window.addEventListener("load", () => {
+      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+        window.fdaiV4Live.onPulse(handleLivePulse);
+      }
+      if (isLiveDataMode()) {
+        probeSummaryForBadges();
+      } else {
+        restoreSampleDatasets();
+      }
+      startLiveSse();
+      probeActivePanelApi();
+      window.fdaiV4Table?.initAll?.();
+      window.fdaiTip?.enhance?.(document);
+    });
+
+    /* Global subscription filter sync across all 18 operations panels */
+    document.getElementById("opsSubFilter")?.addEventListener("change", (e) => {
+      currentSub = e.currentTarget.value || "all";
+      const curPanel = activePanelId();
+      ensurePanelRendered(curPanel);
+      if (opsRenderedPanels.has("live")) renderLiveTiles();
+      if (opsRenderedPanels.has("gpu")) renderGpu();
+      if (opsRenderedPanels.has("incidents")) renderIncidents();
+      if (opsRenderedPanels.has("hil-queue")) renderHilQueue();
+      if (opsRenderedPanels.has("code-security")) renderCodeSecurity();
+      if (opsRenderedPanels.has("vulnerability-risk")) renderVulnRisk();
+      if (opsRenderedPanels.has("configuration-baselines")) renderBaselines();
+      if (opsRenderedPanels.has("conversation-delivery")) renderDelivery();
+      if (opsRenderedPanels.has("automation-blueprints")) renderBlueprints();
+      const subCnt = Math.max(0, (e.currentTarget.options?.length || 1) - 1);
+      showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독 필터 적용: ${hSub(currentSub)}`);
+    });
+    setOpsActionHint(document.getElementById("incCreateOpenBtn"), "read", "등록 양식만 엽니다. 대상·영향 확인 후 등록 버튼에서 원장 기록을 요청합니다.");
+    setOpsActionHint(document.getElementById("incCreateSubmitBtn"), "write", "대상·초기 상황 확인 후 새 인시던트를 원장에 등록합니다. 실제 리소스를 즉시 변경하지 않습니다.");
+    setOpsActionHint(document.getElementById("incCreateLocalDraftBtn"), "read", "Sample 모드에서 로컬 초안을 미리봅니다. 실제 운영 원장에 기록하지 않습니다.");
+    let opsPresentationFrame = 0;
+    const opsPresentationRoots = new Set();
+    const scheduleOpsPresentation = () => {
+      if (opsPresentationFrame) return;
+      opsPresentationFrame = requestAnimationFrame(() => {
+        opsPresentationFrame = 0;
+        for (const root of opsPresentationRoots) enhanceOpsPresentation(root);
+        opsPresentationRoots.clear();
+      });
+    };
+    const opsPresentationObserver = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        const root = target?.closest(".panel-view, #fdaiDrawerPanel");
+        if (root) opsPresentationRoots.add(root);
+      }
+      if (opsPresentationRoots.size) scheduleOpsPresentation();
+    });
+    document.querySelectorAll(".panel-view, #fdaiDrawerPanel").forEach((root) => {
+      opsPresentationObserver.observe(root, { childList: true, subtree: true, characterData: true });
+      opsPresentationRoots.add(root);
+    });
+    scheduleOpsPresentation();
+  })();

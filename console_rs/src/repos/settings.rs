@@ -9,6 +9,53 @@
 use crate::db::{cell_i64, cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
+    let probe = fdai_http_runtime::local_ocr::probe_local_rust_ocr_cached();
+    let mut map = raw
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let effective_raw = map
+        .get("effective_provider")
+        .and_then(Value::as_str)
+        .unwrap_or("local_rust");
+    let effective = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(effective_raw);
+
+    let desired_raw = map
+        .get("desired_provider")
+        .and_then(Value::as_str)
+        .unwrap_or(effective);
+    let desired = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(desired_raw);
+
+    map.remove("local_python_available");
+    map.insert("effective_provider".to_string(), json!(effective));
+    map.insert("desired_provider".to_string(), json!(desired));
+    map.insert("local_rust_available".to_string(), json!(probe.available));
+    map.insert("available".to_string(), json!(probe.available));
+    map.insert("engine".to_string(), json!(probe.engine));
+    map.insert("engine_version".to_string(), json!(probe.engine_version));
+    map.insert("korean_enabled".to_string(), json!(probe.korean_enabled));
+    map.insert("english_enabled".to_string(), json!(probe.english_enabled));
+    map.insert("languages".to_string(), json!(probe.languages));
+    map.insert("pdf_rasterizer".to_string(), json!(probe.pdf_rasterizer));
+    map.insert("probe_latency_ms".to_string(), json!(probe.probe_latency_ms));
+    if let Some(reason) = probe.reason {
+        map.insert("unavailable_reason".to_string(), json!(reason));
+    } else {
+        map.remove("unavailable_reason");
+    }
+    map.entry("azure_available".to_string())
+        .or_insert_with(|| json!(false));
+    map.entry("azure_resource_state".to_string())
+        .or_insert_with(|| json!("absent"));
+    map.entry("execution_authority".to_string())
+        .or_insert_with(|| json!(false));
+    Value::Object(map)
+}
 
 fn parse_json_cell(row: &[Option<String>], idx: usize) -> Option<Value> {
     let raw = row.get(idx)?.as_deref()?;
@@ -189,7 +236,7 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
                    FROM licensing_entitlement_state LIMIT 1";
     let mcp_sql = "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM mcp_catalog_state LIMIT 1";
-    let actor_sql = "SELECT actor, count(*) FROM audit_log GROUP BY actor ORDER BY count(*) DESC LIMIT 1";
+    let actor_sql = "SELECT actor, count(*) FROM (SELECT actor FROM audit_log ORDER BY seq DESC LIMIT 20000) recent_audit GROUP BY actor ORDER BY count(*) DESC LIMIT 1";
 
     let (Ok(rt), Ok(lic), Ok(mcp), Ok(actor)) = tokio::join!(
         rt_kv,
@@ -216,7 +263,7 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
         "mcp_revision": mcp.rows.first().and_then(|r| cell_i64(r, 0)),
         "mcp_updated_at": mcp.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default(),
         "primary_observed_actor": actor.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
-        "db_writes_allowed": db.mutations_allowed()
+        "db_writes_allowed": db.settings_mutations_allowed()
     }))
 }
 
@@ -320,6 +367,93 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
     }
     let has_persisted_preference = pref_row.is_some() || persisted_in_kv;
 
+    // Best-effort real-table enrichment counts & summaries so upstream empty/0 responses never mask PostgreSQL data.
+    let op_mem_sql = "SELECT id::text, scope_kind, scope_ref, category, body, \
+                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                      FROM operator_memory WHERE superseded_by IS NULL \
+                      ORDER BY created_at DESC LIMIT 20";
+    let user_mem_sql = "SELECT memory_id, category, body, \
+                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM user_memory_fact WHERE superseded_by IS NULL \
+                        ORDER BY created_at DESC LIMIT 20";
+    let conv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
+                    COALESCE(scope_ref, ''), \
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 20";
+    let brief_list_sql = "SELECT COALESCE(timezone, ''), count(*) \
+                          FROM briefing_subscription GROUP BY timezone LIMIT 20";
+
+    let (policies_r, op_mem_r, user_mem_r, conv_r, brief_list_r) = tokio::join!(
+        fetch_retention_policies(db),
+        db.query_single_readonly(op_mem_sql),
+        db.query_single_readonly(user_mem_sql),
+        db.query_single_readonly(conv_sql),
+        db.query_single_readonly(brief_list_sql),
+    );
+
+    let policies = policies_r.unwrap_or_default();
+    let mut memories: Vec<Value> = Vec::new();
+    if let Ok(op_m) = op_mem_r {
+        for r in &op_m.rows {
+            memories.push(json!({
+                "memory_id": cell_str(r, 0),
+                "scope": cell_str(r, 1),
+                "scope_ref": cell_str(r, 2),
+                "category": cell_str(r, 3),
+                "body": cell_str(r, 4),
+                "created_at": cell_str(r, 5),
+                "source_table": "operator_memory"
+            }));
+        }
+    }
+    if let Ok(u_m) = user_mem_r {
+        for r in &u_m.rows {
+            memories.push(json!({
+                "memory_id": cell_str(r, 0),
+                "scope": "resource",
+                "category": cell_str(r, 1),
+                "body": cell_str(r, 2),
+                "created_at": cell_str(r, 3),
+                "source_table": "user_memory_fact"
+            }));
+        }
+    }
+    let conversations: Vec<Value> = conv_r
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "delivery_id": cell_str(r, 0),
+                        "conversation_id": cell_str(r, 1),
+                        "channel_kind": cell_str(r, 2),
+                        "state": cell_str(r, 3),
+                        "scope_ref": cell_str(r, 4),
+                        "created_at": cell_str(r, 5)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let briefing_runs: Vec<Value> = brief_list_r
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "timezone": cell_str(r, 0),
+                        "subscription_count": cell_i64(r, 1).unwrap_or(0)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let briefing_sub_count = brief_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 0))
+        .unwrap_or(briefing_runs.len() as i64);
+
     Some(json!({
         "locale": locale,
         "answer_detail": answer_detail,
@@ -333,7 +467,11 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
         "persisted_in_kv": persisted_in_kv,
         "has_persisted_preference": has_persisted_preference,
         "user_preference_rows": pref_res.rows.len(),
-        "briefing_subscription_count": brief_res.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0),
+        "briefing_subscription_count": briefing_sub_count,
+        "briefing_runs": briefing_runs,
+        "conversations": conversations,
+        "memories": memories,
+        "policies": policies,
         "licensing_notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
         "licensing_observed_at": lic_res.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default(),
         "updated_at": updated_at
@@ -449,8 +587,8 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
     Some(json!({
         "venue": venue,
         "state_store": match durable {
-            Some(true) => "PostgreSQL :5432 (Durable)",
-            Some(false) => "PostgreSQL :5432 (Non-Durable)",
+            Some(true) => "PostgreSQL :5432 (영속 저장)",
+            Some(false) => "PostgreSQL :5432 (임시 저장)",
             None => "PostgreSQL :5432"
         },
         "db_size": db_meta.rows.first().map(|r| cell_str(r, 0)).unwrap_or_default(),
@@ -487,6 +625,230 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
     }))
 }
 
+/// Loads local `resolved-models-local.json` or `resolved-models.json` from `workspace_root`
+/// (or `FDAI_RESOLVED_MODELS_PATH` if explicitly set) and returns a secret/tenant-free
+/// projection for `/api/v4/settings/models` enrichment.
+pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
+    if let Ok(env_path) = std::env::var("FDAI_RESOLVED_MODELS_PATH") {
+        let trimmed = env_path.trim();
+        if !trimmed.is_empty() {
+            candidates.push(PathBuf::from(trimmed));
+        }
+    }
+    candidates.push(workspace_root.join("resolved-models-local.json"));
+    candidates.push(workspace_root.join("resolved-models.json"));
+
+    let (source_name, parsed) = candidates.into_iter().find_map(|path| {
+        if !path.is_file() {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let val = serde_json::from_str::<Value>(&raw).ok()?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("resolved-models.json")
+            .to_string();
+        Some((name, val))
+    })?;
+
+    let region = parsed
+        .get("region")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mixed_model_mode = parsed
+        .get("mixed_model_mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let raw_caps = parsed
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let capabilities: Vec<Value> = raw_caps
+        .iter()
+        .filter_map(|c| {
+            let obj = c.as_object()?;
+            Some(json!({
+                "name": obj.get("name").cloned().unwrap_or(Value::Null),
+                "family": obj.get("family").cloned().unwrap_or(Value::Null),
+                "publisher": obj.get("publisher").cloned().unwrap_or(Value::Null),
+                "sku": obj.get("sku").cloned().unwrap_or(Value::Null),
+                "capacity_tpm": obj.get("capacity_tpm").cloned().unwrap_or(json!(0)),
+                "status": obj.get("status").cloned().unwrap_or(Value::Null),
+                "invocation": obj.get("invocation").cloned().unwrap_or(Value::Null),
+                "reasons": obj.get("reasons").cloned().unwrap_or_else(|| json!([]))
+            }))
+        })
+        .collect();
+
+    let model_routing: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| c.get("status").and_then(Value::as_str) == Some("resolved"))
+        .map(|c| {
+            json!({
+                "capability": c.get("name").cloned().unwrap_or(Value::Null),
+                "family": c.get("family").cloned().unwrap_or(Value::Null),
+                "publisher": c.get("publisher").cloned().unwrap_or(Value::Null),
+                "invocation": c.get("invocation").cloned().unwrap_or(Value::Null),
+                "status": c.get("status").cloned().unwrap_or(Value::Null)
+            })
+        })
+        .collect();
+
+    let mut seen_deployments: HashSet<String> = HashSet::new();
+    let mut endpoint_inventory: Vec<Value> = Vec::new();
+    for (field, role) in [
+        ("narrator_candidates", "narrator"),
+        ("vision_candidates", "vision"),
+        ("web_search_candidates", "web_search"),
+    ] {
+        if let Some(arr) = parsed.get(field).and_then(Value::as_array) {
+            for item in arr {
+                let Some(dep) = item.get("deployment").and_then(Value::as_str) else {
+                    continue;
+                };
+                if dep.trim().is_empty() {
+                    continue;
+                }
+                let key = format!("{role}:{dep}");
+                if seen_deployments.insert(key) {
+                    endpoint_inventory.push(json!({
+                        "deployment": dep,
+                        "role": role,
+                        "api_version": item.get("api_version").cloned().unwrap_or(Value::Null),
+                        "status": "available"
+                    }));
+                }
+            }
+        }
+    }
+
+    let narrator_candidates: Vec<Value> = parsed
+        .get("narrator_candidates")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let dep = item.get("deployment").and_then(Value::as_str)?;
+                    Some(json!({
+                        "deployment": dep,
+                        "api_version": item.get("api_version").cloned().unwrap_or(Value::Null),
+                        "status": "available"
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let narrator_effective = parsed
+        .pointer("/narrator/deployment")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let narrator = if narrator_effective.is_some() || !narrator_candidates.is_empty() {
+        json!({
+            "effective": narrator_effective,
+            "api_version": parsed.pointer("/narrator/api_version").cloned().unwrap_or(Value::Null),
+            "candidates": narrator_candidates
+        })
+    } else {
+        Value::Null
+    };
+
+    let to_policy_entry = |cap: &Value| -> Option<Value> {
+        let family = cap.get("family").and_then(Value::as_str)?;
+        if family.trim().is_empty() {
+            return None;
+        }
+        Some(json!({
+            "name": cap.get("name").cloned().unwrap_or(Value::Null),
+            "family": family,
+            "publisher": cap.get("publisher").cloned().unwrap_or(Value::Null),
+            "sku": cap.get("sku").cloned().unwrap_or(Value::Null),
+            "capacity_tpm": cap.get("capacity_tpm").cloned().unwrap_or(json!(0)),
+            "status": cap.get("status").cloned().unwrap_or(Value::Null)
+        }))
+    };
+
+    let active_primary = capabilities
+        .iter()
+        .find(|c| {
+            c.get("name").and_then(Value::as_str) == Some("t2.reasoner.primary")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .or_else(|| {
+            capabilities.iter().find(|c| {
+                c.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.starts_with("t2.ontology.council."))
+                    && c.get("status").and_then(Value::as_str) == Some("resolved")
+            })
+        })
+        .and_then(to_policy_entry);
+
+    let active_secondary = capabilities
+        .iter()
+        .find(|c| {
+            c.get("name").and_then(Value::as_str) == Some("t2.reasoner.secondary")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .and_then(to_policy_entry);
+
+    let primary_candidates: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.starts_with("t2."))
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .filter_map(to_policy_entry)
+        .collect();
+
+    let secondary_candidates: Vec<Value> = capabilities
+        .iter()
+        .filter(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n == "t2.reasoner.secondary" || n == "t2.reasoner.escalated")
+                && c.get("status").and_then(Value::as_str) == Some("resolved")
+        })
+        .filter_map(to_policy_entry)
+        .collect();
+
+    let t2_model_policy = if active_primary.is_some()
+        || active_secondary.is_some()
+        || !primary_candidates.is_empty()
+        || !secondary_candidates.is_empty()
+    {
+        json!({
+            "active_primary": active_primary.unwrap_or(Value::Null),
+            "active_secondary": active_secondary.unwrap_or(Value::Null),
+            "primary_candidates": primary_candidates,
+            "secondary_candidates": secondary_candidates
+        })
+    } else {
+        Value::Null
+    };
+
+    Some(json!({
+        "has_model_settings": !capabilities.is_empty() || !endpoint_inventory.is_empty(),
+        "region": region,
+        "mixed_model_mode": mixed_model_mode,
+        "resolved_models_source": source_name,
+        "capabilities": capabilities,
+        "endpoint_inventory": endpoint_inventory,
+        "model_routing": model_routing,
+        "narrator": narrator,
+        "t2_model_policy": t2_model_policy
+    }))
+}
+
 pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
     let usage_sql = "SELECT model_key, tier, mode, capability_id, \
                      count(*) AS calls, \
@@ -499,9 +861,10 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
                      ORDER BY calls DESC LIMIT 20";
     let total_sql = "SELECT count(*), coalesce(round(sum(cost)::numeric, 6)::text, '0') FROM llm_invocation";
 
-    let (Ok(model_kv), Ok(draft_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
+    let (Ok(model_kv), Ok(draft_kv), Ok(prefs_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "settings:models:t2-draft:v1"),
+        fetch_kv_exact(db, "settings:models:prefs:v1"),
         db.query_single_readonly(usage_sql),
         db.query_single_readonly(total_sql),
     ) else {
@@ -546,10 +909,11 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
         "narrator": model_val.get("narrator").cloned().unwrap_or(Value::Null),
         "capabilities": model_val.get("capabilities").cloned().unwrap_or_else(|| json!([])),
         "t2_model_policy": model_val.get("t2_model_policy").cloned().unwrap_or(Value::Null),
-        "document_ocr": model_val.get("document_ocr").cloned().unwrap_or(Value::Null),
+        "document_ocr": merge_local_rust_ocr_projection(model_val.get("document_ocr")),
         "discovery": model_val.get("discovery").cloned().unwrap_or(Value::Null),
         "provisioning": model_val.get("provisioning").cloned().unwrap_or(Value::Null),
         "t2_saved_draft": draft_kv.map(|(v, ts)| json!({ "draft": v, "updated_at": ts })).unwrap_or(Value::Null),
+        "saved_preferences": prefs_kv.map(|(v, ts)| json!({ "values": v, "updated_at": ts })).unwrap_or(Value::Null),
         "llm_usage": llm_usage,
         "total_invocations": total_invocations,
         "total_cost_usd": total_cost_usd,
@@ -659,16 +1023,32 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
 pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     let actors_sql = "SELECT actor, count(*) AS events, \
                       to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_seen \
-                      FROM audit_log \
+                      FROM (SELECT actor, created_at FROM audit_log ORDER BY seq DESC LIMIT 20000) recent_audit \
                       GROUP BY actor \
                       ORDER BY events DESC LIMIT 20";
     let audit_total_sql = "SELECT count(*) FROM audit_log";
     let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
 
-    let (Ok(rt_kv), Ok(decisions_kv), Ok(actors_res), Ok(total_res), Ok(lic_res)) = tokio::join!(
+    let (
+        Ok(rt_kv),
+        Ok(decisions_kv),
+        Ok(users_kv),
+        Ok(requests_kv),
+        Ok(assignments_kv),
+        Ok(stewardship_kv),
+        Ok(readiness_kv),
+        Ok(actors_res),
+        Ok(total_res),
+        Ok(lic_res),
+    ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
-        fetch_kv_prefix_list(db, "settings:iam:decision:", 20),
+        fetch_kv_prefix_list(db, "settings:iam:decision:", 50),
+        fetch_kv_prefix_list(db, "settings:iam:user:", 100),
+        fetch_kv_prefix_list(db, "settings:iam:request:", 100),
+        fetch_kv_prefix_list(db, "settings:iam:assignment:", 100),
+        fetch_kv_exact(db, "operator-projection:operations:stewardship.coverage"),
+        fetch_kv_exact(db, "human_assignment:readiness:current"),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(audit_total_sql),
         db.query_single_readonly(lic_sql),
@@ -718,9 +1098,27 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         })
         .collect();
 
+    // Map latest recorded decision per request_id so decided requests move out of pending.
+    let mut decision_by_req: std::collections::HashMap<String, (String, String, String)> =
+        std::collections::HashMap::new();
     let recorded_decisions: Vec<Value> = decisions_kv
         .into_iter()
         .map(|(k, v, ts)| {
+            if let Some(req_id) = v.get("request_id").and_then(Value::as_str) {
+                let dec = v
+                    .get("decision")
+                    .and_then(Value::as_str)
+                    .unwrap_or("decided")
+                    .to_string();
+                let actor = v
+                    .get("actor_subject_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                decision_by_req
+                    .entry(req_id.to_string())
+                    .or_insert((dec, actor, ts.clone()));
+            }
             json!({
                 "key": k,
                 "decision": v,
@@ -729,14 +1127,229 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         })
         .collect();
 
+    let managed_users: Vec<Value> = users_kv
+        .into_iter()
+        .map(|(k, v, ts)| {
+            let subject_id = v
+                .get("subject_id")
+                .and_then(Value::as_str)
+                .unwrap_or(k.strip_prefix("settings:iam:user:").unwrap_or(&k));
+            let display_name = v
+                .get("display_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(subject_id);
+            let principal_kind = v
+                .get("principal_kind")
+                .and_then(Value::as_str)
+                .unwrap_or("user");
+            let role = v
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("Reader");
+            let scope = v
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("subscription");
+            let justification = v
+                .get("justification")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let assigned_by = v
+                .get("assigned_by")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            json!({
+                "key": k,
+                "subject_id": subject_id,
+                "display_name": display_name,
+                "principal_kind": principal_kind,
+                "role": role,
+                "scope": scope,
+                "justification": justification,
+                "assigned_by": assigned_by,
+                "updated_at": ts
+            })
+        })
+        .collect();
+
+    let mut pending_requests: Vec<Value> = Vec::new();
+    let mut all_requests: Vec<Value> = Vec::new();
+    for (k, v, ts) in requests_kv {
+        let req_id = v
+            .get("request_id")
+            .and_then(Value::as_str)
+            .unwrap_or(k.strip_prefix("settings:iam:request:").unwrap_or(&k))
+            .to_string();
+        let (status, decided_by, decided_at) = match decision_by_req.get(&req_id) {
+            Some((dec, actor, dts)) => (
+                if dec == "approve" {
+                    "approved"
+                } else {
+                    "rejected"
+                },
+                actor.clone(),
+                dts.clone(),
+            ),
+            None => ("pending", String::new(), String::new()),
+        };
+        let item = json!({
+            "request_id": req_id,
+            "requester_subject_id": v.get("requester_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "target_subject_id": v.get("target_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
+            "scope": v.get("scope").and_then(Value::as_str).unwrap_or("subscription"),
+            "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+            "status": status,
+            "decided_by": decided_by,
+            "decided_at": decided_at,
+            "created_at": ts
+        });
+        if status == "pending" {
+            pending_requests.push(item.clone());
+        }
+        all_requests.push(item);
+    }
+
+    // Build 15-pantheon stewardship assignments by merging live stewardship coverage with console overrides.
+    let mut override_map: std::collections::HashMap<(String, String), Value> =
+        std::collections::HashMap::new();
+    let stewardship_overrides: Vec<Value> = assignments_kv
+        .into_iter()
+        .map(|(k, v, ts)| {
+            let agent = v
+                .get("agent")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let duty = v
+                .get("duty")
+                .and_then(Value::as_str)
+                .unwrap_or("primary")
+                .to_string();
+            let entry = json!({
+                "key": k,
+                "agent": agent,
+                "duty": duty,
+                "assignee_id": v.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
+                "assignee_name": v.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
+                "role": v.get("role").and_then(Value::as_str).unwrap_or("Operator"),
+                "justification": v.get("justification").and_then(Value::as_str).unwrap_or(""),
+                "updated_at": ts
+            });
+            if !agent.is_empty() {
+                override_map
+                    .entry((agent.to_ascii_lowercase(), duty.to_ascii_lowercase()))
+                    .or_insert_with(|| entry.clone());
+            }
+            entry
+        })
+        .collect();
+
+    const PANTHEON_AGENTS: [&str; 15] = [
+        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga",
+        "Mimir", "Norns", "Muninn", "Njord", "Freyr", "Loki",
+    ];
+    let live_agents = stewardship_kv
+        .as_ref()
+        .and_then(|(v, _)| v.pointer("/map/agents"))
+        .and_then(Value::as_array);
+    let pantheon_stewards: Vec<Value> = PANTHEON_AGENTS
+        .iter()
+        .map(|agent_name| {
+            let live_entry = live_agents.and_then(|arr| {
+                arr.iter().find(|a| {
+                    a.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.eq_ignore_ascii_case(agent_name))
+                })
+            });
+            let resolve_duty = |duty_key: &str| -> Value {
+                if let Some(ov) =
+                    override_map.get(&(agent_name.to_ascii_lowercase(), duty_key.to_string()))
+                {
+                    return json!({
+                        "assignee_id": ov.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
+                        "assignee_name": ov.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
+                        "role": ov.get("role").and_then(Value::as_str).unwrap_or("Operator"),
+                        "source": "console-assignment",
+                        "updated_at": ov.get("updated_at").and_then(Value::as_str).unwrap_or("")
+                    });
+                }
+                if let Some(st) = live_entry
+                    .and_then(|e| e.get("stewards"))
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter().find(|s| {
+                            s.get("duty")
+                                .and_then(Value::as_str)
+                                .is_some_and(|d| d.eq_ignore_ascii_case(duty_key))
+                        })
+                    })
+                {
+                    let raw_id = st.get("id").and_then(Value::as_str).unwrap_or("");
+                    let is_placeholder =
+                        raw_id.is_empty() || raw_id == "00000000-0000-0000-0000-000000000000";
+                    if !is_placeholder {
+                        return json!({
+                            "assignee_id": raw_id,
+                            "assignee_name": st.get("display_name").and_then(Value::as_str).unwrap_or(raw_id),
+                            "role": st.get("responsibility").and_then(Value::as_str).unwrap_or("accountable"),
+                            "source": "stewardship-projection",
+                            "updated_at": stewardship_kv.as_ref().map(|(_, ts)| ts.as_str()).unwrap_or("")
+                        });
+                    }
+                }
+                Value::Null
+            };
+            let primary = resolve_duty("primary");
+            let backup = resolve_duty("backup");
+            let escalation = resolve_duty("escalation");
+            let assigned_count = [&primary, &backup, &escalation]
+                .iter()
+                .filter(|v| !v.is_null())
+                .count();
+            json!({
+                "agent": agent_name,
+                "primary": primary,
+                "backup": backup,
+                "escalation": escalation,
+                "assigned_duties": assigned_count,
+                "coverage_status": if !primary.is_null() && !backup.is_null() {
+                    "covered"
+                } else if !primary.is_null() {
+                    "single-point"
+                } else {
+                    "unassigned"
+                }
+            })
+        })
+        .collect();
+
+    let assignment_readiness = readiness_kv.as_ref().map(|(v, ts)| {
+        json!({
+            "mode": v.get("mode").and_then(Value::as_str).unwrap_or("shadow"),
+            "enabled": v.get("enabled").and_then(Value::as_bool),
+            "revision": v.get("revision").and_then(Value::as_i64),
+            "cases_total": v.get("cases_total").and_then(Value::as_i64).unwrap_or(0),
+            "observed_at": v.get("observed_at").and_then(Value::as_str).unwrap_or(ts.as_str())
+        })
+    });
+
     Some(json!({
         "human_access_enabled": human_access_enabled,
         "reconciliation_interval_seconds": reconciliation_interval_sec,
         "audit_log_total": total_res.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0),
         "observed_actors_count": observed_actors.len(),
         "observed_actors": observed_actors,
-        "pending_requests": [],
+        "managed_users_count": managed_users.len(),
+        "managed_users": managed_users,
+        "pending_requests": pending_requests,
+        "access_requests": all_requests,
         "recorded_decisions": recorded_decisions,
+        "stewardship_overrides": stewardship_overrides,
+        "pantheon_stewards": pantheon_stewards,
+        "assignment_readiness": assignment_readiness,
         "licensing_notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
         "updated_at": rt_kv.as_ref().map(|(_, ts)| ts.clone()).unwrap_or_default()
     }))
@@ -810,11 +1423,18 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         return None;
     };
 
-    let doc_ocr = model_kv
-        .as_ref()
-        .and_then(|(v, _)| v.get("document_ocr"))
-        .cloned()
-        .unwrap_or(Value::Null);
+    let doc_ocr = merge_local_rust_ocr_projection(
+        model_kv.as_ref().and_then(|(v, _)| v.get("document_ocr")),
+    );
+    let prefs_kv = prefs_kv.map(|(mut v, ts)| {
+        if let Some(obj) = v.as_object_mut() {
+            if let Some(raw_ocr) = obj.get("ocr_provider").and_then(Value::as_str) {
+                let norm = fdai_http_runtime::local_ocr::normalize_ocr_provider_id(raw_ocr);
+                obj.insert("ocr_provider".to_string(), json!(norm));
+            }
+        }
+        (v, ts)
+    });
     let runtime_obj = rt_kv
         .as_ref()
         .and_then(|(v, _)| v.get("runtime"))

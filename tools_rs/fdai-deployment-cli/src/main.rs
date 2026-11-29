@@ -37,6 +37,21 @@ async fn main() {
         return;
     }
 
+    if args.len() >= 2 && args[0] == "provision" && args[1] == "aks-observer" {
+        match fdai_deployment_cli::aks_observer_provisioning::run_provision_aks_observer_cli(
+            &args[2..],
+        ) {
+            Ok(out) => {
+                println!("{out}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("fdai-deployment-cli provision aks-observer error: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if args.iter().any(|a| a == "--serve") {
         let cfg = fdai_http_runtime::ServerRuntimeConfig::from_env_and_args(
             "fdai-deployment-cli",
@@ -44,7 +59,10 @@ async fn main() {
             false,
             &args,
         );
-        if let Err(err) = fdai_http_runtime::serve_axum_http(cfg, router).await {
+        let service_routes = fdai_deployment_cli::build_service_axum_routes();
+        if let Err(err) =
+            fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await
+        {
             eprintln!("axum server error ({}): {err}", desc.service_id);
             std::process::exit(1);
         }

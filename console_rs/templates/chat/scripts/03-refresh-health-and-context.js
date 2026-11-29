@@ -1,0 +1,832 @@
+    async function refreshHealthAndContext(forceRefresh) {
+      if (!isLiveMode()) {
+        setStageStatus("Sample 모드", "tone-human");
+        if (sampleBarEl) sampleBarEl.hidden = false;
+        const ctxModeBadge = document.getElementById("inspCtxModeBadge");
+        const ctxTime = document.getElementById("inspCtxTime");
+        const readySummary = document.getElementById("inspReadySummary");
+        if (ctxModeBadge) ctxModeBadge.textContent = "Sample";
+        if (inspCtxSourceEl) inspCtxSourceEl.textContent = "Sample 시뮬레이션 (실측 DB 격리됨)";
+        if (ctxTime) ctxTime.textContent = formatKstTime(new Date().toISOString());
+        if (readySummary) readySummary.textContent = "Sample 격리";
+        if (readinessGridEl) {
+          readinessGridEl.replaceChildren(
+            el("div", "cs-empty-state cd-empty-compact is-left", "Sample 시뮬레이션 모드 (실측 DB 격리됨) · Live로 전환하면 실측 데이터 소스가 표시됩니다."),
+          );
+        }
+        renderSampleSessions();
+        if (turnsContainerEl && !turnsContainerEl.children.length) {
+          selectSampleScenario(getSampleScenarios()[0]);
+        }
+        return;
+      }
+
+      if (sampleBarEl) sampleBarEl.hidden = true;
+      if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
+      if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
+      try {
+        const fetchOpt = { force: Boolean(forceRefresh) };
+        const requestedNode = state.selectedNode;
+        const [hRes, cRes] = await Promise.all([
+          fetchJsonDedup(CHAT_API.health, fetchOpt),
+          fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(requestedNode), fetchOpt),
+        ]);
+        if (!isLiveMode() || requestedNode !== state.selectedNode) return;
+        if (hRes) {
+          const measured = hRes.measurement_state === "measured";
+          const label =
+            hRes.source === "operator-service"
+              ? "운영 AI 연결됨"
+              : measured
+              ? "실측 연결됨"
+              : "연결 대기 중";
+          setStageStatus(label, measured ? "tone-live" : "tone-neutral");
+          if (inspCtxSourceEl && !cRes) {
+            inspCtxSourceEl.textContent = formatSourceScopeKo(hRes.source, measured);
+          }
+          if (hRes.counts && typeof hRes.counts === "object") {
+            applyMetricsToWelcome({
+              ontology_resources_total: hRes.counts.ontology_resources,
+              ontology_links_total: hRes.counts.ontology_links,
+              incidents_total: hRes.counts.incident_projections,
+              audits_total: hRes.counts.audit_log,
+            });
+          } else {
+            markMetricsUnmeasured();
+          }
+        } else {
+          markMetricsUnmeasured();
+        }
+        if (cRes) {
+          if (forceRefresh) state.contextSignature = "";
+          renderInspectorContext(cRes);
+          if (forceRefresh) showMicroToast("실측 연결 상태를 새로고침했습니다");
+        } else if (readinessGridEl) {
+          const frag = document.createDocumentFragment();
+          const errWrap = el("div", "cs-empty-state cd-empty-compact");
+          errWrap.appendChild(el("span", "", "데이터 소스 상태를 조회하지 못했습니다."));
+          const retryCtxBtn = el("button", "cs-btn cs-btn-sm", "다시 시도");
+          retryCtxBtn.type = "button";
+          retryCtxBtn.addEventListener("click", () => refreshHealthAndContext(true));
+          errWrap.appendChild(retryCtxBtn);
+          frag.appendChild(errWrap);
+          readinessGridEl.replaceChildren(frag);
+        }
+      } catch (_e) {
+        setStageStatus("연결 확인 실패", "tone-neutral");
+        if (inspCtxSourceEl) inspCtxSourceEl.textContent = "미연결 · 오프라인 대기";
+        markMetricsUnmeasured();
+      } finally {
+        readinessGridEl?.removeAttribute("aria-busy");
+        if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = false;
+      }
+    }
+
+    inspRefreshCtxBtnEl?.addEventListener("click", () => refreshHealthAndContext(true));
+
+    const handleNewChat = () => {
+      const snapshot = () => JSON.stringify([state.activeSessionId, inputEl?.value, state.stagedFile, state.promptQueue.map((item) => item.qid)]);
+      const expected = snapshot();
+      const reset = () => {
+        if (snapshot() !== expected) {
+          showMicroToast("작성 내용이나 대화 상태가 변경되었습니다. 다시 확인해 주세요");
+          return;
+        }
+        state.promptQueue = [];
+        state.queuePaused = false;
+        state.steerNext = null;
+        state.stagedFile = null;
+        if (attachmentChipEl) attachmentChipEl.hidden = true;
+        if (inputEl) inputEl.value = "";
+        autoGrowTextarea();
+        syncSendButtonEmptyState();
+        renderQueueBar();
+        startNewConversation(false);
+      };
+      if (state.streaming || state.promptQueue.length || state.stagedFile || inputEl?.value.trim() || turnsContainerEl?.children.length) {
+        openDetailDrawer({
+          title: "새 대화 시작 확인",
+          summary: "저장된 대화는 보관합니다. 현재 답변을 중지하고 작성 중인 질문, 참고 파일명, 예약 질문을 초기화합니다.",
+          confirmActionLabel: "작성 내용 초기화 후 새 대화",
+          onConfirmAction: reset,
+        });
+      } else {
+        reset();
+      }
+    };
+    document.getElementById("cdNewChatBtn")?.addEventListener("click", handleNewChat);
+    document.getElementById("cdHeaderNewBtn")?.addEventListener("click", handleNewChat);
+
+    async function copySessionDeepLink(triggerBtn) {
+      const url = new URL(window.location.href);
+      if (state.activeSessionId) {
+        url.searchParams.set("item", encodeSessionDeepId(state.activeSessionId));
+      }
+      const textToCopy = url.toString();
+      try {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
+        await navigator.clipboard.writeText(textToCopy);
+        if (triggerBtn) triggerBtn.classList.add("is-active");
+        showMicroToast("대화 고유 링크(?item=session:…)를 복사했습니다");
+        setTimeout(() => {
+          if (triggerBtn) triggerBtn.classList.remove("is-active");
+        }, 1600);
+      } catch (err) {
+        console.warn("Chat link copy failed:", err);
+        showMicroToast("링크를 복사하지 못했습니다. 주소창에서 직접 복사해 주세요");
+      }
+    }
+
+    shareLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(shareLinkBtnEl));
+    inspCopyLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(inspCopyLinkBtnEl));
+    document.getElementById("cdExportBtn")?.addEventListener("click", () => {
+      if (state.streaming || turnsContainerEl?.getAttribute("aria-busy") === "true" || !turnsContainerEl?.children.length) {
+        showMicroToast("불러온 대화가 있어야 인쇄할 수 있습니다. 답변 생성 중에는 완료 후 다시 시도해 주세요");
+        return;
+      }
+      showMicroToast("브라우저 인쇄 화면에서 인쇄 또는 PDF 저장을 선택해 주세요");
+      window.print();
+    });
+
+    modeSelectEl?.addEventListener("change", () => {
+      saveChatPrefs();
+      showMicroToast("답변 방식: " + (modeSelectEl.value === "discussion" ? "다중 관점 토론" : "단일 요약"));
+    });
+    tierSelectEl?.addEventListener("change", () => {
+      saveChatPrefs();
+      const labels = { auto: "자동 (자료 우선)", t1: "빠른 요약", t2: "심층 분석" };
+      showMicroToast("분석 깊이: " + (labels[tierSelectEl.value] || tierSelectEl.value));
+    });
+    busyModeEl?.addEventListener("change", saveChatPrefs);
+
+    document.getElementById("cdToggleLeftBtn")?.addEventListener("click", (ev) => {
+      if (window.innerWidth <= 820) {
+        workspaceEl?.classList.toggle("left-open-mobile");
+        workspaceEl?.classList.remove("right-open-mobile");
+        syncMobileScrim();
+      } else {
+        const collapsed = workspaceEl?.classList.toggle("left-collapsed");
+        ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
+        saveChatPrefs();
+      }
+    });
+
+    document.getElementById("cdToggleRightBtn")?.addEventListener("click", (ev) => {
+      if (window.innerWidth <= 1280) {
+        workspaceEl?.classList.toggle("right-open-mobile");
+        workspaceEl?.classList.remove("left-open-mobile");
+        syncMobileScrim();
+      } else {
+        const collapsed = workspaceEl?.classList.toggle("right-collapsed");
+        ev.currentTarget.setAttribute("aria-pressed", String(!collapsed));
+        saveChatPrefs();
+      }
+    });
+
+    closeLeftOverlayBtnEl?.addEventListener("click", () => closeMobileOverlays(true));
+    closeRightOverlayBtnEl?.addEventListener("click", () => {
+      if (window.innerWidth <= 1280) {
+        closeMobileOverlays(true);
+      } else {
+        workspaceEl?.classList.add("right-collapsed");
+        syncOverlayAccessibility();
+        saveChatPrefs();
+        inputEl?.focus();
+      }
+    });
+
+    mobileScrimEl?.addEventListener("click", () => closeMobileOverlays(true));
+
+    function scopeMatchKey(value) {
+      return String(value || "").trim().replace(/^rg:/i, "").toLowerCase();
+    }
+
+    function resolveChatScope(value) {
+      const clean = String(value || "").trim();
+      const key = scopeMatchKey(clean);
+      const byId = state.scopeOptions.filter((option) => scopeMatchKey(option.id) === key);
+      if (byId.length === 1) return byId[0];
+      const byLabel = state.scopeOptions.filter((option) => scopeMatchKey(option.label) === key);
+      return byLabel.length === 1 ? byLabel[0] : { id: clean, label: clean };
+    }
+
+    async function loadChatScopes() {
+      if (!isLiveMode()) return;
+      const loadSeq = ++state.scopesLoadSeq;
+      try {
+        const resp = await fetch("/api/v4/governance/scope", { headers: { Accept: "application/json" } });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const data = await resp.json();
+        if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+        if (data.measurement_status !== "measured" && data.measurement_state !== "measured") {
+          throw new Error("Scope inventory is not measured");
+        }
+        const scopes = Array.isArray(data.observed_scopes) ? data.observed_scopes : [];
+        const groups = Array.isArray(data.observed_resource_groups) ? data.observed_resource_groups : [];
+        state.scopeOptions = [
+          ...scopes.map((s) => ({ id: String(s.scope || ""), label: String(s.scope || "") })),
+          ...groups.map((g) => ({ id: "rg:" + String(g.resource_group || ""), label: String(g.resource_group || "") })),
+        ].filter((s) => s.label);
+        state.scopesError = false;
+      } catch (err) {
+        if (loadSeq !== state.scopesLoadSeq || !isLiveMode()) return;
+        state.scopesError = true;
+        console.warn("Chat scope inventory unavailable:", err);
+      }
+      if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
+      // Resolve the current URL, not the URL captured before the asynchronous load.
+      syncScopeFromUrlOrEvent({ params: Object.fromEntries(new URLSearchParams(window.location.search)) });
+      syncChatScopeSelect();
+    }
+
+    function syncChatScopeSelect() {
+      const select = document.getElementById("cdScopeSelect");
+      if (!select) return;
+      const status = document.getElementById("cdScopeStatus");
+      if (status) {
+        status.hidden = !state.scopesError || !isLiveMode();
+        status.textContent = status.hidden ? "" : "범위 목록을 불러오지 못했습니다. 전달된 조회 범위는 유지됩니다.";
+      }
+      const options = [{ id: "active-scope", label: "전체 관측 범위" }, ...state.scopeOptions];
+      if (!options.some((s) => s.id === state.selectedNode)) {
+        options.push({ id: state.selectedNode, label: state.selectedScopeLabel || state.selectedNode });
+      }
+      select.replaceChildren(...options.map((s) => {
+        const option = el("option", "", s.label);
+        option.value = s.id;
+        return option;
+      }));
+      select.value = state.selectedNode;
+    }
+
+    function setChatScope(scopeValue, labelOverride, syncUrl) {
+      const clean = String(scopeValue || "").trim();
+      const isAll = !clean || ["active-scope", "all"].includes(clean.toLowerCase());
+      const resolved = isAll ? { id: "active-scope", label: "" } : resolveChatScope(clean);
+      state.selectedNode = resolved.id;
+      state.selectedScopeLabel = isAll ? "" : labelOverride || resolved.label;
+      const friendlyLabel = isAll
+        ? "전체 관측 범위"
+        : shortResourceId(state.selectedScopeLabel);
+      state.contextLabel = "AI 채팅 · " + friendlyLabel;
+      if (scopeLabelEl) scopeLabelEl.textContent = friendlyLabel;
+      if (inboundContextBarEl && inboundContextTextEl) {
+        if (isAll) {
+          inboundContextBarEl.hidden = true;
+        } else {
+          inboundContextTextEl.textContent = "연결된 조회 범위: " + friendlyLabel;
+          inboundContextBarEl.hidden = false;
+        }
+      }
+      if (syncUrl) {
+        try {
+          if (window.fdaiUrlState && typeof window.fdaiUrlState.set === "function") {
+            window.fdaiUrlState.set(
+              { scope: null, subscription: null, node: null, context: isAll ? null : resolved.id, context_label: null, label: null },
+              { push: false },
+            );
+          } else {
+            const u = new URL(window.location.href);
+            ["scope", "subscription", "context", "node", "context_label", "label"].forEach((k) => u.searchParams.delete(k));
+            if (!isAll) u.searchParams.set("context", resolved.id);
+            history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+          }
+        } catch (err) {
+          console.warn("Chat scope URL update failed:", err);
+          showMicroToast("조회 범위 주소를 갱신하지 못했습니다");
+        }
+      }
+      state.contextSignature = "";
+      syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      syncChatScopeSelect();
+    }
+
+    inboundContextClearEl?.addEventListener("click", () => {
+      setChatScope("active-scope", "", true);
+      refreshHealthAndContext();
+      showMicroToast("조회 범위를 전체 관측 범위로 재설정했습니다");
+      inputEl?.focus();
+    });
+
+    function applyInboundQueryParams() {
+      const sp = new URLSearchParams(window.location.search || "");
+      const inboundScope =
+        sp.get("context") || sp.get("scope") || sp.get("subscription") || sp.get("node") || "";
+      const inboundLabel = sp.get("context_label") || sp.get("label") || "";
+      setChatScope(inboundScope, inboundLabel, false);
+      const inboundPrompt = (sp.get("prompt") || sp.get("q") || "").trim();
+      if (inboundPrompt && inputEl) {
+        inputEl.value = inboundPrompt;
+        autoGrowTextarea();
+        syncSendButtonEmptyState();
+        if (inboundContextBarEl && inboundContextTextEl && inboundContextBarEl.hidden) {
+          inboundContextTextEl.textContent = "외부 화면에서 전달된 질문이 입력창에 준비되었습니다.";
+          inboundContextBarEl.hidden = false;
+        }
+      }
+    }
+
+    function syncScopeFromUrlOrEvent(detail) {
+      const src = detail && typeof detail === "object" ? detail : {};
+      const params = src.params && typeof src.params === "object" ? src.params : src;
+      const nextScope =
+        params.context || params.scope || params.subscription || params.node || params.resourceId || params.id || "";
+      if (!nextScope && !src.params) return;
+      const previous = state.selectedNode;
+      setChatScope(nextScope, params.context_label || params.label || params.name || "", false);
+      if (previous !== state.selectedNode && isLiveMode()) refreshHealthAndContext();
+    }
+
+    document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
+      const ctx = state.lastContext || {};
+      const isScoped = state.selectedNode && state.selectedNode !== "active-scope";
+      openDetailDrawer({
+        title: "현재 조회 범위",
+        meta: isLiveMode() ? "실측 모드" : "예시 모드",
+        summary: "질문할 때 이 범위 안의 리소스 현황, 인시던트, 운영 규칙, 감사 기록을 조회합니다.",
+        kv: [
+          ["조회 범위", scopeLabelEl?.textContent || "전체 관측 범위"],
+          ["데이터 모드", isLiveMode() ? "실측 우선 (Live)" : "예시 표본 (Sample)"],
+          ["최근 관측 시각 (KST)", formatKstTime(ctx.observed_at || ctx.server_time)],
+        ],
+        onResetAction: isScoped
+          ? () => {
+              setChatScope("active-scope", "", true);
+              refreshHealthAndContext();
+              showMicroToast("조회 범위를 전체 관측 범위로 재설정했습니다");
+            }
+          : null,
+        resetActionLabel: "전체 관측 범위로 재설정",
+        techDetails: ctx.summary || ctx,
+      });
+      const label = el("label", "drawer-kv-k", "조회 범위 선택");
+      label.htmlFor = "cdScopeSelect";
+      const select = el("select", "cs-select");
+      select.id = "cdScopeSelect";
+      select.addEventListener("change", () => {
+        setChatScope(select.value, "", true);
+        refreshHealthAndContext();
+      });
+      drawerBodyEl.append(label, select);
+      const status = el("p", "");
+      status.id = "cdScopeStatus";
+      status.setAttribute("role", "status");
+      drawerBodyEl.appendChild(status);
+      syncChatScopeSelect();
+    });
+
+    // Event delegation for Inspector tabs, Filter pills, Welcome starters, and Slash popover (R039)
+    document.querySelector(".cd-insp-tabs")?.addEventListener("click", (ev) => {
+      const tabBtn = ev.target instanceof Element ? ev.target.closest("[data-insp-tab]") : null;
+      if (tabBtn) activateInspectorTab(tabBtn.getAttribute("data-insp-tab") || "evidence");
+    });
+
+    document.getElementById("cdFilterPills")?.addEventListener("click", (ev) => {
+      const pill = ev.target instanceof Element ? ev.target.closest("[data-filter]") : null;
+      if (!pill) return;
+      state.activeFilter = pill.getAttribute("data-filter") || "all";
+      document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
+        p.classList.toggle("is-active", p === pill);
+      });
+      loadSessions(true);
+    });
+
+    let searchTimer = null;
+    sessionSearchEl?.addEventListener("input", () => {
+      state.searchQuery = (sessionSearchEl.value || "").trim();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadSessions(true), 220);
+    });
+
+    welcomeHeroEl?.addEventListener("click", (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest("[data-starter]") : null;
+      if (!btn) return;
+      const q = btn.getAttribute("data-starter") || "";
+      if (q) submitPrompt(q);
+    });
+
+    function autoGrowTextarea() {
+      if (!inputEl) return;
+      const val = inputEl.value || "";
+      if (!val.includes("\n") && val.length < 44 && state.lastAutoGrowHeight === 28) {
+        return;
+      }
+      if (state.autoGrowRafId) cancelAnimationFrame(state.autoGrowRafId);
+      state.autoGrowRafId = requestAnimationFrame(() => {
+        state.autoGrowRafId = 0;
+        if (!inputEl) return;
+        inputEl.style.height = "auto";
+        const nextH = Math.max(28, Math.min(inputEl.scrollHeight, 180));
+        if (nextH !== state.lastAutoGrowHeight) {
+          state.lastAutoGrowHeight = nextH;
+          inputEl.style.height = nextH + "px";
+        } else {
+          inputEl.style.height = state.lastAutoGrowHeight + "px";
+        }
+      });
+    }
+
+    function getVisibleSlashRows() {
+      if (!slashPopoverEl) return [];
+      return Array.from(slashPopoverEl.querySelectorAll(".cd-slash-row")).filter((r) => !r.hidden);
+    }
+
+    function syncSlashSelection() {
+      const visible = getVisibleSlashRows();
+      if (!visible.length) return;
+      state.slashIndex = ((state.slashIndex % visible.length) + visible.length) % visible.length;
+      visible.forEach((row, idx) => {
+        row.setAttribute("aria-selected", String(idx === state.slashIndex));
+      });
+    }
+
+    function updateSlashPopover(rawVal, forceOpen) {
+      if (!slashPopoverEl) return;
+      const trimmed = String(rawVal || "").trim();
+      const isPrefix = trimmed.startsWith("/") && !trimmed.includes(" ");
+      if (!forceOpen && !isPrefix) {
+        slashPopoverEl.hidden = true;
+        return;
+      }
+      const q = isPrefix ? trimmed.toLowerCase() : "/";
+      const rows = Array.from(slashPopoverEl.querySelectorAll(".cd-slash-row"));
+      let visibleCount = 0;
+      rows.forEach((row) => {
+        const cmd = String(row.getAttribute("data-cmd") || "").toLowerCase();
+        const txt = String(row.textContent || "").toLowerCase();
+        const match = q === "/" || cmd.startsWith(q) || txt.includes(q.slice(1));
+        row.hidden = !match;
+        if (match) visibleCount += 1;
+      });
+      slashPopoverEl.hidden = visibleCount === 0;
+      state.slashIndex = 0;
+      syncSlashSelection();
+    }
+
+    inputEl?.addEventListener("input", () => {
+      autoGrowTextarea();
+      syncSendButtonEmptyState();
+      updateSlashPopover(inputEl.value, false);
+    });
+
+    inputEl?.addEventListener("keydown", (ev) => {
+      if (slashPopoverEl && !slashPopoverEl.hidden) {
+        const visible = getVisibleSlashRows();
+        if (ev.key === "ArrowDown" && visible.length) {
+          ev.preventDefault();
+          state.slashIndex = (state.slashIndex + 1) % visible.length;
+          syncSlashSelection();
+          return;
+        }
+        if (ev.key === "ArrowUp" && visible.length) {
+          ev.preventDefault();
+          state.slashIndex = (state.slashIndex - 1 + visible.length) % visible.length;
+          syncSlashSelection();
+          return;
+        }
+        if (ev.key === "Tab" && visible.length) {
+          ev.preventDefault();
+          const chosen = visible[state.slashIndex] || visible[0];
+          const cmdText = chosen.getAttribute("data-slash") || "";
+          slashPopoverEl.hidden = true;
+          inputEl.value = cmdText;
+          autoGrowTextarea();
+          syncSendButtonEmptyState();
+          return;
+        }
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && visible.length) {
+          ev.preventDefault();
+          const chosen = visible[state.slashIndex] || visible[0];
+          const cmdText = chosen.getAttribute("data-slash") || "";
+          slashPopoverEl.hidden = true;
+          inputEl.value = "";
+          autoGrowTextarea();
+          syncSendButtonEmptyState();
+          submitPrompt(cmdText);
+          return;
+        }
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          slashPopoverEl.hidden = true;
+          return;
+        }
+      }
+      if (ev.key === "Escape") {
+        if (state.streaming && state.abortController) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          requestStopStreaming();
+        }
+        return;
+      }
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        composerFormEl?.requestSubmit();
+      }
+    });
+
+    composerFormEl?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (slashPopoverEl) slashPopoverEl.hidden = true;
+      const text = (inputEl?.value || "").trim();
+      if (!text) return;
+      inputEl.value = "";
+      autoGrowTextarea();
+      syncSendButtonEmptyState();
+      submitPrompt(text);
+    });
+
+    function requestStopStreaming() {
+      if (!state.streaming || !state.abortController) return;
+      state.steerNext = null;
+      state.stopRequested = true;
+      try { state.abortController.abort(); } catch (_e) {}
+      if (state.promptQueue.length > 0) {
+        showMicroToast("현재 응답을 중지했습니다 · 예약 " + state.promptQueue.length + "건 보관됨");
+      } else {
+        showMicroToast("응답 생성을 중지했습니다");
+      }
+    }
+
+    stopBtnEl?.addEventListener("click", requestStopStreaming);
+
+    document.getElementById("cdSlashBtn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (slashPopoverEl && !slashPopoverEl.hidden) {
+        slashPopoverEl.hidden = true;
+      } else {
+        updateSlashPopover("/", true);
+      }
+      inputEl?.focus();
+    });
+
+    slashPopoverEl?.addEventListener("click", (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest("[data-slash]") : null;
+      if (!btn) return;
+      slashPopoverEl.hidden = true;
+      if (inputEl) {
+        inputEl.value = "";
+        autoGrowTextarea();
+        syncSendButtonEmptyState();
+      }
+      submitPrompt(btn.getAttribute("data-slash") || "");
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (slashPopoverEl && !slashPopoverEl.hidden) {
+        const target = ev.target;
+        if (
+          target instanceof Node &&
+          !slashPopoverEl.contains(target) &&
+          target.id !== "cdSlashBtn" &&
+          target !== inputEl
+        ) {
+          slashPopoverEl.hidden = true;
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Tab" && drawerBackdropEl && !drawerBackdropEl.hidden) {
+        const panel = document.getElementById("fdaiDrawerPanel");
+        const focusable = Array.from(panel.querySelectorAll("button:not(:disabled), a[href], select, summary, [tabindex='0']"))
+          .filter((node) => node.getClientRects().length && !node.closest("[hidden]"));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (first && ((!ev.shiftKey && document.activeElement === last) || (ev.shiftKey && document.activeElement === first) || !panel.contains(document.activeElement))) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+        }
+        return;
+      }
+      const mod = ev.ctrlKey || ev.metaKey;
+      // R047: Ctrl/Cmd+Shift+N starts a fresh conversation
+      if (mod && ev.shiftKey && String(ev.key || "").toLowerCase() === "n") {
+        ev.preventDefault();
+        handleNewChat();
+        return;
+      }
+      // R047: Ctrl/Cmd+K focuses left session search (expands rail if collapsed)
+      if (mod && !ev.shiftKey && String(ev.key || "").toLowerCase() === "k") {
+        ev.preventDefault();
+        if (window.innerWidth <= 820) {
+          workspaceEl?.classList.add("left-open-mobile");
+          syncMobileScrim();
+        } else if (workspaceEl?.classList.contains("left-collapsed")) {
+          workspaceEl.classList.remove("left-collapsed");
+          document.getElementById("cdToggleLeftBtn")?.setAttribute("aria-pressed", "true");
+          saveChatPrefs();
+        }
+        sessionSearchEl?.focus();
+        sessionSearchEl?.select();
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (drawerBackdropEl && !drawerBackdropEl.hidden) {
+          closeDetailDrawer();
+          return;
+        }
+        if (slashPopoverEl && !slashPopoverEl.hidden) {
+          slashPopoverEl.hidden = true;
+          inputEl?.focus();
+          return;
+        }
+        if (mobileScrimEl && !mobileScrimEl.hidden) {
+          closeMobileOverlays(true);
+          return;
+        }
+        if (state.streaming && state.abortController) {
+          requestStopStreaming();
+        }
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 1280) {
+        closeMobileOverlays(false);
+      } else {
+        syncOverlayAccessibility();
+      }
+    });
+
+    attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
+    fileInputEl?.addEventListener("change", () => {
+      const f = fileInputEl.files && fileInputEl.files[0];
+      if (!f) return;
+      state.stagedFile = f.name;
+      const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
+      if (attachmentNameEl) attachmentNameEl.textContent = f.name + " (" + sizeKb.toLocaleString("ko-KR") + " KB)";
+      if (attachmentChipEl) attachmentChipEl.hidden = false;
+      fileInputEl.value = "";
+      showMicroToast("파일 첨부됨: " + f.name);
+      inputEl?.focus();
+    });
+    attachmentRemoveEl?.addEventListener("click", () => {
+      const removedName = state.stagedFile;
+      state.stagedFile = null;
+      if (attachmentChipEl) attachmentChipEl.hidden = true;
+      if (removedName) showMicroToast("첨부 파일을 제거했습니다");
+      inputEl?.focus();
+    });
+
+    window.addEventListener("fdai:live-pulse", (ev) => {
+      if (!isLiveMode() || document.visibilityState === "hidden") return;
+      const pulse = ev.detail || (window.fdaiV4Live && window.fdaiV4Live.getLastPulse && window.fdaiV4Live.getLastPulse());
+      if (pulse && pulse.measurement_status === "measured") {
+        applyMetricsToWelcome(pulse);
+      }
+    });
+
+    function cleanupActiveResources() {
+      clearTimeout(searchTimer);
+      clearTimeout(state.microToastTimer);
+      if (state.inspectorRafId) cancelAnimationFrame(state.inspectorRafId);
+      if (state.scrollRafId) cancelAnimationFrame(state.scrollRafId);
+      if (state.autoGrowRafId) cancelAnimationFrame(state.autoGrowRafId);
+      state.inspectorRafId = 0;
+      state.scrollRafId = 0;
+      state.autoGrowRafId = 0;
+      if (state.abortController) {
+        try { state.abortController.abort(); } catch (_e) {}
+        state.abortController = null;
+      }
+      if (state.sessionTurnsAbort) {
+        try { state.sessionTurnsAbort.abort(); } catch (_e) {}
+        state.sessionTurnsAbort = null;
+      }
+      if (state.sessionsListAbort) {
+        try { state.sessionsListAbort.abort(); } catch (_e) {}
+        state.sessionsListAbort = null;
+      }
+      if (state.pendingDelete) {
+        flushPendingDelete(true);
+      }
+    }
+
+    window.addEventListener("pagehide", cleanupActiveResources);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(searchTimer);
+        if (state.inspectorRafId) {
+          cancelAnimationFrame(state.inspectorRafId);
+          state.inspectorRafId = 0;
+        }
+      }
+    });
+
+    window.addEventListener("fdai:data-mode-change", () => {
+      // R075: Complete 100% isolation & residue purge on Live <-> Sample switch
+      state.sessionLoadSeq += 1;
+      state.scopesLoadSeq += 1;
+      state.scopeOptions = [];
+      state.scopesError = false;
+      applyInboundQueryParams();
+      syncChatScopeSelect();
+      state.streamSeq += 1;
+      if (state.abortController) {
+        state.steerNext = null;
+        state.stopRequested = false;
+        try { state.abortController.abort(); } catch (_e) {}
+        state.abortController = null;
+      }
+      if (state.sessionTurnsAbort) {
+        try { state.sessionTurnsAbort.abort(); } catch (_e) {}
+        state.sessionTurnsAbort = null;
+      }
+      if (state.sessionsListAbort) {
+        try { state.sessionsListAbort.abort(); } catch (_e) {}
+        state.sessionsListAbort = null;
+      }
+      if (state.pendingDelete) {
+        clearTimeout(state.pendingDelete.timer);
+        clearInterval(state.pendingDelete.interval);
+        state.pendingDelete = null;
+        if (undoBarEl) undoBarEl.hidden = true;
+      }
+      state.streaming = false;
+      state.promptQueue = [];
+      state.queuePaused = false;
+      state.steerNext = null;
+      state.stagedFile = null;
+      state.sessionsSignature = "";
+      state.citesSignature = "";
+      state.contextSignature = "";
+      state.lastContext = null;
+      const techMeta = document.getElementById("inspTechMetaPre");
+      if (techMeta) techMeta.textContent = isLiveMode() ? "연결 정보 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
+      closeDetailDrawer();
+      drawerBodyEl?.replaceChildren();
+      if (attachmentChipEl) attachmentChipEl.hidden = true;
+      if (stopBtnEl) stopBtnEl.hidden = true;
+      if (busyModeEl) busyModeEl.hidden = true;
+      renderQueueBar();
+      if (turnsContainerEl) {
+        turnsContainerEl.removeAttribute("aria-busy");
+        turnsContainerEl.textContent = "";
+      }
+      syncThreadNotice(0);
+      resetInspectorEvidence();
+      if (isLiveMode()) {
+        state.activeSessionId = "conv-" + Date.now();
+        if (welcomeHeroEl) welcomeHeroEl.hidden = false;
+        if (stageTitleEl) stageTitleEl.textContent = "새 운영 대화";
+        syncInspectorSessionSummary("새 운영 대화", "실측 대화");
+        refreshHealthAndContext(true);
+        loadSessions(true);
+        loadChatScopes();
+      } else {
+        refreshHealthAndContext(true);
+      }
+      syncSendButtonEmptyState();
+    });
+
+    async function restoreInboundSession() {
+      if (!isLiveMode()) return;
+      const targetId = inboundSessionId();
+      if (!targetId || targetId === state.activeSessionId) return;
+      const match = state.sessions.find((s) => String(s.id) === targetId);
+      await selectLiveSession(match || { id: targetId, title: "복원된 대화", record_kind: "user_chat" }, { fromHistory: true });
+    }
+
+    function handleHistoryRestore() {
+      const previousScope = state.selectedNode;
+      applyInboundQueryParams();
+      if (!isLiveMode()) return;
+      if (previousScope !== state.selectedNode) refreshHealthAndContext();
+      const targetId = inboundSessionId();
+      if (!targetId) {
+        if (!String(state.activeSessionId || "").startsWith("conv-")) {
+          startNewConversation(true, { fromHistory: true });
+        }
+        return;
+      }
+      restoreInboundSession();
+    }
+
+    window.addEventListener("popstate", handleHistoryRestore);
+    window.addEventListener("fdai:selectionchange", (ev) => {
+      if (ev?.detail?.source === "popstate") handleHistoryRestore();
+    });
+    window.addEventListener("fdai:urlstatechange", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
+    window.addEventListener("fdai:graph-node-select", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
+
+    async function boot() {
+      document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);
+      restoreChatPrefs();
+      applyInboundQueryParams();
+      renderInspectorTrajTimeline([]);
+      syncOverlayAccessibility();
+      syncSendButtonEmptyState();
+      syncActiveFilterBar();
+      await Promise.all([refreshHealthAndContext(), loadSessions(true), loadChatScopes()]);
+      await restoreInboundSession();
+      inputEl?.focus();
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", boot, { once: true });
+    } else {
+      boot();
+    }
+  })();

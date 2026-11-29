@@ -96,49 +96,65 @@ pub fn enforce_plan_operand_and_level_guard(mut goal_level: String, mut function
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn evaluate_subtractive_rubric_enforcement(mut aggregate_confidence: f64, mut criterion_scores: String, mut thresholds: std::collections::BTreeMap<String, f64>, mut existing_reasons: Vec<String>, mut proposer_publisher: String, mut judge_publisher: String) -> SubtractiveRubricVerdict {
-    let mut reasons: Vec<String> = existing_reasons.clone();
-    if (((proposer_publisher.clone()).trim().to_string()).is_empty()) || (((judge_publisher.clone()).trim().to_string()).is_empty()) {
-        reasons.push(String::from("rubric_publisher_missing"));
-        return SubtractiveRubricVerdict { decision: String::from("abstain"), folded_confidence: 0.0, ..Default::default() };
+    let parsed_scores: std::collections::BTreeMap<String, f64> =
+        serde_json::from_str::<std::collections::BTreeMap<String, f64>>(&criterion_scores)
+            .unwrap_or_default();
+    let res = crate::anti_hallucination::evaluate_subtractive_rubric(
+        aggregate_confidence,
+        &parsed_scores,
+        &thresholds,
+        &existing_reasons,
+        &proposer_publisher,
+        &judge_publisher,
+    );
+    SubtractiveRubricVerdict {
+        decision: String::from(res.decision),
+        folded_confidence: res.folded_confidence,
+        reasons: res.reasons,
+        execution_authority: false,
     }
-    if (((proposer_publisher.clone()).trim().to_string()).to_lowercase()) == (((judge_publisher.clone()).trim().to_string()).to_lowercase()) {
-        reasons.push(String::from("rubric_judge_shares_proposer_publisher"));
-        return SubtractiveRubricVerdict { decision: String::from("abstain"), folded_confidence: 0.0, ..Default::default() };
-    }
-    let mut score_map: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::<String, f64>::new();
-    let mut failed: Vec<String> = Vec::<String>::new();
-    reasons.extend(failed.clone());
-    if !(failed.clone()).is_empty() {
-        return SubtractiveRubricVerdict { decision: String::from("fail"), ..Default::default() };
-    }
-    SubtractiveRubricVerdict { decision: String::from("pass"), ..Default::default() }
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn resolve_epistemic_empty_posture(mut row_count: i64, mut source_complete: bool, mut truncated: bool, mut link_coverage_complete: bool, mut stale: bool, mut conflicting: bool) -> Result<String, &'static str> {
-    if (false) || ((row_count) < (0_i64)) {
-        return Err("row_count MUST be a non-negative integer");
-    }
-    Ok(String::new())
+    crate::anti_hallucination::resolve_epistemic_empty(
+        row_count,
+        source_complete,
+        truncated,
+        link_coverage_complete,
+        stale,
+        conflicting,
+    )
+    .map(String::from)
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 #[allow(clippy::type_complexity)]
 pub fn adjudicate_cross_authority_observations(mut observations: Vec<(String, String, String)>) -> CrossAuthorityAdjudicationResult {
-    if (observations.clone()).is_empty() {
-        return CrossAuthorityAdjudicationResult { status: String::from("contested_withheld"), resolved_value: None, withheld: true, ..Default::default() };
+    let res = crate::anti_hallucination::adjudicate_cross_authority(&observations);
+    CrossAuthorityAdjudicationResult {
+        status: String::from(res.status),
+        resolved_value: res.resolved_value,
+        withheld: res.withheld,
+        conflicting_sources: res.conflicting_sources,
+        ceiling: String::from(res.ceiling),
+        execution_authority: false,
     }
-    let mut by_source: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::<String, String>::new();
-    CrossAuthorityAdjudicationResult { status: String::from("contested_withheld"), resolved_value: None, withheld: true, ..Default::default() }
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn bind_gateway_as_of_cutoff(mut requested_as_of: String, mut gateway_now: String, mut max_skew_seconds: i64) -> Result<GatewayAsOfBinding, &'static str> {
-    if (false) || ((max_skew_seconds) < (1_i64)) {
-        return Err("max_skew_seconds MUST be a positive integer");
-    }
-    Ok(GatewayAsOfBinding::default())
+    let res = crate::anti_hallucination::bind_as_of_cutoff(
+        &requested_as_of,
+        &gateway_now,
+        max_skew_seconds,
+    )?;
+    Ok(GatewayAsOfBinding {
+        accepted: res.accepted,
+        cutoff: res.cutoff,
+        reason: res.reason.map(String::from),
+    })
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

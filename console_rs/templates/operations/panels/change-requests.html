@@ -1,0 +1,39 @@
+          <section class="panel-view" data-panel-id="change-requests" data-hub-root="provision" data-panel-title="변경 요청 관리" data-panel-summary="Standard · Normal · Emergency 변경 생애주기, 5대 결정론적 게이트, CI/CD 배포 게이팅, Heimdall CV 검증 및 Vidar 자동 롤백" hidden>
+            <section class="split-2to1" aria-label="변경 요청 목록 및 5대 게이트 검증">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">변경 요청 보드 (Change Requests)</h3>
+                    <p class="card-sub">결정론적 5대 게이트(Policy What-If · Drift · 영향 범위 (Blast Radius) · Freeze/Conflict · Active Incident Hold) 통과 증거와 7대 안전장치를 확인합니다.</p>
+                  </div>
+                  <div class="toolbar-inline">
+                    <span class="cs-badge tone-neutral" id="chgReqStatusBadge"><span class="cs-dot"></span>미측정 대기</span>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="chgDryRunBtn">5대 게이트 사전 검증 (Dry-Run) 평가</button>
+                  </div>
+                </div>
+                <div id="chgReqListBody" style="display:grid;gap:8px;margin-top:8px;">
+                  <div class="insp-card">
+                    <div class="insp-title">라이브 데이터 연결 상태</div>
+                    <p class="card-sub">운영 변경 요청 원장 연결 시 실제 변경 요청이 자동 표시됩니다. 미수집 상태는 0으로 위조하지 않고 미측정 대기를 유지합니다.</p>
+                  </div>
+                </div>
+              </div>
+              <aside class="surface-card" aria-label="변경 안전 요약 및 5대 게이트">
+                <div class="card-head"><h3 class="card-title">5대 게이트 · 7대 안전장치 · 연계</h3></div>
+                <div class="insp-kv"><span>정책 위반 허용치</span><strong class="ops-mono">0건 (안전 차단)</strong></div>
+                <div class="insp-kv"><span>A4 리스크 등급</span><span class="cs-badge tone-sec">항상 거부</span></div>
+                <div class="insp-kv"><span>자동 검증 (CV)</span><strong>Heimdall → Vidar 롤백</strong></div>
+                <div class="insp-kv"><span>감사 계보 · PIR</span><strong>Saga 불변 원장</strong></div>
+                <div id="chgDryRunResultBox" class="insp-card" hidden>
+                  <div class="insp-title">최근 사전 검증 (Dry-Run) 5대 게이트 판정</div>
+                  <pre id="chgDryRunResultPre" class="cs-code-pre" data-ops-code-lang="json" style="margin:6px 0 0;"></pre>
+                </div>
+                <div style="display:grid;gap:6px;margin-top:8px;">
+                  <a class="insp-action-item" href="/operations/hil-queue"><span>승인 요청 큐 (Var HIL · CAB)</span><span>→</span></a>
+                  <a class="insp-action-item" href="/governance/change-policies"><span>변경 정책 · 프리즈 · 표준 카탈로그</span><span>→</span></a>
+                  <a class="insp-action-item" href="/governance/blast-radius"><span>변경 영향 분석 (1~3홉 충돌)</span><span>→</span></a>
+                  <a class="insp-action-item" href="/evidence/audit"><span>Saga 감사 로그 · PIR 증적</span><span>→</span></a>
+                </div>
+              </aside>
+            </section>
+          </section>

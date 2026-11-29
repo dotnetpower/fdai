@@ -1,0 +1,1184 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "finops",
+  "short_label": "FinOps",
+  "title_ko": "FinOps 비용 역량 (FinOps Review)",
+  "title_en": "FinOps Review (New)",
+  "description_ko": "FinOps 프레임워크 4개 핵심 도메인 기반 조직 클라우드 비용·가치 최적화 27문항 평가",
+  "duration_label": "35분",
+  "source_version": "20250617013522.297",
+  "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+  "source_digest": "sha256:5bb8aa49d7dc625fd551f05447956194fd8a2251d67d1d94473db9a2503cb646",
+  "retrieved_at": "2026-11-28T23:47:57Z",
+  "has_official_ko": true,
+  "category_count": 5,
+  "question_count": 27,
+  "controls": [
+    {
+      "control_id": "FINOPS:01",
+      "code": "FINOPS-01",
+      "title": "Select the FinOps domains that you would like to assess:",
+      "title_ko": "Select the FinOps domains that you would like to assess:",
+      "area": "Section 1: Define the scope of assessment",
+      "area_ko": "Section 1: Define the scope of assessment",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-01-1",
+          "title_ko": "All domains available",
+          "title_en": "All domains available"
+        },
+        {
+          "code": "FINOPS-01-2",
+          "title_ko": "FinOps 실행 관리",
+          "title_en": "Manage FinOps Practice"
+        },
+        {
+          "code": "FINOPS-01-3",
+          "title_ko": "Understand Usage & Cost",
+          "title_en": "Understand Usage & Cost"
+        },
+        {
+          "code": "FINOPS-01-4",
+          "title_ko": "Quantify Business Value",
+          "title_en": "Quantify Business Value"
+        },
+        {
+          "code": "FINOPS-01-5",
+          "title_ko": "Optimize Usage & Cost",
+          "title_en": "Optimize Usage & Cost"
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:02",
+      "code": "FINOPS-02",
+      "title": "In what ways does your organization implement and integrate FinOps Practice Operations, including team structure, collaboration, and cost-awareness culture?",
+      "title_ko": "In what ways does your organization implement and integrate FinOps Practice Operations, including team structure, collaboration, and cost-awareness culture?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-02-1",
+          "title_ko": "We are in the initial stages of exploring FinOps in Azure.",
+          "title_en": "We are in the initial stages of exploring FinOps in Azure."
+        },
+        {
+          "code": "FINOPS-02-2",
+          "title_ko": "We have started adopting some FinOps practices. Our team structure is emerging, but collaboration is inconsistent across the organization.",
+          "title_en": "We have started adopting some FinOps practices. Our team structure is emerging, but collaboration is inconsistent across the organization."
+        },
+        {
+          "code": "FINOPS-02-3",
+          "title_ko": "We have a structured FinOps team that meets at a regular cadence and have established FinOps practices.",
+          "title_en": "We have a structured FinOps team that meets at a regular cadence and have established FinOps practices."
+        },
+        {
+          "code": "FINOPS-02-4",
+          "title_ko": "FinOps practices are fully integrated into our daily operations in Azure.",
+          "title_en": "FinOps practices are fully integrated into our daily operations in Azure."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:03",
+      "code": "FINOPS-03",
+      "title": "A cloud policy & governance in your organization __________",
+      "title_ko": "A cloud policy & governance in your organization __________",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-03-1",
+          "title_ko": "doesn't exist.",
+          "title_en": "doesn't exist."
+        },
+        {
+          "code": "FINOPS-03-2",
+          "title_ko": "exists as part of overall business policy. Policies aim only to control most significant risks.",
+          "title_en": "exists as part of overall business policy. Policies aim only to control most significant risks."
+        },
+        {
+          "code": "FINOPS-03-3",
+          "title_ko": "exists as part of overall business policy. Policies measures are broadened and standardized. Best practices are now being distributed and adopted across the business.",
+          "title_en": "exists as part of overall business policy. Policies measures are broadened and standardized. Best practices are now being distributed and adopted across the business."
+        },
+        {
+          "code": "FINOPS-03-4",
+          "title_ko": "is closely integrated with business strategy and policies are fully adopted by the organization.",
+          "title_en": "is closely integrated with business strategy and policies are fully adopted by the organization."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:04",
+      "code": "FINOPS-04",
+      "title": "How well does your organization educate and enable employees to learn and apply FinOps practices, making it easy for teams to build and improve their skills?",
+      "title_ko": "How well does your organization educate and enable employees to learn and apply FinOps practices, making it easy for teams to build and improve their skills?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-04-1",
+          "title_ko": "No training or enablement.",
+          "title_en": "No training or enablement."
+        },
+        {
+          "code": "FINOPS-04-2",
+          "title_ko": "Basic, ad hoc training.",
+          "title_en": "Basic, ad hoc training."
+        },
+        {
+          "code": "FINOPS-04-3",
+          "title_ko": "Structured training and growing resources.",
+          "title_en": "Structured training and growing resources."
+        },
+        {
+          "code": "FINOPS-04-4",
+          "title_ko": "Comprehensive education and learning culture.",
+          "title_en": "Comprehensive education and learning culture."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:05",
+      "code": "FINOPS-05",
+      "title": "What is the process for onboarding workloads to the cloud?",
+      "title_ko": "What is the process for onboarding workloads to the cloud?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-05-1",
+          "title_ko": "Not defined.",
+          "title_en": "Not defined."
+        },
+        {
+          "code": "FINOPS-05-2",
+          "title_ko": "클라우드에 워크로드를 온보딩하기 위한 임시 주문형 예산 및 요구 할당입니다.",
+          "title_en": "Ad-hoc on-demand budgeting/requisition to onboard workloads to the cloud."
+        },
+        {
+          "code": "FINOPS-05-3",
+          "title_ko": "Budgeting process mandatory but not standardized across the Business Units / Product Teams. It considers all IT requested changes.",
+          "title_en": "Budgeting process mandatory but not standardized across the Business Units / Product Teams. It considers all IT requested changes."
+        },
+        {
+          "code": "FINOPS-05-4",
+          "title_ko": "Well-defined process and guidelines including both financial viability and technical feasibility for preparation of deploying new projects/applications or migrating existing workloads to the cloud.",
+          "title_en": "Well-defined process and guidelines including both financial viability and technical feasibility for preparation of deploying new projects/applications or migrating existing workloads to the cloud."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:06",
+      "code": "FINOPS-06",
+      "title": "How effectively does your organization manage invoicing and chargeback processes, including invoice reconciliation, cost allocation, and financial accountability?",
+      "title_ko": "How effectively does your organization manage invoicing and chargeback processes, including invoice reconciliation, cost allocation, and financial accountability?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-06-1",
+          "title_ko": "Not at all",
+          "title_en": "Not at all"
+        },
+        {
+          "code": "FINOPS-06-2",
+          "title_ko": "To some extent",
+          "title_en": "To some extent"
+        },
+        {
+          "code": "FINOPS-06-3",
+          "title_ko": "Moderately",
+          "title_en": "Moderately"
+        },
+        {
+          "code": "FINOPS-06-4",
+          "title_ko": "광범위하게",
+          "title_en": "Extensively"
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:07",
+      "code": "FINOPS-07",
+      "title": "How well does your organization understand the needs of all stakeholders and integrate FinOps tools and services into workflows to support automation and efficient processes?",
+      "title_ko": "How well does your organization understand the needs of all stakeholders and integrate FinOps tools and services into workflows to support automation and efficient processes?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-07-1",
+          "title_ko": "No clear direction or integration.",
+          "title_en": "No clear direction or integration."
+        },
+        {
+          "code": "FINOPS-07-2",
+          "title_ko": "Some understanding, but limited integration.",
+          "title_en": "Some understanding, but limited integration."
+        },
+        {
+          "code": "FINOPS-07-3",
+          "title_ko": "Clear understanding with integration plans.",
+          "title_en": "Clear understanding with integration plans."
+        },
+        {
+          "code": "FINOPS-07-4",
+          "title_ko": "Well-rounded approach with seamless integration.",
+          "title_en": "Well-rounded approach with seamless integration."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:08",
+      "code": "FINOPS-08",
+      "title": "How mature is your organization in adopting the FinOps assessment capability in Azure, considering your current cost management practices, the use of Azure tools, and the integration of FinOps principles into your operational processes?",
+      "title_ko": "How mature is your organization in adopting the FinOps assessment capability in Azure, considering your current cost management practices, the use of Azure tools, and the integration of FinOps principles into your operational processes?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-08-1",
+          "title_ko": "We are in initial stage.",
+          "title_en": "We are in initial stage."
+        },
+        {
+          "code": "FINOPS-08-2",
+          "title_ko": "We are in developing stage.",
+          "title_en": "We are in developing stage."
+        },
+        {
+          "code": "FINOPS-08-3",
+          "title_ko": "We are in an established stage.",
+          "title_en": "We are in an established stage."
+        },
+        {
+          "code": "FINOPS-08-4",
+          "title_ko": "We have reached an optimized phase.",
+          "title_en": "We have reached an optimized phase."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:09",
+      "code": "FINOPS-09",
+      "title": "To what extent does your organization integrate FinOps practices with other frameworks and methodologies in Azure?",
+      "title_ko": "To what extent does your organization integrate FinOps practices with other frameworks and methodologies in Azure?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-09-1",
+          "title_ko": "We are just beginning.",
+          "title_en": "We are just beginning."
+        },
+        {
+          "code": "FINOPS-09-2",
+          "title_ko": "We have made some progress.",
+          "title_en": "We have made some progress."
+        },
+        {
+          "code": "FINOPS-09-3",
+          "title_ko": "We are doing well.",
+          "title_en": "We are doing well."
+        },
+        {
+          "code": "FINOPS-09-4",
+          "title_ko": "We have fully integrated FinOps.",
+          "title_en": "We have fully integrated FinOps."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:10",
+      "code": "FINOPS-10",
+      "title": "Overall, how would you identify your organization's maturity stage in the domain 'Managing the FinOps practice'?",
+      "title_ko": "Overall, how would you identify your organization's maturity stage in the domain 'Managing the FinOps practice'?",
+      "area": "Section 2: Manage the FinOps Practice",
+      "area_ko": "Section 2: Manage the FinOps Practice",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-10-1",
+          "title_ko": "No adoption.",
+          "title_en": "No adoption."
+        },
+        {
+          "code": "FINOPS-10-2",
+          "title_ko": "Initial stage with limited adoption.",
+          "title_en": "Initial stage with limited adoption."
+        },
+        {
+          "code": "FINOPS-10-3",
+          "title_ko": "기본 채택과 함께하는 발전 단계.",
+          "title_en": "Developing stage with basic adoption."
+        },
+        {
+          "code": "FINOPS-10-4",
+          "title_ko": "고급 수준의 채택이 이루어진 성숙 단계입니다.",
+          "title_en": "Maturing stage with advanced adoption."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:11",
+      "code": "FINOPS-11",
+      "title": "Your organization ___________ common cloud consumption data repository related to cloud management.",
+      "title_ko": "Your organization ___________ common cloud consumption data repository related to cloud management.",
+      "area": "Section 3: Understand Usage & Cost",
+      "area_ko": "Section 3: Understand Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-11-1",
+          "title_ko": "에는 <a0/a0>가 없습니다.",
+          "title_en": "doesn't have a"
+        },
+        {
+          "code": "FINOPS-11-2",
+          "title_ko": "자주 사용하지는 않지만 가지고 있다.",
+          "title_en": "has but doesn't use frequently a"
+        },
+        {
+          "code": "FINOPS-11-3",
+          "title_ko": "필요한 이해관계자 데이터가 모두 포함되지는 않지만, 갖추고 있다.",
+          "title_en": "has but does not contain all required stakeholder data in a"
+        },
+        {
+          "code": "FINOPS-11-4",
+          "title_ko": "데이터를 중앙 집중화합니다.",
+          "title_en": "centralizes all data on a"
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:12",
+      "code": "FINOPS-12",
+      "title": "How effectively does your organization allocate cloud costs to teams, projects, or business units, including managing shared costs, to ensure transparency and accountability?",
+      "title_ko": "How effectively does your organization allocate cloud costs to teams, projects, or business units, including managing shared costs, to ensure transparency and accountability?",
+      "area": "Section 3: Understand Usage & Cost",
+      "area_ko": "Section 3: Understand Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-12-1",
+          "title_ko": "No allocation process in place.",
+          "title_en": "No allocation process in place."
+        },
+        {
+          "code": "FINOPS-12-2",
+          "title_ko": "Basic allocation with limited handling of shared costs.",
+          "title_en": "Basic allocation with limited handling of shared costs."
+        },
+        {
+          "code": "FINOPS-12-3",
+          "title_ko": "Structured allocation with shared cost management.",
+          "title_en": "Structured allocation with shared cost management."
+        },
+        {
+          "code": "FINOPS-12-4",
+          "title_ko": "Comprehensive allocation at an application or service level.",
+          "title_en": "Comprehensive allocation at an application or service level."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:13",
+      "code": "FINOPS-13",
+      "title": "How does the current state of our organization reflect in the reporting and analytics of cloud data, and what insights can you gather about usage and spend patterns to identify areas for improvement and support decision-making regarding cloud resources?",
+      "title_ko": "How does the current state of our organization reflect in the reporting and analytics of cloud data, and what insights can you gather about usage and spend patterns to identify areas for improvement and support decision-making regarding cloud resources?",
+      "area": "Section 3: Understand Usage & Cost",
+      "area_ko": "Section 3: Understand Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-13-1",
+          "title_ko": "We are still starting",
+          "title_en": "We are still starting"
+        },
+        {
+          "code": "FINOPS-13-2",
+          "title_ko": "Developing Stage",
+          "title_en": "Developing Stage"
+        },
+        {
+          "code": "FINOPS-13-3",
+          "title_ko": "설정된 단계",
+          "title_en": "Established Stage"
+        },
+        {
+          "code": "FINOPS-13-4",
+          "title_ko": "Optimized Stage",
+          "title_en": "Optimized Stage"
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:14",
+      "code": "FINOPS-14",
+      "title": "In your organization, anomalies are addressed by ____________",
+      "title_ko": "조직에서는 변칙이 ____________ 처리됩니다.",
+      "area": "Section 3: Understand Usage & Cost",
+      "area_ko": "Section 3: Understand Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-14-1",
+          "title_ko": "주소가 지정되지 않습니다.",
+          "title_en": "they are not addressed."
+        },
+        {
+          "code": "FINOPS-14-2",
+          "title_ko": "청구 후 변칙 활동에 대응합니다.",
+          "title_en": "reacting to anomaly activities post billing."
+        },
+        {
+          "code": "FINOPS-14-3",
+          "title_ko": "자동화된 검색 또는 보고 또는 도구의 일부 형태.",
+          "title_en": "some form of automated detection or reporting or tooling."
+        },
+        {
+          "code": "FINOPS-14-4",
+          "title_ko": "automated handling of anomalous spending alerts, with appropriate severity.",
+          "title_en": "automated handling of anomalous spending alerts, with appropriate severity."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:15",
+      "code": "FINOPS-15",
+      "title": "Overall, at what stage would you identify your organization in relation to understand cloud usage and cost?",
+      "title_ko": "Overall, at what stage would you identify your organization in relation to understand cloud usage and cost?",
+      "area": "Section 3: Understand Usage & Cost",
+      "area_ko": "Section 3: Understand Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-15-1",
+          "title_ko": "No understanding of cloud usage and cost.",
+          "title_en": "No understanding of cloud usage and cost."
+        },
+        {
+          "code": "FINOPS-15-2",
+          "title_ko": "Initial stage with limited understanding of cloud usage and cost.",
+          "title_en": "Initial stage with limited understanding of cloud usage and cost."
+        },
+        {
+          "code": "FINOPS-15-3",
+          "title_ko": "Developing stage with basic understanding of cloud usage and cost.",
+          "title_en": "Developing stage with basic understanding of cloud usage and cost."
+        },
+        {
+          "code": "FINOPS-15-4",
+          "title_ko": "Maturing stage with advanced understanding of cloud usage and cost.",
+          "title_en": "Maturing stage with advanced understanding of cloud usage and cost."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:16",
+      "code": "FINOPS-16",
+      "title": "How does your organization plan and estimate costs and usage for cloud workloads, considering architectural changes and evolving business priorities?",
+      "title_ko": "How does your organization plan and estimate costs and usage for cloud workloads, considering architectural changes and evolving business priorities?",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-16-1",
+          "title_ko": "We estimate costs only when issues arise.",
+          "title_en": "We estimate costs only when issues arise."
+        },
+        {
+          "code": "FINOPS-16-2",
+          "title_ko": "We estimate costs for individual projects, but not long-term.",
+          "title_en": "We estimate costs for individual projects, but not long-term."
+        },
+        {
+          "code": "FINOPS-16-3",
+          "title_ko": "We regularly estimate costs with business priorities in mind.",
+          "title_en": "We regularly estimate costs with business priorities in mind."
+        },
+        {
+          "code": "FINOPS-16-4",
+          "title_ko": "We continuously refine cost estimates to support strategic decisions.",
+          "title_en": "We continuously refine cost estimates to support strategic decisions."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:17",
+      "code": "FINOPS-17",
+      "title": "How does your organization forecast spending?",
+      "title_ko": "How does your organization forecast spending?",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-17-1",
+          "title_ko": "Forecast analyses are not performed.",
+          "title_en": "Forecast analyses are not performed."
+        },
+        {
+          "code": "FINOPS-17-2",
+          "title_ko": "Forecasting analyses are done manually with no cadence.",
+          "title_en": "Forecasting analyses are done manually with no cadence."
+        },
+        {
+          "code": "FINOPS-17-3",
+          "title_ko": "Forecast analyses are done on a regular cadence but not automated.",
+          "title_en": "Forecast analyses are done on a regular cadence but not automated."
+        },
+        {
+          "code": "FINOPS-17-4",
+          "title_ko": "Forecast analyses are automated and done on a regular cadence.",
+          "title_en": "Forecast analyses are automated and done on a regular cadence."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:18",
+      "code": "FINOPS-18",
+      "title": "In your organization, budgets are ________",
+      "title_ko": "In your organization, budgets are ________",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-18-1",
+          "title_ko": "not managed.",
+          "title_en": "not managed."
+        },
+        {
+          "code": "FINOPS-18-2",
+          "title_ko": "managed at the enterprise/top-level.",
+          "title_en": "managed at the enterprise/top-level."
+        },
+        {
+          "code": "FINOPS-18-3",
+          "title_ko": "broken down into departments/product teams.",
+          "title_en": "broken down into departments/product teams."
+        },
+        {
+          "code": "FINOPS-18-4",
+          "title_ko": "broken down and fully managed on service/product level.",
+          "title_en": "broken down and fully managed on service/product level."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:19",
+      "code": "FINOPS-19",
+      "title": "How well does your organization understand and utilize unit economics to assess the business value of your cloud investments?",
+      "title_ko": "How well does your organization understand and utilize unit economics to assess the business value of your cloud investments?",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-19-1",
+          "title_ko": "We do not calculate the cost of individual units.",
+          "title_en": "We do not calculate the cost of individual units."
+        },
+        {
+          "code": "FINOPS-19-2",
+          "title_ko": "We calculate unit costs, but they are not tied to business outcomes.",
+          "title_en": "We calculate unit costs, but they are not tied to business outcomes."
+        },
+        {
+          "code": "FINOPS-19-3",
+          "title_ko": "We use unit economics to link costs with business value.",
+          "title_en": "We use unit economics to link costs with business value."
+        },
+        {
+          "code": "FINOPS-19-4",
+          "title_ko": "We continuously optimize unit economics to maximize business value.",
+          "title_en": "We continuously optimize unit economics to maximize business value."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:20",
+      "code": "FINOPS-20",
+      "title": "How is your organization leveraging benchmarking to evaluate the performance and value of cloud services?",
+      "title_ko": "How is your organization leveraging benchmarking to evaluate the performance and value of cloud services?",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-20-1",
+          "title_ko": "We do not currently use benchmarking.",
+          "title_en": "We do not currently use benchmarking."
+        },
+        {
+          "code": "FINOPS-20-2",
+          "title_ko": "We have started some internal benchmarking.",
+          "title_en": "We have started some internal benchmarking."
+        },
+        {
+          "code": "FINOPS-20-3",
+          "title_ko": "We benchmark internally and compare with industry standards.",
+          "title_en": "We benchmark internally and compare with industry standards."
+        },
+        {
+          "code": "FINOPS-20-4",
+          "title_ko": "We have a comprehensive benchmarking program that drives optimization.",
+          "title_en": "We have a comprehensive benchmarking program that drives optimization."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:21",
+      "code": "FINOPS-21",
+      "title": "Evaluate your organization's effectiveness in quantifying the business value of its Azure investments.",
+      "title_ko": "Evaluate your organization's effectiveness in quantifying the business value of its Azure investments.",
+      "area": "Section 4: Quantify Business Value",
+      "area_ko": "Section 4: Quantify Business Value",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:CO:01",
+        "WAF:CO:02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-21-1",
+          "title_ko": "Our organization has limited visibility into Azure investments and their impact on business value.",
+          "title_en": "Our organization has limited visibility into Azure investments and their impact on business value."
+        },
+        {
+          "code": "FINOPS-21-2",
+          "title_ko": "Our organization tracks Azure investments and has started to map them to specific business units or projects.",
+          "title_en": "Our organization tracks Azure investments and has started to map them to specific business units or projects."
+        },
+        {
+          "code": "FINOPS-21-3",
+          "title_ko": "Our organization consistently measures Azure investments against predefined business value metrics and benchmarks.",
+          "title_en": "Our organization consistently measures Azure investments against predefined business value metrics and benchmarks."
+        },
+        {
+          "code": "FINOPS-21-4",
+          "title_ko": "Our organization fully integrates Azure investments management with business value metrics, enabling real-time decision-making and continuous optimization.",
+          "title_en": "Our organization fully integrates Azure investments management with business value metrics, enabling real-time decision-making and continuous optimization."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:22",
+      "code": "FINOPS-22",
+      "title": "How does your organization manage workload optimization to ensure cloud services are used efficiently and costs are minimized?",
+      "title_ko": "How does your organization manage workload optimization to ensure cloud services are used efficiently and costs are minimized?",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-22-1",
+          "title_ko": "We have not yet started optimizing our workloads.",
+          "title_en": "We have not yet started optimizing our workloads."
+        },
+        {
+          "code": "FINOPS-22-2",
+          "title_ko": "We occasionally optimize workloads based on need.",
+          "title_en": "We occasionally optimize workloads based on need."
+        },
+        {
+          "code": "FINOPS-22-3",
+          "title_ko": "We regularly optimize workloads using established processes.",
+          "title_en": "We regularly optimize workloads using established processes."
+        },
+        {
+          "code": "FINOPS-22-4",
+          "title_ko": "We continuously and automatically optimize workloads for maximum efficiency.",
+          "title_en": "We continuously and automatically optimize workloads for maximum efficiency."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:23",
+      "code": "FINOPS-23",
+      "title": "How are commitment-based discounts managed?",
+      "title_ko": "How are commitment-based discounts managed?",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-23-1",
+          "title_ko": "Commitment-based discounts are not used.",
+          "title_en": "Commitment-based discounts are not used."
+        },
+        {
+          "code": "FINOPS-23-2",
+          "title_ko": "Analysis and purchases are performed across many business units in an ad hoc manner.",
+          "title_en": "Analysis and purchases are performed across many business units in an ad hoc manner."
+        },
+        {
+          "code": "FINOPS-23-3",
+          "title_ko": "Centralized analysis and purchasing occurs in a semi-regular cadence with input from both Tech + Finance.",
+          "title_en": "Centralized analysis and purchasing occurs in a semi-regular cadence with input from both Tech + Finance."
+        },
+        {
+          "code": "FINOPS-23-4",
+          "title_ko": "Centralized analysis and purchasing occurs in a regular cadence by a dedicated team.",
+          "title_en": "Centralized analysis and purchasing occurs in a regular cadence by a dedicated team."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:24",
+      "code": "FINOPS-24",
+      "title": "How effectively does your organization manage and optimize the financial aspects of software licensing agreements and SaaS investments?",
+      "title_ko": "How effectively does your organization manage and optimize the financial aspects of software licensing agreements and SaaS investments?",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-24-1",
+          "title_ko": "We have limited visibility and control over licensing and SaaS costs.",
+          "title_en": "We have limited visibility and control over licensing and SaaS costs."
+        },
+        {
+          "code": "FINOPS-24-2",
+          "title_ko": "We manage licensing and SaaS costs reactively.",
+          "title_en": "We manage licensing and SaaS costs reactively."
+        },
+        {
+          "code": "FINOPS-24-3",
+          "title_ko": "We have established processed for managing licensing and SaaS investments.",
+          "title_en": "We have established processed for managing licensing and SaaS investments."
+        },
+        {
+          "code": "FINOPS-24-4",
+          "title_ko": "We optimize licensing and SaaS costs continuously and strategically.",
+          "title_en": "We optimize licensing and SaaS costs continuously and strategically."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:25",
+      "code": "FINOPS-25",
+      "title": "Evaluate your organization's progress in implementing cloud sustainability practices within Azure, with an emphasis on monitoring, optimizing, and integrating sustainability initiatives.",
+      "title_ko": "Evaluate your organization's progress in implementing cloud sustainability practices within Azure, with an emphasis on monitoring, optimizing, and integrating sustainability initiatives.",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-25-1",
+          "title_ko": "Limited understanding of cloud sustainability with no specific practices in place.",
+          "title_en": "Limited understanding of cloud sustainability with no specific practices in place."
+        },
+        {
+          "code": "FINOPS-25-2",
+          "title_ko": "Beginning to use Azure tools to monitor and reduce carbon emissions.",
+          "title_en": "Beginning to use Azure tools to monitor and reduce carbon emissions."
+        },
+        {
+          "code": "FINOPS-25-3",
+          "title_ko": "Actively optimizing cloud usage for sustainability and engaging stakeholders.",
+          "title_en": "Actively optimizing cloud usage for sustainability and engaging stakeholders."
+        },
+        {
+          "code": "FINOPS-25-4",
+          "title_ko": "Fully integrated sustainability practices with continuous improvement.",
+          "title_en": "Fully integrated sustainability practices with continuous improvement."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:26",
+      "code": "FINOPS-26",
+      "title": "How is your organization architecting its cloud infrastructure and applications on Azure to optimize cost, performance, scalability, and reliability while aligning with business objectives? Evaluate your organization's maturity in designing and implementing cost-efficient cloud architectures on Azure, focusing on the integration of cost optimization practices and tools.",
+      "title_ko": "How is your organization architecting its cloud infrastructure and applications on Azure to optimize cost, performance, scalability, and reliability while aligning with business objectives? Evaluate your organization's maturity in designing and implementing cost-efficient cloud architectures on Azure, focusing on the integration of cost optimization practices and tools.",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-26-1",
+          "title_ko": "We have limited planning in our cloud architecture.",
+          "title_en": "We have limited planning in our cloud architecture."
+        },
+        {
+          "code": "FINOPS-26-2",
+          "title_ko": "We consider architecture principles, but only in specific projects.",
+          "title_en": "We consider architecture principles, but only in specific projects."
+        },
+        {
+          "code": "FINOPS-26-3",
+          "title_ko": "We have established processes for cloud architecture across the organization.",
+          "title_en": "We have established processes for cloud architecture across the organization."
+        },
+        {
+          "code": "FINOPS-26-4",
+          "title_ko": "We strategically architect our cloud infrastructure for maximum efficiency and alignment.",
+          "title_en": "We strategically architect our cloud infrastructure for maximum efficiency and alignment."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "FINOPS:27",
+      "code": "FINOPS-27",
+      "title": "How mature is your organization in optimizing cloud usage and costs, focusing on efficiency, cost-effectiveness, and sustainability throughout the cloud lifecycle?",
+      "title_ko": "How mature is your organization in optimizing cloud usage and costs, focusing on efficiency, cost-effectiveness, and sustainability throughout the cloud lifecycle?",
+      "area": "Section 5: Optimize Usage & Cost",
+      "area_ko": "Section 5: Optimize Usage & Cost",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "finops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:CO:03",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/cloud-computing/finops/framework/finops-framework",
+      "choices": [
+        {
+          "code": "FINOPS-27-1",
+          "title_ko": "Cloud usage and costs are managed reactively with minimal optimization.",
+          "title_en": "Cloud usage and costs are managed reactively with minimal optimization."
+        },
+        {
+          "code": "FINOPS-27-2",
+          "title_ko": "Basic cost management practices are in place but not consistently applied.",
+          "title_en": "Basic cost management practices are in place but not consistently applied."
+        },
+        {
+          "code": "FINOPS-27-3",
+          "title_ko": "Optimization is a regular part of cloud management processes.",
+          "title_en": "Optimization is a regular part of cloud management processes."
+        },
+        {
+          "code": "FINOPS-27-4",
+          "title_ko": "Resource management is fully integrated into cloud operations with continuous optimization.",
+          "title_en": "Resource management is fully integrated into cloud operations with continuous optimization."
+        }
+      ],
+      "interview_guide_ko": "[FinOps · FINOPS-27] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(finops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

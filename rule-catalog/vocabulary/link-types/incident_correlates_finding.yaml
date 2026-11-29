@@ -1,0 +1,18 @@
+schema_version: 1.0.0
+name: incident_correlates_finding
+version: 1.0.0
+from_type: Incident
+to_type: Finding
+cardinality: one_to_many
+forward_role: correlates_finding
+reverse_role: correlated_into_incident
+semantic_traits:
+- evidence
+- composition
+description: Links a correlated Incident episode to each member Finding.
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: link-type:incident_correlates_finding@1.0.0
+  content_hash: sha256:e47a0ad7d0fa37254ed417415e811726b63e482ef5899e854ad44d1b94def796
+  license: MIT
+  retrieved_at: '2026-11-28T00:00:00Z'

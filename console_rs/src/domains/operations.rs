@@ -28,9 +28,10 @@ use crate::{
     AppState, SseLeaseDropGuard,
 };
 
-const TEMPLATE: &str = include_str!("../../templates/operations.html");
+#[cfg(test)]
+const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
-const PANELS: [&str; 18] = [
+const PANELS: [&str; 20] = [
     "live",
     "gpu",
     "incidents",
@@ -48,6 +49,8 @@ const PANELS: [&str; 18] = [
     "background-tasks",
     "scheduled-continuations",
     "provision",
+    "change-requests",
+    "change-calendar",
     "onboarding",
 ];
 
@@ -338,7 +341,10 @@ fn single_upstream_response(
     extra: Value,
 ) -> Response {
     if is_measured(&outcome) {
-        if let Some(payload) = outcome.payload {
+        if let Some(mut payload) = outcome.payload {
+            if let (Some(ref db_val), Some(map)) = (&db_fallback, payload.as_object_mut()) {
+                enrich_upstream_object_from_db(panel, map, db_val);
+            }
             return json_no_store_response(
                 StatusCode::OK,
                 json!({
@@ -475,6 +481,14 @@ fn aggregate_upstream_response(
         return json_no_store_response(StatusCode::OK, env);
     }
 
+    if let Some(ref db_val) = db_fallback {
+        if panel == "live" {
+            merge_db_live_fields(&mut data_map, db_val);
+        } else {
+            enrich_upstream_object_from_db(panel, &mut data_map, db_val);
+        }
+    }
+
     let state_label = if measured_count == total_count {
         "measured"
     } else {
@@ -503,8 +517,9 @@ fn aggregate_upstream_response(
 }
 
 async fn page_operations(State(state): State<AppState>) -> Response {
+    let tpl = crate::template_loader::domain_html("operations");
     let html = finalize_v4_html(
-        TEMPLATE,
+        &tpl,
         "operations",
         "live",
         &state.operator_url,
@@ -518,21 +533,20 @@ async fn page_operations(State(state): State<AppState>) -> Response {
 
 async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (incidents, hil_queue, findings, detection) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_summary(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (incidents, hil_queue, findings, detection, db_fallback) = tokio::join!(
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/hil-queue", auth),
         state.upstream.get_json("/findings", auth),
         state.upstream.get_json("/detection-readiness", auth),
+        db_fut,
     );
-    let any_up = is_measured(&incidents)
-        || is_measured(&hil_queue)
-        || is_measured(&findings)
-        || is_measured(&detection);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_summary(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "summary",
@@ -551,19 +565,262 @@ async fn api_operations_summary(State(state): State<AppState>, headers: HeaderMa
     )
 }
 
+fn is_db_envelope_meta_key(key: &str) -> bool {
+    matches!(
+        key,
+        "measurement_status"
+            | "measurement_state"
+            | "source"
+            | "domain"
+            | "panel"
+            | "endpoint"
+            | "reason"
+    )
+}
+
+fn is_enrichable_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "count"
+            | "total"
+            | "total_count"
+            | "pending_total"
+            | "open"
+            | "active_count"
+            | "critical_high"
+            | "coverage_records"
+            | "complete_records"
+            | "sample_count"
+    )
+}
+
+fn merge_db_object_fields(
+    target: &mut Map<String, Value>,
+    db_obj: &Map<String, Value>,
+    skip_meta: bool,
+) {
+    for (k, db_v) in db_obj {
+        if skip_meta && is_db_envelope_meta_key(k) {
+            continue;
+        }
+        if let Some(existing) = target.get_mut(k) {
+            match (existing, db_v) {
+                (slot @ Value::Null, _) => {
+                    *slot = db_v.clone();
+                }
+                (Value::Array(up_arr), Value::Array(db_arr)) => {
+                    if up_arr.is_empty() && !db_arr.is_empty() {
+                        *up_arr = db_arr.clone();
+                    }
+                }
+                (Value::Object(up_map), Value::Object(db_map)) => {
+                    merge_db_object_fields(up_map, db_map, false);
+                }
+                (Value::Number(up_num), Value::Number(db_num)) => {
+                    if is_enrichable_count_key(k)
+                        && up_num.as_i64() == Some(0)
+                        && db_num.as_i64().is_some_and(|n| n > 0)
+                    {
+                        *up_num = db_num.clone();
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            target.insert(k.clone(), db_v.clone());
+        }
+    }
+}
+
+fn enrich_incident_items_from_db(target: &mut Map<String, Value>, db_obj: &Map<String, Value>) {
+    let Some(db_items) = db_obj.get("items").and_then(Value::as_array) else {
+        return;
+    };
+    let Some(up_items) = target.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut db_by_corr: std::collections::BTreeMap<String, &Map<String, Value>> =
+        std::collections::BTreeMap::new();
+    for item in db_items {
+        if let Some(obj) = item.as_object() {
+            for key_field in ["correlation_id", "canonical_incident_id"] {
+                if let Some(id) = obj
+                    .get(key_field)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    db_by_corr.entry(id.to_string()).or_insert(obj);
+                }
+            }
+        }
+    }
+    let mut seen_corrs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for up_item in up_items.iter_mut() {
+        let Some(up_obj) = up_item.as_object_mut() else {
+            continue;
+        };
+        let corr_key = up_obj
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                up_obj
+                    .get("incident_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(ToOwned::to_owned);
+        if let Some(ref k) = corr_key {
+            seen_corrs.insert(k.clone());
+            if let Some(db_map) = db_by_corr.get(k) {
+                merge_db_object_fields(up_obj, db_map, false);
+            }
+        }
+        if !up_obj.contains_key("state") || up_obj.get("state").is_some_and(Value::is_null) {
+            let derived = up_obj
+                .get("lifecycle_state")
+                .or_else(|| up_obj.get("status"))
+                .or_else(|| up_obj.get("disposition"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            if let Some(st) = derived {
+                up_obj.insert("state".to_string(), Value::String(st));
+            }
+        }
+        if !up_obj.contains_key("canonical_incident_number") {
+            if let Some(num) = up_obj
+                .get("incident_number")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+            {
+                up_obj.insert("canonical_incident_number".to_string(), Value::String(num));
+            }
+        }
+    }
+    for db_item in db_items {
+        let corr = db_item
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !corr.is_empty() && !seen_corrs.contains(corr) {
+            seen_corrs.insert(corr.to_string());
+            up_items.push(db_item.clone());
+        }
+    }
+    let new_len = up_items.len();
+    if let Some(Value::Number(cnt)) = target.get_mut("count") {
+        if cnt.as_u64().is_some_and(|n| (n as usize) < new_len) {
+            *cnt = serde_json::Number::from(new_len as u64);
+        }
+    }
+}
+
+fn enrich_upstream_object_from_db(panel: &str, target: &mut Map<String, Value>, db_val: &Value) {
+    if !is_db_measured(db_val) {
+        return;
+    }
+    let Some(db_obj) = db_val.as_object() else {
+        return;
+    };
+    merge_db_object_fields(target, db_obj, true);
+    match panel {
+        "incidents" => {
+            enrich_incident_items_from_db(target, db_obj);
+        }
+        "hil-queue" => {
+            let db_items = db_obj.get("items").and_then(Value::as_array);
+            let db_total = db_obj.get("total_count").and_then(Value::as_i64);
+            if let Some(queue_obj) = target.get_mut("queue").and_then(Value::as_object_mut) {
+                let queue_empty = queue_obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map_or(true, Vec::is_empty);
+                if queue_empty {
+                    if let Some(items) = db_items.filter(|arr| !arr.is_empty()) {
+                        queue_obj.insert("items".to_string(), Value::Array(items.clone()));
+                    }
+                    if queue_obj.get("total").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                        if let Some(tot) = db_total.filter(|&n| n > 0) {
+                            queue_obj.insert("total".to_string(), json!(tot));
+                        }
+                    }
+                }
+            }
+        }
+        "summary" => {
+            if let Some(hil_obj) = target.get_mut("hil_queue").and_then(Value::as_object_mut) {
+                let pending = hil_obj
+                    .get("pending_total")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                if pending > 0 && hil_obj.get("total").and_then(Value::as_i64) == Some(0) {
+                    hil_obj.insert("total".to_string(), json!(pending));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+const LIVE_DB_ENRICH_KEYS: &[&str] = &[
+    "server_now_utc",
+    "latest_event_at",
+    "events_last_1h",
+    "events_last_24h",
+    "events_last_7d",
+    "active_snapshot",
+    "effective_scope",
+    "ontology_resource_count",
+    "hil_pending_count",
+    "hil_preview",
+    "hil_queue",
+    "latest_audit_events",
+    "realtime_resources",
+    "source_health",
+    "state_transitions",
+    "heatmap_buckets",
+    "heatmap_day_buckets",
+    "heatmap_anchor_at",
+    "heatmap_total_events",
+    "heatmap_day_total_events",
+    "recent_5m_buckets",
+    "observed_at",
+    "db_latency_ms",
+    "latest_audit_seq",
+    "counts",
+];
+
+fn merge_db_live_fields(target: &mut Map<String, Value>, db_val: &Value) {
+    if !is_db_measured(db_val) {
+        return;
+    }
+    let Some(obj) = db_val.as_object() else {
+        return;
+    };
+    for &key in LIVE_DB_ENRICH_KEYS {
+        if !target.contains_key(key) {
+            if let Some(val) = obj.get(key) {
+                target.insert(key.to_string(), val.clone());
+            }
+        }
+    }
+}
+
 async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (data_sources, incidents, activity) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_live_inventory(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, activity, db_live) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/incidents", auth),
         state.upstream.get_json("/agents/activity", auth),
+        db_fut,
     );
-    let any_up = is_measured(&data_sources) || is_measured(&incidents) || is_measured(&activity);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_live_inventory(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "live",
@@ -573,7 +830,7 @@ async fn api_operations_live(State(state): State<AppState>, headers: HeaderMap) 
             ("incidents", "/incidents", incidents),
             ("agents_activity", "/agents/activity", activity),
         ],
-        db_fallback,
+        db_live,
         json!({
             "stream_endpoint": "/api/v4/operations/live/stream",
             "dropped_frames": 0
@@ -587,9 +844,17 @@ async fn build_live_stream_payload(
     seq: u64,
     event_kind: &'static str,
 ) -> Value {
-    let (data_sources, incidents) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_live_stream_snapshot(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, incidents, db_snap_opt) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/incidents", auth),
+        db_fut,
     );
     let ds_measured = is_measured(&data_sources);
     let inc_measured = is_measured(&incidents);
@@ -599,7 +864,7 @@ async fn build_live_stream_payload(
         } else {
             "partial"
         };
-        return json!({
+        let mut frame = json!({
             "kind": event_kind,
             "seq": seq,
             "domain": "operations",
@@ -617,10 +882,13 @@ async fn build_live_stream_payload(
             "incidents": if inc_measured { incidents.payload } else { None },
             "reason": Value::Null
         });
+        if let (Some(ref db_snap), Some(map)) = (&db_snap_opt, frame.as_object_mut()) {
+            merge_db_live_fields(map, db_snap);
+        }
+        return frame;
     }
 
-    if state.db.is_configured() {
-        let db_snap = ops_repo::fetch_live_stream_snapshot(&state.db).await;
+    if let Some(db_snap) = db_snap_opt {
         if is_db_measured(&db_snap) {
             return json!({
                 "kind": event_kind,
@@ -633,6 +901,12 @@ async fn build_live_stream_payload(
                 "execution_authority": false,
                 "zero_substitution_forbidden": true,
                 "observed_unix_ms": now_unix_ms(),
+                "server_now_utc": db_snap.get("server_now_utc").cloned().unwrap_or_else(|| json!("")),
+                "latest_event_at": db_snap.get("latest_event_at").cloned().unwrap_or_else(|| json!("")),
+                "events_last_1h": db_snap.get("events_last_1h").cloned().unwrap_or_else(|| json!(0)),
+                "events_last_24h": db_snap.get("events_last_24h").cloned().unwrap_or_else(|| json!(0)),
+                "recent_5m_buckets": db_snap.get("recent_5m_buckets").cloned().unwrap_or_else(|| json!([])),
+                "source_health": db_snap.get("source_health").cloned().unwrap_or_else(|| json!([])),
                 "observed_at": db_snap.get("observed_at").cloned().unwrap_or_else(|| json!("")),
                 "db_latency_ms": db_snap.get("db_latency_ms").cloned().unwrap_or(Value::Null),
                 "latest_audit_seq": db_snap.get("latest_audit_seq").cloned().unwrap_or(Value::Null),
@@ -762,14 +1036,16 @@ async fn api_operations_incidents(
 ) -> Response {
     let auth = auth_header_str(&headers);
     let path = with_optional_query("/incidents", &uri);
-    let up = state.upstream.get_json(&path, auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        let limit = query_param_value(&uri, "limit").and_then(|s| s.parse::<usize>().ok());
-        let search = query_param_value(&uri, "q").or_else(|| query_param_value(&uri, "search"));
-        Some(ops_repo::fetch_incidents_filtered(&state.db, limit, search.as_deref()).await)
-    } else {
-        None
+    let limit = query_param_value(&uri, "limit").and_then(|s| s.parse::<usize>().ok());
+    let search = query_param_value(&uri, "q").or_else(|| query_param_value(&uri, "search"));
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_incidents_filtered(&state.db, limit, search.as_deref()).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json(&path, auth), db_fut);
     single_upstream_response(
         &state,
         "incidents",
@@ -1355,18 +1631,20 @@ async fn api_operations_hil_queue(
 ) -> Response {
     let auth = auth_header_str(&headers);
     let queue_path = with_optional_query("/hil-queue", &uri);
-    let (queue, contacts) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_hil_queue(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (queue, contacts, db_fallback) = tokio::join!(
         state.upstream.get_json(&queue_path, auth),
         state
             .upstream
             .get_json("/hil/report-line-contact-requests", auth),
+        db_fut,
     );
-    let any_up = is_measured(&queue) || is_measured(&contacts);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_hil_queue(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "hil-queue",
@@ -1671,16 +1949,18 @@ async fn api_operations_alert_quality(
 ) -> Response {
     let auth = auth_header_str(&headers);
     let findings_path = with_optional_query("/findings", &uri);
-    let (findings, summary) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_alert_quality(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (findings, summary, db_fallback) = tokio::join!(
         state.upstream.get_json(&findings_path, auth),
         state.upstream.get_json("/rules/findings-summary", auth),
+        db_fut,
     );
-    let any_up = is_measured(&findings) || is_measured(&summary);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_alert_quality(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "alert-quality",
@@ -1705,12 +1985,14 @@ async fn api_operations_detection_readiness(
 ) -> Response {
     let auth = auth_header_str(&headers);
     let path = with_optional_query("/detection-readiness", &uri);
-    let up = state.upstream.get_json(&path, auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_detection_readiness(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_detection_readiness(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json(&path, auth), db_fut);
     single_upstream_response(
         &state,
         "detection-readiness",
@@ -1725,18 +2007,20 @@ async fn api_operations_detection_readiness(
 
 async fn api_operations_gpu(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (data_sources, instances) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_gpu_observations(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, instances, db_fallback) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state
             .upstream
             .get_json("/ontology/instances/states?resource_type=gpu", auth),
+        db_fut,
     );
-    let any_up = is_measured(&data_sources) || is_measured(&instances);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_gpu_observations(&state.db).await)
-    } else {
-        None
-    };
     let has_gpu_instances = instances
         .payload
         .as_ref()
@@ -1779,17 +2063,19 @@ async fn api_operations_security(
 ) -> Response {
     let auth = auth_header_str(&headers);
     let findings_path = with_optional_query("/findings", &uri);
-    let (findings, summary, rules) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_security(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (findings, summary, rules, db_fallback) = tokio::join!(
         state.upstream.get_json(&findings_path, auth),
         state.upstream.get_json("/rules/findings-summary", auth),
         state.upstream.get_json("/rules", auth),
+        db_fut,
     );
-    let any_up = is_measured(&findings) || is_measured(&summary) || is_measured(&rules);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_security(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "security",
@@ -1813,12 +2099,14 @@ async fn api_operations_security(
 
 async fn api_operations_baselines(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/baselines", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_baselines(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_baselines(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/baselines", auth), db_fut);
     single_upstream_response(
         &state,
         "configuration-baselines",
@@ -1837,15 +2125,19 @@ async fn api_operations_conversation_delivery(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state
-        .upstream
-        .get_json("/notifications/deliveries", auth)
-        .await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_conversation_delivery(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_conversation_delivery(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(
+        state
+            .upstream
+            .get_json("/notifications/deliveries", auth),
+        db_fut,
+    );
     single_upstream_response(
         &state,
         "conversation-delivery",
@@ -1860,17 +2152,19 @@ async fn api_operations_conversation_delivery(
 
 async fn api_operations_automation(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (workflows, bg_tasks, me_context) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (workflows, bg_tasks, me_context, db_fallback) = tokio::join!(
         state.upstream.get_json("/views/workflow-apps", auth),
         state.upstream.get_json("/background-tasks", auth),
         state.upstream.get_json("/me/context", auth),
+        db_fut,
     );
-    let any_up = is_measured(&workflows) || is_measured(&bg_tasks) || is_measured(&me_context);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "automation",
@@ -1900,12 +2194,17 @@ async fn api_operations_workflow_apps(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/views/workflow-apps", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(
+        state.upstream.get_json("/views/workflow-apps", auth),
+        db_fut,
+    );
     single_upstream_response(
         &state,
         "workflow-apps",
@@ -1921,15 +2220,19 @@ async fn api_operations_automation_blueprints(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state
-        .upstream
-        .get_json("/automation/blueprints", auth)
-        .await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(
+        state
+            .upstream
+            .get_json("/automation/blueprints", auth),
+        db_fut,
+    );
     single_upstream_response(
         &state,
         "automation-blueprints",
@@ -1942,12 +2245,14 @@ async fn api_operations_automation_blueprints(
 
 async fn api_operations_processes(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/processes", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/processes", auth), db_fut);
     single_upstream_response(
         &state,
         "processes",
@@ -1963,12 +2268,14 @@ async fn api_operations_scheduler_runs(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/scheduler/runs", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_scheduler_runs(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_scheduler_runs(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json("/scheduler/runs", auth), db_fut);
     single_upstream_response(
         &state,
         "scheduler-runs",
@@ -1984,12 +2291,15 @@ async fn api_operations_background_tasks(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/background-tasks", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_background_tasks(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_background_tasks(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) =
+        tokio::join!(state.upstream.get_json("/background-tasks", auth), db_fut);
     single_upstream_response(
         &state,
         "background-tasks",
@@ -2005,15 +2315,19 @@ async fn api_operations_scheduled_continuations(
     headers: HeaderMap,
 ) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state
-        .upstream
-        .get_json("/scheduled-continuations", auth)
-        .await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_scheduled_continuations(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_scheduled_continuations(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) = tokio::join!(
+        state
+            .upstream
+            .get_json("/scheduled-continuations", auth),
+        db_fut,
+    );
     single_upstream_response(
         &state,
         "scheduled-continuations",
@@ -2026,12 +2340,15 @@ async fn api_operations_scheduled_continuations(
 
 async fn api_operations_provision(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let up = state.upstream.get_json("/provision/status", auth).await;
-    let db_fallback = if !is_measured(&up) && state.db.is_configured() {
-        Some(ops_repo::fetch_provision(&state.db).await)
-    } else {
-        None
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_provision(&state.db).await)
+        } else {
+            None
+        }
     };
+    let (up, db_fallback) =
+        tokio::join!(state.upstream.get_json("/provision/status", auth), db_fut);
     single_upstream_response(
         &state,
         "provision",
@@ -2047,17 +2364,19 @@ async fn api_operations_provision(State(state): State<AppState>, headers: Header
 
 async fn api_operations_onboarding(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let auth = auth_header_str(&headers);
-    let (data_sources, iam_self, inbox) = tokio::join!(
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_onboarding(&state.db).await)
+        } else {
+            None
+        }
+    };
+    let (data_sources, iam_self, inbox, db_fallback) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/iam/self", auth),
         state.upstream.get_json("/notifications/inbox", auth),
+        db_fut,
     );
-    let any_up = is_measured(&data_sources) || is_measured(&iam_self) || is_measured(&inbox);
-    let db_fallback = if !any_up && state.db.is_configured() {
-        Some(ops_repo::fetch_onboarding(&state.db).await)
-    } else {
-        None
-    };
     aggregate_upstream_response(
         &state,
         "onboarding",
@@ -2124,8 +2443,8 @@ mod tests {
     }
 
     #[test]
-    fn operations_registers_all_18_panels() {
-        assert_eq!(panel_ids().len(), 18);
+    fn operations_registers_all_20_panels() {
+        assert_eq!(panel_ids().len(), 20);
         let mut unique = std::collections::BTreeSet::new();
         for panel in panel_ids() {
             assert!(unique.insert(*panel), "duplicate panel id: {panel}");
@@ -2133,7 +2452,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn operations_page_renders_all_18_panels_without_legacy_links() -> Result<(), String> {
+    async fn operations_page_renders_all_20_panels_without_legacy_links() -> Result<(), String> {
         let app = build_router(offline_state());
         let req = Request::builder()
             .uri("/operations")
@@ -2838,7 +3157,7 @@ mod tests {
     #[test]
     fn operations_template_hardening_invariants() {
         assert!(
-            TEMPLATE.contains("<title>FDAI 운영 콘솔 — 운영</title>"),
+            TEMPLATE.contains("<title>FDAI 운영 콘솔 · 운영</title>"),
             "expected unified Korean page title"
         );
         assert!(
@@ -2851,6 +3170,11 @@ mod tests {
             "hil_park:",
             "operational_state_transition_coverage",
             "ProcessStepsWidget",
+            "change_request",
+            "change_window",
+            ">not_measured<",
+            "모의 실행(Shadow)",
+            "실제 적용(Enforce)",
         ] {
             assert!(
                 !TEMPLATE.contains(raw_db_term),
@@ -2861,16 +3185,88 @@ mod tests {
             !TEMPLATE.contains("s.match(/T(\\d{2}:\\d{2}:\\d{2})/)"),
             "shortClock must convert to local timezone instead of slicing raw UTC string"
         );
+        assert!(
+            !TEMPLATE.contains("id=\"liveTickerCard\""),
+            "bottom live ticker card was explicitly removed"
+        );
+        assert!(
+            !TEMPLATE.contains("inspEl.innerHTML"),
+            "workbench inspectors must use fdaiSetInlineInspectorContent/replaceInspectorBody to preserve .cs-float-inline-head"
+        );
+        assert!(
+            !TEMPLATE.contains("font-size: 10px;")
+                && !TEMPLATE.contains("font-size: 10.5px;")
+                && !TEMPLATE.contains("font-size: 11px;")
+                && !TEMPLATE.contains("font-size: 11.5px;")
+                && !TEMPLATE.contains("font-size:11.5px"),
+            "Wave 1 R010 invariant: operations template must enforce minimum font-size >= 12px"
+        );
+        assert!(
+            !TEMPLATE.contains("border: 1px dashed") && !TEMPLATE.contains("border-style: dashed"),
+            "Wave 2 R017 invariant: dashed borders replaced with calm neutral hairlines"
+        );
         for required_hook in [
             "fdaiV4Humanize.localClock",
             "fdaiV4Humanize.ruleId",
             "fdaiV4Humanize.remediationAction",
             "fdaiV4Humanize.severity",
+            "fdaiSetInlineInspectorContent",
+            "mkStatusInline",
+            "cs-status-inline",
+            "LIVE_TILE_INITIAL_LIMIT",
+            "HIL_INITIAL_LIMIT",
+            "BL_PAGE_SIZE",
+            "dr-failover-drill",
+            "planned-vm-start-change",
+            "sgTipMap",
+            "opsDebounce",
+            "opsActiveAbortCtrl",
+            "registerPanelRenderer",
+            "ensurePanelRendered",
+            "lastAqChartSig",
+            "lastProcDagSig",
+            "lastSchedSig",
+            "lastLiveSseFrameSig",
+            "flashBtnFeedback",
+            "saveOpsViewPref",
+            "loadOpsViewPref",
+            "csExportCsvBtn",
+            "vrExportCsvBtn",
+            "blExportCsvBtn",
+            "csResetFiltersBtn",
+            "hilDecisionPreview",
+            "data-sortable",
+            "buildActiveOpsChatContextPrompt",
+            "opsDrawerDismissedAt",
+            "cs-sticky-inspector",
+            "data-no-float-open",
+            "ops-sg-progress-bar",
+            "ops-prov-progress",
+            "cs-track-unmeasured",
+            "ops-responsive-svg",
+            "ops-aq-bar",
+            "cs-empty-state",
+            "opsLiveRetryBtn",
+            "opsTrySampleBtn",
+            "liveRefreshNowBtn",
+            "fdai:data-mode-change",
+            "aria-busy",
+            "@media (max-width: 1024px)",
+            ":root[data-theme=\"dark\"]",
+            "@media (prefers-reduced-motion: reduce)",
+            ":root[data-reduced-motion=\"true\"]",
+            "@media print",
+            "ops-panel-toolbar",
+            "ops-prov-stage-row",
+            "ops-tile-tier-txt",
+            "word-break: keep-all",
             "localTzLabel",
             "fdaiV4Shimmer",
             "markStreaming",
-            "upsertLiveTickerEntries",
             "applyLiveStreamFrameToTiles",
+            "buildLiveTilesFromPayload",
+            "renderLiveSourceHealth",
+            "liveTileSyncNotice",
             "applyDeepLinkSelection",
             "showDeepLinkNotFound",
             "clearAllPanelsForLive",
@@ -2883,12 +3279,132 @@ mod tests {
             "normalizeCsPriority",
             "data-cs-sev=\"undetermined\"",
             "cs-source-viewer",
+            "cs-table-pager",
+            "buildTablePager",
+            "ops-wf-adaptive-grid",
+            "humanizeWorkflowSlug",
+            "humanizeProbeName",
+            "humanizeIncidentText",
+            "cs-subpanel",
+            "ops-sched-axis",
+            "blKpiChips",
+            "liveDataFreshnessBadge",
+            "humanizeAuditAction",
+            "humanizeAuditEventForTicker",
+            "data-hm-now",
+            "is-now-lbl",
+            "isOpsReducedMotion",
+            "liveSseDroppedCount",
+            "PROV_TAB_DEFAULTS",
+            "7대 안전장치",
+            "승인자 ≠ 실행자",
+            "모의 실행 (Shadow)",
+            "실제 적용 (Enforce)",
+            "ops-inc-quickbar",
+            "incQuickInterveneToggle",
+            "incOpenInspectorBtn",
+            "ops-inc-intervene-bar",
         ] {
             assert!(
                 TEMPLATE.contains(required_hook),
                 "missing required hardening hook: {required_hook}"
             );
         }
+        for forbidden in [
+            "href=\"#\"",
+            "javascript:",
+            "liveShimmerCursor",
+            "liveTickerCard",
+            "listEl.innerHTML =",
+            "el.innerHTML = PROV_TABS",
+            "detail.replaceChildren(",
+            "pane.replaceChildren(",
+            "meta.replaceChildren(",
+            "insp.replaceChildren(",
+            "모의 실행(Shadow)",
+            "실제 적용(Enforce)",
+        ] {
+            assert!(
+                !TEMPLATE.contains(forbidden),
+                "Wave 10 zero-defect invariant violated: forbidden pattern found: {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn operations_actions_require_confirmation_before_writes() {
+        for (handler, endpoint) in [
+            (
+                "incInterveneBtn?.addEventListener(\"click\", async",
+                "/api/v4/operations/incidents/intervention",
+            ),
+            (
+                "incCreateForm?.addEventListener(\"submit\", async",
+                "/api/v4/operations/incidents",
+            ),
+            (
+                "const recordDecision = async",
+                "/api/v4/operations/hil-queue/decision",
+            ),
+        ] {
+            let body = TEMPLATE.split(handler).nth(1).expect("action handler");
+            let confirmation = body.find("await confirmOpsAction(").unwrap();
+            let write = body.find(endpoint).unwrap();
+            assert!(
+                confirmation < write,
+                "{endpoint} requires explicit confirmation"
+            );
+            assert!(
+                body[..write].contains("if (isLiveDataMode())"),
+                "missing Live clients must not fall through to Sample writes"
+            );
+            if endpoint.ends_with("/decision") {
+                assert!(
+                    body[confirmation..write].contains("if (hilDecisionInFlight)"),
+                    "pending decisions must be rechecked after asynchronous confirmation"
+                );
+            }
+        }
+        assert!(TEMPLATE.contains("preparedConfigureSignature !== configureSignature()"));
+        assert!(TEMPLATE.contains("window.fdaiOpsSafety?.confirm({"));
+        assert!(!TEMPLATE.contains("저장소 보안 스캔 요청이 큐에 등록되었습니다."));
+        assert!(!TEMPLATE.contains("BG_TASKS.unshift("));
+        assert!(!TEMPLATE.contains("fdaiChatInput"));
+        assert!(TEMPLATE.contains("highlighter.paint(code, source, hint)"));
+        assert!(TEMPLATE.contains("createOpsCodeBlock(cur.before"));
+    }
+
+    #[test]
+    fn operations_url_filters_and_deep_links_survive_live_hydration() {
+        let hydration = TEMPLATE
+            .split("function hydrateOperationsPanel(panelId, envelope) {")
+            .nth(1)
+            .expect("operations hydration callback")
+            .split("function activePanelId()")
+            .next()
+            .expect("hydration callback body");
+        let filters = hydration.find("applyOpsUrlFilters(panelId)").unwrap();
+        let render = hydration.find("switch (panelId)").unwrap();
+        let selection = hydration
+            .find("applyDeepLinkSelection(panelId, deepItem)")
+            .unwrap();
+        assert!(filters < render && render < selection);
+        assert!(
+            !TEMPLATE.contains("lastAppliedOpsDeepLink"),
+            "a previous selection must not suppress reopening after a live render"
+        );
+        for pane in ["incInspectorPane", "hilInspectorPane"] {
+            assert!(
+                TEMPLATE.contains(&format!(
+                    "openInlineInspectorPane(document.getElementById(\"{pane}\"), document.querySelector(sel))"
+                )),
+                "deep links must open the {pane} inspector, not only highlight a row"
+            );
+        }
+        assert!(
+            !TEMPLATE.contains("#tab="),
+            "navigation uses canonical paths"
+        );
     }
 
     #[test]
@@ -2919,5 +3435,116 @@ mod tests {
             ops_repo::extract_cvss_score("severity rubric 1.1.0: impact=unknown; floor -4.0 (low), ceiling 10.0 (critical)"),
             None
         );
+    }
+
+    #[test]
+    fn merge_db_live_fields_enriches_without_overwriting_upstream() {
+        let mut target = Map::new();
+        target.insert("incidents".to_string(), json!({"items": [{"incident_id": "inc-1"}]}));
+        target.insert("data_sources".to_string(), json!({"sources": []}));
+        let db_measured = json!({
+            "measurement_status": "measured",
+            "incidents": [{"correlation_id": "db-inc"}],
+            "active_snapshot": {"resource_count": 42, "link_count": 12},
+            "hil_pending_count": 3,
+            "source_health": [{"source_id": "inventory", "status": "healthy"}]
+        });
+        merge_db_live_fields(&mut target, &db_measured);
+        assert!(target.get("incidents").and_then(|v| v.get("items")).is_some());
+        assert_eq!(target["active_snapshot"]["resource_count"], 42);
+        assert_eq!(target["hil_pending_count"], 3);
+        assert_eq!(target["source_health"][0]["source_id"], "inventory");
+
+        let mut target2 = Map::new();
+        let db_unmeasured = json!({
+            "measurement_status": "not-measured",
+            "hil_pending_count": 0
+        });
+        merge_db_live_fields(&mut target2, &db_unmeasured);
+        assert!(!target2.contains_key("hil_pending_count"));
+    }
+
+    #[test]
+    fn enrich_upstream_object_from_db_fills_empty_and_missing_fields_across_panels() {
+        // 1. detection-readiness: empty targets + missing coverage_groups/observation_sources
+        let mut det = Map::new();
+        det.insert("target_count".to_string(), json!(816));
+        det.insert("targets".to_string(), json!([]));
+        let db_det = json!({
+            "measurement_status": "measured",
+            "source": "postgres-direct",
+            "coverage_groups": [{"state_type": "vm", "total": 10, "complete": 9}],
+            "observation_sources": [{"source_id": "metrics", "status": "healthy"}],
+            "kubernetes_cursors": [{"cluster_ref": "aks-01", "sequence": 4}]
+        });
+        enrich_upstream_object_from_db("detection-readiness", &mut det, &db_det);
+        assert_eq!(det["target_count"], 816);
+        assert_eq!(det["coverage_groups"][0]["state_type"], "vm");
+        assert_eq!(det["observation_sources"][0]["source_id"], "metrics");
+        assert_eq!(det["kubernetes_cursors"][0]["cluster_ref"], "aks-01");
+        assert!(!det.contains_key("measurement_status"));
+
+        // 2. hil-queue: empty upstream queue enriched with DB pending items & total_count
+        let mut hil = Map::new();
+        hil.insert("queue".to_string(), json!({"items": [], "total": 0}));
+        let db_hil = json!({
+            "measurement_status": "measured",
+            "total_count": 18,
+            "items": [{"approval_id": "hil-1", "status": "pending"}]
+        });
+        enrich_upstream_object_from_db("hil-queue", &mut hil, &db_hil);
+        assert_eq!(hil["total_count"], 18);
+        assert_eq!(hil["items"][0]["approval_id"], "hil-1");
+        assert_eq!(hil["queue"]["total"], 18);
+        assert_eq!(hil["queue"]["items"][0]["approval_id"], "hil-1");
+
+        // 3. summary: nested hil_queue/incidents + top-level code_security/effective_scope
+        let mut sum = Map::new();
+        sum.insert("hil_queue".to_string(), json!({"items": [], "total": 0}));
+        sum.insert("incidents".to_string(), json!({"items": [{"incident_id": "inc-1"}]}));
+        let db_sum = json!({
+            "measurement_status": "measured",
+            "incidents": {"total": 2, "open": 1},
+            "hil_queue": {"pending_total": 18},
+            "code_security": {"total": 10, "critical_high": 4},
+            "effective_scope": {"monitoring": {"entries": []}}
+        });
+        enrich_upstream_object_from_db("summary", &mut sum, &db_sum);
+        assert_eq!(sum["hil_queue"]["pending_total"], 18);
+        assert_eq!(sum["hil_queue"]["total"], 18);
+        assert_eq!(sum["incidents"]["open"], 1);
+        assert_eq!(sum["incidents"]["items"][0]["incident_id"], "inc-1");
+        assert_eq!(sum["code_security"]["critical_high"], 4);
+
+        // 4. incidents: enrich upstream item with DB state/history + append DB-only manual item
+        let mut inc = Map::new();
+        inc.insert(
+            "items".to_string(),
+            json!([{"correlation_id": "corr-1", "incident_number": "INC-1001", "lifecycle_state": "resolved"}]),
+        );
+        let db_inc = json!({
+            "measurement_status": "measured",
+            "effective_scope": {"monitoring": {"entries": []}},
+            "items": [
+                {"correlation_id": "corr-1", "state": "resolved", "history": [{"seq": 1}]},
+                {"correlation_id": "inc-manual-1", "state": "in_progress", "origin": "human-manual"}
+            ]
+        });
+        enrich_upstream_object_from_db("incidents", &mut inc, &db_inc);
+        assert_eq!(inc["items"].as_array().map(Vec::len), Some(2));
+        assert_eq!(inc["items"][0]["state"], "resolved");
+        assert_eq!(inc["items"][0]["canonical_incident_number"], "INC-1001");
+        assert_eq!(inc["items"][0]["history"][0]["seq"], 1);
+        assert_eq!(inc["items"][1]["correlation_id"], "inc-manual-1");
+
+        // 5. not-measured DB must never overwrite or fabricate counts
+        let mut unm = Map::new();
+        unm.insert("targets".to_string(), json!([]));
+        enrich_upstream_object_from_db(
+            "detection-readiness",
+            &mut unm,
+            &json!({"measurement_status": "not-measured", "coverage_groups": [{"total": 1}]}),
+        );
+        assert!(!unm.contains_key("coverage_groups"));
     }
 }

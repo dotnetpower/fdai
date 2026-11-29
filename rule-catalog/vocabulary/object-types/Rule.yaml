@@ -19,6 +19,9 @@ properties:
     required: true
     description: Severity level from the ontology `Severity` enum (info | low | medium
       | high | critical).
+    query_terms:
+    - severity
+    - 심각도
   resource_type:
     type: string
     required: true
@@ -31,7 +34,7 @@ properties:
 provenance:
   source_url: https://github.com/dotnetpower/fdai
   resolved_ref: object-type:Rule@1.0.0
-  content_hash: sha256:7e3984c2ead688d0e27783b7b2f775157bf558c5f11f9b0a395db610d275561c
+  content_hash: sha256:347f2492badc3a55b904b65a4129515930bd25d629087a7fa2e4fda434fc149b
   license: MIT
   retrieved_at: '2026-07-29T00:00:00Z'
 authority_class: catalog_as_code

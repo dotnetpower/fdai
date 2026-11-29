@@ -1,0 +1,25 @@
+          <section class="panel-view" data-panel-id="gpu" data-hub-root="live" data-panel-title="GPU 현황" data-panel-summary="GPU 노드 랙 매트릭스, VRAM·온도·전력·사용률 미터 및 미연결 수집기 안내" hidden>
+            <div class="ops-coverage-strip" aria-label="GPU 현황 요약">
+              <div class="ops-coverage-items" id="gpuCoverageItems">
+                <span class="cs-badge tone-live"><span class="cs-dot"></span>수집 정상 3 / 4 노드</span>
+                <span class="ops-coverage-item"><img class="ops-ico-sm" src="/azure-icons/vm-scale-sets.svg" alt="">평균 VRAM 점유 <strong>64.2%</strong></span>
+                <span class="ops-coverage-item">열 스로틀링 <strong>0건</strong> (평균 63°C)</span>
+                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>미연결 1노드 (gpu-lab-west-01 · 0 대체 금지)</span>
+              </div>
+              <span class="ops-muted">조회 전용: 콘솔에서 노드 전원·워크로드를 변경하지 않습니다.</span>
+            </div>
+
+            <section class="split-2to1" aria-label="GPU 노드 랙 매트릭스 및 선택 노드 상세">
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">GPU 노드 랙 매트릭스 (VRAM · 사용률 · 온도 · 전력)</h3>
+                    <p class="card-desc">노드를 선택하면 우측에 추론 대기열·검증 파이프라인·조치 이력이 표시됩니다.</p>
+                  </div>
+                </div>
+                <div class="ops-gpu-grid" id="gpuRackGrid"></div>
+              </div>
+
+              <aside class="surface-card" id="gpuDetailPane" aria-label="선택 GPU 노드 상세"></aside>
+            </section>
+          </section>

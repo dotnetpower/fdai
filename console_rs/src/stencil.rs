@@ -557,6 +557,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "forecast-learning" => Some("forecast-learning"),
                 "conversation-assurance" => Some("conversation-assurance"),
                 "context-selection-comparisons" => Some("context-selection-comparisons"),
+                "agent-gateway" => Some("agent-gateway"),
                 _ => None,
             };
             Some(RouteStencilTarget::ApiEndpoint {
@@ -594,12 +595,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unscoped_enables_all_65_panels() {
+    fn unscoped_enables_all_68_panels() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 65);
+        assert_eq!(p.enabled_panels.len(), 69);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
+        assert!(p.is_panel_enabled("agent-gateway"));
     }
 
     #[test]
