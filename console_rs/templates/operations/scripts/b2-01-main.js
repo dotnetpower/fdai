@@ -56,6 +56,16 @@
       return EXPOSURE_LABEL_KO[code] || String(code || "사설 연결");
     }
 
+    let privAksLoadSeq = 0;
+    let privAksAbortCtrl = null;
+    const privAksCleanupFns = [];
+    function clearPrivateAksTimers() {
+      while (privAksCleanupFns.length) {
+        const fn = privAksCleanupFns.pop();
+        try { fn(); } catch (_e) {}
+      }
+    }
+
     async function loadPrivateAksProposals() {
       const listRoot = document.getElementById("privAksClusterList");
       const statusBadge = document.getElementById("privAksStatusBadge");
@@ -63,9 +73,21 @@
       const hilSummary = document.getElementById("hilPrivateAksSummary");
       if (!listRoot && !hilNotice) return;
 
+      clearPrivateAksTimers();
+      if (privAksAbortCtrl) {
+        try { privAksAbortCtrl.abort(); } catch (_e) {}
+      }
+      privAksAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      const mySeq = ++privAksLoadSeq;
+
       try {
-        const res = await fetch("/api/v4/operations/private-aks/proposals", { credentials: "same-origin" });
+        const res = await fetch("/api/v4/operations/private-aks/proposals", {
+          credentials: "same-origin",
+          signal: privAksAbortCtrl ? privAksAbortCtrl.signal : undefined,
+        });
+        if (mySeq !== privAksLoadSeq) return;
         const payload = await res.json();
+        if (mySeq !== privAksLoadSeq) return;
         const clusters = Array.isArray(payload.clusters) ? payload.clusters : [];
         const unobserved = typeof payload.unobserved_count === "number" ? payload.unobserved_count : 0;
 
@@ -463,6 +485,8 @@
               elapsedTimer = null;
             }
           }
+          privAksCleanupFns.push(stopJobPoll);
+          let pollErrorStreak = 0;
 
           function syncReassureText() {
             if (!activeStartedUnixS) return;
@@ -613,16 +637,42 @@
           }
 
           async function pollJobOnce() {
+            if (!item.isConnected || mySeq !== privAksLoadSeq) {
+              stopJobPoll();
+              return;
+            }
+            if (document.hidden) {
+              scheduleJobPoll();
+              return;
+            }
             try {
               const r = await fetch(`/api/v4/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}`, { credentials: "same-origin" });
-              if (!r.ok) return;
+              if (!item.isConnected || mySeq !== privAksLoadSeq) {
+                stopJobPoll();
+                return;
+              }
+              if (!r.ok) {
+                pollErrorStreak += 1;
+                if (pollErrorStreak < 5) scheduleJobPoll();
+                else stopJobPoll();
+                return;
+              }
+              pollErrorStreak = 0;
               const data = await r.json();
+              if (!item.isConnected || mySeq !== privAksLoadSeq) {
+                stopJobPoll();
+                return;
+              }
               if (data && data.found && data.job) {
                 renderExecutionDetails(data.job);
               }
             } catch (_e) {
-              // keep polling silently on transient disconnect
-              scheduleJobPoll();
+              pollErrorStreak += 1;
+              if (pollErrorStreak < 5 && item.isConnected && mySeq === privAksLoadSeq) {
+                scheduleJobPoll();
+              } else {
+                stopJobPoll();
+              }
             }
           }
 
@@ -773,7 +823,9 @@
 
           listRoot.appendChild(item);
         });
-      } catch (_err) {
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (mySeq !== privAksLoadSeq) return;
         if (statusBadge) {
           statusBadge.className = "cs-badge tone-neutral";
           statusBadge.textContent = "조회 불가";
@@ -786,4 +838,7 @@
     loadPrivateAksProposals();
     window.addEventListener("fdai:panelchange", loadPrivateAksProposals);
     window.addEventListener("hashchange", loadPrivateAksProposals);
+    window.addEventListener("fdai:locale-change", loadPrivateAksProposals);
+    window.addEventListener("fdai:data-mode-change", loadPrivateAksProposals);
+    window.addEventListener("beforeunload", clearPrivateAksTimers);
   })();

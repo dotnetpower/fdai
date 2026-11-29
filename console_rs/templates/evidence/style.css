@@ -234,6 +234,21 @@
       overflow-x: auto;
       overflow-y: visible;
     }
+    /* Fullbleed desktop viewport: provide dedicated scroll container on .aud-shell so all rows and #evAuditMoreBar scroll smoothly */
+    @media (min-width: 1200px) and (min-height: 620px) {
+      .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="audit"]:not([hidden]) > .aud-shell {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        align-content: start;
+        padding: 14px 18px 28px;
+        overscroll-behavior: contain;
+      }
+    }
+    #evAuditDrawer .aud-drawer-body {
+      min-height: 0;
+    }
     #evAuditTable {
       min-width: 920px;
       table-layout: fixed;
@@ -497,14 +512,14 @@
     .ev-scorecard-track {
       height: 6px;
       width: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-hairline-soft);
       overflow: hidden;
       margin-top: 2px;
     }
     .ev-scorecard-fill {
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       transition: width 220ms ease;
     }
     .ev-audit-ratio-wrap {
@@ -518,7 +533,7 @@
       display: flex;
       height: 6px;
       width: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       overflow: hidden;
       background: var(--cs-hairline-soft);
       gap: 2px;
@@ -992,8 +1007,8 @@
       font-family: var(--cs-font-mono);
       font-size: 12px;
       padding: 2px 8px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: 5px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge, 3px);
       background: var(--cs-bg);
       color: var(--cs-text-soft);
     }
@@ -1244,7 +1259,7 @@
       min-width: 28px;
       height: 24px;
       padding: 0 7px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm, 3px);
       border: 1px solid var(--cs-hairline);
       background: var(--cs-bg);
       color: var(--cs-text);
@@ -1290,14 +1305,15 @@
       font-variant-numeric: tabular-nums;
     }
     .ev-exec-num {
-      width: 28px;
-      height: 28px;
-      border-radius: 999px;
+      width: 26px;
+      height: 26px;
+      border-radius: var(--cs-radius-sm, 3px);
       border: 1px solid var(--cs-hairline);
       background: var(--cs-card);
       color: var(--cs-text);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
+      font-variant-numeric: tabular-nums;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1309,8 +1325,8 @@
       gap: 14px;
     }
     .ev-scorecard {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-md, 8px);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius, 4px);
       background: var(--cs-bg);
       padding: 18px 20px;
       display: grid;
@@ -1358,8 +1374,8 @@
       align-items: stretch;
     }
     .ev-chart-box {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-md, 8px);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius, 4px);
       background: var(--cs-bg);
       padding: 18px 20px;
       display: grid;
@@ -1393,7 +1409,7 @@
       gap: 6px;
       padding: 6px 8px;
       margin: 0 -8px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm, 3px);
       border: 0;
       background: transparent;
       text-align: left;
@@ -1403,8 +1419,8 @@
     }
     .ev-hbar-row:hover,
     .ev-hbar-row:focus-visible {
-      background: var(--cs-card);
-      outline: 1px solid var(--cs-hairline);
+      background: var(--cs-hover-tint);
+      outline: 1px solid var(--cs-hairline-soft);
     }
     .ev-hbar-head {
       display: flex;
@@ -1441,14 +1457,14 @@
     }
     .ev-hbar-track {
       width: 100%;
-      height: 12px;
-      border-radius: 6px;
+      height: 10px;
+      border-radius: 2px;
       background: var(--cs-hairline-soft);
       overflow: hidden;
     }
     .ev-hbar-fill {
       height: 100%;
-      border-radius: 6px;
+      border-radius: 2px;
       transition: width 260ms ease;
     }
     /* Donut Ring Chart Layout */
@@ -1498,11 +1514,16 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 8px 10px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: 6px;
-      background: var(--cs-card);
+      padding: 8px 6px;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
       font-size: 13.5px;
+      transition: background-color 140ms ease;
+    }
+    .ev-donut-leg-item:hover {
+      background: var(--cs-hover-tint);
     }
     .ev-donut-leg-left {
       display: inline-flex;
@@ -1533,8 +1554,12 @@
       gap: 8px;
       padding: 10px 8px;
       border: 1px solid var(--cs-hairline-soft);
-      border-radius: 8px;
-      background: var(--cs-card);
+      border-radius: var(--cs-radius, 4px);
+      background: transparent;
+      transition: background-color 140ms ease;
+    }
+    .ev-ring-card:hover {
+      background: var(--cs-hover-tint);
     }
     .ev-ring-svg-wrap {
       width: 92px;
@@ -1588,8 +1613,8 @@
     }
     .ev-blindspot-card {
       border: 1px dashed var(--cs-hairline);
-      border-radius: var(--cs-radius-md, 8px);
-      background: var(--cs-bg);
+      border-radius: var(--cs-radius, 4px);
+      background: transparent;
       padding: 16px 18px;
       display: grid;
       align-content: start;
@@ -1629,6 +1654,179 @@
       .ev-exec-scorecards,
       .ev-exec-charts { grid-template-columns: minmax(0, 1fr); }
     }
+
+    /* ==========================================================================
+       Control Plane v3 Element-Level Refinement Layer — Evidence Domain (6 Panels)
+       Crisp 4px/3px/2px geometry, zero nested double boxes, hairline row dividers,
+       quiet ghost secondary controls, tabular numerals, 0 colored left/top rails.
+       ========================================================================== */
+
+    /* 1. Outer cards, filter bars, KPI strips, inspectors & disclosures */
+    body[data-domain="evidence"] .aud-kpi-strip,
+    body[data-domain="evidence"] .aud-stream-card,
+    body[data-domain="evidence"] #evTraceWb,
+    body[data-domain="evidence"] #evRcaWb .surface-card,
+    body[data-domain="evidence"] #evBrowserWb,
+    body[data-domain="evidence"] #evConvWb,
+    body[data-domain="evidence"] #evReportsWb,
+    body[data-domain="evidence"] .ev-deeplink-notice,
+    body[data-domain="evidence"] .ev-withheld-strip,
+    body[data-domain="evidence"] details.drawer-tech-details,
+    body[data-domain="evidence"] details.cs-disclosure {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius, 4px);
+      box-shadow: var(--cs-card-lift);
+    }
+    body[data-domain="evidence"] .aud-kpi-cell {
+      transition: background-color 140ms ease;
+    }
+    body[data-domain="evidence"] .aud-kpi-cell:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="evidence"] .aud-kpi-val {
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 2. Remove nested double boxes → hairline dividers + var(--cs-hover-tint) */
+    body[data-domain="evidence"] .ev-hash-row,
+    body[data-domain="evidence"] .aud-corr-btn,
+    body[data-domain="evidence"] .ev-lineage-btn,
+    body[data-domain="evidence"] .ev-excluded-card,
+    body[data-domain="evidence"] .ev-exec-list li,
+    body[data-domain="evidence"] #evConvList .wb-item,
+    body[data-domain="evidence"] #evRepList .wb-item {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    body[data-domain="evidence"] .aud-corr-btn:hover,
+    body[data-domain="evidence"] .ev-lineage-btn:hover,
+    body[data-domain="evidence"] .ev-excluded-card:hover,
+    body[data-domain="evidence"] .ev-exec-list li:hover,
+    body[data-domain="evidence"] #evConvList .wb-item:hover,
+    body[data-domain="evidence"] #evRepList .wb-item:hover,
+    body[data-domain="evidence"] .ev-wf-row:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="evidence"] .aud-corr-btn.is-current,
+    body[data-domain="evidence"] .ev-lineage-btn.is-active,
+    body[data-domain="evidence"] .ev-excluded-card.is-active,
+    body[data-domain="evidence"] .ev-excluded-card.is-selected,
+    body[data-domain="evidence"] #evConvList .wb-item.is-active,
+    body[data-domain="evidence"] #evRepList .wb-item.is-active {
+      background: var(--cs-hover-tint);
+      border-bottom-color: var(--cs-hairline);
+      box-shadow: none;
+    }
+    body[data-domain="evidence"] .aud-corr-list,
+    body[data-domain="evidence"] #evTraceLineage,
+    body[data-domain="evidence"] .ev-exec-list,
+    body[data-domain="evidence"] #evConvList,
+    body[data-domain="evidence"] #evRepList {
+      gap: 0;
+    }
+    body[data-domain="evidence"] .ev-excluded-panel,
+    body[data-domain="evidence"] .ev-rca-node-detail,
+    body[data-domain="evidence"] .ev-preview-frame,
+    body[data-domain="evidence"] .ev-report-kpi,
+    body[data-domain="evidence"] .ev-scorecard,
+    body[data-domain="evidence"] .ev-chart-box,
+    body[data-domain="evidence"] .ev-art-card,
+    body[data-domain="evidence"] .ev-art-thumb,
+    body[data-domain="evidence"] #evConvWb .insp-card {
+      border-color: var(--cs-hairline-soft);
+      border-radius: var(--cs-radius, 4px);
+      background: transparent;
+      box-shadow: none;
+    }
+    body[data-domain="evidence"] .ev-art-card:hover,
+    body[data-domain="evidence"] .ev-art-card.is-active,
+    body[data-domain="evidence"] .ev-art-card.is-selected {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="evidence"] details.drawer-tech-details > summary,
+    body[data-domain="evidence"] details.cs-disclosure > summary {
+      background: transparent;
+      transition: background-color 140ms ease;
+    }
+    body[data-domain="evidence"] details.drawer-tech-details > summary:hover,
+    body[data-domain="evidence"] details.cs-disclosure > summary:hover {
+      background: var(--cs-hover-tint);
+    }
+
+    /* 3. Crisp 4px/3px/2px geometry across pills, chips, badges, inputs & menus (circular .cs-dot preserved) */
+    body[data-domain="evidence"] .wb-chip,
+    body[data-domain="evidence"] .stat-pill,
+    body[data-domain="evidence"] .aud-auth-pill,
+    body[data-domain="evidence"] .aud-res-chip,
+    body[data-domain="evidence"] .cs-badge,
+    body[data-domain="evidence"] .cs-step {
+      border-radius: var(--cs-radius-badge, 3px);
+    }
+    body[data-domain="evidence"] .cs-btn,
+    body[data-domain="evidence"] .cs-select,
+    body[data-domain="evidence"] .cs-input,
+    body[data-domain="evidence"] .cs-action-menu-pop {
+      border-radius: var(--cs-radius-sm, 3px);
+    }
+    body[data-domain="evidence"] .cs-btn {
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    body[data-domain="evidence"] .cs-badge.tone-live .cs-dot { box-shadow: 0 0 0 3px var(--sig-live-soft); }
+    body[data-domain="evidence"] .cs-badge.tone-sre .cs-dot { box-shadow: 0 0 0 3px var(--sig-sre-soft); }
+    body[data-domain="evidence"] .cs-badge.tone-sec .cs-dot { box-shadow: 0 0 0 3px var(--sig-sec-soft); }
+    body[data-domain="evidence"] .cs-badge.tone-human .cs-dot { box-shadow: 0 0 0 3px var(--sig-human-soft); }
+
+    /* 4. Table & list noise reduction + tabular numerals on timestamps/hashes */
+    body[data-domain="evidence"] .aud-table tbody tr.aud-row,
+    body[data-domain="evidence"] .cs-table tbody tr {
+      transition: background-color 140ms ease;
+    }
+    body[data-domain="evidence"] .aud-table tbody tr.aud-row:hover,
+    body[data-domain="evidence"] .cs-table tbody tr:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="evidence"] .aud-table tbody td .cs-badge,
+    body[data-domain="evidence"] .aud-table tbody td .aud-auth-pill,
+    body[data-domain="evidence"] .cs-table tbody td .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    body[data-domain="evidence"] .aud-subbar .cs-btn-sm,
+    body[data-domain="evidence"] .ev-filter-row .cs-btn-sm,
+    body[data-domain="evidence"] .aud-crypto-kv-head .cs-btn-sm,
+    body[data-domain="evidence"] .ev-cross-links-row .cs-btn-sm {
+      border-color: transparent;
+      background: transparent;
+      box-shadow: none;
+      color: var(--cs-text-soft);
+      font-weight: 600;
+    }
+    body[data-domain="evidence"] .aud-subbar .cs-btn-sm:hover,
+    body[data-domain="evidence"] .ev-filter-row .cs-btn-sm:hover,
+    body[data-domain="evidence"] .aud-crypto-kv-head .cs-btn-sm:hover,
+    body[data-domain="evidence"] .ev-cross-links-row .cs-btn-sm:hover {
+      color: var(--cs-text);
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline-soft);
+    }
+    body[data-domain="evidence"] code,
+    body[data-domain="evidence"] .cell-mono,
+    body[data-domain="evidence"] .ev-hash-row code,
+    body[data-domain="evidence"] .ev-time-cell,
+    body[data-domain="evidence"] .aud-time-cell,
+    body[data-domain="evidence"] .ev-wf-time {
+      font-variant-numeric: tabular-nums;
+    }
+
     /* Dedicated Executive A4 Vector Print / Save-as-PDF Stylesheet (Gartner Editorial Standard) */
     @page {
       size: A4 portrait;

@@ -627,10 +627,6 @@
       }
     }
 
-    let liveSchemaCenterId = "Resource";
-    const liveSchemaHistory = [];
-    let lastOntoSchemaSig = "";
-
     function renderLiveOntologySchemaSvg(graphData) {
       const pane = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"]');
       const svg = pane?.querySelector("svg.graph-canvas-svg");
@@ -1185,7 +1181,7 @@
             opt.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rt)), width: "16", height: "16", alt: "" }));
             const txt = mkEl("span", { style: "display:grid;text-align:left;min-width:0" });
             txt.appendChild(mkEl("strong", null, nm));
-            txt.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${humanizeResourceType(rt)}${sub ? ` · ${sub}` : ""}`));
+            txt.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `${hResourceType(rt)}${sub ? ` · ${sub}` : ""}`));
             opt.appendChild(txt);
             opt.addEventListener("click", () => {
               listbox.hidden = true;
@@ -1230,10 +1226,9 @@
           }
           searchTimer = window.setTimeout(async () => {
             if (!isGovernanceLiveMode()) return;
-            const live = window.fdaiV4Live;
-            if (!live || typeof live.fetchJson !== "function") return;
-            const res = await live.fetchJson(`/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`);
-            if (!isGovernanceLiveMode()) return;
+            const seq = ++ontoSearchSeq;
+            const res = await govFetchAbortable("onto:search", `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`);
+            if (seq !== ontoSearchSeq || res?.aborted || !isGovernanceLiveMode()) return;
             const found = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.items) ? res.data.data.items : [];
             if (countEl) { countEl.textContent = `실DB 검색 ${found.length}건`; countEl.hidden = false; }
             renderResults(found);
@@ -1354,14 +1349,12 @@
           renderLineageInspectorTab();
           return;
         }
-        const live = window.fdaiV4Live;
-        if (live && typeof live.fetchJson === "function") {
-          const resp = await live.fetchJson(`/api/v4/governance/ontology/lineage?resource_id=${encodeURIComponent(rid)}&include_audit=true`);
-          if (!isGovernanceLiveMode()) return;
-          if (resp && resp.ok && resp.data && resp.data.data) {
-            liveLineageTargetDetail = resp.data.data;
-            renderLineageInspectorTab();
-          }
+        const seq = ++linTargetSeq;
+        const resp = await govFetchAbortable("onto:lineage-target", `/api/v4/governance/ontology/lineage?resource_id=${encodeURIComponent(rid)}&include_audit=true`);
+        if (seq !== linTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
+        if (resp && resp.ok && resp.data && resp.data.data) {
+          liveLineageTargetDetail = resp.data.data;
+          renderLineageInspectorTab();
         }
       });
       document.getElementById("linShowAllFleetBtn")?.addEventListener("click", () => {

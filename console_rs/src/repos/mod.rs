@@ -8,6 +8,7 @@ pub mod evidence;
 pub mod framework_i18n;
 pub mod governance;
 pub mod labs;
+pub mod model_provision_executor;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;

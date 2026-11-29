@@ -65,9 +65,28 @@ pub fn attribute_pantheon_agent(actor: &str, action_kind: &str) -> Option<&'stat
         }
     }
 
+    if actor_low == "fdai.delivery.observation_campaign"
+        || actor_low.starts_with("fdai.delivery.observation_campaign:")
+    {
+        let suffix = actor_low
+            .strip_prefix("fdai.delivery.observation_campaign:")
+            .unwrap_or("");
+        return Some(match suffix {
+            "inventory" | "activity-log" => "Huginn",
+            "rules" => "Forseti",
+            "cost" => "Njord",
+            "recovery" => "Vidar",
+            _ if kind_low.contains("inventory") || kind_low.contains("activity-log") => "Huginn",
+            _ if kind_low.contains("rules") => "Forseti",
+            _ if kind_low.contains("cost") => "Njord",
+            _ if kind_low.contains("recovery") => "Vidar",
+            _ => "Heimdall",
+        });
+    }
+
     match actor_low.as_str() {
         "fdai.core.control_loop" => Some("Forseti"),
-        "fdai.measurement" | "fdai.delivery.observation_campaign" => Some("Heimdall"),
+        "fdai.measurement" => Some("Heimdall"),
         "fdai.delivery.azure_log_observer" => {
             if kind_low.starts_with("azure.monitor.")
                 || kind_low.starts_with("azure.log_analytics.")
@@ -166,13 +185,20 @@ pub fn build_agent_where_clause(agent_name: &str) -> String {
     );
     match agent_name {
         "Forseti" => format!(
-            "({base} OR actor = {})",
-            pg_quote_literal("fdai.core.control_loop")
+            "({base} OR actor IN ({}, {}))",
+            pg_quote_literal("fdai.core.control_loop"),
+            pg_quote_literal("fdai.delivery.observation_campaign:rules")
         ),
         "Heimdall" => format!(
-            "({base} OR actor IN ({}, {}))",
+            "({base} OR actor IN ({}, {}) OR (actor LIKE {} AND actor NOT IN ({}, {}, {}, {}, {})))",
             pg_quote_literal("fdai.measurement"),
-            pg_quote_literal("fdai.delivery.observation_campaign")
+            pg_quote_literal("fdai.delivery.observation_campaign"),
+            pg_quote_literal("fdai.delivery.observation_campaign:%"),
+            pg_quote_literal("fdai.delivery.observation_campaign:inventory"),
+            pg_quote_literal("fdai.delivery.observation_campaign:activity-log"),
+            pg_quote_literal("fdai.delivery.observation_campaign:rules"),
+            pg_quote_literal("fdai.delivery.observation_campaign:cost"),
+            pg_quote_literal("fdai.delivery.observation_campaign:recovery")
         ),
         "Norns" => format!(
             "({base} OR actor = {})",
@@ -195,9 +221,19 @@ pub fn build_agent_where_clause(agent_name: &str) -> String {
             pg_quote_literal("decision-evidence.%")
         ),
         "Huginn" => format!(
-            "({base} OR (actor = {} AND action_kind LIKE {}))",
+            "({base} OR actor IN ({}, {}) OR (actor = {} AND action_kind LIKE {}))",
+            pg_quote_literal("fdai.delivery.observation_campaign:inventory"),
+            pg_quote_literal("fdai.delivery.observation_campaign:activity-log"),
             pg_quote_literal("fdai.system"),
             pg_quote_literal("observer.%")
+        ),
+        "Njord" => format!(
+            "({base} OR actor = {})",
+            pg_quote_literal("fdai.delivery.observation_campaign:cost")
+        ),
+        "Vidar" => format!(
+            "({base} OR actor = {})",
+            pg_quote_literal("fdai.delivery.observation_campaign:recovery")
         ),
         "Odin" => format!(
             "({base} OR actor IN ({}, {}) OR (actor = {} AND action_kind LIKE {}))",
@@ -737,7 +773,9 @@ impl SupplementaryActivity {
 /// - `ontology_resource` (recent ontology graph projections)
 /// - `ontology_finding` (recent open rule detections)
 /// Each query degrades gracefully when a table/row is absent in minimal test databases.
-async fn fetch_supplementary_activities(db: &DbHandle) -> (Vec<SupplementaryActivity>, i64) {
+async fn fetch_supplementary_activities(
+    db: &DbHandle,
+) -> (Vec<SupplementaryActivity>, i64, Value) {
     let console_audit_sql = "SELECT key, \
                              COALESCE(value::text, '{}'), \
                              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -921,6 +959,7 @@ async fn fetch_supplementary_activities(db: &DbHandle) -> (Vec<SupplementaryActi
         }
     }
 
+    let mut inv_telemetry = Value::Null;
     if let Ok(inv_res) = inv_q {
         if let Some(row) = inv_res.rows.first() {
             let raw = cell_str(row, 0);
@@ -945,6 +984,88 @@ async fn fetch_supplementary_activities(db: &DbHandle) -> (Vec<SupplementaryActi
                 .get("db_azure_resources_total")
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
+            let inserted = parsed
+                .get("inserted_count")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let updated = parsed
+                .get("updated_count")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let deleted = parsed
+                .get("deleted_count")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let delta_total = parsed
+                .get("delta_total")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| inserted.saturating_add(updated).saturating_add(deleted));
+            let cycle_seq = parsed
+                .get("cycle_seq")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let duration_ms = parsed
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let synced_at = {
+                let s = first_json_str(&parsed, &[&["synced_at"]]);
+                if s.is_empty() {
+                    created_at.clone()
+                } else {
+                    s
+                }
+            };
+            let synced_epoch_ms = parsed
+                .get("synced_epoch_ms")
+                .and_then(Value::as_i64)
+                .filter(|&v| v > 0)
+                .unwrap_or(created_at_ms);
+            let fallback_cycle = json!({
+                "seq": cycle_seq,
+                "lane": if lane.is_empty() { "arm-fast" } else { lane.as_str() },
+                "completed_at": synced_at,
+                "completed_epoch_ms": synced_epoch_ms,
+                "duration_ms": duration_ms,
+                "subscriptions_observed": parsed.get("subscriptions_observed").and_then(Value::as_i64).unwrap_or(0),
+                "observed_resources_count": observed,
+                "observed_resource_groups_count": parsed.get("observed_resource_groups_count").and_then(Value::as_i64).unwrap_or(0),
+                "inserted_count": inserted,
+                "updated_count": updated,
+                "deleted_count": deleted,
+                "delta_total": delta_total,
+                "db_azure_resources_total": total_res,
+                "status": "ok"
+            });
+            let lanes_val = parsed.get("lanes").filter(|v| v.is_object()).cloned().unwrap_or_else(|| {
+                if lane == "arg-deep" {
+                    json!({ "arm_fast": Value::Null, "arg_deep": fallback_cycle })
+                } else {
+                    json!({ "arm_fast": fallback_cycle, "arg_deep": Value::Null })
+                }
+            });
+            let recent_cycles_val = parsed
+                .get("recent_cycles")
+                .filter(|v| v.is_array())
+                .cloned()
+                .unwrap_or_else(|| json!([fallback_cycle]));
+            inv_telemetry = json!({
+                "source": actor,
+                "lane": lane,
+                "cycle_seq": cycle_seq,
+                "duration_ms": duration_ms,
+                "fast_interval_secs": parsed.get("fast_interval_secs").and_then(Value::as_u64).unwrap_or(5),
+                "interval_secs": parsed.get("interval_secs").and_then(Value::as_u64).unwrap_or(60),
+                "synced_at": synced_at,
+                "synced_epoch_ms": synced_epoch_ms,
+                "subscriptions_observed": parsed.get("subscriptions_observed").and_then(Value::as_i64).unwrap_or(0),
+                "observed_resources_count": observed,
+                "observed_resource_groups_count": parsed.get("observed_resource_groups_count").and_then(Value::as_i64).unwrap_or(0),
+                "db_azure_resources_total": total_res,
+                "delta_total": delta_total,
+                "lanes": lanes_val,
+                "recent_cycles": recent_cycles_val
+            });
             let summary = format!(
                 "Azure 인벤토리 고속 동기화 완료 ({lane}, 관측 {observed}건 / 누적 {total_res}건)"
             );
@@ -1292,7 +1413,7 @@ async fn fetch_supplementary_activities(db: &DbHandle) -> (Vec<SupplementaryActi
             .then_with(|| b.seq.cmp(&a.seq))
     });
 
-    (events, total_supplementary_7d)
+    (events, total_supplementary_7d, inv_telemetry)
 }
 
 pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
@@ -1319,7 +1440,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                              FROM audit_log \
                              ORDER BY seq DESC LIMIT 40";
 
-    let (totals_q, actors_q, latest_q, (supp_events, supp_total_7d)) = tokio::join!(
+    let (totals_q, actors_q, latest_q, (supp_events, supp_total_7d, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(totals_sql),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(latest_events_sql),
@@ -1581,7 +1702,8 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
             "unobserved": unobserved_count
         },
         "pantheon_activity": Value::Object(pantheon_activity),
-        "actors": actors
+        "actors": actors,
+        "inventory_telemetry": inv_telemetry
     })
 }
 
@@ -1614,7 +1736,7 @@ pub async fn fetch_agent_detail(
          ORDER BY seq DESC LIMIT {lim}"
     );
 
-    let (cnt_q, list_q, (supp_events, _)) = tokio::join!(
+    let (cnt_q, list_q, (supp_events, _, _)) = tokio::join!(
         db.query_single_readonly(&count_sql),
         db.query_single_readonly(&list_sql),
         fetch_supplementary_activities(db),
@@ -1874,7 +1996,7 @@ pub async fn fetch_activity(
          LIMIT 168"
     );
 
-    let (list_q, total_q, corr_q, hm_q, hm_buckets_q, (supp_events, _)) = tokio::join!(
+    let (list_q, total_q, corr_q, hm_q, hm_buckets_q, (supp_events, _, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(&list_sql),
         db.query_single_readonly(&total_sql),
         db.query_single_readonly(corr_sql),
@@ -2167,7 +2289,8 @@ pub async fn fetch_activity(
         "correlations": correlations,
         "heatmap_active_slots": active_slots,
         "heatmap": heatmap_rows,
-        "heatmap_buckets": heatmap_buckets
+        "heatmap_buckets": heatmap_buckets,
+        "inventory_telemetry": inv_telemetry
     })
 }
 
@@ -2344,7 +2467,7 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
                       COALESCE(entry::text, '{}') \
                       FROM audit_log ORDER BY seq DESC LIMIT 16";
 
-    let (sum_q, rec_q, (supp_events, supp_total_7d)) = tokio::join!(
+    let (sum_q, rec_q, (supp_events, supp_total_7d, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(summary_sql),
         db.query_single_readonly(recent_sql),
         fetch_supplementary_activities(db),
@@ -2459,7 +2582,8 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
         "latest_seq": latest_seq,
         "latest_audit_at": latest_audit_at,
         "active_agents_recent": active_list,
-        "recent": recent
+        "recent": recent,
+        "inventory_telemetry": inv_telemetry
     })
 }
 

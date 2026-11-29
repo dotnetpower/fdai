@@ -1,4 +1,16 @@
           <section class="panel-view" data-panel-id="alert-quality" data-hub-root="hil-queue" data-panel-title="알림 품질" data-panel-summary="오탐·중복 알림 억제 추이, 규칙별 노이즈 분해 및 단일 축 개선 제안 피드백" hidden>
+            <div class="cs-guide-strip" id="aqGuideStrip" role="region" aria-label="알림 품질 빠른 요약 및 보기 전환">
+              <div class="cs-guide-copy">
+                <span class="cs-guide-title" id="aqGuideTitle">알림 품질 요약</span>
+                <span class="cs-guide-desc" id="aqGuideDesc">반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.</span>
+              </div>
+              <div class="cs-quick-chips" role="group" aria-label="알림 항목 보기 전환" id="aqViewChips">
+                <button type="button" class="cs-quick-chip is-active" aria-pressed="true" data-aq-view="core" id="aqViewCoreBtn">핵심 알림 규칙만</button>
+                <button type="button" class="cs-quick-chip" aria-pressed="false" data-aq-view="signals" id="aqViewSignalsBtn">분석기 세부 신호</button>
+                <button type="button" class="cs-quick-chip" aria-pressed="false" data-aq-view="all" id="aqViewAllBtn">전체 보기</button>
+              </div>
+            </div>
+
             <div class="ops-inline-bar">
               <img class="ops-ico" src="/azure-icons/alerts.svg" alt="">
               <strong style="font-size:13px">평가 범위</strong>
@@ -9,6 +21,8 @@
               <span class="cs-badge tone-live" id="aqSuppressionBadge"><span class="cs-dot"></span>노이즈 억제율 99.1% (1,258 / 1,270건 자동 처리)</span>
               <span class="cs-badge tone-neutral" id="aqAckBadge"><span class="cs-dot"></span>확인 응답률: 데이터 없음 (미수집 · 0 대체 금지)</span>
             </div>
+
+            <div id="aqFilterCollapseHost"></div>
 
             <section class="split-2to1" aria-label="오탐·노이즈 억제 추이 및 개선 제안 폼">
               <div class="surface-card">
@@ -61,44 +75,55 @@
                 </div>
               </div>
 
-              <aside class="surface-card cs-sticky-inspector" aria-label="단일 축 알림 개선 제안 피드백 폼">
+              <aside class="surface-card cs-sticky-inspector" aria-label="알림 개선 초안 만들기 3단계 가이드">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">단일 축 개선 제안 (모의 실행 · Shadow)</h3>
-                    <p class="card-desc">제안 제출은 즉시 운영 규칙을 변경하지 않으며, 검토 대기 초안으로만 기록됩니다.</p>
+                    <h3 class="card-title">알림 개선 초안 만들기 (모의 실행 · 안전)</h3>
+                    <p class="card-desc">실제 알림 규칙은 바로 바뀌지 않습니다. 초안 검토 후 승인 절차를 거칩니다.</p>
                   </div>
                 </div>
-                <form id="aqProposalForm" style="display:grid;gap:10px">
-                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
-                    <span>개선 축 선택</span>
-                    <select class="cs-select" id="aqAxisSelect" aria-label="알림 품질 개선 축 선택">
-                      <option value="evaluation">평가 임계·주기 조정</option>
-                      <option value="routing">알림 수신 그룹 라우팅 조정</option>
-                      <option value="suppression">사전 준비된 억제 규칙 적용</option>
-                    </select>
-                  </label>
-                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
-                    <span>대상 규칙</span>
+                <form id="aqProposalForm" class="cs-step-guide">
+                  <div class="cs-step-row">
+                    <div class="cs-step-head">
+                      <span class="cs-step-num" aria-hidden="true">1</span>
+                      <span>어떤 알림 규칙을 조정할까요?</span>
+                    </div>
                     <select class="cs-select" id="aqRuleSelect" aria-label="알림 품질 대상 규칙 선택">
                       <option value="rule.redis.transient_latency">rule.redis.transient_latency</option>
                       <option value="rule.aks.probe_jitter">rule.aks.probe_jitter</option>
                       <option value="rule.batch.nightly_cpu">rule.batch.nightly_cpu</option>
                     </select>
-                  </label>
-                  <label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">
-                    <span>제안 값 (임계치 / 수신 그룹 / 억제 시간)</span>
-                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" value="180" required>
-                  </label>
-                  <label class="ops-check-label" style="font-size:12.5px">
-                    <input type="checkbox" id="aqPrecheck" aria-label="알림 처리 규칙 및 모의 실행 안전 기준 확인" checked>
-                    <span>사전 준비된 알림 처리 규칙 및 모의 실행 (Shadow) 안전 기준을 확인했습니다.</span>
-                  </label>
-                  <div class="diff-box" id="aqPreviewBox">
-                    <strong>제안 미리보기</strong>
-                    <div class="diff-line-del">- rule.redis.transient_latency (현재: 120ms)</div>
-                    <div class="diff-line-add">+ rule.redis.transient_latency (제안: 180)</div>
+                    <p class="cs-step-hint">좌측 표에서 '제안에 반영'을 누르거나 목록에서 직접 선택하세요.</p>
                   </div>
-                  <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="알림 품질 초안 검토" data-ut-body="개선안 초안을 채팅에서 검토합니다. 실제 규칙 변경·큐 등록·알림 전송은 수행하지 않습니다.">개선안 초안 채팅 검토</button>
+                  <div class="cs-step-row">
+                    <div class="cs-step-head">
+                      <span class="cs-step-num" aria-hidden="true">2</span>
+                      <span>무엇을 어떻게 바꿀까요?</span>
+                    </div>
+                    <select class="cs-select" id="aqAxisSelect" aria-label="알림 품질 개선 축 선택">
+                      <option value="evaluation">평가 임계·주기 조정</option>
+                      <option value="routing">알림 수신 그룹 라우팅 조정</option>
+                      <option value="suppression">사전 준비된 억제 규칙 적용</option>
+                    </select>
+                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" value="180" placeholder="예: 15분 내 5회 이상 재시작 시 알림" required>
+                    <p class="cs-step-hint" id="aqAxisHint">예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)</p>
+                  </div>
+                  <div class="cs-step-row">
+                    <div class="cs-step-head">
+                      <span class="cs-step-num" aria-hidden="true">3</span>
+                      <span>변경 전/후 미리보기 확인 후 검토 요청</span>
+                    </div>
+                    <div class="diff-box" id="aqPreviewBox">
+                      <strong>제안 미리보기</strong>
+                      <div class="diff-line-del">- rule.redis.transient_latency (현재: 120ms)</div>
+                      <div class="diff-line-add">+ rule.redis.transient_latency (제안: 180)</div>
+                    </div>
+                    <label class="ops-check-label" style="font-size:12.5px">
+                      <input type="checkbox" id="aqPrecheck" aria-label="알림 처리 규칙 및 모의 실행 안전 기준 확인" checked>
+                      <span>사전 준비된 알림 처리 규칙 및 모의 실행 (Shadow) 안전 기준을 확인했습니다.</span>
+                    </label>
+                    <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="알림 품질 초안 검토" data-ut-body="개선안 초안을 채팅에서 검토합니다. 실제 규칙 변경·큐 등록·알림 전송은 수행하지 않습니다.">개선안 초안 채팅 검토</button>
+                  </div>
                 </form>
               </aside>
             </section>

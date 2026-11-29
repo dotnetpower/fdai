@@ -1,8 +1,15 @@
+    let summaryProbeSeq = 0;
+    let summaryAbortCtrl = null;
     async function probeSummaryForBadges() {
       const live = window.fdaiV4Live;
       if (!live || !isLiveDataMode()) return;
-      const res = await live.fetchJson("/api/v4/operations/summary");
-      if (!isLiveDataMode()) return;
+      if (summaryAbortCtrl) {
+        try { summaryAbortCtrl.abort(); } catch (_e) {}
+      }
+      summaryAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      const mySeq = ++summaryProbeSeq;
+      const res = await live.fetchJson("/api/v4/operations/summary", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
+      if (mySeq !== summaryProbeSeq || !isLiveDataMode() || (res && res.aborted)) return;
       if (res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_status === "partial")) {
         hydrateSummaryBadges(res.data.data);
       } else {
@@ -84,10 +91,12 @@
       if (!panel) return;
       const filters = opsQueryFilters.get(panelId) || {};
       const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
+      const activeAllFilterCount = ["severity", "status", "scope", "q"].filter((k) => Boolean((filters[k] || "").trim())).length;
       const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
+      const isCollapsedDetails = panelId === "alert-quality";
       let bar = panel.querySelector("[data-ops-query-filters]");
       if (!bar) {
-        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : "ops-inline-bar", style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
+        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : (isCollapsedDetails ? "cs-filter-collapse-body" : "ops-inline-bar"), style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
           attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
         const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
           "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
@@ -129,8 +138,24 @@
           }, toggleLabel, toggleChevron);
           const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
           host.appendChild(foldWrap);
+        } else if (isCollapsedDetails) {
+          const summaryEl = domEl("summary", { attrs: { "data-ops-filter-collapse-summary": "" }, text: activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾" });
+          const detailsEl = domEl("details", { className: "cs-filter-collapse", attrs: { "data-ops-filter-collapse": "" } }, summaryEl, bar);
+          detailsEl.open = activeAllFilterCount > 0;
+          const collapseHost = document.getElementById("aqFilterCollapseHost") || host;
+          collapseHost.replaceChildren(detailsEl);
         } else {
           host.prepend(bar);
+        }
+      }
+      if (isCollapsedDetails) {
+        const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
+        const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
+        if (summaryEl) {
+          summaryEl.textContent = activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾";
+        }
+        if (detailsEl && activeAllFilterCount > 0 && !detailsEl.open) {
+          detailsEl.open = true;
         }
       }
       if (isInboxWorkbench) {
@@ -580,7 +605,9 @@
         clearPanelForLive(panelId, "미측정 (0 대체 금지)");
         return;
       }
-      const d = envelope.data;
+      const d = (panelId === "change-requests" || panelId === "change-calendar")
+        ? (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope)
+        : envelope.data;
       if (!d || typeof d !== "object") {
         hydratedPanels.delete(panelId);
         clearPanelForLive(panelId, "수집된 데이터 없음 (미측정)");
@@ -673,7 +700,14 @@
         badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
       }
       if (detail) detail.textContent = detailText;
-      if (ep) ep.textContent = endpoint;
+      if (ep) {
+        ep.textContent = endpoint;
+        ep.hidden = true;
+      }
+      if (badge && endpoint) {
+        badge.setAttribute("data-ut-title", "데이터 연결 상태");
+        badge.setAttribute("data-ut-meta", endpoint);
+      }
       const showRecovery = stateLabel === "error" || stateLabel === "not-measured";
       if (retryBtn) retryBtn.hidden = !showRecovery;
       if (trySampleBtn) trySampleBtn.hidden = !showRecovery;
@@ -905,7 +939,13 @@
           updateLiveStreamBadge("not-measured", "실시간 스트림 연결 · 미측정 (0 대체 금지)", "neutral");
         }
       };
-      const es = live.openSse("/api/v4/operations/live/stream", handleFrame, () => {
+      let myEs = null;
+      const safeHandleFrame = (payload) => {
+        if (myEs && liveEventSource !== myEs) return;
+        handleFrame(payload);
+      };
+      const es = live.openSse("/api/v4/operations/live/stream", safeHandleFrame, () => {
+        if (myEs && liveEventSource !== myEs) return;
         sseErrorCount += 1;
         liveSseDroppedCount += 1;
         const dropEl = document.getElementById("liveDroppedFrames");
@@ -920,8 +960,10 @@
         }
       });
       if (es) {
+        myEs = es;
         liveEventSource = es;
         const parseAndHandle = (ev) => {
+          if (liveEventSource !== myEs) return;
           try {
             handleFrame(JSON.parse(ev.data));
           } catch (_e) {
@@ -1118,6 +1160,23 @@
       });
     };
     window.addEventListener("fdai:theme-change", syncOpsThemeVisuals);
+    window.addEventListener("resize", opsDebounce(syncOpsThemeVisuals, 140));
+    window.addEventListener("beforeunload", () => {
+      stopLiveSse();
+      if (opsActiveAbortCtrl) { try { opsActiveAbortCtrl.abort(); } catch (_e) {} }
+      if (summaryAbortCtrl) { try { summaryAbortCtrl.abort(); } catch (_e) {} }
+    });
+    window.addEventListener("fdai:locale-change", () => {
+      lastAqChartSig = "";
+      lastProcDagSig = "";
+      lastSchedSig = "";
+      const pid = activePanelId();
+      if (!isLiveDataMode() || hydratedPanels.has(pid)) {
+        renderOpsQueryPanel(pid);
+      }
+      syncOpsThemeVisuals();
+      window.fdaiTip?.enhance?.(document);
+    });
     if (typeof MutationObserver === "function") {
       new MutationObserver(syncOpsThemeVisuals).observe(document.documentElement, {
         attributes: true,
@@ -1129,7 +1188,6 @@
         window.setTimeout(syncOpsDataModeChange, 25);
       }
     });
-    window.addEventListener("beforeunload", stopLiveSse);
     let lastPulseKey = "";
     let lastDeltaRefreshAt = 0;
 

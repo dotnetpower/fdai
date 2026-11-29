@@ -1,6 +1,134 @@
   (function () {
     "use strict";
 
+    /* ── 0. Hoisted Cross-Module Domain State (Zero-TDZ Guarantee) ────────── */
+    const panelStates = new Map();
+    const panelSources = new Map();
+    const govPanelProbeSeq = new Map();
+    const neutralizedLivePanels = new Set();
+    let governanceSelectionSeq = 0;
+    let applyingGovernanceUrlState = false;
+    let lastPulseSigHandled = "";
+    let govPulseReceivedAt = 0;
+    let bgPrehydrateStarted = false;
+
+    const RULES_PAGE_SIZE = 20;
+    let rulesLiveOffset = 0;
+    let rulesLiveFilteredTotal = 0;
+    let rulesHasMore = false;
+    let rulesInfLoading = false;
+    let rulesReqSeq = 0;
+    const ruleDetailCache = new Map();
+    const loadedLiveFrameworks = new Set();
+    let governanceDataEpoch = 0;
+    const pendingLiveFrameworks = new Map();
+
+    let secPostureCache = null;
+    let secCvePageCache = null;
+    let secUnknownCache = null;
+    let secCveOffset = 0;
+    let secCveReqSeq = 0;
+    const SEC_CVE_LIMIT = 40;
+    let pendingSecPostureReq = null;
+
+    let liveOntologyItems = [];
+    let liveOntologyTotalRes = null;
+    let liveOntologyLinkCnt = null;
+    let liveOntologyGraphData = null;
+    let liveLineagePayload = null;
+    let liveLineageActiveTab = "transform";
+    let liveLineageSelectedId = "__all__";
+    let liveLineageTargetDetail = null;
+    let liveKgZoom = 1;
+    let liveKgSelectedId = null;
+    let liveOntologySelectedNodeId = null;
+    let liveSchemaCenterId = "Resource";
+    const liveSchemaHistory = [];
+    let lastOntoSchemaSig = "";
+
+    const linGraphState = {
+      mode: "full",
+      cache: new Map(),
+      data: null,
+      nodes: [],
+      edges: [],
+      outAdj: [],
+      inAdj: [],
+      childrenByParent: new Map(),
+      types: [],
+      edgeKinds: [],
+      camX: 0.5,
+      camY: 0.5,
+      zoom: 1.0,
+      animRaf: 0,
+      selectedIdx: -1,
+      hoveredIdx: -1,
+      highlightNodes: new Set(),
+      highlightEdges: new Set(),
+      searchMatches: new Set(),
+      showAncestors: true,
+      showDescendants: true,
+      backend: "uninitialized",
+      gl: null,
+      glNodeProg: null,
+      glEdgeProg: null,
+      glNodeBuf: null,
+      glEdgeBuf: null,
+      ctx2d: null,
+      rafPending: false,
+      dragging: false,
+      dragMoved: false,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragCamX: 0.5,
+      dragCamY: 0.5,
+      dragW: 960,
+      dragH: 580,
+      layoutCacheKey: "",
+      layoutCardIndices: [],
+      lastRenderMs: 0,
+      wheelToastTimer: 0,
+      wired: false,
+      reqSeq: 0
+    };
+
+    let archLastContainers = [];
+    let blastTargetSeq = 0;
+    let ontoSearchSeq = 0;
+    let linTargetSeq = 0;
+    let docCausalSeq = 0;
+    let docUploadSeq = 0;
+    let govShieldLiveCache = null;
+    let govShieldLiveInflight = false;
+    let polishingGovShield = false;
+
+    let activeDocStatusFilter = "all";
+    let docEditorState = {
+      open: false,
+      docId: null,
+      forkedFrom: null,
+      mdMode: false,
+      blocks: [],
+      slashIdx: -1,
+      slashQuery: "",
+      slashSelected: 0,
+      dragSrcIdx: -1
+    };
+    let docUploadAnalysis = null;
+    let docUploadTargetId = null;
+    const DOC_BLOCK_TYPES = [
+      { key: "heading1", label: "제목 1 (H1)", hint: "/h1" },
+      { key: "heading2", label: "제목 2 (H2)", hint: "/h2" },
+      { key: "heading3", label: "제목 3 (H3)", hint: "/h3" },
+      { key: "paragraph", label: "본문 문단", hint: "/p" },
+      { key: "bullet", label: "글머리 목록", hint: "/list" },
+      { key: "todo", label: "체크리스트", hint: "/todo" },
+      { key: "callout", label: "콜아웃 메모", hint: "/callout" },
+      { key: "code", label: "코드 (YAML/Rego)", hint: "/code" },
+      { key: "causal_rule", label: "인과 규칙 (A → B)", hint: "/causal" },
+      { key: "divider", label: "구분선", hint: "/hr" }
+    ];
+
     function escapeHtml(value) {
       return String(value == null ? "" : value)
         .replace(/&/g, "&amp;")
@@ -70,6 +198,15 @@
       "azure-resource": "Azure 리소스",
       "azure.resource": "Azure 리소스",
       "resourcetype": "리소스 유형",
+      "current resourcetype": "전체 리소스",
+      "current-resourcetype": "전체 리소스",
+      "current_resourcetype": "전체 리소스",
+      "current.resourcetype": "전체 리소스",
+      "-current--resourcetype--": "전체 리소스",
+      "all-resources": "전체 리소스",
+      "azure.subscription-graph": "전체 리소스",
+      "azure.subscription": "Azure 구독",
+      "subscriptions": "Azure 구독",
       "frameworkcontrol": "프레임워크 통제",
       "actiontype": "자동화 조치 유형",
       "benchmarkvalidation": "벤치마크 검증",
@@ -77,8 +214,35 @@
       "policyartifact": "정책 아티팩트",
       "ruleobjectivebinding": "규칙-목표 연결",
       "controlobjective": "통제 목표",
-      "authorization.role-assignment": "RBAC 역할 할당",
-      "role-assignment": "RBAC 역할 할당",
+      "authorization.role-assignment": "역할 할당 (RBAC)",
+      "authorization.roleassignments": "역할 할당 (RBAC)",
+      "microsoft.authorization/roleassignments": "역할 할당 (RBAC)",
+      "role-assignment": "역할 할당 (RBAC)",
+      "role-assignments": "역할 할당 (RBAC)",
+      "role_assignment": "역할 할당 (RBAC)",
+      "role_assignments": "역할 할당 (RBAC)",
+      "role assignment": "역할 할당 (RBAC)",
+      "role assignments": "역할 할당 (RBAC)",
+      "roleassignment": "역할 할당 (RBAC)",
+      "roleassignments": "역할 할당 (RBAC)",
+      "outboundtraffic": "아웃바운드 트래픽",
+      "outbound-traffic": "아웃바운드 트래픽",
+      "outbound_traffic": "아웃바운드 트래픽",
+      "outbound traffic": "아웃바운드 트래픽",
+      "network.outboundtraffic": "아웃바운드 트래픽",
+      "licenses": "라이선스",
+      "license": "라이선스",
+      "azure.licenses": "라이선스",
+      "billing.licenses": "라이선스",
+      "accounts": "계정",
+      "account": "계정",
+      "azure.accounts": "계정",
+      "storageaccounts": "스토리지 계정",
+      "storage-accounts": "스토리지 계정",
+      "storage accounts": "스토리지 계정",
+      "secret-store": "키 볼트 (Key Vault)",
+      "secret_store": "키 볼트 (Key Vault)",
+      "secretstore": "키 볼트 (Key Vault)",
       "anomaly-alert-rule": "이상 탐지 알림 규칙",
       "api-gateway": "API 게이트웨이",
       "cache": "캐시 서비스",
@@ -114,8 +278,10 @@
       "kubernetes-cluster.diagnostic-settings-required": "AKS 진단 설정 필수",
       "kubernetes-cluster.network-policy": "AKS 네트워크 정책",
       "kubernetes-cluster.private-cluster": "AKS 프라이빗 클러스터",
+      "kubernetes.cluster.private-cluster": "AKS 프라이빗 클러스터",
       "kubernetes-cluster.rbac-enabled": "AKS RBAC 활성화",
       "kubernetes-node-pool.multi-zone": "AKS 노드 풀 다중 영역",
+      "object-storage.private-endpoint.required": "스토리지 프라이빗 엔드포인트 필수",
       "llm-endpoint.t2-proposer-unavailable": "AI 엔드포인트 가용성 점검",
       "managed-identity.role-assignment.no-privileged-subscription-scope": "관리 ID 구독 상위 권한 차단",
       "managed-identity.role-assignment.no-wildcard-action": "관리 ID 와일드카드 권한 차단",
@@ -139,6 +305,11 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 규칙";
       const low = s.toLowerCase();
+      if (low === "*.rego" || low.endsWith("/*.rego")) return "전체 정책 규칙 (OPA Rego)";
+      if (low.startsWith("policies/") && low.endsWith(".rego")) {
+        const stem = s.split("/").pop().replace(/\.rego$/i, "").replace(/[-_.]+/g, " ");
+        return `OPA 정책 규칙 · ${stem}`;
+      }
       if (RULE_KEY_KO[low]) return RULE_KEY_KO[low];
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
         const fromShared = window.fdaiV4Humanize.ruleId(s);
@@ -245,6 +416,9 @@
     };
 
     function isGovEnglishLocale() {
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function") {
+        return Boolean(window.fdaiV4I18n.isEn());
+      }
       const prefLang = window.fdaiV4Prefs?.get?.()?.lang;
       if (prefLang === "en" || prefLang === "ko") return prefLang === "en";
       const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
@@ -255,11 +429,33 @@
       const s = String(raw || "").trim();
       if (!s) return "관측 리소스";
       const low = s.toLowerCase();
+      if (low === "*.rego" || low.endsWith("/*.rego")) return "전체 정책 규칙 (OPA Rego)";
+      if (low.startsWith("policies/") && low.endsWith(".rego")) {
+        const stem = s.split("/").pop().replace(/\.rego$/i, "").replace(/[-_.]+/g, " ");
+        return `OPA 정책 규칙 · ${stem}`;
+      }
+      if (low === "kubernetes.cluster.private-cluster" || low === "kubernetes-cluster.private-cluster") {
+        return "AKS 프라이빗 클러스터";
+      }
+      if (low === "object-storage.private-endpoint.required") {
+        return "스토리지 프라이빗 엔드포인트 필수";
+      }
       if (EXTRA_RESOURCE_TYPE_KO[low]) return EXTRA_RESOURCE_TYPE_KO[low];
+      const norm = low.replace(/^[-_.\s]+|[-_.\s]+$/g, "").replace(/[-_.\s]+/g, " ");
+      if (EXTRA_RESOURCE_TYPE_KO[norm]) return EXTRA_RESOURCE_TYPE_KO[norm];
+      const compact = norm.replace(/\s+/g, "");
+      if (EXTRA_RESOURCE_TYPE_KO[compact]) return EXTRA_RESOURCE_TYPE_KO[compact];
+      if (norm.includes("current resourcetype")) return "전체 리소스";
+      if (compact.includes("roleassignment")) return "역할 할당 (RBAC)";
+      if (compact.includes("outboundtraffic")) return "아웃바운드 트래픽";
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
         const res = window.fdaiV4Humanize.resourceType(s);
         const resLow = String(res || "").trim().toLowerCase();
         if (EXTRA_RESOURCE_TYPE_KO[resLow]) return EXTRA_RESOURCE_TYPE_KO[resLow];
+        const resNorm = resLow.replace(/^[-_.\s]+|[-_.\s]+$/g, "").replace(/[-_.\s]+/g, " ");
+        if (EXTRA_RESOURCE_TYPE_KO[resNorm]) return EXTRA_RESOURCE_TYPE_KO[resNorm];
+        const resCompact = resNorm.replace(/\s+/g, "");
+        if (EXTRA_RESOURCE_TYPE_KO[resCompact]) return EXTRA_RESOURCE_TYPE_KO[resCompact];
         return res;
       }
       return s;
@@ -270,9 +466,23 @@
       if (!s) return "운영 이벤트";
       const low = s.toLowerCase();
       if (low === "measurement.control_loop.v1") return "자율 제어 루프 측정";
+      if (low === "control_loop.t0_evaluate") return "T0 OPA 정책 규칙 평가";
       if (low === "control_loop.t1_evaluate") return "T1 정책·온톨로지 평가";
       if (low === "control_loop.abstain") return "근거 부족 안전 보류";
       if (low === "control_loop.compliant") return "정책 기준 준수 확인";
+      if (low === "analyzer.finding.detected") return "정책·이상 항목 탐지";
+      if (low === "inventory.observer.sync") return "인벤토리 동기화";
+      if (low === "observation-campaign.source-transition") return "관측 캠페인 상태 전이";
+      if (low.startsWith("observation_campaign.") || low.startsWith("observation-campaign.")) return "정기 관측 캠페인";
+      if (low === "risk_gate.unified") return "통합 위험 게이트 평가";
+      if (low === "rca.hypothesis") return "원인 분석 가설 도출";
+      if (low === "process.created") return "워크플로 실행 시작";
+      if (low === "process.completed") return "워크플로 실행 완료";
+      if (low === "process.failed") return "워크플로 실행 실패";
+      if (low === "process.waiting") return "승인 또는 후속 응답 대기";
+      if (low === "step.started") return "실행 단계 시작";
+      if (low === "step.completed") return "실행 단계 완료";
+      if (low === "step.waiting") return "승인 또는 후속 응답 대기";
       if (low === "no_neighbour_found") return "연결된 이웃 리소스 없음 · 안전 보류";
       if (low === "governance.grant-exemption") return "거버넌스 예외 승인";
       if (low === "remediate.right-size-role") return "최소 권한 역할 조정";
@@ -326,13 +536,64 @@
       return s;
     }
 
+    const PANTHEON_ACTOR_KO = {
+      odin: "Odin (오케스트레이터)",
+      huginn: "Huginn (인벤토리·변경 관측)",
+      muninn: "Muninn (지식·이력 기억)",
+      heimdall: "Heimdall (실시간 감지·모니터링)",
+      mimir: "Mimir (원인 분석·추론)",
+      forseti: "Forseti (위험·정책 판단)",
+      var: "Var (승인·HIL 게이트)",
+      thor: "Thor (안전 조치 실행)",
+      vidar: "Vidar (독립 효과 검증)",
+      saga: "Saga (감사·증적 기록)",
+      tyr: "Tyr (보안·권한 경계)",
+      frigg: "Frigg (비용·용량 거버넌스)",
+      bragi: "Bragi (대화·브리핑 서술)",
+      freyja: "Freyja (SLO·신뢰성 관리)",
+      loki: "Loki (카오스·복원력 검증)"
+    };
+
     function hActor(raw) {
       const s = String(raw || "").trim();
       if (!s) return "FDAI 시스템";
       const low = s.toLowerCase();
       if (low === "system" || low === "system-policy") return "FDAI 시스템 정책";
       if (low === "fdai.delivery.inventory_delta") return "인벤토리 변경 수집기 (Huginn)";
-      if (low === "fdai.core.control_loop") return "자율 제어 루프";
+      if (low === "fdai.core.control_loop" || low === "system:control-loop" || low === "control-loop") return "자율 제어 루프";
+      if (PANTHEON_ACTOR_KO[low]) return PANTHEON_ACTOR_KO[low];
+
+      const pantheonPrefixMatch = low.match(/^fdai\.pantheon\.([a-z0-9_-]+)/);
+      if (pantheonPrefixMatch && PANTHEON_ACTOR_KO[pantheonPrefixMatch[1]]) {
+        return PANTHEON_ACTOR_KO[pantheonPrefixMatch[1]];
+      }
+      const tokens = low.split(/[^a-z0-9]+/).filter(Boolean);
+      const tokenSet = new Set(tokens);
+      for (const agentKey of Object.keys(PANTHEON_ACTOR_KO)) {
+        if (agentKey === "var") {
+          if (tokenSet.has("var") && (tokenSet.has("pantheon") || tokenSet.has("fdai") || tokenSet.has("agent") || tokenSet.has("hil"))) {
+            return PANTHEON_ACTOR_KO.var;
+          }
+          continue;
+        }
+        if (tokenSet.has(agentKey)) return PANTHEON_ACTOR_KO[agentKey];
+      }
+      if (low.startsWith("fdai.delivery.") || (tokenSet.has("fdai") && tokenSet.has("delivery"))) {
+        if (tokenSet.has("inventory") || tokenSet.has("arg") || tokenSet.has("resourcegraph")) return "인벤토리 수집기 (Azure)";
+        if (tokenSet.has("monitor") || tokenSet.has("metrics") || tokenSet.has("telemetry")) return "메트릭 수집기 (Azure Monitor)";
+        if (tokenSet.has("kubernetes") || tokenSet.has("aks") || tokenSet.has("k8s")) return "쿠버네티스 수집기 (AKS)";
+        if (tokenSet.has("cost") || tokenSet.has("finops") || tokenSet.has("billing")) return "비용 수집기 (FinOps)";
+        if (tokenSet.has("security") || tokenSet.has("defender") || tokenSet.has("trivy") || tokenSet.has("codeql") || tokenSet.has("sast")) return "보안 스캔 수집기";
+        if (tokenSet.has("activity") || tokenSet.has("audit") || tokenSet.has("log") || tokenSet.has("logs")) return "활동·감사 로그 수집기";
+        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
+        return "외부 관측 수집기 (Delivery)";
+      }
+      if (low.startsWith("fdai.core.") || low === "fdai.operator") {
+        if (tokenSet.has("hil")) return PANTHEON_ACTOR_KO.var;
+        if (tokenSet.has("rca")) return PANTHEON_ACTOR_KO.mimir;
+        if (tokenSet.has("operator")) return "운영자 서비스";
+        return PANTHEON_ACTOR_KO.odin;
+      }
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
         return window.fdaiV4Humanize.actor(s);
       }

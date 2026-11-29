@@ -58,20 +58,24 @@
       return true;
     }
 
-    // R055: Prevent drawer trigger when user is editing controls, clicking disclosures/toolbars, or dragging text
+    // R055: Open floating detail drawer ONLY on genuine inspectable .sl-selectable rows/cards (never ordinary form rows)
     document.addEventListener("click", (ev) => {
       if (window.getSelection && window.getSelection().toString().trim().length > 0) return;
-      const interactive = ev.target?.closest?.("button, a, input, select, textarea, label, summary, [role='switch'], .seg-group, .sl-inline-confirm, .disc-body, .toolbar-inline, pre, code");
-      if (interactive) return;
-      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] [data-sl-item-id]");
+      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl) return;
+      const interactive = ev.target?.closest?.("button, a, input, select, textarea, label, summary, [role='switch'], .seg-group, .sl-inline-confirm, .toolbar-inline, pre, .cs-code-block, .sl-url-code");
+      if (interactive && itemEl.contains(interactive)) return;
+      // Only block .disc-body when it is nested INSIDE the selectable item (e.g., collector error details),
+      // never when the selectable rows themselves live inside a <details><div class="disc-body"> (e.g., diagnostics 6-service table, IAM human-role table).
+      const discBody = ev.target?.closest?.(".disc-body");
+      if (discBody && itemEl.contains(discBody)) return;
       openSettingsItemDrawer(itemEl, { focus: false, push: true });
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
       const interactive = ev.target?.closest?.("button, a, input, select, textarea, label, summary, [role='switch'], .seg-group, .sl-inline-confirm");
       if (interactive) return;
-      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] [data-sl-item-id]");
+      const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl || ev.target !== itemEl) return;
       ev.preventDefault();
       openSettingsItemDrawer(itemEl, { focus: false, push: true });
@@ -139,9 +143,16 @@
         target = document.querySelector('.panel-view[data-panel-id="settings-general"]') || views[0];
       }
       const resolvedId = target.getAttribute("data-panel-id") || "settings-general";
-      const title = target.getAttribute("data-panel-title") || "설정";
-      const summary = target.getAttribute("data-panel-summary") || "";
+      const metaKo = getPanelMetaKo(resolvedId, target);
+      const title = metaKo.title;
+      const summary = metaKo.summary;
       views.forEach((v) => { v.hidden = v !== target; });
+      document.querySelectorAll("#slUnifiedNav [data-sl-nav], .settings-nav [data-sl-nav]").forEach((nb) => {
+        const on = nb.getAttribute("data-sl-nav") === resolvedId;
+        nb.classList.toggle("is-active", on);
+        if (on) nb.setAttribute("aria-current", "page");
+        else nb.removeAttribute("aria-current");
+      });
       const titleEl = document.getElementById("activePanelTitle");
       const subEl = document.getElementById("activePanelSubtitle");
       const badgeEl = document.getElementById("chatCtxBadge");
@@ -166,16 +177,83 @@
       return resolvedId;
     }
 
+    const RETURN_URL_STORAGE_KEY = "fdai-last-non-settings-url";
+    function sanitizeReturnUrl(raw) {
+      if (!raw || typeof raw !== "string") return "";
+      const trimmed = raw.trim();
+      if (!trimmed) return "";
+      try {
+        const parsed = new URL(trimmed, location.origin);
+        if (parsed.origin !== location.origin) return "";
+        const p = parsed.pathname || "/";
+        if (!p.startsWith("/") || p.startsWith("//")) return "";
+        if (p === "/settings" || p.startsWith("/settings/")) return "";
+        return `${p}${parsed.search}${parsed.hash}`;
+      } catch (_e) {
+        return "";
+      }
+    }
+    function recordSettingsReturnUrl() {
+      try {
+        const qReturn = sanitizeReturnUrl(new URLSearchParams(location.search).get("return") || "");
+        if (qReturn) {
+          sessionStorage.setItem(RETURN_URL_STORAGE_KEY, qReturn);
+          return;
+        }
+        const refReturn = sanitizeReturnUrl(document.referrer || "");
+        if (refReturn) {
+          sessionStorage.setItem(RETURN_URL_STORAGE_KEY, refReturn);
+        }
+      } catch (_e) {}
+    }
+    function resolveSettingsReturnUrl() {
+      try {
+        const qReturn = sanitizeReturnUrl(new URLSearchParams(location.search).get("return") || "");
+        if (qReturn) return qReturn;
+        const stored = sanitizeReturnUrl(sessionStorage.getItem(RETURN_URL_STORAGE_KEY) || "");
+        if (stored) return stored;
+      } catch (_e) {}
+      const refReturn = sanitizeReturnUrl(document.referrer || "");
+      return refReturn || "/overview";
+    }
+
     let pendingNavTarget = null;
+    function showUnsavedPrompt(mode) {
+      const prompt = document.getElementById("slUnsavedPrompt");
+      const msgEl = document.getElementById("slUnsavedPromptMsg");
+      const goBtn = document.getElementById("slDiscardAndGoBtn");
+      const isClose = mode === "close";
+      const msgKo = isClose
+        ? "저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 설정을 닫을까요?"
+        : "저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 이동할까요?";
+      const btnKo = isClose ? "변경 취소 후 닫기" : "변경 취소 후 이동";
+      if (msgEl) msgEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msgKo) : msgKo;
+      if (goBtn) goBtn.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(btnKo) : btnKo;
+      if (prompt) {
+        prompt.hidden = false;
+        document.getElementById("slStayHereBtn")?.focus();
+      }
+    }
+    function closeSettingsView(force) {
+      if (!force && hasOpenDirtyBar()) {
+        pendingNavTarget = "__close_settings__";
+        showUnsavedPrompt("close");
+        return;
+      }
+      pendingNavTarget = null;
+      const prompt = document.getElementById("slUnsavedPrompt");
+      if (prompt) prompt.hidden = true;
+      window.location.assign(resolveSettingsReturnUrl());
+    }
     function navigateToPanel(pid, force) {
       if (!pid) return;
+      if (pid === "__close_settings__") {
+        closeSettingsView(force);
+        return;
+      }
       if (!force && pid !== getActivePanelId() && hasOpenDirtyBar()) {
         pendingNavTarget = pid;
-        const prompt = document.getElementById("slUnsavedPrompt");
-        if (prompt) {
-          prompt.hidden = false;
-          document.getElementById("slStayHereBtn")?.focus();
-        }
+        showUnsavedPrompt("navigate");
         return;
       }
       pendingNavTarget = null;
@@ -197,16 +275,6 @@
       const normalizingRoot = location.pathname.replace(/\/+$/, "") === "/settings";
       normalizeSettingsPanelUrl(resolved, normalizingRoot, normalizingRoot || resolved === prevPid);
     }
-
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") {
-        const prompt = document.getElementById("slUnsavedPrompt");
-        if (prompt && !prompt.hidden) {
-          pendingNavTarget = null;
-          prompt.hidden = true;
-        }
-      }
-    });
 
     // Intercept lab switches in capture phase before shared shell listeners run.
     document.addEventListener("click", (e) => {
@@ -263,36 +331,55 @@
       const currentPid = getActivePanelId();
       const wasSame = Boolean(targetPid && targetPid === currentPid);
       navigateToPanel(targetPid, false);
-      if (targetPid && SETTINGS_IDS.has(targetPid)) {
+      if (targetPid && SETTINGS_IDS.has(targetPid) && wasSame) {
         const activePanel = document.querySelector(`.panel-view[data-panel-id="${targetPid}"]`);
-        const panelTitle = activePanel?.getAttribute("data-panel-title") || btn.textContent?.trim() || "설정";
-        activePanel?.querySelectorAll("[data-sl-nav]").forEach((nb) => {
-          const on = nb.getAttribute("data-sl-nav") === targetPid;
-          nb.classList.toggle("is-active", on);
-          if (on) nb.setAttribute("aria-current", "page");
-          else nb.removeAttribute("aria-current");
-        });
-        const hint = document.getElementById("slScopeHint");
-        if (hint) {
-          hint.textContent = `활성 설정: ${panelTitle} · 최근 갱신 ${nowTime()}`;
+        const panelTitle = getPanelMetaKo(targetPid, activePanel).title;
+        if (targetPid === "settings-models") syncT2PairStatus();
+        if (typeof hydratePanelById === "function") {
+          hydratePanelById(targetPid, { force: true }).catch(() => {});
         }
-        if (wasSame) {
-          if (targetPid === "settings-models") syncT2PairStatus();
-          if (typeof hydratePanelById === "function") {
-            hydratePanelById(targetPid, { force: true }).catch(() => {});
-          }
-          toast(`${panelTitle} 탭 활성 · 실측 데이터 최신화 (${nowTime()})`);
-        }
+        toast(`${panelTitle} 탭 활성 · 실측 데이터 최신화 (${nowTime()})`);
       }
     });
 
-    document.getElementById("slOpenOverlayBtn")?.addEventListener("click", (ev) => {
-      // R051: Close any open item drawer first so overlay and drawer scrims never collide
-      closeOpenFloatDrawerSilently();
-      callSettingsApi("/api/v4/settings/overlay", "GET").catch(() => {});
-      if (typeof window.fdaiOpenSettingsOverlay === "function") {
-        window.fdaiOpenSettingsOverlay(getActivePanelId(), ev.currentTarget);
+    // Unified sidebar category filter
+    const navFilterInput = document.getElementById("slNavFilterInput");
+    function filterSettingsNav() {
+      const nav = document.getElementById("slUnifiedNav");
+      if (!nav) return;
+      const q = (navFilterInput?.value || "").trim().toLowerCase();
+      const btns = Array.from(nav.querySelectorAll("[data-sl-nav]"));
+      const visibleGroups = new Set();
+      let visCount = 0;
+      btns.forEach((btn) => {
+        const text = `${btn.textContent || ""} ${btn.getAttribute("data-sl-keywords") || ""}`.toLowerCase();
+        const show = !q || text.includes(q);
+        btn.hidden = !show;
+        if (show) {
+          visCount += 1;
+          const grp = btn.getAttribute("data-sl-nav-group");
+          if (grp) visibleGroups.add(grp);
+        }
+      });
+      nav.querySelectorAll(".settings-nav-section-lbl[data-sl-nav-group]").forEach((lbl) => {
+        lbl.hidden = Boolean(q) && !visibleGroups.has(lbl.getAttribute("data-sl-nav-group"));
+      });
+      const emptyEl = document.getElementById("slNavFilterEmpty");
+      if (emptyEl) emptyEl.hidden = visCount > 0;
+    }
+    navFilterInput?.addEventListener("input", filterSettingsNav);
+    navFilterInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && navFilterInput.value) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        navFilterInput.value = "";
+        filterSettingsNav();
       }
+    });
+
+    document.getElementById("slCloseSettingsBtn")?.addEventListener("click", () => {
+      closeOpenFloatDrawerSilently();
+      closeSettingsView(false);
     });
 
     // Coalesce burst attribute mutations (8 panels toggling hidden simultaneously) into 1 rAF frame
@@ -454,20 +541,62 @@
           }
           if (ctrl.id === "slRuntimeJson") {
             const st = document.getElementById("slJsonStatus");
+            let jsonErrMsg = "";
             try {
-              const parsed = JSON.parse(ctrl.value);
-              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("object only");
+              const rawText = String(ctrl.value || "");
+              if (new TextEncoder().encode(rawText).length > 4096) {
+                jsonErrMsg = "정책 JSON 크기는 4096바이트를 초과할 수 없습니다.";
+              } else {
+                const parsed = JSON.parse(rawText);
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                  jsonErrMsg = "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.";
+                } else {
+                  let keysSeen = 0;
+                  const walkPolicy = (v, depth) => {
+                    if (depth > 4) return "정책 JSON 중첩 깊이는 최대 4단계까지 허용됩니다.";
+                    if (Array.isArray(v)) {
+                      if (v.length > 32) return "정책 JSON 배열 항목은 최대 32개까지 허용됩니다.";
+                      for (const item of v) {
+                        const err = walkPolicy(item, depth + 1);
+                        if (err) return err;
+                      }
+                    } else if (v && typeof v === "object") {
+                      for (const k of Object.keys(v)) {
+                        keysSeen += 1;
+                        if (keysSeen > 32) return "정책 JSON 키 개수는 최대 32개까지 허용됩니다.";
+                        if (k === "__proto__" || k === "constructor" || k === "prototype") {
+                          return "허용되지 않는 예약 키(__proto__/constructor/prototype)가 포함되어 있습니다.";
+                        }
+                        if (/[\x00-\x1F\x7F]/.test(k)) return "정책 JSON 키에 제어 문자가 포함되어 있습니다.";
+                        const err = walkPolicy(v[k], depth + 1);
+                        if (err) return err;
+                      }
+                    } else if (typeof v === "string" && (v.length > 256 || /[\x00-\x1F\x7F]/.test(v))) {
+                      return "정책 JSON 문자열 값이 너무 길거나 제어 문자가 포함되어 있습니다.";
+                    }
+                    return "";
+                  };
+                  jsonErrMsg = walkPolicy(parsed, 0);
+                }
+              }
+            } catch (_err) {
+              jsonErrMsg = "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.";
+            }
+            const jsonOk = !jsonErrMsg;
+            ctrl.setAttribute("aria-invalid", String(!jsonOk));
+            ctrl.classList.toggle("sl-input-invalid", !jsonOk);
+            if (jsonOk) {
               if (st) {
                 st.classList.remove("sl-hint-err");
                 st.textContent = "JSON 구문 유효 · 정적 안전 규칙 검증 통과";
               }
-            } catch (_err) {
+            } else {
               invalid = true;
               const disc = document.getElementById("slRuntimeJsonDisclosure");
               if (disc) disc.open = true;
               if (st) {
                 st.classList.add("sl-hint-err");
-                st.textContent = "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.";
+                st.textContent = jsonErrMsg;
               }
             }
           }
@@ -595,10 +724,11 @@
 
     function setPanelAutoSaveStatus(panel, tone, text) {
       if (!panel) return;
-      const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(text)
-        : text;
       panel.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
+        el.dataset.slStatusKo = String(text ?? "");
+        const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+          ? window.fdaiV4I18n.t(text)
+          : text;
         el.textContent = out;
         el.classList.toggle("sl-hint-err", tone === "error" || tone === "warn");
         el.style.color = tone === "saved" ? "var(--sig-live)" : "";
@@ -606,17 +736,44 @@
       });
     }
 
-    function commitPanelInitials(panel) {
+    function capturePanelControlSnapshot(panel) {
+      const switches = new Map();
+      const controls = new Map();
+      if (!panel) return { switches, controls };
       panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
-        sw.setAttribute("data-initial-checked", sw.getAttribute("aria-checked") || "false");
+        switches.set(sw, sw.getAttribute("aria-checked") || "false");
       });
       panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
-        if (ctrl.type === "radio") ctrl.setAttribute("data-initial-checked", String(ctrl.checked));
-        else ctrl.setAttribute("data-initial-value", String(ctrl.value));
+        controls.set(ctrl, ctrl.type === "radio" ? Boolean(ctrl.checked) : String(ctrl.value));
       });
-      const ack = document.getElementById("slRuntimeRiskAck");
-      if (ack) ack.checked = false;
-      evaluateFormPanel(panel);
+      return { switches, controls };
+    }
+
+    function commitPanelInitials(panel, sentSnapshot) {
+      if (!panel) return;
+      if (sentSnapshot) {
+        sentSnapshot.switches.forEach((checkedStr, sw) => {
+          if (panel.contains(sw)) sw.setAttribute("data-initial-checked", checkedStr);
+        });
+        sentSnapshot.controls.forEach((val, ctrl) => {
+          if (!panel.contains(ctrl)) return;
+          if (ctrl.type === "radio") ctrl.setAttribute("data-initial-checked", String(val));
+          else ctrl.setAttribute("data-initial-value", String(val));
+        });
+      } else {
+        panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
+          sw.setAttribute("data-initial-checked", sw.getAttribute("aria-checked") || "false");
+        });
+        panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
+          if (ctrl.type === "radio") ctrl.setAttribute("data-initial-checked", String(ctrl.checked));
+          else ctrl.setAttribute("data-initial-value", String(ctrl.value));
+        });
+      }
+      const postEval = evaluateFormPanel(panel);
+      if (panel.getAttribute("data-sl-form-panel") === "settings-runtime" && postEval.dirtyCount === 0) {
+        const ack = document.getElementById("slRuntimeRiskAck");
+        if (ack) ack.checked = false;
+      }
     }
 
     // Immediate browser-scope preference persistence (`window.fdaiV4Prefs`)
@@ -705,6 +862,17 @@
       if (globalBtn) globalBtn.setAttribute("aria-pressed", String(theme === "dark"));
     }
     window.addEventListener("fdai:browser-prefs-change", applyBrowserPrefsToControls);
+    window.addEventListener("storage", (ev) => {
+      if (ev.key === THEME_STORAGE_KEY) {
+        const nextTheme = ev.newValue === "dark" ? "dark" : "light";
+        if (nextTheme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+        else document.documentElement.removeAttribute("data-theme");
+        lastSyncedTheme = null;
+        syncThemeButtonsFromDom();
+      } else if (ev.key === "fdai-console-browser-prefs") {
+        applyBrowserPrefsToControls();
+      }
+    });
     const themeAttrObserver = new MutationObserver(syncThemeButtonsFromDom);
     themeAttrObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -763,10 +931,34 @@
     function getAutoSaveMeta(panel) {
       let meta = panelAutoSaveMeta.get(panel);
       if (!meta) {
-        meta = { inFlight: false, queued: false, timer: null };
+        meta = { inFlight: false, queued: false, timer: null, queuedTimer: null, seq: 0 };
         panelAutoSaveMeta.set(panel, meta);
       }
       return meta;
+    }
+
+    function cancelPanelAutoSave(panel) {
+      if (!panel) return;
+      const meta = getAutoSaveMeta(panel);
+      if (meta.timer) {
+        window.clearTimeout(meta.timer);
+        meta.timer = null;
+      }
+      if (meta.queuedTimer) {
+        window.clearTimeout(meta.queuedTimer);
+        meta.queuedTimer = null;
+      }
+      meta.queued = false;
+      meta.seq += 1;
+    }
+
+    function isPanelSaveInFlight(panelKey) {
+      const panel = panelKey
+        ? document.querySelector(`[data-sl-form-panel="${panelKey}"]`)
+        : document.querySelector(".panel-view[data-panel-id]:not([hidden]) [data-sl-form-panel]");
+      if (!panel) return false;
+      const meta = panelAutoSaveMeta.get(panel);
+      return Boolean(meta && (meta.inFlight || meta.timer || meta.queuedTimer));
     }
 
     async function persistSettingsPanel(panel, opts = {}) {
@@ -781,12 +973,22 @@
         if (evalState.dirtyCount === 0 || evalState.invalid || evalState.riskBlocked) {
           return;
         }
-        if (!isLiveMode()) {
-          commitPanelInitials(panel);
-          setPanelAutoSaveStatus(panel, "saved", "Sample 모드 · 화면에만 적용됨");
-          return;
-        }
+      } else if (evalState.invalid || evalState.riskBlocked) {
+        toast("입력 오류 또는 읽기 전용 제한을 확인한 뒤 저장할 수 있습니다.");
+        return;
       }
+      if (!isLiveMode()) {
+        commitPanelInitials(panel);
+        setPanelAutoSaveStatus(panel, "saved", "Sample 모드 · 화면에만 적용됨");
+        if (!opts.auto) {
+          const sampleLabel = panel.getAttribute("data-sl-form-label") || "설정";
+          toast(`Sample 모드: ${sampleLabel} 변경 사항을 화면에만 반영했습니다.`);
+        }
+        return;
+      }
+      const sentSnapshot = capturePanelControlSnapshot(panel);
+      const saveSeq = ++meta.seq;
+      const modeAtStart = isLiveMode();
       meta.inFlight = true;
       meta.queued = false;
       const panelKey = panel.getAttribute("data-sl-form-panel");
@@ -811,6 +1013,7 @@
             capture_model_trace: document.getElementById("slCaptureTraceSwitch")?.getAttribute("aria-checked") === "true"
           };
           const res = await callSettingsApi("/api/v4/settings/general", "PATCH", payload);
+          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `일반 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 서버 연결을 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
@@ -819,7 +1022,7 @@
             return;
           }
           if (res.data?.persisted_upstream || res.data?.persisted) {
-            commitPanelInitials(panel);
+            commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
@@ -842,6 +1045,7 @@
             payload.t2_secondary = secondary;
           }
           const res = await callSettingsApi("/api/v4/settings/models", "PATCH", payload);
+          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `AI 모델 설정 저장 차단 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 공급자 분리를 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 차단 · 규칙 확인");
@@ -850,7 +1054,7 @@
             return;
           }
           if (res.data?.persisted) {
-            commitPanelInitials(panel);
+            commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
@@ -881,6 +1085,7 @@
           const revision = panel.getAttribute("data-runtime-revision");
           if (revision !== null) payload.revision = Number(revision);
           const res = await callSettingsApi("/api/v4/settings/runtime", "PATCH", payload);
+          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
@@ -889,7 +1094,11 @@
             return;
           }
           if (res.data?.persisted_upstream || res.data?.persisted) {
-            commitPanelInitials(panel);
+            const nextRev = res.data?.data?.revision;
+            if (Number.isSafeInteger(nextRev) && nextRev >= 0) {
+              panel.setAttribute("data-runtime-revision", String(nextRev));
+            }
+            commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
@@ -909,6 +1118,7 @@
             ocr_provider: ocrProvider
           };
           const res = await callSettingsApi("/api/v4/settings/integrations", "PATCH", payload);
+          if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `외부 연동 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값을 확인하세요."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
@@ -920,7 +1130,7 @@
             const ts = nowTime();
             panel.dataset.lastSavedAt = ts;
             panel.dataset.lastSavedEmail = emailMode === "custom" ? (payload.custom_email || "") : "";
-            commitPanelInitials(panel);
+            commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${ts}`);
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
@@ -933,9 +1143,13 @@
       } finally {
         panel.setAttribute("aria-busy", "false");
         meta.inFlight = false;
-        if (meta.queued) {
+        if (meta.queued && isLiveMode() === modeAtStart && meta.seq === saveSeq) {
           meta.queued = false;
-          window.setTimeout(() => persistSettingsPanel(panel, { auto: true }), 80);
+          if (meta.queuedTimer) window.clearTimeout(meta.queuedTimer);
+          meta.queuedTimer = window.setTimeout(() => {
+            meta.queuedTimer = null;
+            persistSettingsPanel(panel, { auto: true });
+          }, 80);
         }
       }
     }
@@ -991,6 +1205,7 @@
         }
       });
       panel.querySelector("[data-sl-reset]")?.addEventListener("click", () => {
+        cancelPanelAutoSave(panel);
         customEmailTouched = false;
         clearPanelRecoveryError(panel);
         panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
@@ -1004,9 +1219,18 @@
             ctrl.value = ctrl.getAttribute("data-initial-value") ?? "";
           }
         });
-        if (panelKey === "settings-integrations") syncCustomEmailVisibility();
-        else if (panelKey === "settings-general") syncGeneralDerived();
-        else if (panelKey === "settings-models") syncT2PairStatus();
+        if (panelKey === "settings-runtime") {
+          const ack = document.getElementById("slRuntimeRiskAck");
+          if (ack) ack.checked = false;
+        } else if (panelKey === "settings-integrations") {
+          delete panel.dataset.lastSavedAt;
+          delete panel.dataset.lastSavedEmail;
+          syncCustomEmailVisibility();
+        } else if (panelKey === "settings-general") {
+          syncGeneralDerived();
+        } else if (panelKey === "settings-models") {
+          syncT2PairStatus();
+        }
         evaluateFormPanel(panel);
         setPanelAutoSaveStatus(panel, "idle", "변경 시 자동 저장");
         toast(`${panel.getAttribute("data-sl-form-label")} 변경 사항을 원래 값으로 되돌렸습니다.`);
@@ -1044,12 +1268,10 @@
     });
 
     document.getElementById("slTzInput")?.addEventListener("input", () => {
-      const panel = document.querySelector('[data-sl-form-panel="settings-general"]');
-      if (panel) evaluateFormPanel(panel);
+      syncGeneralDerived();
     });
     document.getElementById("slBriefingHour")?.addEventListener("input", () => {
-      const panel = document.querySelector('[data-sl-form-panel="settings-general"]');
-      if (panel) evaluateFormPanel(panel);
+      syncGeneralDerived();
     });
 
     let slCollectorExpanded = false;
@@ -1137,10 +1359,25 @@
 
     const validateT2Btn = document.getElementById("slValidateT2Btn");
     validateT2Btn?.addEventListener("click", () => runWithSubmitLock(validateT2Btn, async () => {
-      const primary = document.getElementById("slT2Primary")?.value || "";
-      const secondary = document.getElementById("slT2Secondary")?.value || "";
-      const res = await callSettingsApi("/api/v4/settings/models/validate-t2", "POST", { primary, secondary });
+      const primary = (document.getElementById("slT2Primary")?.value || "").trim();
+      const secondary = (document.getElementById("slT2Secondary")?.value || "").trim();
       const statusEl = document.getElementById("slT2PairStatus");
+      if (!isLiveMode()) {
+        const pPub = primary.includes(":") ? primary.split(":")[0] : "";
+        const sPub = secondary.includes(":") ? secondary.split(":")[0] : "";
+        const ok = Boolean(pPub && sPub && pPub !== sPub);
+        if (statusEl) {
+          statusEl.classList.toggle("sl-hint-err", !ok);
+          statusEl.textContent = ok
+            ? `Sample 모드 검증 통과: ${primary} / ${secondary} · PR 초안 전용 (실행 권한 없음)`
+            : "경고: 주 추론 모델과 독립 검증 모델은 서로 다른 공급자를 선택해야 저장할 수 있습니다.";
+        }
+        toast(ok
+          ? `Sample 모드: T2 공급자 분리 검증 통과 (${primary} ≠ ${secondary})`
+          : "Sample 모드: T2 교차 검증 차단 (동일 공급자 금지)");
+        return;
+      }
+      const res = await callSettingsApi("/api/v4/settings/models/validate-t2", "POST", { primary, secondary });
       if (!res.ok) {
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
@@ -1242,7 +1479,9 @@
       const box = input.closest("[data-iam-req]");
       const cnt = box?.querySelector("[data-iam-char]");
       if (cnt) cnt.textContent = `${len} / 20자 이상`;
-      box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => { btn.disabled = len < 20; });
+      box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => {
+        btn.disabled = len < 20 || btn.hasAttribute("data-sl-action-complete");
+      });
     });
     iamInboxListEl?.addEventListener("click", (ev) => {
       const btn = ev.target?.closest?.("[data-iam-decide]");
@@ -1253,9 +1492,38 @@
         const box = btn.closest("[data-iam-req]");
         const reasonInput = box?.querySelector("[data-iam-reason]");
         const reason = (reasonInput?.value || "").trim();
-        const actorId = box?.getAttribute("data-iam-actor") || (isLiveMode() ? "" : "kim.lead@org");
+        const actorId = box?.getAttribute("data-iam-actor") || (isLiveMode() ? (currentIamActorId || "console-v4-operator") : "kim.lead@org");
         const requesterId = box?.getAttribute("data-iam-requester") || (isLiveMode() ? "" : "park.sre@org");
         const targetId = box?.getAttribute("data-iam-target") || (isLiveMode() ? "" : "sre.oncall@org");
+        if (!isLiveMode()) {
+          if (actorId && (
+            (requesterId && actorId.toLowerCase() === requesterId.toLowerCase())
+            || (targetId && actorId.toLowerCase() === targetId.toLowerCase())
+          )) {
+            toast("자가 승인 금지 불변식: 본인 요청은 승인하거나 반려할 수 없습니다.");
+            return;
+          }
+          if (reason.length < 20) {
+            toast("검토 사유는 최소 20자 이상 입력해야 합니다.");
+            return;
+          }
+          const badge = box?.querySelector("[data-iam-req-badge]");
+          if (badge) {
+            badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
+            badge.textContent = decision === "approve" ? "승인 제안 기록 (공급자 반영 별도 확인)" : "반려 결정 기록";
+          }
+          box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
+            b.setAttribute("data-sl-action-complete", "true");
+            b.disabled = true;
+          });
+          const remaining = document.querySelectorAll('#slIamInboxList [data-iam-req]:not(:has([data-sl-action-complete="true"]))').length;
+          const pend = document.getElementById("slIamPendingCount");
+          if (pend) pend.textContent = `대기 ${remaining}건`;
+          const pendSum = document.getElementById("slIamPendingSummary");
+          if (pendSum) pendSum.textContent = `대기 ${remaining}건`;
+          toast(`Sample 모드: ${reqId} ${decision === "approve" ? "승인 제안이 기록" : "반려 처리"}되었습니다.`);
+          return;
+        }
         const res = await callSettingsApi("/api/v4/settings/iam/decisions", "POST", {
           request_id: reqId,
           decision,
@@ -1282,11 +1550,66 @@
           b.setAttribute("data-sl-action-complete", "true");
           b.disabled = true;
         });
-        const pend = document.getElementById("slIamPendingCount");
-        if (pend && !isLiveMode()) pend.textContent = "대기 1건";
+        if (isLiveMode()) {
+          panelHydratedAt.delete("settings-iam");
+          await hydrateIamPanel();
+        } else {
+          const pend = document.getElementById("slIamPendingCount");
+          if (pend) pend.textContent = "대기 1건";
+        }
         toast(`${reqId} ${decision === "approve" ? "승인 제안이 기록" : "반려 처리"}되었습니다.`);
       });
     });
+
+    function isSafeSampleWebhookUrl(raw) {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed || trimmed.length > 2048 || /[\x00-\x1F\x7F]/.test(trimmed)) return false;
+      try {
+        const u = new URL(trimmed);
+        if (u.protocol !== "https:" || u.username || u.password) return false;
+        const h = (u.hostname || "").replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+        if (!h || h.includes("..") || /^\d+$/.test(h) || /^0x[0-9a-f]+$/.test(h)) return false;
+        if (h.split(".").every((seg) => /^(\d+|0x[0-9a-f]+)$/.test(seg))) {
+          if (h.split(".").some((seg) => seg.startsWith("0x") || (seg.length > 1 && seg.startsWith("0")))) return false;
+        }
+        if (
+          h === "localhost"
+          || h.endsWith(".localhost")
+          || h.endsWith(".local")
+          || h.endsWith(".internal")
+          || h.endsWith(".home.arpa")
+          || h.endsWith(".svc")
+          || h.endsWith(".lan")
+          || h.endsWith(".corp")
+          || h.endsWith(".intranet")
+        ) return false;
+        if (
+          /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|255\.255\.255\.255$)/.test(h)
+        ) return false;
+        if (h.includes(":")) {
+          if (
+            h === "::1"
+            || h === "::"
+            || /^(fe[89ab]|fe[cdef]|f[cd]|ff|64:ff9b:|2002:|2001:db8:|::ffff:)/.test(h)
+          ) return false;
+          return true;
+        }
+        return h.includes(".");
+      } catch (_e) {
+        return false;
+      }
+    }
+    function maskSampleWebhookUrl(raw) {
+      try {
+        const u = new URL(String(raw || "").trim());
+        const segs = u.pathname.split("/").filter(Boolean);
+        const tail = segs.length > 0 ? segs[segs.length - 1] : "";
+        const suffix = tail.length > 4 ? `****${tail.slice(-4)}` : "****";
+        return `${u.origin}/${segs.length > 1 ? `${segs[0]}/` : ""}${suffix}`;
+      } catch (_e) {
+        return "https://****";
+      }
+    }
 
     const webhookListEl = document.getElementById("slWebhookList");
     webhookListEl?.addEventListener("click", (ev) => {
@@ -1313,15 +1636,32 @@
         const urlId = testBtn.getAttribute("data-sl-url-target");
         const urlEl = urlId ? document.getElementById(urlId) : null;
         const testUrl = urlEl?.getAttribute("data-revealed") || urlEl?.getAttribute("data-masked") || "";
+        const res = document.getElementById("slWebhookLastResult");
+        if (!isLiveMode()) {
+          const safe = isSafeSampleWebhookUrl(testUrl);
+          if (res) {
+            res.classList.toggle("sl-hint-err", !safe);
+            res.setAttribute("data-sl-tested", "true");
+            res.textContent = safe
+              ? `최근 웹훅 테스트: ${ch} → SSRF·마스킹 경계 통과 (원격 전송 미측정) · ${maskSampleWebhookUrl(testUrl)} · ${ts} (단방향 알림 경계)`
+              : `최근 웹훅 테스트 차단 (400): ${ch} · HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다. · ${ts}`;
+          }
+          toast(safe
+            ? `Sample 모드: ${ch} 경계 점검 완료 (실제 전송 없음)`
+            : `${ch} 차단됨 (400): HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.`);
+          return;
+        }
         const apiRes = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
           channel: ch,
           webhook_url: testUrl,
           boundary: "notification_only"
         });
-        const res = document.getElementById("slWebhookLastResult");
         if (!apiRes.ok) {
           const errMsg = apiRes.data?.message || "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
-          if (res) res.textContent = `최근 웹훅 테스트 차단 (${apiRes.status}): ${ch} · ${errMsg} · ${ts}`;
+          if (res) {
+            res.classList.add("sl-hint-err");
+            res.textContent = `최근 웹훅 테스트 차단 (${apiRes.status}): ${ch} · ${errMsg} · ${ts}`;
+          }
           toast(`${ch} 차단됨 (${apiRes.status}): ${errMsg}`);
           return;
         }
@@ -1331,6 +1671,7 @@
           ? "원격 경계 검증 완료"
           : "SSRF·마스킹 경계 통과 (원격 전송 미측정)";
         if (res) {
+          res.classList.remove("sl-hint-err");
           res.setAttribute("data-sl-tested", "true");
           res.textContent = `최근 웹훅 테스트: ${ch} → ${stateLabel}${maskedLabel} · ${ts} (단방향 알림 경계)`;
         }
@@ -1346,6 +1687,10 @@
     });
     const a1TestBtn = document.getElementById("slA1TestBtn");
     a1TestBtn?.addEventListener("click", () => runWithSubmitLock(a1TestBtn, async () => {
+      if (!isLiveMode()) {
+        toast("Sample 모드: Teams A1 승인 콜백 경계 점검 완료 (실제 전송 없음)");
+        return;
+      }
       const res = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
         channel: "Microsoft Teams A1 Approval",
         boundary: "a1_approval_callback"
@@ -1360,12 +1705,40 @@
       toast(`Teams A1 승인 콜백 경계 점검 완료 (${detail})`);
     }));
     const webhookProbeBtn = document.getElementById("slWebhookProbeBtn");
+    document.getElementById("slWebhookProbeInput")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        webhookProbeBtn?.click();
+      }
+    });
     webhookProbeBtn?.addEventListener("click", () => runWithSubmitLock(webhookProbeBtn, async () => {
       const rawUrl = (document.getElementById("slWebhookProbeInput")?.value || "").trim();
       const resEl = document.getElementById("slWebhookLastResult");
       const ts = nowTime();
       if (!rawUrl) {
-        if (resEl) resEl.textContent = "점검할 HTTPS 웹훅 URL을 입력하세요.";
+        if (resEl) {
+          resEl.classList.add("sl-hint-err");
+          resEl.textContent = "점검할 HTTPS 웹훅 URL을 입력하세요.";
+        }
+        return;
+      }
+      if (!isLiveMode()) {
+        const safe = isSafeSampleWebhookUrl(rawUrl);
+        if (!safe) {
+          const errMsg = "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
+          if (resEl) {
+            resEl.classList.add("sl-hint-err");
+            resEl.textContent = `웹훅 사전 점검 차단 (400): ${errMsg} · ${ts}`;
+          }
+          toast(`웹훅 사전 점검 차단 (400): ${errMsg}`);
+          return;
+        }
+        if (resEl) {
+          resEl.classList.remove("sl-hint-err");
+          resEl.setAttribute("data-sl-tested", "true");
+          resEl.textContent = `웹훅 사전 점검 통과 · ${maskSampleWebhookUrl(rawUrl)} · ${ts} (SSRF·마스킹 경계 통과 · 실제 전송 없음)`;
+        }
+        toast("Sample 모드: 웹훅 주소 안전성 사전 점검을 통과했습니다.");
         return;
       }
       const apiRes = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
@@ -1375,12 +1748,16 @@
       });
       if (!apiRes.ok) {
         const errMsg = apiRes.data?.message || "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
-        if (resEl) resEl.textContent = `웹훅 사전 점검 차단 (${apiRes.status}): ${errMsg} · ${ts}`;
+        if (resEl) {
+          resEl.classList.add("sl-hint-err");
+          resEl.textContent = `웹훅 사전 점검 차단 (${apiRes.status}): ${errMsg} · ${ts}`;
+        }
         toast(`웹훅 사전 점검 차단 (${apiRes.status}): ${errMsg}`);
         return;
       }
       const maskedLabel = apiRes.data?.url_masked ? ` · ${apiRes.data.url_masked}` : "";
       if (resEl) {
+        resEl.classList.remove("sl-hint-err");
         resEl.setAttribute("data-sl-tested", "true");
         resEl.textContent = `웹훅 사전 점검 통과${maskedLabel} · ${ts} (SSRF·마스킹 경계 통과 · 실제 전송 없음)`;
       }

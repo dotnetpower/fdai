@@ -48,24 +48,56 @@ fn short_resource_name(raw: &str) -> String {
 
 fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'static str) {
     let low = actor.trim().to_ascii_lowercase();
-    if low == "saga" {
+    let has_tok = |name: &str| {
+        low == name
+            || low
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|seg| seg == name)
+    };
+    if has_tok("saga") || low.contains("auditor") {
         ("Saga", "운영 이력 (Saga)", "/agent-icons/saga.svg")
-    } else if low == "forseti" || low.contains("policy") {
+    } else if has_tok("forseti") || low.contains("policy") {
         ("Forseti", "정책 심의 엔진 (Forseti)", "/agent-icons/forseti.svg")
-    } else if low == "heimdall" || low.contains("measurement") || low.contains("observation") {
+    } else if has_tok("heimdall")
+        || low.contains("measurement")
+        || low.contains("observation")
+        || low.contains("azure_log_observer")
+    {
         ("Heimdall", "관측 수집기 (Heimdall)", "/agent-icons/heimdall.svg")
-    } else if low == "mimir" || low.contains(".rca") || low == "fdai.core.rca" {
+    } else if has_tok("huginn")
+        || low.contains("event_collector")
+        || low.contains("inventory_observer")
+        || low.contains("inventory_delta")
+    {
+        ("Huginn", "이벤트 수집기 (Huginn)", "/agent-icons/huginn.svg")
+    } else if has_tok("mimir")
+        || low.contains(".rca")
+        || low == "fdai.core.rca"
+        || low.contains("rule_evaluator")
+    {
         ("Mimir", "원인 분석 엔진 (Mimir)", "/agent-icons/mimir.svg")
-    } else if low == "var" || low.contains("risk") || low.contains("hil_resume") {
+    } else if has_tok("var") || low.contains("risk") || low.contains("hil_resume") {
         ("Var", "승인 워크플로 (Var)", "/agent-icons/var.svg")
-    } else if low == "thor" || low.contains("executor") {
+    } else if has_tok("thor") || low.contains("executor") {
         ("Thor", "격리 실행기 (Thor)", "/agent-icons/thor.svg")
-    } else if low == "vidar" {
+    } else if has_tok("vidar") || low.contains("effect_verif") {
         ("Vidar", "독립 효과 검증 (Vidar)", "/agent-icons/vidar.svg")
-    } else if low == "odin" || low.contains("control_loop") {
+    } else if has_tok("odin") || low.contains("control_loop") {
         ("Odin", "제어 루프 엔진 (Odin)", "/agent-icons/odin.svg")
-    } else if low.contains("handover") {
-        ("Bragi", "인수인계 관측 (Bragi)", "/agent-icons/bragi.svg")
+    } else if has_tok("bragi") || low.contains("handover") || low.contains("narrator") {
+        ("Bragi", "알림 · 내레이터 (Bragi)", "/agent-icons/bragi.svg")
+    } else if has_tok("muninn") || low.contains("ontology") {
+        ("Muninn", "온톨로지 · 메모리 (Muninn)", "/agent-icons/muninn.svg")
+    } else if has_tok("norns") || low.contains("learner") {
+        ("Norns", "학습 엔진 (Norns)", "/agent-icons/norns.svg")
+    } else if has_tok("njord") || low.contains("finops") {
+        ("Njord", "비용 거버넌스 (Njord)", "/agent-icons/njord.svg")
+    } else if has_tok("freyr") || low.contains("capacity") || low.contains("forecast") {
+        ("Freyr", "용량 · 예측 (Freyr)", "/agent-icons/freyr.svg")
+    } else if has_tok("loki") || low.contains("chaos") {
+        ("Loki", "카오스 검증 (Loki)", "/agent-icons/loki.svg")
+    } else if low.contains("console-operator") || low.contains("console-v4-operator") {
+        ("운영자", "운영자 (Console)", "/agent-icons/var.svg")
     } else {
         ("FDAI 시스템", "FDAI 운영 플랫폼", "/agent-icons/saga.svg")
     }
@@ -110,7 +142,9 @@ fn humanize_target_ko(raw: &str) -> String {
         return String::from("플랫폼 시스템");
     }
     let low = trimmed.to_ascii_lowercase();
-    if low == "compute.vm.environment-tag.required" {
+    if low == "*.rego" || low.ends_with("/*.rego") {
+        String::from("전체 정책 규칙 (OPA Rego)")
+    } else if low == "compute.vm.environment-tag.required" {
         String::from("가상 머신 환경 태그 필수 정책")
     } else if low == "compute.vm-scale-set" || low.contains("vm-scale-set") || low.contains("vmss") {
         String::from("가상 머신 확장 집합 (VMSS)")
@@ -130,12 +164,34 @@ fn humanize_target_ko(raw: &str) -> String {
         String::from("애플리케이션 게이트웨이")
     } else if low == "network.firewall" || low == "firewall" {
         String::from("Azure 방화벽")
-    } else if low == "network.virtual-network" || low.contains("virtual-network") {
+    } else if low == "authorization.role-assignment" || low.contains("role-assignment") {
+        String::from("역할 할당 (RBAC)")
+    } else if low == "network.private-dns-zone-link" || low.contains("private-dns-zone-link") {
+        String::from("프라이빗 DNS 영역 링크")
+    } else if low == "network.private-dns-zone-group" || low.contains("private-dns-zone-group") {
+        String::from("프라이빗 DNS 영역 그룹")
+    } else if low == "network.private-dns-zone" || low.contains("private-dns-zone") {
+        String::from("프라이빗 DNS 영역")
+    } else if low == "network.virtual-network" || low == "network.vnet" || low.contains("virtual-network") {
         String::from("가상 네트워크 (VNet)")
     } else if low == "network.private-endpoint" || low.contains("private-endpoint") {
         String::from("프라이빗 엔드포인트")
-    } else if low == "network.security-group" || low.contains("security-group") {
+    } else if low == "network.security-group" || low == "network.nsg" || low.contains("security-group") {
         String::from("네트워크 보안 그룹 (NSG)")
+    } else if low == "network.subnet" {
+        String::from("서브넷")
+    } else if low == "network.public-ip" || low.contains("public-ip") {
+        String::from("공용 IP")
+    } else if low == "network.nat-gateway" || low.contains("nat-gateway") {
+        String::from("NAT 게이트웨이")
+    } else if low == "resource-group" {
+        String::from("리소스 그룹")
+    } else if low == "managed-identity" || low.contains("managed-identity") {
+        String::from("관리 ID")
+    } else if low == "subscription" {
+        String::from("Azure 구독")
+    } else if low == "observability.network-monitor" || low.contains("network-monitor") {
+        String::from("네트워크 워처")
     } else if low == "disk" || low == "storage.disk" || low.ends_with(".disk") {
         String::from("관리 디스크")
     } else if low.contains("postgres") {
@@ -144,11 +200,11 @@ fn humanize_target_ko(raw: &str) -> String {
         String::from("Redis 캐시")
     } else if low.contains("key-vault") || low.contains("keyvault") {
         String::from("Key Vault (키 보관소)")
-    } else if low.contains("storage-account") || low == "data-storage" {
+    } else if low == "object-storage" || low.contains("storage-account") || low == "data-storage" {
         String::from("스토리지 계정")
     } else if low.contains("service-bus") {
         String::from("Service Bus 메시지 브로커")
-    } else if low.contains("log-analytics") {
+    } else if low == "log-workspace" || low.contains("log-analytics") {
         String::from("Log Analytics 작업 영역")
     } else if low.contains("openai") {
         String::from("Azure OpenAI 서비스")
@@ -172,7 +228,11 @@ fn humanize_action_ko(raw: &str) -> &'static str {
         "rca.hypothesis" => "원인 분석 가설 도출",
         "control_loop.abstain" => "근거 부족으로 조치 보류",
         "control_loop.compliant" => "정책 준수 확인 완료",
+        "control_loop.t0_evaluate" => "T0 OPA 정책 규칙 평가",
         "control_loop.t1_evaluate" => "과거 유사 사례 비교 평가",
+        "analyzer.finding.detected" => "정책·이상 항목 탐지",
+        "inventory.observer.sync" => "인벤토리 동기화",
+        "observation_campaign.inventory" | "observation_campaign.rules" => "정기 관측 캠페인",
         "remediate.tag-add" => "필수 태그 자동 추가",
         "process.created" => "워크플로 실행 시작",
         "process.completed" => "워크플로 실행 완료",
@@ -248,6 +308,10 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
         String::from("PostgreSQL 직접 쿼리 도구 접속 금지 기준")
     } else if low.contains("outbound-connector") || low.contains("private-cluster-observer") || low.contains("private_cluster_observer") {
         String::from("AKS 아웃바운드 커넥터 비공개 클러스터 관측기")
+    } else if low == "kubernetes.cluster.private-cluster" || low.contains("private-cluster") {
+        String::from("AKS 비공개 클러스터 구성 기준")
+    } else if low == "object-storage.private-endpoint.required" || low.contains("private-endpoint") {
+        String::from("스토리지 프라이빗 엔드포인트 필수 기준")
     } else if low.contains("managed-identity") {
         String::from("가상 머신 관리 ID 할당 기준")
     } else if low.contains("environment-tag") {
@@ -391,9 +455,9 @@ pub(crate) fn classify_audit_entry(
             format!("{subj}: {act_part}승인 전달 불가로 자동 차단")
         };
         let summary = if ak.starts_with("hil.timeout") {
-            format!("{target_phrase} {act_part}승인 응답이 기한 내에 수신되지 않아 실행을 안전 차단했습니다. 침묵은 권한을 부여하지 않습니다.")
+            format!("{target_phrase} {act_part}승인 응답이 기한 내에 수신되지 않아 실행을 안전 차단했습니다. 미응답 시 자동 승인되지 않습니다.")
         } else {
-            format!("{target_phrase} {act_part}승인 요청을 전달할 수 없어 실행을 안전 차단했습니다. 침묵은 권한을 부여하지 않습니다.")
+            format!("{target_phrase} {act_part}승인 요청을 전달할 수 없어 실행을 안전 차단했습니다. 담당자 승인 없이는 실행되지 않습니다.")
         };
         return (
             "approval",
@@ -477,6 +541,17 @@ pub(crate) fn classify_audit_entry(
             format!("{subj}: 정책 준수 검증 완료"),
             format!("{target_phrase} 규칙 기반 정책 평가 결과 위반 항목이 없어 정상 상태로 기록했습니다."),
             "close",
+        );
+    }
+    if ak == "control_loop.t0_evaluate" {
+        let why = if !reason_ko.is_empty() { reason_ko } else { String::from("T0 결정론 규칙 평가") };
+        return (
+            "observe",
+            "live",
+            "T0 정책 평가",
+            format!("{subj}: T0 OPA 정책 규칙 평가"),
+            format!("{target_phrase} T0 OPA 결정론 정책 규칙을 평가했습니다. ({why})"),
+            "observe",
         );
     }
     if ak == "control_loop.t1_evaluate" {
@@ -669,7 +744,21 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
         json_set_if_empty(obj, "idempotency_key", &idem_key);
     }
 
-    let (actor_label, actor_role, agent_icon) = human_actor_meta(&actor);
+    let (mut actor_label, mut actor_role, mut agent_icon) = human_actor_meta(&actor);
+    if actor_label == "FDAI 시스템" {
+        let fallback_actor = entry_nested_str(
+            obj,
+            &["owner_agent", "producer_principal", "agent", "audit_writer"],
+        );
+        if !fallback_actor.is_empty() {
+            let resolved = human_actor_meta(&fallback_actor);
+            if resolved.0 != "FDAI 시스템" {
+                actor_label = resolved.0;
+                actor_role = resolved.1;
+                agent_icon = resolved.2;
+            }
+        }
+    }
     json_set_if_empty(obj, "actor_label", actor_label);
     json_set_if_empty(obj, "actor_role", actor_role);
     json_set_if_empty(obj, "agent_icon", agent_icon);
@@ -1077,14 +1166,18 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         let aliases: &[(&[&str], &str)] = &[
             (&["odin", "제어 루프", "오케스트"], "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'"),
             (&["heimdall", "관측", "측정"], "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'"),
+            (&["huginn", "이벤트 수집"], "actor ILIKE '%huginn%' OR actor ILIKE '%event_collector%'"),
             (&["mimir", "원인 분석", "rca"], "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'"),
-            (&["saga", "운영 이력"], "actor ILIKE '%saga%' OR actor ILIKE '%audit%'"),
+            (&["saga", "운영 이력", "감사 원장"], "actor ILIKE '%saga%' OR actor ILIKE '%audit%'"),
             (&["var", "위험 평가", "승인 절차", "hil"], "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'"),
             (&["thor", "안전 실행", "실행"], "actor ILIKE '%thor%' OR actor ILIKE '%executor%'"),
             (&["vidar", "효과 검증"], "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'"),
             (&["forseti", "정책", "규칙"], "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'"),
-            (&["bragi", "대화"], "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%'"),
+            (&["bragi", "대화", "내레이터", "알림"], "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%' OR actor ILIKE '%handover%'"),
+            (&["muninn", "온톨로지", "메모리"], "actor ILIKE '%muninn%' OR actor ILIKE '%ontology%'"),
+            (&["norns", "학습"], "actor ILIKE '%norns%' OR actor ILIKE '%learner%'"),
             (&["njord", "비용"], "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'"),
+            (&["freyr", "용량", "예측"], "actor ILIKE '%freyr%' OR actor ILIKE '%capacity%' OR actor ILIKE '%forecast%'"),
             (&["loki", "카오스"], "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'"),
             (&["human", "운영자", "승인자"], "actor ILIKE '%human%' OR actor ILIKE '%operator%'"),
         ];
@@ -3684,5 +3777,761 @@ pub async fn fetch_reports(
         "retention_policies": retention_policies,
         "count": filtered.len(),
         "items": filtered
+    })
+}
+
+pub async fn fetch_reports_detailed(
+    db: &DbHandle,
+    window: Option<&str>,
+    scope: Option<&str>,
+    report_id: Option<&str>,
+) -> Value {
+    if !db.is_configured() {
+        return db.not_measured(
+            "evidence",
+            "/api/v4/evidence/reports/detailed",
+            "postgres_unconfigured",
+        );
+    }
+
+    let win = window
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("7d");
+    let sc = scope
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("all");
+    let win_iv = match win.to_ascii_lowercase().as_str() {
+        "24h" => "24 hours",
+        "30d" => "30 days",
+        "90d" => "90 days",
+        _ => "7 days",
+    };
+    let win_ko = match win.to_ascii_lowercase().as_str() {
+        "24h" => "최근 24시간",
+        "30d" => "최근 30일",
+        "90d" => "최근 90일",
+        _ => "최근 7일",
+    };
+    let is_all_scope = sc.eq_ignore_ascii_case("all");
+    let scope_res_clause = if is_all_scope {
+        String::from("object_type = 'Resource'")
+    } else {
+        let pat = quote_like_contains(sc);
+        format!("object_type = 'Resource' AND id ILIKE {pat} ESCAPE '\\'")
+    };
+    let q_win_iv = pg_quote_literal(win_iv);
+
+    let counts_sql = format!(
+        "SELECT \
+         (SELECT count(*) FROM audit_log), \
+         (SELECT count(*) FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE mode = 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
+         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+         (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'), \
+         (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+         (SELECT count(*) FROM operational_state_transition_coverage), \
+         (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
+         to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+    );
+    let inc_sql = "SELECT \
+        COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
+        COALESCE(projected_state, 'unknown'), \
+        COALESCE(projected_severity, 'medium'), \
+        COALESCE(history->0->'entry'->>'title', ''), \
+        COALESCE(canonical_opened_at, ''), \
+        COALESCE(correlation_id, '') \
+        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 25";
+    let cs_sql = "SELECT key, value::text FROM state_kv \
+        WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
+        ORDER BY updated_at DESC LIMIT 20";
+    let hil_sql = "SELECT \
+        COALESCE(value->>'rule_id', ''), \
+        COALESCE(value->>'action_type', ''), \
+        COALESCE(value->>'severity', ''), \
+        COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
+        COALESCE(value->'approval_context'->>'expires_at', '') \
+        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 40";
+    let findings_sql = "SELECT \
+        key, \
+        COALESCE(value->>'rule_id', value->'finding'->>'rule_id', ''), \
+        COALESCE(value->>'severity', value->'finding'->>'severity', ''), \
+        COALESCE(value->>'resource_ref', value->>'target_resource_ref', value->'finding'->>'resource_ref', ''), \
+        COALESCE(NULLIF(value->>'summary', ''), NULLIF(value->>'observation', ''), NULLIF(value->>'message', ''), NULLIF(value->>'title', ''), NULLIF(value->'finding'->>'summary', ''), ''), \
+        COALESCE(value->>'signal', ''), \
+        COALESCE(value->>'current_state', '') \
+        FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' ORDER BY updated_at DESC LIMIT 60";
+
+    let by_type_sql = format!(
+        "SELECT COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS rtype, \
+         count(*) AS cnt \
+         FROM ontology_resource WHERE {scope_res_clause} \
+         GROUP BY 1 ORDER BY cnt DESC LIMIT 15"
+    );
+    let by_rg_sql = format!(
+        "SELECT COALESCE(NULLIF(properties->'properties'->>'resourceGroup', ''), '(미지정)') AS rg, \
+         count(*) AS cnt \
+         FROM ontology_resource WHERE {scope_res_clause} \
+         GROUP BY 1 ORDER BY cnt DESC LIMIT 12"
+    );
+    let sample_res_sql = format!(
+        "SELECT id, \
+         COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type), \
+         COALESCE(properties->'properties'->>'resourceGroup', ''), \
+         COALESCE(properties->'properties'->>'location', properties->>'location', ''), \
+         COALESCE(properties->'properties'->>'provisioningState', properties->>'provisioning_state', ''), \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM ontology_resource WHERE {scope_res_clause} \
+         ORDER BY updated_at DESC LIMIT 30"
+    );
+    let snap_sql = "SELECT status, \
+        COALESCE(resource_count, 0), \
+        COALESCE(link_count, 0), \
+        to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+        COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+        FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
+    let cov_sql = "SELECT state_type, \
+        count(*), \
+        count(*) FILTER (WHERE complete = true) \
+        FROM operational_state_transition_coverage \
+        GROUP BY state_type ORDER BY count(*) DESC LIMIT 20";
+    let agent_sql = format!(
+        "SELECT COALESCE(actor, ''), COALESCE(mode, 'shadow'), count(*) \
+         FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval) \
+         GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 80"
+    );
+    let ret_sql = "SELECT policy_id, fact_family, purpose, archive_class, deletion_method \
+        FROM operational_retention_policy ORDER BY policy_id ASC LIMIT 50";
+
+    let ((cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity), (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res)) = tokio::join!(
+        async {
+            tokio::join!(
+                db.query_single_readonly(&counts_sql),
+                db.query_single_readonly(inc_sql),
+                db.query_single_readonly(cs_sql),
+                db.query_single_readonly(hil_sql),
+                db.query_single_readonly(findings_sql),
+                check_head_integrity(db, 25),
+            )
+        },
+        async {
+            tokio::join!(
+                db.query_single_readonly(&by_type_sql),
+                db.query_single_readonly(&by_rg_sql),
+                db.query_single_readonly(&sample_res_sql),
+                db.query_single_readonly(snap_sql),
+                db.query_single_readonly(cov_sql),
+                db.query_single_readonly(&agent_sql),
+                db.query_single_readonly(ret_sql),
+            )
+        }
+    );
+
+    let Ok(cr) = cnt_res else {
+        return db.not_measured(
+            "evidence",
+            "/api/v4/evidence/reports/detailed",
+            "postgres_unreachable",
+        );
+    };
+
+    let (
+        audit_total,
+        audit_in_window,
+        shadow_in_window,
+        enforce_in_window,
+        auto_in_window,
+        action_in_window,
+        scoped_resources,
+        ontology_total,
+        hil_pending_total,
+        active_findings_total,
+        cov_total,
+        cov_complete,
+        generated_at,
+    ) = if let Some(row) = cr.rows.first() {
+        (
+            cell_i64(row, 0).unwrap_or(0),
+            cell_i64(row, 1).unwrap_or(0),
+            cell_i64(row, 2).unwrap_or(0),
+            cell_i64(row, 3).unwrap_or(0),
+            cell_i64(row, 4).unwrap_or(0),
+            cell_i64(row, 5).unwrap_or(0),
+            cell_i64(row, 6).unwrap_or(0),
+            cell_i64(row, 7).unwrap_or(0),
+            cell_i64(row, 8).unwrap_or(0),
+            cell_i64(row, 9).unwrap_or(0),
+            cell_i64(row, 10).unwrap_or(0),
+            cell_i64(row, 11).unwrap_or(0),
+            cell_str(row, 12),
+        )
+    } else {
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, String::new())
+    };
+
+    let incidents: Vec<Value> = inc_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let sev = cell_str(r, 2);
+                    let sev_ko = humanize_severity_ko(&sev);
+                    let raw_title = cell_str(r, 3);
+                    let title_ko = humanize_incident_text_ko(&raw_title);
+                    json!({
+                        "id": cell_str(r, 0),
+                        "projected_state": cell_str(r, 1),
+                        "projected_severity": sev,
+                        "severity_ko": if sev_ko.is_empty() { "보통" } else { sev_ko },
+                        "title": if title_ko.is_empty() { raw_title } else { title_ko },
+                        "canonical_opened_at": cell_str(r, 4),
+                        "correlation_id": cell_str(r, 5),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut code_sec_ranked: Vec<(u8, Value)> = Vec::new();
+    if let Ok(qr) = cs_res {
+        for r in &qr.rows {
+            let kv_key = cell_str(r, 0);
+            let raw_fallback = kv_key
+                .strip_prefix("runtime:code-security-issues:")
+                .unwrap_or(&kv_key);
+            let repo_fallback = if let Some((name, sha)) = raw_fallback.rsplit_once(':') {
+                if sha.len() >= 16 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                    format!("{name}@{}", &sha[..7])
+                } else {
+                    raw_fallback.to_string()
+                }
+            } else {
+                raw_fallback.to_string()
+            };
+            let raw_txt = cell_str(r, 1);
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
+                let top_repo = parsed
+                    .get("repository")
+                    .or_else(|| parsed.get("repo"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| repo_fallback.clone());
+                if let Some(arr) = parsed.get("issues").and_then(Value::as_array) {
+                    for item in arr {
+                        let sev = item
+                            .get("severity")
+                            .and_then(Value::as_str)
+                            .unwrap_or("medium");
+                        let sev_low = sev.to_ascii_lowercase();
+                        let rank: u8 = match sev_low.as_str() {
+                            "critical" => 1,
+                            "high" | "error" => 2,
+                            "medium" | "moderate" | "warning" => 3,
+                            _ => 4,
+                        };
+                        let sev_ko = humanize_severity_ko(sev);
+                        let raw_repo = item
+                            .get("repository")
+                            .or_else(|| item.get("repo"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(&top_repo);
+                        let repo = if let Some((name, sha)) = raw_repo.rsplit_once(':') {
+                            if sha.len() >= 16 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                                format!("{name}@{}", &sha[..7])
+                            } else {
+                                raw_repo.to_string()
+                            }
+                        } else {
+                            raw_repo.to_string()
+                        };
+                        let advisory_first = item
+                            .get("advisory_ids")
+                            .and_then(Value::as_array)
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty());
+                        let weakness_raw = item
+                            .get("weakness_class")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let base_rule = advisory_first
+                            .or_else(|| item.get("rule_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .or_else(|| if !weakness_raw.is_empty() { Some(weakness_raw) } else { None })
+                            .or_else(|| item.get("category").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .or_else(|| item.get("cwe").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .unwrap_or("");
+                        let producer_first = item
+                            .get("producers")
+                            .and_then(Value::as_array)
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty());
+                        let rule_id = match (base_rule.is_empty(), producer_first) {
+                            (false, Some(prod)) => format!("{base_rule} · {prod}"),
+                            (false, None) => base_rule.to_string(),
+                            (true, Some(prod)) => prod.to_string(),
+                            (true, None) => String::new(),
+                        };
+                        let raw_title = item
+                            .get("title")
+                            .or_else(|| item.get("message"))
+                            .or_else(|| item.get("description"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("");
+                        let title = if !raw_title.is_empty() {
+                            raw_title.to_string()
+                        } else {
+                            let wk_ko = match weakness_raw.trim().to_ascii_lowercase().as_str() {
+                                "vulnerable_dependency" => "취약한 의존성 패키지",
+                                "misconfiguration" => "보안 설정 오류",
+                                "secret" | "hardcoded_secret" | "exposed_secret" => "민감 정보 노출",
+                                "" => "보안 취약점 항목",
+                                _ => weakness_raw,
+                            };
+                            let prio = item.get("priority").and_then(Value::as_str).unwrap_or("").trim();
+                            let due = item.get("due_days").and_then(Value::as_i64);
+                            match (!prio.is_empty(), due) {
+                                (true, Some(d)) => format!("{wk_ko} ({prio} · 기한 {d}일)"),
+                                (true, None) => format!("{wk_ko} ({prio})"),
+                                (false, Some(d)) => format!("{wk_ko} (기한 {d}일)"),
+                                (false, None) => wk_ko.to_string(),
+                            }
+                        };
+                        let file_path = item
+                            .get("file_path")
+                            .or_else(|| item.get("path"))
+                            .or_else(|| item.get("location"))
+                            .or_else(|| item.get("package"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| item.get("issue_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                            .unwrap_or("");
+                        code_sec_ranked.push((
+                            rank,
+                            json!({
+                                "repo": repo,
+                                "severity": sev,
+                                "severity_ko": if sev_ko.is_empty() { "주의" } else { sev_ko },
+                                "rule_id": rule_id,
+                                "title": title,
+                                "file_path": file_path,
+                            }),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    code_sec_ranked.sort_by_key(|(rank, _)| *rank);
+    let code_security: Vec<Value> = code_sec_ranked
+        .into_iter()
+        .take(40)
+        .map(|(_, v)| v)
+        .collect();
+
+    let hil_pending: Vec<Value> = hil_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let rid = cell_str(r, 0);
+                    let act = cell_str(r, 1);
+                    let sev = cell_str(r, 2);
+                    let target_ref = cell_str(r, 3);
+                    let exp = cell_str(r, 4);
+                    let sev_ko = humanize_severity_ko(&sev);
+                    json!({
+                        "rule_id": rid,
+                        "rule_label_ko": if rid.is_empty() { String::from("운영 거버넌스 정책") } else { humanize_rule_id_ko(&rid) },
+                        "action_type": act,
+                        "action_label_ko": if act.is_empty() { String::from("권장 조치 실행") } else { humanize_remediation_action_ko(&act) },
+                        "severity": sev,
+                        "severity_ko": if sev_ko.is_empty() { "미지정" } else { sev_ko },
+                        "target_resource_ref": short_resource_name(&target_ref),
+                        "expires_at": exp,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut findings_ranked: Vec<(u8, Value)> = find_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let kv_key = cell_str(r, 0);
+                    let rid = cell_str(r, 1);
+                    let sev = cell_str(r, 2);
+                    let rref = cell_str(r, 3);
+                    let raw_sum = cell_str(r, 4);
+                    let signal = cell_str(r, 5);
+                    let cur_state = cell_str(r, 6);
+                    let summary = if !raw_sum.trim().is_empty() {
+                        raw_sum
+                    } else if !signal.trim().is_empty() && !cur_state.trim().is_empty() {
+                        format!("{signal} · {cur_state}")
+                    } else if !signal.trim().is_empty() {
+                        signal
+                    } else {
+                        cur_state
+                    };
+                    let rank: u8 = match sev.trim().to_ascii_lowercase().as_str() {
+                        "critical" | "a4" => 1,
+                        "high" | "error" | "a3" => 2,
+                        "medium" | "moderate" | "warning" | "a2" => 3,
+                        "low" | "info" | "a1" => 4,
+                        _ => 5,
+                    };
+                    let sev_ko = humanize_severity_ko(&sev);
+                    (
+                        rank,
+                        json!({
+                            "key": kv_key,
+                            "rule_id": rid,
+                            "rule_label_ko": if rid.is_empty() { String::new() } else { humanize_rule_id_ko(&rid) },
+                            "severity": sev,
+                            "severity_ko": if sev_ko.is_empty() { "주의" } else { sev_ko },
+                            "resource_ref": short_resource_name(&rref),
+                            "summary": summary,
+                        }),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    findings_ranked.sort_by_key(|(rank, _)| *rank);
+    let analyzer_findings: Vec<Value> = findings_ranked
+        .into_iter()
+        .take(30)
+        .map(|(_, v)| v)
+        .collect();
+
+    let denom_res = if scoped_resources > 0 { scoped_resources as f64 } else { 0.0 };
+    let by_type: Vec<Value> = type_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let rtype = cell_str(r, 0);
+                    let cnt = cell_i64(r, 1).unwrap_or(0);
+                    let share_pct = if denom_res > 0.0 {
+                        ((cnt as f64 / denom_res) * 1000.0).round() / 10.0
+                    } else {
+                        0.0
+                    };
+                    json!({
+                        "type": rtype,
+                        "type_label_ko": humanize_target_ko(&rtype),
+                        "count": cnt,
+                        "share_pct": share_pct,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let by_resource_group: Vec<Value> = rg_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let rg = cell_str(r, 0);
+                    let cnt = cell_i64(r, 1).unwrap_or(0);
+                    json!({
+                        "resource_group": rg,
+                        "count": cnt,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let sample_resources: Vec<Value> = sres_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let raw_id = cell_str(r, 0);
+                    let rtype = cell_str(r, 1);
+                    json!({
+                        "id": short_resource_name(&raw_id),
+                        "type": rtype,
+                        "type_label_ko": humanize_target_ko(&rtype),
+                        "resource_group": cell_str(r, 2),
+                        "location": cell_str(r, 3),
+                        "provisioning_state": cell_str(r, 4),
+                        "updated_at": cell_str(r, 5),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let snapshot_meta: Value = snap_res
+        .ok()
+        .and_then(|qr| qr.rows.first().cloned())
+        .map(|r| {
+            json!({
+                "status": cell_str(&r, 0),
+                "resource_count": cell_i64(&r, 1).unwrap_or(0),
+                "link_count": cell_i64(&r, 2).unwrap_or(0),
+                "started_at": cell_str(&r, 3),
+                "completed_at": cell_str(&r, 4),
+            })
+        })
+        .unwrap_or(Value::Null);
+
+    let coverage_by_state: Vec<Value> = cov_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let st_type = cell_str(r, 0);
+                    let tot = cell_i64(r, 1).unwrap_or(0);
+                    let comp = cell_i64(r, 2).unwrap_or(0);
+                    let pct = if tot > 0 {
+                        ((comp as f64 / tot as f64) * 1000.0).round() / 10.0
+                    } else {
+                        0.0
+                    };
+                    json!({
+                        "state_type": st_type,
+                        "total": tot,
+                        "complete": comp,
+                        "complete_pct": pct,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut agent_agg: HashMap<&'static str, (&'static str, i64, HashMap<&'static str, i64>)> =
+        HashMap::new();
+    if let Ok(qr) = agent_res {
+        for r in &qr.rows {
+            let raw_actor = cell_str(r, 0);
+            let raw_mode = cell_str(r, 1);
+            let cnt = cell_i64(r, 2).unwrap_or(0);
+            let (label, role, _icon) = human_actor_meta(&raw_actor);
+            let m_lbl = mode_label_ko(&raw_mode);
+            let entry = agent_agg
+                .entry(label)
+                .or_insert_with(|| (role, 0, HashMap::new()));
+            entry.1 += cnt;
+            *entry.2.entry(m_lbl).or_insert(0) += cnt;
+        }
+    }
+    let mut agent_vec: Vec<(&'static str, &'static str, i64, &'static str)> = agent_agg
+        .into_iter()
+        .map(|(label, (role, total_cnt, modes))| {
+            let top_mode = modes
+                .into_iter()
+                .max_by_key(|(_, c)| *c)
+                .map(|(m, _)| m)
+                .unwrap_or("감시 전용");
+            (label, role, total_cnt, top_mode)
+        })
+        .collect();
+    agent_vec.sort_by(|a, b| b.2.cmp(&a.2));
+    let agent_activity: Vec<Value> = agent_vec
+        .into_iter()
+        .map(|(label, role, cnt, top_mode)| {
+            json!({
+                "agent": label,
+                "role_ko": role,
+                "count": cnt,
+                "primary_mode": top_mode,
+            })
+        })
+        .collect();
+
+    let retention_policies: Vec<Value> = ret_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "policy_id": cell_str(r, 0),
+                        "fact_family": cell_str(r, 1),
+                        "purpose": cell_str(r, 2),
+                        "archive_class": cell_str(r, 3),
+                        "deletion_method": cell_str(r, 4),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (integrity_status, integrity_verified, integrity_gaps_val, checked_window, integrity_summary_ko) =
+        match head_integrity {
+            Some((gaps, cw, _latest)) => {
+                let is_partial = (cw as i64) < audit_total;
+                let summary_ko = if is_partial {
+                    format!("최근 {cw}건 부분 검사 · 결손 {gaps}건")
+                } else {
+                    format!("전체 {cw}건 검사 · 결손 {gaps}건")
+                };
+                if gaps == 0 {
+                    ("verified", Value::Bool(true), Value::from(0), cw, summary_ko)
+                } else {
+                    ("tampered", Value::Bool(false), Value::from(gaps), cw, summary_ko)
+                }
+            }
+            None => (
+                "not-measured",
+                Value::Null,
+                Value::Null,
+                0,
+                String::from("미측정 (무결성 검사 미수행)"),
+            ),
+        };
+
+    let shadow_pct_str = if audit_in_window > 0 {
+        format!("{:.1}%", (shadow_in_window as f64 / audit_in_window as f64) * 100.0)
+    } else {
+        String::from("미측정")
+    };
+    let cov_pct_str = if cov_total > 0 {
+        format!(
+            "{} / {}건 ({:.1}%)",
+            fmt_ko_num(cov_complete),
+            fmt_ko_num(cov_total),
+            (cov_complete as f64 / cov_total as f64) * 100.0
+        )
+    } else {
+        String::from("미수집")
+    };
+    let link_cnt_val = snapshot_meta
+        .get("link_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
+    let fdai_principles = vec![
+        json!({
+            "id": "P1-P2",
+            "principle": "의도·온톨로지 기반 관측",
+            "status": if scoped_resources > 0 { "준수 (실측)" } else { "관측 대기" },
+            "tone": if scoped_resources > 0 { "live" } else { "neutral" },
+            "evidence": format!(
+                "연결 자산 {}개(전체 {}개) · 온톨로지 관계 {}건 · 상태 전이 커버리지 {}",
+                fmt_ko_num(scoped_resources),
+                fmt_ko_num(ontology_total),
+                fmt_ko_num(link_cnt_val),
+                cov_pct_str
+            )
+        }),
+        json!({
+            "id": "P4",
+            "principle": "결정론 우선 (T0/T1) · 비혼합",
+            "status": if audit_in_window > 0 { "준수 (실측)" } else { "미측정" },
+            "tone": if audit_in_window > 0 { "live" } else { "neutral" },
+            "evidence": format!(
+                "{win_ko} 운영 이력 {}건 중 감시 전용 {} · 활성 에이전트 {}개 계층 기록",
+                fmt_ko_num(audit_in_window),
+                shadow_pct_str,
+                agent_activity.len()
+            )
+        }),
+        json!({
+            "id": "P7",
+            "principle": "안전 자율성 · 7대 안전장치 · 승인/실행 분리",
+            "status": if hil_pending_total > 0 { "승인 경계 활성" } else { "준수 (실측)" },
+            "tone": if hil_pending_total > 0 { "human" } else { "live" },
+            "evidence": format!(
+                "담당자 승인 대기 {}건(승인 전 변경 미실행) · 승인 후 조치 {}건 · 자동 조치 {}건 · 실제 변경 실행 {}건",
+                fmt_ko_num(hil_pending_total),
+                fmt_ko_num(enforce_in_window),
+                fmt_ko_num(auto_in_window),
+                fmt_ko_num(action_in_window)
+            )
+        }),
+        json!({
+            "id": "P6-P8",
+            "principle": "독립 효과 검증 · 변경 불가 감사 체인",
+            "status": if integrity_status == "verified" { "검증 완료" } else if integrity_status == "tampered" { "무결성 경고" } else { "미측정" },
+            "tone": if integrity_status == "verified" { "live" } else if integrity_status == "tampered" { "sec" } else { "neutral" },
+            "evidence": format!(
+                "누적 변경 불가 원장 {}건 · {} · 데이터 보관 정책 {}건 적용",
+                fmt_ko_num(audit_total),
+                integrity_summary_ko,
+                retention_policies.len()
+            )
+        }),
+        json!({
+            "id": "P9",
+            "principle": "미측정 0 대체 금지 · 읽기 전용 경계",
+            "status": "강제 적용",
+            "tone": "live",
+            "evidence": format!(
+                "미수집 원천(외부 과금 등)은 0으로 대체하지 않고 분리 표기 · 보고서 API 실행 권한 없음(read_only=true) · 활성 탐지 {}건",
+                fmt_ko_num(active_findings_total)
+            )
+        }),
+    ];
+
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "window": win,
+        "window_label_ko": win_ko,
+        "scope": sc,
+        "report_id": report_id.unwrap_or(""),
+        "generated_at": generated_at,
+        "read_only": true,
+        "execution_authority": false,
+        "problem_resources": {
+            "incidents": incidents,
+            "code_security": code_security,
+            "hil_pending": hil_pending,
+            "analyzer_findings": analyzer_findings,
+        },
+        "monitored_assets": {
+            "scoped_total": scoped_resources,
+            "ontology_total": ontology_total,
+            "by_type": by_type,
+            "by_resource_group": by_resource_group,
+            "sample_resources": sample_resources,
+            "snapshot_meta": snapshot_meta,
+        },
+        "observability": {
+            "coverage_total": cov_total,
+            "coverage_complete": cov_complete,
+            "coverage_by_state": coverage_by_state,
+            "agent_activity": agent_activity,
+        },
+        "governance_assurance": {
+            "retention_policies": retention_policies,
+            "fdai_principles": fdai_principles,
+            "integrity": {
+                "status": integrity_status,
+                "verified": integrity_verified,
+                "current_link_gap_count": integrity_gaps_val,
+                "checked_window": checked_window,
+                "summary": integrity_summary_ko,
+                "audit_total": audit_total,
+                "audit_in_window": audit_in_window,
+                "shadow_in_window": shadow_in_window,
+                "enforce_in_window": enforce_in_window,
+                "auto_in_window": auto_in_window,
+                "action_in_window": action_in_window,
+            }
+        }
     })
 }

@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -1106,6 +1106,170 @@ async fn run_opa_batch_eval(
     Ok(arr)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawRegoRuleRow {
+    id: String,
+    resource_type: String,
+    severity: String,
+    category: String,
+    title: String,
+    origin: String,
+    pkg_key: (String, String),
+}
+
+#[derive(Clone, Debug)]
+struct CachedRegoCatalog {
+    version_key: String,
+    rows: Arc<Vec<RawRegoRuleRow>>,
+}
+
+static REGO_RULE_CATALOG_CACHE: OnceLock<Mutex<Option<CachedRegoCatalog>>> = OnceLock::new();
+static REGO_RULE_CATALOG_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn parse_rego_rules_from_rules_json(raw_rules_json: &str) -> Vec<RawRegoRuleRow> {
+    let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_rules_json) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for r in arr {
+        let kind = r
+            .pointer("/check_logic/kind")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if kind != "rego" {
+            continue;
+        }
+        let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let rt = r
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let sev = r
+            .get("severity")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("medium");
+        let cat = r
+            .get("category")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("security");
+        let title = r
+            .get("title_ko")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                r.get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or(id);
+        let origin = r.get("origin").and_then(Value::as_str).unwrap_or("").trim();
+        let policy_ref = r
+            .pointer("/check_logic/reference")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let Some(pkg_key) = policy_ref_to_package_key(policy_ref) else {
+            continue;
+        };
+        if id.is_empty() || rt.is_empty() {
+            continue;
+        }
+        out.push(RawRegoRuleRow {
+            id: id.to_string(),
+            resource_type: rt,
+            severity: sev.to_string(),
+            category: cat.to_string(),
+            title: title.to_string(),
+            origin: origin.to_string(),
+            pkg_key,
+        });
+        if out.len() >= 300 {
+            break;
+        }
+    }
+    out
+}
+
+async fn load_rego_rules_cached(client: &mut PgWireClient) -> Result<Arc<Vec<RawRegoRuleRow>>, String> {
+    // Heap-only tuple version probe (no TOAST read, zero PostgreSQL temp spill).
+    let version_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text \
+                       FROM state_kv \
+                       WHERE key = 'operator-projection:workflow:rule.list' \
+                       LIMIT 1";
+    let vres = client
+        .simple_query(version_sql)
+        .await
+        .map_err(|e| format!("probe rego rules version failed: {e}"))?;
+    let Some(vrow) = vres.rows.first() else {
+        return Ok(Arc::new(Vec::new()));
+    };
+    let version_key = format!(
+        "{}|{}|{}",
+        vrow.first().and_then(|v| v.as_deref()).unwrap_or(""),
+        vrow.get(1).and_then(|v| v.as_deref()).unwrap_or(""),
+        vrow.get(2).and_then(|v| v.as_deref()).unwrap_or("")
+    );
+
+    let cache = REGO_RULE_CATALOG_CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(&cached.rows));
+            }
+        }
+    }
+
+    let refresh_lock = REGO_RULE_CATALOG_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _refresh_guard = refresh_lock.lock().await;
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(&cached.rows));
+            }
+        }
+    }
+
+    // Single-row fetch avoids jsonb_array_elements SRF temp-file spill on the 26MB state_kv row.
+    let fetch_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, \
+                            COALESCE((value->'rules')::text, '[]') \
+                     FROM state_kv \
+                     WHERE key = 'operator-projection:workflow:rule.list' \
+                     LIMIT 1";
+    let fres = client
+        .simple_query(fetch_sql)
+        .await
+        .map_err(|e| format!("load rego rules failed: {e}"))?;
+    let Some(frow) = fres.rows.first() else {
+        return Ok(Arc::new(Vec::new()));
+    };
+    let loaded_ver = format!(
+        "{}|{}|{}",
+        frow.first().and_then(|v| v.as_deref()).unwrap_or(""),
+        frow.get(1).and_then(|v| v.as_deref()).unwrap_or(""),
+        frow.get(2).and_then(|v| v.as_deref()).unwrap_or("")
+    );
+    let raw_rules = frow.get(3).and_then(|v| v.as_deref()).unwrap_or("[]");
+    let rows = Arc::new(parse_rego_rules_from_rules_json(raw_rules));
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(CachedRegoCatalog {
+            version_key: loaded_ver,
+            rows: Arc::clone(&rows),
+        });
+    }
+    Ok(rows)
+}
+
 async fn forseti_evaluate_with_opa(
     dsn: &str,
     opa_bin_opt: Option<&Path>,
@@ -1154,72 +1318,58 @@ async fn forseti_evaluate_with_opa(
         }
     }
 
-    // 2. Load Rego-backed rules from `operator-projection:workflow:rule.list`.
-    let rules_sql = "WITH elems AS ( \
-                       SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r \
-                       WHERE key = 'operator-projection:workflow:rule.list' \
-                     ) \
-                     SELECT COALESCE(r->>'id',''), \
-                            COALESCE(r->>'resource_type',''), \
-                            COALESCE(NULLIF(r->>'severity',''), 'medium'), \
-                            COALESCE(NULLIF(r->>'category',''), 'security'), \
-                            COALESCE(NULLIF(r->>'title_ko',''), NULLIF(r->>'title',''), r->>'id', ''), \
-                            COALESCE(r->>'origin',''), \
-                            COALESCE(r->'check_logic'->>'reference','') \
-                     FROM elems \
-                     WHERE COALESCE(r->'check_logic'->>'kind', '') = 'rego' \
-                     LIMIT 300";
-    let rules_res = client
-        .simple_query(rules_sql)
-        .await
-        .map_err(|e| format!("load rego rules failed: {e}"))?;
+    // 2. Load Rego-backed rules from `operator-projection:workflow:rule.list` (cached by heap version).
+    let raw_rego_rules = load_rego_rules_cached(&mut client).await?;
 
     let mut rules_by_type: BTreeMap<String, Vec<RuleMeta>> = BTreeMap::new();
     let mut active_rules_count = 0usize;
-    for row in &rules_res.rows {
-        let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
-        let rt = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim().to_ascii_lowercase();
-        let sev = row.get(2).and_then(|v| v.as_deref()).unwrap_or("medium").trim();
-        let cat = row.get(3).and_then(|v| v.as_deref()).unwrap_or("security").trim();
-        let title = row.get(4).and_then(|v| v.as_deref()).unwrap_or(id).trim();
-        let origin = row.get(5).and_then(|v| v.as_deref()).unwrap_or("").trim();
-        let policy_ref = row.get(6).and_then(|v| v.as_deref()).unwrap_or("").trim();
-        let Some(pkg_key) = policy_ref_to_package_key(policy_ref) else {
-            continue;
-        };
-        if id.is_empty() || rt.is_empty() {
-            continue;
-        }
+    for row in raw_rego_rules.iter() {
         let mandatory = matches!(
-            sev.to_ascii_lowercase().as_str(),
+            row.severity.to_ascii_lowercase().as_str(),
             "critical" | "high" | "sev1" | "sev2" | "p0" | "p1"
         );
         let enabled = if mandatory {
             true
-        } else if disabled_overrides.contains(id) {
+        } else if disabled_overrides.contains(&row.id) {
             false
         } else {
-            origin == "active" || enabled_overrides.contains(id)
+            row.origin == "active" || enabled_overrides.contains(&row.id)
         };
         if enabled {
             active_rules_count += 1;
         }
-        rules_by_type.entry(rt).or_default().push(RuleMeta {
-            rule_id: id.to_string(),
-            pkg_key,
-            severity: normalize_severity(sev),
-            category: cat.to_string(),
-            title: title.to_string(),
-            enabled,
-        });
+        rules_by_type
+            .entry(row.resource_type.clone())
+            .or_default()
+            .push(RuleMeta {
+                rule_id: row.id.clone(),
+                pkg_key: row.pkg_key.clone(),
+                severity: normalize_severity(&row.severity),
+                category: row.category.clone(),
+                title: row.title.clone(),
+                enabled,
+            });
     }
 
     // 3. Load live `ontology_resource` rows whose `type` has at least one active Rego rule.
-    let res_sql = "SELECT id, properties::text FROM ontology_resource \
-                   WHERE object_type = 'Resource' \
-                   ORDER BY updated_at DESC LIMIT 2000";
+    // Push down incremental `filter_ids` via indexed `AND id IN (...)` to avoid scanning 2000 rows.
+    let res_sql = if let Some(fids) = filter_ids.filter(|s| !s.is_empty() && s.len() <= 500) {
+        let quoted_ids: Vec<String> = fids.iter().map(|id| pg_quote_literal(id)).collect();
+        format!(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' AND id IN ({}) \
+             ORDER BY updated_at DESC LIMIT 2000",
+            quoted_ids.join(", ")
+        )
+    } else {
+        String::from(
+            "SELECT id, properties::text FROM ontology_resource \
+             WHERE object_type = 'Resource' \
+             ORDER BY updated_at DESC LIMIT 2000",
+        )
+    };
     let res_rows = client
-        .simple_query(res_sql)
+        .simple_query(&res_sql)
         .await
         .map_err(|e| format!("load ontology_resource failed: {e}"))?;
 
@@ -1776,6 +1926,26 @@ mod tests {
         assert_eq!(
             results[0]["compute"]["vm_environment_tag_required"]["deny_reason"],
             Value::String(String::from("missing_required_tag:environment"))
+        );
+    }
+
+    #[test]
+    fn parse_rego_rules_from_rules_json_extracts_only_rego_rules() {
+        let raw = r#"[
+            {"id":"r-rego","resource_type":"Compute.VM","severity":"High","category":"governance","title_ko":"VM 태그 필수","origin":"active","check_logic":{"kind":"rego","reference":"policies/compute/vm_environment_tag_required.rego"}},
+            {"id":"r-arg","resource_type":"compute.vm","severity":"critical","category":"security","title":"ARG query","origin":"collected","check_logic":{"kind":"arg","reference":"queries/vm.kql"}}
+        ]"#;
+        let rows = parse_rego_rules_from_rules_json(raw);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "r-rego");
+        assert_eq!(rows[0].resource_type, "compute.vm");
+        assert_eq!(rows[0].title, "VM 태그 필수");
+        assert_eq!(
+            rows[0].pkg_key,
+            (
+                String::from("compute"),
+                String::from("vm_environment_tag_required")
+            )
         );
     }
 }

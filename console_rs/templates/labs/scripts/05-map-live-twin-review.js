@@ -54,7 +54,17 @@
 
       if (opts && opts.skipRebuild) {
         if (data.detail && typeof data.detail === "object") {
-          applyTwinDetail(mapLiveTwinReview(data.detail, 0));
+          const mappedDetail = mapLiveTwinReview(data.detail, 0);
+          const targetKey = activeTwinPrKey
+            || Object.keys(activeTwinPrMap).find((k) =>
+              k === mappedDetail.reviewKey || activeTwinPrMap[k]?.reviewKey === mappedDetail.reviewKey
+            );
+          if (targetKey && activeTwinPrMap[targetKey]) {
+            activeTwinPrMap[targetKey] = { ...activeTwinPrMap[targetKey], ...mappedDetail };
+            applyTwinDetail(activeTwinPrMap[targetKey]);
+          } else {
+            applyTwinDetail(mappedDetail);
+          }
         }
         return;
       }
@@ -161,10 +171,10 @@
             : "예측 정확도 검증 곡선 (실측)"
         );
         const calBadge = document.getElementById("slForecastCalBadge");
-        const comp = typeof data.summary.avg_completeness_pct === "number"
+        const comp = Number.isFinite(data.summary.avg_completeness_pct)
           ? `${data.summary.avg_completeness_pct.toFixed(1)}%`
           : "미측정";
-        const badgeTone = typeof data.summary.avg_completeness_pct === "number" ? "tone-live" : "tone-neutral";
+        const badgeTone = Number.isFinite(data.summary.avg_completeness_pct) ? "tone-live" : "tone-neutral";
         setBadge(
           calBadge,
           badgeTone,
@@ -615,6 +625,10 @@
 
       const activePid = getActivePanelId();
       lastActivatedLabPanel = activePid;
+      hideChaosConfirm();
+      chaosVerifiedScenario = null;
+      setChaosStepProgress(0);
+      activeForecastItemId = null;
       if (mode === "sample") {
         stopChaosTimer("대기 (300초 상한)");
         syncStreamingIndicators(false);
@@ -663,6 +677,87 @@
       }
     }
 
+    function syncLabsLocaleAwareElements(rootEl) {
+      const i18n = window.fdaiV4I18n;
+      if (!i18n || typeof i18n.isEn !== "function" || typeof i18n.translate !== "function") return;
+      const isEn = i18n.isEn();
+      const scope = rootEl || document.getElementById("fdaiMain") || document;
+
+      // Sync UI status text inside <code> elements skipped by the shared i18n walker (SKIP_TAGS).
+      const codeSelectors = [
+        "#slDebtStore",
+        "#slDebtRetention",
+        "#slDebtUnmeasured",
+        "#slAksTechDetails .drawer-tech-row code",
+        "#agPromptPreviewCode",
+        "#agInspResponseCode"
+      ];
+      scope.querySelectorAll(codeSelectors.join(",")).forEach((el) => {
+        if (!el || el.childElementCount > 0) return;
+        const cur = (el.textContent || "").trim();
+        if (!cur) return;
+        if (/[\uAC00-\uD7A3]/.test(cur)) {
+          el.dataset.slOrigKo = cur;
+        }
+        const origKo = el.dataset.slOrigKo;
+        if (!origKo) return;
+        if (isEn) {
+          const translated = i18n.translate(origKo);
+          if (translated && translated !== cur) el.textContent = translated;
+        } else if (cur !== origKo) {
+          el.textContent = origKo;
+        }
+      });
+
+      // Sync custom attributes outside shared TRANSLATABLE_ATTRS.
+      const customAttrs = [
+        { el: document.getElementById("slCalSvg"), attr: "data-ut-chart-title" },
+        { el: document.body, attr: "data-domain-label" }
+      ];
+      customAttrs.forEach(({ el, attr }) => {
+        if (!el || !el.hasAttribute(attr)) return;
+        const dataKey = `slOrig_${attr.replace(/[^a-zA-Z0-9]/g, "_")}`;
+        const cur = el.getAttribute(attr) || "";
+        if (!el.dataset[dataKey] && /[\uAC00-\uD7A3]/.test(cur)) {
+          el.dataset[dataKey] = cur;
+        }
+        const origKo = el.dataset[dataKey];
+        if (!origKo) return;
+        if (isEn) {
+          const translated = i18n.translate(origKo);
+          if (translated && translated !== cur) el.setAttribute(attr, translated);
+        } else if (cur !== origKo) {
+          el.setAttribute(attr, origKo);
+        }
+      });
+    }
+
+    window.addEventListener("fdai:locale-change", (ev) => {
+      const lang = ev && ev.detail && (ev.detail.lang === "en" || ev.detail.lang === "ko")
+        ? ev.detail.lang
+        : (window.fdaiV4I18n && window.fdaiV4I18n.isEn && window.fdaiV4I18n.isEn() ? "en" : "ko");
+      const activePid = getActivePanelId();
+      const mainEl = document.getElementById("fdaiMain");
+      const drawerEl = document.getElementById("fdaiDrawerBackdrop");
+
+      if (!isLabLiveMode() && typeof SAMPLE_RENDERERS[activePid] === "function") {
+        // Re-render Sample panel dynamically (avoid resetting an active chaos countdown).
+        const chaosActive = activePid === "aks-commerce" && typeof chaosTimerId !== "undefined" && chaosTimerId !== null;
+        if (!chaosActive) {
+          SAMPLE_RENDERERS[activePid]();
+        }
+      } else if (activePid === "agent-gateway" && typeof agRenderSummary === "function" && typeof agState !== "undefined" && agState.summary) {
+        agRenderSummary(agState.summary);
+      }
+
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {
+        if (mainEl) window.fdaiV4I18n.apply(lang, mainEl);
+        if (drawerEl) window.fdaiV4I18n.apply(lang, drawerEl);
+      }
+      syncLabsLocaleAwareElements(mainEl);
+      enhancePanelTips(activePid);
+    });
+
     window.addEventListener("fdai:data-mode-change", (ev) => {
       const m = ev && ev.detail ? ev.detail.mode : undefined;
       applyDataMode(m);
@@ -690,8 +785,6 @@
     }
 
     window.addEventListener("DOMContentLoaded", () => {
-      const settingsLink = document.querySelector('.sl-scope-bar a.seg-btn[href="/settings"]');
-      if (settingsLink) settingsLink.href = Sel.buildUrl("settings-general", "");
       const initial = resolveInitialLabPanel();
       const targetId = LAB_IDS.has(initial) ? initial : "labs";
       const views = document.querySelectorAll(".panel-view[data-panel-id]");
@@ -774,6 +867,7 @@
         enhancePanelTips();
         syncLabTabsChrome();
         syncLiveBoundaryBarVisibility();
+        syncLabsLocaleAwareElements(document.getElementById("fdaiMain"));
       }, 30);
     });
   })();

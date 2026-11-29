@@ -101,8 +101,12 @@ pub fn classify_audit_series(action_kind: &str) -> &'static str {
         "sec"
     } else if k == "rca.hypothesis"
         || k == "control_loop.abstain"
+        || k == "control_loop.t0_evaluate"
         || k == "control_loop.t1_evaluate"
+        || k == "control_loop.t2_evaluate"
+        || k == "analyzer.finding.detected"
         || k.starts_with("observation-campaign.")
+        || k.starts_with("observation_campaign.")
     {
         "sre"
     } else {
@@ -128,12 +132,19 @@ pub fn normalize_event_severity(raw: &str, action_kind: &str) -> (&'static str, 
         ("critical", 4)
     } else if k.contains("security") {
         ("high", 3)
-    } else if k == "hil.timeout" || k == "risk_gate.unified" || k == "rca.hypothesis" {
+    } else if k == "hil.timeout"
+        || k == "risk_gate.unified"
+        || k == "rca.hypothesis"
+        || k == "analyzer.finding.detected"
+    {
         ("medium", 2)
     } else if k.starts_with("hil.")
         || k == "control_loop.abstain"
+        || k == "control_loop.t0_evaluate"
         || k == "control_loop.t1_evaluate"
+        || k == "control_loop.t2_evaluate"
         || k.starts_with("observation-campaign.")
+        || k.starts_with("observation_campaign.")
     {
         ("low", 1)
     } else {
@@ -1019,7 +1030,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         let q_exact = pg_quote_literal(sub_clean);
         let q_like = quote_like_contains(sub_clean);
         format!(
-            "WHERE (COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
+            "WHERE (COALESCE(properties->>'subscription_id', '') = {q_exact} \
+             OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
              OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
              OR id ILIKE {q_like} ESCAPE '\\')"
         )
@@ -1065,7 +1077,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
            CASE WHEN (SELECT span_s FROM span) >= 3600 THEN 'MM/DD HH24:MI' ELSE 'HH24:MI:SS' END) AS bkt, \
          count(*), \
          count(*) FILTER (WHERE action_kind IN ('control_loop.compliant', 'audit.record', 'runtime.operational-state-recorded', 'measurement.control_loop.v1')), \
-         count(*) FILTER (WHERE action_kind IN ('rca.hypothesis', 'control_loop.abstain', 'observation-campaign.source-transition', 'control_loop.t1_evaluate')), \
+         count(*) FILTER (WHERE action_kind IN ('rca.hypothesis', 'control_loop.abstain', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected') OR action_kind LIKE 'observation-campaign.%' OR action_kind LIKE 'observation_campaign.%'), \
          count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'mimir.rule-source.observed') OR action_kind ILIKE '%escape%' OR action_kind ILIKE '%policy_violation%' OR action_kind ILIKE '%security%'), \
          count(*) FILTER (WHERE action_kind LIKE 'hil.%'), \
          max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
@@ -1934,6 +1946,42 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "reason": "no_measured_forecast_series"
     });
 
+    let az_subs_res = db
+        .query_single_readonly(
+            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
+             count(*) \
+             FROM ontology_resource WHERE object_type = 'Resource' \
+             GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
+        )
+        .await;
+    let subscriptions: Vec<Value> = az_subs_res
+        .ok()
+        .map(|res| {
+            res.rows
+                .iter()
+                .filter_map(|row| {
+                    let raw = cell_str(row, 0);
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    let cnt = cell_i64(row, 1).unwrap_or(0);
+                    let prefix: String = trimmed.chars().take(8).collect();
+                    let masked = if trimmed.len() > 10 {
+                        format!("sub-{prefix}…")
+                    } else {
+                        trimmed.to_string()
+                    };
+                    Some(json!({
+                        "id": trimmed,
+                        "label": format!("{masked} ({cnt}개 리소스)"),
+                        "resource_count": cnt
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut scope_options: Vec<Value> = Vec::new();
     if let Ok(sres) = subs_res {
         for row in &sres.rows {
@@ -2099,11 +2147,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "time_buckets": time_buckets,
         "scatter_points": scatter_points,
         "live_pulses": live_pulses,
-        "live_pulses": live_pulses,
         "timeline_meta": timeline_meta,
         "forecast": forecast,
         "domain_breakdown": domain_breakdown,
         "recent_observations": recent_observations,
+        "subscriptions": subscriptions,
         "scope_options": scope_options
     });
 
@@ -2383,7 +2431,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'UTC', 'MM/DD HH24:00') \
            ELSE to_char(created_at AT TIME ZONE 'UTC', 'MM/DD') \
          END AS bkt, \
-         count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t1_evaluate')), \
+         count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected')), \
          count(*) FILTER (WHERE action_kind = 'hil.requested') \
          FROM audit_log, anchor \
          WHERE created_at >= anchor.ts - CAST({q_iv} AS interval) \

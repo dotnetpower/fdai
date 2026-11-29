@@ -1,6 +1,15 @@
   (function () {
     "use strict";
 
+    function evTr(text) {
+      var s = String(text == null ? "" : text);
+      if (!s) return s;
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
+        return window.fdaiV4I18n.translate(s);
+      }
+      return s;
+    }
+
     function safeTone(tone) {
       var t = String(tone || "").trim().toLowerCase();
       if (t === "live" || t === "human" || t === "sec" || t === "sre" || t === "auto" || t === "neutral") {
@@ -302,6 +311,7 @@
       "compute.vm.environment-tag.required": "가상 머신 환경 태그 필수 정책",
       "disk": "관리 디스크",
       "storage.disk": "관리 디스크",
+      "*.rego": "전체 정책 규칙 (OPA Rego)",
       "system": "플랫폼 시스템"
     };
     var LOCAL_ACTOR_KO = {
@@ -322,7 +332,12 @@
       "step.waiting": "승인 또는 후속 응답 대기",
       "control_loop.abstain": "근거 부족으로 조치 보류",
       "control_loop.compliant": "정책 준수 확인 완료",
+      "control_loop.t0_evaluate": "T0 OPA 정책 규칙 평가",
       "control_loop.t1_evaluate": "과거 유사 사례 비교 평가",
+      "analyzer.finding.detected": "정책·이상 항목 탐지",
+      "inventory.observer.sync": "인벤토리 동기화",
+      "observation_campaign.inventory": "정기 관측 캠페인",
+      "observation_campaign.rules": "정기 관측 캠페인",
       "risk_gate.unified": "통합 위험 게이트 평가",
       "rca.hypothesis": "원인 분석 가설 도출",
       "observation-campaign.source-transition": "관측 캠페인 상태 전이"
@@ -360,6 +375,7 @@
       var s = String(raw || "").trim();
       if (!s) return "관측 대상";
       var low = s.toLowerCase();
+      if (low === "*.rego" || low.slice(-7) === "/*.rego") return "전체 정책 규칙 (OPA Rego)";
       if (LOCAL_RESOURCE_KO[low]) return LOCAL_RESOURCE_KO[low];
       var api = hzApi();
       if (api && typeof api.resourceType === "function") {
@@ -377,11 +393,49 @@
       if (api && typeof api.action === "function") return api.action(s);
       return s;
     }
+    var PANTHEON_ACTOR_TABLE = [
+      { key: "saga", label: "Saga", role: "운영 이력 (Saga)", icon: "/agent-icons/saga.svg", subs: ["auditor"] },
+      { key: "forseti", label: "Forseti", role: "정책 심의 엔진 (Forseti)", icon: "/agent-icons/forseti.svg", subs: ["policy"] },
+      { key: "heimdall", label: "Heimdall", role: "관측 수집기 (Heimdall)", icon: "/agent-icons/heimdall.svg", subs: ["measurement", "observation", "azure_log_observer"] },
+      { key: "huginn", label: "Huginn", role: "이벤트 수집기 (Huginn)", icon: "/agent-icons/huginn.svg", subs: ["event_collector", "inventory_observer", "inventory_delta"] },
+      { key: "mimir", label: "Mimir", role: "원인 분석 엔진 (Mimir)", icon: "/agent-icons/mimir.svg", subs: [".rca", "fdai.core.rca", "rule_evaluator"] },
+      { key: "var", label: "Var", role: "승인 워크플로 (Var)", icon: "/agent-icons/var.svg", subs: ["risk", "hil_resume"] },
+      { key: "thor", label: "Thor", role: "격리 실행기 (Thor)", icon: "/agent-icons/thor.svg", subs: ["executor"] },
+      { key: "vidar", label: "Vidar", role: "독립 효과 검증 (Vidar)", icon: "/agent-icons/vidar.svg", subs: ["effect_verif"] },
+      { key: "odin", label: "Odin", role: "제어 루프 엔진 (Odin)", icon: "/agent-icons/odin.svg", subs: ["control_loop"] },
+      { key: "bragi", label: "Bragi", role: "알림 · 내레이터 (Bragi)", icon: "/agent-icons/bragi.svg", subs: ["handover", "narrator"] },
+      { key: "muninn", label: "Muninn", role: "온톨로지 · 메모리 (Muninn)", icon: "/agent-icons/muninn.svg", subs: ["ontology"] },
+      { key: "norns", label: "Norns", role: "학습 엔진 (Norns)", icon: "/agent-icons/norns.svg", subs: ["learner"] },
+      { key: "njord", label: "Njord", role: "비용 거버넌스 (Njord)", icon: "/agent-icons/njord.svg", subs: ["finops"] },
+      { key: "freyr", label: "Freyr", role: "용량 · 예측 (Freyr)", icon: "/agent-icons/freyr.svg", subs: ["capacity", "forecast"] },
+      { key: "loki", label: "Loki", role: "카오스 검증 (Loki)", icon: "/agent-icons/loki.svg", subs: ["chaos"] }
+    ];
+    function resolvePantheonActorMeta(raw, entry) {
+      var candidates = [raw];
+      if (entry && typeof entry === "object") {
+        candidates.push(entry.owner_agent, entry.producer_principal, entry.agent, entry.audit_writer);
+      }
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var s = String(candidates[ci] || "").trim().toLowerCase();
+        if (!s) continue;
+        var tokens = s.split(/[^a-z0-9]+/).filter(Boolean);
+        for (var pi = 0; pi < PANTHEON_ACTOR_TABLE.length; pi++) {
+          var p = PANTHEON_ACTOR_TABLE[pi];
+          if (s === p.key || tokens.indexOf(p.key) !== -1) return p;
+          for (var si = 0; si < p.subs.length; si++) {
+            if (s.indexOf(p.subs[si]) !== -1) return p;
+          }
+        }
+      }
+      return null;
+    }
     function hzActor(raw) {
       var s = String(raw || "").trim();
       if (!s) return "FDAI 시스템";
       var low = s.toLowerCase();
       if (LOCAL_ACTOR_KO[low]) return LOCAL_ACTOR_KO[low];
+      var pantheon = resolvePantheonActorMeta(s);
+      if (pantheon) return pantheon.role;
       var api = hzApi();
       if (api && typeof api.actor === "function") return api.actor(s);
       return s;
@@ -490,9 +544,26 @@
     function hzRuleId(raw) {
       var s = String(raw || "").trim();
       if (!s) return "";
+      var low = s.toLowerCase();
+      if (low === "compute.vm.environment-tag.required") return "가상 머신 필수 environment 태그 기준";
+      if (low === "postgresql-server.direct-query-tool-access") return "PostgreSQL 직접 쿼리 도구 접속 금지 기준";
+      if (low.indexOf("outbound-connector") !== -1 || low.indexOf("private-cluster-observer") !== -1 || low.indexOf("private_cluster_observer") !== -1) {
+        return "AKS 아웃바운드 커넥터 비공개 클러스터 관측기";
+      }
+      if (low === "kubernetes.cluster.private-cluster" || low.indexOf("private-cluster") !== -1 || low.indexOf("private cluster") !== -1) {
+        return "AKS 비공개 클러스터 구성 기준";
+      }
+      if (low === "object-storage.private-endpoint.required" || low.indexOf("private-endpoint") !== -1 || low.indexOf("private endpoint") !== -1) {
+        return "스토리지 프라이빗 엔드포인트 필수 기준";
+      }
+      if (low.indexOf("managed-identity") !== -1) return "가상 머신 관리 ID 할당 기준";
+      if (low.indexOf("environment-tag") !== -1) return "필수 environment 태그 기준";
+      if (low.indexOf("snapshot") !== -1) return "디스크 스냅샷 정책 기준";
+      if (low.indexOf("zone-redundancy") !== -1) return "가용성 영역 이중화 기준";
+      if (low.indexOf("ddos") !== -1) return "DDoS 보호 정책 기준";
+      if (low.indexOf("public-access") !== -1) return "공용 접근 차단 기준";
       var api = hzApi();
       if (api && typeof api.ruleId === "function") return api.ruleId(s);
-      if (s.toLowerCase() === "compute.vm.environment-tag.required") return "가상 머신 필수 environment 태그 기준";
       return s.replace(/[._-]+/g, " ");
     }
     function hzRemediationAction(raw) {
@@ -619,7 +690,7 @@
       if (!btn || !btn.isConnected) return;
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
       if (btn._evFlashTimer) clearTimeout(btn._evFlashTimer);
-      btn.textContent = label || "복사됨 ✓";
+      btn.textContent = evTr(label || "복사됨 ✓");
       btn.classList.add("ev-btn-copied");
       btn._evFlashTimer = setTimeout(function () {
         btn.textContent = btn.dataset.origLabel || btn.textContent;
@@ -821,7 +892,7 @@
     function showToast(msg) {
       var el = document.getElementById("evToast");
       if (!el) return;
-      el.textContent = msg;
+      el.textContent = evTr(msg);
       el.classList.add("is-visible");
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(function () {
@@ -831,7 +902,7 @@
 
     function csvCell(val) {
       var s = String(val == null ? "" : val).replace(/\r?\n/g, " ");
-      if (/^[=+\-@\t\r]/.test(s)) {
+      if (/^\s*[=+\-@\t\r]/.test(s)) {
         s = "'" + s;
       }
       return '"' + s.replace(/"/g, '""') + '"';
@@ -1081,10 +1152,40 @@
       return merged;
     }
 
+    function truncateToWidth(ctx, text, maxWidth) {
+      var s = evTr(String(text == null ? "" : text));
+      if (!s || ctx.measureText(s).width <= maxWidth) return s;
+      var ell = "…";
+      var lo = 0;
+      var hi = s.length;
+      while (lo < hi) {
+        var mid = Math.ceil((lo + hi) / 2);
+        if (ctx.measureText(s.slice(0, mid) + ell).width <= maxWidth) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return s.slice(0, Math.max(1, lo)).trimEnd() + ell;
+    }
+
     function wrapCanvasLines(ctx, text, maxWidth) {
-      var raw = String(text == null ? "" : text);
+      var raw = evTr(String(text == null ? "" : text));
       if (!raw) return [""];
       var lines = [];
+      function pushBrokenToken(tokenStr) {
+        var chunk = "";
+        for (var i = 0; i < tokenStr.length; i++) {
+          var ch = tokenStr.charAt(i);
+          if (chunk && ctx.measureText(chunk + ch).width > maxWidth) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        return chunk;
+      }
       raw.split(/\r?\n/).forEach(function (para) {
         if (!para) { lines.push(""); return; }
         var tokens = para.split(/(\s+)/);
@@ -1092,26 +1193,17 @@
         tokens.forEach(function (tok) {
           if (!tok) return;
           var candidate = cur + tok;
-          if (cur && ctx.measureText(candidate).width > maxWidth) {
-            lines.push(cur.trimEnd());
-            var cleanTok = tok.trimStart();
-            if (!cleanTok) {
+          if (ctx.measureText(candidate).width > maxWidth) {
+            if (cur) {
+              lines.push(cur.trimEnd());
               cur = "";
-              return;
             }
+            var cleanTok = tok.trimStart();
+            if (!cleanTok) return;
             if (ctx.measureText(cleanTok).width <= maxWidth) {
               cur = cleanTok;
             } else {
-              cur = "";
-              for (var i = 0; i < cleanTok.length; i++) {
-                var ch = cleanTok.charAt(i);
-                if (cur && ctx.measureText(cur + ch).width > maxWidth) {
-                  lines.push(cur);
-                  cur = ch;
-                } else {
-                  cur += ch;
-                }
-              }
+              cur = pushBrokenToken(cleanTok);
             }
           } else {
             cur = candidate;
@@ -1142,7 +1234,10 @@
       return _fdaiLogoCachePromise;
     }
 
-    function buildReportPdfBlob(rep, contentHash, logoImg) {
+    function buildReportPdfBlob(rep, contentHash, logoImg, opts) {
+      opts = opts || {};
+      var pdfVariant = opts.variant === "detailed" ? "detailed" : "executive";
+      var detailedData = opts.detailedData || null;
       var SCALE = 2; /* 300 DPI A4 backing store (2480x3508) with 1240x1754 logical Swiss grid */
       var W = 1240;
       var H = 1754;

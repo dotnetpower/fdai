@@ -26,15 +26,17 @@ models:
     capacity_tpm: 200000
 
   t1.judge:
-    # Latency-first mini stack. The resolver picks the first family the
-    # target region catalog offers with sufficient quota - newer 5.x mini
-    # models are meaningfully faster than gpt-4o-mini, so we prefer them
-    # when available and fall back to 4.1-mini / 4o-mini for regions that
-    # have not received the newer families yet.
+    # Latency-first lightweight stack (mini & nano). The resolver and governed
+    # batch provisioner admit all region-available mini and nano families with
+    # quota so periodic TTFT/p50 probing can auto-select the fastest healthy
+    # deployment for chat while falling back to older mini families when needed.
     preferences:
       - {publisher: OpenAI, family: gpt-5.4-mini}
+      - {publisher: OpenAI, family: gpt-5.4-nano}
       - {publisher: OpenAI, family: gpt-5-mini}
+      - {publisher: OpenAI, family: gpt-5-nano}
       - {publisher: OpenAI, family: gpt-4.1-mini}
+      - {publisher: OpenAI, family: gpt-4.1-nano}
       - {publisher: OpenAI, family: gpt-4o-mini}
     sku: GlobalStandard
     capacity_tpm: 200000

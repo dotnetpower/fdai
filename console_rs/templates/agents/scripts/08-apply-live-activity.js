@@ -1,12 +1,15 @@
     function applyLiveActivity(payload) {
       if (!isLiveModeNow()) return;
       const data = payload && payload.data;
-      if (!data || typeof data !== "object" || !Array.isArray(data.items)) {
+      const rawItems = data && typeof data === "object"
+        ? (Array.isArray(data.items) ? data.items : (Array.isArray(data.events) ? data.events : null))
+        : null;
+      if (!rawItems) {
         applyNotMeasuredPanel("agent-activity", "activity_payload_missing");
         return;
       }
 
-      const items = data.items;
+      const items = rawItems;
       const tzLabel = getLocalTzLabel();
       const groups = new Map();
       items.forEach((item, idx) => {
@@ -116,9 +119,13 @@
             "fdai.rule_evaluator.tick": "규칙 카탈로그 평가",
             "observation_campaign.metrics": "메트릭 관측 캠페인",
             "observation_campaign.logs": "로그 관측 캠페인",
+            "observation_campaign.guest-logs": "게스트 로그 관측 캠페인",
             "observation_campaign.rules": "규칙 전수 평가 캠페인",
             "observation_campaign.activity-log": "활동 로그 수집 캠페인",
             "observation_campaign.inventory": "인벤토리 관측 캠페인",
+            "observation_campaign.cost": "비용 관측 캠페인",
+            "observation_campaign.recovery": "복구 검증 관측 캠페인",
+            "observation-campaign.source-transition": "관측 캠페인 상태 전환",
             "analyzer.finding.detected": "T0 규칙 위반 탐지",
             "ontology.finding.open": "온톨로지 규칙 탐지",
             "control_loop.t1_evaluate": "규칙 유사도 평가",
@@ -324,6 +331,9 @@
         actState.heatmapMeasured = false;
       }
 
+      if (data.inventory_telemetry && typeof ingestObserverTelemetry === "function") {
+        ingestObserverTelemetry(data.inventory_telemetry, { pulse: false });
+      }
       const totalMatching = Number(data.total_matching || items.length);
       const actBadge = document.getElementById("actLiveBadge");
       setBadgeTextSafe(
@@ -389,6 +399,9 @@
       }
       const workflows = Array.isArray(data.workflows) ? data.workflows : [];
       const actionTypes = Array.isArray(data.action_types) ? data.action_types : [];
+      const genericSkills = Array.isArray(data.skills)
+        ? data.skills
+        : (Array.isArray(data.items) ? data.items : []);
       const mapped = [];
 
       workflows.forEach((wf) => {
@@ -459,6 +472,37 @@
         });
       });
 
+      if (mapped.length === 0 && genericSkills.length > 0) {
+        genericSkills.forEach((sk) => {
+          if (!sk || typeof sk !== "object") return;
+          const rawId = String(sk.id || sk.name || sk.skill_id || "skill");
+          const rawCat = String(sk.category || sk.publisher || "core");
+          const catKo = H.category(rawCat);
+          const st = String(sk.status || "eligible").toLowerCase();
+          const status = st === "disabled" ? "disabled" : (st === "blocked" ? "blocked" : "eligible");
+          mapped.push({
+            id: rawId,
+            kind: sk.kind || (rawId.startsWith("workflow:") ? "workflow" : "action_type"),
+            displayTitle: sk.displayTitle || sk.title || sk.name || rawId,
+            categoryLabel: catKo,
+            version: String(sk.version || "1.0.0"),
+            publisher: String(sk.publisher || `skill.${rawCat}`),
+            status,
+            statusLabel: status === "disabled" ? "비활성" : (status === "blocked" ? "검토 필요" : "사용 가능"),
+            tone: status === "disabled" ? "neutral" : (status === "blocked" ? "sre" : "live"),
+            summary: cleanParens(String(sk.summary || sk.description || "등록된 에이전트 도구입니다.")),
+            allowedAgents: Array.isArray(sk.allowedAgents) && sk.allowedAgents.length
+              ? sk.allowedAgents
+              : (Array.isArray(sk.allowed_agents) && sk.allowed_agents.length ? sk.allowed_agents : inferSkillAgents(`${rawCat} ${rawId}`)),
+            requiredTools: Array.isArray(sk.requiredTools) ? sk.requiredTools : (Array.isArray(sk.required_tools) ? sk.required_tools : ["event_bus_contract"]),
+            missingTools: Array.isArray(sk.missingTools) ? sk.missingTools : (Array.isArray(sk.missing_tools) ? sk.missing_tools : []),
+            sha256: String(sk.sha256 || sk.digest || "operator-service"),
+            schema: sk.schema && typeof sk.schema === "object" ? sk.schema : {},
+            rules: Array.isArray(sk.rules) ? sk.rules : []
+          });
+        });
+      }
+
       // Always replace SKILLS completely (even when empty) so Sample skills never leak into Live
       SKILLS.splice(0, SKILLS.length, ...mapped);
       skillState.measured = true;
@@ -491,11 +535,14 @@
     function applyLiveCapabilities(payload) {
       if (!isLiveModeNow()) return;
       const data = payload && payload.data;
-      if (!data || typeof data !== "object" || !Array.isArray(data.capabilities)) {
+      const rawCaps = data && typeof data === "object"
+        ? (Array.isArray(data.capabilities) ? data.capabilities : (Array.isArray(data.items) ? data.items : null))
+        : null;
+      if (!rawCaps) {
         applyNotMeasuredPanel("capabilities", "capabilities_payload_missing");
         return;
       }
-      const mapped = data.capabilities.map((c) => {
+      const mapped = rawCaps.map((c) => {
         const isMutating = String(c.side_effect_class || "read").toLowerCase() !== "read";
         const requiredRole = normalizeRoleName(c.required_role);
         const rawCat = String(c.category || "knowledge");
@@ -571,6 +618,8 @@
       }
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       if (ctrl) panelAbortCtrls.set(panelId, ctrl);
+      const myPanelSeq = (panelReqSeq.get(panelId) || 0) + 1;
+      panelReqSeq.set(panelId, myPanelSeq);
       const mySeq = liveHydrateSeq;
       setPanelBusy(panelId, true);
       let res;
@@ -579,9 +628,10 @@
       } catch (_err) {
         res = { ok: false, status: 0, data: { reason: "network_unreachable" } };
       } finally {
+        if (panelAbortCtrls.get(panelId) === ctrl) panelAbortCtrls.delete(panelId);
         setPanelBusy(panelId, false);
       }
-      if ((ctrl && ctrl.signal.aborted) || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
+      if ((ctrl && ctrl.signal.aborted) || panelReqSeq.get(panelId) !== myPanelSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
       panelLastFetchedAt.set(panelId, Date.now());
       const ms = res.ok && res.data && (res.data.measurement_status || res.data.measurement_state)
         ? (res.data.measurement_status || res.data.measurement_state)
@@ -704,8 +754,9 @@
         }
       });
       const lead = document.getElementById("agLeadSummary");
-      if (lead && val !== "all" && !String(lead.textContent || "").includes(val)) {
-        lead.textContent = `[구독: ${val}] ${lead.textContent || ""}`;
+      if (lead) {
+        const cleanedLead = String(lead.textContent || "").replace(/^\[(?:구독|Sub):\s*[^\]]+\]\s*/i, "");
+        lead.textContent = val !== "all" ? `[구독: ${val}] ${cleanedLead}` : cleanedLead;
       }
       if (activePanelId() === "agent-activity") {
         renderActivityPanel();
@@ -786,6 +837,9 @@
     function cleanupAgentsResources() {
       closeAgentsSse();
       stopLiveSyncClock();
+      clearAllPulseTimers();
+      if (modeSyncTimer) { window.clearTimeout(modeSyncTimer); modeSyncTimer = null; }
+      if (hoResetArmTimer) { window.clearTimeout(hoResetArmTimer); hoResetArmTimer = null; }
       panelAbortCtrls.forEach((ctrl) => { try { ctrl.abort(); } catch (_e) {} });
       panelAbortCtrls.clear();
       if (activityAbortCtrl) { try { activityAbortCtrl.abort(); } catch (_e) {} activityAbortCtrl = null; }
@@ -808,7 +862,10 @@
       const actBtn = document.getElementById("actFilterResetBtn");
       if (actBtn) {
         const n = (actState.agent !== "all" ? 1 : 0) + (actState.corrFilter !== "all" ? 1 : 0)
-          + (actState.stepMode !== "all" ? 1 : 0) + (actState.hmSlotFilter ? 1 : 0) + (actState.q.trim() ? 1 : 0) + (actState.status !== "all" ? 1 : 0);
+          + (actState.stepMode !== "all" ? 1 : 0) + (actState.quickFilter && actState.quickFilter !== "all" ? 1 : 0)
+          + (actState.hmSlotFilter ? 1 : 0)
+          + (actState.logLane !== "all" ? 1 : 0) + (actState.batchRuleFilter ? 1 : 0)
+          + (actState.q.trim() ? 1 : 0) + (actState.status !== "all" ? 1 : 0);
         actBtn.hidden = n === 0;
         if (n > 0) actBtn.textContent = `필터 ${n}개 해제 ×`;
       }
@@ -844,14 +901,20 @@
     });
     document.getElementById("actFilterResetBtn")?.addEventListener("click", () => {
       actState.agent = "all"; actState.corrFilter = "all"; actState.stepMode = "all";
-      actState.status = "all";
+      actState.quickFilter = "all";
+      actState.status = "all"; actState.logLane = "all"; actState.batchRuleFilter = null;
       actState.hmSlotFilter = null; actState.q = ""; actState.visibleLimit = 12;
+      if (typeof syncActQuickChips === "function") syncActQuickChips();
       if (actSearch) actSearch.value = "";
       if (actClear) actClear.hidden = true;
       const agS = document.getElementById("actAgentSelect"); if (agS) agS.value = "all";
       const cS = document.getElementById("actCorrSelect"); if (cS) cS.value = "all";
       document.querySelectorAll("[data-act-step-mode]").forEach((b) => {
         const on = b.getAttribute("data-act-step-mode") === "all";
+        b.classList.toggle("is-active", on); b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("[data-log-lane]").forEach((b) => {
+        const on = b.getAttribute("data-log-lane") === "all";
         b.classList.toggle("is-active", on); b.setAttribute("aria-pressed", String(on));
       });
       if (isLiveModeNow() && typeof probeActivityWithFilters === "function") probeActivityWithFilters();
@@ -1003,10 +1066,36 @@
     document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (e) => {
       if (e.target === e.currentTarget) closeSafeAgentDrawer();
     });
+    document.getElementById("hoTableBody")?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (e.target instanceof Element && e.target.closest("button, a, input, select")) return;
+      const row = e.target instanceof Element ? e.target.closest("tr[data-ho-row]") : null;
+      if (!row) return;
+      e.preventDefault();
+      row.click();
+    });
     document.addEventListener("keydown", (e) => {
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (!bd || bd.hidden) return;
       if (e.key === "Escape") {
-        const bd = document.getElementById("fdaiDrawerBackdrop");
-        if (bd && !bd.hidden) closeSafeAgentDrawer();
+        closeSafeAgentDrawer();
+        return;
+      }
+      if (e.key === "Tab") {
+        const panel = document.getElementById("fdaiDrawerPanel");
+        if (!panel) return;
+        const focusables = [...panel.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")]
+          .filter((el) => !el.hidden && el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     });
     window.addEventListener("fdai:urlstatechange", (ev) => {
@@ -1056,12 +1145,41 @@
       ? new MutationObserver(() => {
           lastConstellationSig = "";
           syncConstellationSvgModeAndDots(true);
-          if (activePanelId() === "pantheon") highlightOrgNode(orgState.selected);
+          const pid = activePanelId();
+          if (pid === "pantheon") highlightOrgNode(orgState.selected);
+          else if (pid === "agent-activity" && actState.view === "heatmap") renderActivityPanel();
         })
       : null;
     if (themeObserver) {
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
+
+    // Locale switch (ko <-> en) immediate dynamic re-render across all 6 panels
+    window.addEventListener("fdai:locale-change", () => {
+      renderAgentsPanel();
+      highlightOrgNode(orgState.selected);
+      renderOrgInspector(orgState.selected);
+      renderHandoverTable();
+      renderHandoverChecklist();
+      renderHoDirtyBar();
+      renderActivityPanel();
+      updateSkillFacetCounts();
+      renderSkillsPanel();
+      updateCapFacetCounts();
+      renderCapabilitiesPanel();
+      hydrateAgentNodeTooltips();
+      renderLivePopoverList();
+      if (typeof renderObserverTelemetryStrip === "function") renderObserverTelemetryStrip(false);
+      syncAllFilterResetChips();
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (bd && !bd.hidden) {
+        const agName = bd.getAttribute("data-drawer-agent");
+        if (agName && AGENT_MAP[agName]) {
+          openSafeAgentDrawer(AGENT_MAP[agName], { skipFetch: true });
+        }
+      }
+      scheduleTipEnhance();
+    });
 
     syncAllFilterResetChips();
   })();

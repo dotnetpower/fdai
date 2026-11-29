@@ -100,8 +100,13 @@
 
     let lastDiagnosticsPayload = null;
     let diagProbeSeq = 0;
-    async function refreshDiagnosticsProbe(silent) {
+    let diagAbortController = null;
+    async function refreshDiagnosticsProbe(silent, externalSignal) {
       const seq = ++diagProbeSeq;
+      if (diagAbortController) {
+        try { diagAbortController.abort(); } catch (_e) {}
+        diagAbortController = null;
+      }
       if (!isLiveMode()) {
         const ts = nowTime();
         const tsEl = document.getElementById("slDiagTimestamp");
@@ -113,11 +118,20 @@
       const diagBody = document.querySelector('[data-panel-id="settings-diagnostics"] .settings-body');
       clearPanelRecoveryError(diagBody);
       if (diagBody) diagBody.setAttribute("aria-busy", "true");
+      const ctrl = new AbortController();
+      diagAbortController = ctrl;
+      const onExternalAbort = () => { try { ctrl.abort(); } catch (_e) {} };
+      if (externalSignal) {
+        if (externalSignal.aborted) onExternalAbort();
+        else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
       let res;
       try {
-        res = await callSettingsApi("/api/v4/settings/diagnostics", "GET");
+        res = await callSettingsApi("/api/v4/settings/diagnostics", "GET", undefined, { signal: ctrl.signal });
       } finally {
-        if (diagBody) diagBody.setAttribute("aria-busy", "false");
+        if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+        if (diagAbortController === ctrl) diagAbortController = null;
+        if (diagBody && seq === diagProbeSeq) diagBody.setAttribute("aria-busy", "false");
       }
       if (res?.aborted) return null;
       if (!isLiveMode() || seq !== diagProbeSeq) return null;
@@ -428,6 +442,15 @@
             toast("운영 메모 식별자가 없습니다. 요청을 보내지 않았습니다.");
             return;
           }
+          if (!isLiveMode()) {
+            const curDays = Number(row?.getAttribute("data-mem-days") || "0");
+            const nextDays = (Number.isFinite(curDays) ? curDays : 0) + 14;
+            row?.setAttribute("data-mem-days", String(nextDays));
+            const expEl = row?.querySelector("[data-mem-expiry]");
+            if (expEl) expEl.textContent = `만료 ${nextDays}일 남음`;
+            toast(`Sample 모드: ${memId} 보존 기한을 14일 연장했습니다 (화면 표시 전용).`);
+            return;
+          }
           const res = await callSettingsApi("/api/v4/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
           if (!res.ok) {
             toast(`운영 메모 연장 실패 (${res.status})`);
@@ -437,6 +460,7 @@
             toast("메모 연장 검증만 통과했습니다. 보존 기한은 변경하지 않았습니다.");
             return;
           }
+          panelHydratedAt.delete("settings-memory");
           await hydrateMemoryPanel();
           toast("메모 연장 요청을 기록했습니다. 실제 기한은 다시 불러온 메모에서 확인하세요.");
         });
@@ -475,6 +499,12 @@
             toast("운영 메모 식별자가 없습니다. 삭제 요청을 보내지 않았습니다.");
             return;
           }
+          if (!isLiveMode()) {
+            row?.remove();
+            filterMemory();
+            toast(`Sample 모드: ${memId} 운영 메모를 화면에서 제거했습니다.`);
+            return;
+          }
           const res = await callSettingsApi("/api/v4/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
           if (!res.ok) {
             toast(`운영 메모 삭제 실패 (${res.status})`);
@@ -484,6 +514,7 @@
             toast("메모 삭제 검증만 통과했습니다. 저장된 메모는 삭제하지 않았습니다.");
             return;
           }
+          panelHydratedAt.delete("settings-memory");
           await hydrateMemoryPanel();
           toast("선택한 메모의 삭제 요청을 기록했습니다. 실제 삭제 여부는 다시 불러온 기록으로 확인하세요.");
         });
@@ -518,7 +549,26 @@
       if (ev.target === ev.currentTarget) closeMemoryModal();
     });
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") closeMemoryModal();
+      const modal = document.getElementById("slMemoryConfirmModal");
+      if (!modal || modal.hidden) return;
+      if (ev.key === "Escape") {
+        closeMemoryModal();
+        return;
+      }
+      if (ev.key === "Tab") {
+        const focusables = Array.from(modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+          .filter((el) => !el.hidden && el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (ev.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+          ev.preventDefault();
+          first.focus();
+        }
+      }
     });
 
     // --- Live PostgreSQL Hydration & Complete Sample Snapshot/Restore (XSS-safe DOM creation only) ---
@@ -624,6 +674,7 @@
       "slT2PairStatus",
       "slModelsCatalogTitle",
       "slModelsCatalogBody",
+      "slModelAddFeedback",
       "slRuntimeRevBadge",
       "slJsonStatus",
       "slIamBadge",
@@ -632,6 +683,19 @@
       "slIamManagedCount",
       "slIamPendingSummary",
       "slIamAuditTotal",
+      "slIamUserScope",
+      "slIamReqScope",
+      "slIamAzureGroupBadge",
+      "slIamAzureDraftState",
+      "slIamAzureFeedback",
+      "slIamAzureWorkloadGroup",
+      "slIamAzureBindingMode",
+      "slIamAzureRoleScope",
+      "slIamAzureDevgwGroup",
+      "slIamAzureEnv",
+      "slIamAzureTfPreview",
+      "slIamAssignUserFeedback",
+      "slIamStewardFeedback",
       "slIamUsersTitle",
       "slIamUserTableHeadCol3",
       "slIamUserTbody",
@@ -663,6 +727,8 @@
       "slMemoryStatusBadge",
       "slMemoryCount",
       "slMemoryList",
+      "slMemCreateScope",
+      "slMemCreateFeedback",
       "slRetentionPolicyCountBadge",
       "slRetentionPolicyBody",
       "slMemoryCompactionSummary",
@@ -706,10 +772,26 @@
 
     function restoreSampleSnapshots() {
       hideRevealedWebhookUrls();
+      if (typeof stopRelativeClockTicker === "function") stopRelativeClockTicker();
+      if (diagAbortController) {
+        try { diagAbortController.abort(); } catch (_e) {}
+        diagAbortController = null;
+      }
       lastAppliedPulseTick = null;
+      lastDiagnosticsPayload = null;
+      currentIamActorId = "";
       syncStreamingMarks(false);
       slItemRegistry.clear();
       markSelectedElement(null);
+      const unsaved = document.getElementById("slUnsavedPrompt");
+      if (unsaved) unsaved.hidden = true;
+      pendingNavTarget = null;
+      const defConf = document.getElementById("slGeneralDefaultsConfirm");
+      if (defConf) defConf.hidden = true;
+      const defBtn = document.getElementById("slGeneralDefaultsBtn");
+      if (defBtn) defBtn.hidden = false;
+      const riskAck = document.getElementById("slRuntimeRiskAck");
+      if (riskAck) riskAck.checked = false;
       sampleSnapshots.forEach((snap, id) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -717,13 +799,25 @@
         el.className = snap.className;
         el.hidden = snap.hidden;
         el.replaceChildren(...Array.from(fresh.childNodes));
+        if (el.tagName === "SELECT" && snap.clone.value != null) {
+          el.value = snap.clone.value;
+        }
       });
       const whRes = document.getElementById("slWebhookLastResult");
-      if (whRes) whRes.removeAttribute("data-sl-tested");
+      if (whRes) {
+        whRes.removeAttribute("data-sl-tested");
+        whRes.classList.remove("sl-hint-err");
+      }
       const whProbeBox = document.getElementById("slWebhookProbeBox");
       if (whProbeBox) whProbeBox.hidden = true;
+      const whProbeIn = document.getElementById("slWebhookProbeInput");
+      if (whProbeIn) whProbeIn.value = "";
       const colList = document.getElementById("slCollectorList");
       if (colList) colList.classList.remove("sl-collector-grid");
+      const colSearch = document.getElementById("slCollectorSearch");
+      if (colSearch) colSearch.value = "";
+      const colFilter = document.getElementById("slCollectorFilter");
+      if (colFilter) colFilter.value = "all";
       const diagSections = document.getElementById("slDiagBodySections");
       if (diagSections) diagSections.classList.remove("is-infra-first");
       const diagOff = document.getElementById("slDiagOfflineSummary");
@@ -747,6 +841,20 @@
       });
       const roleFilter = document.getElementById("slIamRoleFilter");
       if (roleFilter) roleFilter.value = "all";
+      const iamSearch = document.getElementById("slIamUserSearch");
+      if (iamSearch) iamSearch.value = "";
+      const memScope = document.getElementById("slMemoryScope");
+      if (memScope) memScope.value = "all";
+      const memSearch = document.getElementById("slMemorySearch");
+      if (memSearch) memSearch.value = "";
+      const intPanel = document.querySelector('[data-sl-form-panel="settings-integrations"]');
+      if (intPanel) {
+        delete intPanel.dataset.lastSavedAt;
+        delete intPanel.dataset.lastSavedEmail;
+      }
+      document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
+        setPanelAutoSaveStatus(panel, "idle", "변경 시 자동 저장");
+      });
       applyIamRoleFilter();
       syncReadonlyPills();
       syncCustomEmailVisibility();

@@ -3,31 +3,60 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Agent Pantheon - Icon System v2</title>
+  <title>Agent Pantheon - Icon System v2.1</title>
   <link rel="stylesheet" href="assets/calm-slate.css?v=page-context-v3" />
   <script src="assets/calm-slate.js?v=page-context-v3" defer></script>
   <style>
+    /* Console surface tokens: Neutral Canvas Surface Depth + Deep Amethyst and Teal. */
     :root {
-      --page: #eef2f3;
-      --surface: #fdfefe;
-      --surface-muted: #e9eef0;
-      --ink: #15242d;
-      --muted: #60717b;
-      --faint: #53636e;
-      --line: #d7dfe2;
-      --line-strong: #bec9ce;
-      --command: #9a6a16;
-      --operations: #b95f24;
-      --judgment: #2876a4;
-      --sensing: #167a72;
-      --governance: #70579c;
-      --domain: #3d7454;
-      --collective: #44688e;
-      --gold: #aa7417;
-      --silver: #687982;
-      --bronze: #9b5732;
-      --chaos: #b52f46;
+      --canvas: #f5f6f7;
+      --card: #ffffff;
+      --card-subtle: #f9fafb;
+      --shade: #f1f3f5;
+      --hairline: #e4e7ec;
+      --hairline-strong: #cdd3dc;
+      --ink: #111827;
+      --ink-soft: #4b5563;
+      --ink-faint: #5d6878;
+      --teal: #0f766e;
+      --teal-text: #0b5d56;
+      --teal-soft: rgba(15, 118, 110, 0.085);
+      --teal-line: rgba(15, 118, 110, 0.24);
+      --amethyst: #4a2574;
+      --amethyst-soft: rgba(74, 37, 116, 0.085);
+      --amber-text: #9a4f0a;
+      --amber-soft: rgba(200, 109, 24, 0.09);
+      --crimson-text: #882233;
+      --crimson-soft: rgba(166, 52, 70, 0.09);
+      --lift: 0 1px 2px rgba(17, 24, 39, 0.04), 0 8px 24px rgba(17, 24, 39, 0.05);
       --icon-size: 32px;
+      --serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+      --sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    }
+
+    body[data-surface="dark"] {
+      color-scheme: dark;
+      --canvas: #0f1318;
+      --card: #181f27;
+      --card-subtle: #141a21;
+      --shade: #202730;
+      --hairline: #28313d;
+      --hairline-strong: #394554;
+      --ink: #f1f3f5;
+      --ink-soft: #a3aebc;
+      --ink-faint: #8a96a5;
+      --teal: #2dd4bf;
+      --teal-text: #5eead4;
+      --teal-soft: rgba(45, 212, 191, 0.14);
+      --teal-line: rgba(45, 212, 191, 0.32);
+      --amethyst: #a78bfa;
+      --amethyst-soft: rgba(167, 139, 250, 0.16);
+      --amber-text: #f4b272;
+      --amber-soft: rgba(230, 149, 69, 0.14);
+      --crimson-text: #f08e9d;
+      --crimson-soft: rgba(217, 98, 117, 0.15);
+      --lift: 0 1px 2px rgba(0, 0, 0, 0.32), 0 10px 28px rgba(0, 0, 0, 0.28);
     }
 
     * { box-sizing: border-box; }
@@ -35,24 +64,34 @@
     body {
       margin: 0;
       min-width: 320px;
-      background:
-        linear-gradient(135deg, rgba(255, 255, 255, 0.86), transparent 34%),
-        linear-gradient(rgba(91, 111, 121, 0.09) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(91, 111, 121, 0.09) 1px, transparent 1px),
-        var(--page);
-      background-size: 32px 32px;
+      background: var(--canvas);
       color: var(--ink);
-      font: 14px/1.45 "Aptos", "Segoe UI", sans-serif;
+      font: 14px/1.5 var(--sans);
       letter-spacing: 0;
-      padding: 42px 32px 72px;
+      padding: 40px 32px 72px;
+      transition: background-color 160ms ease, color 160ms ease;
     }
 
     body.cs-has-sidebar { padding-left: calc(var(--cs-sidebar-w) + 32px); }
-    button { font: inherit; }
+    button { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 
     .page-shell {
-      width: min(1120px, 100%);
+      width: min(1180px, 100%);
       margin: 0 auto 0 0;
+    }
+
+    .page-shell h1,
+    .page-shell h2,
+    .page-shell h3 { color: var(--ink); letter-spacing: 0; }
+    .page-shell p { margin: 0; }
+    .page-shell code {
+      background: var(--shade);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
     }
 
     .masthead {
@@ -61,33 +100,43 @@
       gap: 40px;
       align-items: end;
       padding-bottom: 26px;
-      border-bottom: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--hairline-strong);
     }
 
+    .masthead-copy { display: flex; flex-direction: column; }
+    .masthead-copy h1 { margin: 0; }
+
     .eyebrow {
-      margin: 0 0 8px;
-      color: var(--sensing);
+      order: -1;
+      padding-bottom: 8px;
+      color: var(--teal-text);
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 1.4px;
     }
 
-    h1 {
-      margin: 0;
-      max-width: 700px;
-      font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
-      font-size: clamp(30px, 4vw, 48px);
+    .display-line {
+      max-width: 760px;
+      padding-top: 10px;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: clamp(28px, 3.6vw, 44px);
       font-weight: 600;
-      line-height: 1.02;
-      letter-spacing: 0;
+      line-height: 1.06;
     }
 
     .intro {
-      max-width: 650px;
-      margin: 14px 0 0;
-      color: var(--muted);
+      max-width: 680px;
+      padding-top: 14px;
+      color: var(--ink-soft);
       font-size: 15px;
+    }
+
+    .masthead-side {
+      display: grid;
+      gap: 16px;
+      justify-items: end;
     }
 
     .system-mark {
@@ -95,126 +144,26 @@
       grid-template-columns: auto auto;
       gap: 5px 14px;
       align-items: baseline;
-      min-width: 150px;
-      padding-bottom: 3px;
     }
 
     .system-mark strong {
-      font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+      font-family: var(--serif);
       font-size: 38px;
       font-weight: 500;
       line-height: 1;
     }
 
     .system-mark span {
-      color: var(--muted);
+      color: var(--ink-soft);
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 1px;
     }
 
-    .system-mark .mark-rule {
-      grid-column: 1 / -1;
-      height: 3px;
-      margin-top: 6px;
-      background: linear-gradient(90deg, var(--command) 0 16.66%, var(--operations) 16.66% 33.33%, var(--judgment) 33.33% 50%, var(--sensing) 50% 66.66%, var(--governance) 66.66% 83.33%, var(--domain) 83.33%);
-    }
-
-    .context-strip {
-      display: grid;
-      grid-template-columns: 168px repeat(4, minmax(0, 1fr));
-      margin: 26px 0 0;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      overflow: hidden;
-      background: var(--surface);
-      box-shadow: 0 10px 30px rgba(28, 45, 55, 0.06), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
-    }
-
-    .context-heading,
-    .context-sample {
-      min-height: 92px;
-      padding: 16px;
-    }
-
-    .context-heading {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      background: #202b33;
-      color: #ffffff;
-    }
-
-    .context-heading strong { font-size: 13px; }
-    .context-heading span { color: #afbbc2; font-size: 11px; }
-
-    .context-sample {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      border-left: 1px solid var(--line);
-    }
-
-    .sample-glyph {
-      display: flex;
-      align-items: center;
-      min-height: 44px;
-      color: var(--command);
-    }
-
-    .sample-glyph svg { display: block; }
-    .context-sample span { color: var(--faint); font-size: 11px; }
-
-    .collective-panel {
-      display: grid;
-      grid-template-columns: 96px minmax(0, 1fr) auto;
-      gap: 20px;
-      align-items: center;
-      margin-top: 26px;
-      padding: 18px 20px;
-      border: 1px solid var(--line-strong);
-      border-radius: 8px;
-      background: var(--surface);
-      box-shadow: 0 10px 30px rgba(28, 45, 55, 0.06), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
-    }
-
-    .collective-icon {
-      width: 78px;
-      height: 78px;
-      display: grid;
-      place-items: center;
-      border-radius: 8px;
-      background: color-mix(in srgb, var(--collective) 9%, white);
-      color: var(--collective);
-    }
-
-    .collective-icon span {
-      width: 52px;
-      height: 52px;
-      background: currentColor;
-      -webkit-mask: url("../../console/public/agent-icons/pantheon.svg") center / contain no-repeat;
-      mask: url("../../console/public/agent-icons/pantheon.svg") center / contain no-repeat;
-    }
-
-    .collective-kicker { margin: 0 0 5px; color: var(--collective); font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
-    .collective-copy h2 { margin: 0; font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif; font-size: 23px; font-weight: 600; line-height: 1.1; }
-    .collective-copy p:last-child { max-width: 620px; margin: 7px 0 0; color: var(--muted); font-size: 12px; }
-    .collective-meta { display: grid; gap: 8px; margin: 0; }
-    .collective-meta div { display: grid; gap: 2px; }
-    .collective-meta dt { color: var(--faint); font-size: 9px; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase; }
-    .collective-meta dd { margin: 0; color: var(--ink); font-size: 11px; }
-    .collective-meta code { font-family: "Cascadia Code", monospace; font-size: 10px; }
-
-    .controls {
-      display: flex;
-      justify-content: space-between;
-      gap: 20px;
-      margin: 28px 0 16px;
-    }
-
     .filter-bar,
-    .size-bar {
+    .size-bar,
+    .surface-bar {
       display: flex;
       gap: 4px;
       align-items: center;
@@ -222,97 +171,359 @@
     }
 
     .filter-bar button,
-    .size-bar button {
+    .size-bar button,
+    .surface-bar button {
       min-height: 34px;
       border: 1px solid transparent;
       border-radius: 6px;
       background: transparent;
-      color: var(--muted);
+      color: var(--ink-soft);
       padding: 6px 10px;
       cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
 
     .filter-bar button:hover,
-    .size-bar button:hover { color: var(--ink); background: #e8edef; }
+    .size-bar button:hover,
+    .surface-bar button:hover { color: var(--ink); background: var(--shade); }
 
     .filter-bar button[aria-pressed="true"],
-    .size-bar button[aria-pressed="true"] {
-      border-color: var(--line-strong);
-      background: var(--surface);
+    .size-bar button[aria-pressed="true"],
+    .surface-bar button[aria-pressed="true"] {
+      border-color: var(--hairline-strong);
+      background: var(--card);
       color: var(--ink);
-      box-shadow: 0 5px 16px rgba(24, 35, 44, 0.08), 0 1px 0 rgba(255, 255, 255, 0.85) inset;
+      font-weight: 600;
     }
 
     .size-label {
       margin-right: 5px;
-      color: var(--faint);
+      color: var(--ink-faint);
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.9px;
     }
 
-    .agent-grid {
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 24px;
+      margin: 48px 0 14px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 1.15;
+    }
+
+    .section-head p { max-width: 620px; color: var(--ink-soft); font-size: 13px; }
+
+    .collective-panel {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr) auto;
+      gap: 22px;
+      align-items: center;
+      margin-top: 26px;
+      padding: 20px 22px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--card);
+      box-shadow: var(--lift);
+    }
+
+    .collective-icon {
+      width: 96px;
+      height: 96px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--card-subtle);
+    }
+
+    .collective-icon span,
+    [data-icon] { display: inline-grid; place-items: center; }
+    [data-icon] svg,
+    .sample-glyph svg,
+    .proof-strip svg,
+    .detail-tile svg { display: block; }
+
+    .collective-kicker {
+      color: var(--amethyst);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .collective-copy h2 {
+      margin: 4px 0 0;
+      font-family: var(--serif);
+      font-size: 24px;
+      font-weight: 600;
+      line-height: 1.1;
+    }
+
+    .collective-copy p:last-child { max-width: 620px; padding-top: 7px; color: var(--ink-soft); font-size: 13px; }
+    .collective-meta { display: grid; gap: 8px; margin: 0; }
+    .collective-meta div { display: grid; gap: 2px; }
+    .collective-meta dt { color: var(--ink-faint); font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; }
+    .collective-meta dd { margin: 0; color: var(--ink); font-size: 12px; }
+
+    .proof-rows {
+      display: grid;
+      gap: 1px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--hairline);
+    }
+
+    .proof-row {
+      display: grid;
+      grid-template-columns: 168px minmax(0, 1fr);
+      gap: 16px;
+      align-items: center;
+      padding: 16px 18px;
+    }
+
+    .proof-light { background: #ffffff; color: #111827; }
+    .proof-dark { background: #181f27; color: #f1f3f5; }
+    .proof-label { font-size: 12px; font-weight: 600; }
+    .proof-label small { display: block; font-family: var(--mono); font-size: 11px; font-weight: 400; opacity: 0.72; }
+
+    .proof-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 16px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .proof-strip li { display: grid; place-items: center; width: 28px; height: 28px; }
+
+    .context-strip {
+      display: grid;
+      grid-template-columns: 168px repeat(6, minmax(0, 1fr));
+      gap: 1px;
+      margin: 48px 0 0;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--hairline);
+    }
+
+    .context-heading,
+    .context-sample {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 128px;
+      padding: 16px;
+      background: var(--card);
+    }
+
+    .context-heading { background: var(--card-subtle); }
+    .context-heading strong { font-family: var(--serif); font-size: 18px; font-weight: 600; }
+    .context-heading span { color: var(--ink-soft); font-size: 12px; }
+    .sample-glyph { display: flex; align-items: center; min-height: 66px; }
+    .context-sample span { color: var(--ink-faint); font-size: 11px; }
+
+    .context-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+    }
+
+    .ctx-panel {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--card);
+    }
+
+    .ctx-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .ctx-route { color: var(--ink-soft); font-family: var(--mono); font-size: 11px; }
+
+    .ctx-tag {
+      padding: 1px 7px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 999px;
+      color: var(--ink-faint);
+      font-size: 11px;
+    }
+
+    .ctx-body { display: grid; gap: 10px; padding: 16px 14px; }
+
+    .ag-avatar {
+      display: inline-grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      flex: 0 0 auto;
+      border: 1px solid var(--hairline);
+      border-radius: 7px;
+      background: var(--shade);
+    }
+
+    .ag-avatar-lg { width: 40px; height: 40px; border-radius: 9px; }
+
+    .org { display: grid; justify-items: center; gap: 0; }
+
+    .org-node {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      padding: 7px 10px 7px 7px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--card-subtle);
+    }
+
+    .org-copy { display: grid; min-width: 0; line-height: 1.25; }
+    .org-copy strong { font-size: 13px; font-weight: 600; }
+    .org-copy small { color: var(--ink-soft); font-size: 11px; }
+    .org-stem { width: 1px; height: 14px; background: var(--hairline-strong); }
+
+    .org-children {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline-strong);
+    }
+
+    .org-children .org-node { flex-direction: column; align-items: flex-start; padding: 8px; }
+
+    .chat-brand { display: flex; align-items: center; justify-content: center; gap: 8px; padding-bottom: 4px; }
+    .chat-brand strong { font-size: 16px; font-weight: 700; }
+    .chat-row { display: flex; align-items: flex-start; gap: 9px; }
+    .chat-user { justify-content: flex-end; }
+
+    .chat-user p,
+    .chat-bubble {
+      max-width: 86%;
+      padding: 8px 11px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      font-size: 13px;
+    }
+
+    .chat-user p { background: var(--shade); }
+    .chat-bubble { background: var(--card-subtle); }
+    .chat-name { display: flex; align-items: center; gap: 5px; padding-bottom: 3px; color: var(--ink-soft); font-size: 12px; font-weight: 600; }
+
+    .inc-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+
+    .inc-row {
+      display: grid;
+      grid-template-columns: 18px 72px minmax(0, 1fr) auto;
+      gap: 9px;
+      align-items: center;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 13px;
+    }
+
+    .inc-row:last-child { border-bottom: 0; }
+    .inc-agent { font-weight: 600; }
+    .inc-text { min-width: 0; overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
+
+    .inc-badge {
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .inc-badge.is-live { background: var(--teal-soft); color: var(--teal-text); }
+    .inc-badge.is-human { background: var(--amethyst-soft); color: var(--amethyst); }
+    .inc-badge.is-sre { background: var(--amber-soft); color: var(--amber-text); }
+    .inc-badge.is-sec { background: var(--crimson-soft); color: var(--crimson-text); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px 20px;
+      margin: 0 0 16px;
+    }
+
+    .catalog-layout {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 16px;
+    }
+
+    .agent-grid {
+      display: grid;
+      flex: 1 1 520px;
+      grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
       gap: 10px;
+      min-width: 0;
     }
 
     .agent-card {
-      position: relative;
       display: grid;
-      grid-template-columns: 68px minmax(0, 1fr);
+      grid-template-columns: 72px minmax(0, 1fr);
       gap: 14px;
       align-items: center;
       min-height: 104px;
-      padding: 16px;
-      overflow: hidden;
-      border: 1px solid var(--line);
+      padding: 14px;
+      border: 1px solid var(--hairline);
       border-radius: 8px;
-      background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 250, 0.96));
+      background: var(--card);
       color: var(--ink);
       text-align: left;
       cursor: pointer;
-      box-shadow: 0 1px 2px rgba(29, 44, 52, 0.035), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
-      transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+      transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
     }
 
-    .agent-card::before {
-      position: absolute;
-      inset: 0 auto 0 0;
-      width: 3px;
-      background: currentColor;
-      content: "";
-      opacity: 0;
-      transition: opacity 140ms ease;
-    }
-
-    .agent-card:hover,
-    .agent-card:focus-visible {
-      border-color: var(--line-strong);
-      box-shadow: 0 14px 30px rgba(28, 43, 51, 0.1), 0 1px 0 rgba(255, 255, 255, 0.92) inset;
-      outline: none;
-      transform: translateY(-1px);
-    }
-
-    .agent-card:hover::before,
-    .agent-card:focus-visible::before { opacity: 1; }
+    .agent-card:hover { border-color: var(--hairline-strong); box-shadow: var(--lift); }
+    .agent-card[aria-pressed="true"] { border-color: var(--ink-faint); background: var(--card-subtle); }
     .agent-card[hidden] { display: none; }
 
     .icon-tile {
       display: grid;
       place-items: center;
-      width: 68px;
-      height: 68px;
+      width: 72px;
+      height: 72px;
+      border-radius: 8px;
+      background: var(--card-subtle);
     }
 
+    .agent-card[aria-pressed="true"] .icon-tile { background: var(--card); }
+
     .icon-tile svg {
+      display: block;
       width: var(--icon-size);
       height: var(--icon-size);
       transition: width 140ms ease, height 140ms ease;
     }
 
-    .agent-copy { min-width: 0; }
+    .agent-copy { display: grid; gap: 3px; min-width: 0; }
 
     .agent-heading {
       display: flex;
@@ -323,8 +534,7 @@
 
     .agent-name {
       overflow: hidden;
-      color: var(--ink);
-      font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+      font-family: var(--serif);
       font-size: 18px;
       font-weight: 600;
       line-height: 1.1;
@@ -332,14 +542,7 @@
       white-space: nowrap;
     }
 
-    .group-dot {
-      flex: 0 0 auto;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: currentColor;
-      box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
-    }
+    .group-tag { flex: 0 0 auto; color: var(--ink-faint); font-size: 11px; }
 
     .agent-role,
     .agent-symbol {
@@ -349,131 +552,298 @@
       white-space: nowrap;
     }
 
-    .agent-role { margin-top: 5px; color: var(--muted); font-size: 12px; }
-    .agent-symbol { margin-top: 7px; color: var(--faint); font-size: 11px; }
-    .command { color: var(--command); }
-    .operations { color: var(--operations); }
-    .judgment { color: var(--judgment); }
-    .sensing { color: var(--sensing); }
-    .governance { color: var(--governance); }
-    .domain { color: var(--domain); }
-    .gold { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 24%, var(--line)); }
-    .silver { color: var(--silver); border-color: color-mix(in srgb, var(--silver) 23%, var(--line)); }
-    .bronze { color: var(--bronze); border-color: color-mix(in srgb, var(--bronze) 24%, var(--line)); }
-    .gold .icon-tile svg,
-    .bronze .icon-tile svg { filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.75)); }
-    .silver .icon-tile svg {
-      filter: drop-shadow(0 1px 0.4px rgba(46, 60, 68, 0.34));
-      stroke-width: 1.85;
+    .agent-role { color: var(--ink-soft); font-size: 12px; }
+    .agent-symbol { color: var(--ink-faint); font-size: 11px; }
+
+    .detail {
+      position: sticky;
+      top: 16px;
+      display: grid;
+      flex: 1 1 340px;
+      gap: 12px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 18px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--card);
+      box-shadow: var(--lift);
     }
-    .operations .icon-tile svg,
-    .sensing .icon-tile svg,
-    .governance .icon-tile svg,
-    .domain .icon-tile svg,
-    .chaos .icon-tile svg { filter: drop-shadow(0 1px 0.3px rgba(35, 49, 57, 0.16)); }
-    .gold .group-dot { background: linear-gradient(135deg, #f5d77b, #8c5b0c); }
-    .silver .group-dot { background: linear-gradient(135deg, #f2f6f7, #64747d); }
-    .bronze .group-dot { background: linear-gradient(135deg, #dda06b, #774027); }
-    .chaos { color: var(--chaos); border-color: color-mix(in srgb, var(--chaos) 25%, var(--line)); }
-    .chaos::before { opacity: 0.72; }
+
+    .detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+    .detail-stage { display: flex; gap: 8px; }
+
+    .detail-tile {
+      display: grid;
+      place-items: center;
+      width: 88px;
+      height: 88px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+    }
+
+    .detail-tile-light { background: #ffffff; }
+    .detail-tile-dark { background: #181f27; }
+    .detail-kicker { color: var(--ink-faint); font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+    .detail h2 { margin: 2px 0 0; font-family: var(--serif); font-size: 26px; font-weight: 600; line-height: 1.1; }
+    .detail-role { color: var(--ink-soft); font-size: 13px; }
+
+    .detail h3 {
+      margin: 4px 0 0;
+      color: var(--ink-faint);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+    }
+
+    .detail-text { color: var(--ink); font-size: 13px; }
+
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .swatches li {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px 3px 4px;
+      border: 1px solid var(--hairline);
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .swatch-chip { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--hairline-strong); }
+
+    .code-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .code-head h3 { margin: 0; }
+
+    .copy-button {
+      min-height: 34px;
+      padding: 6px 12px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 6px;
+      background: var(--card);
+      color: var(--ink);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 120ms ease;
+    }
+
+    .copy-button:hover { background: var(--shade); }
+
+    .code-block {
+      max-height: 260px;
+      margin: 0;
+      padding: 12px;
+      overflow: auto;
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      background: var(--card-subtle);
+      color: var(--ink-soft);
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.55;
+      white-space: pre;
+      tab-size: 2;
+    }
+
+    .page-shell .code-block code { padding: 0; background: transparent; color: inherit; font-size: inherit; }
+    .copy-status { min-height: 18px; color: var(--teal-text); font-size: 12px; }
 
     .board-footer {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
-      gap: 24px;
-      margin-top: 24px;
+      gap: 8px 24px;
+      margin-top: 32px;
       padding-top: 17px;
-      border-top: 1px solid var(--line-strong);
-      color: var(--muted);
+      border-top: 1px solid var(--hairline-strong);
+      color: var(--ink-soft);
       font-size: 12px;
     }
 
     .board-footer strong { color: var(--ink); font-weight: 650; }
-    .board-footer code { color: var(--ink); font-family: "Cascadia Code", monospace; font-size: 11px; }
 
-    @media (max-width: 960px) {
-      .agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .context-strip { grid-template-columns: 150px repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 1020px) {
+      .context-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .context-heading { grid-column: 1 / -1; min-height: 0; flex-direction: row; align-items: baseline; }
+      .collective-panel { grid-template-columns: 96px minmax(0, 1fr); }
+      .collective-meta { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .detail { position: static; }
     }
 
     @media (max-width: 760px) {
       body,
       body.cs-has-sidebar { padding: 24px 18px 48px; }
-      .masthead { grid-template-columns: 1fr; gap: 18px; padding-top: 18px; }
+      body.cs-has-sidebar { padding-top: 76px; }
+      .masthead { grid-template-columns: 1fr; gap: 18px; }
+      .masthead-side { justify-items: start; }
       .system-mark { display: none; }
-      .context-strip { grid-template-columns: repeat(4, 1fr); }
-      .context-heading { grid-column: 1 / -1; min-height: auto; flex-direction: row; }
-      .context-sample { min-height: 84px; border-top: 1px solid var(--line); }
-      .context-sample:nth-child(2) { border-left: 0; }
-      .collective-panel { grid-template-columns: 78px minmax(0, 1fr); }
-      .collective-icon { width: 68px; height: 68px; }
-      .collective-icon span { width: 44px; height: 44px; }
-      .collective-meta { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .controls { align-items: flex-start; flex-direction: column; }
-      .agent-grid { grid-template-columns: 1fr; }
-      .board-footer { flex-direction: column; gap: 8px; }
+      .proof-row { grid-template-columns: 1fr; gap: 10px; }
+      .filter-bar button,
+      .size-bar button,
+      .surface-bar button,
+      .copy-button { min-height: 44px; }
     }
 
     @media (max-width: 460px) {
-      .context-strip { grid-template-columns: repeat(2, 1fr); }
-      .context-sample:nth-child(4) { border-left: 0; }
-      .agent-card { grid-template-columns: 60px minmax(0, 1fr); min-height: 94px; padding: 13px; }
-      .icon-tile { width: 60px; height: 60px; }
-      .filter-bar button { padding-inline: 8px; }
+      .context-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .collective-panel { grid-template-columns: 1fr; }
       .collective-meta { grid-template-columns: 1fr; }
+      .org-children { grid-template-columns: 1fr; }
+      .inc-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+      .inc-text { grid-column: 2 / -1; }
+      .agent-card { grid-template-columns: 64px minmax(0, 1fr); padding: 12px; }
+      .icon-tile { width: 64px; height: 64px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
+      body,
       .agent-card,
-      .agent-card::before,
-      .icon-tile svg { transition: none; }
+      .icon-tile svg,
+      .copy-button,
+      .filter-bar button,
+      .size-bar button,
+      .surface-bar button { transition: none; }
     }
   </style>
 </head>
-<body>
+<body data-surface="light">
   <main class="page-shell">
     <header class="masthead">
-      <div>
-        <p class="eyebrow">Pantheon / Visual language</p>
+      <div class="masthead-copy">
         <h1>Agent icon system</h1>
-        <p class="intro">Fifteen distinct marks and one collective symbol built on one quiet geometry. The second pass removes decorative weight, improves optical balance, and keeps each role legible from navigation to architecture diagrams.</p>
+        <p class="eyebrow">Pantheon / Visual language / v2.1.0</p>
+        <p class="display-line">Sixteen slate line marks for one calm console.</p>
+        <p class="intro">Fifteen agent icons and one collective symbol, redrawn as architectural line emblems on a shared 24 px grid. Every mark uses the same brushed slate skeleton at one 1.5 stroke and gives a single small focal element a muted point color. The same file is shown unfiltered on the light and the dark console card.</p>
       </div>
-      <div class="system-mark" aria-label="Version 2 with 15 agent icons and one collective mark">
-        <strong>15</strong>
-        <span>agent icons<br />+ 1 collective</span>
-        <div class="mark-rule"></div>
+      <div class="masthead-side">
+        <div class="system-mark" aria-label="Version 2.1.0 with 15 agent icons and one collective mark">
+          <strong>15</strong>
+          <span>agent icons<br />+ 1 collective</span>
+        </div>
+        <div class="surface-bar" role="group" aria-label="Set console surface">
+          <span class="size-label">Surface</span>
+          <button type="button" data-surface-choice="light" aria-pressed="true">Light</button>
+          <button type="button" data-surface-choice="dark" aria-pressed="false">Dark</button>
+        </div>
       </div>
     </header>
 
     <section class="collective-panel" aria-labelledby="collective-title">
-      <div class="collective-icon" role="img" aria-label="Agent Pantheon collective mark"><span aria-hidden="true"></span></div>
+      <div class="collective-icon" role="img" aria-label="Agent Pantheon collective mark"><span data-icon="pantheon" data-icon-size="64" aria-hidden="true"></span></div>
       <div class="collective-copy">
         <p class="collective-kicker">Collective mark</p>
         <h2 id="collective-title">Agent Pantheon</h2>
-        <p>Six role groups connect through one coordination core. Use this mark when a diagram represents the complete fixed 15-agent runtime rather than one named agent.</p>
+        <p>Six slate outer vertices are joined by straight spokes to one hexagonal core that runs from amethyst to teal. Use this mark when a diagram represents the complete fixed 15-agent runtime rather than one named agent.</p>
       </div>
       <dl class="collective-meta">
         <div><dt>Diagram token</dt><dd><code>agent-pantheon</code></dd></div>
         <div><dt>Source</dt><dd><code>pantheon.svg</code></dd></div>
+        <div><dt>Palette</dt><dd>Brushed slate and amethyst-teal core</dd></div>
       </dl>
     </section>
 
-    <section class="context-strip" aria-label="Odin icon size comparison">
+    <section aria-labelledby="proof-title">
+      <div class="section-head">
+        <h2 id="proof-title">One file, two surfaces</h2>
+        <p>All sixteen marks at 24 px on the light card and the dark card. No filter, mask, or tint is applied on either row.</p>
+      </div>
+      <div class="proof-rows">
+        <div class="proof-row proof-light">
+          <span class="proof-label">Light card<small>#ffffff</small></span>
+          <ul class="proof-strip" data-proof-strip="light" aria-label="All icons on the light card"></ul>
+        </div>
+        <div class="proof-row proof-dark">
+          <span class="proof-label">Dark card<small>#181f27</small></span>
+          <ul class="proof-strip" data-proof-strip="dark" aria-label="All icons on the dark card"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="context-strip" id="optical-scale" aria-label="Odin icon size comparison">
       <div class="context-heading">
         <strong>Optical scale</strong>
-        <span>Odin / actual pixels</span>
+        <span id="scale-caption">Odin / actual pixels</span>
       </div>
-      <div class="context-sample"><div class="sample-glyph" data-preview-size="18"></div><span>18 / navigation</span></div>
-      <div class="context-sample"><div class="sample-glyph" data-preview-size="24"></div><span>24 / compact</span></div>
+      <div class="context-sample"><div class="sample-glyph" data-preview-size="16"></div><span>16 / inline, chat</span></div>
+      <div class="context-sample"><div class="sample-glyph" data-preview-size="20"></div><span>20 / table</span></div>
+      <div class="context-sample"><div class="sample-glyph" data-preview-size="24"></div><span>24 / org node</span></div>
       <div class="context-sample"><div class="sample-glyph" data-preview-size="32"></div><span>32 / roster</span></div>
       <div class="context-sample"><div class="sample-glyph" data-preview-size="44"></div><span>44 / identity</span></div>
+      <div class="context-sample"><div class="sample-glyph" data-preview-size="64"></div><span>64 / hero</span></div>
+    </section>
+
+    <section aria-labelledby="context-title">
+      <div class="section-head">
+        <h2 id="context-title">In the console</h2>
+        <p>Sample layouts that mirror where the console places the icons. Text is synthetic sample data, not operational evidence.</p>
+      </div>
+      <div class="context-grid">
+        <article class="ctx-panel" aria-label="Pantheon org chart nodes">
+          <header class="ctx-head"><span class="ctx-route">/agents/pantheon</span><span class="ctx-tag">Sample</span></header>
+          <div class="ctx-body org">
+            <div class="org-node"><span class="ag-avatar ag-avatar-lg" data-icon="odin" data-icon-size="28"></span><span class="org-copy"><strong>Odin</strong><small>총괄 조정</small></span></div>
+            <div class="org-stem" aria-hidden="true"></div>
+            <div class="org-children">
+              <div class="org-node"><span class="ag-avatar" data-icon="forseti" data-icon-size="22"></span><span class="org-copy"><strong>Forseti</strong><small>정책 판정</small></span></div>
+              <div class="org-node"><span class="ag-avatar" data-icon="thor" data-icon-size="22"></span><span class="org-copy"><strong>Thor</strong><small>실행 관할</small></span></div>
+              <div class="org-node"><span class="ag-avatar" data-icon="saga" data-icon-size="22"></span><span class="org-copy"><strong>Saga</strong><small>감사</small></span></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="ctx-panel" aria-label="Bragi chat avatar">
+          <header class="ctx-head"><span class="ctx-route">/chat</span><span class="ctx-tag">Sample</span></header>
+          <div class="ctx-body">
+            <div class="chat-brand"><span data-icon="bragi" data-icon-size="22"></span><strong>무엇을 점검할까요?</strong></div>
+            <div class="chat-row chat-user"><p>지난 1시간 동안 확인된 이상 징후를 요약해 줘</p></div>
+            <div class="chat-row">
+              <span class="ag-avatar" data-icon="bragi" data-icon-size="26"></span>
+              <div class="chat-bubble">
+                <span class="chat-name"><span data-icon="bragi" data-icon-size="16"></span>Bragi</span>
+                <p>확인된 이상 징후는 1건입니다. 조회한 기록과 참고 자료를 함께 보여 드립니다.</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="ctx-panel" aria-label="Incident timeline rows">
+          <header class="ctx-head"><span class="ctx-route">/incidents</span><span class="ctx-tag">Sample</span></header>
+          <ul class="inc-list">
+            <li class="inc-row"><span data-icon="heimdall" data-icon-size="18"></span><span class="inc-agent">Heimdall</span><span class="inc-text">연결 풀 사용률 이상 감지</span><span class="inc-badge is-live">완료</span></li>
+            <li class="inc-row"><span data-icon="forseti" data-icon-size="18"></span><span class="inc-agent">Forseti</span><span class="inc-text">정책 판정: 자동 실행 보류</span><span class="inc-badge is-sre">검토</span></li>
+            <li class="inc-row"><span data-icon="var" data-icon-size="18"></span><span class="inc-agent">Var</span><span class="inc-text">담당자 승인 요청 전달</span><span class="inc-badge is-human">승인 대기</span></li>
+            <li class="inc-row"><span data-icon="vidar" data-icon-size="18"></span><span class="inc-agent">Vidar</span><span class="inc-text">복구 지점 검증 준비</span><span class="inc-badge is-live">준비됨</span></li>
+            <li class="inc-row"><span data-icon="loki" data-icon-size="18"></span><span class="inc-agent">Loki</span><span class="inc-text">카오스 검증 범위 확인</span><span class="inc-badge is-sec">제한</span></li>
+          </ul>
+        </article>
+      </div>
     </section>
 
     <section aria-label="Agent icon catalog">
+      <div class="section-head">
+        <h2>Catalog</h2>
+        <p>Select a mark to see its motif, slate and point palette, and SVG source.</p>
+      </div>
       <div class="controls">
         <div class="filter-bar" role="group" aria-label="Filter agents by group">
-          <button type="button" data-filter="all" aria-pressed="true">All 15</button>
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
           <button type="button" data-filter="command" aria-pressed="false">Command</button>
           <button type="button" data-filter="operations" aria-pressed="false">Operations</button>
           <button type="button" data-filter="judgment" aria-pressed="false">Judgment</button>
@@ -483,97 +853,729 @@
         </div>
         <div class="size-bar" role="group" aria-label="Set catalog icon size">
           <span class="size-label">Size</span>
+          <button type="button" data-size="16" aria-pressed="false">16</button>
+          <button type="button" data-size="20" aria-pressed="false">20</button>
           <button type="button" data-size="24" aria-pressed="false">24</button>
           <button type="button" data-size="32" aria-pressed="true">32</button>
-          <button type="button" data-size="40" aria-pressed="false">40</button>
+          <button type="button" data-size="44" aria-pressed="false">44</button>
+          <button type="button" data-size="64" aria-pressed="false">64</button>
         </div>
       </div>
-      <div class="agent-grid" id="agent-grid"></div>
+      <div class="catalog-layout">
+        <div class="agent-grid" id="agent-grid"></div>
+        <aside class="detail" id="agent-detail" aria-labelledby="detail-name">
+          <div class="detail-head">
+            <div class="detail-stage">
+              <span class="detail-tile detail-tile-light" id="detail-icon-light"></span>
+              <span class="detail-tile detail-tile-dark" id="detail-icon-dark"></span>
+            </div>
+            <div>
+              <p class="detail-kicker" id="detail-group"></p>
+              <h2 id="detail-name"></h2>
+              <p class="detail-role" id="detail-role"></p>
+            </div>
+          </div>
+          <h3>Mythic motif</h3>
+          <p class="detail-text" id="detail-motif"></p>
+          <h3>Operating role</h3>
+          <p class="detail-text" id="detail-duty"></p>
+          <h3>Palette</h3>
+          <p class="detail-text" id="detail-palette-name"></p>
+          <ul class="swatches" id="detail-swatches" aria-label="Palette stops"></ul>
+          <div class="code-head">
+            <h3>SVG source <code id="detail-file"></code></h3>
+            <button type="button" class="copy-button" id="copy-svg">Copy SVG</button>
+          </div>
+          <pre class="code-block" tabindex="0" aria-label="SVG source code"><code id="detail-code"></code></pre>
+          <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
+        </aside>
+      </div>
     </section>
 
     <footer class="board-footer">
-      <span><strong>Shared geometry:</strong> 15 named marks plus 1 collective mark, 24 x 24 viewBox, round caps and joins.</span>
-      <span><code>stroke: currentColor / gradient</code> / no fixed fills</span>
+      <span><strong>Shared geometry:</strong> 15 named marks plus 1 collective mark, 24 x 24 viewBox, 2.5 px safe area, one 1.5 stroke, round caps and joins.</span>
+      <span>Slate <code>#4b5b6b</code> to <code>#6e7f91</code> / one muted point per mark / <code>ag-&lt;name&gt;-*</code> gradient ids / no CSS filter</span>
     </footer>
   </main>
 
+  <!-- AGENT-ICON-TEMPLATES:BEGIN verbatim copies of console_rs/assets/agent-icons/*.svg -->
+  <template id="icon-odin" data-file="odin.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Odin (Master Planner)">
+  <defs>
+    <linearGradient id="ag-odin-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-odin-slate)">
+    <path d="M3.25 12.75A9.3 9.3 0 0 1 20.75 12.75A9.3 9.3 0 0 1 3.25 12.75Z"/>
+    <circle cx="12" cy="12.75" r="4.1"/>
+    <path d="M12 3.3V4.3"/>
+    <path d="M18.22 18.97L19.14 19.89"/>
+    <path d="M5.78 18.97L4.86 19.89"/>
+  </g>
+  <circle cx="12" cy="12.75" r="2.15" stroke="#967346"/>
+</svg>
+  </template>
+  <template id="icon-thor" data-file="thor.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Thor (Responder)">
+  <defs>
+    <linearGradient id="ag-thor-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-thor-slate)">
+    <path d="M4.5 4.25H19.5V10.25H14.75V20.5H9.25V10.25H4.5Z"/>
+  </g>
+  <path d="M12 6.5V18.25" stroke="#967346"/>
+</svg>
+  </template>
+  <template id="icon-forseti" data-file="forseti.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Forseti (Judge)">
+  <defs>
+    <linearGradient id="ag-forseti-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-forseti-slate)">
+    <path d="M10.15 6.5H6V12.5"/>
+    <path d="M13.85 6.5H18V12.5"/>
+    <path d="M3.25 12.5H8.75A2.82 2.82 0 0 1 3.25 12.5Z"/>
+    <path d="M15.25 12.5H20.75A2.82 2.82 0 0 1 15.25 12.5Z"/>
+    <path d="M12 8.35V19.75"/>
+    <path d="M8.75 19.75H15.25"/>
+  </g>
+  <circle cx="12" cy="6.5" r="1.85" stroke="#6d5a94"/>
+</svg>
+  </template>
+  <template id="icon-huginn" data-file="huginn.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Huginn (Event Collector)">
+  <defs>
+    <linearGradient id="ag-huginn-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-huginn-slate)">
+    <path d="M3.75 19.5Q4.75 9.25 13.25 6.75"/>
+    <path d="M3.75 19.5Q8 12.75 15.75 12.25"/>
+    <path d="M3.75 19.5Q10.5 16.75 16.5 17.75"/>
+  </g>
+  <path d="M15.5 4.25A5.25 5.25 0 0 1 20.75 9.5" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-heimdall" data-file="heimdall.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Heimdall (Observer)">
+  <defs>
+    <linearGradient id="ag-heimdall-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-heimdall-slate)">
+    <path d="M4.25 4.75Q5.25 15.5 12 20.25Q18.75 15.5 19.75 4.75"/>
+    <path d="M7.66 8.33A6.75 6.75 0 0 1 16.34 8.33"/>
+  </g>
+  <path d="M8.62 12.59A3.5 3.5 0 0 1 15.38 12.59" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-var" data-file="var.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Var (Approver)">
+  <defs>
+    <linearGradient id="ag-var-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-var-slate)">
+    <circle cx="12" cy="12" r="8.5"/>
+  </g>
+  <path d="M8.25 12.25L10.9 14.9L15.9 9.4" stroke="#6d5a94"/>
+</svg>
+  </template>
+  <template id="icon-vidar" data-file="vidar.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Vidar (Recovery)">
+  <defs>
+    <linearGradient id="ag-vidar-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-vidar-slate)">
+    <path d="M12 3.5L19.5 6.25V11.5C19.5 16 16.4 19.3 12 20.75C7.6 19.3 4.5 16 4.5 11.5V6.25Z"/>
+  </g>
+  <path d="M10.55 9.5L9.55 10.5L10.55 11.5M9.55 10.5H12.85A1.6 1.6 0 0 1 12.85 13.7H11.55" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-bragi" data-file="bragi.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Bragi (Narrator)">
+  <defs>
+    <linearGradient id="ag-bragi-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-bragi-slate)">
+    <path d="M5.5 4.75V12.75A6.5 6.5 0 0 0 18.5 12.75V4.75"/>
+    <path d="M5.5 7.75H18.5"/>
+    <path d="M8.75 7.75V15"/>
+    <path d="M15.25 7.75V15"/>
+  </g>
+  <path d="M12 7.75V19.25" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-saga" data-file="saga.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Saga (Auditor)">
+  <defs>
+    <linearGradient id="ag-saga-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-saga-slate)">
+    <path d="M6.25 4.5H17.75"/>
+    <path d="M6.25 19.5H17.75"/>
+    <path d="M7.5 4.5V19.5"/>
+    <path d="M16.5 4.5V19.5"/>
+    <path d="M10.25 8H13.75"/>
+    <path d="M10.25 10.75H13.75"/>
+  </g>
+  <circle cx="12" cy="15.5" r="2.3" fill="#6d5a94" stroke="none"/>
+</svg>
+  </template>
+  <template id="icon-mimir" data-file="mimir.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Mimir (Rule Steward)">
+  <defs>
+    <linearGradient id="ag-mimir-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-mimir-slate)">
+    <path d="M12 7L3.75 5.25V17L12 18.75L20.25 17V5.25Z"/>
+    <path d="M14.5 11.75L16 13.25L18.25 10.25"/>
+  </g>
+  <path d="M12 7V18.75" stroke="#6d5a94"/>
+</svg>
+  </template>
+  <template id="icon-norns" data-file="norns.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Norns (Learner)">
+  <defs>
+    <linearGradient id="ag-norns-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-norns-slate)">
+    <circle cx="12" cy="5.7" r="1.3"/>
+    <circle cx="18.84" cy="17.55" r="1.3"/>
+    <circle cx="5.16" cy="17.55" r="1.3"/>
+    <path d="M12.96 6.58Q16.5 9.85 12 13.6"/>
+    <path d="M17.6 17.94Q13 19.37 12 13.6"/>
+    <path d="M5.44 16.28Q6.5 11.58 12 13.6"/>
+  </g>
+  <circle cx="12" cy="13.6" r="2.1" fill="#6d5a94" stroke="none"/>
+</svg>
+  </template>
+  <template id="icon-muninn" data-file="muninn.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Muninn (Memory)">
+  <defs>
+    <linearGradient id="ag-muninn-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-muninn-slate)">
+    <path d="M20.25 19.5Q19.25 9.25 10.75 6.75"/>
+    <path d="M20.25 19.5Q16 12.75 8.25 12.25"/>
+    <path d="M20.25 19.5Q13.5 16.75 7.5 17.75"/>
+  </g>
+  <circle cx="5.5" cy="6.75" r="2" fill="#6d5a94" stroke="none"/>
+</svg>
+  </template>
+  <template id="icon-njord" data-file="njord.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Njord (Cost)">
+  <defs>
+    <linearGradient id="ag-njord-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-njord-slate)">
+    <circle cx="12" cy="9.75" r="6.25"/>
+    <circle cx="12" cy="9.75" r="1.25"/>
+    <path d="M12 3.5V5.15"/>
+    <path d="M18.25 9.75H16.6"/>
+    <path d="M12 16V14.35"/>
+    <path d="M5.75 9.75H7.4"/>
+  </g>
+  <path d="M7 19.25Q9.5 17.5 12 19.25T17 19.25" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-freyr" data-file="freyr.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Freyr (Capacity)">
+  <defs>
+    <linearGradient id="ag-freyr-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-freyr-slate)">
+    <path d="M3.5 20.25H16.5"/>
+    <path d="M5.5 20.25V15.75"/>
+    <path d="M10 20.25V12.25"/>
+    <path d="M14.5 20.25V8.75"/>
+  </g>
+  <path d="M18.5 3.25V8.25M16.75 5.75H20.25" stroke="#1f7a72"/>
+</svg>
+  </template>
+  <template id="icon-loki" data-file="loki.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Loki (Chaos)">
+  <defs>
+    <linearGradient id="ag-loki-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-loki-slate)">
+    <path d="M12.5 3.25C12.5 8 18.25 9.75 18.25 14.5A6.25 6.25 0 0 1 5.75 14.5C5.75 10.5 10 9.5 12.5 3.25Z"/>
+  </g>
+  <path d="M12 12.5L13.6 14.75L12 17L10.4 14.75Z" stroke="#9e525d"/>
+</svg>
+  </template>
+  <template id="icon-pantheon" data-file="pantheon.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="FDAI Agent Pantheon (15-agent collective)">
+  <defs>
+    <linearGradient id="ag-pantheon-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+    <linearGradient id="ag-pantheon-core" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="14" y2="14">
+      <stop offset="0" stop-color="#6d5a94"/>
+      <stop offset="1" stop-color="#1f7a72"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-pantheon-slate)">
+    <path d="M12 3.8V9.9"/>
+    <path d="M19.1 7.9L13.82 10.95"/>
+    <path d="M19.1 16.1L13.82 13.05"/>
+    <path d="M12 20.2V14.1"/>
+    <path d="M4.9 16.1L10.18 13.05"/>
+    <path d="M4.9 7.9L10.18 10.95"/>
+  </g>
+  <g fill="url(#ag-pantheon-slate)" stroke="none">
+    <circle cx="12" cy="3.8" r="1.3"/>
+    <circle cx="19.1" cy="7.9" r="1.3"/>
+    <circle cx="19.1" cy="16.1" r="1.3"/>
+    <circle cx="12" cy="20.2" r="1.3"/>
+    <circle cx="4.9" cy="16.1" r="1.3"/>
+    <circle cx="4.9" cy="7.9" r="1.3"/>
+  </g>
+  <path d="M12 9.9L13.82 10.95V13.05L12 14.1L10.18 13.05V10.95Z" fill="url(#ag-pantheon-core)" fill-opacity="0.08" stroke="url(#ag-pantheon-core)"/>
+</svg>
+  </template>
+  <!-- AGENT-ICON-TEMPLATES:END -->
+
   <script>
-    const strokeAttributes = 'fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
-    const metalPalettes = {
-      gold: ['#7a4c08', '#e1bd50', '#fff0a3', '#9a620e'],
-      mutedGold: ['#80611f', '#b99a45', '#ddc77d', '#8f6c24'],
-      silver: ['#3e4e57', '#8998a0', '#cad4d8', '#465a64'],
-      bronze: ['#713a22', '#c77d49', '#efb17d', '#844328'],
-      softOperations: ['#95552f', '#b87750', '#d5a17e', '#a35f39'],
-      softSensing: ['#126a65', '#478f89', '#8ab8b3', '#2f7872'],
-      softGovernance: ['#5d4a7f', '#806c9e', '#aca0bf', '#69568a'],
-      softDomain: ['#326449', '#59886a', '#9bb9a5', '#47765a'],
-      chaos: ['#92283a', '#b94c5f', '#d98a99', '#a33347']
-    };
-    const softMetalByGroup = {
-      operations: 'softOperations',
-      sensing: 'softSensing',
-      governance: 'softGovernance',
-      domain: 'softDomain'
-    };
-    const agents = [
-      { name: 'Odin', role: 'Master Planner', group: 'command', tone: 'gold', symbol: 'Sight and direction', svg: '<path d="M3 12s3.2-4.5 9-4.5 9 4.5 9 4.5-3.2 4.5-9 4.5S3 12 3 12Z"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v2M5.6 5.5 7 6.9M18.4 5.5 17 6.9"/>' },
-      { name: 'Thor', role: 'Responder', group: 'operations', tone: 'gold', metal: 'mutedGold', symbol: 'Hammer and impact', svg: '<path d="M6 5h12v5H6zM9 5v5M15 5v5M12 10v9M9.5 19h5"/>' },
-      { name: 'Forseti', role: 'Judge', group: 'judgment', tone: 'bronze', symbol: 'Balanced decision', svg: '<path d="M12 4v15M8.5 19h7M5 7h14M5 7l-2 5h4L5 7ZM19 7l-2 5h4l-2-5Z"/><circle cx="12" cy="6" r="1.2"/>' },
-      { name: 'Huginn', role: 'Event Collector', group: 'sensing', symbol: 'Raven in motion', svg: '<path d="M3 15.5c4.2-.2 6.7-2.4 8.2-6.3 1.8 2.2 4.4 3.5 7.8 3.7-2.5 1.9-5.3 2.8-8.4 2.3-2.7-.4-5.2-.3-7.6.3Z"/><path d="m11.2 9.2 1.3-2.1 2.2.7-2 1.4"/><circle cx="13.1" cy="8.3" r=".45" fill="currentColor" stroke="none"/>' },
-      { name: 'Heimdall', role: 'Observer', group: 'sensing', tone: 'silver', symbol: 'Crescent helm crest', svg: '<path d="M7.2 2.2C4.9 5.1 4.7 9 9.8 11.5c-2.1-2.4-2.4-4.8-1.6-6.8l-1-2.5Z"/><path d="M16.8 2.2c2.3 2.9 2.5 6.8-2.6 9.3 2.1-2.4 2.4-4.8 1.6-6.8l1-2.5Z"/><path d="m7.2 12.2 2.7-.9 2.1 1 2.1-1 2.7.9-2.3 2.4h-5l-2.3-2.4Z"/><path d="m7.4 12.3-3.5 1.1 4.8 1.4M16.6 12.3l3.5 1.1-4.8 1.4"/><circle cx="12" cy="13.1" r=".65"/>' },
-      { name: 'Var', role: 'Approver', group: 'operations', symbol: 'Oath and consent', svg: '<circle cx="12" cy="12" r="8"/><path d="m8.2 12.2 2.5 2.6 5.2-5.5"/>' },
-      { name: 'Vidar', role: 'Recovery', group: 'operations', symbol: 'Shield and return', svg: '<path d="M12 3.5 19 6v5.2c0 4.2-2.7 7.2-7 9.3-4.3-2.1-7-5.1-7-9.3V6l7-2.5Z"/><path d="m10.5 7.5-3 3 3 3"/><path d="M7.7 10.5h5.1a4 4 0 0 1 0 8h-1.3"/>' },
-      { name: 'Bragi', role: 'Narrator', group: 'operations', symbol: 'Voice and clarity', svg: '<path d="M4 5.5h16v10H9l-4 3v-3H4v-10Z"/><path d="M9 10.5h6M9 8h4M9 13h3"/>' },
-      { name: 'Saga', role: 'Auditor', group: 'governance', symbol: 'Record and trace', svg: '<path d="M7 4.5h8a2 2 0 0 1 2 2v13l-2-1.4-2 1.4-2-1.4-2 1.4v-13a2 2 0 0 0-2-2Z"/><path d="M7 4.5a2 2 0 0 0 0 4h2M11 9h3.5M11 12h3.5"/>' },
-      { name: 'Mimir', role: 'Rule Steward', group: 'governance', symbol: 'Knowledge and rules', svg: '<path d="M12 7c-2-1.6-5-1.8-8-1v11c3-.8 6-.6 8 1 2-1.6 5-1.8 8-1V6c-3-.8-6-.6-8 1Z"/><path d="M12 7v11M6.5 10l1.2 1.2 2-2.2"/>' },
-      { name: 'Norns', role: 'Learner', group: 'governance', symbol: 'Threads and adaptation', svg: '<circle cx="7" cy="5" r="1.2"/><circle cx="12" cy="5" r="1.2"/><circle cx="17" cy="5" r="1.2"/><path d="M7 6.5c0 4 5 3 5 6.5M17 6.5c0 4-5 3-5 6.5M12 6.5V20M8.5 16h7"/>' },
-      { name: 'Muninn', role: 'Memory', group: 'governance', symbol: 'Raven and recall', svg: '<path d="M3 15.5c4.2-.2 6.7-2.4 8.2-6.3 1.8 2.2 4.4 3.5 7.8 3.7-2.5 1.9-5.3 2.8-8.4 2.3-2.7-.4-5.2-.3-7.6.3Z"/><path d="m11.2 9.2 1.3-2.1 2.2.7-2 1.4"/><circle cx="17" cy="6" r="1"/><circle cx="20" cy="8" r=".7"/>' },
-      { name: 'Njord', role: 'Cost', group: 'domain', symbol: 'Coin and current', svg: '<circle cx="12" cy="9" r="5"/><path d="M12 6.5v5M10.3 7.5h2.8a1 1 0 0 1 0 2h-2.2a1 1 0 0 0 0 2h2.8M4 18c2-1.3 4-1.3 6 0s4 1.3 6 0 3-.9 4-.4"/>' },
-      { name: 'Freyr', role: 'Capacity', group: 'domain', symbol: 'Growth and headroom', svg: '<path d="M5 20v-6M10 20V9M15 20v-4"/><circle cx="18" cy="6" r="2.3"/><path d="M18 2.5v1M18 8.5v1M14.5 6h1M20.5 6h1"/>' },
-      { name: 'Loki', role: 'Chaos', group: 'domain', tone: 'chaos', symbol: 'Disruption and test', svg: '<path d="M12 3c3 3.1 5 5.3 5 9a5 5 0 0 1-10 0c0-2 .8-3.5 2.2-4.8.2 1.8 1.2 2.7 2.1 2.7 1.2 0 1.8-1.4.7-3.6.7.2 1.3-.8 0-3.3Z"/><path d="M12 20a2.6 2.6 0 0 0 2.6-2.6c0-1.5-1.3-2.6-2.6-4.1"/>' }
-    ];
+    (function () {
+      'use strict';
 
-    function iconMarkup(agent, size) {
-      const palette = metalPalettes[agent.metal || agent.tone || softMetalByGroup[agent.group]];
-      const gradientId = `metal-${agent.name.toLowerCase()}-${String(size).replace(/[^a-z0-9]/gi, '')}`;
-      const gradient = palette
-        ? `<defs><linearGradient id="${gradientId}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${palette[0]}"/><stop offset="0.38" stop-color="${palette[1]}"/><stop offset="0.58" stop-color="${palette[2]}"/><stop offset="1" stop-color="${palette[3]}"/></linearGradient></defs>`
-        : '';
-      const stroke = palette ? `url(#${gradientId})` : 'currentColor';
-      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" ${strokeAttributes} stroke="${stroke}" role="img" aria-label="${agent.name}: ${agent.symbol}">${gradient}${agent.svg}</svg>`;
-    }
+      var GROUP_LABELS = {
+        command: 'Command',
+        operations: 'Operations',
+        judgment: 'Judgment',
+        sensing: 'Sensing',
+        governance: 'Governance',
+        domain: 'Domain',
+        collective: 'Collective'
+      };
 
-    const grid = document.getElementById('agent-grid');
-    agents.forEach((agent) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `agent-card ${agent.tone || agent.group}`;
-      card.dataset.group = agent.group;
-      card.setAttribute('aria-label', `${agent.name}, ${agent.role}, ${agent.symbol}`);
-      card.innerHTML = `<span class="icon-tile">${iconMarkup(agent, 'var(--icon-size)')}</span><span class="agent-copy"><span class="agent-heading"><span class="agent-name">${agent.name}</span><span class="group-dot" aria-hidden="true"></span></span><span class="agent-role">${agent.role}</span><span class="agent-symbol">${agent.symbol}</span></span>`;
-      grid.appendChild(card);
-    });
+      var SLATE = [['Slate start', '#4b5b6b'], ['Slate end', '#6e7f91']];
+      var TEAL = SLATE.concat([['Muted teal point', '#1f7a72']]);
+      var AMETHYST = SLATE.concat([['Muted slate-amethyst point', '#6d5a94']]);
+      var BRONZE = SLATE.concat([['Muted slate-bronze point', '#967346']]);
+      var ROSE = SLATE.concat([['Muted rose-slate point', '#9e525d']]);
 
-    const odin = agents[0];
-    document.querySelectorAll('[data-preview-size]').forEach((sample) => {
-      sample.innerHTML = iconMarkup(odin, sample.dataset.previewSize);
-    });
+      var AGENTS = [
+        {
+          slug: 'odin', name: 'Odin', role: 'Master Planner', group: 'command',
+          symbol: 'Almond lens and concentric aperture',
+          motif: 'Odin gave an eye for wisdom and watches every world from his high seat. The eye is reduced to an almond lens, a concentric aperture, and three short bearing ticks. The inner aperture ring is the bronze point.',
+          duty: 'Plans and coordinates the control loop across the other fourteen agents.',
+          paletteName: 'Brushed slate and muted bronze',
+          palette: BRONZE
+        },
+        {
+          slug: 'thor', name: 'Thor', role: 'Responder', group: 'operations',
+          symbol: 'T-shaped anvil and central axis',
+          motif: 'Mjolnir never misses and always returns to the hand. A rectilinear T silhouette reads as both hammer and anvil, and one central axis line is the bronze point.',
+          duty: 'The only agent that executes approved actions.',
+          paletteName: 'Brushed slate and muted bronze',
+          palette: BRONZE
+        },
+        {
+          slug: 'forseti', name: 'Forseti', role: 'Judge', group: 'judgment',
+          symbol: 'Level balance and pivot ring',
+          motif: 'Forseti settles every dispute in the hall Glitnir. A beam, a vertical axis, and two level pans form a minimal balance. The pivot ring at the center is the amethyst point.',
+          duty: 'Judges each proposed action against policy before the risk gate.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'huginn', name: 'Huginn', role: 'Event Collector', group: 'sensing',
+          symbol: 'Outbound wing and open receiving arc',
+          motif: 'Huginn, whose name means thought, flies out at dawn to gather news. Three strokes trace an outbound wing, and the open receiving arc ahead of it is the teal point.',
+          duty: 'Collects and normalizes source events at ingress.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'heimdall', name: 'Heimdall', role: 'Observer', group: 'sensing',
+          symbol: 'Crescent V crest and watch arcs',
+          motif: 'Heimdall guards the Bifrost bridge and is said to hear grass grow. A crescent V helm crest holds two concentric watch arcs. The inner arc is the teal point.',
+          duty: 'Observes telemetry and raises anomalies.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'var', name: 'Var', role: 'Approver', group: 'operations',
+          symbol: 'Oath ring and approval check',
+          motif: 'Var hears oaths and binds agreements. One circular oath ring holds a single approval check, and the check is the amethyst point.',
+          duty: 'Owns human approval for high-risk actions.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'vidar', name: 'Vidar', role: 'Recovery', group: 'operations',
+          symbol: 'Shield and return arrow',
+          motif: 'Vidar, the silent god, outlasts Ragnarok and restores order. A plain shield outline holds one turning return arrow, and the arrow is the teal point.',
+          duty: 'Rolls back and independently verifies recovery.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'bragi', name: 'Bragi', role: 'Narrator', group: 'operations',
+          symbol: 'Lyre frame and three strings',
+          motif: 'Bragi is the skald of the gods. A minimal lyre frame carries a crossbar and three evenly spaced vertical strings. The center string is the teal point. The mark is tuned for the 16 to 26 px chat avatar.',
+          duty: 'Translates between operators and the pipeline in conversation. Never a judge.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'saga', name: 'Saga', role: 'Auditor', group: 'governance',
+          symbol: 'Ledger scroll and seal dot',
+          motif: 'Saga keeps the record of what happened. A ledger scroll outline carries two record lines, and the seal dot below them is the amethyst point.',
+          duty: 'Keeps the append-only audit record.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'mimir', name: 'Mimir', role: 'Rule Steward', group: 'governance',
+          symbol: 'Open rule book and binding line',
+          motif: 'Mimir keeps the well of wisdom under the world tree. An open two-page rule book carries a small check for the accepted rule. The center binding line is the amethyst point.',
+          duty: 'Stewards the rule catalog.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'norns', name: 'Norns', role: 'Learner', group: 'governance',
+          symbol: 'Three nodes and converging trajectories',
+          motif: 'Urd, Verdandi, and Skuld spin fate at the well of Urd. Three vertex nodes send three curved trajectories toward one center, and the center node is the amethyst point.',
+          duty: 'Learns from outcomes and proposes rule candidates.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'muninn', name: 'Muninn', role: 'Memory', group: 'governance',
+          symbol: 'Returning wing and filled memory dot',
+          motif: 'Muninn, whose name means memory, returns at dusk. The wing mirrors Huginn and flies home toward a filled dot: knowledge that is stored, unlike the open arc of Huginn. The dot is the amethyst point.',
+          duty: 'Indexes and recalls operational memory.',
+          paletteName: 'Brushed slate and muted amethyst',
+          palette: AMETHYST
+        },
+        {
+          slug: 'njord', name: 'Njord', role: 'Cost', group: 'domain',
+          symbol: 'Gauge coin and wave line',
+          motif: 'Njord rules harbors, fair winds, and wealth from the sea. A circular gauge coin with four compass ticks sits above one horizontal wave line, and the wave is the teal point.',
+          duty: 'Advises on cost.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'freyr', name: 'Freyr', role: 'Capacity', group: 'domain',
+          symbol: 'Rising bars and four-point star',
+          motif: 'Freyr brings sun, rain, and harvest. Three vertical bars rise evenly from one baseline, and the four-point star mark at the upper right is the teal point.',
+          duty: 'Forecasts capacity.',
+          paletteName: 'Brushed slate and muted teal',
+          palette: TEAL
+        },
+        {
+          slug: 'loki', name: 'Loki', role: 'Chaos', group: 'domain',
+          symbol: 'Flame outline and diamond ember',
+          motif: 'Loki is the shape-shifter who tests every bond. One geometric flame outline surrounds a small diamond ember, and the ember is the only rose point in the set.',
+          duty: 'Runs controlled chaos verification.',
+          paletteName: 'Brushed slate and muted rose',
+          palette: ROSE
+        },
+        {
+          slug: 'pantheon', name: 'Agent Pantheon', role: '15-agent collective', group: 'collective',
+          symbol: 'Six-vertex constellation and hexagonal core',
+          motif: 'Six slate outer vertices are joined by straight spokes to one hexagonal core that runs from amethyst to teal. It is a collective mark, not a sixteenth agent.',
+          duty: 'Represents the complete fixed 15-agent runtime in diagrams.',
+          paletteName: 'Brushed slate and amethyst-teal core',
+          palette: SLATE.concat([['Muted slate-amethyst core start', '#6d5a94'], ['Muted teal core end', '#1f7a72']])
+        }
+      ];
 
-    document.querySelectorAll('[data-filter]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const filter = button.dataset.filter;
-        document.querySelectorAll('[data-filter]').forEach((candidate) => candidate.setAttribute('aria-pressed', String(candidate === button)));
-        document.querySelectorAll('.agent-card').forEach((card) => { card.hidden = filter !== 'all' && card.dataset.group !== filter; });
+      var iconSequence = 0;
+      var selectedSlug = 'odin';
+
+      function make(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+      }
+
+      function clear(node) {
+        while (node.firstChild) node.removeChild(node.firstChild);
+      }
+
+      function findAgent(slug) {
+        for (var index = 0; index < AGENTS.length; index += 1) {
+          if (AGENTS[index].slug === slug) return AGENTS[index];
+        }
+        return null;
+      }
+
+      /* The <template> elements hold verbatim copies of the asset files. */
+      function sourceSvg(slug) {
+        var template = document.getElementById('icon-' + slug);
+        if (!template || !template.content) return null;
+        return template.content.querySelector('svg');
+      }
+
+      /* Clone an asset and suffix its gradient ids so repeated inline copies never collide.
+         Geometry, colors, and attribute values are left untouched. */
+      function createIcon(slug, size, decorative) {
+        var source = sourceSvg(slug);
+        if (!source) return make('span', 'icon-missing', '');
+        var svg = source.cloneNode(true);
+        iconSequence += 1;
+        var suffix = '-i' + iconSequence;
+        var renamed = {};
+        var withId = svg.querySelectorAll('[id]');
+        var index;
+        for (index = 0; index < withId.length; index += 1) {
+          renamed[withId[index].id] = withId[index].id + suffix;
+          withId[index].id = withId[index].id + suffix;
+        }
+        var nodes = svg.querySelectorAll('*');
+        var paintAttributes = ['fill', 'stroke'];
+        for (index = 0; index < nodes.length; index += 1) {
+          for (var paint = 0; paint < paintAttributes.length; paint += 1) {
+            var value = nodes[index].getAttribute(paintAttributes[paint]);
+            var match = value ? /^url\(#([^)]+)\)$/.exec(value) : null;
+            if (match && renamed[match[1]]) {
+              nodes[index].setAttribute(paintAttributes[paint], 'url(#' + renamed[match[1]] + ')');
+            }
+          }
+        }
+        if (size) {
+          svg.setAttribute('width', String(size));
+          svg.setAttribute('height', String(size));
+        }
+        if (decorative) svg.setAttribute('aria-hidden', 'true');
+        return svg;
+      }
+
+      function mount(host, slug, size, decorative) {
+        clear(host);
+        host.appendChild(createIcon(slug, size, decorative));
+      }
+
+      function sourceText(slug) {
+        var source = sourceSvg(slug);
+        return source ? new XMLSerializer().serializeToString(source) : '';
+      }
+
+      function renderScale(agent) {
+        var samples = document.querySelectorAll('[data-preview-size]');
+        for (var index = 0; index < samples.length; index += 1) {
+          mount(samples[index], agent.slug, Number(samples[index].getAttribute('data-preview-size')), false);
+        }
+        document.getElementById('scale-caption').textContent = agent.name + ' / actual pixels';
+        document.getElementById('optical-scale').setAttribute('aria-label', agent.name + ' icon size comparison');
+      }
+
+      function renderDetail(agent) {
+        mount(document.getElementById('detail-icon-light'), agent.slug, 64, true);
+        mount(document.getElementById('detail-icon-dark'), agent.slug, 64, true);
+        document.getElementById('detail-group').textContent = GROUP_LABELS[agent.group] || agent.group;
+        document.getElementById('detail-name').textContent = agent.name;
+        document.getElementById('detail-role').textContent = agent.role + ' / ' + agent.symbol;
+        document.getElementById('detail-motif').textContent = agent.motif;
+        document.getElementById('detail-duty').textContent = agent.duty;
+        document.getElementById('detail-palette-name').textContent = agent.paletteName;
+        document.getElementById('detail-file').textContent = agent.slug + '.svg';
+        document.getElementById('detail-code').textContent = sourceText(agent.slug);
+        document.getElementById('copy-status').textContent = '';
+
+        var swatches = document.getElementById('detail-swatches');
+        clear(swatches);
+        agent.palette.forEach(function (entry) {
+          var item = make('li');
+          var chip = make('span', 'swatch-chip');
+          chip.style.backgroundColor = entry[1];
+          chip.setAttribute('aria-hidden', 'true');
+          item.appendChild(chip);
+          item.appendChild(document.createTextNode(entry[1]));
+          item.title = entry[0];
+          item.setAttribute('aria-label', entry[0] + ' ' + entry[1]);
+          swatches.appendChild(item);
+        });
+      }
+
+      function select(slug) {
+        var agent = findAgent(slug);
+        if (!agent) return;
+        selectedSlug = agent.slug;
+        var cards = document.querySelectorAll('.agent-card');
+        for (var index = 0; index < cards.length; index += 1) {
+          cards[index].setAttribute('aria-pressed', String(cards[index].getAttribute('data-slug') === selectedSlug));
+        }
+        renderScale(agent);
+        renderDetail(agent);
+      }
+
+      function buildCard(agent) {
+        var card = make('button', 'agent-card');
+        card.type = 'button';
+        card.setAttribute('data-group', agent.group);
+        card.setAttribute('data-slug', agent.slug);
+        card.setAttribute('aria-pressed', 'false');
+        card.setAttribute('aria-label', agent.name + ', ' + agent.role + ', ' + agent.symbol);
+
+        var tile = make('span', 'icon-tile');
+        tile.appendChild(createIcon(agent.slug, null, true));
+
+        var copy = make('span', 'agent-copy');
+        var heading = make('span', 'agent-heading');
+        heading.appendChild(make('span', 'agent-name', agent.name));
+        heading.appendChild(make('span', 'group-tag', GROUP_LABELS[agent.group] || agent.group));
+        copy.appendChild(heading);
+        copy.appendChild(make('span', 'agent-role', agent.role));
+        copy.appendChild(make('span', 'agent-symbol', agent.symbol));
+
+        card.appendChild(tile);
+        card.appendChild(copy);
+        card.addEventListener('click', function () { select(agent.slug); });
+        return card;
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          var area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.top = '-1000px';
+          document.body.appendChild(area);
+          area.select();
+          var copied = false;
+          try { copied = document.execCommand('copy'); } catch (error) { copied = false; }
+          document.body.removeChild(area);
+          if (copied) resolve(); else reject(new Error('copy unavailable'));
+        });
+      }
+
+      function pressOnly(buttons, active) {
+        for (var index = 0; index < buttons.length; index += 1) {
+          buttons[index].setAttribute('aria-pressed', String(buttons[index] === active));
+        }
+      }
+
+      /* Catalog cards. */
+      var grid = document.getElementById('agent-grid');
+      AGENTS.forEach(function (agent) { grid.appendChild(buildCard(agent)); });
+
+      /* Static placeholders: collective mark and console context previews. */
+      var placeholders = document.querySelectorAll('[data-icon]');
+      for (var placeholderIndex = 0; placeholderIndex < placeholders.length; placeholderIndex += 1) {
+        var placeholder = placeholders[placeholderIndex];
+        mount(placeholder, placeholder.getAttribute('data-icon'), Number(placeholder.getAttribute('data-icon-size')), true);
+      }
+
+      /* Fixed-surface proof strips: the same markup on #ffffff and #181f27. */
+      var strips = document.querySelectorAll('[data-proof-strip]');
+      for (var stripIndex = 0; stripIndex < strips.length; stripIndex += 1) {
+        AGENTS.forEach(function (agent) {
+          var item = make('li');
+          item.appendChild(createIcon(agent.slug, 24, false));
+          strips[stripIndex].appendChild(item);
+        });
+      }
+
+      /* Group filter. */
+      var filterButtons = document.querySelectorAll('[data-filter]');
+      for (var filterIndex = 0; filterIndex < filterButtons.length; filterIndex += 1) {
+        filterButtons[filterIndex].addEventListener('click', function (event) {
+          var button = event.currentTarget;
+          var filter = button.getAttribute('data-filter');
+          pressOnly(filterButtons, button);
+          var cards = document.querySelectorAll('.agent-card');
+          for (var index = 0; index < cards.length; index += 1) {
+            cards[index].hidden = filter !== 'all' && cards[index].getAttribute('data-group') !== filter;
+          }
+        });
+      }
+
+      /* Catalog icon size. */
+      var sizeButtons = document.querySelectorAll('[data-size]');
+      for (var sizeIndex = 0; sizeIndex < sizeButtons.length; sizeIndex += 1) {
+        sizeButtons[sizeIndex].addEventListener('click', function (event) {
+          var button = event.currentTarget;
+          var size = Number(button.getAttribute('data-size'));
+          if (!size) return;
+          document.documentElement.style.setProperty('--icon-size', size + 'px');
+          pressOnly(sizeButtons, button);
+        });
+      }
+
+      /* Light and dark console surface. */
+      var surfaceButtons = document.querySelectorAll('[data-surface-choice]');
+      for (var surfaceIndex = 0; surfaceIndex < surfaceButtons.length; surfaceIndex += 1) {
+        surfaceButtons[surfaceIndex].addEventListener('click', function (event) {
+          var button = event.currentTarget;
+          var choice = button.getAttribute('data-surface-choice') === 'dark' ? 'dark' : 'light';
+          document.body.setAttribute('data-surface', choice);
+          pressOnly(surfaceButtons, button);
+        });
+      }
+
+      /* Copy the selected asset source. */
+      document.getElementById('copy-svg').addEventListener('click', function () {
+        var status = document.getElementById('copy-status');
+        var slug = selectedSlug;
+        var text = sourceText(slug);
+        if (!text) {
+          status.textContent = 'No SVG source is available for this icon.';
+          return;
+        }
+        copyText(text).then(function () {
+          status.textContent = 'Copied ' + slug + '.svg (' + text.length + ' characters).';
+        }, function () {
+          status.textContent = 'Copy is unavailable here. Select the source text and copy it manually.';
+        });
       });
-    });
 
-    document.querySelectorAll('[data-size]').forEach((button) => {
-      button.addEventListener('click', () => {
-        document.documentElement.style.setProperty('--icon-size', `${button.dataset.size}px`);
-        document.querySelectorAll('[data-size]').forEach((candidate) => candidate.setAttribute('aria-pressed', String(candidate === button)));
-      });
-    });
+      select(selectedSlug);
+    }());
   </script>
 </body>
 </html>

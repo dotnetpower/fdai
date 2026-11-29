@@ -128,6 +128,10 @@
       setAuditDrawerOpen(false);
       clearUrlSelectedItem();
       renderAuditList();
+      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading) {
+        stalePanels.audit = false;
+        fetchLiveAudit({ append: false, fromPulse: true });
+      }
     }
     var auditBackdropEl = document.getElementById("evAuditBackdrop");
     if (auditBackdropEl) {
@@ -158,6 +162,7 @@
     }
     document.getElementById("evAuditExportJson").addEventListener("click", function () {
       var rows = filteredAuditRecords();
+      if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
       var payload = Object.assign({}, currentExportBoundaryMeta(), {
         exported_count: rows.length,
         records: rows.map(function (r) { return Object.assign({}, r.raw, { title: r.title, entry_hash: r.entryHash, previous_hash: r.prevHash }); })
@@ -168,11 +173,12 @@
     document.getElementById("evAuditDownloadSingleJson").addEventListener("click", exportSingleAuditJson);
     document.getElementById("evAuditExportCsv").addEventListener("click", function () {
       var rows = filteredAuditRecords();
+      if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
       var header = "seq,recorded_at,actor,title,target,authority_mode,status,correlation_id,action_kind,entry_hash";
       var body = rows.map(function (r) {
         return [r.seq, r.time, r.actor, r.title, r.target, r.mode, r.status, r.corr, r.action, r.entryHash].map(csvCell).join(",");
       }).join("\n");
-      downloadText("audit-ledger-export.csv", header + "\n" + body, "text/csv;charset=utf-8", "필터링된 감사 로그 " + rows.length + "건(SHA-256 증적 포함)을 CSV로 내보냈습니다.");
+      downloadText("audit-ledger-export.csv", "\uFEFF" + header + "\n" + body, "text/csv;charset=utf-8", "필터링된 감사 로그 " + rows.length + "건(SHA-256 증적 포함)을 CSV로 내보냈습니다.");
       flashButtonFeedback(document.getElementById("evAuditExportMenuBtn"), "저장됨 ✓", 1800);
     });
     document.getElementById("evAuditJumpPrev").addEventListener("click", function () {
@@ -228,6 +234,8 @@
       setAuditDrawerOpen(false);
       var sel = document.getElementById("evTraceSelector");
       var corr = rec && rec.corr && rec.corr.indexOf("seq-") !== 0 ? rec.corr : "";
+      if (corr) setUrlSelectedItem("trace:" + corr);
+      jumpToTab("trace");
       if (corr && !isEvidenceLiveMode() && TRACES[corr]) {
         sel.value = corr;
         traceState.id = corr;
@@ -236,8 +244,6 @@
       } else if (corr && isEvidenceLiveMode()) {
         hydrateEvidencePanel("trace", corr);
       }
-      jumpToTab("trace");
-      if (corr) setUrlSelectedItem("trace:" + corr);
     });
     function openRcaForCorr(corr) {
       var keys = Object.keys(RCA_CASES);
@@ -284,7 +290,7 @@
           { seq: 86640, name: "2. 규칙 평가", actor: "Forseti", icon: "/agent-icons/forseti.svg", left: 11, width: 17, color: "var(--sig-live)", offset: "+340ms", dur: "640ms", tier: "T0/T1 · Enforce", status: "매칭 통과", lineageKey: "rule", body: "결정론적 규칙 rule.aks.cpu_saturation.v3(5분간 CPU P95 > 90%)가 LLM 호출 없이 매칭되었습니다.", auditSeq: 86640 },
           { seq: 86640, name: "3. 온톨로지 해석", actor: "Muninn", icon: "/agent-icons/muninn.svg", left: 27, width: 21, color: "var(--sig-auto)", offset: "+980ms", dur: "920ms", tier: "T1 · Enforce", status: "관계 해석", lineageKey: "ontology", body: "AKSCluster(prod-aks-02) -> DEPENDS_ON -> Postgres(pg-orders-kr) 및 SERVES -> checkout-api 2-Hop 의존성을 확인했습니다.", auditSeq: 86640 },
           { seq: 86641, name: "4. 위험 판정", actor: "Var", icon: "/agent-icons/var.svg", left: 47, width: 25, color: "var(--sig-sre)", offset: "+1.9s", dur: "1.2s", tier: "T1 · A3 승인 필요", status: "승인 분기", lineageKey: "decision", body: "노드풀 3->5 증설은 영향 반경 > 3 노드(고위험 A3)에 해당해 담당자 승인 필수 판정을 내리고 감사 #86641을 봉인했습니다.", auditSeq: 86641 },
-          { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "HIL-8841 · Enforce", status: "대기", lineageKey: "audit", body: "승인 요청 HIL-8841이 등록되었습니다. 침묵 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
+          { seq: 86641, name: "5. 승인 대기", actor: "Var", icon: "/agent-icons/var.svg", left: 70, width: 19, color: "var(--sig-human)", offset: "+3.1s", dur: "대기 중", tier: "HIL-8841 · Enforce", status: "대기", lineageKey: "audit", body: "승인 요청 HIL-8841이 등록되었습니다. 미응답 시 자동 거부 정책이 적용되며 만료 12분 전입니다.", auditSeq: 86641 },
           { seq: 86641, name: "6. 독립 효과 검증", actor: "Vidar", icon: "/agent-icons/vidar.svg", left: 89, width: 11, color: "var(--cs-hairline)", offset: "예정", dur: "-", tier: "예정 · 미실행", status: "미실행", lineageKey: "audit", body: "담당자 승인과 Thor 실행 완료 후 Vidar가 독립 메트릭으로 정상 회복 여부를 확인합니다.", auditSeq: 86641 }
         ],
         lineage: [

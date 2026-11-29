@@ -1,8 +1,8 @@
       function drawTableHeader() {
         ensureSpace(46);
-        drawDoubleRule(ctx, M, y, W - M, BRAND.ruleDark, BRAND.ruleMid);
+        drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);
         ctx.fillStyle = BRAND.mist;
-        ctx.fillRect(M, y + 4, CW, 34);
+        ctx.fillRect(M, y + 2, CW, 34);
         ctx.fillStyle = BRAND.ink;
         ctx.font = "700 12px " + FONT_SANS;
         var hx = M;
@@ -10,7 +10,7 @@
           drawTrackedText(ctx, h, hx + 8, y + 14, 0.5);
           hx += colWidths[hi];
         });
-        y += 38;
+        y += 36;
         drawHLine(ctx, M, y, W - M, BRAND.ruleMid, 0.8);
       }
 
@@ -109,6 +109,327 @@
         y += 14;
       }
 
+      /* ===== DETAILED VARIANT SECTIONS (4 FDAI-GROUNDED APPENDIX SECTIONS) ===== */
+      if (pdfVariant === "detailed") {
+        function drawSubTitle(label, countText) {
+          ensureSpace(64);
+          ctx.fillStyle = BRAND.ink;
+          ctx.font = "700 14.5px " + FONT_SANS;
+          ctx.fillText(label, M, y);
+          if (countText) {
+            ctx.fillStyle = BRAND.soft;
+            ctx.font = "500 12px " + FONT_SANS;
+            ctx.fillText(countText, W - M - ctx.measureText(countText).width, y + 2);
+          }
+          y += 24;
+        }
+
+        function drawDetailedTable(tHeaders, tColWidths, tRows, emptyMsg, barColIdx) {
+          function drawHdr() {
+            ensureSpace(44);
+            drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);
+            ctx.fillStyle = BRAND.mist;
+            ctx.fillRect(M, y + 2, CW, 32);
+            ctx.fillStyle = BRAND.ink;
+            ctx.font = "700 12px " + FONT_SANS;
+            var hx = M;
+            tHeaders.forEach(function (h, hi) {
+              drawTrackedText(ctx, h, hx + 8, y + 11, 0.4);
+              hx += tColWidths[hi];
+            });
+            y += 34;
+            drawHLine(ctx, M, y, W - M, BRAND.ruleMid, 0.8);
+          }
+          if (!tRows || tRows.length === 0) {
+            ensureSpace(34);
+            ctx.fillStyle = BRAND.muted;
+            ctx.font = "500 13px " + FONT_SANS;
+            ctx.fillText(emptyMsg || "식별된 항목 없음 (실측 확인)", M, y + 4);
+            y += 30;
+            return;
+          }
+          drawHdr();
+          tRows.forEach(function (rObj, ri) {
+            var cells = Array.isArray(rObj) ? rObj : (rObj.cells || []);
+            var statusCol = (!Array.isArray(rObj) && typeof rObj.statusCol === "number") ? rObj.statusCol : -1;
+            var statusTone = (!Array.isArray(rObj) && rObj.statusTone) ? rObj.statusTone : "neutral";
+            var barRatio = (!Array.isArray(rObj) && typeof rObj.barRatio === "number") ? Math.max(0, Math.min(1, rObj.barRatio)) : null;
+            var wrapped = cells.map(function (val, ci) {
+              var maxW = Math.max(40, tColWidths[ci] - 16);
+              ctx.font = (ci === 0 ? "600 " : "400 ") + "12.5px " + FONT_SANS;
+              var allLines = wrapCanvasLines(ctx, fmtInlineNumbersKo(String(val == null || val === "" ? "—" : val)), maxW);
+              if (allLines.length > 2) {
+                var second = truncateToWidth(ctx, allLines[1] + " " + allLines[2], maxW);
+                return [allLines[0], second];
+              }
+              return allLines.map(function (ln) { return truncateToWidth(ctx, ln, maxW); });
+            });
+            var maxL = Math.max.apply(null, wrapped.map(function (a) { return a.length; }));
+            var rH = Math.max(36, maxL * 18 + 16 + (barRatio !== null ? 8 : 0));
+            if (y + rH > H - 96) {
+              drawHLine(ctx, M, y, W - M, BRAND.ruleMid, 0.8);
+              createDetailPage();
+              drawHdr();
+            }
+            var rx = M;
+            wrapped.forEach(function (lines, ci) {
+              if (ci === statusCol) {
+                drawStatusMarker(rx + 8, y + 10, lines[0] || "—", statusTone);
+              } else {
+                ctx.fillStyle = ci === 0 ? BRAND.ink : (ci === cells.length - 1 ? BRAND.muted : BRAND.body);
+                ctx.font = (ci === 0 ? "600 " : "400 ") + "12.5px " + FONT_SANS;
+                lines.forEach(function (ln, li) {
+                  ctx.fillText(ln, rx + 8, y + 9 + li * 18);
+                });
+                if (ci === barColIdx && barRatio !== null) {
+                  var bw = Math.max(36, tColWidths[ci] - 20);
+                  var by = y + 9 + lines.length * 18 + 2;
+                  ctx.fillStyle = BRAND.surface;
+                  ctx.fillRect(rx + 8, by, bw, 4);
+                  ctx.fillStyle = BRAND.steelBlue;
+                  ctx.fillRect(rx + 8, by, Math.max(3, Math.round(bw * barRatio)), 4);
+                }
+              }
+              rx += tColWidths[ci];
+            });
+            y += rH;
+            drawHLine(ctx, M, y, W - M, ri === tRows.length - 1 ? BRAND.ruleDark : BRAND.ruleLight, ri === tRows.length - 1 ? 1.1 : 0.7);
+          });
+          y += 20;
+        }
+
+        var notMeasuredNote = "상세 실측 데이터 미수집 (0 대체 금지 · DB/백엔드 연결 상태 확인 필요)";
+        var pr = (detailedData && detailedData.problem_resources) || null;
+        var ma = (detailedData && detailedData.monitored_assets) || null;
+        var ob = (detailedData && detailedData.observability) || null;
+        var ga = (detailedData && detailedData.governance_assurance) || null;
+
+        /* Detailed Section A: Problem Resources & Risks */
+        drawSectionHeading(
+          "식별된 문제 리소스 및 위험 항목 상세",
+          detailedData ? "실측 운영 원장 · 상태 저장소 기반" : "상세 원천 미수집",
+          160,
+          "장애, 코드 보안 취약점, 담당자 승인 대기(HIL) 및 활성 이상 탐지 항목을 원천 그대로 분류합니다."
+        );
+        if (!pr) {
+          ctx.fillStyle = BRAND.muted;
+          ctx.font = "500 13.5px " + FONT_SANS;
+          ctx.fillText(notMeasuredNote, M, y);
+          y += 36;
+        } else {
+          var dInc = Array.isArray(pr.incidents) ? pr.incidents : [];
+          drawSubTitle("1) 진행 중 · 최근 운영 장애", fmtNum(dInc.length) + "건");
+          drawDetailedTable(
+            ["장애 번호", "상태", "심각도", "요약", "발생 시각"],
+            [150, 110, 100, 482, 190],
+            dInc.slice(0, 20).map(function (it) {
+              var st = String(it.projected_state || "unknown");
+              var isClosed = st === "resolved" || st === "closed";
+              return {
+                cells: [it.id || "—", st, it.severity_ko || it.projected_severity || "—", it.title || "—", fmtPdfDateShort(it.canonical_opened_at)],
+                statusCol: 2,
+                statusTone: isClosed ? "live" : "sec"
+              };
+            }),
+            "식별된 운영 장애 없음 (실측 확인)"
+          );
+
+          var dCs = Array.isArray(pr.code_security) ? pr.code_security : [];
+          drawSubTitle("2) 코드 보안 · 취약점 식별 리소스", fmtNum(dCs.length) + "건");
+          drawDetailedTable(
+            ["저장소 · 대상", "심각도", "규칙 · 분류", "취약점 요약", "경로"],
+            [180, 96, 170, 386, 200],
+            dCs.slice(0, 24).map(function (it) {
+              var sevLow = String(it.severity || "").toLowerCase();
+              return {
+                cells: [it.repo || "—", it.severity_ko || it.severity || "—", it.rule_id || "—", it.title || "—", it.file_path || "—"],
+                statusCol: 1,
+                statusTone: (sevLow === "critical" || sevLow === "high" || sevLow === "error") ? "sec" : "human"
+              };
+            }),
+            "식별된 코드 보안 취약점 없음 (실측 확인)"
+          );
+
+          var dHil = Array.isArray(pr.hil_pending) ? pr.hil_pending : [];
+          drawSubTitle("3) 담당자 승인 대기 (HIL) 전체 목록", fmtNum(dHil.length) + "건 · 승인 전 실행 없음");
+          drawDetailedTable(
+            ["정책 기준", "제안 조치", "심각도", "대상 리소스", "만료 시각"],
+            [270, 200, 96, 276, 190],
+            dHil.slice(0, 24).map(function (it) {
+              return {
+                cells: [it.rule_label_ko || it.rule_id || "—", it.action_label_ko || it.action_type || "—", it.severity_ko || it.severity || "—", it.target_resource_ref || "—", fmtPdfDateShort(it.expires_at)],
+                statusCol: 2,
+                statusTone: "human"
+              };
+            }),
+            "현재 승인 대기 항목 없음 (실측 확인)"
+          );
+
+          var dFind = Array.isArray(pr.analyzer_findings) ? pr.analyzer_findings : [];
+          drawSubTitle("4) 활성 이상 탐지 항목", fmtNum(dFind.length) + "건");
+          drawDetailedTable(
+            ["규칙 · 식별자", "심각도", "대상 리소스", "탐지 요약"],
+            [260, 100, 240, 432],
+            dFind.slice(0, 20).map(function (it) {
+              return {
+                cells: [it.rule_label_ko || it.rule_id || it.key || "—", it.severity_ko || it.severity || "—", it.resource_ref || "—", it.summary || "—"],
+                statusCol: 1,
+                statusTone: "sre"
+              };
+            }),
+            "식별된 활성 이상 탐지 항목 없음 (실측 확인)"
+          );
+        }
+
+        /* Detailed Section B: Monitored Azure Assets & Scope */
+        drawSectionHeading(
+          "모니터링 대상 Azure 자산 및 관측 범위",
+          ma ? ("선택 범위 " + fmtNum(ma.scoped_total || 0) + "개 / 전체 " + fmtNum(ma.ontology_total || 0) + "개") : "자산 상세 미수집",
+          160,
+          "온톨로지 인벤토리 스냅샷 기준 리소스 유형별 비중, 리소스 그룹 분포 및 최근 관측 자산 목록입니다."
+        );
+        if (!ma) {
+          ctx.fillStyle = BRAND.muted;
+          ctx.font = "500 13.5px " + FONT_SANS;
+          ctx.fillText(notMeasuredNote, M, y);
+          y += 36;
+        } else {
+          if (ma.snapshot_meta && typeof ma.snapshot_meta === "object") {
+            ensureSpace(34);
+            var sm = ma.snapshot_meta;
+            ctx.fillStyle = BRAND.body;
+            ctx.font = "500 13px " + FONT_SANS;
+            ctx.fillText(
+              "활성 스냅샷 상태: " + (sm.status || "active") +
+              "  ·  자산 " + fmtNum(sm.resource_count || 0) + "개" +
+              "  ·  온톨로지 관계 " + fmtNum(sm.link_count || 0) + "건" +
+              "  ·  수집 완료 " + fmtPdfDateShort(sm.completed_at || sm.started_at),
+              M, y
+            );
+            y += 28;
+          }
+          var byType = Array.isArray(ma.by_type) ? ma.by_type : [];
+          drawSubTitle("1) 리소스 유형별 자산 분포 (상위 15개)", fmtNum(byType.length) + "개 유형");
+          drawDetailedTable(
+            ["리소스 유형", "원본 유형 키", "자산 수 · 비중"],
+            [320, 412, 300],
+            byType.slice(0, 15).map(function (it) {
+              var pct = Number(it.share_pct || 0);
+              return {
+                cells: [it.type_label_ko || it.type || "—", it.type || "—", fmtNum(it.count || 0) + "개 (" + pct.toFixed(1) + "%)"],
+                barRatio: pct / 100
+              };
+            }),
+            "수집된 리소스 유형 없음 (실측 확인)",
+            2
+          );
+
+          var byRg = Array.isArray(ma.by_resource_group) ? ma.by_resource_group : [];
+          drawSubTitle("2) 리소스 그룹별 분포 (상위 12개)", fmtNum(byRg.length) + "개 그룹");
+          drawDetailedTable(
+            ["리소스 그룹", "모니터링 자산 수"],
+            [732, 300],
+            byRg.slice(0, 12).map(function (it) {
+              return [it.resource_group || "—", fmtNum(it.count || 0) + "개"];
+            }),
+            "수집된 리소스 그룹 없음 (실측 확인)"
+          );
+
+          var sRes = Array.isArray(ma.sample_resources) ? ma.sample_resources : [];
+          drawSubTitle("3) 최근 관측 모니터링 리소스 목록 (상위 24개)", fmtNum(sRes.length) + "개");
+          drawDetailedTable(
+            ["리소스명", "유형", "리소스 그룹", "위치 · 상태"],
+            [290, 260, 262, 220],
+            sRes.slice(0, 24).map(function (it) {
+              var locSt = [it.location || "", it.provisioning_state || ""].filter(Boolean).join(" · ") || "—";
+              return [it.id || "—", it.type_label_ko || it.type || "—", it.resource_group || "—", locSt];
+            }),
+            "수집된 리소스 목록 없음 (실측 확인)"
+          );
+        }
+
+        /* Detailed Section C: Observability Coverage & 15-Agent Pantheon Activity */
+        drawSectionHeading(
+          "관측 커버리지 · 15-에이전트 판테온 활동",
+          winLabel + " 실측 기준",
+          160,
+          "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 감사 원장 처리 분포를 기록합니다."
+        );
+        if (!ob) {
+          ctx.fillStyle = BRAND.muted;
+          ctx.font = "500 13.5px " + FONT_SANS;
+          ctx.fillText(notMeasuredNote, M, y);
+          y += 36;
+        } else {
+          var covByState = Array.isArray(ob.coverage_by_state) ? ob.coverage_by_state : [];
+          drawSubTitle("1) 상태 전이 관측 커버리지 (유형별)", fmtNum(ob.coverage_complete || 0) + " / " + fmtNum(ob.coverage_total || 0) + "건 완료");
+          drawDetailedTable(
+            ["상태 전이 유형", "완료 / 전체", "완전성 (%)"],
+            [532, 220, 280],
+            covByState.slice(0, 20).map(function (it) {
+              var pct = Number(it.complete_pct || 0);
+              return {
+                cells: [it.state_type || "—", fmtNum(it.complete || 0) + " / " + fmtNum(it.total || 0) + "건", pct.toFixed(1) + "%"],
+                barRatio: pct / 100
+              };
+            }),
+            "수집된 상태 전이 커버리지 없음 (미수집 · 0 대체 금지)",
+            2
+          );
+
+          var agAct = Array.isArray(ob.agent_activity) ? ob.agent_activity : [];
+          drawSubTitle("2) 15-에이전트 판테온 기간별 처리 활동", fmtNum(agAct.length) + "개 주체 활성");
+          drawDetailedTable(
+            ["에이전트", "담당 역할", "처리 건수", "주요 실행 모드"],
+            [180, 412, 200, 240],
+            agAct.slice(0, 20).map(function (it) {
+              return [it.agent || "—", it.role_ko || "—", fmtNum(it.count || 0) + "건", it.primary_mode || "감시 전용"];
+            }),
+            "해당 기간 기록된 에이전트 활동 없음 (실측 확인)"
+          );
+        }
+
+        /* Detailed Section D: FDAI Operational Principles, 7 Safeguards & Retention Policies */
+        drawSectionHeading(
+          "FDAI 운영 사상 · 7대 안전장치 · 데이터 보관 정책 증명",
+          "헌법 핵심 원칙 기반 실측 검증",
+          160,
+          "FDAI 헌법 핵심 원칙별 실측 근거와 플랫폼 전체에 적용된 변경 불가 데이터 보관 정책을 증명합니다."
+        );
+        if (!ga) {
+          ctx.fillStyle = BRAND.muted;
+          ctx.font = "500 13.5px " + FONT_SANS;
+          ctx.fillText(notMeasuredNote, M, y);
+          y += 36;
+        } else {
+          var principles = Array.isArray(ga.fdai_principles) ? ga.fdai_principles : [];
+          drawSubTitle("1) FDAI 헌법 핵심 원칙별 실측 준수 현황", fmtNum(principles.length) + "개 원칙");
+          drawDetailedTable(
+            ["원칙", "FDAI 운영 사상", "실측 상태", "실측 근거 요약"],
+            [90, 280, 140, 522],
+            principles.map(function (it) {
+              return {
+                cells: [it.id || "—", it.principle || "—", it.status || "—", it.evidence || "—"],
+                statusCol: 2,
+                statusTone: it.tone || "live"
+              };
+            }),
+            "원칙 준수 데이터 미수집"
+          );
+
+          var retPols = Array.isArray(ga.retention_policies) ? ga.retention_policies : [];
+          drawSubTitle("2) 데이터 보관 정책 (operational_retention_policy)", fmtNum(retPols.length) + "건");
+          drawDetailedTable(
+            ["정책 ID", "데이터군", "목적", "보관 등급", "삭제 방식"],
+            [230, 200, 252, 170, 180],
+            retPols.slice(0, 30).map(function (it) {
+              return [it.policy_id || "—", it.fact_family || "—", it.purpose || "—", it.archive_class || "—", it.deletion_method || "—"];
+            }),
+            "등록된 데이터 보관 정책 없음 (실측 확인)"
+          );
+        }
+      }
+
       /* ===== SECTION 07: DATA PROVENANCE (BALANCED GRID) & DYNAMIC-HEIGHT COLOPHON ===== */
       drawSectionHeading("데이터 수집 출처 및 문서 위변조 확인 정보", "읽기 전용 조회 · 변경 불가 운영 이력", Math.ceil(sources.length / 2) * 42 + 124);
       if (sources.length > 0) {
@@ -147,9 +468,9 @@
       var hashLines = wrapCanvasLines(ctx, hash, CW - 36).slice(0, 2);
       var colophonH = 92 + hashLines.length * 18;
       ensureSpace(colophonH + 14);
-      drawDoubleRule(ctx, M, y, W - M, BRAND.ruleDark, BRAND.ruleMid);
+      drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);
       ctx.fillStyle = BRAND.mist;
-      ctx.fillRect(M, y + 4, CW, colophonH - 4);
+      ctx.fillRect(M, y + 2, CW, colophonH - 2);
       ctx.fillStyle = BRAND.ink;
       ctx.font = "700 12.5px " + FONT_SANS;
       ctx.fillText("문서 위변조 확인 코드 (SHA-256 · 내보내기 시점 기준)", M + 18, y + 16);
@@ -175,7 +496,7 @@
           drawHLine(fc, M, fy - 14, W - M, BRAND.ruleMid, 0.8);
           fc.fillStyle = BRAND.soft;
           fc.font = "500 12px " + FONT_SANS;
-          fc.fillText(cleanTitle + "   ·   읽기 전용 · 내부 운영 검토용", M, fy);
+          fc.fillText(cleanTitle + (pdfVariant === "detailed" ? " (상세)" : " (요약)") + "   ·   읽기 전용 · 내부 운영 검토용", M, fy);
           var pgLbl = String(idx + 1).padStart(2, "0") + " / " + String(totalPages).padStart(2, "0");
           fc.fillStyle = BRAND.ink;
           fc.font = "700 12px " + FONT_MONO;
@@ -238,7 +559,7 @@
         summaryNote: "운영 승인자 김운영 님이 HIL-8841 요청을 검토해 승인했습니다. 승인자 식별자와 실제 실행 주체(Thor)가 분리되어 원장에 기록되었으며, 실행 대기열로 안전 전달되었습니다.",
         preLines: [
           { type: "del", text: "승인 상태: 담당자 승인 대기 (HIL-8841)" },
-          { type: "del", text: "실행 권한: 잠금 상태 (침묵 시 거부)" }
+          { type: "del", text: "실행 권한: 잠금 상태 (미응답 시 자동 거부)" }
         ],
         postLines: [
           { type: "add", text: "승인 상태: 승인 완료 (김운영 · Entra ID 서명)" },
@@ -738,6 +1059,9 @@
 
       function renderCorrTimelineItems(items) {
         var host = document.getElementById("evAuditCorrTimeline");
+        if (Object.keys(corrTimelineCacheBySeq).length > 200) {
+          corrTimelineCacheBySeq = {};
+        }
         var frag = document.createDocumentFragment();
         items.forEach(function (item) {
           corrTimelineCacheBySeq[item.seq] = item;
@@ -788,6 +1112,7 @@
             if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
             var mapped = (res.data.data.items || []).map(mapLiveAuditItem);
             if (mapped.length > 0) {
+              if (Object.keys(corrTimelineCache).length > 40) corrTimelineCache = {};
               corrTimelineCache[rec.corr] = mapped;
               if (auditState.selectedSeq === rec.seq && auditState.drawerOpen) {
                 renderCorrTimelineItems(mapped);
@@ -808,6 +1133,7 @@
           makeTechRow("원본 행위자", (rec.raw && rec.raw.actor) || rec.actor || "—"),
           makeTechRow("원본 대상 참조", rec.targetRef || rec.target || "—")
         ];
+        if (rec.auditWriter) techList.push(makeTechRow("감사 기록 주체", rec.auditWriter));
         if (rec.ruleId) techList.push(makeTechRow("발동 규칙 ID", rec.ruleId));
         if (rec.actionType) techList.push(makeTechRow("원본 조치 키", rec.actionType));
         if (rec.approvalId) techList.push(makeTechRow("승인 요청 ID", rec.approvalId));
@@ -817,8 +1143,12 @@
       document.getElementById("evAuditHashVal").textContent = rec.entryHash || "—";
       document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "—";
       document.getElementById("evAuditChainCheck").textContent = liveBridgeState.integrityAlert
-        ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
-        : ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 결손(Gap) 0건");
+        ? (rec.prevSeq > 0
+          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
+          : ("원장 기록 #" + rec.seq + " 무결성 경고 · 체인 결손 점검 필요"))
+        : (rec.prevSeq > 0
+          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 결손(Gap) 0건")
+          : ("원장 기록 #" + rec.seq + " (최초 기록) · 결손(Gap) 0건"));
       document.getElementById("evAuditTechIds").textContent = "action=" + rec.action + " · idem=" + rec.idem + " · rollback=" + rec.rollback;
       document.getElementById("evAuditJsonMeta").textContent = liveBridgeState.integrityAlert ? "무결성 주의 · 펼쳐서 확인" : "검증됨 · 펼쳐서 확인";
       renderHighlightedCodeInto(

@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Freyr (Capacity)"><path d="M5.6 20v-6.4"/><path d="M10.6 20V9.2"/><path d="M15.6 20v-4"/><circle cx="18" cy="6" r="2"/><path d="M18 2.6v1.1"/><path d="M18 8.3v1.1"/><path d="M14.6 6h1.1"/><path d="M20.3 6h1.1"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Freyr (Capacity)">
+  <defs>
+    <linearGradient id="ag-freyr-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-freyr-slate)">
+    <path d="M3.5 20.25H16.5"/>
+    <path d="M5.5 20.25V15.75"/>
+    <path d="M10 20.25V12.25"/>
+    <path d="M14.5 20.25V8.75"/>
+  </g>
+  <path d="M18.5 3.25V8.25M16.75 5.75H20.25" stroke="#1f7a72"/>
+</svg>

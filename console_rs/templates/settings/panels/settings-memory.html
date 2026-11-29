@@ -1,21 +1,4 @@
           <section class="panel-view" data-panel-id="settings-memory" data-hub-root="settings-diagnostics" data-panel-title="저장된 운영 메모" data-panel-summary="범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력" hidden>
-            <section class="settings-2col" aria-label="저장된 운영 메모 워크벤치">
-              <nav class="settings-nav" aria-label="설정 카테고리">
-                <div class="settings-nav-section-lbl">기본 · 실행 환경</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-general"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-section-lbl">AI 모델 · 운영 정책</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-models"><span>AI 모델</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-models" hidden aria-hidden="true"></span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-runtime"><span>운영 정책</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-runtime" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">권한 · 외부 연동</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-iam"><span>사용자 · 권한</span></button>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-integrations"><span>외부 연동</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-integrations" hidden aria-hidden="true"></span></button>
-                <div class="settings-nav-section-lbl">진단 · 운영 메모</div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="settings-diagnostics"><span>시스템 상태 진단</span><span class="sl-nav-ro">조회</span></button>
-                <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-memory"><span>저장된 운영 메모</span><span class="sl-nav-ro">조회</span></button>
-                <div class="settings-nav-sep" aria-hidden="true"></div>
-                <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
-              </nav>
               <div class="settings-body sl-body-wide">
                 <div class="card-head">
                   <div>
@@ -41,6 +24,44 @@
                   <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn">필터 초기화</button>
                   <span class="cell-muted sl-count-meta" id="slMemoryCount">표시: 4 / 4건</span>
                 </div>
+                <details class="cs-disclosure" id="slMemoryCreateBox">
+                  <summary><span>새 운영 참조 메모 등록</span><span class="disc-meta">참조 전용 · PII/비밀키 차단</span></summary>
+                  <div class="disc-body" style="display:grid;gap:10px;padding-top:10px">
+                    <div class="sl-iam-form-grid">
+                      <label class="sl-field-stack" for="slMemCreateScope">
+                        <span>범위 유형</span>
+                        <select class="cs-select" id="slMemCreateScope" aria-label="새 메모 범위 유형">
+                          <option value="subscription" selected>구독 (Subscription)</option>
+                          <option value="resource-group">리소스 그룹 (Resource Group)</option>
+                          <option value="resource">리소스 (Resource)</option>
+                        </select>
+                      </label>
+                      <label class="sl-field-stack" for="slMemCreateScopeRef">
+                        <span>대상 범위</span>
+                        <select class="cs-select" id="slMemCreateScopeRef" aria-label="새 메모 대상 범위">
+                          <option value="subscription" selected>구독 전체 (subscription)</option>
+                        </select>
+                      </label>
+                      <label class="sl-field-stack" for="slMemCreateTtl">
+                        <span>보존 기한</span>
+                        <select class="cs-select" id="slMemCreateTtl" aria-label="새 메모 보존 기한">
+                          <option value="7">7일</option>
+                          <option value="14">14일</option>
+                          <option value="30" selected>30일 (권장)</option>
+                          <option value="90">90일</option>
+                        </select>
+                      </label>
+                      <label class="sl-field-stack sl-iam-span-full" for="slMemCreateBody">
+                        <span>메모 내용 (10~500자 · 비밀키/PII 입력 금지)</span>
+                        <input type="text" class="cs-input" id="slMemCreateBody" aria-describedby="slMemCreateFeedback" placeholder="예: 정기 배치 점검 창구 02:00~03:00 KST 동안 CPU 상승은 정상 패턴입니다." aria-label="새 운영 메모 내용">
+                      </label>
+                    </div>
+                    <div class="card-head" style="align-items:center">
+                      <span class="wb-item-sub" id="slMemCreateFeedback" role="status" aria-live="polite">참조 컨텍스트 전용이며 실행·승인 권한을 부여하지 않습니다.</span>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemCreateBtn">운영 메모 등록</button>
+                    </div>
+                  </div>
+                </details>
                 <div class="settings-group" id="slMemoryList">
                   <div class="insp-title">활성 운영 메모 목록 (개인정보 · 비밀값 저장 원천 차단)</div>
                   <div class="settings-row sl-selectable" data-mem-row data-mem-id="om-1" data-sl-item-id="memory:om-1" data-mem-scope="subscription" data-mem-days="28" tabindex="0">
@@ -108,5 +129,4 @@
                   </div>
                 </details>
               </div>
-            </section>
           </section>

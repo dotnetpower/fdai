@@ -54,6 +54,74 @@
         rule: "운영 규칙",
       };
 
+      const OV_ACTION_KIND_KO = {
+        "control_loop.t0_evaluate": "T0 규칙 평가 (제어 루프)",
+        "control_loop.t1_evaluate": "T1 경량 분류 평가 (제어 루프)",
+        "control_loop.t2_evaluate": "T2 심층 추론 평가 (제어 루프)",
+        "control_loop.abstain": "판단 보류 · 추가 근거 대기",
+        "control_loop.compliant": "운영 규칙 준수 확인",
+        "analyzer.finding.detected": "자동 분석기 이상 징후 감지",
+        "rca.hypothesis": "장애 원인 가설 도출 (RCA)",
+        "risk_gate.unified": "통합 위험 관문 평가",
+        "mimir.rule-source.observed": "규칙 원천 관측 동기화",
+        "runtime.operational-state-recorded": "런타임 운영 상태 기록",
+        "audit.record": "운영 이력 감사 기록",
+        "observation-campaign.source-transition": "관측 캠페인 원천 상태 전이",
+        "observation_campaign.source_transition": "관측 캠페인 원천 상태 전이",
+      };
+
+      const OV_ACTOR_FALLBACK_KO = {
+        odin: "총괄 조정 (Odin)",
+        thor: "작업 실행 (Thor)",
+        forseti: "정책·보안 점검 (Forseti)",
+        huginn: "자산 수집 (Huginn)",
+        heimdall: "상태 모니터링 (Heimdall)",
+        vidar: "복구·효과 검증 (Vidar)",
+        var: "승인 관리 (Var)",
+        bragi: "대화 서술 (Bragi)",
+        saga: "운영 이력 관리 (Saga)",
+        mimir: "규칙·원인 분석 (Mimir)",
+        muninn: "자산 관계 저장소 (Muninn)",
+        norns: "이력 회고·규칙 제안 (Norns)",
+        njord: "비용 거버넌스 (Njord)",
+        freyr: "사전 용량 예측 (Freyr)",
+        loki: "카오스 복원력 검증 (Loki)",
+      };
+
+      function ovFallbackActionKo(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "운영 이벤트 기록";
+        const k = s.toLowerCase();
+        if (OV_ACTION_KIND_KO[k]) return OV_ACTION_KIND_KO[k];
+        if (k.startsWith("observation_campaign.") || k.startsWith("observation-campaign.")) {
+          return "관측 캠페인 상태 전이";
+        }
+        if (k.startsWith("analyzer.finding")) return "자동 분석기 이상 징후 감지";
+        if (k.startsWith("control_loop.")) return "운영 제어 루프 평가";
+        return s;
+      }
+
+      function ovFallbackActorKo(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "FDAI 시스템";
+        const k = s.toLowerCase();
+        if (OV_ACTOR_FALLBACK_KO[k]) return OV_ACTOR_FALLBACK_KO[k];
+        for (const [slug, label] of Object.entries(OV_ACTOR_FALLBACK_KO)) {
+          if (new RegExp(`(^|[._:/-])${slug}($|[._:/-])`).test(k)) return label;
+        }
+        if (k.includes("control_loop")) return OV_ACTOR_FALLBACK_KO.odin;
+        if (k.includes("analyzer") || k.includes("measurement") || k.includes("observation")) return OV_ACTOR_FALLBACK_KO.heimdall;
+        if (k.includes("hil")) return OV_ACTOR_FALLBACK_KO.var;
+        if (k.includes("rca")) return OV_ACTOR_FALLBACK_KO.mimir;
+        if (k.includes("cost") || k.includes("finops")) return OV_ACTOR_FALLBACK_KO.njord;
+        if (k.includes("chaos")) return OV_ACTOR_FALLBACK_KO.loki;
+        if (k.includes("forecast")) return OV_ACTOR_FALLBACK_KO.freyr;
+        if (k.includes("reconcil") || k.includes("rollback")) return OV_ACTOR_FALLBACK_KO.vidar;
+        if (k.includes("retrospect")) return OV_ACTOR_FALLBACK_KO.norns;
+        if (k.includes("chat") || k.includes("narrat")) return OV_ACTOR_FALLBACK_KO.bragi;
+        return s;
+      }
+
       const ovHumanize = {
         resourceType(raw) {
           const s = String(raw || "").trim();
@@ -98,18 +166,20 @@
           return s.length > 34 ? `${s.slice(0, 22)}…${s.slice(-8)}` : s;
         },
         action(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-            return window.fdaiV4Humanize.action(raw);
-          }
           const s = String(raw || "").trim();
-          return s || "운영 이벤트 기록";
+          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
+            const shared = window.fdaiV4Humanize.action(raw);
+            if (shared && shared !== s) return shared;
+          }
+          return ovFallbackActionKo(s);
         },
         actor(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-            return window.fdaiV4Humanize.actor(raw);
-          }
           const s = String(raw || "").trim();
-          return s || "FDAI 시스템";
+          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
+            const shared = window.fdaiV4Humanize.actor(raw);
+            if (shared && shared !== s) return shared;
+          }
+          return ovFallbackActorKo(s);
         },
         mode(raw) {
           if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
@@ -301,13 +371,19 @@
           if (el && window.fdaiV4Selection?.focusItemElement) {
             window.fdaiV4Selection.focusItemElement(el);
           }
+          if (typeof openResourceInspectorFloat === "function") {
+            openResourceInspectorFloat(el);
+          }
           lastAppliedDeepLinkKey = dedupKey;
           return true;
         }
 
         if (activePanel === "verticals") {
           const vKey = targetId.startsWith("vertical:") ? targetId.slice("vertical:".length) : targetId;
-          const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${vKey}"]`);
+          const safeVertKey = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(vKey)
+            : vKey.replace(/["\\]/g, "\\$&");
+          const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${safeVertKey}"]`);
           if (!cardBtn) return false;
           document.querySelectorAll("[data-vert-key]").forEach((b) => {
             const on = b === cardBtn;
@@ -664,10 +740,10 @@
           } : null,
           controlAssurance: ctrlSec ? {
             bannerIconRowNodes: cloneChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row")),
-            maturityDesc: ctrlSec.querySelector('section[aria-label*="성숙도"] .card-desc')?.textContent || "",
-            maturityDistNodes: cloneChildNodes(ctrlSec.querySelector('section[aria-label*="성숙도"] .ov-dist-block')),
-            guardHeadBadgeClass: ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge')?.className || "cs-badge tone-live",
-            guardHeadBadgeNodes: cloneChildNodes(ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge')),
+            maturityDesc: ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc')?.textContent || "",
+            maturityDistNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block')),
+            guardHeadBadgeClass: ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')?.className || "cs-badge tone-live",
+            guardHeadBadgeNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')),
             guardListNodes: cloneChildNodes(ctrlSec.querySelector(".ov-guard-list")),
             asideCards: Array.from(ctrlSec.querySelectorAll("aside .ov-inspector-card")).map((c) => cloneChildNodes(c)),
           } : null,
@@ -694,8 +770,8 @@
             spendHeadNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-dist-head')),
             spendListNodes: cloneChildNodes(document.getElementById("ovSpendList")),
             asideCards: Array.from(costSec.querySelectorAll('[data-cost-pane="overview"] aside .ov-inspector-card')).map((c) => cloneChildNodes(c)),
-            candHeadTitle: costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-title')?.textContent || "",
-            candHeadDesc: costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc')?.textContent || "",
+            candHeadTitle: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title')?.textContent || "",
+            candHeadDesc: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc')?.textContent || "",
             candGridNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2')),
             effTitle: costSec.querySelector('[data-cost-pane="efficiency"] .card-title')?.textContent || "",
             effDesc: costSec.querySelector('[data-cost-pane="efficiency"] .card-desc')?.textContent || "",
@@ -771,7 +847,15 @@
         if (modeBar) modeBar.hidden = true;
         syncStreamingContainers(false);
 
+        // Prevent Live-only subscription/RG IDs from leaking into Sample mode filters
+        if (SAMPLE_SNAPSHOT.globalSubOpts && !SAMPLE_SNAPSHOT.globalSubOpts.some(([val]) => val === resState.sub)) {
+          resState.sub = "all";
+        }
+        if (SAMPLE_SNAPSHOT.costGovernance?.budgetOpts && !SAMPLE_SNAPSHOT.costGovernance.budgetOpts.some(([val]) => val === activeCostBudget)) {
+          activeCostBudget = "all";
+        }
         restoreSelectOptions(document.getElementById("ovGlobalSubFilter"), SAMPLE_SNAPSHOT.globalSubOpts, resState.sub);
+        updateResActiveFilterChip();
 
         // 1. Dashboard
         const dashSec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
@@ -854,10 +938,10 @@
         if (ctrlSec && SAMPLE_SNAPSHOT.controlAssurance) {
           const s = SAMPLE_SNAPSHOT.controlAssurance;
           restoreChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row"), s.bannerIconRowNodes);
-          const mDesc = ctrlSec.querySelector('section[aria-label*="성숙도"] .card-desc');
+          const mDesc = ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
           if (mDesc) mDesc.textContent = s.maturityDesc;
-          restoreChildNodes(ctrlSec.querySelector('section[aria-label*="성숙도"] .ov-dist-block'), s.maturityDistNodes);
-          const gb = ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge');
+          restoreChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block'), s.maturityDistNodes);
+          const gb = ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge');
           if (gb) { gb.className = s.guardHeadBadgeClass; restoreChildNodes(gb, s.guardHeadBadgeNodes); }
           restoreChildNodes(ctrlSec.querySelector(".ov-guard-list"), s.guardListNodes);
           const asides = ctrlSec.querySelectorAll("aside .ov-inspector-card");
@@ -904,8 +988,8 @@
           if (casesEmpty) casesEmpty.hidden = true;
           const outcomesEmpty = document.getElementById("ovCostOutcomesEmpty");
           if (outcomesEmpty) outcomesEmpty.hidden = true;
-          const cTitle = costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
-          const cDesc = costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
+          const cTitle = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
+          const cDesc = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
           if (cTitle) cTitle.textContent = s.candHeadTitle;
           if (cDesc) cDesc.textContent = s.candHeadDesc;
           restoreChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2'), s.candGridNodes);
@@ -1096,13 +1180,13 @@
           setBadgeWithDot(sec.querySelector(".ov-banner .cs-badge"), "cs-badge", stateLabel);
           const bs = sec.querySelector(".ov-banner strong");
           if (bs) bs.textContent = msg;
-          const mDesc = sec.querySelector('section[aria-label*="성숙도"] .card-desc');
+          const mDesc = sec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
           if (mDesc) mDesc.textContent = msg;
-          const distSpans = sec.querySelectorAll('section[aria-label*="성숙도"] .ov-dist-head span');
+          const distSpans = sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-head span, section[aria-label*="성숙도"] .ov-dist-head span');
           if (distSpans[0]) distSpans[0].textContent = `관찰 모드 ${stateLabel}`;
           if (distSpans[1]) distSpans[1].textContent = `실행 모드 ${stateLabel}`;
-          sec.querySelectorAll('section[aria-label*="성숙도"] .bar-track > span').forEach((s) => { s.style.width = "0%"; });
-          sec.querySelectorAll('section[aria-label*="성숙도"] .ov-dist-legend span').forEach((s, idx) => {
+          sec.querySelectorAll('section[data-ov-section="maturity"] .bar-track > span, section[aria-label*="성숙도"] .bar-track > span').forEach((s) => { s.style.width = "0%"; });
+          sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-legend span, section[aria-label*="성숙도"] .ov-dist-legend span').forEach((s, idx) => {
             s.textContent = idx === 0 ? msg : stateLabel;
           });
           setInlineStatus(document.getElementById("ovCtrlGuardMeta"), "auto", stateLabel);

@@ -90,6 +90,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if db_configured {
         fdai_console_v4::spawn_live_pulse_recorder(state.db.clone());
     }
+    fdai_console_v4::repos::model_provision_executor::spawn_t1_latency_probe_worker(
+        state.workspace_root.clone(),
+        state.db.clone(),
+    );
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v4 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");

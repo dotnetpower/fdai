@@ -21,6 +21,7 @@
         return;
       }
 
+      const myCtxSeq = ++state.contextLoadSeq;
       if (sampleBarEl) sampleBarEl.hidden = true;
       if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
       if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
@@ -31,7 +32,7 @@
           fetchJsonDedup(CHAT_API.health, fetchOpt),
           fetchJsonDedup(CHAT_API.context + "?panel=command-deck-chat&node=" + encodeURIComponent(requestedNode), fetchOpt),
         ]);
-        if (!isLiveMode() || requestedNode !== state.selectedNode) return;
+        if (!isLiveMode() || myCtxSeq !== state.contextLoadSeq || requestedNode !== state.selectedNode) return;
         if (hRes) {
           const measured = hRes.measurement_state === "measured";
           const label =
@@ -40,7 +41,11 @@
               : measured
               ? "실측 연결됨"
               : "연결 대기 중";
-          setStageStatus(label, measured ? "tone-live" : "tone-neutral");
+          if (!state.streaming) {
+            setStageStatus(label, measured ? "tone-live" : "tone-neutral");
+          } else {
+            state.prevStageStatus = { label, tone: measured ? "tone-live" : "tone-neutral" };
+          }
           if (inspCtxSourceEl && !cRes) {
             inspCtxSourceEl.textContent = formatSourceScopeKo(hRes.source, measured);
           }
@@ -49,6 +54,7 @@
               ontology_resources_total: hRes.counts.ontology_resources,
               ontology_links_total: hRes.counts.ontology_links,
               incidents_total: hRes.counts.incident_projections,
+              hil_pending: hRes.counts.hil_pending,
               audits_total: hRes.counts.audit_log,
             });
           } else {
@@ -73,12 +79,15 @@
           readinessGridEl.replaceChildren(frag);
         }
       } catch (_e) {
-        setStageStatus("연결 확인 실패", "tone-neutral");
+        if (myCtxSeq !== state.contextLoadSeq || !isLiveMode()) return;
+        if (!state.streaming) setStageStatus("연결 확인 실패", "tone-neutral");
         if (inspCtxSourceEl) inspCtxSourceEl.textContent = "미연결 · 오프라인 대기";
         markMetricsUnmeasured();
       } finally {
-        readinessGridEl?.removeAttribute("aria-busy");
-        if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = false;
+        if (myCtxSeq === state.contextLoadSeq) {
+          readinessGridEl?.removeAttribute("aria-busy");
+          if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = false;
+        }
       }
     }
 
@@ -373,12 +382,31 @@
       status.setAttribute("role", "status");
       drawerBodyEl.appendChild(status);
       syncChatScopeSelect();
+      if (state.scopesError && isLiveMode()) loadChatScopes();
     });
 
     // Event delegation for Inspector tabs, Filter pills, Welcome starters, and Slash popover (R039)
-    document.querySelector(".cd-insp-tabs")?.addEventListener("click", (ev) => {
+    const inspTabsEl = document.querySelector(".cd-insp-tabs");
+    inspTabsEl?.addEventListener("click", (ev) => {
       const tabBtn = ev.target instanceof Element ? ev.target.closest("[data-insp-tab]") : null;
       if (tabBtn) activateInspectorTab(tabBtn.getAttribute("data-insp-tab") || "evidence");
+    });
+    inspTabsEl?.addEventListener("keydown", (ev) => {
+      const tabs = Array.from(inspTabsEl.querySelectorAll("[data-insp-tab]"));
+      if (!tabs.length) return;
+      const curIdx = tabs.indexOf(document.activeElement);
+      if (curIdx < 0) return;
+      let nextIdx = -1;
+      if (ev.key === "ArrowRight") nextIdx = (curIdx + 1) % tabs.length;
+      else if (ev.key === "ArrowLeft") nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+      else if (ev.key === "Home") nextIdx = 0;
+      else if (ev.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        ev.preventDefault();
+        const targetBtn = tabs[nextIdx];
+        activateInspectorTab(targetBtn.getAttribute("data-insp-tab") || "evidence");
+        targetBtn.focus();
+      }
     });
 
     document.getElementById("cdFilterPills")?.addEventListener("click", (ev) => {
@@ -401,7 +429,7 @@
     welcomeHeroEl?.addEventListener("click", (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest("[data-starter]") : null;
       if (!btn) return;
-      const q = btn.getAttribute("data-starter") || "";
+      const q = (chatIsEn() ? btn.getAttribute("data-starter-en") : "") || btn.getAttribute("data-starter") || "";
       if (q) submitPrompt(q);
     });
 
@@ -433,11 +461,27 @@
 
     function syncSlashSelection() {
       const visible = getVisibleSlashRows();
-      if (!visible.length) return;
+      if (!visible.length) {
+        inputEl?.removeAttribute("aria-activedescendant");
+        return;
+      }
       state.slashIndex = ((state.slashIndex % visible.length) + visible.length) % visible.length;
       visible.forEach((row, idx) => {
-        row.setAttribute("aria-selected", String(idx === state.slashIndex));
+        const selected = idx === state.slashIndex;
+        row.setAttribute("aria-selected", String(selected));
+        if (selected) {
+          if (!row.id) row.id = "cdSlashOpt-" + idx;
+          inputEl?.setAttribute("aria-activedescendant", row.id);
+          row.scrollIntoView({ block: "nearest" });
+        }
       });
+    }
+
+    function setSlashPopoverOpen(open) {
+      if (!slashPopoverEl) return;
+      slashPopoverEl.hidden = !open;
+      inputEl?.setAttribute("aria-expanded", String(Boolean(open)));
+      if (!open) inputEl?.removeAttribute("aria-activedescendant");
     }
 
     function updateSlashPopover(rawVal, forceOpen) {
@@ -445,7 +489,7 @@
       const trimmed = String(rawVal || "").trim();
       const isPrefix = trimmed.startsWith("/") && !trimmed.includes(" ");
       if (!forceOpen && !isPrefix) {
-        slashPopoverEl.hidden = true;
+        setSlashPopoverOpen(false);
         return;
       }
       const q = isPrefix ? trimmed.toLowerCase() : "/";
@@ -453,14 +497,22 @@
       let visibleCount = 0;
       rows.forEach((row) => {
         const cmd = String(row.getAttribute("data-cmd") || "").toLowerCase();
+        const aliases = String(row.getAttribute("data-aliases") || "")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean);
         const txt = String(row.textContent || "").toLowerCase();
-        const match = q === "/" || cmd.startsWith(q) || txt.includes(q.slice(1));
+        const match =
+          q === "/" ||
+          cmd.startsWith(q) ||
+          aliases.some((a) => a.startsWith(q)) ||
+          txt.includes(q.slice(1));
         row.hidden = !match;
         if (match) visibleCount += 1;
       });
-      slashPopoverEl.hidden = visibleCount === 0;
+      setSlashPopoverOpen(visibleCount > 0);
       state.slashIndex = 0;
-      syncSlashSelection();
+      if (visibleCount > 0) syncSlashSelection();
     }
 
     inputEl?.addEventListener("input", () => {
@@ -487,8 +539,8 @@
         if (ev.key === "Tab" && visible.length) {
           ev.preventDefault();
           const chosen = visible[state.slashIndex] || visible[0];
-          const cmdText = chosen.getAttribute("data-slash") || "";
-          slashPopoverEl.hidden = true;
+          const cmdText = (chatIsEn() ? chosen.getAttribute("data-slash-en") : "") || chosen.getAttribute("data-slash") || "";
+          setSlashPopoverOpen(false);
           inputEl.value = cmdText;
           autoGrowTextarea();
           syncSendButtonEmptyState();
@@ -497,8 +549,8 @@
         if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && visible.length) {
           ev.preventDefault();
           const chosen = visible[state.slashIndex] || visible[0];
-          const cmdText = chosen.getAttribute("data-slash") || "";
-          slashPopoverEl.hidden = true;
+          const cmdText = (chatIsEn() ? chosen.getAttribute("data-slash-en") : "") || chosen.getAttribute("data-slash") || "";
+          setSlashPopoverOpen(false);
           inputEl.value = "";
           autoGrowTextarea();
           syncSendButtonEmptyState();
@@ -508,7 +560,7 @@
         if (ev.key === "Escape") {
           ev.preventDefault();
           ev.stopPropagation();
-          slashPopoverEl.hidden = true;
+          setSlashPopoverOpen(false);
           return;
         }
       }
@@ -528,7 +580,7 @@
 
     composerFormEl?.addEventListener("submit", (ev) => {
       ev.preventDefault();
-      if (slashPopoverEl) slashPopoverEl.hidden = true;
+      setSlashPopoverOpen(false);
       const text = (inputEl?.value || "").trim();
       if (!text) return;
       inputEl.value = "";
@@ -554,7 +606,7 @@
     document.getElementById("cdSlashBtn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (slashPopoverEl && !slashPopoverEl.hidden) {
-        slashPopoverEl.hidden = true;
+        setSlashPopoverOpen(false);
       } else {
         updateSlashPopover("/", true);
       }
@@ -564,13 +616,14 @@
     slashPopoverEl?.addEventListener("click", (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest("[data-slash]") : null;
       if (!btn) return;
-      slashPopoverEl.hidden = true;
+      setSlashPopoverOpen(false);
       if (inputEl) {
         inputEl.value = "";
         autoGrowTextarea();
         syncSendButtonEmptyState();
       }
-      submitPrompt(btn.getAttribute("data-slash") || "");
+      const slashPrompt = (chatIsEn() ? btn.getAttribute("data-slash-en") : "") || btn.getAttribute("data-slash") || "";
+      submitPrompt(slashPrompt);
     });
 
     document.addEventListener("click", (ev) => {
@@ -582,7 +635,7 @@
           target.id !== "cdSlashBtn" &&
           target !== inputEl
         ) {
-          slashPopoverEl.hidden = true;
+          setSlashPopoverOpen(false);
         }
       }
     });
@@ -590,7 +643,7 @@
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Tab" && drawerBackdropEl && !drawerBackdropEl.hidden) {
         const panel = document.getElementById("fdaiDrawerPanel");
-        const focusable = Array.from(panel.querySelectorAll("button:not(:disabled), a[href], select, summary, [tabindex='0']"))
+        const focusable = Array.from(panel.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex='0']"))
           .filter((node) => node.getClientRects().length && !node.closest("[hidden]"));
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -628,7 +681,7 @@
           return;
         }
         if (slashPopoverEl && !slashPopoverEl.hidden) {
-          slashPopoverEl.hidden = true;
+          setSlashPopoverOpen(false);
           inputEl?.focus();
           return;
         }
@@ -650,16 +703,23 @@
       }
     });
 
+    function sanitizeClientFilename(raw) {
+      const base = String(raw || "").split(/[\\/]/).pop() || "";
+      const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+      return cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
+    }
+
     attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
     fileInputEl?.addEventListener("change", () => {
       const f = fileInputEl.files && fileInputEl.files[0];
       if (!f) return;
-      state.stagedFile = f.name;
+      const safeName = sanitizeClientFilename(f.name);
+      state.stagedFile = safeName;
       const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      if (attachmentNameEl) attachmentNameEl.textContent = f.name + " (" + sizeKb.toLocaleString("ko-KR") + " KB)";
+      if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
       if (attachmentChipEl) attachmentChipEl.hidden = false;
       fileInputEl.value = "";
-      showMicroToast("파일 첨부됨: " + f.name);
+      showMicroToast("파일 첨부됨: " + safeName);
       inputEl?.focus();
     });
     attachmentRemoveEl?.addEventListener("click", () => {
@@ -674,11 +734,18 @@
       if (!isLiveMode() || document.visibilityState === "hidden") return;
       const pulse = ev.detail || (window.fdaiV4Live && window.fdaiV4Live.getLastPulse && window.fdaiV4Live.getLastPulse());
       if (pulse && pulse.measurement_status === "measured") {
-        applyMetricsToWelcome(pulse);
+        if (state.streaming || welcomeHeroEl?.hidden) {
+          state.lastWelcomeSummary = pulse;
+          return;
+        }
+        applyMetricsToWelcome(pulse, { silent: true });
       }
     });
 
     function cleanupActiveResources() {
+      state.contextLoadSeq += 1;
+      state.streamSeq += 1;
+      state.sessionLoadSeq += 1;
       clearTimeout(searchTimer);
       clearTimeout(state.microToastTimer);
       if (state.inspectorRafId) cancelAnimationFrame(state.inspectorRafId);
@@ -719,6 +786,8 @@
       // R075: Complete 100% isolation & residue purge on Live <-> Sample switch
       state.sessionLoadSeq += 1;
       state.scopesLoadSeq += 1;
+      state.contextLoadSeq += 1;
+      state.welcomeMetricsSig = "";
       state.scopeOptions = [];
       state.scopesError = false;
       applyInboundQueryParams();
@@ -753,6 +822,8 @@
       state.citesSignature = "";
       state.contextSignature = "";
       state.lastContext = null;
+      state.showAllRefSessions = false;
+      syncActiveFilterBar();
       const techMeta = document.getElementById("inspTechMetaPre");
       if (techMeta) techMeta.textContent = isLiveMode() ? "연결 정보 조회 대기" : "Sample · Live 연결 메타데이터는 표시하지 않습니다";
       closeDetailDrawer();
@@ -762,6 +833,7 @@
       if (busyModeEl) busyModeEl.hidden = true;
       renderQueueBar();
       if (turnsContainerEl) {
+        purgeLiveWaitCards();
         turnsContainerEl.removeAttribute("aria-busy");
         turnsContainerEl.textContent = "";
       }
@@ -782,7 +854,7 @@
     });
 
     async function restoreInboundSession() {
-      if (!isLiveMode()) return;
+      if (!isLiveMode() || state.streaming) return;
       const targetId = inboundSessionId();
       if (!targetId || targetId === state.activeSessionId) return;
       const match = state.sessions.find((s) => String(s.id) === targetId);
@@ -810,6 +882,47 @@
     });
     window.addEventListener("fdai:urlstatechange", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
     window.addEventListener("fdai:graph-node-select", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
+
+    window.addEventListener("fdai:locale-change", () => {
+      state.sessionsSignature = "";
+      state.citesSignature = "";
+      state.contextSignature = "";
+      state.welcomeMetricsSig = "";
+      setChatScope(state.selectedNode, state.selectedScopeLabel, false);
+      syncActiveFilterBar();
+      renderQueueBar();
+      syncSendButtonEmptyState();
+      syncChatScopeSelect();
+      syncThreadNotice(state.lastTurnCount);
+      if (state.lastWelcomeSummary) {
+        applyMetricsToWelcome(state.lastWelcomeSummary);
+      } else {
+        markMetricsUnmeasured();
+      }
+      if (state.prevStageStatus && !state.streaming) {
+        setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);
+      }
+      if (isLiveMode()) {
+        if (state.lastContext) renderInspectorContext(state.lastContext);
+        if (state.lastEvidence || state.lastTrajectory) {
+          renderInspectorEvidence(state.lastEvidence || {}, state.lastTrajectory || []);
+        } else {
+          renderInspectorTrajTimeline([]);
+        }
+        renderSessionList(state.sessions, true);
+        if (sessionCountEl) {
+          sessionCountEl.textContent = chatIsEn() ? String(state.sessions.length) : state.sessions.length + "건";
+        }
+      } else {
+        renderSampleSessions();
+        const activeSample = getSampleScenarios().find((sc) => sc.id === state.activeSessionId) || getSampleScenarios()[0];
+        if (activeSample && turnsContainerEl && turnsContainerEl.children.length) {
+          selectSampleScenario(activeSample);
+        }
+      }
+      document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);
+      annotateTurnButtons();
+    });
 
     async function boot() {
       document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);

@@ -52,6 +52,7 @@
       clearAllPulseTimers();
       liveSummaryCache = null;
       lastPulseKey = "";
+      resetObserverTelemetryState();
       liveRecentActiveAgents.clear();
       agentRecentCache.clear();
       liveRecentBriefings.length = 0;
@@ -91,6 +92,14 @@
       actState.liveHeatmap = null;
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
+      actState.batchRuleFilter = null;
+      actState.quickFilter = "all";
+      actState.logPaused = false;
+      const pauseBtnLive = document.getElementById("actLogPauseBtn");
+      if (pauseBtnLive) {
+        pauseBtnLive.setAttribute("aria-pressed", "false");
+        pauseBtnLive.textContent = i18nText("스트림 일시정지");
+      }
       actState.corrFilter = "all";
       actState.selectedCorr = "";
       actState.selectedStepId = "";
@@ -117,7 +126,15 @@
       hoState.lastSaved = "미측정";
       hoState.memos = liveHoMemos;
       const editBox = document.getElementById("hoEditBox");
-      if (editBox) editBox.hidden = true;
+      if (editBox) {
+        editBox.hidden = true;
+        editBox.removeAttribute("data-editing-agent");
+      }
+      const editErr = document.getElementById("hoEditError");
+      if (editErr) {
+        editErr.hidden = true;
+        editErr.textContent = "";
+      }
       renderHoDirtyBar();
 
       syncLiveStatStrip("not-measured");
@@ -235,7 +252,17 @@
         if (hit) return hit.name;
       }
       if (low === "fdai.core.control_loop") return "Forseti";
-      if (low === "fdai.measurement" || low === "fdai.delivery.observation_campaign") return "Heimdall";
+      if (low === "fdai.delivery.observation_campaign" || low.startsWith("fdai.delivery.observation_campaign:")) {
+        const suffix = low.startsWith("fdai.delivery.observation_campaign:")
+          ? low.slice("fdai.delivery.observation_campaign:".length)
+          : "";
+        if (suffix === "inventory" || suffix === "activity-log" || kind.includes("inventory") || kind.includes("activity-log")) return "Huginn";
+        if (suffix === "rules" || kind.includes("rules")) return "Forseti";
+        if (suffix === "cost" || kind.includes("cost")) return "Njord";
+        if (suffix === "recovery" || kind.includes("recovery")) return "Vidar";
+        return "Heimdall";
+      }
+      if (low === "fdai.measurement") return "Heimdall";
       if (low === "fdai.delivery.azure_log_observer") {
         if (kind.startsWith("azure.monitor.") || kind.startsWith("azure.log_analytics.") || kind.includes("resourcehealth")) {
           return "Heimdall";
@@ -396,25 +423,22 @@
 
     async function refreshOnAuditDelta() {
       const live = window.fdaiV4Live;
-      if (!live || !isLiveModeNow()) return;
+      if (!live || !isLiveModeNow() || document.hidden) return;
       const now = Date.now();
       if (pulseRefreshInFlight || now - lastPulseRefreshAt < 2000) return;
+      const curPid = activePanelId();
+      const tasks = [];
+      if (curPid === "agents" || curPid === "pantheon") {
+        tasks.push(probePanelEndpoint("agents", { force: true }));
+      } else if (curPid === "agent-activity" && !actState.logPaused) {
+        tasks.push(probeActivityWithFilters({ shimmerDelta: true }));
+      }
+      if (tasks.length === 0) return;
       pulseRefreshInFlight = true;
       lastPulseRefreshAt = now;
       try {
-        const curPid = activePanelId();
-        const tasks = [];
-        if (curPid === "agents" || curPid === "pantheon") {
-          tasks.push(probePanelEndpoint("agents", { force: true }));
-        }
-        if (curPid === "agent-activity" && !actState.logPaused) {
-          tasks.push(probeActivityWithFilters({ shimmerDelta: true }));
-        }
-        if (tasks.length === 0) {
-          tasks.push(probePanelEndpoint("agents", { force: true }));
-        }
         await Promise.all(tasks);
-        if (isLiveModeNow() && curPid === "pantheon") {
+        if (isLiveModeNow() && !document.hidden && curPid === "pantheon") {
           await fetchPantheonAgentLive(orgState.selected);
         }
       } finally {
@@ -492,8 +516,335 @@
       renderLivePopoverList();
     }
 
+    function resetObserverTelemetryState() {
+      observerTelemetryState.cycleSeq = 0;
+      observerTelemetryState.lanes = { arm_fast: null, arg_deep: null };
+      observerTelemetryState.recentCycles = [];
+      observerTelemetryState.lastRxAt = 0;
+      observerTelemetryState.lastCycleKey = "";
+      renderObserverTelemetryStrip(false);
+    }
+
+    function normalizeObserverCycle(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const lane = String(raw.lane || raw.last_sync_lane || "arm-fast").trim() || "arm-fast";
+      const completedMs = Number(raw.completed_epoch_ms || raw.last_completed_epoch_ms || raw.synced_epoch_ms || 0)
+        || parseEventEpochMs(raw.completed_at || raw.last_completed_at || raw.synced_at || raw.emitted_at)
+        || 0;
+      const completedAt = String(raw.completed_at || raw.last_completed_at || raw.synced_at || raw.emitted_at || "");
+      const ins = Number(raw.inserted_count || 0);
+      const upd = Number(raw.updated_count || 0);
+      const del = Number(raw.deleted_count || 0);
+      const deltaTotal = raw.delta_total != null ? Number(raw.delta_total) : (ins + upd + del);
+      return {
+        seq: Number(raw.seq || raw.cycle_seq || 0),
+        lane,
+        completed_at: completedAt,
+        completed_epoch_ms: completedMs,
+        duration_ms: Number(raw.duration_ms || raw.last_duration_ms || 0),
+        subscriptions_observed: Number(raw.subscriptions_observed || 0),
+        observed_resources_count: Number(raw.observed_resources_count || 0),
+        observed_resource_groups_count: Number(raw.observed_resource_groups_count || 0),
+        inserted_count: ins,
+        updated_count: upd,
+        deleted_count: del,
+        delta_total: deltaTotal,
+        db_azure_resources_total: raw.db_azure_resources_total != null ? Number(raw.db_azure_resources_total) : null,
+        status: String(raw.status || raw.last_status || "ok")
+      };
+    }
+
+    function formatObserverLaneSummary(rec) {
+      if (!rec || !rec.completed_epoch_ms) return "대기 중";
+      const age = formatRelativeSecKo(rec.completed_epoch_ms);
+      const dur = rec.duration_ms > 0 ? ` · ${formatElapsedMs(rec.duration_ms)}` : "";
+      const deltaTxt = rec.delta_total > 0 ? `변경 +${rec.delta_total}건` : "변화 0";
+      return `${age} · ${rec.observed_resources_count.toLocaleString()}건 · ${deltaTxt}${dur}`;
+    }
+
+    function renderObserverTelemetryClock() {
+      if (!isLiveModeNow()) return;
+      const armRec = observerTelemetryState.lanes.arm_fast;
+      const argRec = observerTelemetryState.lanes.arg_deep;
+      const latestMs = Math.max(
+        armRec ? (armRec.completed_epoch_ms || 0) : 0,
+        argRec ? (argRec.completed_epoch_ms || 0) : 0
+      );
+      if (!latestMs) return;
+      const staleThresholdSec = Math.max(30, (observerTelemetryState.fastIntervalSecs || 5) * 4);
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - latestMs) / 1000));
+      const isStale = elapsedSec >= staleThresholdSec;
+      const armTxt = armRec ? formatObserverLaneSummary(armRec) : "대기 중";
+      const argTxt = argRec ? formatObserverLaneSummary(argRec) : "대기 중";
+      [["agObsDot", "agObsArmMeta", "agObsArgMeta"], ["actObsDot", "actObsArmMeta", "actObsArgMeta"]].forEach(([dotId, armId, argId]) => {
+        const dotEl = document.getElementById(dotId);
+        if (dotEl) dotEl.classList.toggle("is-stale", isStale);
+        const armEl = document.getElementById(armId);
+        if (armEl) armEl.textContent = i18nText(armTxt);
+        const argEl = document.getElementById(argId);
+        if (argEl) argEl.textContent = i18nText(argTxt);
+      });
+    }
+
+    function renderObserverSparkline(container, cycles) {
+      if (!container) return;
+      const recent = (cycles || []).slice(0, 16).reverse();
+      if (recent.length === 0) {
+        container.replaceChildren();
+        return;
+      }
+      const maxDur = Math.max(200, ...recent.map((c) => Number(c.duration_ms || 0)));
+      const frag = document.createDocumentFragment();
+      recent.forEach((c) => {
+        const isArg = c.lane === "arg-deep";
+        const hasDelta = Number(c.delta_total || 0) > 0;
+        const ratio = c.duration_ms > 0 ? Math.max(0.28, Math.min(1, c.duration_ms / maxDur)) : (isArg ? 0.85 : 0.45);
+        const hPx = Math.round(5 + ratio * 13);
+        const laneKo = isArg ? "ARG 심층" : "ARM 고속";
+        const tip = `${laneKo} #${c.seq || "—"} · ${H.localClock(c.completed_epoch_ms)} · 관측 ${c.observed_resources_count.toLocaleString()}건 · ${hasDelta ? `변경 ${c.delta_total}건` : "변화 0"}${c.duration_ms > 0 ? ` (${formatElapsedMs(c.duration_ms)})` : ""}`;
+        frag.appendChild(createEl("span", {
+          className: `ag-obs-spark-bar${isArg ? " is-arg" : ""}${hasDelta ? " is-delta" : ""}`,
+          style: `height:${hPx}px`,
+          attrs: { title: i18nText(tip) }
+        }));
+      });
+      container.replaceChildren(frag);
+    }
+
+    function renderObserverTelemetryStrip(pingNow) {
+      const show = isLiveModeNow() && (observerTelemetryState.recentCycles.length > 0 || observerTelemetryState.lanes.arm_fast || observerTelemetryState.lanes.arg_deep);
+      const agStrip = document.getElementById("agObserverStrip");
+      const actDet = document.getElementById("actObserverDetails");
+      if (agStrip) agStrip.hidden = !show;
+      if (actDet) actDet.hidden = !show;
+      if (!show) return;
+
+      const seqLabel = observerTelemetryState.cycleSeq > 0 ? `#${observerTelemetryState.cycleSeq.toLocaleString()}` : `#${observerTelemetryState.recentCycles.length}`;
+      ["agObsSeq", "actObsSeq"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = seqLabel;
+      });
+      renderObserverTelemetryClock();
+      renderObserverSparkline(document.getElementById("agObsSpark"), observerTelemetryState.recentCycles);
+      renderObserverSparkline(document.getElementById("actObsSpark"), observerTelemetryState.recentCycles);
+
+      if (pingNow) {
+        ["agObsDot", "actObsDot"].forEach((id) => {
+          const d = document.getElementById(id);
+          if (!d) return;
+          d.classList.remove("is-ping");
+          void d.offsetWidth;
+          d.classList.add("is-ping");
+        });
+      }
+
+      const hintEl = document.getElementById("actObsHint");
+      if (hintEl) {
+        hintEl.textContent = i18nText(`최근 스캔 ${observerTelemetryState.recentCycles.length}회`);
+      }
+
+      const listEl = document.getElementById("actObserverCyclesList");
+      if (listEl) {
+        const frag = document.createDocumentFragment();
+        observerTelemetryState.recentCycles.slice(0, 24).forEach((c) => {
+          const isArg = c.lane === "arg-deep";
+          const laneLbl = isArg ? "ARG 심층 조회" : "ARM 고속 확인";
+          const deltaLbl = c.delta_total > 0
+            ? `변경 +${c.delta_total}건 (+${c.inserted_count}/~${c.updated_count}/-${c.deleted_count})`
+            : "변화 없음 (0건)";
+          const summaryTxt = `리소스 ${c.observed_resources_count.toLocaleString()}건 스캔 · ${deltaLbl}`;
+          frag.appendChild(createEl("div", { className: "ag-obs-cycle-row" },
+            createEl("span", { className: "cell-mono", text: c.seq > 0 ? `#${c.seq}` : "—" }),
+            createEl("span", { className: "cell-mono", text: c.completed_epoch_ms ? H.localClock(c.completed_epoch_ms) : "—" }),
+            createEl("strong", { text: laneLbl }),
+            createEl("span", { text: summaryTxt }),
+            createEl("span", { className: "cell-mono", style: "text-align:right", text: c.duration_ms > 0 ? formatElapsedMs(c.duration_ms) : "—" })
+          ));
+        });
+        listEl.replaceChildren(frag);
+        applyDomainI18nSync(listEl);
+      }
+      if (agStrip) applyDomainI18nSync(agStrip);
+      if (actDet) applyDomainI18nSync(actDet);
+    }
+
+    function buildObserverScanLogRows() {
+      if (!isLiveModeNow() || !observerTelemetryState.recentCycles.length) return [];
+      return observerTelemetryState.recentCycles.map((c, idx) => {
+        const isArg = c.lane === "arg-deep";
+        const hasDelta = Number(c.delta_total || 0) > 0;
+        const durTxt = c.duration_ms > 0 ? ` · ${formatElapsedMs(c.duration_ms)}` : "";
+        const headline = isArg ? "Azure Resource Graph 심층 조회" : "Azure ARM 고속 상태 확인";
+        const deltaTxt = hasDelta
+          ? `변경 ${c.delta_total}건 (+${c.inserted_count}/~${c.updated_count}/-${c.deleted_count})`
+          : "변경 없음 (0건)";
+        const summary = `구독 ${c.subscriptions_observed || 1}개 · 리소스 ${c.observed_resources_count.toLocaleString()}건 관측 · ${deltaTxt}${durTxt}`;
+        const seqId = c.seq > 0 ? `scan-${c.seq}` : `scan-${c.completed_epoch_ms || idx}`;
+        return {
+          id: seqId,
+          isObserverScan: true,
+          agent: "Huginn",
+          lane: "ingest",
+          time: c.completed_epoch_ms ? H.timestamp(c.completed_epoch_ms) : (c.completed_at || "—"),
+          topic: isArg ? "azure.resource_graph.poll" : "azure.arm.fast_poll",
+          actionLabel: headline,
+          headline,
+          target: isArg ? "azure-resource-graph" : "azure-arm-control-plane",
+          targetLabel: isArg ? "ARG 심층 스캔" : "ARM 고속 스캔",
+          summary,
+          humanSummary: summary,
+          dur: "shadow",
+          modeShortLabel: "관찰 전용",
+          result: hasDelta ? `변경 ${c.delta_total}건` : "변화 0 · 정상",
+          tone: hasDelta ? "sre" : "live",
+          severityLabel: "",
+          payload: { created_at_ms: c.completed_epoch_ms || 0 },
+          traj: {
+            id: `observer:${c.lane}`,
+            displayLabel: c.seq > 0 ? `연속 감시 #${c.seq}` : "연속 감시"
+          }
+        };
+      });
+    }
+
+    function ingestObserverTelemetry(rawTelemetry, opts) {
+      if (!isLiveModeNow() || !rawTelemetry || typeof rawTelemetry !== "object") return;
+      const options = opts || {};
+      let incomingCycles = [];
+      let topSeq = Number(observerTelemetryState.cycleSeq || 0);
+
+      if (rawTelemetry.snapshot && typeof rawTelemetry.snapshot === "object") {
+        // Direct core-control-plane InventoryStreamEvent payload (Stage 2 sub-second relay)
+        const snap = rawTelemetry.snapshot;
+        if (snap.fast_interval_secs) observerTelemetryState.fastIntervalSecs = Number(snap.fast_interval_secs);
+        if (snap.interval_secs) observerTelemetryState.intervalSecs = Number(snap.interval_secs);
+        if (Number(snap.cycle_seq || 0) > topSeq) topSeq = Number(snap.cycle_seq);
+        if (snap.lanes && typeof snap.lanes === "object") {
+          const arm = normalizeObserverCycle(snap.lanes.arm_fast);
+          const arg = normalizeObserverCycle(snap.lanes.arg_deep);
+          if (arm && (!observerTelemetryState.lanes.arm_fast || arm.completed_epoch_ms >= observerTelemetryState.lanes.arm_fast.completed_epoch_ms)) {
+            observerTelemetryState.lanes.arm_fast = arm;
+          }
+          if (arg && (!observerTelemetryState.lanes.arg_deep || arg.completed_epoch_ms >= observerTelemetryState.lanes.arg_deep.completed_epoch_ms)) {
+            observerTelemetryState.lanes.arg_deep = arg;
+          }
+        }
+        if (Array.isArray(snap.recent_cycles) && snap.recent_cycles.length > 0) {
+          incomingCycles = snap.recent_cycles.map(normalizeObserverCycle).filter(Boolean);
+        } else {
+          const single = normalizeObserverCycle({
+            seq: snap.cycle_seq,
+            lane: rawTelemetry.lane || snap.last_sync_lane,
+            completed_at: snap.last_completed_at || rawTelemetry.emitted_at,
+            completed_epoch_ms: snap.last_completed_epoch_ms,
+            duration_ms: snap.last_duration_ms,
+            subscriptions_observed: snap.subscriptions_observed,
+            observed_resources_count: snap.observed_resources_count,
+            observed_resource_groups_count: snap.observed_resource_groups_count,
+            inserted_count: snap.inserted_count,
+            updated_count: snap.updated_count,
+            deleted_count: snap.deleted_count,
+            delta_total: rawTelemetry.delta_total,
+            db_azure_resources_total: snap.db_azure_resources_total,
+            status: snap.last_status
+          });
+          if (single) incomingCycles = [single];
+        }
+      } else {
+        // state_kv inventory_telemetry object from /summary, /activity, /stream
+        if (rawTelemetry.fast_interval_secs) observerTelemetryState.fastIntervalSecs = Number(rawTelemetry.fast_interval_secs);
+        if (rawTelemetry.interval_secs) observerTelemetryState.intervalSecs = Number(rawTelemetry.interval_secs);
+        if (Number(rawTelemetry.cycle_seq || 0) > topSeq) topSeq = Number(rawTelemetry.cycle_seq);
+        if (rawTelemetry.lanes && typeof rawTelemetry.lanes === "object") {
+          const arm = normalizeObserverCycle(rawTelemetry.lanes.arm_fast);
+          const arg = normalizeObserverCycle(rawTelemetry.lanes.arg_deep);
+          if (arm && (!observerTelemetryState.lanes.arm_fast || arm.completed_epoch_ms >= observerTelemetryState.lanes.arm_fast.completed_epoch_ms)) {
+            observerTelemetryState.lanes.arm_fast = arm;
+          }
+          if (arg && (!observerTelemetryState.lanes.arg_deep || arg.completed_epoch_ms >= observerTelemetryState.lanes.arg_deep.completed_epoch_ms)) {
+            observerTelemetryState.lanes.arg_deep = arg;
+          }
+        }
+        if (Array.isArray(rawTelemetry.recent_cycles) && rawTelemetry.recent_cycles.length > 0) {
+          incomingCycles = rawTelemetry.recent_cycles.map(normalizeObserverCycle).filter(Boolean);
+        }
+      }
+
+      if (incomingCycles.length > 0) {
+        const mergedMap = new Map();
+        [...incomingCycles, ...observerTelemetryState.recentCycles].forEach((c) => {
+          if (!c) return;
+          const k = c.seq > 0 ? `seq:${c.seq}` : `${c.lane}:${c.completed_epoch_ms}`;
+          if (!mergedMap.has(k)) mergedMap.set(k, c);
+          if (c.lane === "arg-deep") {
+            if (!observerTelemetryState.lanes.arg_deep || c.completed_epoch_ms >= observerTelemetryState.lanes.arg_deep.completed_epoch_ms) {
+              observerTelemetryState.lanes.arg_deep = c;
+            }
+          } else if (c.lane === "arm-fast") {
+            if (!observerTelemetryState.lanes.arm_fast || c.completed_epoch_ms >= observerTelemetryState.lanes.arm_fast.completed_epoch_ms) {
+              observerTelemetryState.lanes.arm_fast = c;
+            }
+          }
+        });
+        observerTelemetryState.recentCycles = Array.from(mergedMap.values())
+          .sort((a, b) => (b.completed_epoch_ms - a.completed_epoch_ms) || (b.seq - a.seq))
+          .slice(0, 24);
+      }
+
+      const newest = observerTelemetryState.recentCycles[0] || null;
+      if (newest && newest.seq > topSeq) topSeq = newest.seq;
+      observerTelemetryState.cycleSeq = topSeq;
+      observerTelemetryState.lastRxAt = Date.now();
+      ensureLiveSyncClock();
+
+      const nextKey = newest ? `${newest.seq}:${newest.lane}:${newest.completed_epoch_ms}` : "";
+      const isNewCycle = Boolean(nextKey && nextKey !== observerTelemetryState.lastCycleKey);
+      if (nextKey) observerTelemetryState.lastCycleKey = nextKey;
+
+      renderObserverTelemetryStrip(isNewCycle && options.pulse !== false);
+
+      if (isNewCycle && newest && options.pulse !== false) {
+        const huginn = AGENT_MAP.Huginn;
+        if (huginn && newest.completed_epoch_ms) {
+          huginn.lastSeenEpochMs = newest.completed_epoch_ms;
+          huginn.since = H.timestamp(newest.completed_epoch_ms);
+          huginn.status = "working";
+          huginn.statusLabel = "작업 중";
+          huginn.tone = "sre";
+          huginn.observed = true;
+        }
+        const laneKo = newest.lane === "arg-deep" ? "ARG 심층 조회" : "ARM 고속 확인";
+        const headline = `${laneKo} (${newest.observed_resources_count.toLocaleString()}건 · ${newest.delta_total > 0 ? `변경 ${newest.delta_total}건` : "변화 0"})`;
+        pulseAgentSurface("Huginn", { action_kind: newest.lane === "arg-deep" ? "azure.resource_graph.observe" : "inventory.observer.sync" });
+        if (newest.delta_total > 0) {
+          pulseAgentSurface("Muninn", { action_kind: "ontology.resource.projected" });
+          refreshOnAuditDelta();
+        }
+        updateLivePulseBanner(
+          "measured",
+          `실시간 감시 중 · Huginn · ${headline}`,
+          undefined,
+          true
+        );
+        pushLiveBriefing("Huginn", headline);
+        if (activePanelId() === "agent-activity" && actState.view === "livelog" && actState.includeScans && !actState.logPaused) {
+          renderActivityPanel();
+        }
+      }
+    }
+
+    document.getElementById("agObsOpenLiveLogBtn")?.addEventListener("click", () => {
+      actState.view = "livelog";
+      actState.includeScans = true;
+      writeSessionPref("fdai:agents:actView", "livelog");
+      jumpToTab("agent-activity");
+      renderActivityPanel();
+    });
+
     function renderLiveSyncClockMeta() {
-      if (!isLiveModeNow() || !lastLiveSyncMeta.rxAt) return;
+      if (!isLiveModeNow()) return;
+      renderObserverTelemetryClock();
+      if (!lastLiveSyncMeta.rxAt) return;
       const nowClock = H.localClock(Date.now());
       const tzLabel = getLocalTzLabel();
       const elapsedSec = Math.max(0, Math.floor((Date.now() - lastLiveSyncMeta.rxAt) / 1000));
@@ -533,7 +884,7 @@
 
     function handleLivePulse(payload) {
       const live = window.fdaiV4Live;
-      if (!live || !isLiveModeNow() || !payload || typeof payload !== "object") return;
+      if (!live || !isLiveModeNow() || document.hidden || !payload || typeof payload !== "object") return;
       const ms = payload.measurement_status || payload.measurement_state || "not-measured";
       const seq = Number(payload.audit_latest_seq || (payload.latest_event && payload.latest_event.seq) || 0);
       const delta = Number(payload.delta_audit || 0);
@@ -736,6 +1087,9 @@
           updateLiveBoundaryBadge(ms, detail);
           syncStreamingContainers(ms === "measured");
           if (ms === "measured" && active) {
+            if (active.inventory_telemetry) {
+              ingestObserverTelemetry(active.inventory_telemetry, { pulse: true });
+            }
             if (Array.isArray(active.active_agents_recent)) {
               liveRecentActiveAgents.clear();
               active.active_agents_recent.forEach((nm) => {
@@ -807,10 +1161,23 @@
           syncSseButton();
         }
       });
+      const onObserverPulseEv = (ev) => {
+        if (!isLiveModeNow() || document.hidden) return;
+        agentsSseErrors = 0;
+        try {
+          const payload = typeof ev === "string" ? JSON.parse(ev) : (ev && ev.data ? JSON.parse(ev.data) : ev);
+          if (payload && payload.observer_event) {
+            lastLiveSyncMeta.rxAt = Date.now();
+            ensureLiveSyncClock();
+            ingestObserverTelemetry(payload.observer_event, { pulse: true });
+          }
+        } catch (_e) {}
+      };
       if (agentsSse) {
         agentsSseState = "connected";
         agentsSse.addEventListener("agents-snapshot", onStateEv);
         agentsSse.addEventListener("agents-heartbeat", onStateEv);
+        agentsSse.addEventListener("agents-observer-pulse", onObserverPulseEv);
         agentsSse.addEventListener("agents-stream-end", () => closeAgentsSse("idle"));
         syncStreamingContainers(true);
       }
@@ -855,6 +1222,7 @@
 
     function restoreSampleData() {
       clearAllPulseTimers();
+      resetObserverTelemetryState();
       liveRecentActiveAgents.clear();
       agentRecentCache.clear();
       liveRecentBriefings.length = 0;
@@ -862,6 +1230,7 @@
       lastAgentsSseSig = "";
       lastConstellationSig = "";
       Object.keys(panelLastError).forEach((k) => { delete panelLastError[k]; });
+      Object.keys(panelMeasurementState).forEach((k) => { delete panelMeasurementState[k]; });
       syncStreamingContainers(false);
       stopLiveSyncClock();
       liveHydrateSeq += 1;
@@ -886,17 +1255,33 @@
       hoState.findingsByAgent = {};
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
       });
       applyHoOverridesFromStorage();
       const editBox = document.getElementById("hoEditBox");
-      if (editBox) editBox.hidden = true;
+      if (editBox) {
+        editBox.hidden = true;
+        editBox.removeAttribute("data-editing-agent");
+      }
+      const editErr = document.getElementById("hoEditError");
+      if (editErr) {
+        editErr.hidden = true;
+        editErr.textContent = "";
+      }
 
       actState.activityMeasured = true;
       actState.heatmapMeasured = false;
       actState.liveHeatmap = null;
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
+      actState.batchRuleFilter = null;
+      actState.quickFilter = "all";
+      actState.logPaused = false;
+      const pauseBtnSample = document.getElementById("actLogPauseBtn");
+      if (pauseBtnSample) {
+        pauseBtnSample.setAttribute("aria-pressed", "false");
+        pauseBtnSample.textContent = i18nText("스트림 일시정지");
+      }
       actState.corrFilter = "all";
       actState.selectedCorr = TRAJECTORIES[0] ? TRAJECTORIES[0].id : "";
       actState.selectedStepId = (TRAJECTORIES[0] && TRAJECTORIES[0].steps[0]) ? TRAJECTORIES[0].steps[0].id : "";
@@ -933,6 +1318,8 @@
         applyNotMeasuredPanel("agents", "empty_summary");
         return;
       }
+      panelMeasurementState.agents = "measured";
+      panelMeasurementState.pantheon = "measured";
       liveSummaryCache = data;
       const pAct = data.pantheon_activity || {};
       const tzLabel = getLocalTzLabel();
@@ -1030,10 +1417,15 @@
         `실측 연결됨 (누적 ${auditTotal.toLocaleString()}건)`,
         data.status_counts
       );
+      if (data.inventory_telemetry) {
+        ingestObserverTelemetry(data.inventory_telemetry, { pulse: false });
+      }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
       renderOrgInspector(orgState.selected);
       hydrateAgentNodeTooltips();
+      applyDomainI18nSync(document.querySelector('[data-panel-id="agents"]'));
+      applyDomainI18nSync(document.querySelector('[data-panel-id="pantheon"]'));
       // Seed hover popover with the most recently active agents on first summary load
       if (liveRecentBriefings.length === 0) {
         const topActive = AGENTS
@@ -1062,10 +1454,15 @@
       const myPanSeq = ++pantheonReqSeq;
       const mySeq = liveHydrateSeq;
       const slug = safeAgentSlug(agentName);
-      const res = await live.fetchJson(
-        `/api/v4/agents/pantheon/${encodeURIComponent(slug)}`,
-        ctrl ? { signal: ctrl.signal } : undefined
-      );
+      let res;
+      try {
+        res = await live.fetchJson(
+          `/api/v4/agents/pantheon/${encodeURIComponent(slug)}`,
+          ctrl ? { signal: ctrl.signal } : undefined
+        );
+      } catch (_err) {
+        return;
+      }
       if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
       if (!res.ok || !res.data) return;
       const ms = res.data.measurement_status || res.data.measurement_state;
@@ -1149,8 +1546,14 @@
       });
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
       });
+      const prevOverrides = hoState.overrides && typeof hoState.overrides === "object"
+        ? JSON.parse(JSON.stringify(hoState.overrides))
+        : {};
+      const prevMemos = hoState.memos && typeof hoState.memos === "object"
+        ? Object.assign({}, hoState.memos)
+        : {};
       hoState.checksByAgent = {};
       hoState.measured = true;
       hoState.memos = liveHoMemos;
@@ -1161,6 +1564,22 @@
         ? H.timestamp(updatedMs)
         : (data.updated_at ? H.timestamp(data.updated_at) : "미측정");
       applyHoOverridesFromStorage();
+      // Preserve in-memory dirty overrides/memos when localStorage is unavailable or mid-edit
+      Object.assign(hoState.memos, prevMemos);
+      if (Object.keys(prevOverrides).length > 0) {
+        Object.entries(prevOverrides).forEach(([nm, ov]) => {
+          if (!hoState.overrides[nm] && ov && AGENT_MAP[nm]) {
+            hoState.overrides[nm] = ov;
+            const a = AGENT_MAP[nm];
+            a.stewardMeasured = true;
+            a.primary = ov.primary || a.primary;
+            a.backup = ov.backup != null ? ov.backup : a.backup;
+            a.sla = ov.sla || a.sla;
+            a.proposal = true;
+          }
+        });
+        renderHoDirtyBar();
+      }
 
       renderHandoverTable();
       renderHandoverChecklist();

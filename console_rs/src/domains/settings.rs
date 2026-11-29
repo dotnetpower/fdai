@@ -257,6 +257,42 @@ pub fn router() -> Router<AppState> {
             post(api_settings_models_validate_t2),
         )
         .route(
+            "/api/v4/settings/models/deployments",
+            post(api_settings_models_deployment_create),
+        )
+        .route(
+            "/api/v4/settings/models/deployments/delete",
+            post(api_settings_models_deployment_delete),
+        )
+        .route(
+            "/api/v4/settings/models/arm-catalog",
+            get(api_settings_models_arm_catalog),
+        )
+        .route(
+            "/api/v4/settings/models/provision/plan",
+            post(api_settings_models_provision_plan),
+        )
+        .route(
+            "/api/v4/settings/models/provision/apply",
+            post(api_settings_models_provision_apply),
+        )
+        .route(
+            "/api/v4/settings/models/provision/jobs",
+            get(api_settings_models_provision_jobs),
+        )
+        .route(
+            "/api/v4/settings/models/provision/cancel",
+            post(api_settings_models_provision_cancel),
+        )
+        .route(
+            "/api/v4/settings/models/t1-probe",
+            get(api_settings_models_t1_probe_get).patch(api_settings_models_t1_probe_patch),
+        )
+        .route(
+            "/api/v4/settings/models/t1-probe/run",
+            post(api_settings_models_t1_probe_run),
+        )
+        .route(
             "/api/v4/settings/runtime",
             get(api_settings_runtime_get).patch(api_settings_runtime_patch),
         )
@@ -292,7 +328,10 @@ pub fn router() -> Router<AppState> {
             post(api_settings_integrations_test),
         )
         .route("/api/v4/settings/diagnostics", get(api_settings_diagnostics))
-        .route("/api/v4/settings/memory", get(api_settings_memory))
+        .route(
+            "/api/v4/settings/memory",
+            get(api_settings_memory).post(api_settings_memory_create),
+        )
         .route(
             "/api/v4/settings/memory/extend",
             post(api_settings_memory_extend),
@@ -609,14 +648,33 @@ fn is_safe_webhook_url(raw: &str) -> bool {
                         return false;
                     }
                 }
+                // Block NAT64 well-known prefix (64:ff9b::/96) and 6to4 (2002::/16) carrying blocked IPv4.
+                if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+                    return false;
+                }
+                if segs[0] == 0x2002 {
+                    let embedded = Ipv4Addr::new(
+                        (segs[1] >> 8) as u8,
+                        (segs[1] & 0xff) as u8,
+                        (segs[2] >> 8) as u8,
+                        (segs[2] & 0xff) as u8,
+                    );
+                    if is_blocked_ipv4(embedded) {
+                        return false;
+                    }
+                }
                 let seg0 = segs[0];
                 let is_ula = (seg0 & 0xfe00) == 0xfc00;
                 let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                let is_site_local = (seg0 & 0xffc0) == 0xfec0;
+                let is_doc = seg0 == 0x2001 && segs[1] == 0x0db8;
                 !(v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || is_ula
-                    || is_link_local)
+                    || is_link_local
+                    || is_site_local
+                    || is_doc)
             }
         };
     }
@@ -627,6 +685,10 @@ fn is_safe_webhook_url(raw: &str) -> bool {
         || lower.ends_with(".local")
         || lower.ends_with(".internal")
         || lower.ends_with(".home.arpa")
+        || lower.ends_with(".svc")
+        || lower.ends_with(".lan")
+        || lower.ends_with(".corp")
+        || lower.ends_with(".intranet")
         || !lower.contains('.'))
 }
 
@@ -1241,6 +1303,7 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
                     file_enriched = enrich_json_value(&mut payload, &local_models);
                 }
             }
+            merge_models_catalog_and_verifiers(&mut payload);
             let source = match (db_enriched, file_enriched) {
                 (true, true) => "operator-service+postgres+local-models",
                 (true, false) => "operator-service+postgres",
@@ -1277,6 +1340,7 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
                     enrich_json_value(&mut db_data, &local_models);
                 }
             }
+            merge_models_catalog_and_verifiers(&mut db_data);
             return settings_json_response(
                 StatusCode::OK,
                 json!({
@@ -1536,6 +1600,1125 @@ async fn api_settings_models_validate_t2(
             "t2_secondary": secondary
         }),
     )
+}
+
+const ALLOWED_MODEL_PUBLISHERS: [&str; 6] = [
+    "OpenAI",
+    "Anthropic",
+    "Google",
+    "xAI",
+    "Mistral",
+    "Azure-Foundry",
+];
+const ALLOWED_MODEL_TIERS: [&str; 2] = ["T1", "T2"];
+const ALLOWED_MODEL_ROLES: [&str; 6] = [
+    "t1.narrator",
+    "t1.judge",
+    "t1.embedding",
+    "t1.vision",
+    "t2.reasoner.primary",
+    "t2.reasoner.verifier",
+];
+const ALLOWED_MODEL_SKUS: [&str; 4] = [
+    "GlobalStandard",
+    "Standard",
+    "ProvisionedManaged",
+    "DataZoneStandard",
+];
+
+fn merge_models_catalog_and_verifiers(payload: &mut Value) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    let custom_deps = obj
+        .get("custom_deployments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    // 1. Merge user-registered deployments into capabilities, narrator candidates, and T2 candidates.
+    if !custom_deps.is_empty() {
+        let caps = obj
+            .entry("capabilities".to_string())
+            .or_insert_with(|| json!([]));
+        if let Some(arr) = caps.as_array_mut() {
+            for dep in &custom_deps {
+                let dep_id = dep
+                    .get("deployment_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let role = dep
+                    .get("capability_role")
+                    .and_then(Value::as_str)
+                    .unwrap_or("t2.reasoner.verifier");
+                let family = dep
+                    .get("family")
+                    .and_then(Value::as_str)
+                    .or_else(|| dep.get("deployment_name").and_then(Value::as_str))
+                    .unwrap_or("custom-model");
+                let publisher = dep
+                    .get("publisher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("OpenAI");
+                let tier = dep.get("tier").and_then(Value::as_str).unwrap_or("T2");
+                let sku = dep
+                    .get("sku")
+                    .and_then(Value::as_str)
+                    .unwrap_or("GlobalStandard");
+                let tpm = dep
+                    .get("capacity_tpm")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100_000);
+                arr.push(json!({
+                    "deployment_id": dep_id,
+                    "name": role,
+                    "family": family,
+                    "deployment_name": dep.get("deployment_name").and_then(Value::as_str).unwrap_or(family),
+                    "publisher": publisher,
+                    "tier": tier,
+                    "sku": sku,
+                    "capacity_tpm": tpm,
+                    "selection_mode": "console-registered",
+                    "invocation": if tier == "T1" { "always" } else { "on_residual_ambiguity" },
+                    "status": "registered",
+                    "user_registered": true
+                }));
+            }
+        }
+
+        // Narrator T1 candidates
+        let nar = obj
+            .entry("narrator".to_string())
+            .or_insert_with(|| json!({ "candidates": [] }));
+        if let Some(nar_obj) = nar.as_object_mut() {
+            let cands = nar_obj
+                .entry("candidates".to_string())
+                .or_insert_with(|| json!([]));
+            if let Some(arr) = cands.as_array_mut() {
+                for dep in &custom_deps {
+                    let tier = dep.get("tier").and_then(Value::as_str).unwrap_or("");
+                    let role = dep
+                        .get("capability_role")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if tier == "T1" || role == "t1.narrator" {
+                        let dname = dep
+                            .get("deployment_name")
+                            .and_then(Value::as_str)
+                            .or_else(|| dep.get("family").and_then(Value::as_str))
+                            .unwrap_or("");
+                        if !dname.is_empty()
+                            && !arr.iter().any(|c| {
+                                c.get("deployment").and_then(Value::as_str) == Some(dname)
+                            })
+                        {
+                            arr.push(json!({
+                                "deployment": dname,
+                                "family": dep.get("family").cloned().unwrap_or(Value::Null),
+                                "status": "registered"
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Merge custom T2 deployments and approved distinct-publisher verifier catalog into t2_model_policy.
+    let policy = obj
+        .entry("t2_model_policy".to_string())
+        .or_insert_with(|| json!({ "primary_candidates": [], "secondary_candidates": [] }));
+    if let Some(pol_obj) = policy.as_object_mut() {
+        let mut add_t2 = |list_key: &str, publisher: &str, family: &str, status: &str| {
+            let entry = pol_obj
+                .entry(list_key.to_string())
+                .or_insert_with(|| json!([]));
+            if let Some(arr) = entry.as_array_mut() {
+                let exists = arr.iter().any(|c| {
+                    c.get("publisher")
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| p.eq_ignore_ascii_case(publisher))
+                        && c.get("family")
+                            .and_then(Value::as_str)
+                            .is_some_and(|f| f.eq_ignore_ascii_case(family))
+                });
+                if !exists {
+                    arr.push(json!({
+                        "publisher": publisher,
+                        "family": family,
+                        "catalog_status": status
+                    }));
+                }
+            }
+        };
+
+        for dep in &custom_deps {
+            let tier = dep.get("tier").and_then(Value::as_str).unwrap_or("");
+            if tier == "T2" {
+                let pub_name = dep
+                    .get("publisher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("OpenAI");
+                let fam = dep
+                    .get("family")
+                    .and_then(Value::as_str)
+                    .or_else(|| dep.get("deployment_name").and_then(Value::as_str))
+                    .unwrap_or("");
+                if !fam.is_empty() {
+                    add_t2("primary_candidates", pub_name, fam, "registered");
+                    add_t2("secondary_candidates", pub_name, fam, "registered");
+                }
+            }
+        }
+
+        // Approved cross-provider catalog options so operators can select a valid distinct-publisher T2 verifier draft.
+        for (pub_name, fam) in [
+            ("OpenAI", "gpt-5.4"),
+            ("OpenAI", "o3"),
+            ("Anthropic", "claude-sonnet-4.5"),
+            ("Anthropic", "claude-opus-4.5"),
+            ("Google", "gemini-2.5-pro"),
+        ] {
+            add_t2("primary_candidates", pub_name, fam, "approved-catalog");
+            add_t2("secondary_candidates", pub_name, fam, "approved-catalog");
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelDeploymentCreateRequest {
+    publisher: String,
+    family: String,
+    deployment_name: String,
+    tier: String,
+    capability_role: String,
+    sku: Option<String>,
+    capacity_tpm: Option<u64>,
+}
+
+fn contains_secret_pattern(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("sk-")
+        || low.contains("ghp_")
+        || low.contains("akia")
+        || low.contains("bearer ")
+        || low.contains("api_key=")
+        || low.contains("password=")
+        || low.contains("secret=")
+        || low.contains("-----begin ")
+}
+
+async fn api_settings_models_deployment_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ModelDeploymentCreateRequest>,
+) -> Response {
+    let publisher = req.publisher.trim();
+    let Some(&canon_pub) = ALLOWED_MODEL_PUBLISHERS
+        .iter()
+        .find(|p| p.eq_ignore_ascii_case(publisher))
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_model_publisher",
+                "message": "허용된 AI 모델 공급자(OpenAI, Anthropic, Google, xAI, Mistral, Azure-Foundry)를 선택하세요."
+            }),
+        );
+    };
+    let family = req.family.trim();
+    let dep_name = req.deployment_name.trim();
+    if family.is_empty()
+        || family.len() > MAX_ID_LEN
+        || has_control_chars(family)
+        || family.chars().any(char::is_whitespace)
+        || contains_secret_pattern(family)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_model_family",
+                "message": "올바른 모델 패밀리 식별자를 입력하세요 (공백·제어문자·비밀키 금지)."
+            }),
+        );
+    }
+    if dep_name.is_empty()
+        || dep_name.len() > MAX_ID_LEN
+        || has_control_chars(dep_name)
+        || dep_name.chars().any(char::is_whitespace)
+        || !dep_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+        || contains_secret_pattern(dep_name)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_deployment_name",
+                "message": "배포 이름은 영문·숫자·._:- 문자만 사용할 수 있습니다."
+            }),
+        );
+    }
+    let tier = req.tier.trim();
+    let Some(&canon_tier) = ALLOWED_MODEL_TIERS
+        .iter()
+        .find(|t| t.eq_ignore_ascii_case(tier))
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_model_tier",
+                "message": "모델 계층은 T1 또는 T2여야 합니다."
+            }),
+        );
+    };
+    let role = req.capability_role.trim();
+    if !ALLOWED_MODEL_ROLES.contains(&role) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_capability_role",
+                "message": "허용된 모델 역할(capability_role)을 선택하세요."
+            }),
+        );
+    }
+    let sku = req
+        .sku
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("GlobalStandard");
+    if !ALLOWED_MODEL_SKUS.contains(&sku) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_model_sku",
+                "message": "허용된 SKU(GlobalStandard, Standard, ProvisionedManaged, DataZoneStandard)를 선택하세요."
+            }),
+        );
+    }
+    let tpm = req.capacity_tpm.unwrap_or(100_000);
+    if !(1_000..=10_000_000).contains(&tpm) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_capacity_tpm",
+                "message": "분당 토큰 한도(TPM)는 1,000~10,000,000 범위여야 합니다."
+            }),
+        );
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dep_id = format!("custom-{}-{}", sanitize_kv_segment(dep_name), now_ms % 1_000_000);
+    let record = json!({
+        "deployment_id": dep_id,
+        "publisher": canon_pub,
+        "family": family,
+        "deployment_name": dep_name,
+        "tier": canon_tier,
+        "capability_role": role,
+        "sku": sku,
+        "capacity_tpm": tpm,
+        "auth_mode": "managed_identity",
+        "secrets_exposed": false,
+        "execution_authority": false,
+        "console_direct_activation_blocked": true
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let kv_key = format!("settings:models:deployment:{}", sanitize_kv_segment(&dep_id));
+        let idem = extract_idempotency_key(&headers, "settings-models-deployment-create");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                "console-v4-operator",
+                "settings.models.deployment_create",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-models",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "validated": true,
+                        "persisted": true,
+                        "execution_authority": false,
+                        "db_receipt": receipt,
+                        "deployment": record
+                    }),
+                );
+            }
+            Err(error) => return settings_persistence_failure("settings-models", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-models",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "validated": true,
+            "persisted": false,
+            "execution_authority": false,
+            "deployment": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelDeploymentDeleteRequest {
+    deployment_id: String,
+    confirmed: bool,
+}
+
+async fn api_settings_models_deployment_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ModelDeploymentDeleteRequest>,
+) -> Response {
+    let dep_id = req.deployment_id.trim();
+    if dep_id.is_empty()
+        || dep_id.len() > MAX_ID_LEN
+        || has_control_chars(dep_id)
+        || !dep_id.starts_with("custom-")
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_deployment_id",
+                "message": "사용자가 등록한 모델 배포(custom-*)만 삭제할 수 있습니다."
+            }),
+        );
+    }
+    if !req.confirmed {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "delete_confirmation_required",
+                "message": "모델 배포 삭제에는 2단계 확인(confirmed=true)이 필요합니다."
+            }),
+        );
+    }
+
+    let tombstone = json!({
+        "deployment_id": dep_id,
+        "deleted": true,
+        "execution_authority": false
+    });
+    if state.db.settings_mutations_allowed() {
+        let kv_key = format!("settings:models:deployment:{}", sanitize_kv_segment(dep_id));
+        let idem = extract_idempotency_key(&headers, "settings-models-deployment-delete");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &tombstone.to_string(),
+                "console-v4-operator",
+                "settings.models.deployment_delete",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-models",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "deployment_id": dep_id,
+                        "deleted": true,
+                        "persisted": true,
+                        "db_receipt": receipt
+                    }),
+                );
+            }
+            Err(error) => return settings_persistence_failure("settings-models", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-models",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "deployment_id": dep_id,
+            "deleted": true,
+            "persisted": false
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ArmCatalogQuery {
+    auth_mode: Option<String>,
+    account: Option<String>,
+    subscription_id: Option<String>,
+}
+
+async fn api_settings_models_arm_catalog(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ArmCatalogQuery>,
+) -> Response {
+    use fdai_http_runtime::model_provisioning::AzureAuthMode;
+    use fdai_http_runtime::KeylessAzureAdapter;
+
+    let mode = AzureAuthMode::parse(query.auth_mode.as_deref().unwrap_or("auto"));
+    let delegated_bearer = headers
+        .get("x-fdai-arm-bearer")
+        .or_else(|| headers.get("authorization"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let adapter = match KeylessAzureAdapter::try_new(None) {
+        Ok(a) => a,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "adapter_init_failed", "message": e }),
+            );
+        }
+    };
+
+    let preflight = adapter.preflight_auth(mode, delegated_bearer).await;
+    let sub_id = query
+        .subscription_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| preflight.subscription_id.clone());
+
+    let Some(sub_id) = sub_id else {
+        return settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "azure-arm-live",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "not-measured",
+                "preflight": preflight,
+                "accounts": [],
+                "selected_account": null,
+                "catalog": [],
+                "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
+                "error": "subscription_unresolved",
+                "message": "활성 Azure 구독을 확인할 수 없습니다. 로컬 환경에서는 `az login` 후 '로그인 사용자 권한'을 선택하거나, Azure 배포 환경에서는 'FDAI 실행 권한'을 선택하세요."
+            }),
+        );
+    };
+
+    let accounts = match adapter
+        .discover_cognitive_accounts(&sub_id, mode, delegated_bearer)
+        .await
+    {
+        Ok(a) => a,
+        Err(err) => {
+            return settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "azure-arm-live",
+                    "domain": "settings",
+                    "panel": "settings-models",
+                    "measurement_status": "not-measured",
+                    "preflight": preflight,
+                    "subscription_id": sub_id,
+                    "accounts": [],
+                    "selected_account": null,
+                    "catalog": [],
+                    "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
+                    "error": "arm_accounts_unavailable",
+                    "message": err
+                }),
+            );
+        }
+    };
+
+    let selected_account = query
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|wanted| {
+            accounts
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(wanted) || a.id.eq_ignore_ascii_case(wanted))
+                .cloned()
+        })
+        .or_else(|| accounts.first().cloned());
+
+    let Some(account) = selected_account else {
+        return settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "azure-arm-live",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "measured",
+                "preflight": preflight,
+                "subscription_id": sub_id,
+                "accounts": [],
+                "selected_account": null,
+                "catalog": [],
+                "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
+                "message": "구독에 Azure OpenAI 또는 Azure AI Foundry(AIServices) 계정이 없습니다."
+            }),
+        );
+    };
+
+    match adapter
+        .discover_model_catalog(&sub_id, &account, mode, delegated_bearer)
+        .await
+    {
+        Ok(catalog) => {
+            let t1_deployed = catalog.iter().filter(|m| m.tier == "T1" && m.deployed).count();
+            let t1_provisionable = catalog.iter().filter(|m| m.tier == "T1" && m.provisionable).count();
+            let t2_deployed = catalog.iter().filter(|m| m.tier == "T2" && m.deployed).count();
+            let t2_provisionable = catalog.iter().filter(|m| m.tier == "T2" && m.provisionable).count();
+            let partner_provisionable = catalog
+                .iter()
+                .filter(|m| m.is_partner && m.provisionable)
+                .count();
+            let partner_account_mismatch = catalog
+                .iter()
+                .filter(|m| m.is_partner && m.status == "account-kind-mismatch")
+                .count();
+            let t1_probe_config =
+                crate::repos::model_provision_executor::load_t1_probe_config(&state.db).await;
+            let t1_routing =
+                crate::repos::model_provision_executor::load_latest_t1_routing_snapshot(&state.db)
+                    .await;
+            settings_json_response(
+                StatusCode::OK,
+                json!({
+                    "source": "azure-arm-live",
+                    "domain": "settings",
+                    "panel": "settings-models",
+                    "measurement_status": "measured",
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
+                    "preflight": preflight,
+                    "subscription_id": sub_id,
+                    "accounts": accounts,
+                    "selected_account": account,
+                    "catalog": catalog,
+                    "t1_probe_config": t1_probe_config,
+                    "t1_routing": t1_routing,
+                    "summary": {
+                        "t1_deployed": t1_deployed,
+                        "t1_provisionable": t1_provisionable,
+                        "t2_deployed": t2_deployed,
+                        "t2_provisionable": t2_provisionable,
+                        "partner_provisionable": partner_provisionable,
+                        "partner_account_mismatch": partner_account_mismatch,
+                        "total_catalog": catalog.len()
+                    }
+                }),
+            )
+        }
+        Err(err) => settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "azure-arm-live",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "not-measured",
+                "preflight": preflight,
+                "subscription_id": sub_id,
+                "accounts": accounts,
+                "selected_account": account,
+                "catalog": [],
+                "error": "arm_catalog_query_failed",
+                "message": err
+            }),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelProvisionPlanRequest {
+    auth_mode: Option<String>,
+    subscription_id: Option<String>,
+    account: Option<String>,
+    /// `"t1_all"` | `"t2_all"` | `"both"` | `"selected"`
+    tier_scope: String,
+    include_partners: Option<bool>,
+    selected_families: Option<Vec<String>>,
+}
+
+async fn api_settings_models_provision_plan(
+    State(_state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ModelProvisionPlanRequest>,
+) -> Response {
+    use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
+    use fdai_http_runtime::KeylessAzureAdapter;
+
+    let scope = req.tier_scope.trim().to_ascii_lowercase();
+    if !matches!(scope.as_str(), "t1" | "t1_all" | "t2" | "t2_all" | "both" | "all" | "selected") {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_tier_scope",
+                "message": "tier_scope는 t1_all, t2_all, both, selected 중 하나여야 합니다."
+            }),
+        );
+    }
+    let mode = AzureAuthMode::parse(req.auth_mode.as_deref().unwrap_or("auto"));
+    let delegated_bearer = headers
+        .get("x-fdai-arm-bearer")
+        .or_else(|| headers.get("authorization"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let adapter = match KeylessAzureAdapter::try_new(None) {
+        Ok(a) => a,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "adapter_init_failed", "message": e }),
+            );
+        }
+    };
+    let preflight = adapter.preflight_auth(mode, delegated_bearer).await;
+    let Some(sub_id) = req
+        .subscription_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| preflight.subscription_id.clone())
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "subscription_unresolved",
+                "message": "활성 Azure 구독을 확인할 수 없습니다."
+            }),
+        );
+    };
+    let accounts = match adapter
+        .discover_cognitive_accounts(&sub_id, mode, delegated_bearer)
+        .await
+    {
+        Ok(a) => a,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::BAD_GATEWAY,
+                json!({ "error": "arm_accounts_failed", "message": e }),
+            );
+        }
+    };
+    let Some(account) = req
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|w| {
+            accounts
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(w) || a.id.eq_ignore_ascii_case(w))
+                .cloned()
+        })
+        .or_else(|| accounts.first().cloned())
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "no_cognitive_account", "message": "대상 AI 계정을 찾을 수 없습니다." }),
+        );
+    };
+
+    let catalog = match adapter
+        .discover_model_catalog(&sub_id, &account, mode, delegated_bearer)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::BAD_GATEWAY,
+                json!({ "error": "arm_catalog_failed", "message": e }),
+            );
+        }
+    };
+
+    let include_partners = req.include_partners.unwrap_or(true);
+    let effective_scope = if scope == "selected" { "both" } else { scope.as_str() };
+    let specs = build_batch_provision_plan(
+        &catalog,
+        effective_scope,
+        include_partners,
+        req.selected_families.as_deref(),
+    );
+    let total_tpm: u64 = specs.iter().map(|s| s.capacity_tpm).sum();
+    let t1_count = specs.iter().filter(|s| s.tier == "T1").count();
+    let t2_count = specs.iter().filter(|s| s.tier == "T2").count();
+    let partner_count = specs.iter().filter(|s| s.is_partner).count();
+
+    let mut warnings: Vec<String> = Vec::new();
+    if include_partners && !account.supports_partner_models {
+        warnings.push(format!(
+            "선택한 계정('{}', {})은 OpenAI 전용 계정입니다. Anthropic·Mistral·Cohere 등 파트너 모델을 함께 생성하려면 Azure AI Foundry(AIServices) 계정을 선택하세요.",
+            account.name, account.kind
+        ));
+    }
+    if specs.is_empty() {
+        warnings.push(String::from(
+            "현재 리전·계정에서 추가 프로비저닝 가능한 모델(할당량 보유 & 미배포)이 없습니다.",
+        ));
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "azure-arm-dry-run",
+            "domain": "settings",
+            "panel": "settings-models",
+            "execution_authority": false,
+            "auth_mode": mode.as_str(),
+            "subscription_id": sub_id,
+            "account": account,
+            "tier_scope": scope,
+            "include_partners": include_partners,
+            "specs": specs,
+            "summary": {
+                "total_count": specs.len(),
+                "t1_count": t1_count,
+                "t2_count": t2_count,
+                "partner_count": partner_count,
+                "total_capacity_tpm": total_tpm
+            },
+            "warnings": warnings
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelProvisionApplyRequest {
+    auth_mode: Option<String>,
+    subscription_id: Option<String>,
+    account: Option<String>,
+    tier_scope: Option<String>,
+    include_partners: Option<bool>,
+    selected_families: Option<Vec<String>>,
+    specs: Option<Vec<fdai_http_runtime::model_provisioning::ArmDeploymentSpec>>,
+    approved_by: Option<String>,
+    confirmed: Option<bool>,
+}
+
+async fn api_settings_models_provision_apply(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ModelProvisionApplyRequest>,
+) -> Response {
+    use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
+    use fdai_http_runtime::KeylessAzureAdapter;
+
+    if req.confirmed != Some(true) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "confirmation_required",
+                "message": "실제 Azure 모델 배포를 생성하려면 명시적 승인 확인(confirmed=true)이 필요합니다."
+            }),
+        );
+    }
+
+    let mode = AzureAuthMode::parse(req.auth_mode.as_deref().unwrap_or("auto"));
+    let delegated_bearer = headers
+        .get("x-fdai-arm-bearer")
+        .or_else(|| headers.get("authorization"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let adapter = match KeylessAzureAdapter::try_new(None) {
+        Ok(a) => a,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "adapter_init_failed", "message": e }),
+            );
+        }
+    };
+    let preflight = adapter
+        .preflight_auth(mode, delegated_bearer.as_deref())
+        .await;
+    if !preflight.management_token_ok {
+        return settings_json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "error": "arm_auth_unavailable",
+                "message": preflight.detail
+            }),
+        );
+    }
+
+    let Some(sub_id) = req
+        .subscription_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| preflight.subscription_id.clone())
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "subscription_unresolved", "message": "활성 Azure 구독을 찾을 수 없습니다." }),
+        );
+    };
+
+    let accounts = match adapter
+        .discover_cognitive_accounts(&sub_id, mode, delegated_bearer.as_deref())
+        .await
+    {
+        Ok(a) => a,
+        Err(e) => {
+            return settings_json_response(
+                StatusCode::BAD_GATEWAY,
+                json!({ "error": "arm_accounts_failed", "message": e }),
+            );
+        }
+    };
+    let Some(account) = req
+        .account
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|w| {
+            accounts
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(w) || a.id.eq_ignore_ascii_case(w))
+                .cloned()
+        })
+        .or_else(|| accounts.first().cloned())
+    else {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "no_cognitive_account", "message": "대상 AI 계정을 찾을 수 없습니다." }),
+        );
+    };
+
+    let specs = if let Some(explicit) = req.specs.filter(|v| !v.is_empty()) {
+        explicit
+    } else {
+        let catalog = match adapter
+            .discover_model_catalog(&sub_id, &account, mode, delegated_bearer.as_deref())
+            .await
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return settings_json_response(
+                    StatusCode::BAD_GATEWAY,
+                    json!({ "error": "arm_catalog_failed", "message": e }),
+                );
+            }
+        };
+        let scope = req.tier_scope.as_deref().unwrap_or("t1_all");
+        let include_partners = req.include_partners.unwrap_or(true);
+        build_batch_provision_plan(&catalog, scope, include_partners, req.selected_families.as_deref())
+    };
+
+    let approved_by = req
+        .approved_by
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| preflight.principal_label.clone())
+        .unwrap_or_else(|| String::from("console-v4-owner"));
+
+    match crate::repos::model_provision_executor::start_governed_provision_job(
+        state.model_provision_jobs.clone(),
+        state.workspace_root.clone(),
+        state.db.clone(),
+        sub_id,
+        account,
+        specs,
+        mode,
+        delegated_bearer,
+        approved_by,
+    )
+    .await
+    {
+        Ok(job) => settings_json_response(
+            StatusCode::ACCEPTED,
+            json!({
+                "source": "fdai-model-provision-executor",
+                "domain": "settings",
+                "panel": "settings-models",
+                "accepted": true,
+                "job": job
+            }),
+        ),
+        Err(err) => settings_json_response(
+            StatusCode::CONFLICT,
+            json!({ "error": "provision_start_rejected", "message": err }),
+        ),
+    }
+}
+
+async fn api_settings_models_provision_jobs(State(state): State<AppState>) -> Response {
+    let jobs = state.model_provision_jobs.list_all();
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "fdai-model-provision-executor",
+            "domain": "settings",
+            "panel": "settings-models",
+            "jobs": jobs
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelProvisionCancelRequest {
+    job_id: String,
+}
+
+async fn api_settings_models_provision_cancel(
+    State(state): State<AppState>,
+    Json(req): Json<ModelProvisionCancelRequest>,
+) -> Response {
+    let ok = state.model_provision_jobs.cancel(req.job_id.trim());
+    settings_json_response(
+        if ok { StatusCode::OK } else { StatusCode::NOT_FOUND },
+        json!({
+            "cancelled": ok,
+            "job_id": req.job_id.trim()
+        }),
+    )
+}
+
+async fn api_settings_models_t1_probe_get(State(state): State<AppState>) -> Response {
+    let config = crate::repos::model_provision_executor::load_t1_probe_config(&state.db).await;
+    let snapshot =
+        crate::repos::model_provision_executor::load_latest_t1_routing_snapshot(&state.db).await;
+    let candidates = crate::repos::model_provision_executor::collect_t1_probe_candidates(
+        &state.workspace_root,
+        &state.db,
+    )
+    .await;
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "core-t1-mini-routing",
+            "domain": "settings",
+            "panel": "settings-models",
+            "execution_authority": false,
+            "config": config,
+            "candidate_count": candidates.len(),
+            "routing": snapshot
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct T1ProbeConfigPatchRequest {
+    enabled: Option<bool>,
+    interval_seconds: Option<u64>,
+    auth_mode: Option<String>,
+}
+
+async fn api_settings_models_t1_probe_patch(
+    State(state): State<AppState>,
+    Json(req): Json<T1ProbeConfigPatchRequest>,
+) -> Response {
+    use fdai_http_runtime::model_provisioning::AzureAuthMode;
+    let mut cfg = crate::repos::model_provision_executor::load_t1_probe_config(&state.db).await;
+    if let Some(en) = req.enabled {
+        cfg.enabled = en;
+    }
+    if let Some(iv) = req.interval_seconds {
+        if !(30..=3600).contains(&iv) {
+            return settings_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "invalid_probe_interval",
+                    "message": "지연 측정 주기는 30초에서 3600초 사이여야 합니다."
+                }),
+            );
+        }
+        cfg.interval_seconds = iv;
+    }
+    if let Some(ref am) = req.auth_mode {
+        cfg.auth_mode = AzureAuthMode::parse(am).as_str().to_string();
+    }
+    cfg.updated_at_epoch_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let persisted = crate::repos::model_provision_executor::save_t1_probe_config(&state.db, &cfg)
+        .await
+        .unwrap_or(false);
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "core-t1-mini-routing",
+            "domain": "settings",
+            "panel": "settings-models",
+            "persisted": persisted,
+            "config": cfg
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct T1ProbeRunRequest {
+    auth_mode: Option<String>,
+}
+
+async fn api_settings_models_t1_probe_run(
+    State(state): State<AppState>,
+    body: Option<Json<T1ProbeRunRequest>>,
+) -> Response {
+    use fdai_http_runtime::model_provisioning::AzureAuthMode;
+    let mode = body
+        .and_then(|Json(r)| r.auth_mode)
+        .map(|m| AzureAuthMode::parse(&m));
+    match crate::repos::model_provision_executor::run_t1_probe_cycle_once(
+        &state.workspace_root,
+        &state.db,
+        mode,
+    )
+    .await
+    {
+        Ok(snap) => settings_json_response(
+            StatusCode::OK,
+            json!({
+                "source": "core-t1-mini-routing",
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "measured",
+                "routing": snap
+            }),
+        ),
+        Err(err) => settings_json_response(
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "t1_probe_failed", "message": err }),
+        ),
+    }
 }
 
 async fn api_settings_runtime_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -2338,25 +3521,7 @@ async fn api_settings_iam_decision(
         "self_approval_blocked": true
     });
 
-    if self_up.reachable && self_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-iam",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "request_id": req_id,
-                "decision": req.decision,
-                "authority": "proposal_only",
-                "execution_authority": false,
-                "self_approval_blocked": true,
-                "provider_mutation_required": true,
-                "persisted": false
-            }),
-        );
-    }
+    let upstream_ok = self_up.reachable && self_up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(req_id);
@@ -2382,7 +3547,7 @@ async fn api_settings_iam_decision(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-iam",
                         "measurement_status": "measured",
@@ -2402,12 +3567,14 @@ async fn api_settings_iam_decision(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
-    let source_label = if state.db.is_configured() {
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
         "postgres-direct"
     } else {
         "console-v4-rust"
@@ -2470,7 +3637,11 @@ async fn api_settings_iam_user_assign(
     Json(req): Json<IamUserAssignRequest>,
 ) -> Response {
     let subject_id = req.subject_id.trim();
-    if subject_id.is_empty() || subject_id.len() > MAX_ID_LEN || has_control_chars(subject_id) {
+    if subject_id.is_empty()
+        || subject_id.len() > MAX_ID_LEN
+        || has_control_chars(subject_id)
+        || subject_id.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -2540,7 +3711,11 @@ async fn api_settings_iam_user_assign(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("subscription");
-    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -2730,7 +3905,11 @@ async fn api_settings_iam_request_create(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("subscription");
-    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -3363,26 +4542,12 @@ async fn api_settings_integrations_test(
 
     let auth = extract_auth(&headers);
     let rt_up = state.upstream.get_json("/runtime/settings", auth).await;
-    if rt_up.reachable && rt_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-integrations",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "channel": channel,
-                "boundary": boundary,
-                "url_masked": masked_url,
-                "secrets_exposed": false,
-                "ssrf_guard": "enforced",
-                "delivery_status": "verified_boundary",
-                "persisted": false,
-                "note": "Channel boundary validated against operator-service runtime configuration without exposing secrets."
-            }),
-        );
-    }
+    let upstream_ok = rt_up.reachable && rt_up.status == 200;
+    let delivery_status = if upstream_ok {
+        "verified_boundary"
+    } else {
+        "not-measured"
+    };
 
     let masked_receipt = json!({
         "channel": channel,
@@ -3390,7 +4555,7 @@ async fn api_settings_integrations_test(
         "url_masked": masked_url,
         "secrets_exposed": false,
         "ssrf_guard": "enforced",
-        "delivery_status": "not-measured"
+        "delivery_status": delivery_status
     });
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(channel);
@@ -3411,7 +4576,7 @@ async fn api_settings_integrations_test(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-integrations",
                         "measurement_status": "measured",
@@ -3421,10 +4586,14 @@ async fn api_settings_integrations_test(
                         "url_masked": masked_url,
                         "secrets_exposed": false,
                         "ssrf_guard": "enforced",
-                        "delivery_status": "not-measured",
+                        "delivery_status": delivery_status,
                         "persisted": true,
                         "db_receipt": receipt,
-                        "note": "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                        "note": if upstream_ok {
+                            "Channel boundary validated against operator-service and masked receipt recorded in PostgreSQL without exposing secrets."
+                        } else {
+                            "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                        }
                     }),
                 )
             }
@@ -3432,15 +4601,22 @@ async fn api_settings_integrations_test(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": status_label,
@@ -3450,9 +4626,13 @@ async fn api_settings_integrations_test(
             "url_masked": masked_url,
             "secrets_exposed": false,
             "ssrf_guard": "enforced",
-            "delivery_status": "not-measured",
+            "delivery_status": delivery_status,
             "persisted": false,
-            "note": "operator-service offline or unauthenticated; webhook delivery is not-measured (never fabricated as sent)."
+            "note": if upstream_ok {
+                "Channel boundary validated against operator-service runtime configuration without exposing secrets."
+            } else {
+                "operator-service offline or unauthenticated; webhook delivery is not-measured (never fabricated as sent)."
+            }
         }),
     )
 }
@@ -3721,6 +4901,67 @@ async fn api_settings_memory(
                             db_enriched = true;
                         }
                     }
+                } else if let Some(actions) = db_data.get("recent_actions").and_then(Value::as_array)
+                {
+                    let mut deleted_ids: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
+                    let mut extended_days: std::collections::HashMap<String, i64> =
+                        std::collections::HashMap::new();
+                    for entry in actions {
+                        let Some(act) = entry.get("action") else {
+                            continue;
+                        };
+                        let Some(mem_id) = act
+                            .get("memory_id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        match act.get("action").and_then(Value::as_str) {
+                            Some("delete")
+                                if act.get("confirmed").and_then(Value::as_bool) == Some(true) =>
+                            {
+                                deleted_ids.insert(mem_id.to_string());
+                            }
+                            Some("extend") => {
+                                if let Some(days) = act.get("extend_days").and_then(Value::as_i64) {
+                                    if days > 0 {
+                                        extended_days.entry(mem_id.to_string()).or_insert(days);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !deleted_ids.is_empty() || !extended_days.is_empty() {
+                        items.retain(|it| {
+                            it.get("memory_id")
+                                .and_then(Value::as_str)
+                                .map(|id| !deleted_ids.contains(id))
+                                .unwrap_or(true)
+                        });
+                        for it in &mut items {
+                            if let Some(mem_id) = it
+                                .get("memory_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                            {
+                                if let Some(&extra) = extended_days.get(&mem_id) {
+                                    if let Some(obj) = it.as_object_mut() {
+                                        let next_days = obj
+                                            .get("expires_days")
+                                            .and_then(Value::as_i64)
+                                            .map(|base| base + extra)
+                                            .unwrap_or(extra);
+                                        obj.insert("expires_days".to_string(), json!(next_days));
+                                    }
+                                }
+                            }
+                        }
+                        db_enriched = true;
+                    }
                 }
                 if db_data
                     .get("retention_policies")
@@ -3772,6 +5013,13 @@ async fn api_settings_memory(
                     "observed_ontology_scopes".to_string(),
                     db_data
                         .get("observed_ontology_scopes")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                );
+                obj.insert(
+                    "available_scopes".to_string(),
+                    db_data
+                        .get("available_scopes")
                         .cloned()
                         .unwrap_or_else(|| json!([])),
                 );
@@ -3836,6 +5084,139 @@ async fn api_settings_memory(
 }
 
 #[derive(Debug, Deserialize)]
+struct MemoryCreateRequest {
+    scope: String,
+    scope_ref: String,
+    body: String,
+    ttl_days: Option<u32>,
+}
+
+async fn api_settings_memory_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<MemoryCreateRequest>,
+) -> Response {
+    let scope = req.scope.trim();
+    if !matches!(scope, "subscription" | "resource-group" | "resource") {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_memory_scope",
+                "message": "메모 범위는 subscription, resource-group, resource 중 하나여야 합니다."
+            }),
+        );
+    }
+    let scope_ref = req.scope_ref.trim();
+    if scope_ref.is_empty()
+        || scope_ref.len() > MAX_ID_LEN
+        || has_control_chars(scope_ref)
+        || scope_ref.contains("..")
+        || scope_ref.chars().any(char::is_whitespace)
+    {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_scope_ref",
+                "message": "올바른 대상 범위를 선택하세요."
+            }),
+        );
+    }
+    let body = req.body.trim();
+    if has_control_chars(body) || body.chars().count() < 10 || body.chars().count() > 500 {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "invalid_memory_body",
+                "message": "운영 메모 내용은 10~500자로 입력해야 합니다."
+            }),
+        );
+    }
+    if contains_secret_pattern(body) {
+        return settings_json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "pii_or_secret_blocked",
+                "message": "비밀키·토큰·인증 정보는 운영 메모에 저장할 수 없습니다."
+            }),
+        );
+    }
+    let ttl_days = req.ttl_days.unwrap_or(30);
+    if !(1..=90).contains(&ttl_days) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_ttl_days",
+                "message": "보존 기한은 1~90일 사이여야 합니다."
+            }),
+        );
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mem_id = format!("om-{}", now_ms % 100_000_000);
+    let record = json!({
+        "memory_id": mem_id,
+        "scope": scope,
+        "scope_ref": scope_ref,
+        "category": "operator_note",
+        "body": body,
+        "expires_days": ttl_days,
+        "execution_authority": false,
+        "pii_secret_storage_blocked": true
+    });
+
+    if state.db.settings_mutations_allowed() {
+        let kv_key = format!("settings:memory:item:{}", sanitize_kv_segment(&mem_id));
+        let idem = extract_idempotency_key(&headers, "settings-memory-create");
+        match state
+            .db
+            .execute_audited_kv_mutation(
+                &kv_key,
+                &record.to_string(),
+                "console-v4-operator",
+                "settings.memory.create",
+                &idem,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                return settings_json_response(
+                    StatusCode::OK,
+                    json!({
+                        "source": "postgres-direct",
+                        "domain": "settings",
+                        "panel": "settings-memory",
+                        "measurement_status": "measured",
+                        "measurement_state": "measured",
+                        "persisted": true,
+                        "execution_authority": false,
+                        "db_receipt": receipt,
+                        "item": record
+                    }),
+                );
+            }
+            Err(error) => return settings_persistence_failure("settings-memory", &error),
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "domain": "settings",
+            "panel": "settings-memory",
+            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "persisted": false,
+            "execution_authority": false,
+            "item": record
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
 struct MemoryExtendRequest {
     memory_id: String,
     extend_days: Option<u32>,
@@ -3869,22 +5250,7 @@ async fn api_settings_memory_extend(
 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/me/context", auth).await;
-    if up.reachable && up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-memory",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "memory_id": mem_id,
-                "extended_by_days": days,
-                "persisted": false,
-                "execution_authority": false
-            }),
-        );
-    }
+    let upstream_ok = up.reachable && up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
@@ -3911,7 +5277,7 @@ async fn api_settings_memory_extend(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-memory",
                         "measurement_status": "measured",
@@ -3928,15 +5294,22 @@ async fn api_settings_memory_extend(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-memory",
             "measurement_status": status_label,
@@ -3982,22 +5355,7 @@ async fn api_settings_memory_delete(
 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/me/context", auth).await;
-    if up.reachable && up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-memory",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "memory_id": mem_id,
-                "deleted": true,
-                "persisted": false,
-                "execution_authority": false
-            }),
-        );
-    }
+    let upstream_ok = up.reachable && up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
@@ -4024,7 +5382,7 @@ async fn api_settings_memory_delete(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-memory",
                         "measurement_status": "measured",
@@ -4041,15 +5399,22 @@ async fn api_settings_memory_delete(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-memory",
             "measurement_status": status_label,
@@ -4998,7 +6363,7 @@ mod tests {
             "showPanelRecoveryError(",
             "id=\"slBoundaryRetryBtn\"",
             "data-sl-memory-reset",
-            "FDAI_CONSOLE_ALLOW_MUTATIONS=1",
+            "FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1",
             "@media print",
             ":root[data-theme=\"dark\"]",
             "prefers-reduced-motion: reduce",
@@ -5345,5 +6710,220 @@ mod tests {
         remote_db.enable_loopback_settings_writes();
         assert!(!remote_db.mutations_allowed());
         assert!(!remote_db.settings_mutations_allowed());
+    }
+
+    #[tokio::test]
+    async fn settings_models_deployments_and_memory_create_enforce_validation_and_secret_guards() {
+        let app = build_router(offline_state());
+
+        // 1. Model deployment registration validates publisher/family/deployment_name/tier/role
+        let bad_pub = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/models/deployments")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "publisher": "unknown_vendor",
+                    "family": "foo",
+                    "deployment_name": "foo-prod",
+                    "tier": "T2",
+                    "capability_role": "verifier"
+                })
+                .to_string(),
+            ));
+        assert!(bad_pub.is_ok());
+        if let Ok(req) = bad_pub {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        let good_dep = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/models/deployments")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "publisher": "Anthropic",
+                    "family": "claude-sonnet-4.5",
+                    "deployment_name": "claude-sonnet-45-verify",
+                    "tier": "T2",
+                    "capability_role": "t2.reasoner.verifier",
+                    "sku": "GlobalStandard",
+                    "capacity_tpm": 80000
+                })
+                .to_string(),
+            ));
+        assert!(good_dep.is_ok());
+        if let Ok(req) = good_dep {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.get("validated")).and_then(Value::as_bool),
+                Some(true)
+            );
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.pointer("/deployment/publisher"))
+                    .and_then(Value::as_str),
+                Some("Anthropic")
+            );
+        }
+
+        // 2. Delete deployment rejects invalid id format
+        let bad_del = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/models/deployments/delete")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "deployment_id": "bad id with spaces", "confirmed": true }).to_string(),
+            ));
+        assert!(bad_del.is_ok());
+        if let Ok(req) = bad_del {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // 3. Approved cross-provider catalog ensures T2 verifier always has non-OpenAI candidates
+        let mut models_val = json!({
+            "models": [
+                { "provider": "OpenAI", "family": "gpt-5.4", "deployment_name": "gpt-54", "tier": "T2", "role": "primary" }
+            ],
+            "capabilities": [],
+            "t2_model_policy": { "primary_candidates": [], "secondary_candidates": [] }
+        });
+        merge_models_catalog_and_verifiers(&mut models_val);
+        let secondary_cands = models_val
+            .pointer("/t2_model_policy/secondary_candidates")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            secondary_cands.iter().any(|m| {
+                m.get("publisher").and_then(Value::as_str) == Some("Anthropic")
+                    && m.get("catalog_status").and_then(Value::as_str) == Some("approved-catalog")
+            }),
+            "approved cross-provider T2 verifier candidate must be merged"
+        );
+
+        // 4. Memory create blocks secrets/tokens and accepts valid operational reference
+        let secret_mem = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/memory")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "scope": "subscription",
+                    "scope_ref": "subscription",
+                    "body": "API key sk-1234567890abcdefghijklmnop for deployment",
+                    "ttl_days": 30
+                })
+                .to_string(),
+            ));
+        assert!(secret_mem.is_ok());
+        if let Ok(req) = secret_mem {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+
+        let good_mem = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/memory")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "scope": "resource-group",
+                    "scope_ref": "rg-fdai-ci-workers-wus3",
+                    "body": "CI worker pool maintenance runs every Tuesday 03:00 UTC.",
+                    "ttl_days": 30
+                })
+                .to_string(),
+            ));
+        assert!(good_mem.is_ok());
+        if let Ok(req) = good_mem {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.get("execution_authority"))
+                    .and_then(Value::as_bool),
+                Some(false)
+            );
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.pointer("/item/scope_ref"))
+                    .and_then(Value::as_str),
+                Some("rg-fdai-ci-workers-wus3")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() {
+        let app = build_router(offline_state());
+
+        // 1. Provision plan rejects invalid tier_scope
+        let bad_scope = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/models/provision/plan")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "tier_scope": "invalid_tier" }).to_string()));
+        assert!(bad_scope.is_ok());
+        if let Ok(req) = bad_scope {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // 2. Provision apply requires explicit confirmed=true
+        let unconfirmed = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/v4/settings/models/provision/apply")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "tier_scope": "t1_all", "confirmed": false }).to_string()));
+        assert!(unconfirmed.is_ok());
+        if let Ok(req) = unconfirmed {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // 3. T1 probe config enforces 30..=3600s interval bounds
+        let bad_iv = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/models/t1-probe")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "enabled": true, "interval_seconds": 5 }).to_string()));
+        assert!(bad_iv.is_ok());
+        if let Ok(req) = bad_iv {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        let good_iv = HttpRequest::builder()
+            .method("PATCH")
+            .uri("/api/v4/settings/models/t1-probe")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "enabled": true, "interval_seconds": 180 }).to_string()));
+        assert!(good_iv.is_ok());
+        if let Ok(req) = good_iv {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref().and_then(|v| v.pointer("/config/interval_seconds")).and_then(Value::as_u64),
+                Some(180)
+            );
+        }
+
+        // 4. Provision jobs endpoint returns 200
+        let jobs_req = HttpRequest::builder()
+            .method("GET")
+            .uri("/api/v4/settings/models/provision/jobs")
+            .body(Body::empty());
+        assert!(jobs_req.is_ok());
+        if let Ok(req) = jobs_req {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
     }
 }

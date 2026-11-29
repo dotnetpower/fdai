@@ -50,20 +50,26 @@ LOCAL_OP_ENV="$ROOT/.fdai/local-operator-service.env"
 LOCAL_RUNTIME_ENV="$ROOT/.fdai/local-runtime.env"
 if [[ -f "$LOCAL_OP_ENV" ]]; then
   for k in \
+    RUNTIME_ENV \
     FDAI_DATABASE_URL \
     FDAI_DATABASE_ROLE \
     FDAI_KAFKA_BOOTSTRAP_SERVERS \
     KAFKA_BOOTSTRAP_SERVERS \
     FDAI_STAGE_TOPIC \
     KAFKA_TOPIC_EVENTS \
-    FDAI_START_CONSUMER; do
+    FDAI_START_CONSUMER \
+    FDAI_RUNTIME_LOCAL_AZURE_CLI \
+    FDAI_OPERATOR_API_LOCAL_ENTRA \
+    FDAI_OPERATOR_API_CORS_ALLOW_ORIGINS; do
     load_env_key "$LOCAL_OP_ENV" "$k"
   done
 fi
 if [[ -f "$LOCAL_RUNTIME_ENV" ]]; then
   for k in \
+    RUNTIME_ENV \
     FDAI_DATABASE_URL \
     FDAI_STATE_STORE_DSN \
+    FDAI_RUNTIME_LOCAL_AZURE_CLI \
     FDAI_AZURE_SUBSCRIPTION_ID \
     FDAI_AZURE_SUBSCRIPTION_IDS \
     FDAI_AZURE_INVENTORY_OBSERVER_ENABLED \
@@ -79,7 +85,34 @@ if [[ -f "$LOCAL_RUNTIME_ENV" ]]; then
   done
 fi
 
-if [[ -z "${DEV_MODE:-}" && -z "${FDAI_E2E_BEARER:-}" && -z "${FDAI_ENTRA_TENANT_ID:-}" ]]; then
+# In local dev (loopback only), prefer Local Azure CLI auth whenever `az login` has an enabled
+# interactive user session and the caller did not force Entra JWT / static E2E bearer mode.
+RUNTIME_ENV_LC="$(printf '%s' "${RUNTIME_ENV:-dev}" | tr '[:upper:]' '[:lower:]')"
+if [[ "$RUNTIME_ENV_LC" == "dev" \
+   && -z "${FDAI_OPERATOR_API_DEV_MODE:-}" \
+   && -z "${FDAI_E2E_BEARER:-}" \
+   && "${FDAI_OPERATOR_API_LOCAL_ENTRA:-0}" != "1" \
+   && "${FDAI_OPERATOR_API_LOCAL_ENTRA:-false}" != "true" \
+   && "${FDAI_OPERATOR_API_LOCAL_AZURE_CLI:-}" != "false" ]]; then
+  if command -v az >/dev/null 2>&1; then
+    AZ_STATE="$(az account show --query state -o tsv 2>/dev/null | tr -d '\r' || true)"
+    AZ_USER_TYPE="$(az account show --query user.type -o tsv 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$AZ_STATE" == "Enabled" && "$AZ_USER_TYPE" == "user" ]]; then
+      export RUNTIME_ENV="dev"
+      export FDAI_OPERATOR_API_LOCAL_AZURE_CLI="true"
+      export FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM="true"
+      export FDAI_RUNTIME_LOCAL_AZURE_CLI="1"
+      unset FDAI_OPERATOR_API_DEV_MODE FDAI_OPERATOR_API_LOCAL_ENTRA
+      if [[ -z "${FDAI_OPERATOR_CONTROL_TOKEN:-}" ]]; then
+        FDAI_OPERATOR_CONTROL_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+        export FDAI_OPERATOR_CONTROL_TOKEN
+      fi
+      echo "[fullstack] Local dev auth: enabled Local Azure CLI session (az login verified, loopback only)"
+    fi
+  fi
+fi
+
+if [[ -z "${DEV_MODE:-}" && -z "${FDAI_E2E_BEARER:-}" && -z "${FDAI_ENTRA_TENANT_ID:-}" && "${FDAI_OPERATOR_API_LOCAL_AZURE_CLI:-}" != "true" ]]; then
   if [[ -f "$LOCAL_OP_ENV" ]]; then
     for k in \
       FDAI_ENTRA_TENANT_ID \
@@ -106,8 +139,20 @@ if [[ -z "${DEV_MODE:-}" && -z "${FDAI_E2E_BEARER:-}" && -z "${FDAI_ENTRA_TENANT
 fi
 
 BIN="$ROOT/target/debug"
+MAX_LOG_BYTES="${FDAI_MAX_SERVICE_LOG_BYTES:-10485760}"
+rotate_log_if_large() {
+  local log_file="$1"
+  if [[ -f "$log_file" ]]; then
+    local sz
+    sz="$(stat -c%s "$log_file" 2>/dev/null || echo 0)"
+    if [[ "$sz" =~ ^[0-9]+$ ]] && (( sz > MAX_LOG_BYTES )); then
+      mv -f "$log_file" "${log_file}.prev"
+    fi
+  fi
+}
 start_bg() {
   local name="$1"; shift
+  rotate_log_if_large "$LOG_DIR/${name}.log"
   nohup "$@" >"$LOG_DIR/${name}.log" 2>&1 < /dev/null &
   echo "$!" >> "$PID_FILE"
 }
@@ -121,7 +166,10 @@ start_bg system-knowledge-service "$BIN/fdai-system-knowledge-service" --host 12
 start_bg release-hub "$BIN/fdai-release-hub" --host 127.0.0.1 --port "${FDAI_RELEASE_HUB_PORT:-8022}" --static-dir "$ROOT/lifecycle_rs/release-hub/ui/dist"
 FDAI_RELEASE_HUB_ENDPOINT="${FDAI_RELEASE_HUB_ENDPOINT:-http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}}" \
   start_bg lifecycle-hub "$BIN/fdai-hub" --host 127.0.0.1 --port "${FDAI_LIFECYCLE_HUB_PORT:-8021}" --static-dir "$ROOT/lifecycle_rs/hub/ui/dist"
-start_bg console-v4 "$BIN/fdai-console-v4" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
+FDAI_CONSOLE_V4_ALLOW_DB_WRITES="${FDAI_CONSOLE_V4_ALLOW_DB_WRITES:-1}" \
+FDAI_ALLOW_RUNTIME_5432_MUTATION="${FDAI_ALLOW_RUNTIME_5432_MUTATION:-1}" \
+FDAI_CONSOLE_DEV_RELOAD="${FDAI_CONSOLE_DEV_RELOAD:-1}" \
+  start_bg console-v4 "$BIN/fdai-console-v4" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
 
 wait_url() {
   local label="$1" url="$2"

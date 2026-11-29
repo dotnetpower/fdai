@@ -9,7 +9,7 @@
 use crate::db::{cell_i64, cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
@@ -861,15 +861,30 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
                      ORDER BY calls DESC LIMIT 20";
     let total_sql = "SELECT count(*), coalesce(round(sum(cost)::numeric, 6)::text, '0') FROM llm_invocation";
 
-    let (Ok(model_kv), Ok(draft_kv), Ok(prefs_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
+    let (Ok(model_kv), Ok(draft_kv), Ok(prefs_kv), Ok(custom_deps_kv), Ok(usage_res), Ok(total_res)) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "settings:models:t2-draft:v1"),
         fetch_kv_exact(db, "settings:models:prefs:v1"),
+        fetch_kv_prefix_list(db, "settings:models:deployment:", 50),
         db.query_single_readonly(usage_sql),
         db.query_single_readonly(total_sql),
     ) else {
         return None;
     };
+
+    let custom_deployments: Vec<Value> = custom_deps_kv
+        .into_iter()
+        .filter_map(|(_k, mut v, ts)| {
+            if v.get("deleted").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            if let Some(obj) = v.as_object_mut() {
+                obj.entry("updated_at".to_string()).or_insert_with(|| json!(ts));
+                obj.insert("user_registered".to_string(), json!(true));
+            }
+            Some(v)
+        })
+        .collect();
 
     let has_model_settings = model_kv.is_some();
     let (model_val, updated_at) = model_kv.unwrap_or((Value::Null, String::new()));
@@ -914,6 +929,7 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
         "provisioning": model_val.get("provisioning").cloned().unwrap_or(Value::Null),
         "t2_saved_draft": draft_kv.map(|(v, ts)| json!({ "draft": v, "updated_at": ts })).unwrap_or(Value::Null),
         "saved_preferences": prefs_kv.map(|(v, ts)| json!({ "values": v, "updated_at": ts })).unwrap_or(Value::Null),
+        "custom_deployments": custom_deployments,
         "llm_usage": llm_usage,
         "total_invocations": total_invocations,
         "total_cost_usd": total_cost_usd,
@@ -1029,6 +1045,10 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     let audit_total_sql = "SELECT count(*) FROM audit_log";
     let lic_sql = "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
+    let scopes_sql = "SELECT DISTINCT substring(id FROM '(?i)/(?:resource-group|resourcegroups)/([^/]+)') AS rg \
+                      FROM ontology_resource \
+                      WHERE id ~* '/(resource-group|resourcegroups)/' \
+                      ORDER BY rg ASC LIMIT 100";
 
     let (
         Ok(rt_kv),
@@ -1041,6 +1061,7 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         Ok(actors_res),
         Ok(total_res),
         Ok(lic_res),
+        scopes_res,
     ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         fetch_kv_prefix_list(db, "settings:iam:decision:", 50),
@@ -1052,9 +1073,11 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(audit_total_sql),
         db.query_single_readonly(lic_sql),
+        db.query_single_readonly(scopes_sql),
     ) else {
         return None;
     };
+    let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
 
     let settings_arr = rt_kv
         .as_ref()
@@ -1350,9 +1373,74 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         "stewardship_overrides": stewardship_overrides,
         "pantheon_stewards": pantheon_stewards,
         "assignment_readiness": assignment_readiness,
+        "available_scopes": available_scopes,
         "licensing_notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
         "updated_at": rt_kv.as_ref().map(|(_, ts)| ts.clone()).unwrap_or_default()
     }))
+}
+
+fn build_available_scopes(res: Option<&fdai_adapter_postgres::PgQueryResult>) -> Vec<Value> {
+    let mut out: Vec<Value> = vec![json!({
+        "value": "subscription",
+        "label": "구독 전체 (subscription)",
+        "kind": "subscription"
+    })];
+    let mut seen: HashSet<String> = HashSet::new();
+    seen.insert("subscription".to_string());
+    if let Some(q) = res {
+        for r in &q.rows {
+            let raw = cell_str(r, 0).trim().to_string();
+            if raw.is_empty() {
+                continue;
+            }
+            if !raw.contains('/') {
+                let key = raw.to_ascii_lowercase();
+                if seen.insert(key) {
+                    out.push(json!({
+                        "value": raw,
+                        "label": format!("리소스 그룹 · {raw}"),
+                        "kind": "resource-group"
+                    }));
+                }
+                continue;
+            }
+            let parts: Vec<&str> = raw.split('/').filter(|s| !s.is_empty()).collect();
+            if let Some(rg) = parts
+                .windows(2)
+                .find(|w| {
+                    w[0].eq_ignore_ascii_case("resource-group")
+                        || w[0].eq_ignore_ascii_case("resourcegroups")
+                })
+                .map(|w| w[1].trim())
+                .filter(|s| !s.is_empty())
+            {
+                let key = rg.to_ascii_lowercase();
+                if seen.insert(key) {
+                    out.push(json!({
+                        "value": rg,
+                        "label": format!("리소스 그룹 · {rg}"),
+                        "kind": "resource-group"
+                    }));
+                }
+            } else if let Some(sub) = parts
+                .windows(2)
+                .find(|w| w[0].eq_ignore_ascii_case("subscriptions"))
+                .map(|w| w[1].trim())
+                .filter(|s| !s.is_empty())
+            {
+                let key = sub.to_ascii_lowercase();
+                if seen.insert(key) {
+                    let short = if sub.len() > 8 { &sub[..8] } else { sub };
+                    out.push(json!({
+                        "value": sub,
+                        "label": format!("구독 · {short}"),
+                        "kind": "subscription"
+                    }));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn is_opaque_scope_hash(s: &str) -> bool {
@@ -1759,6 +1847,10 @@ pub async fn fetch_settings_memory(
                            ORDER BY updated_at DESC, id ASC LIMIT 8";
     let onto_cnt_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
 
+    let scopes_sql = "SELECT DISTINCT substring(id FROM '(?i)/(?:resource-group|resourcegroups)/([^/]+)') AS rg \
+                      FROM ontology_resource \
+                      WHERE id ~* '/(resource-group|resourcegroups)/' \
+                      ORDER BY rg ASC LIMIT 100";
     let (
         Ok(retention),
         Ok(op_res),
@@ -1767,6 +1859,8 @@ pub async fn fetch_settings_memory(
         Ok(onto_res),
         Ok(onto_cnt_res),
         Ok(actions_kv),
+        Ok(console_mem_kv),
+        scopes_res,
     ) = tokio::join!(
         fetch_retention_policies(db),
         db.query_single_readonly(op_mem_sql),
@@ -1775,24 +1869,67 @@ pub async fn fetch_settings_memory(
         db.query_single_readonly(onto_scopes_sql),
         db.query_single_readonly(onto_cnt_sql),
         fetch_kv_prefix_list(db, "settings:memory:action:", 50),
+        fetch_kv_prefix_list(db, "settings:memory:item:", 50),
+        db.query_single_readonly(scopes_sql),
     )
     else {
         return None;
     };
+    let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
+
+    let mut deleted_memory_ids: HashSet<String> = HashSet::new();
+    let mut extended_memory_days: HashMap<String, i64> = HashMap::new();
+    for (_k, v, _ts) in &actions_kv {
+        let Some(mem_id) = v
+            .get("memory_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        match v.get("action").and_then(Value::as_str) {
+            Some("delete") if v.get("confirmed").and_then(Value::as_bool) == Some(true) => {
+                deleted_memory_ids.insert(mem_id.to_string());
+            }
+            Some("extend") => {
+                if let Some(days) = v.get("extend_days").and_then(Value::as_i64) {
+                    if days > 0 {
+                        extended_memory_days
+                            .entry(mem_id.to_string())
+                            .or_insert(days);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 
     let search_lower = search_q.to_ascii_lowercase();
     let mut items: Vec<Value> = Vec::new();
 
     for r in &op_res.rows {
+        let mem_id = cell_str(r, 0);
+        if deleted_memory_ids.contains(&mem_id) {
+            continue;
+        }
         let scope_kind = cell_str(r, 1);
         let ttl_sec = cell_i64(r, 5).unwrap_or(0);
-        let expires_days: Option<i64> = if ttl_sec > 0 {
+        let base_expires_days: Option<i64> = if ttl_sec > 0 {
             Some((ttl_sec / 86400).max(1))
         } else {
             None
         };
+        let expires_days: Option<i64> = match (
+            base_expires_days,
+            extended_memory_days.get(&mem_id).copied(),
+        ) {
+            (Some(base), Some(extra)) => Some(base + extra),
+            (None, Some(extra)) => Some(extra),
+            (base, None) => base,
+        };
         let item = json!({
-            "memory_id": cell_str(r, 0),
+            "memory_id": mem_id,
             "scope": scope_kind,
             "scope_ref": cell_str(r, 2),
             "category": cell_str(r, 3),
@@ -1810,9 +1947,21 @@ pub async fn fetch_settings_memory(
     }
 
     for r in &user_res.rows {
-        let expires_days = cell_i64(r, 5);
+        let mem_id = cell_str(r, 0);
+        if deleted_memory_ids.contains(&mem_id) {
+            continue;
+        }
+        let base_expires_days = cell_i64(r, 5);
+        let expires_days: Option<i64> = match (
+            base_expires_days,
+            extended_memory_days.get(&mem_id).copied(),
+        ) {
+            (Some(base), Some(extra)) => Some(base + extra),
+            (None, Some(extra)) => Some(extra),
+            (base, None) => base,
+        };
         let item = json!({
-            "memory_id": cell_str(r, 0),
+            "memory_id": mem_id,
             "scope": "resource",
             "scope_ref": cell_str(r, 1),
             "category": cell_str(r, 1),
@@ -1823,6 +1972,43 @@ pub async fn fetch_settings_memory(
             "source_table": "user_memory_fact"
         });
         let scope_ok = scope_filter == "all" || scope_filter == "resource";
+        let text_ok = search_lower.is_empty()
+            || item.to_string().to_ascii_lowercase().contains(&search_lower);
+        if scope_ok && text_ok {
+            items.push(item);
+        }
+    }
+
+    for (k, v, ts) in console_mem_kv {
+        let mem_id = v
+            .get("memory_id")
+            .and_then(Value::as_str)
+            .unwrap_or(k.strip_prefix("settings:memory:item:").unwrap_or(&k))
+            .to_string();
+        if deleted_memory_ids.contains(&mem_id) {
+            continue;
+        }
+        let scope_kind = v
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("subscription");
+        let base_days = v.get("expires_days").and_then(Value::as_i64).or(Some(30));
+        let expires_days = match (base_days, extended_memory_days.get(&mem_id).copied()) {
+            (Some(b), Some(e)) => Some(b + e),
+            (None, Some(e)) => Some(e),
+            (b, None) => b,
+        };
+        let item = json!({
+            "memory_id": mem_id,
+            "scope": scope_kind,
+            "scope_ref": v.get("scope_ref").and_then(Value::as_str).unwrap_or("subscription"),
+            "category": v.get("category").and_then(Value::as_str).unwrap_or("operator_note"),
+            "body": v.get("body").and_then(Value::as_str).unwrap_or(""),
+            "expires_days": expires_days,
+            "created_at": ts,
+            "source_table": "state_kv"
+        });
+        let scope_ok = scope_filter == "all" || scope_kind.eq_ignore_ascii_case(scope_filter);
         let text_ok = search_lower.is_empty()
             || item.to_string().to_ascii_lowercase().contains(&search_lower);
         if scope_ok && text_ok {
@@ -1883,6 +2069,7 @@ pub async fn fetch_settings_memory(
         "compaction_count": compactions.len(),
         "observed_ontology_scopes": observed_ontology_scopes,
         "ontology_resources_count": ontology_resources_count,
+        "available_scopes": available_scopes,
         "recent_actions": recent_actions
     }))
 }

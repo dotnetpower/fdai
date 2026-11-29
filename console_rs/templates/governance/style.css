@@ -16,6 +16,77 @@
       min-width: 0;
     }
     .gov-rail-group { display: grid; gap: 5px; }
+    .gov-nav-group {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      padding: 4px;
+    }
+    .gov-nav-group[open] {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+    }
+    .gov-nav-summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--cs-radius-sm);
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--cs-text);
+      cursor: pointer;
+      user-select: none;
+    }
+    .gov-nav-summary::-webkit-details-marker { display: none; }
+    .gov-nav-summary:hover { background: var(--cs-shade); }
+    .gov-nav-summary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+    .gov-nav-group[open] > .gov-rail-group {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .gov-facet-bar.is-simplified {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 8px;
+    }
+    .gov-facet-primary {
+      display: grid;
+      grid-template-columns: minmax(200px, 1.8fr) minmax(112px, 0.85fr) minmax(112px, 0.85fr) auto;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
+    }
+    .gov-facet-primary .search-wrap { width: 100%; min-width: 0; }
+    .gov-rules-toolbar-end {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+      flex: 0 0 auto;
+    }
+    .gov-facet-bar.is-simplified .cs-filter-collapse-body .cs-select {
+      width: auto;
+      min-width: 150px;
+      flex: 1 1 160px;
+    }
+    .panel-view[data-panel-id="rules"] .cs-float-reopen-btn {
+      width: auto !important;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    @media (max-width: 1080px) {
+      .gov-facet-primary {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .gov-facet-primary .search-wrap,
+      .gov-rules-toolbar-end {
+        grid-column: 1 / -1;
+      }
+    }
     .gov-rail-title {
       font-size: 12px;
       font-weight: 700;
@@ -243,22 +314,36 @@
     }
     .panel-view .card-head,
     .panel-view .graph-toolbar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
     }
-    .panel-view .card-head > :first-child,
+    .panel-view .card-head > :first-child {
+      flex: 1 1 240px;
+      min-width: 0;
+    }
     .panel-view .graph-toolbar > .toolbar-inline {
-      width: 100%;
+      flex: 0 1 auto;
+      width: auto;
       min-width: 0;
     }
     .panel-view .card-head .toolbar-inline,
     .panel-view .graph-toolbar .toolbar-inline {
+      display: inline-flex;
       flex-wrap: wrap;
-      justify-content: flex-start;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
     }
     .panel-view .card-head .cs-btn,
-    .panel-view .graph-toolbar .cs-btn,
+    .panel-view .graph-toolbar .cs-btn {
+      width: auto;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
     .adv-inline-confirm .cs-btn {
       max-width: 100%;
       white-space: normal;
@@ -431,11 +516,11 @@
       z-index: 6;
       pointer-events: none;
       padding: 7px 14px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: 999px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
       color: var(--cs-text);
-      box-shadow: var(--cs-shadow-md);
+      box-shadow: var(--cs-card-lift);
       font-size: 12.5px;
       font-weight: 600;
       white-space: nowrap;
@@ -514,10 +599,10 @@
       display: flex;
       width: 100%;
       height: 18px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       overflow: hidden;
       background: var(--cs-shade);
-      border: 1px solid var(--cs-hairline);
+      border: 1px solid var(--cs-edge);
     }
     .gov-stack-seg { height: 100%; min-width: 6px; cursor: pointer; }
     .svg-graph-scroll { overflow: auto; }
@@ -822,8 +907,8 @@
       background: color-mix(in srgb, var(--cs-card) 82%, transparent);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: 7px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
       padding: 3px 10px;
     }
     .panel-view[data-panel-id="ontology"] .lin-webgl-legend {
@@ -913,8 +998,7 @@
       z-index: 4;
       background: var(--cs-card);
     }
-    .panel-view[data-panel-id="ontology"] .svg-graph-scroll,
-    .panel-view[data-panel-id="architecture"] .svg-graph-scroll {
+    .panel-view[data-panel-id="ontology"] .svg-graph-scroll {
       position: relative;
       z-index: 1;
       flex: 1 1 auto;
@@ -925,8 +1009,31 @@
       box-sizing: border-box;
       isolation: isolate;
     }
+    .panel-view[data-panel-id="architecture"] .svg-graph-scroll {
+      position: relative;
+      z-index: 1;
+      flex: 1 1 auto;
+      min-height: 280px;
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column;
+      padding: 0 !important;
+      box-sizing: border-box;
+      isolation: isolate;
+    }
+    .panel-view[data-panel-id="architecture"] .arch-svg-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      display: block;
+      padding: 16px 16px 20px;
+      box-sizing: border-box;
+    }
     .panel-view[data-panel-id="ontology"] .svg-graph-scroll > svg.graph-canvas-svg,
-    .panel-view[data-panel-id="architecture"] .svg-graph-scroll > svg.graph-canvas-svg {
+    .panel-view[data-panel-id="architecture"] .svg-graph-scroll > svg.graph-canvas-svg,
+    .panel-view[data-panel-id="architecture"] .arch-svg-scroll-inner > svg.graph-canvas-svg {
       display: block;
       width: 100%;
       min-width: 0;
@@ -1162,7 +1269,7 @@
     .onto-kg-footer-legend i {
       width: 8px;
       height: 8px;
-      border-radius: 999px;
+      border-radius: 50%;
       display: inline-block;
     }
     .gov-promo-row {
@@ -1195,13 +1302,13 @@
     }
     .gov-promo-prog-bar {
       height: 5px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-hairline-soft);
       overflow: hidden;
     }
     .gov-promo-prog-fill {
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--sig-live);
     }
     .gov-scope-row-selected {
@@ -1637,5 +1744,726 @@
       .panel-view .cs-table td {
         padding: 5px 6px !important;
         font-size: 12px !important;
+      }
+    }
+
+    /* ── Operational Documents Studio (Notion/Loop Block Editor + Versioning + Causal Ontology) ── */
+    /* Control Plane v3 tokens: 4px/3px angular geometry, zero left/top color accent rails, min 12px font. */
+    .gov-doc-upload-box {
+      display: grid;
+      gap: 8px;
+      padding: 10px;
+      border: 1px dashed var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-bg);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .gov-doc-upload-box.is-dragover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    .gov-doc-studio-box {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-card);
+      box-shadow: var(--cs-card-lift);
+      position: relative;
+    }
+    .gov-doc-title-input {
+      font-size: 16px;
+      font-weight: 600;
+      padding: 8px 10px;
+      width: 100%;
+    }
+    .gov-doc-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+    }
+    .gov-doc-block-list {
+      display: grid;
+      gap: 0;
+      min-height: 220px;
+      align-content: start;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .gov-doc-block-row {
+      display: grid;
+      grid-template-columns: 24px 104px minmax(0, 1fr) auto;
+      gap: 6px;
+      align-items: start;
+      padding: 6px 4px;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      transition: background-color 0.14s ease;
+    }
+    .gov-doc-block-row:hover {
+      background: var(--cs-hover-tint);
+    }
+    .gov-doc-block-row.is-dragging {
+      opacity: 0.55;
+    }
+    .gov-doc-block-handle {
+      cursor: grab;
+      border: none;
+      background: transparent;
+      color: var(--cs-text-soft);
+      font-size: 13px;
+      padding: 4px 2px;
+      line-height: 1;
+      user-select: none;
+    }
+    .gov-doc-block-type {
+      height: 30px;
+      min-height: 30px;
+      font-size: 12px;
+      padding: 2px 6px;
+    }
+    .gov-doc-block-input {
+      width: 100%;
+      font-size: 13px;
+      line-height: 1.5;
+      padding: 5px 8px;
+      border: 1px solid transparent;
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      color: var(--cs-text);
+      resize: vertical;
+      font-family: inherit;
+    }
+    .gov-doc-block-input:focus {
+      outline: none;
+      border-color: var(--cs-edge);
+      background: var(--cs-bg);
+    }
+    .gov-doc-block-input[data-kind="heading1"] { font-size: 17px; font-weight: 700; }
+    .gov-doc-block-input[data-kind="heading2"] { font-size: 15px; font-weight: 600; }
+    .gov-doc-block-input[data-kind="heading3"] { font-size: 14px; font-weight: 600; }
+    .gov-doc-block-input[data-kind="code"],
+    .gov-doc-block-input[data-kind="causal_rule"] {
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      background: var(--cs-bg);
+      border-color: var(--cs-edge);
+    }
+    .gov-doc-block-input[data-kind="callout"] {
+      background: var(--cs-bg);
+      border-color: var(--cs-edge);
+    }
+    .gov-doc-block-actions {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .gov-doc-slash-menu {
+      position: absolute;
+      z-index: 30;
+      left: 36px;
+      top: 138px;
+      width: 280px;
+      max-height: 260px;
+      overflow-y: auto;
+      background: var(--cs-card);
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      padding: 6px;
+      box-shadow: var(--cs-card-lift);
+      display: grid;
+      gap: 3px;
+    }
+    .gov-doc-slash-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 8px;
+      border: none;
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      color: var(--cs-text);
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .gov-doc-slash-item:hover,
+    .gov-doc-slash-item.is-active {
+      background: var(--cs-hover-tint);
+    }
+    .gov-doc-md-area {
+      width: 100%;
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+      padding: 10px;
+    }
+    .gov-doc-commit-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .gov-doc-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+    .gov-doc-lineage-list {
+      display: grid;
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .gov-doc-lineage-card {
+      display: grid;
+      gap: 4px;
+      padding: 8px 6px;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      font-size: 12.5px;
+      transition: background-color 0.14s ease;
+    }
+    .gov-doc-lineage-card:hover {
+      background: var(--cs-hover-tint);
+    }
+    .gov-doc-lineage-card.is-selected {
+      background: var(--sig-live-soft);
+    }
+    .gov-doc-diff-view {
+      display: grid;
+      gap: 3px;
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      max-height: 240px;
+      overflow-y: auto;
+      padding: 8px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+    }
+    .gov-doc-diff-line {
+      padding: 2px 6px;
+      border-radius: 2px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .gov-doc-diff-line.is-add {
+      background: var(--sig-live-soft);
+    }
+    .gov-doc-diff-line.is-del {
+      background: var(--sig-sec-soft);
+    }
+    .gov-doc-dag-wrap {
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      min-height: 180px;
+      overflow: auto;
+      padding: 6px;
+    }
+    .gov-doc-causal-metric {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 4px;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      background: transparent;
+    }
+    .gov-doc-causal-metric:last-child {
+      border-bottom: 0;
+    }
+
+    /* =====================================================================
+       Control Plane v3 Element-Level Refinement — Governance (14 panels)
+       Reuses shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
+       --cs-ctl-shadow, --cs-radius 4px, --cs-radius-sm 3px, --cs-radius-badge 3px,
+       --sig-*-soft). Preserves all layouts, canvases, zoom HUDs & code highlighters.
+       Zero colored left/top accent rails, type floor >= 12px, Light/Dark safe.
+       ===================================================================== */
+
+    /* 1. Outer cards, control bars, inspectors & collapsible panels */
+    body[data-domain="governance"] .panel-view .surface-card,
+    body[data-domain="governance"] .panel-view .gov-center-card,
+    body[data-domain="governance"] .panel-view .gov-rail,
+    body[data-domain="governance"] .panel-view .gov-inspector,
+    body[data-domain="governance"] .panel-view .gov-blast-list,
+    body[data-domain="governance"] .panel-view .gov-source-card,
+    body[data-domain="governance"] .panel-view .gov-note-bar,
+    body[data-domain="governance"] .panel-view .gov-fw-banner,
+    body[data-domain="governance"] .panel-view .cs-guide-strip,
+    body[data-domain="governance"] .panel-view .cs-connector-empty,
+    body[data-domain="governance"] .panel-view .gov-act-bar,
+    body[data-domain="governance"] .panel-view .adv-inline-confirm,
+    body[data-domain="governance"] .panel-view .gov-nav-group {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+    body[data-domain="governance"] .panel-view .gov-rail .gov-nav-group {
+      box-shadow: none;
+      border-radius: var(--cs-radius-sm);
+    }
+    body[data-domain="governance"] .panel-view .gov-source-card:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+
+    /* 2. Remove nested double boxes inside cards/panels/inspectors (hairline dividers + hover tint) */
+    body[data-domain="governance"] .panel-view .gov-inspector .insp-card,
+    body[data-domain="governance"] .panel-view .surface-card .insp-card,
+    body[data-domain="governance"] .panel-view .gov-center-card .insp-card {
+      border: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding: 10px 0 2px;
+    }
+    body[data-domain="governance"] .panel-view .gov-inspector .insp-card:first-child,
+    body[data-domain="governance"] .panel-view .surface-card .insp-card:first-child,
+    body[data-domain="governance"] .panel-view .gov-center-card .insp-card:first-child {
+      border-top: 0;
+      padding-top: 2px;
+    }
+    body[data-domain="governance"] .panel-view .insp-kv {
+      padding: 7px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    body[data-domain="governance"] .panel-view .insp-kv:last-child {
+      border-bottom: 0;
+    }
+    body[data-domain="governance"] .panel-view .gov-check-list,
+    body[data-domain="governance"] .panel-view .gov-timeline-list {
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .panel-view .gov-check-item,
+    body[data-domain="governance"] .panel-view .gov-timeline-item,
+    body[data-domain="governance"] .panel-view .gov-chunk-box,
+    body[data-domain="governance"] .panel-view .insp-action-item,
+    body[data-domain="governance"] .panel-view .gov-promo-row {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      transition: background-color 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view .gov-check-item:hover,
+    body[data-domain="governance"] .panel-view .gov-timeline-item:hover,
+    body[data-domain="governance"] .panel-view .insp-action-item:hover,
+    body[data-domain="governance"] .panel-view .gov-promo-row:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="governance"] .panel-view .gov-promo-row.is-active {
+      background: var(--sig-live-soft);
+      border-bottom-color: var(--cs-edge);
+    }
+    body[data-domain="governance"] .panel-view .gov-rail .cs-subpanel,
+    body[data-domain="governance"] .panel-view .gov-center-card .cs-subpanel {
+      border-color: var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      box-shadow: none;
+    }
+    body[data-domain="governance"] .panel-view .gov-sec-kpi,
+    body[data-domain="governance"] .panel-view .gov-sec-card,
+    body[data-domain="governance"] .panel-view .gov-ladder-step {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      box-shadow: none;
+    }
+    body[data-domain="governance"] .panel-view .cs-connector-step {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    body[data-domain="governance"] .panel-view .cs-connector-step:last-child {
+      border-bottom: 0;
+    }
+
+    /* 3. Angular geometry (4px / 3px / 2px) — circular dots, switches & graph nodes stay round */
+    body[data-domain="governance"] .panel-view .cs-quick-chip,
+    body[data-domain="governance"] .panel-view .gov-chip-btn,
+    body[data-domain="governance"] .panel-view .cs-filter-collapse > summary,
+    body[data-domain="governance"] .panel-view .cs-filter-collapse-body,
+    body[data-domain="governance"] .panel-view .cs-btn,
+    body[data-domain="governance"] .panel-view .cs-select,
+    body[data-domain="governance"] .panel-view .cs-input,
+    body[data-domain="governance"] .panel-view .gov-rail-btn {
+      border-radius: var(--cs-radius-sm);
+    }
+    body[data-domain="governance"] .panel-view .cs-quick-chip {
+      border-color: var(--cs-edge);
+      background: var(--cs-bg);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    body[data-domain="governance"] .panel-view .cs-quick-chip:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .panel-view .cs-quick-chip.is-active,
+    body[data-domain="governance"] .panel-view .cs-quick-chip[aria-pressed="true"] {
+      background: var(--cs-card);
+      border-color: var(--cs-text);
+      color: var(--cs-text);
+    }
+    body[data-domain="governance"] .panel-view .cs-badge,
+    body[data-domain="governance"] .panel-view .gov-rail-count {
+      border-radius: var(--cs-radius-badge);
+    }
+    body[data-domain="governance"] .panel-view .gov-meter-track,
+    body[data-domain="governance"] .panel-view .gov-meter-fill {
+      border-radius: 2px;
+    }
+    body[data-domain="governance"] .panel-view .cs-code-block,
+    body[data-domain="governance"] .panel-view .gov-code-box {
+      border-radius: var(--cs-radius-sm);
+      border-color: var(--cs-edge);
+    }
+    body[data-domain="governance"] .panel-view .gov-rail-btn:hover,
+    body[data-domain="governance"] .panel-view .gov-nav-summary:hover,
+    body[data-domain="governance"] .panel-view .lin-acc-group > summary:hover,
+    body[data-domain="governance"] .panel-view .lin-acc-sub > summary:hover {
+      background: var(--cs-hover-tint);
+    }
+
+    /* 4. Table & list noise reduction (quiet headers, hover tint, borderless cell badges, ghost secondary actions) */
+    body[data-domain="governance"] .panel-view .cs-table thead th {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--cs-text-soft);
+      border-bottom: 1px solid var(--cs-edge);
+      background: transparent;
+    }
+    body[data-domain="governance"] .panel-view .cs-table tbody tr {
+      transition: background-color 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view .cs-table tbody tr:hover td {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="governance"] .panel-view .cs-table tbody td .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      font-size: 12px;
+    }
+    body[data-domain="governance"] .panel-view .cs-table tbody td .cs-btn-sm:not(.cs-btn-accent) {
+      border-color: transparent;
+      background: transparent;
+      color: var(--cs-text-soft);
+      box-shadow: none;
+      font-size: 12px;
+    }
+    body[data-domain="governance"] .panel-view .cs-table tbody tr:hover td .cs-btn-sm:not(.cs-btn-accent),
+    body[data-domain="governance"] .panel-view .cs-table tbody td .cs-btn-sm:not(.cs-btn-accent):hover,
+    body[data-domain="governance"] .panel-view .cs-table tbody td .cs-btn-sm:not(.cs-btn-accent):focus-visible {
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+
+    /* 5. Top Chrome & Panel Top-Toolbar Cleanup (Page Head · Graph Toolbars · Sub-Controls · Reopen Button) */
+    body[data-domain="governance"] .content-wrap > .page-head {
+      border-bottom-color: var(--cs-edge);
+    }
+    body[data-domain="governance"] .content-wrap > .page-head .page-head-actions {
+      gap: 6px;
+      flex-wrap: nowrap;
+      align-items: center;
+    }
+    body[data-domain="governance"] .content-wrap > .page-head .page-head-actions .cs-select,
+    body[data-domain="governance"] .content-wrap > .page-head .page-head-actions .cs-btn {
+      height: 30px;
+      min-height: 30px;
+      padding-top: 0;
+      padding-bottom: 0;
+      font-size: 12.5px;
+      border-radius: var(--cs-radius-sm);
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .content-wrap > .page-head .page-head-actions .cs-select {
+      max-width: 210px;
+      border-color: var(--cs-edge);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    body[data-domain="governance"] #govLiveStatusBadge {
+      height: 30px;
+      min-height: 30px;
+      padding: 0 9px;
+      border-color: var(--cs-edge);
+      background: var(--cs-bg);
+      border-radius: var(--cs-radius-sm);
+      font-size: 12px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    body[data-domain="governance"] #govLiveStatusBadge:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+
+    /* Unified 4px angular workbench frame & crisp single-row topbars across graph panels */
+    body[data-domain="governance"] .panel-view .graph-wb {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+    body[data-domain="governance"] .panel-view .graph-toolbar {
+      min-height: 44px;
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--cs-edge);
+      background: var(--cs-card);
+      gap: 6px 10px;
+    }
+    body[data-domain="governance"] .panel-view .graph-toolbar .cs-select,
+    body[data-domain="governance"] .panel-view .graph-toolbar .cs-btn,
+    body[data-domain="governance"] .panel-view .graph-toolbar .gov-filter-popover > summary {
+      height: 30px;
+      min-height: 30px;
+      font-size: 12.5px;
+      border-radius: var(--cs-radius-sm);
+    }
+    body[data-domain="governance"] .panel-view .graph-toolbar .seg-group {
+      padding: 2px;
+      gap: 2px;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-shade);
+    }
+    body[data-domain="governance"] .panel-view .graph-toolbar .seg-btn {
+      min-height: 26px;
+      padding: 3px 10px;
+      font-size: 12.5px;
+      border-radius: 2px;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="ontology"] .graph-toolbar {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="ontology"] .graph-toolbar::-webkit-scrollbar {
+      display: none;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="ontology"] #govOntologyIntegrityBadge {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="architecture"] #archScopeSelect {
+      max-width: 220px;
+      height: 30px;
+      min-height: 30px;
+      font-size: 12.5px;
+    }
+    body[data-domain="governance"] .panel-view .svg-graph-controls {
+      min-height: 40px;
+      padding: 6px 14px;
+      gap: 6px 10px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-bg);
+    }
+    body[data-domain="governance"] .panel-view .svg-graph-controls .cs-input,
+    body[data-domain="governance"] .panel-view .svg-graph-controls .cs-btn,
+    body[data-domain="governance"] .panel-view .svg-graph-controls .gov-filter-popover > summary {
+      height: 30px;
+      min-height: 30px;
+      font-size: 12.5px;
+      border-radius: var(--cs-radius-sm);
+    }
+    body[data-domain="governance"] .panel-view .cs-float-reopen-btn {
+      width: auto !important;
+      flex: 0 0 auto;
+      height: 30px;
+      min-height: 30px;
+      padding: 0 10px;
+      font-size: 12.5px;
+      white-space: nowrap;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    body[data-domain="governance"] .panel-view .cs-float-reopen-btn:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .panel-view .gov-note-bar {
+      padding: 6px 12px;
+      gap: 6px 12px;
+      box-shadow: none;
+      background: var(--cs-bg);
+      border-color: var(--cs-edge);
+    }
+    body[data-domain="governance"] .panel-view .gov-inspector .card-head {
+      flex-wrap: nowrap;
+      align-items: flex-start;
+    }
+
+    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) — Control Plane v3 Polish */
+    body[data-domain="governance"] .panel-view .fdai-shield-card {
+      margin-top: 14px;
+      padding: 14px 16px;
+      gap: 10px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-card);
+      box-shadow: var(--cs-card-lift);
+      color: var(--cs-text);
+      font-size: 13px;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-head {
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      gap: 8px 12px;
+      align-items: center;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-title-wrap {
+      gap: 6px 10px;
+      align-items: center;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: var(--cs-text);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-badge,
+    body[data-domain="governance"] .panel-view .fdai-choke-point-card .cs-badge,
+    body[data-domain="governance"] .panel-view .fdai-shield-sig .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 0 2px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-btn {
+      height: 30px;
+      min-height: 30px;
+      padding: 0 10px;
+      font-size: 12.5px;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      box-shadow: var(--cs-ctl-shadow);
+      white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-btn:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-sub {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--cs-text-soft);
+      max-width: 82ch;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-card > .fdai-choke-point-card[role="status"] {
+      border: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 10px 2px 2px;
+      gap: 6px;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-grid {
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 10px;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-grid .fdai-choke-point-card {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      padding: 10px 12px;
+      gap: 6px;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-grid .fdai-choke-point-card:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-list {
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 9px 4px;
+      gap: 4px;
+      transition: background-color 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card:last-child {
+      border-bottom: 0;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card:hover {
+      background: var(--cs-hover-tint);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-code {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      padding: 1px 6px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-card);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-catalog {
+      grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-sig {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      padding: 9px 11px;
+      gap: 5px;
+      font-size: 12px;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    body[data-domain="governance"] .panel-view .fdai-shield-sig:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
+    }
+    @media (max-width: 760px) {
+      body[data-domain="governance"] .content-wrap > .page-head .page-head-actions {
+        flex-wrap: wrap;
+      }
+      body[data-domain="governance"] .panel-view .card-head,
+      body[data-domain="governance"] .panel-view .graph-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      body[data-domain="governance"] .panel-view .card-head .toolbar-inline,
+      body[data-domain="governance"] .panel-view .graph-toolbar .toolbar-inline {
+        justify-content: flex-start;
       }
     }

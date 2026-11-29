@@ -1,0 +1,205 @@
+<!-- Pure-Rust WebGL2, Ontology, Live Telemetry & Topology Visualization Specimens -->
+<div class="cat-webgl-grid" id="catWebglStudioRoot" data-unit data-kw="webgl webgl2 ontology lineage knowledge graph scatter telemetry topology blast radius heatmap 온톨로지 계통 지식그래프 산점도 토폴로지 히트맵">
+
+  <!-- 1. WebGL2 Ontology Data Lineage 3-Level Semantic Zoom DAG -->
+  <article class="cat-webgl-card" id="catLineageCard">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">1. WebGL2 온톨로지 데이터 계통 (적층 온톨로지 카드 · 3-Level Semantic Zoom DAG)</h4>
+        <p class="cat-webgl-sub">실제 <code class="inline-code">/governance/ontology</code>의 <code class="inline-code">#linWebglCanvas</code> + <code class="inline-code">#linLabelCanvas</code>와 동일한 4단계 컬럼, 적층 카드(<code class="inline-code">⊞ N유형</code>), 3차 베지어 방향 화살표, L2/L3 점선 부모 그룹 엔벨로프 기반 WebGL2(+ 2D 자동 폴백) 계통 그래프입니다.</p>
+      </div>
+      <div class="cat-webgl-controls">
+        <div class="seg-group" role="group" aria-label="온톨로지 계통 확대 계층">
+          <button type="button" class="seg-btn is-active" data-cat-lin-lod="1" aria-pressed="true">① 개념 흐름</button>
+          <button type="button" class="seg-btn" data-cat-lin-lod="2" aria-pressed="false">② 리소스 유형</button>
+          <button type="button" class="seg-btn" data-cat-lin-lod="3" aria-pressed="false">③ 개별 리소스</button>
+        </div>
+        <span class="cat-runtime-src">governance/panels/ontology.html · 07-hydrate-live-ontology.js</span>
+      </div>
+    </div>
+    <div class="cat-webgl-stage" id="catLinStage" role="region" aria-label="WebGL2 온톨로지 데이터 계통 인터랙티브 캔버스">
+      <div class="cat-lin-colbar" aria-hidden="true">
+        <span>① 원천 수집</span>
+        <span>② 스냅샷 · 정규화</span>
+        <span>③ 클라우드 도메인 · 리소스</span>
+        <span>④ 감사 · 자율 제어</span>
+      </div>
+      <canvas class="cat-webgl-canvas" id="catLinWebglCanvas" aria-label="온톨로지 데이터 계통 WebGL2 그래프"></canvas>
+      <canvas class="cat-webgl-overlay" id="catLinLabelCanvas" aria-hidden="true"></canvas>
+      <div class="cat-webgl-hud-tr">
+        <span class="cat-hud-pill" id="catLinEngineBadge"><span class="cat-legend-dot" style="background:var(--sig-live)"></span>WebGL2</span>
+        <span class="cat-hud-pill" id="catLinLodBadge">L1 개념 · 100%</span>
+      </div>
+      <div class="cat-webgl-hud-bl" aria-label="온톨로지 계통 계층 범례">
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#0ea5e9"></span>원천</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#6366f1"></span>스냅샷</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#8b5cf6"></span>도메인·유형</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#10b981"></span>개별 리소스</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#f59e0b"></span>감사·제어</span>
+        <span class="cat-legend-item"><strong>적층 카드(⊞ N)</strong> 클릭·확대 시 하위 분할 · 드래그 이동</span>
+      </div>
+      <div class="cat-webgl-hud-br" aria-label="온톨로지 계통 확대 제어">
+        <button type="button" class="cs-btn cs-btn-sm" id="catLinZoomOut" aria-label="계통 그래프 축소">−</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="catLinZoomFit" aria-label="계통 그래프 화면 맞춤">맞춤</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="catLinZoomIn" aria-label="계통 그래프 확대">+</button>
+      </div>
+    </div>
+    <div class="cat-webgl-readout" id="catLinReadout" role="status" aria-live="polite">
+      <span>선택 노드: <strong id="catLinSelectedName">Muninn 스냅샷</strong> · <span id="catLinSelectedMeta">스냅샷 · 2,213개 정규화 객체 · 신선도 99.2% · 의미 검증 전용 (권한 미부여)</span></span>
+      <span>카드 클릭으로 상·하류 베지어 계통 강조 · LOD 전환으로 분할 탐색</span>
+    </div>
+  </article>
+
+  <!-- 2. Ontology Knowledge Graph (6-Cluster Interactive Canvas) -->
+  <article class="cat-webgl-card" id="catKgCard">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">2. 온톨로지 지식 그래프 (6대 클러스터 Interactive Canvas · 1-Hop 포커스)</h4>
+        <p class="cat-webgl-sub">실제 <code class="inline-code">/governance/ontology</code> 지식 그래프 탭(<code class="inline-code">#fdaiOntologyKgCanvas</code>)의 6대 운영 도메인 클러스터와 관계 유형 필터·1-Hop 포커스 토글 스페시멘입니다.</p>
+      </div>
+      <div class="cat-webgl-controls">
+        <label class="cat-legend-item"><input type="checkbox" checked data-cat-kg-filter="link_type"> 연결 관계</label>
+        <label class="cat-legend-item"><input type="checkbox" checked data-cat-kg-filter="interface"> 인터페이스</label>
+        <label class="cat-legend-item"><input type="checkbox" checked data-cat-kg-filter="instance_of"> 인스턴스</label>
+        <label class="cat-legend-item"><input type="checkbox" checked data-cat-kg-filter="rule_dispatch"> 규칙 연계</label>
+        <button type="button" class="cs-btn cs-btn-sm" id="catKgFocusBtn" aria-pressed="false">선택 중심 1-Hop 포커스</button>
+      </div>
+    </div>
+    <div class="cat-webgl-stage is-compact" id="catKgStage" role="region" aria-label="온톨로지 지식 그래프 캔버스">
+      <canvas class="cat-webgl-canvas" id="catKgCanvas" aria-label="6대 운영 클러스터 온톨로지 지식 그래프"></canvas>
+      <div class="cat-webgl-hud-bl" aria-label="지식 그래프 도메인 클러스터 범례">
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#2563eb"></span>클라우드 인프라</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#dc2626"></span>보안·접근 통제</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#7c3aed"></span>거버넌스·정책</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#0284c7"></span>관측·진단</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#d97706"></span>장애·원인분석</span>
+        <span class="cat-legend-item"><span class="cat-legend-dot" style="background:#059669"></span>자율 실행·에이전트</span>
+      </div>
+    </div>
+    <div class="cat-webgl-readout" id="catKgReadout" role="status" aria-live="polite">
+      <span>선택 개념: <strong id="catKgSelectedName">Resource (ObjectType)</strong> · <span id="catKgSelectedMeta">클라우드 인프라 클러스터 · 직접 관계 5건</span></span>
+      <span class="cat-runtime-src">governance/panels/ontology.html · 06-load-live-ontology-explore.js</span>
+    </div>
+  </article>
+
+  <!-- 3. WebGL Live Agent Telemetry Flow Scatter + Forecast + Minimap -->
+  <article class="cat-webgl-card" id="catScatterCard">
+    <div class="cat-webgl-head">
+      <div class="cat-webgl-title-col">
+        <h4 class="cat-webgl-title">3. WebGL 실시간 에이전트 관제 흐름 산점도 &amp; 예측 구간 + 미니맵</h4>
+        <p class="cat-webgl-sub">실제 <code class="inline-code">/overview/dashboard</code>의 <code class="inline-code">#ovScatterWebglCanvas</code> + <code class="inline-code">#ovScatterMinimapCanvas</code> 레이어드 렌더러와 동일한 4개 시리즈(자동 처리 · SRE 예측 · 보안 취약점 · 담당자 알림) WebGL + 2D HUD 스페시멘입니다.</p>
+      </div>
+      <div class="cat-webgl-controls">
+        <div class="seg-group" role="group" aria-label="관제 흐름 시간 범위">
+          <button type="button" class="seg-btn" data-cat-win="1m" aria-pressed="false">1분</button>
+          <button type="button" class="seg-btn is-active" data-cat-win="15m" aria-pressed="true">15분</button>
+          <button type="button" class="seg-btn" data-cat-win="1h" aria-pressed="false">1시간</button>
+          <button type="button" class="seg-btn" data-cat-win="24h" aria-pressed="false">24시간</button>
+        </div>
+        <span class="cat-runtime-src">overview/panels/dashboard.html · 04-ensure-panel-live-reset.js</span>
+      </div>
+    </div>
+    <div class="cat-series-strip" role="group" aria-label="관제 시리즈 필터">
+      <button type="button" class="cat-series-chip" data-cat-series="auto" aria-pressed="true"><span style="color:var(--sig-auto)">●</span>상태 변경 · 자동 처리</button>
+      <button type="button" class="cat-series-chip" data-cat-series="sre" aria-pressed="true"><span style="color:var(--sig-sre)">▲</span>SRE 이상 · 예측</button>
+      <button type="button" class="cat-series-chip" data-cat-series="sec" aria-pressed="true"><span style="color:var(--sig-sec)">◆</span>잠재 보안 취약점</button>
+      <button type="button" class="cat-series-chip" data-cat-series="human" aria-pressed="true"><span style="color:var(--sig-human)">■</span>사람에게 알림</button>
+      <span class="cat-hud-pill" id="catScatterEngineBadge"><span class="cat-legend-dot" style="background:var(--sig-live)"></span>WebGL2</span>
+    </div>
+    <div class="cat-kind-legend" aria-label="세부 관측 이벤트 모양 및 색조 안내">
+      <span class="cat-kind-item"><span style="color:#0284c7" aria-hidden="true">❏</span>리소스 그룹</span>
+      <span class="cat-kind-item"><span style="color:#10b981" aria-hidden="true">⬡</span>컴퓨트</span>
+      <span class="cat-kind-item"><span style="color:#0d9488" aria-hidden="true">⬡</span>네트워크·스토리지</span>
+      <span class="cat-kind-item"><span style="color:#6366f1" aria-hidden="true">⬡</span>권한·보안</span>
+      <span class="cat-kind-item"><span style="color:#dc5a47" aria-hidden="true">▬</span>삭제 감지</span>
+      <span class="cat-kind-item"><span style="color:var(--sig-auto)" aria-hidden="true">●</span>실시간 관제 핑</span>
+    </div>
+    <div class="cat-webgl-stage is-compact" id="catScatterStage" role="region" aria-label="WebGL 실시간 관제 흐름 산점도">
+      <canvas class="cat-webgl-canvas" id="catScatterWebglCanvas" aria-label="실시간 위험도 산점도 및 예측 구간 WebGL 캔버스"></canvas>
+      <canvas class="cat-webgl-overlay" id="catScatterHudCanvas" aria-hidden="true"></canvas>
+      <div class="cat-webgl-hud-tr" aria-label="시간축 확대 및 이동 제어">
+        <span class="cat-hud-pill">Ctrl + 스크롤 확대 · 드래그 이동</span>
+        <span class="cat-hud-pill">1.0×</span>
+      </div>
+    </div>
+    <div class="cat-minimap-wrap" aria-label="전체 시간축 이벤트 밀도 미니맵">
+      <canvas class="cat-minimap-canvas" id="catScatterMinimapCanvas"></canvas>
+    </div>
+    <div class="cat-webgl-readout" id="catScatterReadout" role="status" aria-live="polite">
+      <span>표본 <strong id="catScatterCount">15분 · 168건</strong> · NOW 우측 점선 구간은 EWMA +5분 선행 예측 반경</span>
+      <span>시리즈 칩 또는 시간 범위 버튼을 눌러 즉시 재렌더링 확인</span>
+    </div>
+  </article>
+
+  <!-- 4 & 5. Blast Radius Hop Ring + Activity Density Heatmap -->
+  <div class="cat-split-2">
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">4. 시스템 구성도 · 변경 영향 반경 (Blast Radius Hop Ring)</h4>
+          <p class="cat-webgl-sub">실제 <code class="inline-code">/governance/blast-radius</code> 및 <code class="inline-code">/governance/architecture</code>의 동심원 1-Hop/2-Hop 파급 시뮬레이터입니다.</p>
+        </div>
+        <span class="cat-runtime-src">governance/panels/blast-radius.html</span>
+      </div>
+      <svg class="cat-blast-svg" id="catBlastSvg" viewBox="0 0 520 240" role="img" aria-label="변경 영향 반경 동심원 그래프">
+        <circle cx="260" cy="120" r="102" fill="none" stroke="var(--cs-hairline-strong)" stroke-dasharray="4 4"/>
+        <circle cx="260" cy="120" r="58" fill="none" stroke="var(--sig-sre)" stroke-opacity="0.55" stroke-dasharray="3 3"/>
+        <line x1="260" y1="120" x2="210" y2="82" stroke="var(--sig-sre)" stroke-width="1.6"/>
+        <line x1="260" y1="120" x2="314" y2="88" stroke="var(--sig-sre)" stroke-width="1.6"/>
+        <line x1="210" y1="82" x2="150" y2="112" stroke="var(--cs-hairline-strong)" stroke-width="1.2"/>
+        <line x1="314" y1="88" x2="368" y2="146" stroke="var(--cs-hairline-strong)" stroke-width="1.2"/>
+        <text x="260" y="28" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">2-Hop 간접 영향</text>
+        <text x="260" y="72" text-anchor="middle" fill="var(--sig-sre)" font-size="12">1-Hop 직접 영향</text>
+        <g class="cat-blast-node" tabindex="0" data-blast-name="pg-example-primary" data-blast-detail="중심 대상 (PostgreSQL) · 고위험(A3) 승인 필요 · 롤백 18초 검증됨">
+          <circle cx="260" cy="120" r="18" fill="var(--cs-card)" stroke="var(--sig-human)" stroke-width="2.2"/>
+          <text x="260" y="154" text-anchor="middle" fill="var(--cs-text)" font-size="12" font-weight="600">pg-example-primary</text>
+        </g>
+        <g class="cat-blast-node" tabindex="0" data-blast-name="orders-api (1-Hop)" data-blast-detail="1-Hop 직접 영향 · Container Workload · 무중단 재연결 2초">
+          <circle cx="210" cy="82" r="11" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2"/>
+          <text x="200" y="64" text-anchor="end" fill="var(--cs-text)" font-size="12">orders-api</text>
+        </g>
+        <g class="cat-blast-node" tabindex="0" data-blast-name="billing-api (1-Hop)" data-blast-detail="1-Hop 직접 영향 · 읽기 복제본 분리로 영향 최소화">
+          <circle cx="314" cy="88" r="11" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2"/>
+          <text x="328" y="84" text-anchor="start" fill="var(--cs-text)" font-size="12">billing-api</text>
+        </g>
+        <g class="cat-blast-node" tabindex="0" data-blast-name="edge-gw-01 (2-Hop)" data-blast-detail="2-Hop 간접 영향 · Application Gateway · 5xx 위험 낮음">
+          <circle cx="150" cy="112" r="9" fill="var(--cs-card)" stroke="var(--sig-live)" stroke-width="1.8"/>
+          <text x="136" y="116" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">edge-gw-01</text>
+        </g>
+        <g class="cat-blast-node" tabindex="0" data-blast-name="law-monitor (2-Hop)" data-blast-detail="2-Hop 간접 영향 · Azure Monitor · 독립 효과 검증 수집">
+          <circle cx="368" cy="146" r="9" fill="var(--cs-card)" stroke="var(--sig-live)" stroke-width="1.8"/>
+          <text x="382" y="150" text-anchor="start" fill="var(--cs-text-soft)" font-size="12">law-monitor</text>
+        </g>
+      </svg>
+      <div class="cat-webgl-readout" id="catBlastReadout" role="status" aria-live="polite">
+        <span>선택 대상: <strong>pg-example-primary</strong> · 중심 대상 (PostgreSQL) · 고위험(A3) 승인 필요</span>
+      </div>
+    </article>
+
+    <article class="cat-webgl-card">
+      <div class="cat-webgl-head">
+        <div class="cat-webgl-title-col">
+          <h4 class="cat-webgl-title">5. 운영 활동 밀도 히트맵 (Activity Density Heatmap)</h4>
+          <p class="cat-webgl-sub">실제 <code class="inline-code">/operations/live</code>의 일주일(30분)·하루(5분) 5단계 밀도 히트맵(<code class="inline-code">.heatmap-grid.ops-hm-gh</code>)입니다.</p>
+        </div>
+        <div class="seg-group" role="group" aria-label="히트맵 기간">
+          <button type="button" class="seg-btn is-active" data-cat-hm-mode="week" aria-pressed="true">일주일</button>
+          <button type="button" class="seg-btn" data-cat-hm-mode="day" aria-pressed="false">하루</button>
+        </div>
+      </div>
+      <div class="cat-hm-grid" id="catHmGrid" role="grid" aria-label="시간대별 운영 활동 밀도 히트맵"></div>
+      <div class="cat-webgl-readout" id="catHmReadout" role="status" aria-live="polite">
+        <span>구간 리드아웃: <strong>14:00 · 34건 (높음)</strong> · 주요 대상: aks-example-01</span>
+        <span class="cat-hm-legend" aria-label="히트맵 밀도 범례">
+          <span>적음</span>
+          <i class="cat-hm-cell" data-lv="0"></i>
+          <i class="cat-hm-cell" data-lv="1"></i>
+          <i class="cat-hm-cell" data-lv="2"></i>
+          <i class="cat-hm-cell" data-lv="3"></i>
+          <i class="cat-hm-cell" data-lv="4"></i>
+          <span>많음</span>
+        </span>
+      </div>
+    </article>
+  </div>
+</div>

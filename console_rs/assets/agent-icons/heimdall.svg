@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Heimdall (Observer)"><circle cx="12" cy="14.5" r="1.6"/><path d="M8.2 14.5a3.8 3.8 0 0 1 7.6 0"/><path d="M5.4 14.5a6.6 6.6 0 0 1 13.2 0"/><path d="M12 4.4v2.2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Heimdall (Observer)">
+  <defs>
+    <linearGradient id="ag-heimdall-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-heimdall-slate)">
+    <path d="M4.25 4.75Q5.25 15.5 12 20.25Q18.75 15.5 19.75 4.75"/>
+    <path d="M7.66 8.33A6.75 6.75 0 0 1 16.34 8.33"/>
+  </g>
+  <path d="M8.62 12.59A3.5 3.5 0 0 1 15.38 12.59" stroke="#1f7a72"/>
+</svg>

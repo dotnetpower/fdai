@@ -49,7 +49,7 @@
               <span class="ops-mono ops-muted" id="opsLivePulseFeed" hidden></span>
             </div>
             <div class="toolbar-inline">
-              <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint">/api/v4/operations/live</span>
+              <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v4/operations/live</span>
               <button type="button" class="cs-btn cs-btn-sm" id="opsLiveRetryBtn" data-no-float-open="true" hidden>다시 시도</button>
               <button type="button" class="cs-btn cs-btn-sm" id="opsTrySampleBtn" data-no-float-open="true" hidden>Sample 체험</button>
             </div>
@@ -228,8 +228,8 @@
                 </div>
               </div>
               <div class="table-wrap">
-                <table class="cs-table">
-                  <thead><tr><th>앵커 ID · 작업</th><th>관측 범위 · 원점</th><th>상태</th><th>만료 예정</th><th>결과 다이제스트</th><th>상세</th></tr></thead>
+                <table class="cs-table" id="contTable" data-sortable>
+                  <thead><tr><th data-sort-key="id">앵커 ID · 작업</th><th data-sort-key="scope">관측 범위 · 원점</th><th data-sort-key="state">상태</th><th data-sort-key="expires">만료 예정</th><th data-sort-key="digest">결과 다이제스트</th><th>상세</th></tr></thead>
                   <tbody id="contTableBody"></tbody>
                 </table>
               </div>
@@ -287,6 +287,7 @@
 
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>
+/* @include: operations/scripts/00-i18n-operations.js */
 /* @include: operations/scripts/01-toast-timer.js */
 /* @include: operations/scripts/02-mk-copy-link-btn.js */
 /* @include: operations/scripts/03-incidents.js */
@@ -300,37 +301,187 @@
   <script>
   (() => {
     let changePanelsLoaded = false;
+    let chgLoadSeq = 0;
+    let chgAbortCtrl = null;
+    const chgEl = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    };
+    const chgT = (ko, en) =>
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko, en) : ko;
+    const renderChgNoticeCard = (host, titleKo, titleEn, descKo, descEn) => {
+      if (!host) return;
+      const card = chgEl("div", "insp-card");
+      card.appendChild(chgEl("div", "insp-title", chgT(titleKo, titleEn)));
+      card.appendChild(chgEl("p", "card-sub", chgT(descKo, descEn)));
+      host.replaceChildren(card);
+    };
+    const renderChgRequestsList = (host, items, measured) => {
+      if (!host) return;
+      if (!measured) {
+        renderChgNoticeCard(
+          host,
+          "라이브 데이터 연결 상태",
+          "Live data connection status",
+          "운영 변경 요청 원장 연결 시 실제 변경 요청이 자동 표시됩니다. 미수집 상태는 0으로 위조하지 않고 미측정 대기를 유지합니다.",
+          "Real change requests appear automatically once connected to the change ledger. Uncollected state stays not-measured and never fabricates 0."
+        );
+        return;
+      }
+      if (!Array.isArray(items) || items.length === 0) {
+        renderChgNoticeCard(
+          host,
+          "등록된 변경 요청 없음 (0건)",
+          "No registered change requests (0)",
+          "변경 요청 원장이 정상 연결되었으며 현재 등록된 변경 요청이 없습니다. 우측 버튼으로 5대 게이트 사전 검증(Dry-Run)을 미리 확인할 수 있습니다.",
+          "Change ledger is connected and currently has 0 registered change requests. Use the button above to preview 5-gate Dry-Run evaluation."
+        );
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      items.slice(0, 25).forEach((it) => {
+        const card = chgEl("div", "insp-card");
+        const head = chgEl("div", "ops-tile-head");
+        head.appendChild(chgEl("strong", "ops-mono", `${it.change_id || "—"} · ${it.summary || it.target_scope || ""}`));
+        const badge = chgEl("span", `cs-badge tone-${it.state === "rolled_back" ? "sec" : it.state === "pending_approval" ? "human" : "live"}`);
+        badge.appendChild(chgEl("span", "cs-dot"));
+        badge.appendChild(document.createTextNode(`${it.state || "—"} · ${it.risk_tier || "—"}`));
+        head.appendChild(badge);
+        card.appendChild(head);
+        card.appendChild(
+          chgEl(
+            "p",
+            "card-sub",
+            `${it.change_model || "normal"} · ${it.promotion_mode || "shadow"} · ${it.target_scope || "—"} · ${it.requested_by || "—"}`
+          )
+        );
+        frag.appendChild(card);
+      });
+      host.replaceChildren(frag);
+    };
+    const renderChgCalendarWindows = (host, windows, measured) => {
+      if (!host) return;
+      if (!measured) {
+        renderChgNoticeCard(
+          host,
+          "변경 허용 창 상태",
+          "Change window status",
+          "변경 캘린더 데이터가 수집되면 유지보수·동결·차단 창 목록이 자동으로 표시됩니다.",
+          "Maintenance, freeze, and blackout windows appear automatically once change calendar data is collected."
+        );
+        return;
+      }
+      if (!Array.isArray(windows) || windows.length === 0) {
+        renderChgNoticeCard(
+          host,
+          "등록된 변경 창 없음 (0건)",
+          "No registered change windows (0)",
+          "변경 캘린더 원장이 연결되었으며 현재 활성 유지보수·동결·차단 창이 없습니다.",
+          "Change calendar ledger is connected and no maintenance, freeze, or blackout windows are currently registered."
+        );
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      windows.slice(0, 25).forEach((w) => {
+        const card = chgEl("div", "insp-card");
+        const head = chgEl("div", "ops-tile-head");
+        head.appendChild(chgEl("strong", "", `${w.title || w.window_id || "—"}`));
+        const tone = w.window_kind === "blackout" ? "sec" : w.window_kind === "freeze" ? "sre" : "live";
+        const badge = chgEl("span", `cs-badge tone-${tone}`);
+        badge.appendChild(chgEl("span", "cs-dot"));
+        badge.appendChild(document.createTextNode(`${w.window_kind || "window"}${w.active ? "" : " (inactive)"}`));
+        head.appendChild(badge);
+        card.appendChild(head);
+        card.appendChild(chgEl("p", "card-sub ops-mono", `${w.scope_pattern || "*"} · ${w.start_utc || "—"} → ${w.end_utc || "—"} (${w.timezone || "UTC"})`));
+        frag.appendChild(card);
+      });
+      host.replaceChildren(frag);
+    };
+    const renderChgUnauthorized = (host, badgeEl, items, measured) => {
+      if (!host) return;
+      const statusRow = chgEl("div", "insp-kv");
+      statusRow.appendChild(chgEl("span", "", chgT("탐지 상태", "Detection status")));
+      if (badgeEl) {
+        badgeEl.className = `cs-badge tone-${measured ? (Array.isArray(items) && items.length > 0 ? "sec" : "live") : "neutral"}`;
+        badgeEl.textContent = measured
+          ? chgT(`탐지 ${Array.isArray(items) ? items.length : 0}건`, `${Array.isArray(items) ? items.length : 0} detected`)
+          : chgT("미측정 대기", "Awaiting measurement");
+        statusRow.appendChild(badgeEl);
+      }
+      const nodes = [statusRow];
+      if (measured && Array.isArray(items) && items.length > 0) {
+        items.slice(0, 10).forEach((u) => {
+          const card = chgEl("div", "insp-card");
+          card.appendChild(chgEl("strong", "ops-mono", `${u.finding_id || "—"} · ${u.severity || "—"}`));
+          card.appendChild(chgEl("p", "card-sub", `${u.resource_id || "—"} · ${u.actor_principal || "—"} (${u.source_feed || "—"})`));
+          nodes.push(card);
+        });
+      }
+      host.replaceChildren(...nodes);
+    };
     async function loadChangePanels() {
       if (changePanelsLoaded) return;
       const visible = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
       const pid = visible ? visible.getAttribute("data-panel-id") : "";
       if (pid !== "change-requests" && pid !== "change-calendar") return;
       changePanelsLoaded = true;
+      if (chgAbortCtrl) {
+        try { chgAbortCtrl.abort(); } catch (_e) {}
+      }
+      chgAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      const myChgSeq = ++chgLoadSeq;
       const reqBadge = document.getElementById("chgReqStatusBadge");
       const calBadge = document.getElementById("chgCalStatusBadge");
       const unauthBadge = document.getElementById("chgUnauthBadge");
+      const reqBody = document.getElementById("chgReqListBody");
+      const calBody = document.getElementById("chgCalWindowsBody");
+      const unauthBody = document.getElementById("chgUnauthBody");
+      if (window.fdaiV4DataMode?.get?.() === "sample") {
+        if (reqBadge) { reqBadge.className = "cs-badge tone-human"; reqBadge.textContent = chgT("Sample 모드", "Sample Mode"); }
+        if (calBadge) { calBadge.className = "cs-badge tone-human"; calBadge.textContent = chgT("Sample 모드", "Sample Mode"); }
+        renderChgNoticeCard(reqBody, "Sample 모드 격리", "Sample mode isolation", "Sample 모드에서는 실DB 변경 요청을 조회하지 않습니다. 우측 버튼으로 Dry-Run 예시 판정을 확인할 수 있습니다.", "Live change requests are not queried in Sample mode. Use the Dry-Run preview button above.");
+        renderChgNoticeCard(calBody, "Sample 모드 격리", "Sample mode isolation", "Sample 모드에서는 실DB 변경 캘린더를 조회하지 않습니다. Live 모드로 전환하면 실제 변경 창이 표시됩니다.", "Live change calendar is not queried in Sample mode. Switch to Live mode to view real windows.");
+        renderChgUnauthorized(unauthBody, unauthBadge, [], false);
+        return;
+      }
       try {
+        const fetchOpts = { headers: { Accept: "application/json" }, signal: chgAbortCtrl ? chgAbortCtrl.signal : undefined };
         const [reqRes, calRes, unauthRes] = await Promise.all([
-          fetch("/api/v4/changes/requests", { headers: { Accept: "application/json" } }),
-          fetch("/api/v4/changes/calendar", { headers: { Accept: "application/json" } }),
-          fetch("/api/v4/changes/unauthorized", { headers: { Accept: "application/json" } }),
+          fetch("/api/v4/changes/requests", fetchOpts),
+          fetch("/api/v4/changes/calendar", fetchOpts),
+          fetch("/api/v4/changes/unauthorized", fetchOpts),
         ]);
-        if (reqRes.ok && reqBadge) {
+        if (myChgSeq !== chgLoadSeq || window.fdaiV4DataMode?.get?.() === "sample") return;
+        if (reqRes.ok) {
           const data = await reqRes.json();
-          const st = String(data.measurement_status || "not_measured");
-          reqBadge.textContent = st === "measured" ? `실측 ${data.count ?? 0}건` : "미측정 대기";
+          if (myChgSeq !== chgLoadSeq) return;
+          const measured = String(data.measurement_status || "not_measured") === "measured";
+          if (reqBadge) {
+            reqBadge.className = `cs-badge tone-${measured ? "live" : "neutral"}`;
+            reqBadge.textContent = measured ? chgT(`실측 ${data.count ?? 0}건`, `Measured ${data.count ?? 0}`) : chgT("미측정 대기", "Awaiting measurement");
+          }
+          renderChgRequestsList(reqBody, data.items, measured);
         }
-        if (calRes.ok && calBadge) {
+        if (calRes.ok) {
           const data = await calRes.json();
-          const st = String(data.measurement_status || "not_measured");
-          calBadge.textContent = st === "measured" ? `동결 창 ${data.freeze_count ?? 0}건` : "미측정 대기";
+          if (myChgSeq !== chgLoadSeq) return;
+          const measured = String(data.measurement_status || "not_measured") === "measured";
+          if (calBadge) {
+            calBadge.className = `cs-badge tone-${measured ? "live" : "neutral"}`;
+            calBadge.textContent = measured ? chgT(`동결 창 ${data.freeze_count ?? 0}건`, `${data.freeze_count ?? 0} freeze window(s)`) : chgT("미측정 대기", "Awaiting measurement");
+          }
+          renderChgCalendarWindows(calBody, data.windows, measured);
         }
-        if (unauthRes.ok && unauthBadge) {
+        if (unauthRes.ok) {
           const data = await unauthRes.json();
-          const st = String(data.measurement_status || "not_measured");
-          unauthBadge.textContent = st === "measured" ? `탐지 ${data.count ?? 0}건` : "미측정 대기";
+          if (myChgSeq !== chgLoadSeq) return;
+          const measured = String(data.measurement_status || "not_measured") === "measured";
+          renderChgUnauthorized(unauthBody, unauthBadge, data.items, measured);
         }
-      } catch (_err) {
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
         changePanelsLoaded = false;
       }
     }
@@ -342,9 +493,10 @@
       box.hidden = false;
       const content = String(text ?? "");
       const host = currentPre.closest(".cs-code-block") || currentPre;
+      const blockTitle = window.fdaiV4I18n?.t("Dry-Run 사전 검증 결과", "Dry-Run Pre-Flight Result") || "Dry-Run 사전 검증 결과";
       if (window.fdaiCodeHighlight?.createBlock) {
         const block = window.fdaiCodeHighlight.createBlock(content, lang, {
-          title: "Dry-Run 사전 검증 결과",
+          title: blockTitle,
           maxHeight: "280px",
         });
         const innerPre = block.querySelector("pre");
@@ -370,15 +522,26 @@
     }
 
     const dryRunBtn = document.getElementById("chgDryRunBtn");
+    function syncDryRunBtnLocale() {
+      if (!dryRunBtn || dryRunBtn.disabled) return;
+      const t = (ko, en) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko, en) : ko);
+      dryRunBtn.textContent = t("예시 입력으로 5대 게이트 사전 검증", "Run 5-Gate Dry-Run with Sample Input");
+      dryRunBtn.setAttribute("data-ut-title", t("조회 전용 예시 사전 검증", "Read-only sample pre-flight check"));
+      dryRunBtn.setAttribute(
+        "data-ut-body",
+        t(
+          "예시 입력으로 게이트 판정을 확인합니다. 실제 승인·배포·리소스 변경을 수행하지 않으며 운영 승인 근거로 사용하지 않습니다.",
+          "Evaluates gate verdicts with sample input. Performs no approval, deployment, or resource change and is not operational approval evidence."
+        )
+      );
+    }
     if (dryRunBtn) {
-      dryRunBtn.textContent = "예시 입력으로 5대 게이트 사전 검증";
-      dryRunBtn.setAttribute("data-ut-title", "조회 전용 예시 사전 검증");
-      dryRunBtn.setAttribute("data-ut-body", "예시 입력으로 게이트 판정을 확인합니다. 실제 승인·배포·리소스 변경을 수행하지 않으며 운영 승인 근거로 사용하지 않습니다.");
+      syncDryRunBtnLocale();
       dryRunBtn.addEventListener("click", async () => {
         if (dryRunBtn.disabled) return;
-        const previousLabel = dryRunBtn.textContent;
+        const t = (ko, en) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko, en) : ko);
         dryRunBtn.disabled = true;
-        dryRunBtn.textContent = "예시 사전 검증 중...";
+        dryRunBtn.textContent = t("예시 사전 검증 중...", "Running sample dry-run...");
         try {
           const res = await fetch("/api/v4/changes/evaluate", {
             method: "POST",
@@ -434,16 +597,28 @@
             "json",
           );
         } catch (_err) {
-          renderChgDryRunResult("Dry-run evaluation unavailable (not_measured)", "text");
+          renderChgDryRunResult(
+            t("사전 검증 평가를 사용할 수 없습니다 (미측정)", "Dry-run evaluation unavailable (not_measured)"),
+            "text",
+          );
         } finally {
           dryRunBtn.disabled = false;
-          dryRunBtn.textContent = previousLabel;
+          syncDryRunBtnLocale();
         }
       });
     }
     loadChangePanels();
     window.addEventListener("fdai:panelchange", loadChangePanels);
     window.addEventListener("hashchange", loadChangePanels);
+    window.addEventListener("fdai:data-mode-change", () => {
+      changePanelsLoaded = false;
+      loadChangePanels();
+    });
+    window.addEventListener("fdai:locale-change", () => {
+      syncDryRunBtnLocale();
+      changePanelsLoaded = false;
+      loadChangePanels();
+    });
   })();
   </script>
   <script>

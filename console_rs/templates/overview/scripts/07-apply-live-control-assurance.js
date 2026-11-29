@@ -22,7 +22,7 @@
 
         const shPct = typeof mat.shadow_share === "number" ? (mat.shadow_share * 100) : null;
         const enPct = typeof mat.enforce_share === "number" ? (mat.enforce_share * 100) : null;
-        const mDesc = sec.querySelector('section[aria-label*="성숙도"] .card-desc');
+        const mDesc = sec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
         if (mDesc) {
           mDesc.textContent = shPct !== null
             ? `관찰 모드 ${shPct.toFixed(1)}% · 실행 모드 ${(enPct || 0).toFixed(1)}% (감사 기록 ${fmtNum(mat.total_events)}건 기준)`
@@ -690,8 +690,8 @@
         if (outTab) outTab.textContent = `청구 검증 성과 (${fmtNum(sum.completed_runs)})`;
 
         // Update Surface 1 lower section headings & cards (zero sample cards even when empty)
-        const candTitle = sec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
-        const candDesc = sec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
+        const candTitle = sec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
+        const candDesc = sec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
         if (candTitle) candTitle.textContent = collectorUp ? "비용 분석 영수증 및 관측 스코프 (실측)" : "비용 분석 실행 영수증 · 관측 리소스 스코프";
         if (candDesc) candDesc.textContent = "비용 분석 실행 원장과 온톨로지 리소스 원장의 실측 기록입니다.";
 
@@ -956,8 +956,8 @@
         const outMetrics = sec.querySelectorAll('[data-cost-pane="outcomes"] .ov-fin-metric strong');
         if (outMetrics.length >= 4) {
           outMetrics[0].textContent = collectorUp ? `${fmtNum(sum.completed_runs)}건` : "미수집";
-          outMetrics[1].textContent = collectorUp ? `${fmtNum(sum.slo_regressions)}` : "미측정";
-          outMetrics[2].textContent = collectorUp ? `${fmtNum(sum.rollbacks)}` : "미측정";
+          outMetrics[1].textContent = collectorUp && typeof sum.slo_regressions === "number" ? `${fmtNum(sum.slo_regressions)}` : "미측정";
+          outMetrics[2].textContent = collectorUp && typeof sum.rollbacks === "number" ? `${fmtNum(sum.rollbacks)}` : "미측정";
           outMetrics[3].textContent = `${fmtNum(sum.disabled_runs)}회 비활성 실행`;
         }
         applyDeepLinkSelection("cost-governance", { fromHydration: true });

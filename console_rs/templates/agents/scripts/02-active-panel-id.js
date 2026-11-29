@@ -229,10 +229,15 @@
       agentDetailAbortCtrl = ctrl;
       const mySeq = ++agentDetailReqSeq;
       const myHydrate = liveHydrateSeq;
-      const res = await live.fetchJson(
-        `/api/v4/agents/pantheon/${encodeURIComponent(a.id)}`,
-        ctrl ? { signal: ctrl.signal } : undefined
-      );
+      let res;
+      try {
+        res = await live.fetchJson(
+          `/api/v4/agents/pantheon/${encodeURIComponent(a.id)}`,
+          ctrl ? { signal: ctrl.signal } : undefined
+        );
+      } catch (_err) {
+        return;
+      }
       if ((ctrl && ctrl.signal.aborted) || mySeq !== agentDetailReqSeq || myHydrate !== liveHydrateSeq || !isLiveModeNow()) return;
       if (!res.ok || !res.data) return;
       const ms = res.data.measurement_status || res.data.measurement_state;
@@ -594,6 +599,7 @@
       }
 
       bd.hidden = false;
+      applyDomainI18nSync(bd);
       document.getElementById("fdaiDrawerClose")?.focus();
     }
 
@@ -622,6 +628,20 @@
       return "var(--cs-text-soft)";
     }
 
+    function i18nText(koText) {
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
+        return window.fdaiV4I18n.t(koText);
+      }
+      return String(koText ?? "");
+    }
+
+    function applyDomainI18nSync(rootEl) {
+      if (!rootEl) return;
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn() && typeof window.fdaiV4I18n.apply === "function") {
+        window.fdaiV4I18n.apply("en", rootEl);
+      }
+    }
+
     function showLocalToast(msg) {
       let el = document.getElementById("fdaiToast");
       if (!el) {
@@ -632,7 +652,7 @@
         el.setAttribute("aria-live", "polite");
         document.body.appendChild(el);
       }
-      el.textContent = msg;
+      el.textContent = i18nText(msg);
       el.hidden = false;
       window.clearTimeout(window.__agToastTimer);
       window.__agToastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
@@ -641,7 +661,7 @@
     function flashButtonFeedback(btn, okText = "복사됨 ✓", durationMs = 1800) {
       if (!(btn instanceof HTMLElement)) return;
       if (!btn.__fbOriginalChildren) btn.__fbOriginalChildren = Array.from(btn.childNodes);
-      btn.textContent = okText;
+      btn.textContent = i18nText(okText);
       btn.classList.add("is-feedback-ok");
       if (btn.__fbTimer) window.clearTimeout(btn.__fbTimer);
       btn.__fbTimer = window.setTimeout(() => {
@@ -653,8 +673,14 @@
     }
 
     function exportCsvSafe(filename, headers, rows) {
+      const translateCell = (val) => {
+        if (typeof val === "string" && window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
+          return window.fdaiV4I18n.t(val);
+        }
+        return val;
+      };
       const escCell = (val) => {
-        let s = String(val ?? "").replace(/\r?\n/g, " ");
+        let s = String(translateCell(val) ?? "").replace(/\r?\n/g, " ");
         if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
         return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
@@ -695,7 +721,8 @@
     }
 
     function askInChat(promptText) {
-      if (typeof window.fdaiOpenChatWithPrompt !== "function" || window.fdaiOpenChatWithPrompt(promptText) === false) {
+      const localizedPrompt = i18nText(promptText);
+      if (typeof window.fdaiOpenChatWithPrompt !== "function" || window.fdaiOpenChatWithPrompt(localizedPrompt) === false) {
         showLocalToast("채팅 입력창을 열 수 없습니다. 콘솔의 채팅 연결 상태를 확인하세요.");
         return false;
       }
@@ -758,6 +785,7 @@
         if (head) insp.replaceChildren(head, body);
         else insp.replaceChildren(body);
       }
+      applyDomainI18nSync(insp);
       return body;
     }
 

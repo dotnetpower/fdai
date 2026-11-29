@@ -11,6 +11,52 @@ use tokio::sync::{RwLock, Semaphore};
 const MAX_CONCURRENT_PG_QUERIES: usize = 16;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
 
+const STATEMENT_TIMEOUT_MS: u64 = 8_000;
+
+/// Rejects multi-statement SQL injections and non-read-only leading statements before
+/// dispatching to `BEGIN TRANSACTION READ ONLY`. Allows a single trailing semicolon and
+/// ignores semicolons inside single-quoted SQL literals.
+pub fn reject_unsafe_readonly_sql(sql: &str) -> Result<&str, String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err(String::from("empty_readonly_sql"));
+    }
+    let body = trimmed.strip_suffix(';').unwrap_or(trimmed).trim();
+    let bytes = body.as_bytes();
+    let mut in_single_quote = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single_quote {
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_single_quote = false;
+            }
+        } else if b == b'\'' {
+            in_single_quote = true;
+        } else if b == b';' {
+            return Err(String::from("unsafe_multi_statement_readonly_sql"));
+        }
+        i += 1;
+    }
+    if in_single_quote {
+        return Err(String::from("unterminated_sql_literal"));
+    }
+    let first_word = body
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('(')
+        .to_ascii_uppercase();
+    if !matches!(first_word.as_str(), "SELECT" | "WITH" | "VALUES" | "SHOW") {
+        return Err(String::from("unsafe_non_readonly_sql"));
+    }
+    Ok(body)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DbHealthSnapshot {
     pub configured: bool,
@@ -142,6 +188,7 @@ impl DbHandle {
     }
 
     pub async fn query_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
+        let safe_sql = reject_unsafe_readonly_sql(sql)?;
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
@@ -150,7 +197,9 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let guarded = format!("BEGIN TRANSACTION READ ONLY; {sql}; COMMIT;");
+        let guarded = format!(
+            "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'; {safe_sql}; COMMIT;"
+        );
         let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
         let ts = now_epoch_s();
         match run {
@@ -179,6 +228,7 @@ impl DbHandle {
     }
 
     pub async fn query_single_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
+        let safe_sql = reject_unsafe_readonly_sql(sql)?;
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
@@ -187,7 +237,10 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql)).await;
+        let guarded = format!(
+            "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'; {safe_sql}; COMMIT;"
+        );
+        let run = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
         let ts = now_epoch_s();
         match run {
             Ok(Ok(res)) => {
@@ -335,4 +388,20 @@ pub fn quote_like_contains(raw: &str) -> String {
     }
     escaped.push('%');
     pg_quote_literal(&escaped)
+}
+
+#[cfg(test)]
+mod db_guard_tests {
+    use super::*;
+
+    #[test]
+    fn reject_unsafe_readonly_sql_allows_select_and_blocks_mutations() {
+        assert!(reject_unsafe_readonly_sql("SELECT count(*) FROM state_kv").is_ok());
+        assert!(reject_unsafe_readonly_sql("WITH x AS (SELECT 1) SELECT * FROM x;").is_ok());
+        assert!(reject_unsafe_readonly_sql("SELECT ';' FROM state_kv WHERE key = 'a;b'").is_ok());
+        assert!(reject_unsafe_readonly_sql("SELECT 1; DROP TABLE state_kv").is_err());
+        assert!(reject_unsafe_readonly_sql("DELETE FROM state_kv").is_err());
+        assert!(reject_unsafe_readonly_sql("UPDATE state_kv SET value = '{}'").is_err());
+        assert!(reject_unsafe_readonly_sql("   ").is_err());
+    }
 }

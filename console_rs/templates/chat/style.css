@@ -78,7 +78,7 @@
 
     /* Left Session Rail — calm secondary surface */
     .cd-left-rail {
-      border-right: 1px solid var(--cs-hairline-soft);
+      border-right: 1px solid var(--cs-edge);
       background: var(--cs-bg);
       display: flex;
       flex-direction: column;
@@ -131,10 +131,10 @@
 
     .cd-filter-pill {
       appearance: none;
-      border: 1px solid var(--cs-hairline-soft);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-bg);
       color: var(--cs-text-soft);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-sm);
       padding: 4px 2px;
       font-size: 12px;
       font-weight: 600;
@@ -149,7 +149,7 @@
     }
 
     .cd-filter-pill:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -165,17 +165,18 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       scrollbar-gutter: stable;
-      padding: 8px;
+      padding: 6px 8px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 1px;
     }
 
     .cd-session-row {
       display: flex;
       align-items: center;
       gap: 4px;
-      border: 1px solid transparent;
+      border: 0;
+      border-bottom: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius-sm);
       background: transparent;
       content-visibility: auto;
@@ -183,13 +184,17 @@
       transition: background-color 120ms ease, border-color 120ms ease;
     }
 
+    .cd-session-row:last-child {
+      border-bottom: 0;
+    }
+
     .cd-session-row:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
     }
 
     .cd-session-row.is-active {
       background: var(--cs-shade);
-      border-color: var(--cs-hairline);
+      border-bottom-color: var(--cs-edge);
     }
 
     .cd-session-btn {
@@ -226,6 +231,7 @@
     }
 
     .cd-session-del,
+    .cd-session-rename,
     .cd-session-pin {
       flex: 0 0 auto;
       appearance: none;
@@ -234,7 +240,7 @@
       color: var(--cs-text-soft);
       width: 24px;
       height: 24px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       cursor: pointer;
       font-size: 13px;
       line-height: 1;
@@ -257,18 +263,22 @@
 
     .cd-session-row:hover .cd-session-del,
     .cd-session-row:focus-within .cd-session-del,
+    .cd-session-row:hover .cd-session-rename,
+    .cd-session-row:focus-within .cd-session-rename,
     .cd-session-row:hover .cd-session-pin,
     .cd-session-row:focus-within .cd-session-pin {
       opacity: 1;
     }
 
     .cd-session-del:hover,
+    .cd-session-rename:hover,
     .cd-session-pin:hover {
       background: var(--cs-card);
       color: var(--cs-text);
     }
 
     .cd-session-del:active,
+    .cd-session-rename:active,
     .cd-session-pin:active {
       transform: scale(0.94);
     }
@@ -279,6 +289,7 @@
       justify-content: space-between;
       gap: 6px;
       padding: 4px 8px;
+      border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-shade);
       font-size: 12px;
@@ -306,7 +317,7 @@
       font-weight: 600;
       cursor: pointer;
       padding: 2px 4px;
-      border-radius: 4px;
+      border-radius: var(--cs-radius-sm);
       white-space: nowrap;
       flex: 0 0 auto;
     }
@@ -317,7 +328,7 @@
 
     /* R041: Unified tactile hover / active / keyboard focus-visible states */
     .cd-filter-pill:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -332,6 +343,7 @@
     .cd-filter-pill:focus-visible,
     .cd-session-btn:focus-visible,
     .cd-session-del:focus-visible,
+    .cd-session-rename:focus-visible,
     .cd-session-pin:focus-visible,
     .cd-starter-card:focus-visible,
     .cd-insp-item-btn:focus-visible,
@@ -385,8 +397,8 @@
       gap: 6px;
       max-width: 100%;
       padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-card);
       color: var(--cs-text);
       font-size: 12px;
@@ -410,13 +422,13 @@
       line-height: 1;
       cursor: pointer;
       padding: 0 2px;
-      border-radius: 4px;
+      border-radius: var(--cs-radius-sm);
       flex: 0 0 auto;
     }
 
     .cd-queue-item-remove:hover {
       color: var(--cs-text);
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
     }
 
     .cd-char-counter {
@@ -448,13 +460,13 @@
       transform: translateX(-50%);
       z-index: 26;
       padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-card);
       color: var(--cs-text);
       font-size: 12px;
       font-weight: 500;
-      box-shadow: var(--cs-shadow-popover);
+      box-shadow: var(--cs-card-lift);
       white-space: normal;
       overflow-wrap: anywhere;
       max-width: min(92%, 420px);
@@ -497,7 +509,7 @@
     }
 
     .cd-session-more-btn:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -552,9 +564,10 @@
     .cd-undo-bar {
       margin: 6px 8px 0;
       padding: 7px 10px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
+      box-shadow: var(--cs-ctl-shadow);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -580,10 +593,11 @@
     .cd-undo-btn {
       flex: 0 0 auto;
       appearance: none;
-      border: 1px solid var(--cs-hairline);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       color: var(--cs-text);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
+      box-shadow: var(--cs-ctl-shadow);
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 600;
@@ -592,11 +606,11 @@
     }
 
     .cd-undo-btn:hover {
-      background: var(--cs-bg);
+      background: var(--cs-hover-tint);
     }
 
     .cd-rail-foot {
-      border-top: 1px solid var(--cs-hairline-soft);
+      border-top: 1px solid var(--cs-edge);
       padding: 10px 12px;
       font-size: 12px;
       color: var(--cs-text-soft);
@@ -640,8 +654,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 8px 16px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      padding: 8px clamp(18px, 2.2vw, 28px);
+      border-bottom: 1px solid var(--cs-edge);
       background: var(--cs-card);
     }
 
@@ -687,7 +701,7 @@
       border: 1px solid transparent;
       background: transparent;
       color: var(--cs-text-soft);
-      border-radius: 8px;
+      border-radius: var(--cs-radius-sm);
       height: 30px;
       padding: 0 8px;
       font-size: 12px;
@@ -707,14 +721,14 @@
     }
 
     .cd-icon-toggle:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
     .cd-icon-toggle[aria-pressed="true"] {
       background: var(--cs-shade);
       color: var(--cs-text);
-      border-color: var(--cs-hairline-soft);
+      border-color: var(--cs-edge);
     }
 
     .cd-icon-toggle.is-icon-only {
@@ -724,9 +738,10 @@
     }
 
     .cd-scope-pill {
-      border-color: var(--cs-hairline-soft);
+      border-color: var(--cs-edge);
       background: var(--cs-bg);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-sm);
+      box-shadow: var(--cs-ctl-shadow);
       padding: 0 10px;
       font-size: 12px;
       max-width: 184px;
@@ -747,7 +762,8 @@
       overflow-x: hidden;
       overscroll-behavior: contain;
       scrollbar-gutter: stable;
-      padding: 24px 24px 18px;
+      box-sizing: border-box;
+      padding: 28px clamp(52px, 6.5vw, 96px) 22px;
       scroll-behavior: smooth;
     }
 
@@ -755,6 +771,8 @@
       width: 100%;
       max-width: min(740px, 74ch);
       margin: 0 auto;
+      box-sizing: border-box;
+      padding-inline: clamp(8px, 1vw, 16px);
       display: flex;
       flex-direction: column;
       gap: 18px;
@@ -782,21 +800,21 @@
       transform: translateX(-50%);
       z-index: 18;
       appearance: none;
-      border: 1px solid var(--cs-hairline);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-card);
       color: var(--cs-text);
-      border-radius: 999px;
+      border-radius: var(--cs-radius);
       padding: 5px 12px;
       font-size: 12px;
       font-weight: 600;
-      box-shadow: var(--cs-shadow-composer);
+      box-shadow: var(--cs-card-lift);
       cursor: pointer;
       white-space: nowrap;
       transition: background-color 120ms ease, transform 120ms ease;
     }
 
     .cd-scroll-bottom-btn:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       transform: translateX(-50%) translateY(-1px);
     }
 
@@ -807,6 +825,11 @@
     .cd-turns-list .chat-turn-user {
       min-width: 0;
       max-width: 100%;
+    }
+
+    .cd-turns-list .chat-turn-user .chat-bubble-user {
+      background: var(--cs-shade);
+      border-radius: var(--cs-radius);
     }
 
     .cd-turns-list .chat-turn-agent + .chat-turn-user {
@@ -868,9 +891,9 @@
       font-size: 12.5px;
       line-height: 1.4;
       padding: 1px 6px;
-      border-radius: 5px;
+      border-radius: var(--cs-radius-badge);
       background: var(--cs-shade);
-      border: 1px solid var(--cs-hairline-soft);
+      border: 1px solid var(--cs-edge);
       color: var(--cs-text);
       overflow-wrap: anywhere;
       word-break: normal;
@@ -886,8 +909,8 @@
       height: 20px;
       padding: 0 6px;
       margin: 0 2px;
-      border-radius: 999px;
-      border: 1px solid var(--ed-line, var(--cs-hairline));
+      border-radius: var(--cs-radius-badge);
+      border: 1px solid var(--ed-line, var(--cs-edge));
       background: var(--ed-wash, var(--cs-shade));
       color: var(--ed-ink-2, var(--cs-text));
       font-family: var(--cs-font-mono);
@@ -910,8 +933,8 @@
     .cd-stage .chat-code-block {
       max-width: 100%;
       min-width: 0;
-      border: 1px solid var(--ed-line, var(--cs-hairline-soft));
-      border-radius: 10px;
+      border: 1px solid var(--ed-line, var(--cs-edge));
+      border-radius: var(--cs-radius);
       background: var(--cs-bg);
       overflow: hidden;
       margin: 6px 0;
@@ -923,7 +946,7 @@
       justify-content: space-between;
       gap: 8px;
       padding: 5px 8px 5px 10px;
-      border-bottom: 1px solid var(--ed-line, var(--cs-hairline-soft));
+      border-bottom: 1px solid var(--ed-line, var(--cs-edge));
       background: var(--ed-wash, var(--cs-shade));
       font-size: 12px;
       color: var(--ed-ink-2, var(--cs-text-soft));
@@ -943,8 +966,8 @@
     .cd-stage .chat-md-table-wrap {
       max-width: 100%;
       overflow-x: auto;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: 10px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       margin: 6px 0;
       background: var(--cs-card);
     }
@@ -962,14 +985,14 @@
       padding: 8px 10px;
       background: var(--cs-shade);
       color: var(--cs-text-soft);
-      border-bottom: 1px solid var(--cs-hairline);
+      border-bottom: 1px solid var(--cs-edge);
       white-space: nowrap;
     }
 
     .cd-stage .chat-md-table td {
       font-size: 12.5px;
       padding: 8px 10px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-edge);
       color: var(--cs-text);
       overflow-wrap: anywhere;
       word-break: normal;
@@ -981,7 +1004,7 @@
     }
 
     .cd-stage .chat-md-table tbody tr:hover td {
-      background: color-mix(in srgb, var(--cs-shade) 55%, transparent);
+      background: var(--cs-hover-tint);
     }
 
     .cd-stage .chat-md-table td:last-child {
@@ -994,7 +1017,7 @@
       justify-content: space-between;
       gap: 8px;
       padding: 6px 10px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       font-size: 12px;
       color: var(--cs-text-soft);
@@ -1017,9 +1040,10 @@
       font-size: 12px;
       line-height: 1.3;
       padding: 3px 8px;
-      border-radius: 6px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-card);
+      box-shadow: var(--cs-ctl-shadow);
       color: var(--cs-text-soft);
       cursor: pointer;
     }
@@ -1027,7 +1051,7 @@
     .cd-table-tool-btn:hover,
     .cd-trace-export-btn:hover {
       color: var(--cs-text);
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
     }
 
     .cd-th-sort-btn {
@@ -1058,8 +1082,8 @@
       align-items: center;
       padding: 1px 7px;
       margin-left: 6px;
-      border-radius: 999px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -1135,14 +1159,14 @@
 
     .cd-traj-bar-track {
       height: 3px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-shade);
       overflow: hidden;
     }
 
     .cd-traj-bar-fill {
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-text-soft);
       opacity: 0.55;
       transition: width 220ms ease;
@@ -1168,8 +1192,8 @@
       align-items: center;
       gap: 4px;
       padding: 1px 7px;
-      border-radius: 999px;
-      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -1187,8 +1211,9 @@
     }
 
     .cd-insp-item-btn.is-highlighted {
-      background: var(--cs-card);
-      border-color: var(--cs-text-soft);
+      background: var(--cs-hover-tint);
+      outline: 1px solid var(--cs-text-soft);
+      outline-offset: -1px;
       animation: cdCitePulse 900ms ease-out 1;
     }
 
@@ -1205,8 +1230,8 @@
       justify-content: space-between;
       gap: 8px;
       padding: 6px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-bg);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -1228,8 +1253,8 @@
       display: grid;
       gap: 8px;
       justify-items: center;
-      border-radius: var(--cs-radius-sm);
-      border: 1px dashed var(--cs-hairline-soft);
+      border-radius: var(--cs-radius);
+      border: 1px dashed var(--cs-edge);
       background: transparent;
     }
 
@@ -1253,7 +1278,7 @@
 
     .cd-skeleton-bar {
       height: 14px;
-      border-radius: 6px;
+      border-radius: 2px;
       background: var(--cs-shade);
       animation: cdSkelShimmer 1.2s ease-in-out infinite;
     }
@@ -1261,6 +1286,87 @@
     .cd-skeleton-bar.is-wide { width: 88%; }
     .cd-skeleton-bar.is-mid { width: 64%; }
     .cd-skeleton-bar.is-short { width: 42%; }
+
+    .cd-live-wait-card {
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
+      background: var(--cs-bg);
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .cd-live-wait-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+      min-width: 0;
+    }
+
+    .cd-live-wait-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .cd-live-wait-elapsed {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--cs-text-soft);
+      flex: 0 0 auto;
+    }
+
+    .cd-live-wait-steps {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-live-wait-step.is-done {
+      color: var(--cs-text);
+    }
+
+    .cd-live-wait-facts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--cs-edge);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-live-wait-fact {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cd-live-wait-note {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
 
     @media (prefers-reduced-motion: reduce) {
       .cd-skeleton-bar,
@@ -1272,8 +1378,8 @@
     .cd-inline-error {
       margin: 10px 0;
       padding: 12px 14px;
-      border-radius: 12px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       color: var(--cs-text);
       font-size: 12.5px;
@@ -1298,10 +1404,11 @@
 
     .cd-insp-refresh-btn {
       appearance: none;
-      border: 1px solid var(--cs-hairline-soft);
+      border: 1px solid var(--cs-edge);
       background: transparent;
       color: var(--cs-text-soft);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
+      box-shadow: var(--cs-ctl-shadow);
       padding: 2px 7px;
       font-size: 12px;
       font-weight: 600;
@@ -1311,7 +1418,7 @@
     }
 
     .cd-insp-refresh-btn:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -1418,7 +1525,8 @@
       flex-wrap: wrap;
       gap: 4px 12px;
       padding: 6px 14px;
-      border-radius: 999px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-bg);
       margin: 0 auto;
     }
@@ -1428,7 +1536,7 @@
       border: 0;
       background: transparent;
       color: var(--cs-text-soft);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-sm);
       padding: 4px 6px;
       font-size: 12px;
       display: inline-flex;
@@ -1439,7 +1547,7 @@
     }
 
     .cd-live-metric-pill:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -1457,9 +1565,10 @@
 
     .cd-starter-card {
       appearance: none;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: 14px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-bg);
+      box-shadow: var(--cs-card-lift);
       padding: 15px 16px;
       text-align: left;
       cursor: pointer;
@@ -1470,7 +1579,7 @@
 
     .cd-starter-card:hover {
       border-color: var(--cs-hairline);
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       transform: translateY(-1px);
     }
 
@@ -1518,7 +1627,7 @@
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
-      padding: 8px 24px 14px;
+      padding: 10px clamp(52px, 6.5vw, 96px) 16px;
       background: var(--cs-surface-fade);
       position: relative;
       z-index: 2;
@@ -1528,6 +1637,8 @@
       width: 100%;
       max-width: min(740px, 74ch);
       margin: 0 auto;
+      box-sizing: border-box;
+      padding-inline: clamp(8px, 1vw, 16px);
       position: relative;
       display: grid;
       gap: 6px;
@@ -1539,6 +1650,9 @@
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
     }
 
     .cd-composer-shell .chat-queue-bar > span {
@@ -1562,13 +1676,13 @@
       z-index: var(--cd-z-popover);
       max-height: min(260px, 42vh);
       overflow-y: auto;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-md);
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
-      box-shadow: var(--cs-shadow-popover);
+      box-shadow: var(--cs-card-lift);
       padding: 6px;
       display: grid;
-      gap: 3px;
+      gap: 2px;
     }
 
     .cd-slash-popover[hidden] {
@@ -1609,7 +1723,7 @@
 
     .cd-slash-foot {
       padding: 5px 10px 3px;
-      border-top: 1px solid var(--cs-hairline-soft);
+      border-top: 1px solid var(--cs-edge);
       font-size: 12px;
       color: var(--cs-text-soft);
       display: flex;
@@ -1624,8 +1738,8 @@
 
     .cd-slash-row:hover,
     .cd-slash-row[aria-selected="true"] {
-      background: var(--cs-shade);
-      border-color: var(--cs-hairline-soft);
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
     }
 
     .cd-attachment-chip {
@@ -1633,8 +1747,8 @@
       align-items: center;
       gap: 6px;
       padding: 3px 9px;
-      border-radius: 999px;
-      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-badge);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       font-size: 12px;
       color: var(--cs-text);
@@ -1679,7 +1793,7 @@
 
     /* Right Evidence Inspector — calm secondary surface */
     .cd-right-rail {
-      border-left: 1px solid var(--cs-hairline-soft);
+      border-left: 1px solid var(--cs-edge);
       background: var(--cs-bg);
       display: flex;
       flex-direction: column;
@@ -1697,7 +1811,7 @@
     .cd-insp-tabs {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-edge);
       padding: 8px 10px 0;
       gap: 4px;
       flex: 0 0 auto;
@@ -1743,7 +1857,7 @@
       justify-content: space-between;
       gap: 8px;
       padding: 10px 12px 6px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-edge);
       font-size: 12.5px;
       font-weight: 700;
       color: var(--cs-text);
@@ -1757,7 +1871,7 @@
       color: var(--cs-text-soft);
       width: 26px;
       height: 26px;
-      border-radius: 7px;
+      border-radius: var(--cs-radius-sm);
       cursor: pointer;
       font-size: 15px;
       line-height: 1;
@@ -1768,7 +1882,7 @@
     }
 
     .cd-rail-overlay-close:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
       color: var(--cs-text);
     }
 
@@ -1789,8 +1903,8 @@
       gap: 8px;
       padding: 6px 12px;
       margin-bottom: 6px;
-      border-radius: 12px;
-      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-shade);
       color: var(--cs-text);
       font-size: 12px;
@@ -1818,7 +1932,7 @@
       font-weight: 600;
       cursor: pointer;
       padding: 2px 6px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       white-space: nowrap;
       flex: 0 0 auto;
     }
@@ -1855,10 +1969,11 @@
 
     .cd-insp-link-btn {
       appearance: none;
-      border: 1px solid var(--cs-hairline);
+      border: 1px solid var(--cs-edge);
       background: var(--cs-card);
+      box-shadow: var(--cs-ctl-shadow);
       color: var(--cs-text);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       padding: 3px 8px;
       font-size: 12px;
       font-weight: 600;
@@ -1868,7 +1983,7 @@
     }
 
     .cd-insp-link-btn:hover {
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
     }
 
     body[data-domain="chat"] #fdaiDrawerPanel .drawer-head {
@@ -1911,7 +2026,7 @@
     /* Flattened inspector sections: zero nested box-in-box borders */
     .cd-insp-card {
       border: 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-edge);
       border-radius: 0;
       background: transparent;
       padding: 12px 0;
@@ -1990,7 +2105,7 @@
 
     .cd-insp-list {
       display: grid;
-      gap: 6px;
+      gap: 0;
       min-width: 0;
     }
 
@@ -1999,10 +2114,11 @@
       width: 100%;
       min-width: 0;
       text-align: left;
-      border: 1px solid var(--cs-hairline-soft);
+      border: 0;
+      border-bottom: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius-sm);
-      background: var(--cs-card);
-      padding: 8px 10px;
+      background: transparent;
+      padding: 8px 6px;
       cursor: pointer;
       display: grid;
       gap: 3px;
@@ -2011,10 +2127,13 @@
       transition: border-color 120ms ease, background-color 120ms ease;
     }
 
+    .cd-insp-item-btn:last-child {
+      border-bottom: 0;
+    }
+
     .cd-insp-item-btn:hover,
     .cd-insp-item-btn.is-highlighted {
-      border-color: var(--cs-text-soft);
-      background: var(--cs-shade);
+      background: var(--cs-hover-tint);
     }
 
     .cd-mobile-scrim {
@@ -2073,9 +2192,10 @@
       gap: 8px;
       flex-wrap: wrap;
       padding: 8px 12px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-md);
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
+      box-shadow: var(--cs-ctl-shadow);
       font-size: 12px;
       color: var(--cs-text-soft);
     }
@@ -2101,7 +2221,7 @@
     :root[data-theme="dark"] .cd-micro-toast,
     :root[data-theme="dark"] .cd-scroll-bottom-btn {
       background: var(--cs-card);
-      border-color: var(--cs-hairline);
+      border-color: var(--cs-edge);
       color: var(--cs-text);
     }
 
@@ -2109,14 +2229,14 @@
     :root[data-theme="dark"] .cd-inbound-context-bar,
     :root[data-theme="dark"] .cd-insp-tag {
       background: var(--cs-shade);
-      border-color: var(--cs-hairline);
+      border-color: var(--cs-edge);
       color: var(--cs-text);
     }
 
     :root[data-theme="dark"] .cd-stage .chat-md-table-wrap,
     :root[data-theme="dark"] .cd-stage .chat-code-block {
       background: var(--cs-bg);
-      border-color: var(--cs-hairline);
+      border-color: var(--cs-edge);
     }
 
     :root[data-theme="dark"] .cd-mobile-scrim {
@@ -2172,11 +2292,11 @@
         grid-template-columns: 0px minmax(0, 1fr) 0px;
       }
       .cd-transcript {
-        padding: 18px 16px 14px;
+        padding: 20px 32px 16px;
       }
       .cd-composer-dock {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 32px;
+        padding-right: 32px;
       }
       #cdComposerHint {
         display: none;
@@ -2218,8 +2338,12 @@
       }
       .cd-transcript,
       .cd-composer-dock {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 20px;
+        padding-right: 20px;
+      }
+      .cd-transcript-inner,
+      .cd-composer-shell {
+        padding-inline: 0;
       }
       .cd-composer-shell .chat-pill-bar {
         flex-wrap: wrap;
@@ -2272,14 +2396,14 @@
     }
 
     :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-track {
-      border-radius: 999px;
+      border-radius: var(--cs-radius);
       background: var(--cd-sb-track);
     }
 
     :is(.cd-transcript, .cd-session-list, .cd-insp-body)::-webkit-scrollbar-thumb {
       min-height: 44px;
       border: 2px solid transparent;
-      border-radius: 999px;
+      border-radius: var(--cs-radius);
       background: var(--cd-sb-thumb);
       background-clip: padding-box;
     }
@@ -2341,6 +2465,7 @@
       .cd-sample-bar,
       .cd-welcome,
       .cd-thread-notice,
+      .cd-live-wait-card,
       .chat-turn-actions,
       .chat-quick-asks {
         display: none !important;

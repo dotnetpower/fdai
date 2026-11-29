@@ -3,7 +3,7 @@ use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-const TEMPLATE_DOMAINS: [&str; 9] = [
+const TEMPLATE_DOMAINS: [&str; 10] = [
     "overview",
     "operations",
     "agents",
@@ -13,6 +13,7 @@ const TEMPLATE_DOMAINS: [&str; 9] = [
     "labs",
     "chat",
     "components",
+    "components_v2",
 ];
 
 const MAX_INCLUDE_DEPTH: usize = 8;

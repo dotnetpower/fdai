@@ -383,7 +383,6 @@
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 저장했습니다.`);
         if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 내보냈습니다.`);
       });
 
@@ -496,31 +495,76 @@
           );
         }
 
-        // Render Rule Outcomes Table
+        // Render Rule Outcomes Table (DOM API only)
         const tbody = document.getElementById("ovOutcomeRuleTbody");
         if (tbody) {
-          tbody.innerHTML = filtered.length ? filtered.map((r) => {
-            const c = ruleCountsForPeriod(r, outPeriod);
-            const auth = OUTCOME_AUTH_META[r.auth];
-            const dom = OUTCOME_DOMAIN_META[r.domain];
-            const autoCell = c.autoN === null
-              ? `<span class="cell-muted" data-tip="감시 전용 규칙: 변경 권한 없음">-</span>`
-              : `<span class="cell-strong cell-mono">${c.autoN}건</span>`;
-            const facts = `규칙명|${r.name};규칙 ID|${r.id};조치 권한|${auth.label};대표 리소스|${r.resource};${p.label} 탐지|${c.det}건;사람 핵심 알림|${c.alt}건 (노이즈 ${c.suppress}% 억제);자동 조치|${c.autoN === null ? "미실행 (감시 전용)" : `${c.autoN}건`}`;
-            return `<tr data-rule-id="${escapeHtml(r.id)}" tabindex="0">
-              <td class="cell-strong" data-tip="규칙 ID: ${escapeHtml(r.id)} · 대표 리소스: ${escapeHtml(r.resource)}">${escapeHtml(r.name)}</td>
-              <td><span class="cs-badge tone-${dom.tone}">${dom.label}</span></td>
-              <td><span class="cs-badge tone-${auth.tone}" data-tip="${escapeHtml(auth.tip)}"><span class="cs-dot"></span>${auth.label}</span></td>
-              <td class="cell-mono">${c.det}건</td>
-              <td class="cell-mono cell-strong">${c.alt}건</td>
-              <td class="cell-mono">${c.suppress}%</td>
-              <td>${autoCell}</td>
-              <td><button type="button" class="cs-btn cs-btn-sm" data-drawer-item-id="rule:${escapeHtml(r.id)}" data-drawer-title="${escapeHtml(r.name)}" data-drawer-meta="${escapeHtml(dom.label)} · ${escapeHtml(auth.label)} · ${escapeHtml(p.label)}" data-drawer-facts="${escapeHtml(facts)}" data-drawer-body="${escapeHtml(r.desc)}" data-drawer-href="${safeRouteHref(r.href)}" data-drawer-href-label="관련 운영 화면 열기 →">규칙 상세</button></td>
-            </tr>`;
-          }).join("") : `<tr class="empty-row"><td colspan="8">선택한 영역·검색 조건에 해당하는 규칙 성과가 없습니다.</td></tr>`;
+          const frag = document.createDocumentFragment();
+          if (!filtered.length) {
+            const tr = createEl("tr", "empty-row");
+            const td = createEl("td", "", "선택한 영역·검색 조건에 해당하는 규칙 성과가 없습니다.");
+            td.colSpan = 8;
+            tr.appendChild(td);
+            frag.appendChild(tr);
+          } else {
+            filtered.forEach((r) => {
+              const c = ruleCountsForPeriod(r, outPeriod);
+              const auth = OUTCOME_AUTH_META[r.auth];
+              const dom = OUTCOME_DOMAIN_META[r.domain];
+              const facts = `규칙명|${r.name};규칙 ID|${r.id};조치 권한|${auth.label};대표 리소스|${r.resource};${p.label} 탐지|${c.det}건;사람 핵심 알림|${c.alt}건 (노이즈 ${c.suppress}% 억제);자동 조치|${c.autoN === null ? "미실행 (감시 전용)" : `${c.autoN}건`}`;
+              const tr = document.createElement("tr");
+              tr.setAttribute("data-rule-id", r.id);
+              tr.tabIndex = 0;
+
+              const tdName = createEl("td", "cell-strong", r.name);
+              tdName.setAttribute("data-tip", `규칙 ID: ${r.id} · 대표 리소스: ${r.resource}`);
+              tr.appendChild(tdName);
+
+              const tdDom = document.createElement("td");
+              tdDom.appendChild(createEl("span", `cs-badge tone-${dom.tone}`, dom.label));
+              tr.appendChild(tdDom);
+
+              const tdAuth = document.createElement("td");
+              const authBadge = createEl("span", `cs-badge tone-${auth.tone}`);
+              authBadge.setAttribute("data-tip", auth.tip);
+              authBadge.append(createEl("span", "cs-dot"), document.createTextNode(auth.label));
+              tdAuth.appendChild(authBadge);
+              tr.appendChild(tdAuth);
+
+              tr.appendChild(createEl("td", "cell-mono", `${c.det}건`));
+              tr.appendChild(createEl("td", "cell-mono cell-strong", `${c.alt}건`));
+              tr.appendChild(createEl("td", "cell-mono", `${c.suppress}%`));
+
+              const tdAuto = document.createElement("td");
+              if (c.autoN === null) {
+                const muted = createEl("span", "cell-muted", "-");
+                muted.setAttribute("data-tip", "감시 전용 규칙: 변경 권한 없음");
+                tdAuto.appendChild(muted);
+              } else {
+                tdAuto.appendChild(createEl("span", "cell-strong cell-mono", `${c.autoN}건`));
+              }
+              tr.appendChild(tdAuto);
+
+              const tdAct = document.createElement("td");
+              const btn = createEl("button", "cs-btn cs-btn-sm", "규칙 상세");
+              btn.type = "button";
+              setDrawerAttrs(btn, {
+                itemId: `rule:${r.id}`,
+                title: r.name,
+                meta: `${dom.label} · ${auth.label} · ${p.label}`,
+                facts,
+                body: r.desc,
+                href: safeRouteHref(r.href),
+                hrefLabel: "관련 운영 화면 열기 →",
+              });
+              tdAct.appendChild(btn);
+              tr.appendChild(tdAct);
+              frag.appendChild(tr);
+            });
+          }
+          tbody.replaceChildren(frag);
         }
 
-        // Render Top 5 Core Human Escalations
+        // Render Top 5 Core Human Escalations (DOM API only)
         const topBox = document.getElementById("ovOutcomeTopAlerts");
         if (topBox) {
           const topItems = [...filtered]
@@ -529,18 +573,53 @@
             .sort((a, b) => b.c.alt - a.c.alt)
             .slice(0, 5);
           set("ovOutTopAlertCount", `${topItems.length}건`);
-          topBox.innerHTML = topItems.length ? topItems.map(({ r, c }) => {
-            const dom = OUTCOME_DOMAIN_META[r.domain];
-            const auth = OUTCOME_AUTH_META[r.auth];
-            const facts = `문제 유형|${r.name};대상 리소스|${r.resource};조치 권한|${auth.label};핵심 알림|${c.alt}건 (${p.label});전달 상태|${r.ch}`;
-            return `<button type="button" class="insp-action-item" style="display:grid;gap:4px;text-align:left;padding:9px 10px" data-drawer-title="${escapeHtml(r.name)} · ${escapeHtml(r.resource)}" data-drawer-meta="사람에게 보낸 핵심 알림 · ${escapeHtml(p.label)}" data-drawer-facts="${escapeHtml(facts)}" data-drawer-body="${escapeHtml(r.desc)}" data-drawer-href="${safeRouteHref(r.href)}" data-drawer-href-label="관련 화면으로 이동 →">
-              <span style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%">
-                <span class="ov-icon-row"><img class="ov-az-ico" src="${r.icon}" alt="" aria-hidden="true"><strong>${escapeHtml(r.name)}</strong></span>
-                <span class="cs-badge tone-${dom.tone}">${c.alt}건</span>
-              </span>
-              <span style="font-size:12px;color:var(--cs-text-soft)">${escapeHtml(r.resource)} · ${escapeHtml(auth.label)} · ${escapeHtml(r.ch)}</span>
-            </button>`;
-          }).join("") : `<div style="font-size:12.5px;color:var(--cs-text-soft);padding:8px 0">선택한 조건에서 사람에게 전송된 핵심 알림이 없습니다.</div>`;
+          const topFrag = document.createDocumentFragment();
+          if (!topItems.length) {
+            const empty = createEl("div", "", "선택한 조건에서 사람에게 전송된 핵심 알림이 없습니다.");
+            empty.style.fontSize = "12.5px";
+            empty.style.color = "var(--cs-text-soft)";
+            empty.style.padding = "8px 0";
+            topFrag.appendChild(empty);
+          } else {
+            topItems.forEach(({ r, c }) => {
+              const dom = OUTCOME_DOMAIN_META[r.domain];
+              const auth = OUTCOME_AUTH_META[r.auth];
+              const facts = `문제 유형|${r.name};대상 리소스|${r.resource};조치 권한|${auth.label};핵심 알림|${c.alt}건 (${p.label});전달 상태|${r.ch}`;
+              const btn = createEl("button", "insp-action-item");
+              btn.type = "button";
+              btn.style.display = "grid";
+              btn.style.gap = "4px";
+              btn.style.textAlign = "left";
+              btn.style.padding = "9px 10px";
+              setDrawerAttrs(btn, {
+                title: `${r.name} · ${r.resource}`,
+                meta: `사람에게 보낸 핵심 알림 · ${p.label}`,
+                facts,
+                body: r.desc,
+                href: safeRouteHref(r.href),
+                hrefLabel: "관련 화면으로 이동 →",
+              });
+              const head = document.createElement("span");
+              head.style.display = "flex";
+              head.style.alignItems = "center";
+              head.style.justifyContent = "space-between";
+              head.style.gap = "6px";
+              head.style.width = "100%";
+              const iconRow = createEl("span", "ov-icon-row");
+              const ico = createEl("img", "ov-az-ico");
+              ico.src = safeRouteHref(r.icon, "/azure-icons/monitor.svg");
+              ico.alt = "";
+              ico.setAttribute("aria-hidden", "true");
+              iconRow.append(ico, createEl("strong", "", r.name));
+              head.append(iconRow, createEl("span", `cs-badge tone-${dom.tone}`, `${c.alt}건`));
+              const sub = createEl("span", "", `${r.resource} · ${auth.label} · ${r.ch}`);
+              sub.style.fontSize = "12px";
+              sub.style.color = "var(--cs-text-soft)";
+              btn.append(head, sub);
+              topFrag.appendChild(btn);
+            });
+          }
+          topBox.replaceChildren(topFrag);
         }
 
         // Render Combo SVG Chart: Bars = Detected Issues, Line + Dots = Core Human Alerts
@@ -556,26 +635,72 @@
         const detS = p.detSeries.map((v) => Math.max(1, Math.round(v * ratio)));
         const altS = p.alertSeries.map((v) => Math.round(v * ratio));
         const maxY = Math.max(...detS, 6) * 1.18;
-        const xs = detS.map((_, i) => 56 + (i / (detS.length - 1)) * 612);
+        const denomX = Math.max(1, detS.length - 1);
+        const xs = detS.map((_, i) => 56 + (i / denomX) * 612);
         const barW = 34;
-        const bars = detS.map((v, i) => {
-          const h = Math.max(4, (v / maxY) * 124);
-          const y = 152 - h;
-          return `<rect x="${(xs[i] - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="3" fill="var(--sig-auto)" fill-opacity="0.38" data-ut-title="${p.labels[i]} · 규칙 탐지 문제" data-ut-val="${v}건" data-ut-meta="사람 핵심 알림 ${altS[i]}건 · 억제 ${Math.max(0, v - altS[i])}건" data-ut-tone="live"/>`;
-        }).join("");
         const altCoords = altS.map((v, i) => ({ x: xs[i], y: 152 - (v / maxY) * 124, v }));
         const lineD = altCoords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
-        svg.innerHTML = `
-          <line x1="44" y1="152" x2="688" y2="152" stroke="var(--cs-hairline)"/>
-          <line x1="44" y1="90" x2="688" y2="90" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 4"/>
-          <line x1="44" y1="28" x2="688" y2="28" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 4"/>
-          <text x="38" y="156" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">0</text>
-          <text x="38" y="94" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">${Math.round(maxY / 2)}</text>
-          <text x="38" y="32" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">${Math.round(maxY)}</text>
-          ${bars}
-          <path d="${lineD}" fill="none" stroke="var(--sig-human)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          ${altCoords.map((c, i) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="var(--sig-human)" stroke="var(--cs-card)" stroke-width="1.5" data-ut-title="${p.labels[i]} · 사람에게 보낸 핵심 알림" data-ut-val="${c.v}건" data-ut-meta="규칙 탐지 ${detS[i]}건 중 선별 · 기간 ${p.label}" data-ut-tone="human"/><text x="${c.x.toFixed(1)}" y="174" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${p.labels[i]}</text>`).join("")}
-        `;
+        const svgNs = "http://www.w3.org/2000/svg";
+        const mkSvg = (tag, attrs, text) => {
+          const el = document.createElementNS(svgNs, tag);
+          if (attrs) Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
+          if (text !== undefined) el.textContent = String(text);
+          return el;
+        };
+        const frag = document.createDocumentFragment();
+        frag.appendChild(mkSvg("line", { x1: 44, y1: 152, x2: 688, y2: 152, stroke: "var(--cs-hairline)" }));
+        frag.appendChild(mkSvg("line", { x1: 44, y1: 90, x2: 688, y2: 90, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
+        frag.appendChild(mkSvg("line", { x1: 44, y1: 28, x2: 688, y2: 28, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 4" }));
+        frag.appendChild(mkSvg("text", { x: 38, y: 156, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, "0"));
+        frag.appendChild(mkSvg("text", { x: 38, y: 94, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, Math.round(maxY / 2)));
+        frag.appendChild(mkSvg("text", { x: 38, y: 32, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, Math.round(maxY)));
+        detS.forEach((v, i) => {
+          const h = Math.max(4, (v / maxY) * 124);
+          const y = 152 - h;
+          frag.appendChild(mkSvg("rect", {
+            x: (xs[i] - barW / 2).toFixed(1),
+            y: y.toFixed(1),
+            width: barW,
+            height: h.toFixed(1),
+            rx: 3,
+            fill: "var(--sig-auto)",
+            "fill-opacity": "0.38",
+            "data-ut-title": `${p.labels[i]} · 규칙 탐지 문제`,
+            "data-ut-val": `${v}건`,
+            "data-ut-meta": `사람 핵심 알림 ${altS[i]}건 · 억제 ${Math.max(0, v - altS[i])}건`,
+            "data-ut-tone": "live",
+          }));
+        });
+        frag.appendChild(mkSvg("path", {
+          d: lineD,
+          fill: "none",
+          stroke: "var(--sig-human)",
+          "stroke-width": "2.2",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }));
+        altCoords.forEach((c, i) => {
+          frag.appendChild(mkSvg("circle", {
+            cx: c.x.toFixed(1),
+            cy: c.y.toFixed(1),
+            r: "4.5",
+            fill: "var(--sig-human)",
+            stroke: "var(--cs-card)",
+            "stroke-width": "1.5",
+            "data-ut-title": `${p.labels[i]} · 사람에게 보낸 핵심 알림`,
+            "data-ut-val": `${c.v}건`,
+            "data-ut-meta": `규칙 탐지 ${detS[i]}건 중 선별 · 기간 ${p.label}`,
+            "data-ut-tone": "human",
+          }));
+          frag.appendChild(mkSvg("text", {
+            x: c.x.toFixed(1),
+            y: 174,
+            "text-anchor": "middle",
+            fill: "var(--cs-text-soft)",
+            "font-size": 12,
+          }, p.labels[i]));
+        });
+        svg.replaceChildren(frag);
       }
 
       document.querySelectorAll("[data-out-period]").forEach((btn) => {
@@ -664,8 +789,11 @@
           e.target.value = "";
           outSearch = "";
           updateOutcomeFilterChrome();
-          if (isLiveModeActive() && liveOutData) applyLiveOutcomes(liveOutData);
-          else renderOutcomeTrend();
+          if (isLiveModeActive()) {
+            if (liveOutData) applyLiveOutcomes(liveOutData);
+          } else {
+            renderOutcomeTrend();
+          }
         }
       });
       document.getElementById("ovOutSearchClear")?.addEventListener("click", () => {
@@ -673,8 +801,11 @@
         if (inp) { inp.value = ""; inp.focus(); }
         outSearch = "";
         updateOutcomeFilterChrome();
-        if (isLiveModeActive() && liveOutData) applyLiveOutcomes(liveOutData);
-        else renderOutcomeTrend();
+        if (isLiveModeActive()) {
+          if (liveOutData) applyLiveOutcomes(liveOutData);
+        } else {
+          renderOutcomeTrend();
+        }
       });
       document.getElementById("ovOutResetFilterBtn")?.addEventListener("click", () => {
         outDomain = "all";
@@ -696,6 +827,15 @@
         if (e.target.closest("button")) return;
         const tr = e.target.closest("tr[data-rule-id]");
         tr?.querySelector("button[data-drawer-title]")?.click();
+      });
+      document.getElementById("ovOutcomeRuleTbody")?.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        if (!(e.target instanceof Element)) return;
+        if (e.target.closest("button, a")) return;
+        const tr = e.target.closest("tr[data-rule-id]");
+        if (!tr) return;
+        e.preventDefault();
+        tr.querySelector("button[data-drawer-title]")?.click();
       });
 
       /* 4. Verticals: Interactive 3-Axis Scorecard Selection */
@@ -824,7 +964,8 @@
         set("ovSpendTotal", b.observed);
         const svg = document.getElementById("ovCostTrendSvg");
         if (!svg) return;
-        const maxVal = b.budget * 1.12;
+        const safeBudget = Math.max(1, Number(b.budget) || 1);
+        const maxVal = safeBudget * 1.12;
         const yOf = (v) => 168 - (v / maxVal) * 136;
         const xs = [64, 152, 240, 328, 416, 504];
         const fX = 616;
@@ -833,17 +974,60 @@
         const lineD = b.pts.map((v, i) => `${i === 0 ? "M" : "L"}${xs[i]} ${yOf(v).toFixed(1)}`).join(" ");
         const areaD = `M${xs[0]} 168 ${b.pts.map((v, i) => `L${xs[i]} ${yOf(v).toFixed(1)}`).join(" ")} L${xs[xs.length - 1]} 168 Z`;
         const labels = ["D-25", "D-20", "D-15", "D-10", "D-5", "오늘", "월말 예측"];
-        svg.innerHTML = `
-          <line x1="48" y1="168" x2="652" y2="168" stroke="var(--cs-hairline)"/>
-          <line x1="48" y1="${budY.toFixed(1)}" x2="652" y2="${budY.toFixed(1)}" stroke="var(--sig-sec)" stroke-width="1.4" stroke-dasharray="5 4"/>
-          <text x="648" y="${(budY - 6).toFixed(1)}" text-anchor="end" fill="var(--sig-sec-text)" font-size="12">월 예산 $${b.budget.toLocaleString()}</text>
-          <path d="${areaD}" fill="var(--sig-live)" fill-opacity="0.12"/>
-          <path d="${lineD}" fill="none" stroke="var(--sig-live)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="${xs[xs.length - 1]}" y1="${yOf(b.pts[b.pts.length - 1]).toFixed(1)}" x2="${fX}" y2="${fY.toFixed(1)}" stroke="var(--sig-sre)" stroke-width="2" stroke-dasharray="4 3"/>
-          ${b.pts.map((v, i) => `<circle cx="${xs[i]}" cy="${yOf(v).toFixed(1)}" r="4.5" fill="var(--sig-live)" data-ut-title="${labels[i]} 누적 비용" data-ut-val="$${v.toLocaleString()}" data-ut-meta="월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((v / b.budget) * 100)}%" data-ut-tone="live"/><text x="${xs[i]}" y="190" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${labels[i]}</text>`).join("")}
-          <circle cx="${fX}" cy="${fY.toFixed(1)}" r="5.5" fill="var(--cs-card)" stroke="var(--sig-sre)" stroke-width="2" data-ut-title="월말 예상 비용 (EWMA)" data-ut-val="$${b.fcast.toLocaleString()}" data-ut-meta="월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((b.fcast / b.budget) * 100)}%" data-ut-tone="sre"/>
-          <text x="${fX}" y="190" text-anchor="middle" fill="var(--sig-sre-text)" font-size="12" font-weight="600">${labels[6]}</text>
-        `;
+        const svgNs = "http://www.w3.org/2000/svg";
+        const mkSvg = (tag, attrs, text) => {
+          const el = document.createElementNS(svgNs, tag);
+          if (attrs) Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
+          if (text !== undefined) el.textContent = String(text);
+          return el;
+        };
+        const frag = document.createDocumentFragment();
+        frag.appendChild(mkSvg("line", { x1: 48, y1: 168, x2: 652, y2: 168, stroke: "var(--cs-hairline)" }));
+        frag.appendChild(mkSvg("line", { x1: 48, y1: budY.toFixed(1), x2: 652, y2: budY.toFixed(1), stroke: "var(--sig-sec)", "stroke-width": "1.4", "stroke-dasharray": "5 4" }));
+        frag.appendChild(mkSvg("text", { x: 648, y: (budY - 6).toFixed(1), "text-anchor": "end", fill: "var(--sig-sec-text)", "font-size": 12 }, `월 예산 $${b.budget.toLocaleString()}`));
+        frag.appendChild(mkSvg("path", { d: areaD, fill: "var(--sig-live)", "fill-opacity": "0.12" }));
+        frag.appendChild(mkSvg("path", { d: lineD, fill: "none", stroke: "var(--sig-live)", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+        frag.appendChild(mkSvg("line", { x1: xs[xs.length - 1], y1: yOf(b.pts[b.pts.length - 1]).toFixed(1), x2: fX, y2: fY.toFixed(1), stroke: "var(--sig-sre)", "stroke-width": "2", "stroke-dasharray": "4 3" }));
+        b.pts.forEach((v, i) => {
+          frag.appendChild(mkSvg("circle", {
+            cx: xs[i],
+            cy: yOf(v).toFixed(1),
+            r: "4.5",
+            fill: "var(--sig-live)",
+            "data-ut-title": `${labels[i]} 누적 비용`,
+            "data-ut-val": `$${v.toLocaleString()}`,
+            "data-ut-meta": `월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((v / safeBudget) * 100)}%`,
+            "data-ut-tone": "live",
+          }));
+          frag.appendChild(mkSvg("text", {
+            x: xs[i],
+            y: 190,
+            "text-anchor": "middle",
+            fill: "var(--cs-text-soft)",
+            "font-size": 12,
+          }, labels[i]));
+        });
+        frag.appendChild(mkSvg("circle", {
+          cx: fX,
+          cy: fY.toFixed(1),
+          r: "5.5",
+          fill: "var(--cs-card)",
+          stroke: "var(--sig-sre)",
+          "stroke-width": "2",
+          "data-ut-title": "월말 예상 비용 (EWMA)",
+          "data-ut-val": `$${b.fcast.toLocaleString()}`,
+          "data-ut-meta": `월 예산 $${b.budget.toLocaleString()} 대비 ${Math.round((b.fcast / safeBudget) * 100)}%`,
+          "data-ut-tone": "sre",
+        }));
+        frag.appendChild(mkSvg("text", {
+          x: fX,
+          y: 190,
+          "text-anchor": "middle",
+          fill: "var(--sig-sre-text)",
+          "font-size": 12,
+          "font-weight": "600",
+        }, labels[6]));
+        svg.replaceChildren(frag);
       }
 
       document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
@@ -935,31 +1119,80 @@
         const startX = 72;
         const baseY = 172;
         const scaleH = 136;
-        svg.innerHTML = `
-          <line x1="48" y1="${baseY}" x2="652" y2="${baseY}" stroke="var(--cs-hairline)"/>
-          <line x1="48" y1="104" x2="652" y2="104" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 3"/>
-          <line x1="48" y1="36" x2="652" y2="36" stroke="var(--cs-hairline-soft)" stroke-dasharray="3 3"/>
-          <text x="648" y="26" text-anchor="end" fill="var(--cs-text-soft)" font-size="12">■ T1 경량 (하단) · ■ T2 심층 추론 (상단) · 단위 k토큰</text>
-          ${d.bars.map((b, i) => {
-            const x = startX + i * (barW + gap);
-            const h1 = Math.max(8, (b.t1 / maxSum) * scaleH);
-            const h2 = Math.max(8, (b.t2 / maxSum) * scaleH);
-            const y1 = baseY - h1;
-            const y2 = y1 - h2 - 2;
-            const total = b.t1 + b.t2;
-            const msg = `${b.l} (UTC) · T1 경량 ${b.t1}k · T2 심층 ${b.t2}k · 합계 ${total}k 토큰 · 캐시 적중 ${b.c}`;
-            return `<g class="ov-llm-bar" tabindex="0" role="button" aria-label="${msg}" data-llm-msg="${msg}" style="cursor:pointer">
-              <rect x="${x}" y="${y1.toFixed(1)}" width="${barW}" height="${h1.toFixed(1)}" rx="3" fill="var(--sig-auto)" data-ut-title="${b.l} · T1 경량 모델" data-ut-val="${b.t1}k 토큰" data-ut-body="합계 ${total}k 중 ${Math.round((b.t1 / total) * 100)}% · T2 ${b.t2}k" data-ut-meta="캐시 적중률 ${b.c}" data-ut-tone="auto"/>
-              <rect x="${x}" y="${y2.toFixed(1)}" width="${barW}" height="${h2.toFixed(1)}" rx="3" fill="var(--sig-human)" data-ut-title="${b.l} · T2 심층 추론" data-ut-val="${b.t2}k 토큰" data-ut-body="합계 ${total}k 중 ${Math.round((b.t2 / total) * 100)}% · T1 ${b.t1}k" data-ut-meta="캐시 적중률 ${b.c}" data-ut-tone="human"/>
-              <text x="${x + barW / 2}" y="194" text-anchor="middle" fill="var(--cs-text-soft)" font-size="12">${b.l}</text>
-            </g>`;
-          }).join("")}
-        `;
-        svg.querySelectorAll(".ov-llm-bar").forEach((bar) => {
-          const show = () => { if (tip) tip.textContent = bar.getAttribute("data-llm-msg") || ""; };
-          bar.addEventListener("mouseenter", show);
-          bar.addEventListener("focus", show);
+        const svgNs = "http://www.w3.org/2000/svg";
+        const mkSvg = (tag, attrs, text) => {
+          const el = document.createElementNS(svgNs, tag);
+          if (attrs) Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
+          if (text !== undefined) el.textContent = String(text);
+          return el;
+        };
+        const frag = document.createDocumentFragment();
+        frag.appendChild(mkSvg("line", { x1: 48, y1: baseY, x2: 652, y2: baseY, stroke: "var(--cs-hairline)" }));
+        frag.appendChild(mkSvg("line", { x1: 48, y1: 104, x2: 652, y2: 104, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 3" }));
+        frag.appendChild(mkSvg("line", { x1: 48, y1: 36, x2: 652, y2: 36, stroke: "var(--cs-hairline-soft)", "stroke-dasharray": "3 3" }));
+        frag.appendChild(mkSvg("text", { x: 648, y: 26, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, "■ T1 경량 (하단) · ■ T2 심층 추론 (상단) · 단위 k토큰"));
+        d.bars.forEach((b, i) => {
+          const x = startX + i * (barW + gap);
+          const h1 = Math.max(8, (b.t1 / maxSum) * scaleH);
+          const h2 = Math.max(8, (b.t2 / maxSum) * scaleH);
+          const y1 = baseY - h1;
+          const y2 = y1 - h2 - 2;
+          const total = b.t1 + b.t2;
+          const safeTotal = Math.max(1, total);
+          const msg = `${b.l} (UTC) · T1 경량 ${b.t1}k · T2 심층 ${b.t2}k · 합계 ${total}k 토큰 · 캐시 적중 ${b.c}`;
+          const g = mkSvg("g", {
+            class: "ov-llm-bar",
+            tabindex: "0",
+            role: "button",
+            "aria-label": msg,
+            "data-llm-msg": msg,
+            style: "cursor:pointer",
+          });
+          g.appendChild(mkSvg("rect", {
+            x,
+            y: y1.toFixed(1),
+            width: barW,
+            height: h1.toFixed(1),
+            rx: 3,
+            fill: "var(--sig-auto)",
+            "data-ut-title": `${b.l} · T1 경량 모델`,
+            "data-ut-val": `${b.t1}k 토큰`,
+            "data-ut-body": `합계 ${total}k 중 ${Math.round((b.t1 / safeTotal) * 100)}% · T2 ${b.t2}k`,
+            "data-ut-meta": `캐시 적중률 ${b.c}`,
+            "data-ut-tone": "auto",
+          }));
+          g.appendChild(mkSvg("rect", {
+            x,
+            y: y2.toFixed(1),
+            width: barW,
+            height: h2.toFixed(1),
+            rx: 3,
+            fill: "var(--sig-human)",
+            "data-ut-title": `${b.l} · T2 심층 추론`,
+            "data-ut-val": `${b.t2}k 토큰`,
+            "data-ut-body": `합계 ${total}k 중 ${Math.round((b.t2 / safeTotal) * 100)}% · T1 ${b.t1}k`,
+            "data-ut-meta": `캐시 적중률 ${b.c}`,
+            "data-ut-tone": "human",
+          }));
+          g.appendChild(mkSvg("text", {
+            x: x + barW / 2,
+            y: 194,
+            "text-anchor": "middle",
+            fill: "var(--cs-text-soft)",
+            "font-size": 12,
+          }, b.l));
+          const show = () => { if (tip) tip.textContent = g.getAttribute("data-llm-msg") || ""; };
+          g.addEventListener("mouseenter", show);
+          g.addEventListener("focus", show);
+          g.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              show();
+            }
+          });
+          frag.appendChild(g);
         });
+        svg.replaceChildren(frag);
       }
 
       let activeLlmRange = "30d";

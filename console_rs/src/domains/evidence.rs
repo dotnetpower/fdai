@@ -117,6 +117,10 @@ pub fn router() -> Router<AppState> {
             get(api_evidence_conversations),
         )
         .route("/api/v4/evidence/reports", get(api_evidence_reports))
+        .route(
+            "/api/v4/evidence/reports/detailed",
+            get(api_evidence_reports_detailed),
+        )
 }
 
 async fn page_evidence(State(state): State<AppState>) -> Response {
@@ -135,7 +139,8 @@ async fn page_evidence(State(state): State<AppState>) -> Response {
                 "rca": "/api/v4/evidence/rca",
                 "browser_evidence": "/api/v4/evidence/browser-evidence",
                 "conversations": "/api/v4/evidence/conversations",
-                "reports": "/api/v4/evidence/reports"
+                "reports": "/api/v4/evidence/reports",
+                "reports_detailed": "/api/v4/evidence/reports/detailed"
             }
         }),
     );
@@ -1373,6 +1378,105 @@ async fn api_evidence_reports(
             "audit_integrity": audit_integrity,
             "integrity_verified": integrity_verified,
             "integrity_alert": integrity_alert,
+            "data": Value::Null
+        }),
+    )
+}
+
+async fn api_evidence_reports_detailed(
+    State(state): State<AppState>,
+    uri: Uri,
+) -> Response {
+    let pairs = parse_query_pairs(uri.query());
+    if let Err(err) = validate_enum_param(&pairs, "window", &REPORT_ALLOWED_WINDOWS) {
+        return err.into_response();
+    }
+    if let Err(err) = validate_optional_identifier(&pairs, "scope", "invalid_scope") {
+        return err.into_response();
+    }
+    if let Err(err) = validate_optional_identifier(&pairs, "report_id", "invalid_report_id") {
+        return err.into_response();
+    }
+
+    let endpoint = build_forwarded_path("/api/v4/evidence/reports/detailed", &pairs, &REPORT_QUERY_KEYS);
+    if !state.db.is_configured() {
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "console-v4-rust",
+                "domain": "evidence",
+                "panel": "reports",
+                "endpoint": endpoint,
+                "measurement_state": "not-measured",
+                "measurement_status": "not-measured",
+                "read_only": true,
+                "execution_authority": false,
+                "db_configured": false,
+                "reason": "postgres_unconfigured",
+                "data": Value::Null
+            }),
+        );
+    }
+
+    let db_payload = crate::repos::evidence::fetch_reports_detailed(
+        &state.db,
+        find_query(&pairs, "window"),
+        find_query(&pairs, "scope"),
+        find_query(&pairs, "report_id"),
+    )
+    .await;
+
+    if is_db_measured(&db_payload) {
+        let integrity = db_payload
+            .pointer("/governance_assurance/integrity")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let integrity_status = integrity
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("not-measured");
+        let integrity_verified = integrity.get("verified").cloned().unwrap_or(Value::Null);
+        let integrity_alert = integrity_status == "tampered";
+        return json_api_response(
+            StatusCode::OK,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "source": "postgres-direct",
+                "domain": "evidence",
+                "panel": "reports",
+                "endpoint": endpoint,
+                "measurement_state": "measured",
+                "measurement_status": "measured",
+                "signature_algorithm": "SHA-256",
+                "read_only": true,
+                "execution_authority": false,
+                "db_configured": true,
+                "audit_integrity": integrity,
+                "integrity_verified": integrity_verified,
+                "integrity_alert": integrity_alert,
+                "data": db_payload
+            }),
+        );
+    }
+
+    json_api_response(
+        StatusCode::OK,
+        json!({
+            "schema_version": SCHEMA_VERSION,
+            "source": "console-v4-rust",
+            "domain": "evidence",
+            "panel": "reports",
+            "endpoint": endpoint,
+            "measurement_state": "not-measured",
+            "measurement_status": "not-measured",
+            "read_only": true,
+            "execution_authority": false,
+            "db_configured": true,
+            "reason": db_payload
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("postgres_unreachable"),
             "data": Value::Null
         }),
     )
@@ -2963,6 +3067,46 @@ mod tests {
         }
 
         server_handle.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn evidence_reports_detailed_endpoint_returns_valid_json_or_not_measured(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let no_db_app = build_router(test_state("http://127.0.0.1:9".to_string()));
+        let (st, bytes) = fetch_body(&no_db_app, "/api/v4/evidence/reports/detailed?window=7d&scope=all").await?;
+        assert_eq!(st, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body.get("measurement_state"), Some(&json!("not-measured")));
+        assert_eq!(body.get("read_only"), Some(&json!(true)));
+        assert_eq!(body.get("execution_authority"), Some(&json!(false)));
+
+        let (bad_st, _) = fetch_body(&no_db_app, "/api/v4/evidence/reports/detailed?window=invalid").await?;
+        assert_eq!(bad_st, StatusCode::BAD_REQUEST);
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let db_state = AppState::from_repo_root_with_local_db(root, "http://127.0.0.1:9".to_string());
+        if db_state.db.is_configured() {
+            let db_app = build_router(db_state);
+            let (db_st, db_bytes) =
+                fetch_body(&db_app, "/api/v4/evidence/reports/detailed?window=7d&scope=all").await?;
+            assert_eq!(db_st, StatusCode::OK);
+            let db_body: Value = serde_json::from_slice(&db_bytes)?;
+            let state_str = db_body
+                .get("measurement_state")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            assert!(state_str == "measured" || state_str == "not-measured");
+            if state_str == "measured" {
+                assert!(db_body.pointer("/data/problem_resources/incidents").is_some());
+                assert!(db_body.pointer("/data/monitored_assets/by_type").is_some());
+                assert!(db_body.pointer("/data/observability/agent_activity").is_some());
+                assert!(db_body.pointer("/data/governance_assurance/fdai_principles").is_some());
+            }
+        }
         Ok(())
     }
 }

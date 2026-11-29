@@ -1,1 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Saga (Auditor)"><path d="M7.5 4.5H15a2 2 0 0 1 2 2v13l-2-1.4-2 1.4-2-1.4-2 1.4V6.5a2 2 0 0 0-2-2Z"/><path d="M6 4.5a2 2 0 0 0 0 4h1.5"/><path d="M10 9h4.5"/><path d="M10 12h4.5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Saga (Auditor)">
+  <defs>
+    <linearGradient id="ag-saga-slate" gradientUnits="userSpaceOnUse" x1="4" y1="3" x2="20" y2="21">
+      <stop offset="0" stop-color="#4b5b6b"/>
+      <stop offset="1" stop-color="#6e7f91"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ag-saga-slate)">
+    <path d="M6.25 4.5H17.75"/>
+    <path d="M6.25 19.5H17.75"/>
+    <path d="M7.5 4.5V19.5"/>
+    <path d="M16.5 4.5V19.5"/>
+    <path d="M10.25 8H13.75"/>
+    <path d="M10.25 10.75H13.75"/>
+  </g>
+  <circle cx="12" cy="15.5" r="2.3" fill="#6d5a94" stroke="none"/>
+</svg>

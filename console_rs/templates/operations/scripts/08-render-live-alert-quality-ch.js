@@ -229,12 +229,14 @@
       }
 
       const aqAckBadge = document.getElementById("aqAckBadge");
+      let ackSummaryTxt = "확인 응답률 미측정";
       if (aqAckBadge) {
         const assess = reports[0]?.payload?.assessment;
         const ack = assess && typeof assess.acknowledgements === "number" ? assess.acknowledgements : null;
         const conf = assess && typeof assess.confirmed_deliveries === "number" ? assess.confirmed_deliveries : null;
         if (ack !== null && conf !== null && conf > 0) {
           const pct = ((ack / conf) * 100).toFixed(1);
+          ackSummaryTxt = `현재 확인 응답률 ${pct}%`;
           aqAckBadge.className = `cs-badge tone-${Number(pct) >= 50 ? "live" : "sre"}`;
           aqAckBadge.replaceChildren(
             domEl("span", { className: "cs-dot" }),
@@ -248,10 +250,61 @@
           );
         }
       }
+      const aqGuideDesc = document.getElementById("aqGuideDesc");
+      if (aqGuideDesc) {
+        aqGuideDesc.textContent = `${ackSummaryTxt} · 반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.`;
+      }
 
       renderLiveAlertQualityChart(reports, analyzerFindings);
 
       if (!tbody) return;
+      const shortMachineTarget = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s) return "";
+        const leaf = s.split("/").pop() || s;
+        return leaf.length > 12 ? `${leaf.slice(0, 8)}…` : leaf;
+      };
+      const TAG_LABEL_KO = {
+        owner: "소유자(owner)",
+        cost_center: "비용부서(cost_center)",
+        "cost-center": "비용부서(cost_center)",
+        env: "환경(env)",
+        environment: "환경(environment)",
+        service: "서비스(service)",
+      };
+      const humanizeAqAnalyzerObservation = (rawObs, sigKo, sevKo) => {
+        const txt = String(rawObs || "").trim();
+        const tagMatch = txt.match(/object-storage\.([a-z0-9_-]+)-tag\.required:\s*([^\s(]+)\s*\(missing_required_tag:([a-z0-9_-]+)\)/i);
+        if (tagMatch) {
+          const tagKey = tagMatch[3];
+          const tagLabel = TAG_LABEL_KO[tagKey.toLowerCase()] || TAG_LABEL_KO[tagMatch[1].toLowerCase()] || `${tagKey}`;
+          const targetShort = shortMachineTarget(tagMatch[2]);
+          return `스토리지 ${tagLabel} 태그 누락 · 대상 ${targetShort} (${sevKo})`;
+        }
+        const missTagMatch = txt.match(/missing_required_tag:([a-z0-9_-]+)/i);
+        if (missTagMatch) {
+          const tagKey = missTagMatch[1];
+          const tagLabel = TAG_LABEL_KO[tagKey.toLowerCase()] || tagKey;
+          return `필수 태그 ${tagLabel} 누락 (${sevKo})`;
+        }
+        const obsKo = humanizeIncidentText(txt || `${sigKo} 임계 초과 감지`);
+        return `${obsKo} (${sevKo})`;
+      };
+      const humanizeAqRec = (rawResRef, rawObs) => {
+        const ref = String(rawResRef || "").trim();
+        const obs = String(rawObs || "");
+        if (/missing_required_tag/i.test(obs)) {
+          return "필수 태그 정책 및 알림 주기 점검";
+        }
+        if (/resource-group|scope[-:\s]/i.test(ref)) {
+          return "리소스 그룹 알림 평가 주기 점검";
+        }
+        const tgtScope = hShortRes(ref.replace(/^scope-[0-9a-f]+/i, "모니터링 범위"));
+        return tgtScope && !/scope[-:\s][0-9a-f]{8,}/i.test(tgtScope)
+          ? `${tgtScope} 평가 창 점검`
+          : "리소스 그룹 알림 평가 주기 점검";
+      };
+
       const rows = [];
       reports.slice(0, 3).forEach((rep) => {
         const findings = rep?.payload?.assessment?.findings;
@@ -262,9 +315,12 @@
               : hMode(rep?.payload?.assessment?.coverage || "measured");
             const winMin = planEval && planEval.window_seconds ? `${Math.round(planEval.window_seconds / 60)}분 창` : "15분 창";
             rows.push({
+              kind: "core",
               rule: f.rule_ref || "rule:unknown",
               filterFacts: { severity: f.severity, status: f.status || f.reason, scope: rep?.payload?.assessment?.scope_ref },
               reason: `${hRes(f.reason || "flapping")} · ${hRes(f.guidance || "review-evaluation")}`,
+              rawObservation: "",
+              rawResourceRef: rep?.payload?.assessment?.scope_ref || "",
               count: delivTxt,
               rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "—"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
               pick: `${f.rule_ref || "rule:unknown"}|${planAxis}|${planThreshold}`,
@@ -274,30 +330,43 @@
       });
       analyzerFindings.forEach((f) => {
         const sigKo = hMetric(f.signal || "signal");
-        const tgtScope = hShortRes(String(f.resource_ref || "").replace(/^scope-[0-9a-f]+/i, "모니터링 범위"));
-        const obsKo = humanizeIncidentText(f.observation || `${sigKo} 임계 초과 감지`);
+        const sevKo = hSev(f.severity || "high");
         rows.push({
+          kind: "signal",
           rule: `analyzer:${f.signal || "signal"}`,
           filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
-          reason: `${obsKo} · 심각도 ${hSev(f.severity || "high")}`,
-          count: "억제 미집계 (분석기 신호)",
-          rec: `${tgtScope && !/scope[-:\s][0-9a-f]{8,}/i.test(tgtScope) ? tgtScope : "대상 범위"} 평가 창 점검`,
+          reason: humanizeAqAnalyzerObservation(f.observation, sigKo, sevKo),
+          rawObservation: String(f.observation || ""),
+          rawResourceRef: String(f.resource_ref || ""),
+          count: "분석기 세부 신호",
+          rec: humanizeAqRec(f.resource_ref, f.observation),
           pick: `analyzer:${f.signal || "signal"}|evaluation|`,
         });
       });
 
       const seen = new Set();
       opsAlertQualityRows = rows;
-      const deduped = rows.filter((r) => {
-        const k = `${r.rule}|${r.reason}`;
+      const allMatched = rows.filter((r) => {
+        const k = `${r.rule}|${r.reason}|${r.rawObservation}`;
         if (seen.has(k)) return false;
         seen.add(k);
         return matchesOpsQuery("alert-quality", r);
       });
+      const coreMatched = allMatched.filter((r) => r.kind === "core");
+      const signalMatched = allMatched.filter((r) => r.kind === "signal");
+      if (aqViewMode === "core" && coreMatched.length === 0 && signalMatched.length > 0) {
+        aqViewMode = "all";
+      }
+      syncAqViewChips(coreMatched.length, signalMatched.length);
+      const deduped = aqViewMode === "core"
+        ? coreMatched
+        : aqViewMode === "signals"
+          ? signalMatched
+          : allMatched;
 
       if (!deduped.length) {
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: rows.length ? "URL 필터에 일치하는 알림 품질 진단 항목이 없습니다. 필터 조건을 조정하세요." : "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: rows.length ? "현재 보기 조건에 일치하는 알림 품질 항목이 없습니다. 상단 보기 칩이나 상세 필터를 조정하세요." : "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
         );
         const sel = document.getElementById("aqRuleSelect");
         if (sel) setSelectOptions(sel, [], "선택 가능한 규칙 없음");
@@ -309,12 +378,18 @@
 
       const frag = document.createDocumentFragment();
       deduped.forEach((r) => {
+        const techFacts = [
+          ["원본 규칙 키", r.rule],
+          ["제안 프리셋", r.pick],
+        ];
+        if (r.rawResourceRef) techFacts.push(["원본 리소스 참조", r.rawResourceRef]);
+        if (r.rawObservation) techFacts.push(["원본 관측 문구", r.rawObservation]);
         frag.appendChild(
           domEl(
             "tr",
             {
               style: "cursor:pointer",
-              attrs: { "data-aq-rule": r.rule },
+              attrs: { "data-aq-rule": r.rule, tabindex: "0" },
               on: {
                 click: (ev) => {
                   if (ev.target instanceof Element && ev.target.closest("button")) return;
@@ -329,15 +404,12 @@
                       ["관측 / 억제 현황", r.count],
                       ["권장 조정", r.rec],
                     ],
-                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '단일 축 개선 제안' 폼에 반영해 모의 실행 (Shadow) 초안을 검토할 수 있습니다.`,
+                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 '알림 개선 초안 만들기' 폼에 반영해 모의 실행 (Shadow) 초안을 검토할 수 있습니다.`,
                     {
                       itemId: r.rule,
                       badgeText: "알림 품질",
                       badgeTone: "sre",
-                      techFacts: [
-                        ["원본 규칙 키", r.rule],
-                        ["제안 프리셋", r.pick],
-                      ],
+                      techFacts,
                       footerLinks: [
                         { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", r.rule) },
                         { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", r.rule) },
@@ -345,13 +417,19 @@
                     }
                   );
                 },
+                keydown: (ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    ev.currentTarget.click();
+                  }
+                },
               },
             },
             domEl("td", { className: "cell-strong", text: hRule(r.rule) }),
             domEl("td", { text: r.reason }),
             domEl("td", { className: "ops-mono", text: r.count }),
             domEl("td", { text: r.rec }),
-            domEl("td", null, domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "제안에 반영", attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } }))
+            domEl("td", null, domEl("button", { type: "button", className: "cs-btn cs-btn-sm", style: "white-space:nowrap", text: "제안에 반영", attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } }))
           )
         );
       });
@@ -359,9 +437,16 @@
       bindAqPickButtons(tbody);
       const sel = document.getElementById("aqRuleSelect");
       if (sel) {
-        setSelectOptions(sel, deduped.map((r) => ({ value: r.rule, label: hRule(r.rule) })));
+        const uniqueRuleOpts = [];
+        const seenRuleVals = new Set();
+        allMatched.forEach((r) => {
+          if (seenRuleVals.has(r.rule)) return;
+          seenRuleVals.add(r.rule);
+          uniqueRuleOpts.push({ value: r.rule, label: hRule(r.rule) });
+        });
+        setSelectOptions(sel, uniqueRuleOpts);
         const vEl = document.getElementById("aqValueInput");
-        if (vEl) vEl.value = planThreshold;
+        if (vEl && !vEl.value) vEl.value = planThreshold;
         updateAqPreview();
       }
     }

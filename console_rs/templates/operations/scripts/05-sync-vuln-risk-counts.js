@@ -146,21 +146,47 @@
       const frag = document.createDocumentFragment();
       pageRows.forEach((it) => {
         const expTone = it.exposure === "exposed" ? "sec" : it.exposure === "internal" ? "sre" : "neutral";
+        const isActive = it.id === selectedVrId;
+        const selectVr = (triggerEl) => {
+          selectedVrId = it.id;
+          tbody.querySelectorAll("tr[data-vr-id]").forEach((r) => {
+            const on = r.getAttribute("data-vr-id") === it.id;
+            r.classList.toggle("row-active", on);
+            r.setAttribute("aria-selected", String(on));
+          });
+          renderVulnRiskInspector(it);
+          clearDeepLinkNotFound("vulnerability-risk");
+          reflectSelectedItemUrl(it.id);
+          openInlineInspectorPane(insp, triggerEl);
+        };
         frag.appendChild(
           domEl(
             "tr",
             {
-              className: it.id === selectedVrId ? "row-active" : "",
+              className: isActive ? "row-active" : "",
               style: "cursor:pointer",
-              attrs: { "data-vr-id": it.id },
+              attrs: { "data-vr-id": it.id, tabindex: "0", "aria-selected": String(isActive) },
               on: {
                 click: (e) => {
-                  selectedVrId = it.id;
-                  tbody.querySelectorAll("tr[data-vr-id]").forEach((r) => r.classList.toggle("row-active", r.getAttribute("data-vr-id") === it.id));
-                  renderVulnRiskInspector(it);
-                  clearDeepLinkNotFound("vulnerability-risk");
-                  reflectSelectedItemUrl(it.id);
-                  openInlineInspectorPane(insp, e.currentTarget);
+                  e.stopPropagation();
+                  selectVr(e.currentTarget);
+                },
+                keydown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectVr(e.currentTarget);
+                  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const trs = Array.from(tbody.querySelectorAll("tr[data-vr-id]"));
+                    const idx = trs.indexOf(e.currentTarget);
+                    if (idx >= 0 && trs.length) {
+                      const nextTr = trs[(idx + (e.key === "ArrowDown" ? 1 : -1) + trs.length) % trs.length];
+                      nextTr.focus();
+                      nextTr.click();
+                    }
+                  }
                 },
               },
             },
@@ -340,21 +366,47 @@
       if (!rows.some((r) => r.id === selectedBlId)) selectedBlId = pageRows[0].id;
       const frag = document.createDocumentFragment();
       pageRows.forEach((b) => {
+        const isActive = b.id === selectedBlId;
+        const selectBl = (triggerEl) => {
+          selectedBlId = b.id;
+          tbody.querySelectorAll("tr[data-bl-id]").forEach((r) => {
+            const on = r.getAttribute("data-bl-id") === b.id;
+            r.classList.toggle("row-active", on);
+            r.setAttribute("aria-selected", String(on));
+          });
+          renderBaselineInspector(b);
+          clearDeepLinkNotFound("configuration-baselines");
+          reflectSelectedItemUrl(b.id);
+          openInlineInspectorPane(insp, triggerEl);
+        };
         frag.appendChild(
           domEl(
             "tr",
             {
-              className: b.id === selectedBlId ? "row-active" : "",
+              className: isActive ? "row-active" : "",
               style: "cursor:pointer",
-              attrs: { "data-bl-id": b.id },
+              attrs: { "data-bl-id": b.id, tabindex: "0", "aria-selected": String(isActive) },
               on: {
                 click: (e) => {
-                  selectedBlId = b.id;
-                  tbody.querySelectorAll("tr[data-bl-id]").forEach((r) => r.classList.toggle("row-active", r.getAttribute("data-bl-id") === b.id));
-                  renderBaselineInspector(b);
-                  clearDeepLinkNotFound("configuration-baselines");
-                  reflectSelectedItemUrl(b.id);
-                  openInlineInspectorPane(insp, e.currentTarget);
+                  e.stopPropagation();
+                  selectBl(e.currentTarget);
+                },
+                keydown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectBl(e.currentTarget);
+                  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const trs = Array.from(tbody.querySelectorAll("tr[data-bl-id]"));
+                    const idx = trs.indexOf(e.currentTarget);
+                    if (idx >= 0 && trs.length) {
+                      const nextTr = trs[(idx + (e.key === "ArrowDown" ? 1 : -1) + trs.length) % trs.length];
+                      nextTr.focus();
+                      nextTr.click();
+                    }
+                  }
                 },
               },
             },
@@ -382,13 +434,15 @@
       const cur = rows.find((r) => r.id === selectedBlId) || pageRows[0];
       renderBaselineInspector(cur);
     }
-    document.querySelectorAll("[data-bl-filter]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-bl-filter]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       blFilter = b.getAttribute("data-bl-filter") || "all";
       blPage = 1;
       document.querySelectorAll("[data-bl-filter]").forEach((x) => x.classList.toggle("is-active", x === b));
       renderBaselines();
     }));
-    document.querySelectorAll("[data-bl-view]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-bl-view]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       const v = b.getAttribute("data-bl-view");
       document.querySelectorAll("[data-bl-view]").forEach((x) => { const on = x === b; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
       const h = document.getElementById("blViewHeading");
@@ -396,14 +450,62 @@
         ? (baselineCoverageFromDb?.generation_id ? String(baselineCoverageFromDb.generation_id).slice(0, 12) : "미측정")
         : "v2026.11.24";
       if (h) h.textContent = v === "baseline" ? `활성 기준선 스냅샷 (${genTag})` : v === "review" ? "기준선 검토 및 안전 제한 현황" : "설정 변경 감지 (Drift) 목록";
+      const nextFilter = v === "review" ? "sre" : "all";
+      blFilter = nextFilter;
+      blPage = 1;
+      document.querySelectorAll("[data-bl-filter]").forEach((x) => x.classList.toggle("is-active", (x.getAttribute("data-bl-filter") || "all") === nextFilter));
+      renderBaselines();
     }));
     /* deferred via registerPanelRenderer("configuration-baselines") (Wave 4 R040) */
 
     /* ---------------- 7. ALERT-QUALITY PROPOSAL FORM ---------------- */
+    let aqViewMode = "core";
+    const AQ_AXIS_HINTS = {
+      evaluation: {
+        hint: "예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)",
+        placeholder: "예: 15분 내 5회 이상 재시작 시 알림",
+      },
+      routing: {
+        hint: "예: oncall-sre-primary (알림을 받을 담당 팀 또는 채널)",
+        placeholder: "예: oncall-sre-primary",
+      },
+      suppression: {
+        hint: "예: 15m, 30m 또는 야간 억제 창 02:00-04:00",
+        placeholder: "예: 15m 또는 02:00-04:00",
+      },
+    };
+    function syncAqViewChips(coreCnt, sigCnt) {
+      const totalCnt = (coreCnt || 0) + (sigCnt || 0);
+      const coreBtn = document.getElementById("aqViewCoreBtn");
+      const sigBtn = document.getElementById("aqViewSignalsBtn");
+      const allBtn = document.getElementById("aqViewAllBtn");
+      if (coreBtn) coreBtn.textContent = typeof coreCnt === "number" ? `핵심 알림 규칙만 (${coreCnt})` : "핵심 알림 규칙만";
+      if (sigBtn) sigBtn.textContent = typeof sigCnt === "number" ? `분석기 세부 신호 (${sigCnt})` : "분석기 세부 신호";
+      if (allBtn) allBtn.textContent = typeof coreCnt === "number" ? `전체 보기 (${totalCnt})` : "전체 보기";
+      document.querySelectorAll("[data-aq-view]").forEach((btn) => {
+        const on = (btn.getAttribute("data-aq-view") || "core") === aqViewMode;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    }
+    document.querySelectorAll("[data-aq-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        aqViewMode = btn.getAttribute("data-aq-view") || "core";
+        syncAqViewChips();
+        if (isLiveDataMode() && opsAlertQualityData) {
+          hydrateAlertQualityPanel(opsAlertQualityData);
+        }
+      });
+    });
     function updateAqPreview() {
       const rule = document.getElementById("aqRuleSelect")?.value || "";
       const axis = document.getElementById("aqAxisSelect")?.value || "evaluation";
-      const val = document.getElementById("aqValueInput")?.value || "";
+      const valInput = document.getElementById("aqValueInput");
+      const val = valInput?.value || "";
+      const axisMeta = AQ_AXIS_HINTS[axis] || AQ_AXIS_HINTS.evaluation;
+      const hintEl = document.getElementById("aqAxisHint");
+      if (hintEl) hintEl.textContent = axisMeta.hint;
+      if (valInput) valInput.setAttribute("placeholder", axisMeta.placeholder);
       const box = document.getElementById("aqPreviewBox");
       if (box) {
         if (!rule) {
@@ -435,7 +537,11 @@
         showToast(`${rule} 항목을 개선 제안 폼에 불러왔습니다.`);
       });
     });
-    ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => document.getElementById(id)?.addEventListener("input", updateAqPreview));
+    ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => {
+      const el = document.getElementById(id);
+      el?.addEventListener("input", updateAqPreview);
+      el?.addEventListener("change", updateAqPreview);
+    });
     document.getElementById("aqProposalForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const ruleVal = (document.getElementById("aqRuleSelect")?.value || "").trim();

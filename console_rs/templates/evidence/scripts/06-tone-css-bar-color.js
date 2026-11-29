@@ -264,8 +264,11 @@
     }
 
     function buildHighlightedHighlightNodes(txt) {
-      var s = String(txt || "");
-      var re = /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
+      var s = evTr(String(txt || ""));
+      var isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn();
+      var re = isEn
+        ? /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?%?)/g
+        : /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
       var out = [];
       var last = 0;
       var m;
@@ -829,41 +832,126 @@
       computeReportContentHash(rep).then(function (digest) {
         var metrics = (rep.metricsByWin && (rep.metricsByWin[repState.win] || rep.metricsByWin["7d"])) || [];
         var lines = [
-          "# " + rep.title,
+          "# " + evTr(rep.title),
           "- ID: " + rep.id + " (" + rep.version + ")",
-          "- Window: " + repState.win + " · Scope: " + repState.scope,
+          "- Window: " + repState.win + " · Scope: " + evTr(repState.scope),
           "- Content Hash (SHA-256): " + digest,
           "- Read-Only Projection: true (execution_authority=false)",
           ""
         ];
         if (rep.executiveHighlights && rep.executiveHighlights.length) {
-          lines.push("## 핵심 분석 요약", "");
-          rep.executiveHighlights.forEach(function (h, i) { lines.push((i + 1) + ". " + h); });
+          lines.push(evTr("## 핵심 분석 요약"), "");
+          rep.executiveHighlights.forEach(function (h, i) { lines.push((i + 1) + ". " + evTr(h)); });
           lines.push("");
         }
         if (rep.decisions && rep.decisions.length) {
-          lines.push("## 의사결정 · 검토 요청", "", "| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |", "|---|---|---|---|");
+          lines.push(evTr("## 의사결정 · 검토 요청"), "", evTr("| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |"), "|---|---|---|---|");
           rep.decisions.forEach(function (d) {
-            lines.push("| " + (d.kind || "-") + " | " + (d.title || "-") + " | " + (d.reason || "-") + " | " + (d.owner || "지정 필요") + " |");
+            lines.push("| " + evTr(d.kind || "-") + " | " + evTr(d.title || "-") + " | " + evTr(d.reason || "-") + " | " + evTr(d.owner || "지정 필요") + " |");
           });
           lines.push("");
         }
-        lines.push("## 핵심 지표", "");
+        lines.push(evTr("## 핵심 지표"), "");
         metrics.forEach(function (m) {
-          lines.push("- **" + m.k + "**: " + m.v + " (" + m.note + ")");
+          lines.push("- **" + evTr(m.k) + "**: " + evTr(m.v) + " (" + evTr(m.note) + ")");
         });
-        lines.push("", "## 검증 항목 분해", "", "| 항목 | 담당 | 결과 | 기준 시각 |", "|---|---|---|---|");
+        lines.push("", evTr("## 검증 항목 분해"), "", evTr("| 항목 | 담당 | 결과 | 기준 시각 |"), "|---|---|---|---|");
         (rep.rows || []).forEach(function (row) {
-          lines.push("| " + row.item + " | " + row.owner + " | " + row.result + " | " + row.asOf + " |");
+          lines.push("| " + evTr(row.item) + " | " + evTr(row.owner) + " | " + evTr(row.result) + " | " + evTr(row.asOf) + " |");
         });
-        lines.push("", "## 데이터 출처 연결 상태", "");
+        lines.push("", evTr("## 데이터 출처 연결 상태"), "");
         (rep.sources || []).forEach(function (s) {
-          lines.push("- " + s.name + ": " + s.state + " (" + s.asOf + ")");
+          lines.push("- " + evTr(s.name) + ": " + evTr(s.state) + " (" + evTr(s.asOf) + ")");
         });
         downloadText(rep.id + "-" + repState.win + ".md", lines.join("\n") + "\n", "text/markdown;charset=utf-8", rep.title + " Markdown 파일을 내보냈습니다.");
         flashButtonFeedback(document.getElementById("evRepExportMenuBtn"), "저장됨 ✓", 1800);
       });
     });
+    function formatLocalIsoDate() {
+      var d = new Date();
+      var pad = function (n) { return String(n).padStart(2, "0"); };
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    }
+
+    function buildReportPdfFilename(rep, variant, win) {
+      var safeId = String((rep && rep.id) || "report").replace(/[^A-Za-z0-9._-]/g, "-");
+      var v = variant === "detailed" ? "detailed" : "executive";
+      return "fdai-report-" + safeId + "-" + v + "-" + String(win || "7d") + "-" + formatLocalIsoDate() + ".pdf";
+    }
+
+    function buildSampleDetailedReportData(rep) {
+      return {
+        measurement_status: "measured",
+        source: "sample-isolated",
+        window: repState.win,
+        scope: repState.scope,
+        generated_at: (rep && rep.generatedAt) || new Date().toISOString(),
+        read_only: true,
+        execution_authority: false,
+        problem_resources: {
+          incidents: [
+            { id: "INC-2026-1142", projected_state: "in_progress", projected_severity: "high", severity_ko: "높음", title: "checkout-api 503 급증 및 pg-orders-kr 커넥션 풀 포화", canonical_opened_at: "2026-11-25T19:31:25Z", correlation_id: "corr-8a91f" },
+            { id: "INC-2026-1139", projected_state: "mitigated", projected_severity: "medium", severity_ko: "보통", title: "kv-prod-kr 만료 방화벽 예외 잔존 경보", canonical_opened_at: "2026-11-25T19:20:00Z", correlation_id: "corr-8a90c" }
+          ],
+          code_security: [
+            { repo: "orders-service", severity: "high", severity_ko: "높음", rule_id: "CWE-404", title: "비동기 예외 경로 DB 커넥션 해제 누락", file_path: "src/db/pool.rs" }
+          ],
+          hil_pending: [
+            { rule_id: "compute.aks.nodepool.scale", rule_label_ko: "AKS 노드풀 탄력 확장 정책", action_type: "scale.nodepool", action_label_ko: "노드풀 증설 (3→5)", severity: "high", severity_ko: "높음", target_resource_ref: "prod-aks-02", expires_at: "2026-11-26T20:00:00Z" }
+          ],
+          analyzer_findings: [
+            { key: "sample:finding:1", rule_id: "network.nsg.ssh-open", rule_label_ko: "NSG 인바운드 SSH 제한 기준", severity: "high", severity_ko: "높음", resource_ref: "nsg-prod-edge", summary: "TCP 22 임시 허용 규칙 감지 (감시 전용)" }
+          ]
+        },
+        monitored_assets: {
+          scoped_total: 148,
+          ontology_total: 148,
+          snapshot_meta: { status: "active", resource_count: 148, link_count: 312, started_at: "2026-11-25T19:00:00Z", completed_at: "2026-11-25T19:00:18Z" },
+          by_type: [
+            { type: "compute.aks", type_label_ko: "AKS 클러스터", count: 34, share_pct: 23.0 },
+            { type: "database.postgresql", type_label_ko: "PostgreSQL 서버", count: 28, share_pct: 18.9 },
+            { type: "network.security-group", type_label_ko: "네트워크 보안 그룹 (NSG)", count: 24, share_pct: 16.2 }
+          ],
+          by_resource_group: [
+            { resource_group: "rg-prod-core-kr", count: 64 },
+            { resource_group: "rg-prod-data-kr", count: 48 },
+            { resource_group: "rg-shared-edge-kr", count: 36 }
+          ],
+          sample_resources: [
+            { id: "prod-aks-02", type: "compute.aks", type_label_ko: "AKS 클러스터", resource_group: "rg-prod-core-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:30:00Z" },
+            { id: "pg-orders-kr", type: "database.postgresql", type_label_ko: "PostgreSQL 서버", resource_group: "rg-prod-data-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:30:00Z" },
+            { id: "kv-prod-kr", type: "security.key-vault", type_label_ko: "Key Vault", resource_group: "rg-shared-edge-kr", location: "koreacentral", provisioning_state: "Succeeded", updated_at: "2026-11-25T19:22:00Z" }
+          ]
+        },
+        observability: {
+          coverage_total: 42,
+          coverage_complete: 42,
+          coverage_by_state: [
+            { state_type: "compute.availability", total: 24, complete: 24, complete_pct: 100.0 },
+            { state_type: "security.baseline", total: 18, complete: 18, complete_pct: 100.0 }
+          ],
+          agent_activity: [
+            { agent: "Forseti", role_ko: "정책 심의 엔진 (Forseti)", count: 320, primary_mode: "감시 전용" },
+            { agent: "Heimdall", role_ko: "관측 수집기 (Heimdall)", count: 180, primary_mode: "감시 전용" },
+            { agent: "Var", role_ko: "승인 워크플로 (Var)", count: 14, primary_mode: "승인 후 조치" },
+            { agent: "Saga", role_ko: "운영 이력 (Saga)", count: 514, primary_mode: "감시 전용" }
+          ]
+        },
+        governance_assurance: {
+          retention_policies: [
+            { policy_id: "ret-audit-worm-365", fact_family: "audit_log", purpose: "변경 불가 운영 이력 보존", archive_class: "immutable_worm", deletion_method: "retain" }
+          ],
+          fdai_principles: [
+            { id: "P1-P2", principle: "의도·온톨로지 기반 관측", status: "준수 (Sample)", tone: "live", evidence: "연결 자산 148개 · 온톨로지 관계 312건 · 커버리지 42/42건 (100%)" },
+            { id: "P4", principle: "결정론 우선 (T0/T1) · 비혼합", status: "준수 (Sample)", tone: "live", evidence: "규칙 기반 자동 처리율 99.1% · 활성 에이전트 4개 계층 기록" },
+            { id: "P7", principle: "안전 자율성 · 7대 안전장치 · 승인/실행 분리", status: "승인 경계 활성", tone: "human", evidence: "승인 대기 1건 (HIL-8841 · 승인 전 변경 미실행) · 승인자/실행자 100% 분리" },
+            { id: "P6-P8", principle: "독립 효과 검증 · 변경 불가 감사 체인", status: "검증 완료", tone: "live", evidence: "독립 효과 검증 42/42 통과 · 감사 원장 누락 0건" },
+            { id: "P9", principle: "미측정 0 대체 금지 · 읽기 전용 경계", status: "강제 적용", tone: "live", evidence: "외부 과금 원천 미수집 분리 표기 (0 대체 금지) · read_only=true" }
+          ]
+        }
+      };
+    }
+
     document.getElementById("evRepPrintPdf").addEventListener("click", function () {
       if (repPrintBusy) return;
       var btn = this;
@@ -882,51 +970,91 @@
         if (hashEl) hashEl.textContent = digest;
         showToast("인쇄 대화상자에서 'PDF로 저장'을 선택하면 텍스트 검색 가능한 벡터 PDF가 저장됩니다.");
         setTimeout(function () {
-          try { window.print(); } catch (_e) {}
+          var prevTitle = document.title;
+          try {
+            document.title = buildReportPdfFilename(rep, "executive", repState.win).replace(/\.pdf$/, "");
+            window.print();
+          } catch (_e) {
+          } finally {
+            document.title = prevTitle;
+          }
           if (techDetails) techDetails.open = wasOpen;
           repPrintBusy = false;
           btn.disabled = false;
           btn.removeAttribute("aria-busy");
-          btn.textContent = btn.dataset.origLabel || "인쇄 · 벡터 PDF";
+          btn.textContent = btn.dataset.origLabel || "인쇄 · PDF 저장";
         }, 120);
       }).catch(function () {
         repPrintBusy = false;
         btn.disabled = false;
         btn.removeAttribute("aria-busy");
-        btn.textContent = btn.dataset.origLabel || "인쇄 · 벡터 PDF";
+        btn.textContent = btn.dataset.origLabel || "인쇄 · PDF 저장";
       });
     });
-    document.getElementById("evRepPdf").addEventListener("click", function () {
+
+    function runReportPdfDownload(btn, variant) {
       if (repPdfBusy) return;
-      var btn = this;
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
       if (!rep) { showToast("다운로드할 보고서가 없습니다."); return; }
       repPdfBusy = true;
       btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
-      btn.textContent = "PDF 생성 중...";
-      Promise.all([computeReportContentHash(rep), loadFdaiBrandLogoImage()]).then(function (pair) {
-        var digest = pair[0];
-        var logoImg = pair[1];
+      btn.textContent = evTr(variant === "detailed" ? "상세 PDF 생성 중..." : "PDF 생성 중...");
+
+      var detailedPromise = (variant === "detailed")
+        ? (isEvidenceLiveMode()
+          ? liveFetchJson(
+              "/api/v4/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
+              "&scope=" + encodeURIComponent(repState.scope) +
+              "&report_id=" + encodeURIComponent(rep.id || ""),
+              "reports-detailed"
+            ).then(function (res) {
+              return (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data)
+                ? res.data.data
+                : null;
+            })
+          : Promise.resolve(buildSampleDetailedReportData(rep)))
+        : Promise.resolve(null);
+
+      Promise.all([computeReportContentHash(rep), loadFdaiBrandLogoImage(), detailedPromise]).then(function (triple) {
+        var digest = triple[0];
+        var logoImg = triple[1];
+        var detailed = triple[2];
         try {
-          var pdfBlob = buildReportPdfBlob(rep, digest, logoImg);
-          var safeId = String(rep.id || "report").replace(/[^A-Za-z0-9._-]/g, "-");
-          var filename = safeId + "-" + repState.win + ".pdf";
-          downloadBlob(filename, pdfBlob, rep.title + " PDF 파일(" + filename + ")을 다운로드했습니다.");
+          var pdfBlob = buildReportPdfBlob(rep, digest, logoImg, {
+            variant: variant,
+            detailedData: detailed
+          });
+          var filename = buildReportPdfFilename(rep, variant, repState.win);
+          var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
+          downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 다운로드했습니다.");
           flashButtonFeedback(btn, "저장됨 ✓", 1800);
         } catch (err) {
-          btn.textContent = btn.dataset.origLabel || "PDF 빠른 다운로드";
+          btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
           showToast("PDF 생성 중 오류가 발생했습니다: " + (err && err.message ? err.message : "다시 시도해 주세요."));
         } finally {
           repPdfBusy = false;
           btn.disabled = false;
+          btn.removeAttribute("aria-busy");
         }
       }).catch(function () {
         repPdfBusy = false;
         btn.disabled = false;
-        btn.textContent = btn.dataset.origLabel || "PDF 빠른 다운로드";
+        btn.removeAttribute("aria-busy");
+        btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
       });
+    }
+
+    document.getElementById("evRepPdf").addEventListener("click", function () {
+      runReportPdfDownload(this, "executive");
     });
+    var repPdfDetailedBtn = document.getElementById("evRepPdfDetailed");
+    if (repPdfDetailedBtn) {
+      repPdfDetailedBtn.addEventListener("click", function () {
+        runReportPdfDownload(this, "detailed");
+      });
+    }
 
     /* Isolated Sample options/metadata (used ONLY in Sample mode) */
     var SAMPLE_TOP_SUB_OPTIONS = [
@@ -1158,9 +1286,19 @@
       convState.severity = "";
       convState.showCtx = false;
       repState.q = "";
+      repState.scope = "all";
       repState.status = "";
       repState.severity = "";
       repState.actor = "";
+      traceState.id = "";
+      traceState.spanIdx = 0;
+      rcaState.nodeId = "";
+      rcaState.hideExcluded = false;
+      liveBridgeState.integrity = "not-measured";
+      liveBridgeState.integrityAlert = false;
+      lastAppliedDeepLinkKey = "";
+      deepLinkFallbackTried = {};
+      clearUrlSelectedItem();
       ["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].forEach(function (pid) {
         setPanelDeepLinkNotice(pid, null);
       });
@@ -1178,7 +1316,10 @@
       setVal("evConvMode", "terms");
       setVal("evConvRole", "all");
       setVal("evRepSearch", "");
+      setVal("evRepScope", "all");
       setVal("evTraceLookupInput", "");
+      var topSubEl = document.querySelector("[data-sub-filter]");
+      if (topSubEl) topSubEl.value = "all";
       setTraceLookupError("");
       lastAuditVerifiedAt = "";
     }

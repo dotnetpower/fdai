@@ -46,6 +46,23 @@
       </div>
     </div>
 
+    <!-- Continuous Surveillance Telemetry Strip (Live ARM Fast / ARG Deep real-time heartbeat) -->
+    <div class="ag-obs-strip" id="agObserverStrip" role="status" aria-live="polite" hidden>
+      <div class="ag-obs-left">
+        <span class="ag-obs-dot" id="agObsDot" aria-hidden="true"></span>
+        <strong class="ag-obs-title">Huginn 연속 감시</strong>
+        <span class="ag-obs-seq" id="agObsSeq">#—</span>
+      </div>
+      <div class="ag-obs-lanes">
+        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k">ARM 고속</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k">ARG 심층</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
+      </div>
+      <div class="ag-obs-right">
+        <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 감시 스캔 추이"></div>
+        <button type="button" class="cs-btn cs-btn-sm" id="agObsOpenLiveLogBtn">실시간 스캔 로그 →</button>
+      </div>
+    </div>
+
     <!-- View 1: 15-Agent Constellation + Left Roster + Right Floating Rich Inspector -->
     <div class="ag-const-grid" id="agPaneConstellation">
       <aside class="ag-const-list" id="agRosterList" aria-label="고정 15개 에이전트 전체 목록"></aside>

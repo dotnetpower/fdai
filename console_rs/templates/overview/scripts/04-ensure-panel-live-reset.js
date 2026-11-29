@@ -13,8 +13,9 @@
       function resolveActivePanelId() {
         const visible = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
         if (visible) return visible.getAttribute("data-panel-id") || "dashboard";
-        const hashMatch = (location.hash || "").match(/tab=([a-z0-9-]+)/i);
-        return hashMatch ? hashMatch[1] : "dashboard";
+        const pathMatch = (location.pathname || "").match(/^\/overview\/([a-z0-9-]+)/i);
+        if (pathMatch) return pathMatch[1];
+        return "dashboard";
       }
 
       function endpointForPanel(panelId) {
@@ -895,8 +896,20 @@
           }
           ctx.restore();
 
+          const ovCanvasTr = (ko, en) => (
+            window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+              ? window.fdaiV4I18n.t(ko, en)
+              : ko
+          );
+
           // Horizontal severity lanes
-          const labels = ["관측", "낮음", "보통", "높음", "긴급"];
+          const labels = [
+            ovCanvasTr("관측", "Observed"),
+            ovCanvasTr("낮음", "Low"),
+            ovCanvasTr("보통", "Medium"),
+            ovCanvasTr("높음", "High"),
+            ovCanvasTr("긴급", "Critical"),
+          ];
           const laneYs = [g.yBot, g.yBot - (g.yBot - g.yTop) * 0.25, g.yBot - (g.yBot - g.yTop) * 0.5, g.yBot - (g.yBot - g.yTop) * 0.75, g.yTop];
           ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textBaseline = "middle";
@@ -1014,7 +1027,7 @@
           const rightLbl = (st.isLiveSliding && st.followNow)
             ? `NOW ${formatClockHms(st.viewEndMs)}`
             : (st.userPinnedArchive
-                ? `마지막 기록 ${formatClockHms(st.viewEndMs)}`
+                ? `${ovCanvasTr("마지막 기록", "Last record")} ${formatClockHms(st.viewEndMs)}`
                 : formatAxisTick(st.viewEndMs, spanMs));
           ctx.fillStyle = (st.isLiveSliding && st.followNow) ? pal.liveTextStr : pal.textStr;
           ctx.font = '600 12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -1026,19 +1039,19 @@
           ctx.textAlign = "center";
           ctx.fillStyle = pal.liveTextStr;
           ctx.font = '600 12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-          ctx.fillText("미래 예측 (+5m)", fMid, g.yTop + 14);
+          ctx.fillText(ovCanvasTr("미래 예측 (+5m)", "Forecast (+5m)"), fMid, g.yTop + 14);
           if (!st.forecastPts.length) {
             const midY = (g.yTop + g.yBot) / 2;
             ctx.fillStyle = pal.textSoftStr;
             ctx.font = '600 12.5px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-            ctx.fillText("예측 데이터 없음", fMid, midY - 6);
+            ctx.fillText(ovCanvasTr("예측 데이터 없음", "No forecast data"), fMid, midY - 6);
             ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-            ctx.fillText("예측 모델 연결 대기", fMid, midY + 13);
+            ctx.fillText(ovCanvasTr("예측 모델 연결 대기", "Waiting for forecast model"), fMid, midY + 13);
           }
           ctx.fillStyle = pal.textSoftStr;
           ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.textAlign = "center";
-          ctx.fillText("+5분 (미측정)", fMid, tickY);
+          ctx.fillText(ovCanvasTr("+5분 (미측정)", "+5m (Not measured)"), fMid, tickY);
 
           ctx.restore();
           st.gridDirty = false;
@@ -1321,6 +1334,11 @@
 
           // Empty state message (distinguish zoomed empty gap vs truly 0 events in window)
           if (hasEmpty) {
+            const ovHudTr = (ko, en) => (
+              window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+                ? window.fdaiV4I18n.t(ko, en)
+                : ko
+            );
             const pMid = (g.xLeft + g.xDiv) / 2;
             const midY = (g.yTop + g.yBot) / 2;
             ctx.textAlign = "center";
@@ -1329,13 +1347,14 @@
             ctx.font = '600 13px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
             const winKo = ovPeriodLabelKo(st.winLabel).replace(/^최근\s*/, "");
             if (st.points.length > 0 && st.zoom > 1.02) {
-              ctx.fillText("현재 확대 구간에는 기록된 이벤트가 없습니다", pMid, midY - 8);
+              ctx.fillText(ovHudTr("현재 확대 구간에는 기록된 이벤트가 없습니다", "No recorded events in the current zoomed range"), pMid, midY - 8);
               ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-              ctx.fillText("좌·우 이벤트 이동 버튼이나 하단 미니맵 또는 [초기화]를 이용해 이동하세요.", pMid, midY + 13);
+              ctx.fillText(ovHudTr("좌·우 이벤트 이동 버튼이나 하단 미니맵 또는 [초기화]를 이용해 이동하세요.", "Use the prev/next event buttons, the minimap below, or [Reset] to navigate."), pMid, midY + 13);
             } else {
-              ctx.fillText(st.emptyReason || `최근 ${winKo} 구간에 기록된 관제 이벤트가 없습니다`, pMid, midY - 8);
+              const emptyMsg = st.emptyReason || `최근 ${winKo} 구간에 기록된 관제 이벤트가 없습니다`;
+              ctx.fillText(ovHudTr(emptyMsg), pMid, midY - 8);
               ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-              ctx.fillText("Live 모드에서는 예제 산점도를 표시하지 않으며 실시간 이벤트를 감시 중입니다.", pMid, midY + 13);
+              ctx.fillText(ovHudTr("Live 모드에서는 예제 산점도를 표시하지 않으며 실시간 이벤트를 감시 중입니다.", "Sample scatter points are hidden in Live mode while monitoring live events."), pMid, midY + 13);
             }
           }
 

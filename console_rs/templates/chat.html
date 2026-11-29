@@ -31,7 +31,7 @@
               <aside class="cd-left-rail" id="cdLeftRail" aria-label="대화 세션 목록">
                 <div class="cd-rail-top">
                   <button type="button" class="cs-btn cs-btn-accent cd-new-chat-btn" id="cdNewChatBtn">+ 새 대화</button>
-                  <button type="button" class="cd-rail-overlay-close cd-left-close-mobile" id="cdCloseLeftOverlayBtn" aria-label="세션 목록 닫기" title="닫기 (Esc)" data-ut-title="세션 목록 닫기" data-ut-body="모바일 대화 세션 목록 오버레이를 닫습니다.">×</button>
+                  <button type="button" class="cd-rail-overlay-close cd-left-close-mobile" id="cdCloseLeftOverlayBtn" aria-label="세션 목록 닫기" data-ut-title="세션 목록 닫기" data-ut-body="모바일 대화 세션 목록 오버레이를 닫습니다.">×</button>
                 </div>
                 <div class="cd-rail-controls">
                   <input type="search" class="cs-input cd-rail-search" id="cdSessionSearch" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색">
@@ -63,27 +63,27 @@
               <div class="cd-stage">
                 <header class="cd-stage-header">
                   <div class="cd-stage-header-left">
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleLeftBtn" aria-pressed="true" aria-label="세션 목록 접기/펼치기" title="대화 이력 접기/펼치기" data-ut-title="대화 이력" data-ut-body="좌측 대화 세션 목록을 접거나 펼칩니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleLeftBtn" aria-pressed="true" aria-label="세션 목록 접기/펼치기" data-ut-title="대화 이력" data-ut-body="좌측 대화 세션 목록을 접거나 펼칩니다.">
                       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only cd-header-new-btn" id="cdHeaderNewBtn" aria-label="새 대화 시작" title="새 대화 시작" data-ut-title="새 대화" data-ut-body="현재 대화를 보관하고 새 운영 대화를 시작합니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only cd-header-new-btn" id="cdHeaderNewBtn" aria-label="새 대화 시작" data-ut-title="새 대화" data-ut-body="현재 대화를 보관하고 새 운영 대화를 시작합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
                     </button>
                     <h1 class="cd-stage-title" id="cdStageTitle">새 운영 대화</h1>
                     <span class="cd-status-inline" id="cdStageStatusBadge"><span class="cs-dot"></span><span>연결 확인 중</span></span>
                   </div>
                   <div class="cd-stage-header-right">
-                    <button type="button" class="cd-icon-toggle cd-scope-pill" id="cdScopeBtn" aria-label="현재 조회 범위 보기" title="현재 조회 범위 상세" data-ut-title="조회 범위" data-ut-body="질문할 때 어떤 리소스 범위를 기준으로 조회하는지 확인합니다.">
+                    <button type="button" class="cd-icon-toggle cd-scope-pill" id="cdScopeBtn" aria-label="현재 조회 범위 보기" data-ut-title="조회 범위" data-ut-body="질문할 때 어떤 리소스 범위를 기준으로 조회하는지 확인합니다.">
                       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>
                       <strong id="cdScopeLabel">전체 관측 범위</strong>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdDownloadTraceBtn" aria-label="현재 대화 추적 영수증 JSON 다운로드" title="추적 영수증 다운로드 (JSON)" data-ut-title="추적 다운로드" data-ut-body="현재 대화의 실행된 IQL·SQL 쿼리, 추론 단계, 출처 영수증을 JSON 파일로 저장합니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdDownloadTraceBtn" aria-label="현재 대화 추적 영수증 JSON 다운로드" data-ut-title="추적 다운로드" data-ut-body="현재 대화의 실행된 IQL·SQL 쿼리, 추론 단계, 출처 영수증을 JSON 파일로 저장합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5"/><path d="M5 7.5L8 10.5l3-3"/><path d="M2.5 12.5h11"/></svg>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdShareLinkBtn" aria-label="현재 대화 링크 복사" title="대화 링크 복사" data-ut-title="대화 링크 공유" data-ut-body="현재 대화의 고유 주소(?item=...)를 클립보드에 복사합니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdShareLinkBtn" aria-label="현재 대화 링크 복사" data-ut-title="대화 링크 공유" data-ut-body="현재 대화의 고유 주소(?item=...)를 클립보드에 복사합니다.">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.8 5.2l1.4-1.4a2.3 2.3 0 0 1 3.25 3.25l-1.4 1.4"/><path d="M7.2 10.8l-1.4 1.4a2.3 2.3 0 0 1-3.25-3.25l1.4-1.4"/></svg>
                     </button>
-                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleRightBtn" aria-pressed="true" aria-label="우측 참고 자료 인스펙터 접기/펼치기" title="자료 패널 접기/펼치기" data-ut-title="자료 패널" data-ut-body="참고 출처, 연결 상태, 리소스 계통과 감사 기록을 접거나 펼칩니다.">
+                    <button type="button" class="cd-icon-toggle is-icon-only" id="cdToggleRightBtn" aria-pressed="true" aria-label="우측 참고 자료 인스펙터 접기/펼치기" data-ut-title="자료 패널" data-ut-body="참고 출처, 연결 상태, 리소스 계통과 감사 기록을 접거나 펼칩니다.">
                       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
                     </button>
                   </div>
@@ -106,38 +106,38 @@
                       </div>
 
                       <div class="cd-live-strip" id="cdWelcomeKpis" aria-label="실시간 원장 요약">
-                        <button type="button" class="cd-live-metric-pill" data-starter="/ontology 현재 관측 중인 리소스 분포와 관계를 요약해 줘" data-ut-title="관측 리소스" data-ut-body="온톨로지 원장에 실측 등록된 클라우드 리소스 수입니다. 누르면 분포와 연결 관계를 바로 조회합니다.">
+                        <button type="button" class="cd-live-metric-pill" data-starter="/ontology 현재 관측 중인 리소스 분포와 관계를 요약해 줘" data-starter-en="/ontology Summarize the currently observed resource distribution and relationships" data-ut-title="관측 리소스" data-ut-body="온톨로지 원장에 실측 등록된 클라우드 리소스 수입니다. 누르면 분포와 연결 관계를 바로 조회합니다.">
                           <span>관측 리소스</span>
                           <strong id="kpiResourcesVal">확인 중</strong>
                         </button>
-                        <button type="button" class="cd-live-metric-pill" data-starter="/risks 현재 진행 중인 인시던트와 우선 대응 항목을 요약해 줘" data-ut-title="진행 인시던트" data-ut-body="현재 열려 있는 운영 인시던트 건수입니다. 누르면 심각도와 우선 대응 항목을 요약합니다.">
+                        <button type="button" class="cd-live-metric-pill" data-starter="/risks 현재 진행 중인 인시던트와 우선 대응 항목을 요약해 줘" data-starter-en="/risks Summarize active incidents and priority response items" data-ut-title="진행 인시던트" data-ut-body="현재 열려 있는 운영 인시던트 건수입니다. 누르면 심각도와 우선 대응 항목을 요약합니다.">
                           <span>진행 인시던트</span>
                           <strong id="kpiIncidentsVal">확인 중</strong>
                         </button>
-                        <button type="button" class="cd-live-metric-pill" data-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘" data-ut-title="승인 대기" data-ut-body="운영자의 최종 승인을 기다리는 변경 요청 건수입니다. 누르면 7대 안전장치 상태를 확인합니다.">
+                        <button type="button" class="cd-live-metric-pill" data-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘" data-starter-en="/approvals Check pending approvals and the 7 safeguards status" data-ut-title="승인 대기" data-ut-body="운영자의 최종 승인을 기다리는 변경 요청 건수입니다. 누르면 7대 안전장치 상태를 확인합니다.">
                           <span>승인 대기</span>
                           <strong id="kpiHilVal">확인 중</strong>
                         </button>
-                        <button type="button" class="cd-live-metric-pill" data-starter="/trace 최근 운영 이력 활동과 주요 거버넌스 규칙을 정리해 줘" data-ut-title="감사 기록" data-ut-body="무결성 해시로 연결된 2단계 운영 이력 누적 건수입니다. 누르면 최근 규칙과 활동을 추적합니다.">
+                        <button type="button" class="cd-live-metric-pill" data-starter="/trace 최근 운영 이력 활동과 주요 거버넌스 규칙을 정리해 줘" data-starter-en="/trace Summarize recent audit activity and key governance rules" data-ut-title="감사 기록" data-ut-body="무결성 해시로 연결된 2단계 운영 이력 누적 건수입니다. 누르면 최근 규칙과 활동을 추적합니다.">
                           <span>감사 기록</span>
                           <strong id="kpiAuditVal">확인 중</strong>
                         </button>
                       </div>
 
                       <div class="cd-starter-grid" aria-label="추천 질의">
-                        <button type="button" class="cd-starter-card" data-starter="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘">
+                        <button type="button" class="cd-starter-card" data-starter="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘" data-starter-en="/risks Summarize active incidents and top operational risks">
                           <span class="cd-starter-top"><span class="cd-starter-title">지금 대응할 인시던트 · 리스크 보기</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
                           <span class="cd-starter-desc">진행 중인 인시던트의 대상 리소스, 심각도, 최근 감사 기록을 한눈에 정리합니다.</span>
                         </button>
-                        <button type="button" class="cd-starter-card" data-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 검증 상태를 정리해 줘">
+                        <button type="button" class="cd-starter-card" data-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 검증 상태를 정리해 줘" data-starter-en="/approvals Summarize pending approvals and 7-safeguard verification status">
                           <span class="cd-starter-top"><span class="cd-starter-title">승인 대기 항목 · 안전장치 점검</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
                           <span class="cd-starter-desc">담당자 승인이 필요한 변경 요청과 롤백·잠금 등 7대 안전장치 상태를 확인합니다.</span>
                         </button>
-                        <button type="button" class="cd-starter-card" data-starter="/ontology 현재 관측 중인 리소스 계통과 연결 상태를 분석해 줘">
+                        <button type="button" class="cd-starter-card" data-starter="/ontology 현재 관측 중인 리소스 계통과 연결 상태를 분석해 줘" data-starter-en="/ontology Analyze observed resource lineage and connectivity">
                           <span class="cd-starter-top"><span class="cd-starter-title">리소스 연결 관계 · 계통 살펴보기</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
                           <span class="cd-starter-desc">실측 리소스 간 의존성 그래프와 연결 상태를 IQL 조회 결과와 함께 보여줍니다.</span>
                         </button>
-                        <button type="button" class="cd-starter-card" data-starter="/trace 최근 운영 이력 기록과 발동된 정책 규칙을 요약해 줘">
+                        <button type="button" class="cd-starter-card" data-starter="/trace 최근 운영 이력 기록과 발동된 정책 규칙을 요약해 줘" data-starter-en="/trace Summarize recent audit records and triggered policy rules">
                           <span class="cd-starter-top"><span class="cd-starter-title">최근 감사 기록 · 규칙 변화 요약</span><span class="cd-starter-cue" aria-hidden="true">→</span></span>
                           <span class="cd-starter-desc">최근 기록된 감사 활동과 발동된 운영 규칙, 제안된 조치를 시간순으로 정리합니다.</span>
                         </button>
@@ -158,24 +158,24 @@
                     <div class="cd-micro-toast" id="cdMicroToast" hidden role="status" aria-live="polite"></div>
                     <button type="button" class="cd-scroll-bottom-btn" id="cdScrollBottomBtn" hidden aria-label="최신 답변으로 이동">최신 답변으로 ↓</button>
                     <div class="cd-slash-popover" id="cdSlashPopover" hidden role="listbox" aria-label="빠른 명령어">
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="true" data-cmd="/risks" data-slash="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘">
-                        <span><strong>/risks</strong> · 지금 대응할 인시던트와 핵심 리스크를 표로 요약합니다</span>
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="true" data-cmd="/risks" data-aliases="/incidents" data-slash="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘" data-slash-en="/risks Summarize active incidents and top operational risks">
+                        <span><strong>/risks</strong> <span>· 지금 대응할 인시던트와 핵심 리스크를 표로 요약합니다</span></span>
                         <span class="cd-slash-tag">위험 · 대응</span>
                       </button>
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/approvals" data-slash="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘">
-                        <span><strong>/approvals</strong> · 담당자 승인이 필요한 항목과 7대 안전장치를 확인합니다</span>
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/approvals" data-slash="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘" data-slash-en="/approvals Check pending approvals and the 7 safeguards status">
+                        <span><strong>/approvals</strong> <span>· 담당자 승인이 필요한 항목과 7대 안전장치를 확인합니다</span></span>
                         <span class="cd-slash-tag">승인 대기</span>
                       </button>
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/ontology" data-slash="/ontology 현재 관측 중인 리소스 계통과 연결 상태를 분석해 줘">
-                        <span><strong>/ontology</strong> · 리소스 연결 관계와 영향 범위를 실측 조회합니다</span>
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/ontology" data-slash="/ontology 현재 관측 중인 리소스 계통과 연결 상태를 분석해 줘" data-slash-en="/ontology Analyze observed resource lineage and connectivity">
+                        <span><strong>/ontology</strong> <span>· 리소스 연결 관계와 영향 범위를 실측 조회합니다</span></span>
                         <span class="cd-slash-tag">리소스 계통</span>
                       </button>
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/trace" data-slash="/trace 최근 운영 이력 기록과 발동된 정책 규칙을 요약해 줘">
-                        <span><strong>/trace</strong> · 최근 감사 기록과 발동된 운영 규칙을 시간순으로 추적합니다</span>
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/trace" data-slash="/trace 최근 운영 이력 기록과 발동된 정책 규칙을 요약해 줘" data-slash-en="/trace Summarize recent audit records and triggered policy rules">
+                        <span><strong>/trace</strong> <span>· 최근 감사 기록과 발동된 운영 규칙을 시간순으로 추적합니다</span></span>
                         <span class="cd-slash-tag">감사 추적</span>
                       </button>
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/help" data-slash="/help FDAI 채팅에서 사용할 수 있는 명령어와 안전 경계를 안내해 줘">
-                        <span><strong>/help</strong> · 사용 가능한 빠른 명령어와 조회 전용 안전 규칙을 안내합니다</span>
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="false" data-cmd="/help" data-slash="/help FDAI 채팅에서 사용할 수 있는 명령어와 안전 경계를 안내해 줘" data-slash-en="/help Explain available quick commands and read-only safety boundaries in FDAI Chat">
+                        <span><strong>/help</strong> <span>· 사용 가능한 빠른 명령어와 조회 전용 안전 규칙을 안내합니다</span></span>
                         <span class="cd-slash-tag">사용 안내</span>
                       </button>
                       <div class="cd-slash-foot">
@@ -203,19 +203,19 @@
                     <form class="chat-pill-box" id="cdComposerForm" autocomplete="off">
                       <div class="cd-attachment-chip" id="cdAttachmentChip" hidden>
                         <span id="cdAttachmentName"></span>
-                        <button type="button" id="cdAttachmentRemove" aria-label="첨부 파일 제거" title="첨부 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다." style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:13px;line-height:1;">×</button>
+                        <button type="button" id="cdAttachmentRemove" aria-label="첨부 파일 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다." style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:13px;line-height:1;">×</button>
                       </div>
                       <input type="file" id="cdFileInput" hidden>
-                      <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황, 인시던트, 리소스 관계, 감사 기록을 자연스럽게 물어보세요... (/ 입력 시 빠른 명령)" aria-label="질문 입력"></textarea>
+                      <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황, 인시던트, 리소스 관계, 감사 기록을 자연스럽게 물어보세요... (/ 입력 시 빠른 명령)" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
                       <div class="chat-pill-bar">
                         <div class="chat-pill-left">
-                          <button type="button" class="chat-pill-icon-btn" id="cdAttachBtn" title="참고 파일 첨부" aria-label="참고 파일 첨부" data-ut-title="파일 첨부" data-ut-body="질문에 함께 참고할 로컬 파일을 첨부합니다.">+</button>
-                          <button type="button" class="chat-pill-icon-btn" id="cdSlashBtn" title="빠른 명령어 열기" aria-label="빠른 명령어 열기" data-ut-title="빠른 명령어" data-ut-body="/risks, /approvals, /ontology, /trace 빠른 명령어 목록을 엽니다.">/</button>
-                          <select class="chat-ghost-select" id="cdModeSelect" aria-label="답변 방식" title="단일 요약 또는 다중 관점 토론 방식을 선택합니다." data-ut-title="답변 방식" data-ut-body="단일 요약은 핵심만 빠르게 정리하고, 다중 관점 토론은 탐지·계통·정책 관점을 함께 비교합니다.">
+                          <button type="button" class="chat-pill-icon-btn" id="cdAttachBtn" aria-label="참고 파일 첨부" data-ut-title="파일 첨부" data-ut-body="질문에 함께 참고할 로컬 파일을 첨부합니다.">+</button>
+                          <button type="button" class="chat-pill-icon-btn" id="cdSlashBtn" aria-label="빠른 명령어 열기" data-ut-title="빠른 명령어" data-ut-body="/risks, /approvals, /ontology, /trace 빠른 명령어 목록을 엽니다.">/</button>
+                          <select class="chat-ghost-select" id="cdModeSelect" aria-label="답변 방식" data-ut-title="답변 방식" data-ut-body="단일 요약은 핵심만 빠르게 정리하고, 다중 관점 토론은 탐지·계통·정책 관점을 함께 비교합니다.">
                             <option value="operator">단일 요약</option>
                             <option value="discussion">다중 관점 토론</option>
                           </select>
-                          <select class="chat-ghost-select" id="cdTierSelect" aria-label="분석 깊이" title="자동(자료 우선)은 실측 원장을 먼저 확인하고 필요 시 심층 분석합니다." data-ut-title="분석 깊이" data-ut-body="자동(자료 우선)은 실측 원장 조회를 우선하며, 빠른 요약과 심층 분석을 직접 고를 수 있습니다.">
+                          <select class="chat-ghost-select" id="cdTierSelect" aria-label="분석 깊이" data-ut-title="분석 깊이" data-ut-body="자동(자료 우선)은 실측 원장 조회를 우선하며, 빠른 요약과 심층 분석을 직접 고를 수 있습니다.">
                             <option value="auto">자동 (자료 우선)</option>
                             <option value="t1">빠른 요약</option>
                             <option value="t2">심층 분석</option>
@@ -223,12 +223,12 @@
                         </div>
                         <div class="chat-pill-right">
                           <span class="cd-char-counter" id="cdCharCounter" hidden aria-live="polite">0 / 4,000자</span>
-                          <select class="chat-ghost-select" id="cdBusyMode" aria-label="응답 중 새 질문 처리" title="현재 답변이 나오는 동안 새 질문을 어떻게 처리할지 고릅니다." data-ut-title="응답 중 새 질문 처리" data-ut-body="완료 후 이어 묻기는 현재 답변을 끝까지 본 뒤 다음 질문을 실행하고, 중단 후 바로 묻기는 즉시 새 질문으로 전환합니다." hidden>
+                          <select class="chat-ghost-select" id="cdBusyMode" aria-label="응답 중 새 질문 처리" data-ut-title="응답 중 새 질문 처리" data-ut-body="완료 후 이어 묻기는 현재 답변을 끝까지 본 뒤 다음 질문을 실행하고, 중단 후 바로 묻기는 즉시 새 질문으로 전환합니다." hidden>
                             <option value="queue">완료 후 이어 묻기</option>
                             <option value="steer">중단 후 바로 묻기</option>
                           </select>
-                          <button type="button" class="chat-circle-stop" id="cdStopBtn" hidden aria-label="답변 생성 중지" title="생성 중지 (Esc)" data-ut-title="생성 중지" data-ut-body="현재 스트리밍 중인 답변 생성을 즉시 중지합니다 (Esc).">■</button>
-                          <button type="submit" class="chat-circle-send cd-send-btn is-empty" id="cdSendBtn" aria-label="질문 전송" title="전송 (Enter)" data-ut-title="질문 전송" data-ut-body="입력한 질문을 전송합니다 (Enter · 줄바꿈 Shift+Enter).">↑</button>
+                          <button type="button" class="chat-circle-stop" id="cdStopBtn" hidden aria-label="답변 생성 중지" data-ut-title="생성 중지" data-ut-body="현재 스트리밍 중인 답변 생성을 즉시 중지합니다 (Esc).">■</button>
+                          <button type="submit" class="chat-circle-send cd-send-btn is-empty" id="cdSendBtn" aria-label="질문 전송" data-ut-title="질문 전송" data-ut-body="입력한 질문을 전송합니다 (Enter · 줄바꿈 Shift+Enter).">↑</button>
                         </div>
                       </div>
                     </form>
@@ -245,16 +245,16 @@
               <aside class="cd-right-rail" id="cdRightRail" aria-label="실측 자료 인스펙터">
                 <div class="cd-rail-overlay-head">
                   <span>실측 자료 · 실행 패널</span>
-                  <button type="button" class="cd-rail-overlay-close" id="cdCloseRightOverlayBtn" aria-label="자료 패널 닫기" title="패널 접기/닫기 (Esc)" data-ut-title="자료 패널 닫기" data-ut-body="우측 실측 자료 패널을 접거나 닫습니다 (Esc).">×</button>
+                  <button type="button" class="cd-rail-overlay-close" id="cdCloseRightOverlayBtn" aria-label="자료 패널 닫기" data-ut-title="자료 패널 닫기" data-ut-body="우측 실측 자료 패널을 접거나 닫습니다 (Esc).">×</button>
                 </div>
                 <div class="cd-insp-tabs" role="tablist" aria-label="자료 패널 탭">
-                  <button type="button" class="cd-insp-tab is-active" role="tab" aria-selected="true" data-insp-tab="evidence">실측 자료</button>
-                  <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="context">연결 · 환경</button>
-                  <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="lineage">계통 · 감사</button>
+                  <button type="button" class="cd-insp-tab is-active" id="cdTabBtnEvidence" role="tab" aria-selected="true" aria-controls="cdTabEvidence" data-insp-tab="evidence">실측 자료</button>
+                  <button type="button" class="cd-insp-tab" id="cdTabBtnContext" role="tab" aria-selected="false" aria-controls="cdTabContext" data-insp-tab="context">연결 · 환경</button>
+                  <button type="button" class="cd-insp-tab" id="cdTabBtnLineage" role="tab" aria-selected="false" aria-controls="cdTabLineage" data-insp-tab="lineage">계통 · 감사</button>
                 </div>
                 <div class="cd-insp-body" id="cdInspBody">
                   <!-- Tab 1: 5-Block Evidence & Journey Hierarchy -->
-                  <div id="cdTabEvidence" style="display:grid;gap:4px;">
+                  <div id="cdTabEvidence" role="tabpanel" aria-labelledby="cdTabBtnEvidence" style="display:grid;gap:4px;">
                     <div class="cd-insp-card" id="inspSessionSummary">
                       <div class="cd-insp-card-head">
                         <span>현재 대화</span>
@@ -263,7 +263,7 @@
                       <div class="cd-insp-session-row">
                         <span class="cd-insp-session-name" id="inspSessionTitle">새 운영 대화</span>
                         <div class="cd-insp-session-actions">
-                          <button type="button" class="cd-insp-link-btn" id="inspCopyLinkBtn" title="이 대화의 고유 주소 복사">링크 복사</button>
+                          <button type="button" class="cd-insp-link-btn" id="inspCopyLinkBtn" data-ut-title="대화 링크 복사" data-ut-body="이 대화의 고유 주소를 클립보드에 복사합니다.">링크 복사</button>
                           <button type="button" class="cd-insp-link-btn" id="cdExportBtn" data-ut-title="대화 인쇄 · PDF 저장" data-ut-body="현재 화면에 불러온 대화를 브라우저 인쇄 화면에서 인쇄하거나 PDF로 저장합니다. 서버 데이터는 변경하지 않습니다.">인쇄 · PDF</button>
                         </div>
                       </div>
@@ -311,13 +311,13 @@
                   </div>
 
                   <!-- Tab 2: Source Readiness & Collapsible Session Technical Metadata -->
-                  <div id="cdTabContext" hidden style="display:grid;gap:4px;">
+                  <div id="cdTabContext" role="tabpanel" aria-labelledby="cdTabBtnContext" hidden style="display:grid;gap:4px;">
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
                         <span>데이터 소스 준비 상태</span>
                         <div class="cd-insp-head-actions">
                           <span id="inspReadySummary" class="cd-insp-meta-txt">확인 중</span>
-                          <button type="button" class="cd-insp-refresh-btn" id="inspRefreshCtxBtn" title="실측 데이터 소스와 최근 관측 시각을 지금 다시 조회합니다.">새로고침</button>
+                          <button type="button" class="cd-insp-refresh-btn" id="inspRefreshCtxBtn" data-ut-title="연결 상태 새로고침" data-ut-body="실측 데이터 소스와 최근 관측 시각을 지금 다시 조회합니다.">새로고침</button>
                         </div>
                       </div>
                       <div class="cd-insp-list" id="readinessGrid">
@@ -340,7 +340,7 @@
                   </div>
 
                   <!-- Tab 3: Lineage & Audit Preview -->
-                  <div id="cdTabLineage" hidden style="display:grid;gap:4px;">
+                  <div id="cdTabLineage" role="tabpanel" aria-labelledby="cdTabBtnLineage" hidden style="display:grid;gap:4px;">
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
                         <span>계통 노드 미리보기</span>
@@ -392,6 +392,7 @@
 
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>
+/* @include: chat/scripts/00-chat-i18n.js */
 /* @include: chat/scripts/01-chat-api.js */
 /* @include: chat/scripts/02-render-inspector-context.js */
 /* @include: chat/scripts/03-refresh-health-and-context.js */

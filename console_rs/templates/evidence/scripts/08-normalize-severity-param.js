@@ -882,10 +882,13 @@
           return;
         }
         var d = res.data;
-        var integrity = (d.audit_integrity && d.audit_integrity.status) || "verified";
         liveBridgeState.measurement_state = d.measurement_state || "not-measured";
-        liveBridgeState.integrity = integrity;
-        liveBridgeState.integrityAlert = !!d.integrity_alert;
+        if (d.audit_integrity && typeof d.audit_integrity.status === "string" && d.audit_integrity.status) {
+          liveBridgeState.integrity = d.audit_integrity.status;
+          liveBridgeState.integrityAlert = !!d.integrity_alert;
+        } else if (typeof d.integrity_alert === "boolean" && d.integrity_alert) {
+          liveBridgeState.integrityAlert = true;
+        }
         if (d.integrity_alert) {
           renderLiveBridgeBadge();
         }
@@ -953,6 +956,16 @@
       }
     }
 
+    var lastPulseFingerPrint = "";
+    var lastPulseFingerPrintAt = 0;
+
+    function isUserEditingEvidenceInput() {
+      var ae = document.activeElement;
+      if (!ae || !ae.id) return false;
+      return ae.id === "evAuditSearch" || ae.id === "evTraceLookupInput" ||
+        ae.id === "evBeSearch" || ae.id === "evConvSearch" || ae.id === "evRepSearch";
+    }
+
     function handleLivePulse(payload) {
       if (!isEvidenceLiveMode() || !payload || payload.measurement_status !== "measured") return;
       /* R037: Power-save when tab is backgrounded — defer until tab becomes visible */
@@ -963,6 +976,12 @@
       if (typeof payload.tick === "number") {
         if (payload.tick === lastPulseTick) return;
         lastPulseTick = payload.tick;
+      } else {
+        var fp = String(payload.audit_latest_seq || "") + ":" + String(payload.audit_total || "");
+        var nowTs = Date.now();
+        if (fp === lastPulseFingerPrint && (nowTs - lastPulseFingerPrintAt) < 150) return;
+        lastPulseFingerPrint = fp;
+        lastPulseFingerPrintAt = nowTs;
       }
       var seq = typeof payload.audit_latest_seq === "number" ? payload.audit_latest_seq : null;
       var total = typeof payload.audit_total === "number" ? payload.audit_total : null;
@@ -1010,6 +1029,10 @@
         if (badge) shimmerPulse(badge, 1400);
         var panelSeqChanged = seq === null || lastSyncedSeqByPanel[activePanel] !== seq;
         if (!panelSeqChanged) return;
+        if (isUserEditingEvidenceInput() || (activePanel === "audit" && auditState.drawerOpen)) {
+          stalePanels[activePanel] = true;
+          return;
+        }
         if (activePanel === "audit" && liveHydrationFlags.audit && !auditLiveMeta.loading) {
           fetchLiveAudit({ append: false, fromPulse: true });
           var moreInfo = document.getElementById("evAuditMoreInfo");
@@ -1167,7 +1190,7 @@
     function injectEvidenceChatContext(clickedBtn) {
       if (_injectingChatCtx) return;
       _injectingChatCtx = true;
-      var promptText = buildEvidenceChatContextPrompt();
+      var promptText = evTr(buildEvidenceChatContextPrompt());
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
         try {
           window.fdaiOpenChatWithPrompt(promptText);
@@ -1269,6 +1292,13 @@
         lastHydrateKey = "";
         lastAppliedMode = null;
         setTimeout(hydrateEvidenceLive, 60);
+      });
+      window.addEventListener("fdai:locale-change", function () {
+        lastTraceRenderSig = "";
+        lastRcaSvgSig = "";
+        lastReportChartsSig = "";
+        renderLiveBridgeBadge();
+        renderPanelById(activeEvidencePanelId());
       });
       var topSubFilter = document.querySelector("[data-sub-filter]");
       if (topSubFilter) {

@@ -5,9 +5,52 @@
       "settings-general", "settings-environment", "settings-models", "settings-runtime",
       "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory"
     ]);
+    const PANEL_META_KO = {
+      "settings-general": {
+        title: "일반",
+        summary: "언어(한국어/영어), 타임존, 모션 축소, 테마 및 표시 환경설정"
+      },
+      "settings-environment": {
+        title: "실행 환경 · 수집기",
+        summary: "로컬·배포 실행 환경, 수집기 준비 상태 및 설치 버전 수명주기"
+      },
+      "settings-models": {
+        title: "AI 모델",
+        summary: "T0/T1/T2 라우팅 정책, 승인된 Azure OpenAI 카탈로그 및 기능별 모델 바인딩"
+      },
+      "settings-runtime": {
+        title: "운영 정책",
+        summary: "Shadow 불변식, 자율성·위험 한도, 고영향 변경 위험 확인 및 실행 가드레일"
+      },
+      "settings-iam": {
+        title: "사용자 · 권한",
+        summary: "승인자·실행자 분리 불변식, Owner/Operator/Viewer 권한 매트릭스, 담당자 배정 및 권한 요청 인박스"
+      },
+      "settings-integrations": {
+        title: "외부 연동",
+        summary: "A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기"
+      },
+      "settings-diagnostics": {
+        title: "시스템 상태 진단",
+        summary: "조회 전용 실시간 진단: 핵심 6개 서비스 상태 표 및 주요 인프라 4종 연결 진단"
+      },
+      "settings-memory": {
+        title: "저장된 운영 메모",
+        summary: "범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력"
+      }
+    };
+    function getPanelMetaKo(pid, fallbackEl) {
+      if (pid && Object.prototype.hasOwnProperty.call(PANEL_META_KO, pid)) {
+        return PANEL_META_KO[pid];
+      }
+      return {
+        title: fallbackEl?.getAttribute("data-panel-title") || "설정",
+        summary: fallbackEl?.getAttribute("data-panel-summary") || ""
+      };
+    }
     const LAB_IDS = new Set([
       "labs", "aks-commerce", "assurance-twin", "forecast-learning",
-      "conversation-assurance", "context-selection-comparisons"
+      "conversation-assurance", "context-selection-comparisons", "agent-gateway"
     ]);
     const THEME_STORAGE_KEY = ["fdai", "mockup", "theme"].join("-");
 
@@ -28,15 +71,16 @@
         const lang = pre.getAttribute("data-settings-code-lang")
           || pre.getAttribute("data-code-lang")
           || (isTfPreview ? "hcl" : (isEmailPreview ? "email" : ""));
-        const title = pre.getAttribute("data-settings-code-title")
+        const rawTitle = pre.getAttribute("data-settings-code-title")
           || pre.getAttribute("data-code-title")
           || (isTfPreview ? "terraform.tfvars" : (isEmailPreview ? "알림 이메일 · 일반텍스트" : ""));
-        const block = api.createBlock(source, lang, { title, copyable: true });
+        const displayTitle = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(rawTitle) : rawTitle;
+        const block = api.createBlock(source, lang, { title: displayTitle, copyable: true });
         const nextPre = block.querySelector("pre");
         if (nextPre) {
           if (pre.id) nextPre.id = pre.id;
           if (lang) nextPre.setAttribute("data-settings-code-lang", lang);
-          if (title) nextPre.setAttribute("data-settings-code-title", title);
+          if (rawTitle) nextPre.setAttribute("data-settings-code-title", rawTitle);
           nextPre.dataset.hlDone = "1";
         }
         if (isTfPreview) {
@@ -52,7 +96,10 @@
       const json = document.getElementById("slRuntimeJson");
       const preview = document.getElementById("slRuntimeJsonPreview");
       if (json && preview && (scope === document || scope.contains(preview))) {
-        const rBlock = api.createBlock(json.value, "json", { title: "읽기 전용 정책 미리보기", copyable: true });
+        const previewTitle = window.fdaiV4I18n?.t
+          ? window.fdaiV4I18n.t("읽기 전용 정책 미리보기")
+          : "읽기 전용 정책 미리보기";
+        const rBlock = api.createBlock(json.value, "json", { title: previewTitle, copyable: true });
         const rPre = rBlock.querySelector("pre");
         if (rPre) rPre.dataset.hlDone = "1";
         preview.replaceChildren(rBlock);
@@ -80,10 +127,14 @@
       ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
       ["[data-sl-mask-toggle]", "마스킹된 연동 주소 표시", "서버가 제공한 표시용 주소를 잠시 보여 주거나 숨깁니다. 시크릿을 조회하거나 연결 설정을 저장하지 않습니다."],
       ["[data-email-preview-mode]", "알림 미리보기 표시 형식", "현재 화면의 알림 미리보기를 HTML 또는 텍스트로 전환합니다. 이메일을 발송하지 않습니다."],
-      ["[data-sl-nav], [data-iam-subtab], #slCollectorMoreBtn", "화면 탐색", "설정 패널, 하위 탭 또는 조회 목록의 표시만 바꿉니다. 저장된 설정은 변경하지 않습니다."],
+      ["#slModelAddBtn", "AI 모델 배포 등록", "입력한 공급자·모델 배포를 카탈로그와 T1/T2 선택 후보에 추가합니다. 비밀키는 저장하지 않으며 프로덕션 엔드포인트를 직접 교체하지 않습니다."],
+      ["[data-model-del]", "등록 모델 배포 삭제", "2단계 확인 후 사용자가 등록한 모델 배포만 카탈로그에서 삭제합니다. 시스템 관측 배포는 보호됩니다."],
+      ["#slMemCreateBtn", "운영 참조 메모 등록", "선택한 범위에 참조 전용 운영 메모를 등록합니다. 실행·승인 권한은 부여하지 않으며 비밀키·개인정보는 차단됩니다."],
+      ["#slCollectorMoreBtn", "수집기 목록 펼치기", "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다."],
       ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
       ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
       ["#slDiscardAndGoBtn", "입력 변경 취소 후 이동", "현재 패널에서 저장하지 않은 입력값을 되돌린 뒤 선택한 패널로 이동합니다. 서버 설정은 변경하지 않습니다."],
+      ["#slCloseSettingsBtn", "설정 닫기 (Esc)", "설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다."],
     ];
 
     function annotateSettingsActions(root = document) {
@@ -96,11 +147,12 @@
       });
       root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend], #slIamUserResetBtn, #slGeneralDefaultsBtn, #slIamAzureSaveBtn").forEach((button) => {
         if (button.getAttribute("aria-busy") === "true") return;
-        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = "연결 경계 검사";
-        else if (button.hasAttribute("data-mem-extend")) button.textContent = "기한 연장 요청 (+14일)";
-        else if (button.id === "slIamUserResetBtn") button.textContent = "필터 초기화";
-        else if (button.id === "slGeneralDefaultsBtn") button.textContent = "계정 기본값 채우기";
-        else if (button.id === "slIamAzureSaveBtn") button.textContent = "IAM 초안 저장 요청";
+        const trBtn = (ko) => (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko) : ko);
+        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = trBtn("연결 경계 검사");
+        else if (button.hasAttribute("data-mem-extend")) button.textContent = trBtn("기한 연장 요청 (+14일)");
+        else if (button.id === "slIamUserResetBtn") button.textContent = trBtn("필터 초기화");
+        else if (button.id === "slGeneralDefaultsBtn") button.textContent = trBtn("계정 기본값 채우기");
+        else if (button.id === "slIamAzureSaveBtn") button.textContent = trBtn("IAM 초안 저장 요청");
       });
     }
 
@@ -150,9 +202,44 @@
       yes.focus();
     }
 
+    function isActionPreValidationBlocked(button) {
+      if (!button) return false;
+      if (button.id === "slIamAssignUserBtn") {
+        const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
+        const reason = (document.getElementById("slIamUserReason")?.value || "").trim();
+        const scopeSel = document.getElementById("slIamUserScope")?.value || "subscription";
+        const scopeCustom = (document.getElementById("slIamUserScopeCustom")?.value || "").trim();
+        return !sub || reason.length < 10 || (scopeSel === "__custom__" && !scopeCustom);
+      }
+      if (button.id === "slIamAssignStewardBtn") {
+        const id = (document.getElementById("slIamStewardId")?.value || "").trim();
+        const reason = (document.getElementById("slIamStewardReason")?.value || "").trim();
+        return !id || reason.length < 10;
+      }
+      if (button.id === "slIamReqSubmitBtn") {
+        const req = (document.getElementById("slIamReqRequester")?.value || "").trim();
+        const reason = (document.getElementById("slIamReqReason")?.value || "").trim();
+        const scopeSel = document.getElementById("slIamReqScope")?.value || "subscription";
+        const scopeCustom = (document.getElementById("slIamReqScopeCustom")?.value || "").trim();
+        return !req || reason.length < 20 || (scopeSel === "__custom__" && !scopeCustom);
+      }
+      if (button.id === "slModelAddBtn") {
+        const famSel = document.getElementById("slModelAddFamily")?.value || "";
+        const fam = famSel === "__custom__" ? (document.getElementById("slModelAddFamilyCustom")?.value || "").trim() : famSel.trim();
+        const dep = (document.getElementById("slModelAddDeploymentName")?.value || "").trim();
+        return !fam || !dep;
+      }
+      if (button.id === "slMemCreateBtn") {
+        const body = (document.getElementById("slMemCreateBody")?.value || "").trim();
+        return body.length < 10;
+      }
+      return false;
+    }
+
     document.addEventListener("click", (ev) => {
-      const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
+      const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], [data-model-del], #slModelAddBtn, #slMemCreateBtn, #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
       if (!button || button.disabled) return;
+      if (isActionPreValidationBlocked(button)) return;
       if (confirmedSettingsActions.has(button)) {
         confirmedSettingsActions.delete(button);
         return;
@@ -164,9 +251,6 @@
     }, true);
     document.addEventListener("input", () => cancelSettingsConfirmation?.());
     document.addEventListener("change", () => cancelSettingsConfirmation?.());
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && cancelSettingsConfirmation) cancelSettingsConfirmation(true);
-    });
 
     function renderStatusBadge(container, tone, label, tipTitle, tipBody) {
       if (!container) return;
@@ -215,7 +299,11 @@
         toast("요청을 완료하지 못했습니다. 입력값은 유지됩니다. 연결 상태를 확인한 뒤 다시 시도하세요.");
       } finally {
         btn.setAttribute("aria-busy", "false");
-        if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) btn.disabled = false;
+        if (btn.id === "slIamReqSubmitBtn") {
+          btn.disabled = (document.getElementById("slIamReqReason")?.value || "").trim().length < 20;
+        } else if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
+          btn.disabled = false;
+        }
         const form = btn.closest("[data-sl-form-panel]");
         if (form && btn.hasAttribute("data-sl-save")) evaluateFormPanel(form);
         enhanceSettingsCode();
@@ -258,7 +346,7 @@
         el.setAttribute("aria-live", "polite");
         document.body.appendChild(el);
       }
-      el.textContent = msg;
+      el.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
       el.hidden = false;
       if (toastTimer) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
@@ -562,6 +650,15 @@
           soft_delete: "소프트 삭제",
           hard_delete: "영구 삭제",
           crypto_shred: "암호화 폐기",
+          retain: "안전 보존 유지",
+          unconfigured_retain: "미구성 (안전 보존)",
+          safety_hold_unconfigured: "안전 보류 (기본 보호)",
+          change_hint: "변경 징후 관측",
+          confirmed_tombstone: "확정 삭제 기록",
+          tombstone_candidate: "삭제 후보 기록",
+          full_observation: "전체 리소스 관측",
+          partial_observation: "부분 리소스 관측",
+          relationship_observation: "리소스 관계 관측",
           "dev-synthetic-ephemeral": "개발 임시 보존",
           "hot-only": "핫 스토리지 전용",
           "warm-archive": "웜 아카이브",
@@ -572,7 +669,11 @@
           operator_memory: "운영 참조 메모",
           incident_evidence: "장애 대응 근거"
         };
+        const norm = s.toLowerCase();
+        const under = norm.replace(/-/g, "_");
         if (map[s]) return map[s];
+        if (map[norm]) return map[norm];
+        if (map[under]) return map[under];
         return s.replace(/[_-]+/g, " ");
       },
       ts(raw) {
@@ -658,7 +759,9 @@
     function syncSettingsChatContext(drawerOpts) {
       const pid = getActivePanelId();
       const activePanel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
-      const panelTitle = activePanel?.getAttribute("data-panel-title") || "설정";
+      const metaKo = getPanelMetaKo(pid, activePanel);
+      const panelTitle = metaKo.title;
+      const baseSum = metaKo.summary;
       const modeLabel = isLiveMode() ? "실측 모드" : "Sample 모드";
       const writeState = (isLiveMode() && dbWritesAllowed === false) ? "읽기 전용" : "편집 가능";
       const selectedTitle = drawerOpts?.title || "";
@@ -673,10 +776,7 @@
       };
       window.fdaiSettingsChatContext = ctx;
       if (activePanel) {
-        if (!activePanel.hasAttribute("data-base-panel-summary")) {
-          activePanel.setAttribute("data-base-panel-summary", activePanel.getAttribute("data-panel-summary") || "");
-        }
-        const baseSum = activePanel.getAttribute("data-base-panel-summary") || "";
+        activePanel.setAttribute("data-base-panel-summary", baseSum);
         const extra = selectedTitle
           ? ` · 선택 항목: ${selectedTitle} (${modeLabel} · ${writeState})`
           : ` · ${modeLabel} · ${writeState}`;
@@ -691,7 +791,7 @@
       if (inspSum) {
         inspSum.textContent = selectedTitle
           ? `${panelTitle} > ${selectedTitle}: ${drawerOpts?.body || "선택한 설정 항목의 영향과 안전 기준을 질문할 수 있습니다."}`
-          : `${panelTitle} 컨텍스트 요약: ${activePanel?.getAttribute("data-base-panel-summary") || ""} (${modeLabel} · ${writeState})`;
+          : `${panelTitle} 컨텍스트 요약: ${baseSum} (${modeLabel} · ${writeState})`;
       }
     }
 
@@ -849,9 +949,13 @@
     let floatDrawerCloseObserverBound = false;
 
     function closeOpenFloatDrawerSilently() {
+      if (typeof window.fdaiCloseFloatingDrawer === "function") {
+        window.fdaiCloseFloatingDrawer(false);
+        return;
+      }
       const dr = document.getElementById("fdaiFloatDrawer");
       if (dr && !dr.hidden) {
-        document.getElementById("fdaiFloatDrawerDismiss")?.click();
+        (document.getElementById("fdaiFloatDrawerClose") || document.getElementById("fdaiFloatDrawerDismiss"))?.click();
       }
     }
 
@@ -942,6 +1046,7 @@
     }
 
     let dbWritesAllowed = null;
+    let currentIamActorId = "";
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;
       const showReadonly = isLiveMode() && dbWritesAllowed === false;
@@ -951,7 +1056,7 @@
           pill.setAttribute("data-ut-title", "읽기 전용 보호 모드 안내");
           pill.setAttribute(
             "data-ut-body",
-            "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요."
+            "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요."
           );
           pill.setAttribute("data-ut-tone", "neutral");
         }
@@ -1041,6 +1146,7 @@
       return [params.get("subtab"), params.get("tab")].find((key) => VALID_IAM_SUBTABS.includes(key)) || "";
     }
     function activateIamSubtab(tabKey, opts) {
+      cancelSettingsConfirmation?.();
       const key = VALID_IAM_SUBTABS.includes(tabKey) ? tabKey : "iam-actors";
       document.querySelectorAll("[data-iam-subtab]").forEach((btn) => {
         const on = btn.getAttribute("data-iam-subtab") === key;
@@ -1118,7 +1224,7 @@
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         const navBtn = ev.target?.closest?.(".settings-nav .settings-nav-btn");
         if (navBtn) {
-          const btns = Array.from(navBtn.closest(".settings-nav").querySelectorAll(".settings-nav-btn"));
+          const btns = Array.from(navBtn.closest(".settings-nav").querySelectorAll(".settings-nav-btn:not([hidden])"));
           const idx = btns.indexOf(navBtn);
           if (idx >= 0) {
             ev.preventDefault();
@@ -1162,8 +1268,12 @@
         }
         return;
       }
-      // R047: Esc closes inline confirmations & unsaved prompt cleanly
+      // R047: Esc closes inline confirmations, unsaved prompt, dialogs, or exits fullscreen Settings cleanly
       if (ev.key === "Escape") {
+        if (cancelSettingsConfirmation) {
+          cancelSettingsConfirmation(true);
+          return;
+        }
         const unsaved = document.getElementById("slUnsavedPrompt");
         if (unsaved && !unsaved.hidden) {
           pendingNavTarget = null;
@@ -1177,11 +1287,30 @@
           if (defBtn) defBtn.hidden = false;
           return;
         }
-        document.querySelectorAll("[data-mem-del-confirm]:not([hidden])").forEach((c) => {
-          c.hidden = true;
-          const ask = c.parentElement?.querySelector("[data-mem-del-ask]");
-          if (ask) ask.hidden = false;
-        });
+        const openMemConfirms = document.querySelectorAll("[data-mem-del-confirm]:not([hidden])");
+        if (openMemConfirms.length > 0) {
+          openMemConfirms.forEach((c) => {
+            c.hidden = true;
+            const ask = c.parentElement?.querySelector("[data-mem-del-ask]");
+            if (ask) ask.hidden = false;
+          });
+          return;
+        }
+        const memModal = document.getElementById("slMemoryConfirmModal");
+        if (memModal && !memModal.hidden) return;
+        const blockingSurface = document.querySelector(
+          "#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), #fdaiExplorer:not([hidden]), #settings-overlay:not([hidden]), #fdaiCmdPaletteBackdrop:not([hidden]), [role=\"dialog\"]:not([hidden])"
+        );
+        if (blockingSurface) return;
+        const activeEl = document.activeElement;
+        if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
+          activeEl.blur();
+          return;
+        }
+        if (typeof closeSettingsView === "function") {
+          ev.preventDefault();
+          closeSettingsView(false);
+        }
       }
     });
 

@@ -830,8 +830,8 @@
         const hrefAttr = href ? ` href="${href}" onclick="event.stopPropagation();"` : ` tabindex="0" role="note"`;
         return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
           <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
-            <circle cx="22" cy="22" r="16" fill="none" stroke="var(--cs-hairline-soft)" stroke-width="3.6"${measured ? "" : ' stroke-dasharray="3 3"'} />
-            ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
+            <circle cx="22" cy="22" r="16" fill="none" stroke="${measured ? "var(--cs-hairline-soft)" : "var(--cs-hairline)"}" stroke-width="${measured ? "3.2" : "1.6"}"${measured ? "" : ' stroke-dasharray="2.5 3.5" stroke-linecap="round"'} />
+            ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
             <text x="22" y="22.5" text-anchor="middle" dominant-baseline="central" class="adv-ring-val">${esc(centerTxt)}</text>
           </svg>
           <span class="adv-ring-lbl">${esc(shortLbl)}</span>

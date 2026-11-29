@@ -291,10 +291,20 @@
   }
 
   const savedSubOptions = new WeakMap();
+  let subHydrateSeq = 0;
 
   async function hydrateGlobalSubscriptionSelects() {
-    const selects = Array.from(document.querySelectorAll('select[aria-label="Azure 구독 필터"]'));
+    const seq = ++subHydrateSeq;
+    const selects = Array.from(
+      document.querySelectorAll(
+        'select[aria-label="Azure 구독 필터"], select[aria-label="Azure Subscription Filter"], select[data-scope-select="subscription"]'
+      )
+    );
     if (!selects.length) return;
+    const tSub = (v) =>
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(String(v))
+        : String(v);
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
@@ -314,7 +324,7 @@
         for (const item of orig) {
           const opt = document.createElement("option");
           opt.value = item.value;
-          opt.textContent = item.text;
+          opt.textContent = tSub(item.text);
           frag.appendChild(opt);
         }
         sel.replaceChildren(frag);
@@ -329,20 +339,20 @@
       if (hasSample) {
         const loadingOpt = document.createElement("option");
         loadingOpt.value = "all";
-        loadingOpt.textContent = "구독: 실측 구독 조회 중...";
+        loadingOpt.textContent = tSub("구독: 실측 구독 조회 중...");
         sel.replaceChildren(loadingOpt);
       }
     }
     const res = await fetchJsonSafe("/api/v4/overview/summary");
+    if (seq !== subHydrateSeq || !isLive()) return;
     const subs = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.subscriptions)
       ? res.data.data.subscriptions
       : null;
-    if (!isLive()) return;
     if (!subs || !subs.length) {
       for (const sel of selects) {
         const emptyOpt = document.createElement("option");
         emptyOpt.value = "all";
-        emptyOpt.textContent = "구독: 연결된 실측 구독 없음 (미측정)";
+        emptyOpt.textContent = tSub("구독: 연결된 실측 구독 없음 (미측정)");
         sel.replaceChildren(emptyOpt);
       }
       return;
@@ -352,12 +362,12 @@
       const frag = document.createDocumentFragment();
       const allOpt = document.createElement("option");
       allOpt.value = "all";
-      allOpt.textContent = "구독: 전체 연결 구독 (" + subs.length + " · 실DB)";
+      allOpt.textContent = tSub("구독: 전체 연결 구독 (" + subs.length + " · 실DB)");
       frag.appendChild(allOpt);
       for (const s of subs) {
         const opt = document.createElement("option");
         opt.value = String(s.id || "");
-        opt.textContent = "구독: " + String(s.label || s.id || "");
+        opt.textContent = tSub("구독: " + String(s.label || s.id || ""));
         frag.appendChild(opt);
       }
       sel.replaceChildren(frag);
@@ -920,7 +930,9 @@
   function ensureGlobalPulsePill() {
     let pill = document.getElementById("fdaiGlobalLivePulse");
     if (pill) return pill;
-    const modeGroup = document.querySelector('[role="group"][aria-label="데이터 모드"]');
+    const modeGroup =
+      document.querySelector('[role="group"][aria-label="데이터 모드"], [role="group"][aria-label="Data mode"]') ||
+      document.querySelector("[data-data-mode]")?.closest('[role="group"]');
     if (!modeGroup || !modeGroup.parentElement) return null;
     pill = document.createElement("button");
     pill.type = "button";
@@ -1003,6 +1015,16 @@
     "hil.expired": "승인 요청 기한 만료",
     "measurement.control_loop.v1": "운영 제어 루프 관측 완료",
     "measurement.control_loop": "운영 제어 루프 관측 완료",
+    "control_loop.t0_evaluate": "T0 OPA 정책 규칙 평가",
+    "control_loop.t1_evaluate": "과거 유사 사례 비교 평가",
+    "control_loop.abstain": "근거 부족으로 조치 보류",
+    "control_loop.compliant": "정책 준수 확인 완료",
+    "analyzer.finding.detected": "정책·이상 항목 탐지",
+    "inventory.observer.sync": "인벤토리 동기화",
+    "observation_campaign.run": "정기 관측 캠페인",
+    "observation_campaign.completed": "정기 관측 캠페인",
+    "risk_gate.unified": "통합 위험 게이트 평가",
+    "rca.hypothesis": "원인 분석 가설 도출",
     "action.executed": "자동 조치 실행 완료",
     "action.denied": "정책에 의해 조치 차단",
     "action.blocked": "정책에 의해 조치 차단",
@@ -1039,6 +1061,26 @@
     "fdai.audit": "운영 이력 관리 (Saga)",
     "fdai.saga": "운영 이력 관리 (Saga)",
     "fdai.operator": "운영자 서비스",
+    "fdai.pantheon.odin": "운영 제어 (Odin)",
+    "fdai.pantheon.thor": "작업 실행 (Thor)",
+    "fdai.pantheon.forseti": "정책·보안 점검 (Forseti)",
+    "fdai.pantheon.huginn": "자산 수집 (Huginn)",
+    "fdai.pantheon.heimdall": "상태 모니터링 (Heimdall)",
+    "fdai.pantheon.var": "승인 관리 (Var)",
+    "fdai.pantheon.vidar": "독립 효과 검증 (Vidar)",
+    "fdai.pantheon.bragi": "알림·대화 안내 (Bragi)",
+    "fdai.pantheon.saga": "운영 이력 관리 (Saga)",
+    "fdai.pantheon.mimir": "원인 분석 (Mimir)",
+    "fdai.pantheon.norns": "학습·예측 분석 (Norns)",
+    "fdai.pantheon.muninn": "자산 관계 저장소 (Muninn)",
+    "fdai.pantheon.njord": "비용 거버넌스 (Njord)",
+    "fdai.pantheon.freyr": "용량·예측 관리 (Freyr)",
+    "fdai.pantheon.loki": "카오스 복원력 검증 (Loki)",
+    "fdai.delivery.azure_inventory_observer": "자산 수집 (Huginn)",
+    "fdai.delivery.azure_log_observer": "상태 모니터링 (Heimdall)",
+    "fdai.delivery.rule_evaluator": "원인 분석 (Mimir)",
+    "fdai.delivery.ontology_projection": "자산 관계 저장소 (Muninn)",
+    "fdai.delivery.observation_campaign": "상태 모니터링 (Heimdall)",
   };
 
   const MODE_STATE_KO = {
@@ -1071,6 +1113,7 @@
     const s = String(raw || "").trim();
     if (!s) return "관측 대상";
     const key = s.toLowerCase();
+    if (key === "policies/**/*.rego" || key.endsWith(".rego")) return "전체 정책 규칙 (OPA Rego)";
     if (RESOURCE_TYPE_KO[key]) return RESOURCE_TYPE_KO[key];
     for (const [k, label] of Object.entries(RESOURCE_TYPE_KO)) {
       if (key.endsWith("." + k) || key.includes(k)) return label;
@@ -1103,6 +1146,11 @@
     const key = s.toLowerCase();
     if (ACTION_KIND_KO[key]) return ACTION_KIND_KO[key];
     if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "자산 목록 동기화 작업";
+    if (key.startsWith("observation_campaign.") || key.startsWith("observation_campaign:")) return "정기 관측 캠페인";
+    if (key.startsWith("control_loop.")) return "운영 제어 루프 평가";
+    if (key.startsWith("analyzer.finding")) return "정책·이상 항목 탐지";
+    if (key.startsWith("risk_gate.")) return "통합 위험 게이트 평가";
+    if (key.startsWith("rca.")) return "원인 분석 가설 도출";
     if (key.startsWith("hil.")) return "담당자 승인 절차 이벤트";
     if (key.startsWith("measurement.")) return "운영 상태 측정 기록";
     if (key.startsWith("incident.")) return "장애·이상 대응 이벤트";
@@ -1119,14 +1167,37 @@
     if (!s) return "FDAI 시스템";
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
-    if (key.includes("hil")) return "승인 관리 (Var)";
-    if (key.includes("measurement") || key.includes("heimdall")) return "상태 모니터링 (Heimdall)";
-    if (key.includes("huginn") || key.includes("inventory")) return "자산 수집 (Huginn)";
-    if (key.includes("muninn") || key.includes("ontology")) return "자산 관계 저장소 (Muninn)";
-    if (key.includes("forseti") || key.includes("policy")) return "정책·보안 점검 (Forseti)";
-    if (key.includes("saga") || key.includes("audit")) return "운영 이력 관리 (Saga)";
-    if (key.includes("mimir")) return "원인 분석 (Mimir)";
-    if (key.includes("thor") || key.includes("executor")) return "작업 실행 (Thor)";
+    const tokens = key.split(/[^a-z0-9]+/).filter(Boolean);
+    const hasTok = (tok) => tokens.includes(tok);
+    if (hasTok("odin") || key.includes("control_loop")) return "운영 제어 (Odin)";
+    if (hasTok("thor") || hasTok("executor")) return "작업 실행 (Thor)";
+    if (hasTok("forseti") || hasTok("policy")) return "정책·보안 점검 (Forseti)";
+    if (
+      hasTok("huginn")
+      || key.includes("azure_inventory_observer")
+      || key.includes("inventory_observer")
+      || key.includes("inventory_delta")
+      || key.includes("event_collector")
+      || hasTok("inventory")
+    ) return "자산 수집 (Huginn)";
+    if (
+      hasTok("heimdall")
+      || key.includes("observation_campaign")
+      || key.includes("azure_log_observer")
+      || hasTok("measurement")
+      || hasTok("observation")
+    ) return "상태 모니터링 (Heimdall)";
+    if (hasTok("var") || hasTok("hil") || key.includes("hil_resume") || key.includes("risk_gate")) return "승인 관리 (Var)";
+    if (hasTok("vidar") || key.includes("effect_verif")) return "독립 효과 검증 (Vidar)";
+    if (hasTok("bragi") || hasTok("narrator") || hasTok("handover")) return "알림·대화 안내 (Bragi)";
+    if (hasTok("saga") || hasTok("audit") || hasTok("auditor")) return "운영 이력 관리 (Saga)";
+    if (hasTok("mimir") || hasTok("rca") || key.includes("rule_evaluator")) return "원인 분석 (Mimir)";
+    if (hasTok("norns") || hasTok("learner")) return "학습·예측 분석 (Norns)";
+    if (hasTok("muninn") || hasTok("ontology") || key.includes("ontology_projection")) return "자산 관계 저장소 (Muninn)";
+    if (hasTok("njord") || hasTok("finops")) return "비용 거버넌스 (Njord)";
+    if (hasTok("freyr") || hasTok("capacity") || hasTok("forecast")) return "용량·예측 관리 (Freyr)";
+    if (hasTok("loki") || hasTok("chaos")) return "카오스 복원력 검증 (Loki)";
+    if (key.includes("console-operator") || key.includes("console-v4-operator")) return "운영자 (Console)";
     return s;
   }
 
@@ -1173,6 +1244,8 @@
     "disk.snapshot-policy.required": "디스크 스냅샷 정책 필수 기준",
     "network.nsg.open-ssh": "NSG 공용 SSH 포트 차단 기준",
     "security.key-vault.public-access": "Key Vault 공용 접근 차단 기준",
+    "kubernetes.cluster.private-cluster": "AKS 비공개 클러스터 구성 기준",
+    "object-storage.private-endpoint.required": "스토리지 프라이빗 엔드포인트 필수 기준",
   };
 
   const REMEDIATION_ACTION_KO = {
@@ -1189,6 +1262,8 @@
     if (!s) return "";
     const key = s.toLowerCase();
     if (RULE_ID_KO[key]) return RULE_ID_KO[key];
+    if (key.includes("private-cluster")) return "AKS 비공개 클러스터 구성 기준";
+    if (key.includes("private-endpoint")) return "프라이빗 엔드포인트 필수 기준";
     if (key.includes("environment-tag")) return "필수 environment 태그 기준";
     if (key.includes("snapshot")) return "디스크 스냅샷 정책 기준";
     if (key.includes("zone-redundancy")) return "가용성 영역 이중화 기준";
@@ -1647,13 +1722,17 @@
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";
-    pill.setAttribute("data-ut-title", "실시간 연결됨");
-    pill.setAttribute("data-ut-val", age + " 갱신");
+    const tLive = (v) =>
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(String(v))
+        : String(v);
+    pill.setAttribute("data-ut-title", tLive("실시간 연결됨"));
+    pill.setAttribute("data-ut-val", tLive(age + " 갱신"));
     pill.setAttribute(
       "data-ut-body",
-      age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
+      tLive(age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo)
     );
-    pill.setAttribute("data-ut-meta", "원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개");
+    pill.setAttribute("data-ut-meta", tLive("원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개"));
     pill.setAttribute("data-ut-tone", "live");
     refreshTip();
   }
@@ -1782,7 +1861,7 @@
   const GLOBAL_TICKER_STATIC_CATALOG = [
     { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "로컬 PostgreSQL 실측 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다." },
     { id: "s02", priority: "info", badge: "운영 원칙", tone: "live", text: "결정론 규칙(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 근거 검증을 거쳐 AI(T1/T2)로 분석합니다.", href: "/governance/trust-routing", linkText: "신뢰 라우팅" },
-    { id: "s03", priority: "info", badge: "안전 경계", tone: "sec", text: "모든 상태 변경은 명시적 사람 승인 또는 유효한 상시 위임 없이 실행되지 않으며, 침묵은 승인이 아닙니다.", href: "/operations/hil-queue", linkText: "승인 대기열" },
+    { id: "s03", priority: "info", badge: "안전 경계", tone: "sec", text: "모든 상태 변경은 담당자의 명시적 승인이나 사전 위임 없이는 실행되지 않으며, 미응답 항목은 자동 승인되지 않습니다.", href: "/operations/hil-queue", linkText: "승인 대기열" },
     { id: "s04", priority: "info", badge: "7대 안전장치", tone: "live", text: "모든 변경 조치에는 중단 조건·검증 롤백·영향 제한·사전 시뮬레이션·잠금·멱등키·2단계 감사가 적용됩니다.", href: "/overview/control-assurance", linkText: "안전 통제" },
     { id: "s05", priority: "info", badge: "관찰 우선", tone: "auto", text: "신규 자동화 기능은 관찰(Shadow) 모드로 시작하며, 승격 게이트 증거 또는 승인된 전환으로만 실행 단계에 진입합니다.", href: "/governance/promotion-gates", linkText: "승격 심사" },
     { id: "s06", priority: "info", badge: "역할 분리", tone: "human", text: "사람 승인자(Var)와 변경 실행자(Thor)의 정체성은 항상 분리 기록되어 단일 권한 오남용을 차단합니다.", href: "/agents/pantheon", linkText: "에이전트 구성" },
@@ -2441,6 +2520,12 @@
           startGlobalLivePulse();
         }, 40);
       }
+    });
+    window.addEventListener("fdai:locale-change", () => {
+      try {
+        renderGlobalPulsePill();
+      } catch (_e) {}
+      hydrateGlobalSubscriptionSelects().catch(() => {});
     });
     window.addEventListener("fdai:data-mode-change", () => {
       hydrateGlobalSubscriptionSelects().catch(() => {});

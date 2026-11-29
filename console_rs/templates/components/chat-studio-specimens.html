@@ -1,0 +1,147 @@
+<!-- Full 3-Pane AI Chat UI Studio Specimen (Parity with /chat & console_rs/templates/chat.html) -->
+<div class="cat-chat3-shell" id="catChatStudioRoot" data-unit data-kw="chat command deck bragi welcome starter composer slash inspector session rail 대화 채팅 인스펙터 스타터 컴포저">
+  <!-- Left Pane: Session Rail -->
+  <aside class="cat-chat3-left" aria-label="대화 세션 목록 프리뷰">
+    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catChatNewBtn" style="width:100%;justify-content:center;">+ 새 대화</button>
+    <input type="search" class="cs-input" id="catChatSessionSearch" placeholder="세션 제목 · 키워드 검색 (⌘K)" aria-label="세션 검색 프리뷰" />
+    <div class="cat-chat3-pills" role="group" aria-label="세션 분류 필터">
+      <button type="button" class="cat-pill-chip is-active" data-cat-chat-filter="all" aria-pressed="true">전체</button>
+      <button type="button" class="cat-pill-chip" data-cat-chat-filter="user" aria-pressed="false">내 대화</button>
+      <button type="button" class="cat-pill-chip" data-cat-chat-filter="incidents" aria-pressed="false">인시던트</button>
+      <button type="button" class="cat-pill-chip" data-cat-chat-filter="governance" aria-pressed="false">거버넌스</button>
+    </div>
+    <div class="cat-chat3-list" id="catChatSessionList" role="list">
+      <div class="cat-chat3-grp">내 대화</div>
+      <button type="button" class="cat-chat3-sess is-active" data-cat-sess-kind="user" data-cat-sess-title="진행 인시던트 · 우선 대응 요약">
+        <strong>/risks 현재 화면 리스크 요약</strong>
+        <span>오늘 16:02 · 2턴</span>
+      </button>
+      <div class="cat-chat3-grp">활성 인시던트 · 운영 참조</div>
+      <button type="button" class="cat-chat3-sess" data-cat-sess-kind="incidents" data-cat-sess-title="INC-1001 · gpu-validation 복원력">
+        <strong>INC-1001 · gpu-validation</strong>
+        <span>복원력 · 심각도 높음 · 진행 중</span>
+      </button>
+      <button type="button" class="cat-chat3-sess" data-cat-sess-kind="governance" data-cat-sess-title="승인 대기열 · 7대 안전장치 점검">
+        <strong>승인 대기 · 7대 안전장치 점검</strong>
+        <span>거버넌스 · 조회 전용</span>
+      </button>
+    </div>
+    <div class="cat-chat3-foot">
+      <span>로컬 DB 실측 연결됨</span>
+      <strong id="catChatSessCount">3건</strong>
+    </div>
+  </aside>
+
+  <!-- Center Pane: Welcome Hero + Live Ledger KPIs + 2x2 Starters + Composer -->
+  <div class="cat-chat3-center">
+    <div class="cat-chat3-head">
+      <div class="cat-chat3-head-left">
+        <strong id="catChatStageTitle">새 운영 대화</strong>
+        <span class="cs-badge tone-live"><span class="cs-dot"></span>실측 연결됨</span>
+      </div>
+      <div class="cat-chat3-head-right">
+        <span class="cat-hud-pill">전체 관측 범위</span>
+        <span class="cat-runtime-src">templates/chat.html · fdai-chat-engine.js</span>
+      </div>
+    </div>
+
+    <div class="cat-chat3-welcome">
+      <div class="cat-chat3-brand">
+        <img src="/agent-icons/bragi.svg" alt="Bragi" width="22" height="22" />
+        <h4>무엇을 점검할까요?</h4>
+      </div>
+      <p class="cat-webgl-sub">실측 운영 원장을 바로 조회해 실시간으로 답변하고, 확인한 IQL 쿼리와 참고 자료를 투명하게 보여줍니다.</p>
+
+      <div class="cat-chat3-kpi-strip" role="group" aria-label="실시간 원장 요약 필">
+        <button type="button" class="cat-chat3-kpi-pill" data-cat-starter="/ontology 현재 관측 중인 리소스 분포와 관계를 요약해 줘"><span>관측 리소스</span><strong>2,222개</strong></button>
+        <button type="button" class="cat-chat3-kpi-pill" data-cat-starter="/risks 현재 진행 중인 인시던트와 우선 대응 항목을 요약해 줘"><span>진행 인시던트</span><strong>2건</strong></button>
+        <button type="button" class="cat-chat3-kpi-pill" data-cat-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘"><span>승인 대기</span><strong>확인 중</strong></button>
+        <button type="button" class="cat-chat3-kpi-pill" data-cat-starter="/trace 최근 운영 이력 활동과 주요 거버넌스 규칙을 정리해 줘"><span>운영 이력</span><strong>413건</strong></button>
+      </div>
+
+      <div class="cat-chat3-starters" role="group" aria-label="추천 질의 카드">
+        <button type="button" class="cat-chat3-starter" data-cat-starter="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘">
+          <span class="cat-chat3-starter-top"><strong>지금 대응할 인시던트 · 리스크 보기</strong><span aria-hidden="true">→</span></span>
+          <span>진행 중인 인시던트의 대상 리소스, 심각도, 최근 운영 이력을 한눈에 정리합니다.</span>
+        </button>
+        <button type="button" class="cat-chat3-starter" data-cat-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 검증 상태를 정리해 줘">
+          <span class="cat-chat3-starter-top"><strong>승인 대기 항목 · 안전장치 점검</strong><span aria-hidden="true">→</span></span>
+          <span>담당자 승인이 필요한 변경 요청과 롤백·잠금 등 7대 안전장치 상태를 확인합니다.</span>
+        </button>
+        <button type="button" class="cat-chat3-starter" data-cat-starter="/ontology 실측 리소스 간 의존성 그래프와 연결 상태를 IQL로 조회해 줘">
+          <span class="cat-chat3-starter-top"><strong>리소스 연결 관계 · 계통 살펴보기</strong><span aria-hidden="true">→</span></span>
+          <span>실측 리소스 간 의존성 그래프와 연결 상태를 IQL 조회 결과와 함께 보여줍니다.</span>
+        </button>
+        <button type="button" class="cat-chat3-starter" data-cat-starter="/trace 최근 운영 이력 활동과 발동된 운영 규칙을 시간순으로 정리해 줘">
+          <span class="cat-chat3-starter-top"><strong>최근 운영 이력 · 규칙 변화 요약</strong><span aria-hidden="true">→</span></span>
+          <span>최근 기록된 운영 활동과 발동된 규칙, 제안된 조치를 시간순으로 정리합니다.</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="cat-chat3-composer">
+      <textarea class="cat-chat3-ta" id="catChatComposerInput" rows="2" placeholder="운영 현황, 인시던트, 리소스 관계, 운영 이력을 자연스럽게 물어보세요... (/ 입력 시 빠른 명령)" aria-label="대화 컴포저 표본 입력"></textarea>
+      <div class="cat-chat3-composer-bar">
+        <div class="cat-chat3-composer-tools">
+          <button type="button" class="cat-pill-chip" id="catChatSlashBtn" aria-label="빠른 명령 삽입">/ 명령</button>
+          <select class="cat-chat3-select" aria-label="답변 방식 표본">
+            <option selected>단일 요약</option>
+            <option>다중 관점 토론</option>
+          </select>
+          <select class="cat-chat3-select" aria-label="분석 깊이 표본">
+            <option selected>자동 (자료 우선)</option>
+            <option>빠른 요약</option>
+            <option>심층 분석</option>
+          </select>
+        </div>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="catChatSendBtn" aria-label="표본 질문 전송">전송 ↑</button>
+      </div>
+      <div class="cat-chat3-composer-foot">
+        <span id="catChatStatusNote">조회 전용 · 언어는 권한을 부여하지 않음 · 변경은 승인 대기열에서만 실행</span>
+        <span>Enter 전송 · / 명령 · ⌘⇧N 새 대화</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Pane: Evidence & Execution Inspector -->
+  <aside class="cat-chat3-right" aria-label="실측 자료 · 실행 패널 프리뷰">
+    <div class="cat-chat3-right-head">
+      <strong>실측 자료 · 실행 패널</strong>
+      <span class="cs-badge tone-neutral">조회 전용</span>
+    </div>
+    <div class="cs-subtabs" role="tablist" aria-label="자료 패널 탭">
+      <button type="button" class="cs-subtab is-active" role="tab" aria-selected="true" data-cat-chat-insp="evidence">실측 자료</button>
+      <button type="button" class="cs-subtab" role="tab" aria-selected="false" data-cat-chat-insp="env">연결 · 환경</button>
+      <button type="button" class="cs-subtab" role="tab" aria-selected="false" data-cat-chat-insp="audit">계통 · 감사</button>
+    </div>
+    <div class="cat-chat3-insp-body" id="catChatInspPaneEvidence">
+      <div class="cat-chat3-insp-card">
+        <div class="cat-shield-row"><strong>실행 과정 · 조회 단계</strong><span class="cat-runtime-src">4단계</span></div>
+        <div class="cat-chat3-step-row"><span>✓ 질문 의도 · 조회 범위 확인</span><span>12ms</span></div>
+        <div class="cat-chat3-step-row"><span>✓ 온톨로지 IQL · 원장 조회</span><span>64ms</span></div>
+        <div class="cat-chat3-step-row"><span>✓ 운영 규칙 · 안전 경계 대조</span><span>21ms</span></div>
+        <div class="cat-chat3-step-row"><span>◌ 자료 정리 · 답변 생성</span><span>대기</span></div>
+      </div>
+      <div class="cat-chat3-insp-card">
+        <div class="cat-shield-row"><strong>참고 출처 · 관련 화면</strong><span class="cat-runtime-src">2건</span></div>
+        <div class="cat-chat3-step-row"><span>[1] Muninn 온톨로지 스냅샷</span><span>실측</span></div>
+        <div class="cat-chat3-step-row"><span>[2] Saga 변경 불가 운영 이력</span><span>검증됨</span></div>
+      </div>
+    </div>
+    <div class="cat-chat3-insp-body" id="catChatInspPaneEnv" hidden>
+      <div class="cat-chat3-insp-card">
+        <strong>연결 · 런타임 환경</strong>
+        <div class="cat-chat3-step-row"><span>실행 환경</span><span>local · PostgreSQL</span></div>
+        <div class="cat-chat3-step-row"><span>추론 계층</span><span>T0 규칙 우선 · T2 검증</span></div>
+        <div class="cat-chat3-step-row"><span>실행 권한</span><span>없음 (조회 전용)</span></div>
+      </div>
+    </div>
+    <div class="cat-chat3-insp-body" id="catChatInspPaneAudit" hidden>
+      <div class="cat-chat3-insp-card">
+        <strong>계통 · 운영 이력 추적</strong>
+        <div class="cat-chat3-step-row"><span>최근 해시</span><span>0x3f8c...7d1b</span></div>
+        <div class="cat-chat3-step-row"><span>위변조 점검</span><span>정상 (Verified)</span></div>
+      </div>
+    </div>
+  </aside>
+</div>

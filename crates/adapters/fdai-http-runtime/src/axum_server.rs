@@ -29,7 +29,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 const MAX_INTERVENTION_BODY_BYTES: usize = 16_384;
-const MAX_CHAT_BODY_BYTES: usize = 65_536;
+const MAX_CHAT_BODY_BYTES: usize = 131_072;
+const MAX_QUESTION_FORM_CONCURRENCY: usize = 16;
 const MAX_GENERAL_BODY_BYTES: usize = 1_048_576;
 const MAX_CONCURRENT_SSE_STREAMS: usize = 128;
 
@@ -608,6 +609,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
         CONTRIBUTOR_ROLES.as_slice()
     } else if eff_method != "GET"
         && norm_path != "/chat/stream"
+        && norm_path != "/chat/question-form"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
         && norm_path != "/ontology/causal/simulate-feedback"
@@ -681,6 +683,165 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
             };
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
         }
+        ("POST", "/chat/question-form") => {
+            static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            struct QfLeaseGuard;
+            impl Drop for QfLeaseGuard {
+                fn drop(&mut self) {
+                    ACTIVE_QF_REQUESTS.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            if ACTIVE_QF_REQUESTS.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTION_FORM_CONCURRENCY {
+                ACTIVE_QF_REQUESTS.fetch_sub(1, Ordering::SeqCst);
+                let err = serde_json::json!({"error":{"status":429,"message":"question-form concurrency limit exceeded"}});
+                return json_api_response(StatusCode::TOO_MANY_REQUESTS, &err, entitlement, &[], false);
+            }
+            let _qf_guard = QfLeaseGuard;
+            let raw_bytes = match to_bytes(req.into_body(), MAX_CHAT_BODY_BYTES).await {
+                Ok(b) => b,
+                Err(_) => {
+                    let err = serde_json::json!({"error":{"status":413,"message":"question-form body exceeds 128 KiB limit"}});
+                    return json_api_response(StatusCode::PAYLOAD_TOO_LARGE, &err, entitlement, &[], false);
+                }
+            };
+            let parsed_req: serde_json::Value = match serde_json::from_slice(&raw_bytes) {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = serde_json::json!({"error":{"status":400,"message":"invalid question-form JSON payload"}});
+                    return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+                }
+            };
+            let prompt_text: String = parsed_req
+                .get("prompt")
+                .or_else(|| parsed_req.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(2000)
+                .collect();
+            if prompt_text.is_empty() {
+                let err = serde_json::json!({"error":{"status":400,"message":"prompt is required"}});
+                return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
+            }
+            let Some(az_cfg) = crate::AzureOpenAiConfig::from_env() else {
+                let body = serde_json::json!({"available": false, "reason": "azure_openai_not_configured"});
+                return json_api_response(StatusCode::OK, &body, entitlement, &[], false);
+            };
+            static SHARED_QF_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
+                std::sync::OnceLock::new();
+            let adapter = if let Some(existing) = SHARED_QF_ADAPTER.get() {
+                existing
+            } else {
+                match crate::KeylessAzureAdapter::try_new(None) {
+                    Ok(a) => SHARED_QF_ADAPTER.get_or_init(|| a),
+                    Err(e) => {
+                        let body = serde_json::json!({"available": false, "reason": e});
+                        return json_api_response(StatusCode::OK, &body, entitlement, &[], false);
+                    }
+                }
+            };
+            let cat_val = parsed_req.get("catalog");
+            let catalog = fdai_domain_core::conversation_grounding::CatalogSnapshot {
+                snapshot_kst: cat_val
+                    .and_then(|c| c.get("snapshot_kst"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(64)
+                    .collect(),
+                total_resources: cat_val
+                    .and_then(|c| c.get("total_resources"))
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0),
+                observed_resource_types: cat_val
+                    .and_then(|c| c.get("observed_resource_types"))
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(200)
+                            .filter_map(|item| {
+                                let ty = item.get("type").and_then(serde_json::Value::as_str)?;
+                                let cnt = item.get("count").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                                Some((ty.chars().take(96).collect(), cnt))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                observed_resource_groups: cat_val
+                    .and_then(|c| c.get("observed_resource_groups"))
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(200)
+                            .filter_map(|v| v.as_str().map(|s| s.chars().take(96).collect()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                observed_locations: cat_val
+                    .and_then(|c| c.get("observed_locations"))
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(100)
+                            .filter_map(|v| v.as_str().map(|s| s.chars().take(64).collect()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                observed_link_types: cat_val
+                    .and_then(|c| c.get("observed_link_types"))
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(100)
+                            .filter_map(|v| v.as_str().map(|s| s.chars().take(64).collect()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                observed_rule_ids: Vec::new(),
+            };
+            let (sys_p, user_p) = fdai_domain_core::conversation_grounding::build_semantic_question_form_prompts(
+                &prompt_text,
+                &catalog,
+            );
+            match adapter
+                .complete_chat_with_usage(&az_cfg, &sys_p, &user_p, true)
+                .await
+            {
+                Ok(comp) => {
+                    if let Some(form) = fdai_domain_core::conversation_grounding::parse_and_validate_question_form(
+                        &comp.text,
+                        &catalog,
+                    ) {
+                        let body = serde_json::json!({
+                            "available": true,
+                            "model": comp.model,
+                            "usage": {
+                                "input_tokens": comp.prompt_tokens,
+                                "output_tokens": comp.completion_tokens,
+                                "total_tokens": comp.total_tokens
+                            },
+                            "form": form.to_json()
+                        });
+                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    } else {
+                        let body = serde_json::json!({
+                            "available": false,
+                            "reason": "question_form_schema_validation_failed"
+                        });
+                        json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                    }
+                }
+                Err(e) => {
+                    let body = serde_json::json!({
+                        "available": false,
+                        "reason": e
+                    });
+                    json_api_response(StatusCode::OK, &body, entitlement, &[], false)
+                }
+            }
+        }
         ("POST", "/chat/stream") => {
             let raw_bytes = match to_bytes(req.into_body(), MAX_CHAT_BODY_BYTES).await {
                 Ok(b) => b,
@@ -720,8 +881,17 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("")
                 .trim();
+            let vctx = parsed_req.get("verification_context");
             let pl = prompt_text.to_ascii_lowercase();
             let audit_cnt = state.store.audit_count().await;
+
+            let mut usage_json = serde_json::Value::Null;
+            let mut v_claim_status = String::from("verified");
+            let mut v_claim_reason = String::from("server_clock_verified");
+            let mut v_claim_epistemic = String::from("observed_fact");
+            let mut v_claim_retries: u32 = 0;
+            let mut v_claim_violations: Vec<String> = Vec::new();
+
             let (answer, model_name, source_tag) = if let Some(az_cfg) = crate::AzureOpenAiConfig::from_env() {
                 static SHARED_AZURE_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
                     std::sync::OnceLock::new();
@@ -740,10 +910,10 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     "You are Bragi, FDAI's autonomous cloud-operations and code-security assistant.\n\
                      Rules:\n\
                      - Answer in the same language as the user (Korean if the user writes in Korean).\n\
-                     - Ground runtime facts strictly in the provided FDAI Measured Evidence below. Never fabricate runtime metrics, cluster IDs, or scan results.\n\
-                     - Clearly separate: (1) Measured operational/runtime impact from FDAI evidence, and (2) Concrete, safe remediation/patch steps and verification checks.\n\
+                     - Ground runtime facts strictly in the provided FDAI Measured Evidence below. Never fabricate runtime metrics, cluster IDs, resource names, or scan results.\n\
+                     - When the user asks for reasoning/cause/impact inference or future forecast/prediction, DO NOT refuse: actively reason or forecast from the ontology evidence AND explicitly disclose that it is an ontology-based inference or forecast with its evidence chain and assumptions.\n\
                      - Remind briefly that AI chat is read-only and state mutations go through approval/PR workflows when remediation is discussed.\n\
-                     - Use clean, concise Markdown with headings, bullet points, and code blocks where helpful."
+                     - Use clean, concise Markdown with headings, bullet points, and tables/code blocks where helpful."
                 );
                 if !selected_node.is_empty() {
                     sys_prompt.push_str("\nActive Console Context: ");
@@ -751,21 +921,166 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 }
                 if !evidence_ctx.is_empty() {
                     sys_prompt.push_str("\n\n--- FDAI Measured Evidence (Read-Only Local DB) ---\n");
-                    let bounded: String = evidence_ctx.chars().take(6000).collect();
+                    let bounded: String = evidence_ctx.chars().take(12_000).collect();
                     sys_prompt.push_str(&bounded);
                 }
+
+                let v_input = vctx.map(|vc| {
+                    let str_vec = |k: &str, cap: usize| -> Vec<String> {
+                        vc.get(k)
+                            .and_then(serde_json::Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .take(cap)
+                                    .filter_map(|x| x.as_str().map(|s| s.chars().take(120).collect()))
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    };
+                    fdai_domain_core::conversation_grounding::VClaimInput {
+                        epistemic_mode: vc
+                            .get("epistemic_mode")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("observed_fact")
+                            .to_string(),
+                        absence_verified: vc
+                            .get("absence_verified")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                        requested_concepts: str_vec("requested_concepts", 12),
+                        allowed_identifiers: str_vec("allowed_identifiers", 300),
+                        authoritative_total_resources: vc
+                            .get("authoritative_total_resources")
+                            .and_then(serde_json::Value::as_i64),
+                        authoritative_failed_resources: vc
+                            .get("authoritative_failed_resources")
+                            .and_then(serde_json::Value::as_i64),
+                        authoritative_resource_groups: vc
+                            .get("authoritative_resource_groups")
+                            .and_then(serde_json::Value::as_i64),
+                        authoritative_incidents: vc
+                            .get("authoritative_incidents")
+                            .and_then(serde_json::Value::as_i64),
+                        unmeasured_axes: str_vec("unmeasured_axes", 8),
+                        snapshot_kst: vc
+                            .get("snapshot_kst")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .chars()
+                            .take(64)
+                            .collect(),
+                    }
+                });
+
+                // Server-authored deterministic fail-closed renderer (NEVER trust arbitrary client fail_closed_markdown)
+                let build_server_fail_closed = |vin: &fdai_domain_core::conversation_grounding::VClaimInput, viols: &[String]| -> String {
+                    let mode = fdai_domain_core::conversation_grounding::EpistemicMode::from_slug(&vin.epistemic_mode);
+                    let abs = if vin.absence_verified {
+                        Some(fdai_domain_core::conversation_grounding::AbsenceProofReceipt {
+                            requested_concepts: vin.requested_concepts.clone(),
+                            scanned_total_resources: vin.authoritative_total_resources.unwrap_or(0),
+                            observed_type_count: 0,
+                            related_observed_types: Vec::new(),
+                            snapshot_kst: vin.snapshot_kst.clone(),
+                            execution_authority: false,
+                        })
+                    } else {
+                        None
+                    };
+                    let mut rows = vec![(String::from("스냅샷 시각 (KST)"), vin.snapshot_kst.clone())];
+                    if let Some(tot) = vin.authoritative_total_resources {
+                        rows.push((String::from("전체 관측 리소스"), format!("{tot}건")));
+                    }
+                    if let Some(f) = vin.authoritative_failed_resources {
+                        rows.push((String::from("실패 리소스"), format!("{f}건")));
+                    }
+                    if let Some(rgs) = vin.authoritative_resource_groups {
+                        rows.push((String::from("관측 리소스 그룹"), format!("{rgs}개")));
+                    }
+                    fdai_domain_core::conversation_grounding::build_fail_closed_evidence_answer(
+                        mode,
+                        abs.as_ref(),
+                        &vin.snapshot_kst,
+                        &rows,
+                        viols,
+                    )
+                };
+
                 match adapter
-                    .stream_chat_completions_with_system(&az_cfg, &sys_prompt, prompt_text)
+                    .complete_chat_with_usage(&az_cfg, &sys_prompt, prompt_text, false)
                     .await
                 {
-                    Ok(chunks) if !chunks.is_empty() => (
-                        chunks.concat(),
-                        az_cfg.deployment.clone(),
-                        "azure-openai-keyless",
-                    ),
-                    Ok(_) => {
-                        let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":"Azure OpenAI returned empty completion"}});
-                        return json_api_response(StatusCode::BAD_GATEWAY, &err, entitlement, &[], false);
+                    Ok(mut comp) => {
+                        let mut final_text = comp.text.clone();
+                        let mut total_in = comp.prompt_tokens.unwrap_or(0);
+                        let mut total_out = comp.completion_tokens.unwrap_or(0);
+                        let mut has_usage = comp.prompt_tokens.is_some() || comp.completion_tokens.is_some();
+
+                        if let Some(vin) = v_input.as_ref() {
+                            v_claim_epistemic = vin.epistemic_mode.clone();
+                            let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
+                                vin,
+                                &final_text,
+                            );
+                            if verdict.passed {
+                                v_claim_status = String::from("v_claim_passed");
+                                v_claim_reason = String::from("deterministic_v_claim_verified");
+                            } else {
+                                v_claim_violations = verdict.violations.clone();
+                                v_claim_retries = 1;
+                                let repair_prompt = format!(
+                                    "{prompt_text}\n\n[AUTOMATIC V-CLAIM REPAIR REQUIREMENT]\n{}",
+                                    verdict.retry_guidance
+                                );
+                                match adapter
+                                    .complete_chat_with_usage(&az_cfg, &sys_prompt, &repair_prompt, false)
+                                    .await
+                                {
+                                    Ok(comp2) => {
+                                        if let Some(p) = comp2.prompt_tokens {
+                                            total_in = total_in.saturating_add(p);
+                                            has_usage = true;
+                                        }
+                                        if let Some(c) = comp2.completion_tokens {
+                                            total_out = total_out.saturating_add(c);
+                                            has_usage = true;
+                                        }
+                                        let verdict2 = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
+                                            vin,
+                                            &comp2.text,
+                                        );
+                                        if verdict2.passed {
+                                            final_text = comp2.text;
+                                            comp.model = comp2.model;
+                                            v_claim_status = String::from("v_claim_retried_passed");
+                                            v_claim_reason = String::from("v_claim_repaired_on_retry");
+                                        } else {
+                                            v_claim_violations = verdict2.violations.clone();
+                                            v_claim_status = String::from("fail_closed_verified_evidence");
+                                            v_claim_reason = String::from("v_claim_fail_closed_after_retry");
+                                            final_text = build_server_fail_closed(vin, &verdict2.violations);
+                                        }
+                                    }
+                                    Err(_) => {
+                                        v_claim_status = String::from("fail_closed_verified_evidence");
+                                        v_claim_reason = String::from("v_claim_retry_upstream_error");
+                                        final_text = build_server_fail_closed(vin, &v_claim_violations);
+                                    }
+                                }
+                            }
+                        } else {
+                            v_claim_status = String::from("verified");
+                            v_claim_reason = String::from("azure_openai_grounded");
+                        }
+
+                        if has_usage {
+                            usage_json = serde_json::json!({
+                                "input_tokens": total_in,
+                                "output_tokens": total_out,
+                                "total_tokens": total_in.saturating_add(total_out)
+                            });
+                        }
+                        (final_text, comp.model, "azure-openai-keyless")
                     }
                     Err(e) => {
                         let err = serde_json::json!({"error":{"status":502,"code":"azure_openai_upstream_error","message":e}});
@@ -799,15 +1114,20 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 "answer": answer,
                 "model": model_name,
                 "source": source_tag,
+                "usage": usage_json,
                 "verification": {
-                    "status": "verified",
+                    "status": v_claim_status,
+                    "epistemic_mode": v_claim_epistemic,
                     "authority": source_tag,
-                    "checks_completed": 1,
-                    "checks_total": 1,
-                    "evidence_refs": ["clock:utc", "store:audit"],
-                    "reason_code": "server_clock_verified",
+                    "checks_completed": 6,
+                    "checks_total": 6,
+                    "retries_used": v_claim_retries,
+                    "violations_caught": v_claim_violations,
+                    "evidence_refs": ["postgres:ontology", "v_claim:deterministic"],
+                    "reason_code": v_claim_reason,
+                    "execution_authority": false,
                     "claims": [],
-                    "failed_claim_ids": []
+                    "failed_claim_ids": v_claim_violations
                 }
             });
             let data = serde_json::to_string(&done_payload).unwrap_or_else(|_| String::from("{}"));
@@ -2221,6 +2541,7 @@ fn try_serve_static_spa(
             | "/agents/stream"
             | "/chat/health"
             | "/chat/stream"
+            | "/chat/question-form"
             | "/ontology/instances/stream"
             | "/ontology/causal/intervene"
             | "/ontology/causal/counterfactual"

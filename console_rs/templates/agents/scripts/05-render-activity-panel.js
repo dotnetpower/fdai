@@ -1,10 +1,116 @@
+    function formatHumanActivityTarget(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return "";
+      const uuidTail = s.match(/^([a-z0-9._-]+?)[-_][0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      if (uuidTail) {
+        const prefix = uuidTail[1];
+        return prefix.length > 14 && !prefix.includes("-") ? `${prefix.slice(0, 8)}…` : prefix;
+      }
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) {
+        return `${s.slice(0, 8)}…`;
+      }
+      if (/^[a-z0-9]{18,}$/i.test(s)) {
+        return `${s.slice(0, 8)}…`;
+      }
+      return s;
+    }
+
+    function cleanTrajectoryTitle(tr) {
+      const raw = String((tr && (tr.baseTitle || tr.title)) || "").replace(/\s*\(\d+단계\)\s*$/, "").trim();
+      if (!raw) return "운영 활동";
+      const m = raw.match(/^([^:\s]+):\s+(.+)$/);
+      if (m) {
+        const rawTarget = m[1];
+        const actionPart = m[2].trim();
+        const isMachineTarget = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(rawTarget)
+          || /^[a-z0-9]{18,}$/i.test(rawTarget);
+        if (isMachineTarget) {
+          return `${actionPart} · ${formatHumanActivityTarget(rawTarget)}`;
+        }
+      }
+      return raw;
+    }
+
+    function classifyTrajectoryKind(tr) {
+      const idLow = String((tr && tr.id) || "").toLowerCase();
+      const topics = (tr && Array.isArray(tr.steps) ? tr.steps : []).map((s) => String(s.topic || "").toLowerCase());
+      if (
+        idLow.startsWith("analyzer-t0:")
+        || idLow.startsWith("ontology-findings:")
+        || topics.some((t) => t.includes("rule") || t.includes("t0_") || t.includes("t1_") || t.includes("finding") || t.includes("verdict"))
+      ) {
+        return { key: "rules", label: "규칙 평가" };
+      }
+      if (idLow.startsWith("ontology-sync:") || topics.some((t) => t.includes("ontology.resource") || t.includes("context.indexed"))) {
+        return { key: "inventory", label: "자산 동기화" };
+      }
+      if (
+        idLow === "live"
+        || idLow.startsWith("azure-arg-")
+        || idLow.startsWith("azure-arm-")
+        || idLow.startsWith("inventory-observer:")
+        || idLow.startsWith("observation-campaign:")
+        || topics.some((t) => t.includes("inventory") || t.includes("resource_graph") || t.includes("observation_campaign") || t.includes("metrics") || t.includes("log_analytics"))
+      ) {
+        return { key: "inventory", label: "인벤토리 관측" };
+      }
+      if (idLow.startsWith("console-settings:") || topics.some((t) => t.startsWith("settings."))) {
+        return { key: "other", label: "설정 감사" };
+      }
+      if (topics.some((t) => t.includes("hil") || t.includes("approval") || t.includes("remediat"))) {
+        return { key: "rules", label: "승인·조치" };
+      }
+      return { key: "other", label: "운영 활동" };
+    }
+
+    function isHighRiskTrajectory(tr) {
+      if (!tr) return false;
+      if (tr.tone === "human") return true;
+      const st = String(tr.status || "");
+      if (st.includes("높음") || st.includes("긴급") || st.includes("승인 대기")) return true;
+      return Array.isArray(tr.steps) && tr.steps.some((s) => {
+        const sev = String(s.severityLabel || "").toLowerCase();
+        return sev === "긴급" || sev === "높음" || sev === "critical" || sev === "high" || s.tone === "human";
+      });
+    }
+
+    function compactTrajectoryStatus(tr) {
+      const raw = String((tr && tr.status) || "관찰 전용").trim();
+      const hiMatch = raw.match(/^(높음\s+\d+건|긴급\s+\d+건|승인 대기|실행 검증)/);
+      if (hiMatch) return hiMatch[1];
+      if (raw === "관찰 전용 기록") return "관찰 전용";
+      return raw.replace(/\s*·\s*관찰 전용 기록$/, "").trim() || "관찰 전용";
+    }
+
+    function formatTierPlain(tiers) {
+      if (!Array.isArray(tiers) || tiers.length === 0) return "자동 규칙 (T0 · AI 미사용)";
+      return tiers.map((t) => {
+        const u = String(t || "").toUpperCase();
+        if (u === "T0") return "자동 규칙 (T0 · AI 미사용)";
+        if (u === "T1") return "유사도 규칙 (T1)";
+        if (u === "T2") return "검증 추론 (T2)";
+        return u;
+      }).join(" / ");
+    }
+
+    function syncActQuickChips() {
+      document.querySelectorAll("[data-act-quick]").forEach((b) => {
+        const on = (b.getAttribute("data-act-quick") || "all") === (actState.quickFilter || "all");
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+    }
+
     function renderActivityPanel() {
       const liveMode = isLiveModeNow();
       const measured = !liveMode || actState.activityMeasured;
 
       // Populate selects safely via DOM API
       const agSel = document.getElementById("actAgentSelect");
-      if (agSel && agSel.options.length === 0) {
+      const curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function")
+        ? window.fdaiV4I18n.getLang()
+        : (document.documentElement.lang || "ko");
+      if (agSel && (agSel.options.length === 0 || agSel.dataset.i18nLang !== curLang)) {
         const frag = document.createDocumentFragment();
         const allOpt = document.createElement("option");
         allOpt.value = "all";
@@ -17,6 +123,7 @@
           frag.appendChild(opt);
         });
         agSel.replaceChildren(frag);
+        agSel.dataset.i18nLang = curLang;
         agSel.value = actState.agent;
       }
 
@@ -101,6 +208,9 @@
 
       const filteredTrajs = basePool.filter((tr) => {
         if (!matchesActivityFilters(tr)) return false;
+        if (actState.quickFilter === "high" && !isHighRiskTrajectory(tr)) return false;
+        if (actState.quickFilter === "rules" && classifyTrajectoryKind(tr).key !== "rules") return false;
+        if (actState.quickFilter === "inventory" && classifyTrajectoryKind(tr).key !== "inventory") return false;
         if (actState.stepMode === "multi" && (!tr.steps || tr.steps.length < 2)) return false;
         if (actState.corrFilter !== "all" && tr.id !== actState.corrFilter) return false;
         if (actState.agent !== "all" && !tr.steps.some((s) => s.agent === actState.agent)) return false;
@@ -108,6 +218,26 @@
         if (!q) return true;
         return `${tr.id} ${tr.title} ${tr.subtitle || ""} ${tr.steps.map((s) => `${s.agent} ${s.topic} ${s.actionLabel || ""} ${s.target} ${s.targetLabel || ""} ${s.reason || ""} ${s.ruleLabel || ""} ${s.summary}`).join(" ")}`.toLowerCase().includes(q);
       });
+
+      syncActQuickChips();
+      const guideDescEl = document.getElementById("actGuideDesc");
+      if (guideDescEl) {
+        if (!measured) {
+          guideDescEl.textContent = "실측 활동 원장 연결을 확인하는 중입니다. 수집 전에는 예제 값이나 0으로 대체하지 않습니다.";
+        } else if (!liveMode) {
+          guideDescEl.textContent = `현재 Sample 표본 시나리오 ${basePool.length}건을 표시 중입니다. 상단 칩으로 확인이 필요한 작업만 빠르게 추려 볼 수 있습니다.`;
+        } else {
+          const highCount = basePool.filter(isHighRiskTrajectory).length;
+          const hasEnforce = basePool.some((tr) => Array.isArray(tr.steps) && tr.steps.some((s) => s.dur === "enforce"));
+          if (highCount > 0) {
+            guideDescEl.textContent = hasEnforce
+              ? `현재 확인이 필요한 항목이 포함된 작업 ${highCount}건이 있습니다. 우측에서 단계별 근거를 확인하세요.`
+              : `현재 확인이 필요한 항목이 포함된 작업 ${highCount}건이 있으며, 관찰 전용 모드라 실제 리소스는 자동 변경되지 않습니다.`;
+          } else {
+            guideDescEl.textContent = `현재 고위험 항목 없이 안정적으로 ${basePool.length}건의 작업이 기록되었으며, 관찰 전용 모드라 실제 리소스는 자동 변경되지 않습니다.`;
+          }
+        }
+      }
 
       const groupedTrajs = groupTrajectoriesForDisplay(filteredTrajs);
       let activeGroup = groupedTrajs.find((g) => g.members.some((m) => m.id === actState.selectedCorr)) || groupedTrajs[0] || null;
@@ -143,7 +273,7 @@
       }
       if (srcHintEl) {
         srcHintEl.textContent = liveMode
-          ? "운영 이력 기록 순서 투영 · 추론 본문은 기록하지 않습니다."
+          ? "시간순 실행 기록 · 내부 추론 원문은 저장하지 않습니다."
           : "Sample 표본 시나리오 4건 표시 중";
       }
 
@@ -196,7 +326,10 @@
                   attrs: { title: `${agName} (${(AGENT_MAP[agName] && AGENT_MAP[agName].shortRole) || "에이전트"})` }
                 }, createIconEl(agName, "ag-icon")));
               });
-              const cleanTitle = String(tr.baseTitle || tr.title || "").replace(/\s*\(\d+단계\)\s*$/, "");
+              const cleanTitle = cleanTrajectoryTitle(tr);
+              const kindInfo = classifyTrajectoryKind(tr);
+              const compactStatus = compactTrajectoryStatus(tr);
+              const startedClock = meta.started ? String(meta.started).split(" ").pop() : "";
               const btn = createEl("button", {
                 type: "button",
                 className: `wb-item ag-tj-item${isSelectedGrp ? " is-active" : ""}`,
@@ -218,17 +351,19 @@
                 }
               },
                 createEl("div", { className: "ag-tj-item-head" },
-                  createEl("strong", { text: cleanTitle }),
-                  createStatusInlineEl(tr.tone, tr.status)
+                  createEl("strong", { text: cleanTitle })
                 ),
-                createEl("div", { className: "ag-tj-item-meta" },
-                  avatarStack,
+                createEl("div", { className: "ag-tj-item-status-row" },
+                  createStatusInlineEl(tr.tone, compactStatus),
                   createEl("span", { text: `${tr.steps.length}단계 · ${durText}` }),
                   grp.members.length > 1 ? createEl("span", { className: "ag-tj-group-chip", text: `${grp.members.length}건 통합` }) : null
                 ),
                 createEl("div", { className: "ag-tj-item-foot" },
-                  createEl("code", { text: `${shortRefId(tr.id)}${meta.started ? ` · ${String(meta.started).split(" ").pop()}` : ""}` }),
-                  createEl("span", { text: meta.tiers.length ? meta.tiers.join(" / ") : (meta.modes[0] || "—") })
+                  createEl("span", { style: "display:inline-flex;align-items:center;gap:6px;min-width:0" },
+                    avatarStack,
+                    createEl("span", { className: "ag-tj-kind-tag", text: kindInfo.label })
+                  ),
+                  createEl("span", { text: startedClock || (meta.modes[0] || "관찰 전용") })
                 )
               );
               frag.appendChild(btn);
@@ -272,7 +407,7 @@
           }
 
           // 1) Hero
-          const cleanTitle = String(activeTraj.baseTitle || activeTraj.title || "").replace(/\s*\(\d+단계\)\s*$/, "");
+          const cleanTitle = cleanTrajectoryTitle(activeTraj);
           if (corrCodeEl) {
             corrCodeEl.textContent = shortRefId(activeTraj.id);
             corrCodeEl.title = activeTraj.id;
@@ -408,7 +543,7 @@
             const facts = [
               ["시작", firstStep ? firstStep.time : "—"],
               ["최근 기록", lastStep ? lastStep.time : "—"],
-              ["추론 티어", meta.tiers.length ? meta.tiers.join(" / ") : "결정론 (T0)"],
+              ["처리 방식", formatTierPlain(meta.tiers)],
               ["실행 모드", meta.modes.length ? meta.modes.join(" / ") : "관찰 전용"],
               ["최종 상태", activeTraj.status || "기록 완료"]
             ];
@@ -762,7 +897,7 @@
                 ["발동 규칙", s.ruleLabel ? (s.rawRuleId ? `${s.ruleLabel} (${s.rawRuleId})` : s.ruleLabel) : s.rawRuleId],
                 ["권고 · 수행 조치", s.remediationLabel || s.rawRemediation],
                 ["대상 리소스", s.targetLabel && s.targetLabel !== "특정 리소스 미지정" ? s.targetLabel : (s.target || "")],
-                ["추론 티어 · 모드", `${s.tier || "T0"} · ${s.modeShortLabel || H.modeShort(s.dur)}`],
+                ["처리 방식 · 모드", `${s.tier || "T0"} · ${s.modeShortLabel || H.modeShort(s.dur)}`],
                 ["심각도", s.severityLabel || ""]
               ];
 
@@ -938,17 +1073,30 @@
         if (actState.view !== "livelog") {
           logBody.replaceChildren();
         } else {
-          const allLogs = TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))
-            .filter((row) => matchesActivityFilters({ ...row.traj, steps: [row] }))
+          const incScanBtn = document.getElementById("actIncludeScansBtn");
+          if (incScanBtn) {
+            incScanBtn.classList.toggle("is-active", Boolean(actState.includeScans));
+            incScanBtn.setAttribute("aria-pressed", String(Boolean(actState.includeScans)));
+          }
+          const scanRows = (liveMode && actState.includeScans && typeof buildObserverScanLogRows === "function")
+            ? buildObserverScanLogRows()
+            : [];
+          const allLogs = [...scanRows, ...TRAJECTORIES.flatMap((tr) => tr.steps.map((s) => ({ ...s, traj: tr })))]
+            .filter((row) => row.isObserverScan || matchesActivityFilters({ ...row.traj, steps: [row] }))
             .filter((row) => actState.agent === "all" || row.agent === actState.agent)
             .filter((row) => actState.logLane === "all" || row.lane === actState.logLane)
             .filter((row) => !actState.hmSlotFilter || matchesHmSlot(row))
-            .filter((row) => !q || `${row.traj.id} ${row.agent} ${row.topic} ${row.target} ${row.summary}`.toLowerCase().includes(q));
+            .filter((row) => !q || `${row.traj.id} ${row.agent} ${row.topic} ${row.headline || ""} ${row.target} ${row.summary}`.toLowerCase().includes(q));
           if (actState.logSortKey) {
             const dir = actState.logSortDir === "asc" ? 1 : -1;
             allLogs.sort((x, y) => {
+              if (actState.logSortKey === "time") {
+                const tx = Number((x.payload && x.payload.created_at_ms) || parseEventEpochMs(x.payload || x) || 0);
+                const ty = Number((y.payload && y.payload.created_at_ms) || parseEventEpochMs(y.payload || y) || 0);
+                if (tx && ty && tx !== ty) return (tx - ty) * dir;
+                return String(x.time || "").localeCompare(String(y.time || ""), "ko") * dir;
+              }
               const val = (r) => {
-                if (actState.logSortKey === "time") return r.time || "";
                 if (actState.logSortKey === "agent") return r.agent || "";
                 if (actState.logSortKey === "action") return r.headline || r.actionLabel || r.topic || "";
                 if (actState.logSortKey === "target") return r.targetLabel || r.target || "";
@@ -983,6 +1131,15 @@
                 style: "cursor:pointer",
                 attrs: { "data-item-id": `${row.traj.id}::${row.id}` },
                 onClick: (ev) => {
+                  if (row.isObserverScan) {
+                    const obsDet = document.getElementById("actObserverDetails");
+                    if (obsDet) {
+                      obsDet.open = true;
+                      obsDet.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+                      Shimmer.border(obsDet, 800);
+                    }
+                    return;
+                  }
                   actState.selectedCorr = row.traj.id;
                   actState.selectedStepId = row.id;
                   actState.view = "swimlane";
@@ -1205,6 +1362,7 @@
         };
         setBadgeTextSafe(viewStatusEl, measured ? "live" : "neutral", viewLabels[actState.view] || "확인 중");
       }
+      applyDomainI18nSync(document.querySelector('[data-panel-id="agent-activity"]'));
     }
 
     document.querySelectorAll("[data-act-view]").forEach((btn) => {
@@ -1240,6 +1398,15 @@
           Shimmer.bg(viewStatusEl, 900);
         }
         showLocalToast(`${labelMap[nextView] || nextView} 보기를 표시합니다.`);
+      });
+    });
+    document.querySelectorAll("[data-act-quick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        actState.quickFilter = btn.getAttribute("data-act-quick") || "all";
+        actState.visibleLimit = 20;
+        syncActQuickChips();
+        renderActivityPanel();
+        if (typeof syncAllFilterResetChips === "function") syncAllFilterResetChips();
       });
     });
     document.querySelectorAll("[data-act-step-mode]").forEach((btn) => {
@@ -1326,6 +1493,13 @@
         renderActivityPanel();
         Shimmer.border(document.getElementById("actPaneLiveLog"), 850);
       });
+    });
+    document.getElementById("actIncludeScansBtn")?.addEventListener("click", (e) => {
+      actState.includeScans = !actState.includeScans;
+      e.currentTarget.classList.toggle("is-active", actState.includeScans);
+      e.currentTarget.setAttribute("aria-pressed", String(actState.includeScans));
+      renderActivityPanel();
+      Shimmer.border(document.getElementById("actPaneLiveLog"), 750);
     });
     document.getElementById("actLogPauseBtn")?.addEventListener("click", (e) => {
       actState.logPaused = !actState.logPaused;

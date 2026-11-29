@@ -14,21 +14,28 @@ use axum::{
     Json, Router,
 };
 use futures_util::stream::{self, Stream, StreamExt};
+use http_body_util::{BodyExt, Empty};
+use hyper::body::Bytes;
+use hyper::Request as HyperRequest;
+use hyper_util::client::legacy::{connect::HttpConnector, Client as HyperClient};
+use hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     convert::Infallible,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::broadcast;
 
 use crate::{
     repos,
     shell::{finalize_v4_html, html_response},
     AppState, SseLeaseDropGuard,
 };
-
-#[cfg(test)]
-const TEMPLATE: &str = crate::template_loader::EMBEDDED_AGENTS;
 
 const PANELS: [&str; 6] = [
     "agents",
@@ -577,6 +584,13 @@ fn upstream_activity_needs_db_enrichment(payload: &Value) -> bool {
     !has_core_array || !has_total_matching || !has_returned
 }
 
+fn payload_missing_inventory_telemetry(payload: &Value) -> bool {
+    payload
+        .get("inventory_telemetry")
+        .and_then(Value::as_object)
+        .is_none()
+}
+
 fn upstream_agent_detail_needs_db_enrichment(payload: &Value) -> bool {
     let Some(obj) = payload.as_object() else {
         return true;
@@ -662,7 +676,10 @@ async fn api_agents_summary(State(state): State<AppState>, headers: HeaderMap) -
     if up.reachable && up.status == 200 {
         if let Some(mut payload) = up.payload {
             let mut source = "operator-service";
-            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+            if state.db.is_configured()
+                && (upstream_summary_needs_db_enrichment(&payload)
+                    || payload_missing_inventory_telemetry(&payload))
+            {
                 let db_val = repos::agents::fetch_actor_summary(&state.db).await;
                 if merge_agents_db_enrichment(&mut payload, &db_val) {
                     source = "operator-service+postgres";
@@ -739,7 +756,10 @@ async fn api_agents_pantheon(State(state): State<AppState>, headers: HeaderMap) 
     if up.reachable && up.status == 200 {
         if let Some(mut payload) = up.payload {
             let mut source = "operator-service";
-            if state.db.is_configured() && upstream_summary_needs_db_enrichment(&payload) {
+            if state.db.is_configured()
+                && (upstream_summary_needs_db_enrichment(&payload)
+                    || payload_missing_inventory_telemetry(&payload))
+            {
                 let db_val = repos::agents::fetch_actor_summary(&state.db).await;
                 if merge_agents_db_enrichment(&mut payload, &db_val) {
                     source = "operator-service+postgres";
@@ -1076,7 +1096,10 @@ async fn api_agents_activity(
     if up.reachable && up.status == 200 {
         if let Some(mut payload) = up.payload {
             let mut source = "operator-service";
-            if state.db.is_configured() && upstream_activity_needs_db_enrichment(&payload) {
+            if state.db.is_configured()
+                && (upstream_activity_needs_db_enrichment(&payload)
+                    || payload_missing_inventory_telemetry(&payload))
+            {
                 let db_val = repos::agents::fetch_activity(
                     &state.db,
                     agent_clean.as_deref(),
@@ -1171,6 +1194,7 @@ async fn resolve_stream_probe(
                 Some(obj) => {
                     obj.get("audit_total").and_then(Value::as_i64).is_none()
                         || !has_non_empty_array(obj, &["recent", "items", "events"])
+                        || obj.get("inventory_telemetry").and_then(Value::as_object).is_none()
                 }
             };
             if state.db.is_configured() && needs_stream_db {
@@ -1207,6 +1231,131 @@ fn stream_audit_total(payload: &Value) -> i64 {
         .unwrap_or(0)
 }
 
+const OBSERVER_RELAY_CAPACITY: usize = 64;
+const OBSERVER_RELAY_MAX_BUFFER: usize = 256 * 1024;
+static OBSERVER_RELAY_TX: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
+static OBSERVER_RELAY_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn observer_relay_sender() -> &'static broadcast::Sender<Value> {
+    OBSERVER_RELAY_TX.get_or_init(|| {
+        let (tx, _) = broadcast::channel(OBSERVER_RELAY_CAPACITY);
+        tx
+    })
+}
+
+fn resolve_core_observer_stream_url(operator_url: &str) -> Option<String> {
+    if let Ok(raw) = std::env::var("FDAI_CORE_URL") {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return Some(format!("{trimmed}/internal/inventory/observer/stream"));
+        }
+    }
+    #[cfg(not(test))]
+    if crate::upstream::is_loopback_base_url(operator_url) {
+        return Some(String::from(
+            "http://127.0.0.1:8014/internal/inventory/observer/stream",
+        ));
+    }
+    #[cfg(test)]
+    let _ = operator_url;
+    None
+}
+
+fn ensure_observer_relay_started(operator_url: &str) {
+    let Some(stream_url) = resolve_core_observer_stream_url(operator_url) else {
+        return;
+    };
+    if OBSERVER_RELAY_STARTED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let tx = observer_relay_sender().clone();
+    tokio::spawn(async move {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(Duration::from_millis(800)));
+        let client: HyperClient<HttpConnector, Empty<Bytes>> =
+            HyperClient::builder(TokioExecutor::new()).build(connector);
+        let mut backoff_secs: u64 = 2;
+
+        loop {
+            if tx.receiver_count() == 0 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            let req = match HyperRequest::builder()
+                .method("GET")
+                .uri(&stream_url)
+                .header(header::ACCEPT, "text/event-stream")
+                .body(Empty::<Bytes>::new())
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    continue;
+                }
+            };
+            let resp = match tokio::time::timeout(Duration::from_secs(3), client.request(req)).await
+            {
+                Ok(Ok(r)) if r.status().is_success() => {
+                    backoff_secs = 2;
+                    r
+                }
+                _ => {
+                    tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                    backoff_secs = (backoff_secs * 2).min(10);
+                    continue;
+                }
+            };
+
+            let mut body = resp.into_body();
+            let mut buf = String::new();
+            loop {
+                if tx.receiver_count() == 0 {
+                    break;
+                }
+                let next_frame =
+                    tokio::time::timeout(Duration::from_secs(35), body.frame()).await;
+                match next_frame {
+                    Ok(Some(Ok(frame))) => {
+                        if let Some(chunk) = frame.data_ref() {
+                            if let Ok(s) = std::str::from_utf8(chunk) {
+                                if buf.len().saturating_add(s.len()) > OBSERVER_RELAY_MAX_BUFFER {
+                                    buf.clear();
+                                    continue;
+                                }
+                                buf.push_str(s);
+                                while let Some(idx) = buf.find("\n\n") {
+                                    let block = buf[..idx].to_string();
+                                    buf.drain(..idx + 2);
+                                    let mut data_lines: Vec<&str> = Vec::new();
+                                    for line in block.lines() {
+                                        let trimmed = line.trim_end_matches('\r');
+                                        if let Some(rest) = trimmed.strip_prefix("data:") {
+                                            data_lines.push(rest.trim_start());
+                                        }
+                                    }
+                                    if data_lines.is_empty() {
+                                        continue;
+                                    }
+                                    let joined = data_lines.join("\n");
+                                    if let Ok(parsed) = serde_json::from_str::<Value>(&joined) {
+                                        let _ = tx.send(parsed);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+            backoff_secs = (backoff_secs * 2).min(10);
+        }
+    });
+}
+
 async fn api_agents_stream(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1215,6 +1364,8 @@ async fn api_agents_stream(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
 ) {
     let lease = SseLeaseDropGuard::acquire(state.active_sse.clone());
+    ensure_observer_relay_started(&state.operator_url);
+    let observer_rx = observer_relay_sender().subscribe();
     let auth = extract_auth(&headers).map(str::to_string);
     let (source, measured, upstream_status, db_latency_ms, active_payload) =
         resolve_stream_probe(&state, auth.as_deref()).await;
@@ -1246,19 +1397,70 @@ async fn api_agents_stream(
         .data(initial_payload.to_string());
 
     let initial_misses: u32 = if measured { 0 } else { 1 };
+    let first_wait = if initial_misses >= 2 {
+        SSE_POLL_BACKOFF_SECS
+    } else {
+        SSE_POLL_BASE_SECS
+    };
+    let next_hb = tokio::time::Instant::now() + Duration::from_secs(first_wait);
     let heartbeat = stream::unfold(
-        (state, auth, 1_u64, initial_misses, initial_total, lease),
-        |(st, auth_hdr, seq, misses, prev_total, guard)| async move {
+        (
+            state,
+            auth,
+            1_u64,
+            initial_misses,
+            initial_total,
+            next_hb,
+            observer_rx,
+            lease,
+        ),
+        |(st, auth_hdr, seq, misses, prev_total, next_hb_at, mut obs_rx, guard)| async move {
             if seq > MAX_SSE_HEARTBEATS {
                 drop(guard);
                 return None;
             }
-            let wait_secs = if misses >= 2 {
-                SSE_POLL_BACKOFF_SECS
-            } else {
-                SSE_POLL_BASE_SECS
-            };
-            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            loop {
+                tokio::select! {
+                    recv = obs_rx.recv() => {
+                        match recv {
+                            Ok(obs_ev) => {
+                                let ev_kind = obs_ev
+                                    .get("event_kind")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("pulse");
+                                if ev_kind == "snapshot" {
+                                    continue;
+                                }
+                                let relay_body = json!({
+                                    "event": "agents-observer-pulse",
+                                    "domain": "agents",
+                                    "source": "core-observer-broadcast",
+                                    "measurement_state": "measured",
+                                    "measurement_status": "measured",
+                                    "observed_at": utc_iso_from_unix_secs(unix_epoch_secs()),
+                                    "observed_epoch_ms": unix_epoch_ms(),
+                                    "observer_event": obs_ev
+                                });
+                                let ev = Event::default()
+                                    .event("agents-observer-pulse")
+                                    .data(relay_body.to_string());
+                                return Some((
+                                    Ok::<Event, Infallible>(ev),
+                                    (st, auth_hdr, seq, misses, prev_total, next_hb_at, obs_rx, guard),
+                                ));
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => {
+                                tokio::time::sleep_until(next_hb_at).await;
+                                break;
+                            }
+                        }
+                    }
+                    () = tokio::time::sleep_until(next_hb_at) => {
+                        break;
+                    }
+                }
+            }
             let tick_secs = unix_epoch_secs();
             if seq == MAX_SSE_HEARTBEATS {
                 let end_body = json!({
@@ -1275,7 +1477,16 @@ async fn api_agents_stream(
                     .data(end_body.to_string());
                 return Some((
                     Ok::<Event, Infallible>(ev),
-                    (st, auth_hdr, seq.saturating_add(1), misses, prev_total, guard),
+                    (
+                        st,
+                        auth_hdr,
+                        seq.saturating_add(1),
+                        misses,
+                        prev_total,
+                        tokio::time::Instant::now() + Duration::from_secs(SSE_POLL_BASE_SECS),
+                        obs_rx,
+                        guard,
+                    ),
                 ));
             }
             let (probe_src, ok, probe_status, probe_latency_ms, probe_payload) =
@@ -1290,6 +1501,11 @@ async fn api_agents_stream(
                 next_total.saturating_sub(prev_total)
             } else {
                 0
+            };
+            let next_wait = if next_misses >= 2 {
+                SSE_POLL_BACKOFF_SECS
+            } else {
+                SSE_POLL_BASE_SECS
             };
             let body = json!({
                 "event": "agents-heartbeat",
@@ -1323,6 +1539,8 @@ async fn api_agents_stream(
                     seq.saturating_add(1),
                     next_misses,
                     next_total,
+                    tokio::time::Instant::now() + Duration::from_secs(next_wait),
+                    obs_rx,
                     guard,
                 ),
             ))

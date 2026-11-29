@@ -19,26 +19,34 @@
         !/[\\\u0000-\u001f\u007f]/.test(trimmed) &&
         !lower.includes("javascript:") &&
         !lower.includes("data:") &&
-        !lower.includes("vbscript:")
+        !lower.includes("vbscript:") &&
+        !lower.includes("file:")
       ) {
-        const url = new URL(trimmed, window.location.origin);
-        const routes = {
-          incidents: "/operations/incidents",
-          "hil-queue": "/operations/hil-queue",
-          live: "/operations/live",
-          rules: "/governance/rules",
-          ontology: "/governance/ontology",
-          audit: "/evidence/audit",
-          trace: "/evidence/trace",
-        };
-        const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
-        if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
-          url.pathname = routes[tab];
-          url.hash = "";
-        } else if (routes[url.pathname.slice(1)]) {
-          url.pathname = routes[url.pathname.slice(1)];
+        try {
+          const url = new URL(trimmed, window.location.origin);
+          if (url.origin !== window.location.origin || !url.pathname.startsWith("/")) {
+            return fb;
+          }
+          const routes = {
+            incidents: "/operations/incidents",
+            "hil-queue": "/operations/hil-queue",
+            live: "/operations/live",
+            rules: "/governance/rules",
+            ontology: "/governance/ontology",
+            audit: "/evidence/audit",
+            trace: "/evidence/trace",
+          };
+          const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
+          if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
+            url.pathname = routes[tab];
+            url.hash = "";
+          } else if (routes[url.pathname.slice(1)]) {
+            url.pathname = routes[url.pathname.slice(1)];
+          }
+          return url.pathname + url.search + url.hash;
+        } catch (_e) {
+          return fb;
         }
-        return url.pathname + url.search + url.hash;
       }
       return fb;
     }
@@ -46,20 +54,25 @@
     function redactSecretsClient(raw) {
       if (raw == null) return "";
       return String(raw)
+        .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
         .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+        .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
         .replace(/\b(?:ghp_|github_pat_|glpat-|sk-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]")
         .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]")
-        .replace(/\b(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token)=([^;\s&"']+)/gi, "$1=[REDACTED]");
+        .replace(/\b(AccountKey|SharedAccessKey|password|passwd|api_key|apikey|client_secret|access_token|refresh_token|token|secret|sig)=([^;\s&"']+)/gi, "$1=[REDACTED]")
+        .replace(/\b(x-api-key|authorization)\s*:\s*([^\r\n;]+)/gi, "$1: [REDACTED]");
     }
 
     function safeAssetSrc(raw, fallback) {
       const fb = fallback || "/agent-icons/bragi.svg";
       if (!raw || typeof raw !== "string") return fb;
       const trimmed = raw.trim();
-      if (
+      const safeAssetSrcSafePath =
         (trimmed.startsWith("/agent-icons/") || trimmed.startsWith("/azure-icons/") || trimmed.startsWith("/assets/")) &&
-        !trimmed.includes("..")
-      ) {
+        !trimmed.includes("..") &&
+        !trimmed.includes("//") &&
+        !/[\\\u0000-\u001f\u007f?#]/.test(trimmed);
+      if (safeAssetSrcSafePath) {
         return trimmed;
       }
       return fb;
@@ -72,15 +85,31 @@
       return true;
     }
 
+    function chatIsEn() {
+      return Boolean(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    }
+
+    function chatT(koText, enOverride) {
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
+        return window.fdaiV4I18n.t(koText, enOverride);
+      }
+      return chatIsEn() && typeof enOverride === "string" && enOverride.length > 0 ? enOverride : String(koText ?? "");
+    }
+
+    function chatNumberLocale() {
+      return chatIsEn() ? "en-US" : "ko-KR";
+    }
+
     function formatKstTime(iso) {
-      if (!iso) return "미측정";
+      if (!iso) return chatT("미측정", "Not measured");
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
         return window.fdaiV4Humanize.timestamp(iso);
       }
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return String(iso);
+      const loc = chatNumberLocale();
       try {
-        return new Intl.DateTimeFormat("ko-KR", {
+        return new Intl.DateTimeFormat(loc, {
           timeZone: "Asia/Seoul",
           month: "2-digit",
           day: "2-digit",
@@ -89,7 +118,7 @@
           hour12: false,
         }).format(d);
       } catch (_e) {
-        return d.toLocaleString("ko-KR");
+        return d.toLocaleString(loc);
       }
     }
 
@@ -138,6 +167,8 @@
       scopeOptions: [],
       scopesError: false,
       scopesLoadSeq: 0,
+      contextLoadSeq: 0,
+      welcomeMetricsSig: "",
       contextLabel: "AI 채팅 · 전체 관측 범위",
       sessions: [],
       sessionsSignature: "",
@@ -145,6 +176,8 @@
       contextSignature: "",
       sessionsError: false,
       lastContext: null,
+      lastWelcomeSummary: null,
+      lastTurnCount: 0,
       lastEvidence: null,
       lastTrajectory: null,
       stagedFile: null,
@@ -166,15 +199,19 @@
       sessionLoadSeq: 0,
       streamSeq: 0,
       pendingDelete: null,
+      renamingSessionId: null,
       pinnedIds: [],
       showAllRefSessions: false,
       slashIndex: 0,
       activeInspTab: "evidence",
       microToastTimer: null,
+      lastSubmittedText: "",
+      lastSubmittedAt: 0,
       prevStageStatus: { label: "연결 확인 중", tone: "tone-neutral" },
     };
 
     const MAX_PROMPT_CHARS = 4000;
+    const MAX_PROMPT_QUEUE = 8;
     const PREFS_STORAGE_KEY = "fdai.chat.prefs.v1";
     const CHAT_BUTTON_HELP = {
       cdNewChatBtn: ["새 대화", "저장된 대화는 보관합니다. 작성 중인 질문이나 예약이 있으면 초기화 전에 확인합니다."],
@@ -197,6 +234,7 @@
       const actionHelp = {
         select: ["대화 열기", "선택한 대화의 이력과 관련 자료를 불러옵니다."],
         pin: ["대화 고정 전환", "이 브라우저에서 대화를 목록 상단에 고정하거나 해제합니다."],
+        rename: ["대화 이름 변경", "선택한 대화의 표시 제목을 변경합니다. 이력은 유지됩니다."],
         delete: ["대화 삭제 검토", "삭제 확인 화면을 엽니다. 확인 후에도 5초 동안 실행 취소할 수 있습니다."],
         retry: ["목록 다시 조회", "실패한 대화 목록 조회를 다시 시도합니다."],
         "reset-filter": ["검색 · 필터 초기화", "목록의 검색어와 분류만 초기화합니다. 대화는 삭제하지 않습니다."],
@@ -219,14 +257,14 @@
       if (!help && button.hasAttribute("data-queue-remove")) help = [label, "확인 후 이 예약 질문만 취소합니다. 현재 답변은 유지합니다."];
       if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 자료의 출처와 기술 상세를 드로어에서 확인합니다."];
       if (!help && button.classList.contains("ed-refs-toggle")) help = ["참조한 내용 펼치기 · 접기", "이 답변에 기록된 조회와 인용 출처를 펼치거나 접습니다."];
-      if (!help && label === "도움됨") help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
-      if (!help && label === "보완 필요") help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
-      if (!help && label === "다시 질문") help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
-      if (!help && label.startsWith("기술 상세")) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
-      if (!help && /다시 시도/.test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
+      if (!help && (label === "도움됨" || label === "Helpful")) help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && (label === "보완 필요" || label === "Needs work")) help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && (label === "다시 질문" || label === "Ask again")) help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
+      if (!help && (label.startsWith("기술 상세") || label.startsWith("Technical details"))) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
+      if (!help && (/다시 시도|Retry/i).test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
       if (help) {
-        button.setAttribute("data-ut-title", help[0]);
-        button.setAttribute("data-ut-body", help[1]);
+        button.setAttribute("data-ut-title", chatT(help[0]));
+        button.setAttribute("data-ut-body", chatT(help[1]));
       }
       if (!button.title) button.title = button.getAttribute("data-ut-title") || label;
     }
@@ -369,7 +407,7 @@
     function tableToMarkdown(table) {
       const { headers, rows } = extractTableRows(table);
       if (!headers.length) return "";
-      const escCell = (v) => String(v || "").replace(/\|/g, "\\|");
+      const escCell = (v) => String(v || "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
       const lines = [
         "| " + headers.map(escCell).join(" | ") + " |",
         "| " + headers.map(() => "---").join(" | ") + " |",
@@ -381,7 +419,8 @@
     function tableToCsv(table) {
       const { headers, rows } = extractTableRows(table);
       const escCsv = (v) => {
-        const s = String(v || "");
+        let s = String(v || "");
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
         return /[",\n\r]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
       };
       return [headers, ...rows].map((r) => r.map(escCsv).join(",")).join("\r\n");
@@ -422,7 +461,8 @@
         citations: cites,
       };
       const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
-      if (downloadTextFile("fdai-chat-trace-" + safeId + ".json", JSON.stringify(receipt, null, 2), "application/json;charset=utf-8")) {
+      const safeReceiptJson = redactSecretsClient(JSON.stringify(receipt, null, 2));
+      if (downloadTextFile("fdai-chat-trace-" + safeId + ".json", safeReceiptJson, "application/json;charset=utf-8")) {
         showMicroToast("추적 영수증 JSON을 저장했습니다");
       }
     }
@@ -450,9 +490,15 @@
         copyMdBtn.setAttribute("data-ut-body", "표 내용을 마크다운 형식으로 클립보드에 복사합니다.");
         copyMdBtn.addEventListener("click", async () => {
           const md = tableToMarkdown(table);
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-            await navigator.clipboard.writeText(md).catch(() => {});
-            showMicroToast("표를 마크다운으로 복사했습니다");
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            showMicroToast(chatT("표를 복사하지 못했습니다", "Could not copy table"));
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(md);
+            showMicroToast(chatT("표를 마크다운으로 복사했습니다", "Copied table as Markdown"));
+          } catch (_e) {
+            showMicroToast(chatT("표를 복사하지 못했습니다", "Could not copy table"));
           }
         });
         actions.appendChild(copyMdBtn);
@@ -493,7 +539,7 @@
               const vb = parseSortableCellValue(rb.children[colIdx]?.textContent || "");
               const cmp = va.numeric && vb.numeric
                 ? va.num - vb.num
-                : va.text.localeCompare(vb.text, "ko", { numeric: true, sensitivity: "base" });
+                : va.text.localeCompare(vb.text, chatIsEn() ? "en" : "ko", { numeric: true, sensitivity: "base" });
               return nextDir === "ascending" ? cmp : -cmp;
             });
             const frag = document.createDocumentFragment();
@@ -571,6 +617,122 @@
 
     // Sample-only scenarios (never rendered in Live mode)
     function getSampleScenarios() {
+      if (chatIsEn()) {
+        return [
+          {
+            id: "sample-rca",
+            title: "Cluster CPU saturation & pending approval analysis",
+            sub: "Sample scenario · SRE",
+            user: "Summarize the root cause of the production cluster CPU spike and pending approval actions",
+            trajectory: [
+              {
+                step: 1,
+                total: 5,
+                phase: "intent",
+                title: "Intent & query scope check",
+                status: "done",
+                duration_ms: 12,
+                summary: "Classified as 'Incidents · Risk analysis' · Mode: Multi-agent discussion · Read-only boundary verified",
+                details: { topic: "risks", mode: "discussion", tier: "t1", keywords: ["cluster", "CPU", "approval"] },
+              },
+              {
+                step: 2,
+                total: 5,
+                phase: "ontology_query",
+                title: "Ontology resource & lineage query",
+                status: "done",
+                duration_ms: 38,
+                summary: "Matched 3 of 2,213 sample resources · Retrieved 5 two-hop relationships",
+                queries: [
+                  {
+                    stage: "ontology_resources",
+                    title: "Ontology resource keyword match lookup",
+                    iql: "ontology_resource\n| where name ~ 'aks' or object_type ~ 'kubernetes'\n| sort updated_at desc\n| limit 6",
+                    sql: "SELECT name, object_type, resource_group, region, properties\nFROM ontology_resource\nWHERE name ILIKE '%aks%' OR object_type ILIKE '%kubernetes%'\nORDER BY updated_at DESC LIMIT 6;",
+                    row_count: 3,
+                    duration_ms: 18,
+                  },
+                  {
+                    stage: "ontology_links",
+                    title: "2-Hop resource dependency lineage lookup",
+                    iql: "ontology_link\n| where from_id in ('aks-prod-02', 'pg-orders-kr') or to_id in ('aks-prod-02', 'pg-orders-kr')\n| sort created_at desc\n| limit 12",
+                    sql: "SELECT link_type, from_id, to_id\nFROM ontology_link\nWHERE from_id IN ($matched_ids) OR to_id IN ($matched_ids)\nLIMIT 12;",
+                    row_count: 5,
+                    duration_ms: 20,
+                  },
+                ],
+              },
+              {
+                step: 3,
+                total: 5,
+                phase: "policy_audit",
+                title: "Operating rules, incidents & audit cross-check",
+                status: "done",
+                duration_ms: 24,
+                summary: "All 7 safeguards verified · Direct mutation blocked · Routed to Approval Queue",
+              },
+              {
+                step: 4,
+                total: 5,
+                phase: "prompt_assembly",
+                title: "Evidence synthesis & answer planning",
+                status: "done",
+                duration_ms: 14,
+                summary: "Fast data analysis · ~310 est. input tokens · Safety rules and live summary grounded",
+                prompt: {
+                  model_route: "Fast data analysis (Sample)",
+                  estimated_tokens: 310,
+                  history_turns: 0,
+                  system_prompt: "[FDAI Grounded Operations Prompt · Read-Only]\nYou are Bragi, the explanation agent of the FDAI autonomous operations control plane. Cite only observed facts and never guess unmeasured values. State changes are allowed only in the Approval Queue after verifying all 7 safeguards.",
+                  grounding_context: "- Resource: Sample AKS Node Pool (CPU 91% forecast)\n- Linked DB: Sample Orders PostgreSQL (connection pool 92%)\n- Pending Approval: Node pool scale-out (A3 high risk · 18s rollback verified)",
+                  user_prompt: "Summarize the root cause of the production cluster CPU spike and pending approval actions",
+                },
+              },
+              {
+                step: 5,
+                total: 5,
+                phase: "generation",
+                title: "Verification & live response streaming",
+                status: "done",
+                duration_ms: 106,
+                summary: "3 citations linked · High-speed streaming completed with Markdown table",
+              },
+            ],
+            answer: [
+              "### Cluster CPU Saturation & Pending Approval Analysis (Sample)",
+              "",
+              "Based on 2-hop ontology lineage [1] and recent audit records [2], connection pool contention accumulated right after the Orders API deployment, forecasting cluster CPU utilization to reach **91%**.",
+              "",
+              "| Category | Target Resource | Observed Metric | Risk Class · Action |",
+              "| --- | --- | --- | --- |",
+              "| Compute | Sample AKS Cluster | CPU 91% (+5m forecast) | A3 · Node pool scale-out pending approval |",
+              "| Database | Sample Orders PostgreSQL | Pool 92% · p95 1.8s | Recommend checking connection timeout |",
+              "| Security · Policy | Sample Key Vault | 2 exceptions expiring soon | Governance review required |",
+              "",
+              "- **Safety Boundary**: Chat never mutates resources directly. Execution is permitted only via the Approval Queue after verifying all 7 safeguards (stop condition, 18s rollback, target lock, idempotency key, two-phase audit).",
+            ].join("\n"),
+            citations: [
+              { title: "Ontology 2-Hop Dependency Graph", tag: "Sample · Ontology", href: "/governance/ontology", panel_id: "ontology" },
+              { title: "Approval Queue · Node Pool Scale-out Request", tag: "Sample · A3 Approval", href: "/operations/hil-queue", panel_id: "hil-queue" },
+              { title: "Audit History Timeline", tag: "Sample · Audit", href: "/evidence/audit", panel_id: "audit" },
+            ],
+            proposal_draft: {
+              title: "Node Pool Scale-out Approval Review (Sample)",
+              badge: "A3 · Pending Approval",
+              description: "Transferred to the Approval Queue after verifying all 7 safeguards.",
+              safeguards: ["Stop condition", "18s rollback", "Blast-radius limit", "Dry-run passed", "Target lock", "Idempotency key", "Two-phase audit"],
+              primary_label: "Open Approval Queue →",
+              primary_href: "/operations/hil-queue",
+              secondary_label: "View Audit History →",
+              secondary_href: "/evidence/audit",
+            },
+            followups: [
+              "Show detailed verification status for all 7 safeguards",
+              "Analyze the linked database latency root cause further",
+            ],
+          },
+        ];
+      }
       return [
         {
           id: "sample-rca",
@@ -795,8 +957,8 @@
     function markMetricsUnmeasured() {
       ["kpiResourcesVal", "kpiIncidentsVal", "kpiHilVal", "kpiAuditVal"].forEach((id) => {
         const node = document.getElementById(id);
-        if (node && (node.textContent === "확인 중" || !node.textContent)) {
-          node.textContent = "미측정";
+        if (node && (node.textContent === "확인 중" || node.textContent === "Checking" || node.textContent === "미측정" || node.textContent === "Not measured" || !node.textContent)) {
+          node.textContent = chatT("미측정", "Not measured");
         }
       });
     }
@@ -804,39 +966,52 @@
     function syncThreadNotice(turnCount) {
       if (!threadNoticeEl || !threadNoticeTextEl) return;
       const n = Number(turnCount || 0);
+      state.lastTurnCount = n;
       if (n >= 8) {
-        threadNoticeTextEl.textContent = "저장된 대화 " + n + "턴 · 위로 스크롤해 이전 질문을 확인하거나 하단 버튼으로 최신 답변으로 이동하세요.";
+        threadNoticeTextEl.textContent = chatT(
+          "저장된 대화 " + n + "턴 · 위로 스크롤해 이전 질문을 확인하거나 하단 버튼으로 최신 답변으로 이동하세요.",
+          n + " saved turns · Scroll up for earlier questions or use the bottom button to jump to the latest answer.",
+        );
         threadNoticeEl.hidden = false;
       } else {
         threadNoticeEl.hidden = true;
       }
     }
 
-    function applyMetricsToWelcome(summary) {
+    function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
-      const setVal = (valId, valText) => {
-        const vEl = document.getElementById(valId);
-        if (vEl && valText != null) vEl.textContent = String(valText);
-      };
+      state.lastWelcomeSummary = summary;
+      const silent = Boolean(opts && opts.silent);
+      const loc = chatNumberLocale();
+      const en = chatIsEn();
       const res = summary.ontology_resources_total;
       const incs = summary.incidents_total ?? summary.open_incidents;
       const hil = summary.hil_pending;
       const audits = summary.audits_total;
+      const nextSig = JSON.stringify([en, res ?? null, incs ?? null, hil ?? null, audits ?? null]);
+      if (nextSig === state.welcomeMetricsSig) return;
+      state.welcomeMetricsSig = nextSig;
+
+      const setVal = (valId, valText) => {
+        const vEl = document.getElementById(valId);
+        if (vEl && valText != null) vEl.textContent = String(valText);
+      };
 
       if (res != null && Number.isFinite(Number(res))) {
-        setVal("kpiResourcesVal", Number(res).toLocaleString("ko-KR") + "개");
+        setVal("kpiResourcesVal", Number(res).toLocaleString(loc) + (en ? "" : "개"));
       }
       if (incs != null && Number.isFinite(Number(incs))) {
-        setVal("kpiIncidentsVal", Number(incs).toLocaleString("ko-KR") + "건");
+        setVal("kpiIncidentsVal", Number(incs).toLocaleString(loc) + (en ? "" : "건"));
       }
       if (hil != null && Number.isFinite(Number(hil))) {
-        setVal("kpiHilVal", Number(hil).toLocaleString("ko-KR") + "건");
+        setVal("kpiHilVal", Number(hil).toLocaleString(loc) + (en ? "" : "건"));
       }
       if (audits != null && Number.isFinite(Number(audits))) {
-        setVal("kpiAuditVal", Number(audits).toLocaleString("ko-KR") + "건");
+        setVal("kpiAuditVal", Number(audits).toLocaleString(loc) + (en ? "" : "건"));
       }
       const kpiRow = document.getElementById("cdWelcomeKpis");
-      if (kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
+      const welcomeVisible = Boolean(welcomeHeroEl && !welcomeHeroEl.hidden);
+      if (!silent && welcomeVisible && kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
         kpiRow.querySelectorAll(".cd-live-metric-pill").forEach((pill) => window.fdaiV4Shimmer.pulse(pill));
       }
     }
@@ -885,11 +1060,11 @@
     }
 
     function formatDurationHuman(ms) {
-      if (ms === null || ms === undefined || ms === "") return "미측정";
+      if (ms === null || ms === undefined || ms === "") return chatT("미측정", "Not measured");
       const n = Number(ms);
-      if (!Number.isFinite(n) || n < 0) return "미측정";
+      if (!Number.isFinite(n) || n < 0) return chatT("미측정", "Not measured");
       if (n === 0) return "<1ms";
-      if (n >= 1000) return (n / 1000).toFixed(1) + "초";
+      if (n >= 1000) return (n / 1000).toFixed(1) + (chatIsEn() ? "s" : "초");
       return Math.round(n) + "ms";
     }
 
@@ -1184,22 +1359,44 @@
         const sqlCount = steps.reduce((acc, p) => acc + (Array.isArray(p.queries) ? p.queries.length : 0), 0);
         const promptStep = steps.find((p) => p.prompt && typeof p.prompt === "object");
         const measuredDurations = steps.filter((p) => p && p.duration_ms != null && Number.isFinite(Number(p.duration_ms)));
-        const totalMs = measuredDurations.length
+        const stepSumMs = measuredDurations.length
           ? measuredDurations.reduce((acc, p) => acc + Number(p.duration_ms), 0)
           : null;
+        const reportedElapsedMs = evidence && evidence.elapsed_ms != null && Number.isFinite(Number(evidence.elapsed_ms))
+          ? Number(evidence.elapsed_ms)
+          : null;
+        const totalMs =
+          stepSumMs != null && reportedElapsedMs != null
+            ? Math.max(stepSumMs, reportedElapsedMs)
+            : reportedElapsedMs != null
+            ? reportedElapsedMs
+            : stepSumMs;
         if (badgeEl) {
-          badgeEl.textContent = steps.length + "단계 · " + (totalMs != null ? formatDurationHuman(totalMs) : "지연 미측정");
+          badgeEl.textContent = chatIsEn()
+            ? steps.length + " steps · " + (totalMs != null ? formatDurationHuman(totalMs) : "Latency not measured")
+            : steps.length + "단계 · " + (totalMs != null ? formatDurationHuman(totalMs) : "지연 미측정");
         }
         if (summaryEl) {
-          const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
+          const loc = chatNumberLocale();
           const rawTokens = Number(promptStep?.prompt?.estimated_tokens);
-          const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
-            ? " · 입력 분량 약 " + rawTokens.toLocaleString("ko-KR") + "토큰"
-            : "";
-          summaryEl.textContent =
-            queryTxt +
-            tokTxt +
-            "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
+          if (chatIsEn()) {
+            const queryTxt = hasQueryField && sqlCount > 0
+              ? "Verified " + sqlCount + " live ledger lookup" + (sqlCount === 1 ? "" : "s") + " (IQL · Ledger)"
+              : "Verified " + steps.length + " live check step" + (steps.length === 1 ? "" : "s");
+            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
+              ? " · ~" + rawTokens.toLocaleString(loc) + " input tokens"
+              : "";
+            summaryEl.textContent = queryTxt + tokTxt + ". Expand the run record bar above the answer to inspect IQL queries and steps.";
+          } else {
+            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
+            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
+              ? " · 입력 분량 약 " + rawTokens.toLocaleString(loc) + "토큰"
+              : "";
+            summaryEl.textContent =
+              queryTxt +
+              tokTxt +
+              "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
+          }
         }
       }
 

@@ -125,6 +125,11 @@
           liveReqSeq += 1;
           inFlightHydrateUrl = "";
           if (liveAbortCtrl) { liveAbortCtrl.abort(); liveAbortCtrl = null; }
+          const refreshBtn = document.getElementById("ovLiveRefreshBtn");
+          if (refreshBtn) {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = "새로고침";
+          }
           if (banner) {
             banner.hidden = true;
             banner.setAttribute("data-hydration-state", "sample");
@@ -183,10 +188,10 @@
           refreshBtn.disabled = false;
           refreshBtn.textContent = "새로고침";
         }
-        lastHydratedUrl = url;
-        lastHydratedAt = Date.now();
 
         if (!res.ok || !res.data) {
+          lastHydratedUrl = "";
+          lastHydratedAt = 0;
           const isTimeout = Boolean(res && (res.timedOut || res.status === 408));
           const isServerErr = Boolean(res && res.status >= 500);
           const errHeadline = isTimeout
@@ -209,6 +214,8 @@
         }
 
         const env = res.data;
+        lastHydratedUrl = url;
+        lastHydratedAt = Date.now();
         const mState = env.measurement_status || env.measurement_state || "not-measured";
         const srcName = env.source === "postgres-direct" ? "실시간 운영 기록" : (env.source || "운영 서비스");
         if (mState === "measured") {
@@ -389,7 +396,7 @@
           if (firstRule && isDataChange) ovShimmer.bg(firstRule, 1100);
         } else if (activeId === "control-assurance") {
           ovShimmer.pulse(sec.querySelector(".ov-banner"), 1150);
-          ovShimmer.border(sec.querySelector('section[aria-label*="성숙도"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="maturity"], section[aria-label*="성숙도"]'), 1100);
           const firstGuard = sec.querySelector(".ov-guard-list .ov-guard-row");
           if (firstGuard) ovShimmer.bg(firstGuard, 1050);
           const firstAside = sec.querySelector("aside .ov-inspector-card");
@@ -397,7 +404,7 @@
         } else if (activeId === "verticals") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.pulse(sec.querySelector(".ov-vertical-card.is-selected"), 1150);
-          ovShimmer.border(sec.querySelector('section[aria-label*="선택 영역"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="selected-vertical"], section[aria-label*="선택 영역"]'), 1100);
         } else if (activeId === "cost-governance") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.border(sec.querySelector('[data-cost-pane="overview"] .surface-card'), 1100);
@@ -406,7 +413,7 @@
         } else if (activeId === "llm-cost") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.pulse(document.getElementById("ovLlmTotalBadge"), 1100);
-          ovShimmer.border(sec.querySelector('section[aria-label*="토큰 추이"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"], section[aria-label*="토큰 추이"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
         }
@@ -427,8 +434,20 @@
         if (k === "rca.hypothesis") {
           return { series: "sre", severity: "medium", severity_band: 2 };
         }
-        if (k === "control_loop.abstain" || k === "control_loop.t1_evaluate" || k.startsWith("observation-campaign.")) {
-          return { series: "sre", severity: "low", severity_band: 1 };
+        if (
+          k === "control_loop.abstain"
+          || k === "control_loop.t0_evaluate"
+          || k === "control_loop.t1_evaluate"
+          || k === "control_loop.t2_evaluate"
+          || k.startsWith("observation-campaign.")
+          || k.startsWith("observation_campaign.")
+          || k === "analyzer.finding.detected"
+        ) {
+          return {
+            series: "sre",
+            severity: k === "analyzer.finding.detected" ? "medium" : "low",
+            severity_band: k === "analyzer.finding.detected" ? 2 : 1,
+          };
         }
         return { series: "auto", severity: "info", severity_band: 0 };
       }
@@ -784,6 +803,8 @@
         appendRealtimePulseEventToScatter(payload);
       }
 
+      let ovMissedPulseWhileHidden = false;
+
       function handleLivePulse(payload) {
         if (!payload || typeof payload !== "object" || !isLiveModeActive()) return;
         const key = `${payload.tick || ""}:${payload.audit_latest_seq || ""}:${payload.journal_watermark || ""}:${payload.delta_audit || ""}`;
@@ -806,6 +827,12 @@
         lastPulseKey = key;
         lastPulsePayload = payload;
         lastPulseRxAt = Date.now();
+
+        if (document.hidden) {
+          const changedHidden = Number(payload.delta_audit || 0) > 0 || Number(payload.delta_watermark || 0) > 0;
+          if (changedHidden) ovMissedPulseWhileHidden = true;
+          return;
+        }
 
         renderLivePulseMeta();
         if (dashPulsePaused) {
@@ -860,7 +887,13 @@
         renderLivePulseMeta();
         hydrateActivePanel(undefined, { force: true });
       });
-      window.setInterval(renderLivePulseMeta, 1000);
+      const ovPulseMetaTimer = window.setInterval(() => {
+        if (document.hidden || !isLiveModeActive()) return;
+        renderLivePulseMeta();
+      }, 1000);
+      window.addEventListener("beforeunload", () => {
+        window.clearInterval(ovPulseMetaTimer);
+      });
 
       // R037: Pause periodic sliding timer when backgrounded; resume quietly on return
       document.addEventListener("visibilitychange", () => {
@@ -869,7 +902,10 @@
         } else if (!dashPulsePaused) {
           if (isLiveModeActive()) {
             renderLivePulseMeta();
-            if (resolveActivePanelId() === "dashboard" && liveDashData) {
+            if (ovMissedPulseWhileHidden) {
+              ovMissedPulseWhileHidden = false;
+              hydrateActivePanel(undefined, { force: true });
+            } else if (resolveActivePanelId() === "dashboard" && liveDashData) {
               if (ovScatterGl.canSlide()) {
                 renderLiveDashboardScatter(liveDashData);
                 startDashSlidingTimer();

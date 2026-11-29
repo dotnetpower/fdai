@@ -559,7 +559,7 @@
       align-items: center;
       gap: 6px 14px;
       margin: -2px 0 8px;
-      font-size: 11px;
+      font-size: 12px;
       color: var(--cs-text-soft);
       line-height: 1.3;
     }
@@ -569,7 +569,7 @@
       gap: 4px;
     }
     .ov-kind-glyph {
-      font-size: 11px;
+      font-size: 12px;
       line-height: 1;
       font-weight: 700;
     }
@@ -578,7 +578,7 @@
     .ov-kind-network { color: #0d9488; }
     .ov-kind-identity { color: #4f46e5; }
     .ov-kind-delete { color: #dc5a47; }
-    .ov-kind-pulse { color: #77a8a2; font-size: 9px; }
+    .ov-kind-pulse { color: #77a8a2; font-size: 12px; }
     [data-theme="dark"] .ov-kind-rg { color: #38bdf8; }
     [data-theme="dark"] .ov-kind-compute { color: #34d399; }
     [data-theme="dark"] .ov-kind-network { color: #2dd4bf; }
@@ -1387,6 +1387,47 @@
       width: 100%;
       justify-content: flex-start;
     }
+    #ovResourceWorkbench .surface-card > .card-head > .cs-float-reopen-btn {
+      align-self: flex-start;
+      width: auto;
+    }
+    /* #ovResInspector is portaled directly under document.body while open, so scope directly to #ovResInspector */
+    #ovResInspector > .cs-float-inline-head {
+      max-width: none;
+      width: calc(100% + 36px);
+      box-sizing: border-box;
+    }
+    #ovResInspector .cs-subpanel {
+      border: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding: 12px 0 0;
+    }
+    #ovResInspector .insp-kv {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    #ovResInspector .insp-kv:last-child {
+      border-bottom: 0;
+    }
+    #ovResInspector .insp-kv > span {
+      flex: 0 0 auto;
+      color: var(--cs-text-soft);
+      font-size: 12px;
+    }
+    #ovResInspector .insp-kv > strong {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      text-align: right;
+      font-size: 13px;
+    }
     #ovResInspector .ov-icon-row {
       min-width: 0;
     }
@@ -1605,4 +1646,338 @@
         break-inside: avoid;
         page-break-inside: avoid;
       }
+    }
+
+    /* =====================================================================
+       Operating Outcomes (/overview/operating-outcomes) — Editorial Refinement
+       Scoped strictly to .panel-view[data-panel-id="operating-outcomes"].
+       Reuses dashboard shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
+       --cs-radius, --cs-radius-sm, --sig-sre-soft). Zero colored left/top rails,
+       type floor >= 12px, light/dark token safe.
+       ===================================================================== */
+    /* 1. Top control bar & filter reset chip */
+    .panel-view[data-panel-id="operating-outcomes"] .ov-evidence-bar {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-active-filter-chip {
+      border-radius: var(--cs-radius-sm);
+      border-color: var(--cs-edge);
+      background: var(--cs-hover-tint);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-active-filter-chip:hover {
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+    }
+
+    /* 2. KPI strip: quiet borderless status badge with 6px halo dot */
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      gap: 6px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sig-sre);
+      box-shadow: 0 0 0 3px var(--sig-sre-soft);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge .cs-dot {
+      display: none;
+    }
+
+    /* 3. Left rule outcomes table: calm header, hairline hover, borderless badges, ghost detail button */
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable thead th {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--cs-text-soft);
+      border-bottom: 1px solid var(--cs-edge);
+      background: transparent;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr {
+      transition: background-color 0.14s ease;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm {
+      border-color: transparent;
+      background: transparent;
+      color: var(--cs-text-soft);
+      box-shadow: none;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr:hover td .cs-btn-sm,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm:hover,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm:focus-visible {
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+    }
+
+    /* 4. Right inspector cards (3 cards): 4px radius, halo-dot mono count, hairline alert rows, tabular KV */
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card {
+      border-radius: 4px;
+      border-color: var(--cs-edge);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      gap: 6px;
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sig-sre);
+      box-shadow: 0 0 0 3px var(--sig-sre-soft);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge .cs-dot {
+      display: none;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts {
+      display: grid;
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item,
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-action-item {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 9px 4px;
+      box-shadow: none;
+      transition: background-color 0.14s ease;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item:hover,
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-action-item:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-kv {
+      padding: 7px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-kv:last-child {
+      border-bottom: 0;
+    }
+
+    /* 5. Bottom collapsible stage 2 (#ovOutcomeAutoTier): 4px lift, flat subpanel, hairline compare rows */
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier {
+      border-radius: 4px;
+      border-color: var(--cs-edge);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .cs-subpanel {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-list {
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-item {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 12px 4px;
+      box-shadow: none;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-item.is-unmeasured {
+      margin-top: 8px;
+      border: 1px dashed var(--cs-hairline);
+      border-radius: 3px;
+      padding: 12px 14px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+      color: var(--sig-live-text, var(--sig-live));
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-bar-rail,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-bar-fill {
+      border-radius: 2px;
+      height: 8px;
+    }
+
+    /* =====================================================================
+       Overview Remaining 5 Panels Editorial Refinement
+       (dashboard-v2, control-assurance, verticals, cost-governance, llm-cost)
+       Strictly scoped via :is(...) — dashboard & operating-outcomes untouched.
+       Tokens: --cs-edge, --cs-card-lift, --cs-hover-tint, --cs-radius (4px),
+       --cs-radius-sm (3px), --cs-radius-badge (3px), --sig-*-soft.
+       Zero colored left/top rails, font-size >= 12px, light/dark safe.
+       ===================================================================== */
+    /* 1. Outer cards, control bars, inspector cards, banners & disclosures */
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-evidence-bar, .ov-inspector-card, .ov-banner, .cs-disclosure, .ov-vertical-card) {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+
+    /* 2. Remove nested double boxes -> hairline rows with hover tint (keep .is-unmeasured dashed 3px) */
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.surface-card, .ov-inspector-card, .cs-disclosure) .cs-subpanel {
+      border: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-guard-list {
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li) {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      transition: background-color 0.14s ease;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-guard-row, .insp-action-item, .ov-funnel li):hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-uncollected-box {
+      border: 1px dashed var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      box-shadow: none;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .is-unmeasured {
+      border: 1px dashed var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter-strip {
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      padding-bottom: 6px;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter {
+      border: 1px solid transparent;
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      box-shadow: none;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter:hover,
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-stat-filter[aria-pressed="true"] {
+      border-color: var(--cs-edge);
+      background: var(--cs-hover-tint);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-fin-metric, .kanban-card) {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: transparent;
+      box-shadow: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .kanban-card:hover {
+      background: var(--cs-hover-tint);
+    }
+
+    /* 3. Crisp angular geometry (4px/3px/2px; eliminate 999px pills & >4px corners) */
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-active-filter-chip, .ov-res-chip, .ov-hex-tile, .ov-kpi-meta-tag) {
+      border-radius: var(--cs-radius-sm);
+      border-color: var(--cs-edge);
+      font-size: 12px;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip {
+      background: var(--cs-hover-tint);
+      color: var(--cs-text-soft);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .ov-active-filter-chip:hover {
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.ov-bar-rail, .ov-bar-fill, .ov-meter-wrap, .ov-meter-fill, .bar-track, .bar-track > span) {
+      border-radius: 2px;
+    }
+
+    /* 4. Table & inspector noise reduction: borderless badges, ghost buttons, tabular KV */
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table thead th {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--cs-text-soft);
+      border-bottom: 1px solid var(--cs-edge);
+      background: transparent;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr {
+      transition: background-color 0.14s ease;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody tr:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody td, .card-head, .ov-guard-head) .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      border-radius: var(--cs-radius-badge);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .cs-table tbody td .cs-btn-sm {
+      border-color: transparent;
+      background: transparent;
+      color: var(--cs-text-soft);
+      box-shadow: none;
+      font-size: 12px;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) :is(.cs-table tbody tr:hover td .cs-btn-sm, .cs-table tbody td .cs-btn-sm:hover, .cs-table tbody td .cs-btn-sm:focus-visible) {
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv {
+      padding: 7px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view:is([data-panel-id="dashboard-v2"], [data-panel-id="control-assurance"], [data-panel-id="verticals"], [data-panel-id="cost-governance"], [data-panel-id="llm-cost"]) .insp-kv:last-child {
+      border-bottom: 0;
     }

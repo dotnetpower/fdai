@@ -449,6 +449,9 @@ fn is_zero_override_count_key(key: &str) -> bool {
             | "hil_requested_total"
             | "active_incidents"
             | "total_incidents"
+            | "active_risks"
+            | "human_review_pending"
+            | "audit_events"
             | "event_count"
             | "total_count"
             | "observed_resources"
@@ -760,6 +763,20 @@ async fn api_overview_summary(State(state): State<AppState>, headers: HeaderMap)
         "data_sources": data_sources.payload.clone().unwrap_or(Value::Null),
     });
 
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_summary(&state.db).await;
+        return build_enriched_envelope(
+            &state,
+            "summary",
+            "/api/v4/overview/summary",
+            &sources,
+            payload,
+            db_val,
+            &[],
+            &missing,
+        );
+    }
+
     build_envelope(
         &state,
         "summary",
@@ -939,6 +956,7 @@ async fn api_overview_resources(
     };
     let lens = sanitize_lens(query.lens.as_deref());
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
+    let offset = query.offset.map(|o| o.min(100_000));
     let search = sanitize_search_query(query.search.as_deref().or(query.q.as_deref()));
 
     let states_path = match &search {
@@ -968,7 +986,7 @@ async fn api_overview_resources(
                 search: search.as_deref(),
                 lens,
                 limit: Some(limit),
-                offset: query.offset,
+                offset,
             };
             let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
             return build_db_envelope(
@@ -1062,7 +1080,7 @@ async fn api_overview_resources(
             search: search.as_deref(),
             lens,
             limit: Some(limit),
-            offset: query.offset,
+            offset,
         };
         let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
         return build_enriched_envelope(

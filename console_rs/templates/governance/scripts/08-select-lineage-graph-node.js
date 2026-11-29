@@ -1159,7 +1159,14 @@
       if (!panel) return;
       const gwb = panel.querySelector("[data-graph-wb]");
       const svg = document.getElementById("archDynamicSvg");
+      const scrollInner = document.getElementById("archSvgScrollInner");
       const tree = document.getElementById("archGraphTree");
+
+      scrollInner?.addEventListener("pointerdown", (e) => {
+        if (e.target === scrollInner && (e.offsetX >= scrollInner.clientWidth || e.offsetY >= scrollInner.clientHeight)) {
+          e.stopPropagation();
+        }
+      });
 
       const handleNodePick = (targetEl) => {
         const nid = targetEl?.getAttribute("data-gnode-id");
@@ -1222,8 +1229,6 @@
         renderArchitectureTree(archCurrentNodes, archLastContainers, q);
       }, 220));
     })();
-
-    let archLastContainers = [];
 
     const SAMPLE_ARCHITECTURE_PAYLOAD = {
       active_scope: "all",

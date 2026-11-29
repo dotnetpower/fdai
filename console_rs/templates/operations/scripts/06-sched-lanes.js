@@ -981,21 +981,49 @@
       }
     }
 
-    function clearAllPanelsForLive(reasonMsg) {
-      hydratedPanels.clear();
+    function resetInteractiveModeState() {
+      Object.keys(hilDecisions).forEach((k) => delete hilDecisions[k]);
       currentSub = "all";
       liveFilter = "all";
       incFilter = "all";
+      incQuery = "";
+      window._opsIncInterveneOpen = false;
+      pendingDraftPayload = null;
+      if (incCreateModal) incCreateModal.hidden = true;
+      if (incCreateOfflineNotice) incCreateOfflineNotice.hidden = true;
       hilFilter = "all";
+      hilQuery = "";
+      window._opsHilExpanded = false;
+      window._opsLiveTilesExpanded = false;
       csSev = "all";
       csLang = "all";
+      csQuery = "";
+      csPage = 1;
       vrTier = "all";
       vrExp = "all";
       vrConf = "all";
+      vrQuery = "";
+      vrPage = 1;
       blFilter = "all";
+      blPage = 1;
+      aqViewMode = "core";
+      syncAqViewChips();
       delivCh = "all";
       wfMode = "all";
       contState = "all";
+      ["incSearchInput", "hilSearchInput", "csSearchInput", "vrSearchInput", "wfSearchInput", "bpSearchInput"].forEach((id) => {
+        const inp = document.getElementById(id);
+        if (inp) inp.value = "";
+      });
+      ["incSearchClear", "hilSearchClear", "csSearchClear", "vrSearchClear"].forEach((id) => {
+        const clr = document.getElementById(id);
+        if (clr) clr.hidden = true;
+      });
+    }
+
+    function clearAllPanelsForLive(reasonMsg) {
+      hydratedPanels.clear();
+      resetInteractiveModeState();
       setHubBadge("hubBadgeIncidents", "—", "장애 대응 실측 조회 중");
       setHubBadge("hubBadgeCodeSecurity", "—", "코드 보안 실측 조회 중");
       setHubBadge("hubBadgeHilQueue", "—", "승인 요청 실측 조회 중");
@@ -1031,13 +1059,13 @@
       lastLiveSseLatencyMs = null;
       LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
       hydratedPanels.clear();
+      resetInteractiveModeState();
       hilTotalCountFromDb = null;
       baselineCoverageFromDb = null;
       provStageStep = 0;
       PROV_TAB_ROWS.stages = null;
       PROV_TAB_ROWS.readiness = null;
       PROV_TAB_ROWS.resources = null;
-      currentSub = "all";
       const pulseFeed = document.getElementById("opsLivePulseFeed");
       if (pulseFeed) { pulseFeed.hidden = true; pulseFeed.textContent = ""; }
       setHubBadge("hubBadgeIncidents", SAMPLE_SNAPSHOT.hubBadges.incidents, `진행 중 ${SAMPLE_SNAPSHOT.hubBadges.incidents}건`);
