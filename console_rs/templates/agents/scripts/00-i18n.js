@@ -1549,24 +1549,24 @@
     [/^(.+)에서 (.+) 대상으로 '([^']+)' 작업을 처리했습니다\.(?:\s*현재 실행 모드는 (.+)입니다\.)?$/,
       (_, actor, target, act, mode) =>
         `${tr(actor)} processed '${tr(act)}' on ${tr(target)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 (.+)에서 '([^']+)' 규칙을 평가해 '([^']+)' 조치를 제안했습니다\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, tgt, rule, rem, mode) =>
-        `${tr(ag)} evaluated rule '${tr(rule)}' on ${tr(tgt)} and proposed '${tr(rem)}'.${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 (.+) 대상으로 '([^']+)' 규칙을 점검했습니다\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, tgt, rule, mode) =>
-        `${tr(ag)} checked rule '${tr(rule)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 (.+) 대상으로 '([^']+)' 조치를 준비했습니다\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, tgt, rem, mode) =>
-        `${tr(ag)} prepared '${tr(rem)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 (.+) 대상으로 '([^']+)' 작업을 처리했습니다\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, tgt, act, mode) =>
-        `${tr(ag)} processed '${tr(act)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 '([^']+)' 규칙을 평가했습니다 \(특정 리소스 미지정\)\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, rule, mode) =>
-        `${tr(ag)} evaluated rule '${tr(rule)}' (no specific resource).${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
-    [/^(.+)가 '([^']+)' 작업을 처리했습니다 \(특정 리소스 미지정\)\.(?:\s*현재 모드는 (.+)입니다\.)?$/,
-      (_, ag, act, mode) =>
-        `${tr(ag)} processed '${tr(act)}' (no specific resource).${mode ? ` Current mode: ${tr(mode)}.` : ""}`],
+    [/^(.+)가 (.+)에서 '([^']+)' 규칙을 평가해 '([^']+)' 조치를 제안했습니다\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, tgt, rule, rem, mode, reason) =>
+        `${tr(ag)} evaluated rule '${tr(rule)}' on ${tr(tgt)} and proposed '${tr(rem)}'.${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
+    [/^(.+?)[이가] (.+) 대상으로 '([^']+)' 규칙을 점검했습니다\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, tgt, rule, mode, reason) =>
+        `${tr(ag)} checked rule '${tr(rule)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
+    [/^(.+?)[이가] (.+) 대상으로 '([^']+)' 조치를 준비했습니다\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, tgt, rem, mode, reason) =>
+        `${tr(ag)} prepared '${tr(rem)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
+    [/^(.+?)[이가] (.+) 대상으로 '([^']+)' 작업을 처리했습니다\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, tgt, act, mode, reason) =>
+        `${tr(ag)} processed '${tr(act)}' on ${tr(tgt)}.${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
+    [/^(.+?)[이가] '([^']+)' 규칙을 평가했습니다 \(특정 리소스 미지정\)\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, rule, mode, reason) =>
+        `${tr(ag)} evaluated rule '${tr(rule)}' (no specific resource).${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
+    [/^(.+?)[이가] '([^']+)' 작업을 처리했습니다 \(특정 리소스 미지정\)\.(?:\s*현재 모드는 (.+?)입니다\.)?(?:\s*\((.+)\))?$/,
+      (_, ag, act, mode, reason) =>
+        `${tr(ag)} processed '${tr(act)}' (no specific resource).${mode ? ` Current mode: ${tr(mode)}.` : ""}${reason ? ` (${tr(reason)})` : ""}`],
     [/^(.+) 협업 경로 · (\d+)단계 감사 기록$/,
       (_, path, n) => `${path} collaboration path · ${n}-step audit trail`],
     [/^출처: 운영 이력 (\d+)건 · 경로 (.+)$/, (_, n, p) => `Source: ${n} audit records · Path ${p}`],

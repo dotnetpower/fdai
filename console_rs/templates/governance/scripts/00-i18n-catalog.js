@@ -1464,6 +1464,42 @@
     "# 제목&#10;## 인과 규칙&#10;@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장":
       "# Title\n## Causal Rules\n@aks-prod-02 CPU saturation -> 5xx outage unless HPA autoscale",
     "PDF, PPTX, DOCX, Markdown 파일 업로드 영역": "PDF, PPTX, DOCX, Markdown Upload Dropzone",
+
+    // ── Pinpoint Drawer & Sample Rules EN 0-leak additions ──
+    "PostgreSQL 운영 이력(measurement.control_loop.v1) 기준 T0 결정론 규칙 즉시 처리 비율입니다.":
+      "Immediate T0 deterministic rule resolution ratio based on PostgreSQL operational history (measurement.control_loop.v1).",
+    "PostgreSQL scope.effective 프로젝션 및 온톨로지 관측 스코프 실측 수입니다.":
+      "Live count from PostgreSQL scope.effective projection and ontology observation scope.",
+    "PostgreSQL 실측 기준 연결된 지식 원본 수입니다. 미연결 커넥터는 0으로 대체하지 않고 별도 표기합니다.":
+      "Live count of connected knowledge sources in PostgreSQL. Disconnected connectors are shown separately instead of 0.",
+    "PostgreSQL 운영 문서 및 카탈로그 실측 합계입니다.":
+      "Live total of operational documents and catalog items in PostgreSQL.",
+    "Key Vault 임시 방화벽 예외 만료 자동 감지":
+      "Auto-Detect Expiring Key Vault Temporary Firewall Exemptions",
+    "PostgreSQL 연결 풀 90% 포화 및 락 대기 감지":
+      "Detect PostgreSQL Connection Pool 90% Saturation & Lock Waits",
+    "야간 유휴 GPU · 범용 노드 풀 스케일 다운 후보":
+      "Off-Peak Idle GPU & General Node Pool Scale-Down Candidates",
+    "AKS 워크로드 관리 ID(MI) 과다 권한(Owner/Contributor) 탐지":
+      "Detect Over-Privileged (Owner/Contributor) AKS Workload Managed Identities",
+    "피크 시간대 무검증 배포 · 영향 반경 A3 미승인 차단":
+      "Block Unverified Peak-Hour Deployments & Unapproved A3 Blast-Radius Changes",
+    "Redis 캐시 메모리 단편화 및 적중률 85% 미만 하락":
+      "Redis Cache Memory Fragmentation & Hit Rate Below 85%",
+    "컨테이너 레지스트리 미서명 이미지 배포 시도 차단":
+      "Block Unsigned Container Registry Image Deployment Attempts",
+    "스토리지 계정 공용 Blob 익명 액세스 활성화 탐지":
+      "Detect Storage Account Public Blob Anonymous Access Enabled",
+    "Service Bus 데드레터 큐(DLQ) 급증 및 소비자 정체":
+      "Service Bus Dead-Letter Queue (DLQ) Spike & Consumer Stall",
+    "미연결 관리 디스크(Orphaned Managed Disk) 비용 누수":
+      "Orphaned Managed Disk Cost Leakage",
+    "NSG 외부(0.0.0.0/0) SSH/RDP 관리 포트 개방 차단":
+      "Block External (0.0.0.0/0) SSH/RDP Management Ports on NSG",
+    "Azure OpenAI 배포 TPM 할당량 85% 초과 및 스로틀링 예방":
+      "Prevent Azure OpenAI Deployment TPM Quota > 85% & Throttling",
+    "MSRC 긴급 CVE 영향 컨테이너/노드 패치 누락 탐지":
+      "Detect Missing Patches on Containers/Nodes Affected by Critical MSRC CVEs",
   };
 
   const GOVERNANCE_RULES = [
@@ -1758,6 +1794,7 @@
     [/^비공개 엔드포인트 \(PE\).*…$/, () => "Private Endpoint (PE)…"],
     [/^가상 머신 확장 집합 \(VMSS.*…$/, () => "Virtual Machine Scale Set…"],
     [/^애플리케이션 게이트웨이.*…$/, () => "Application Gateway…"],
+    [/^템플릿 · (.+) 샘플 정의 조회 · 실행·승인·Dry-Run 미검증$/, (_, tpl) => `Template · ${tpl} Sample Definition View · Execution/Approval/Dry-Run Unverified`],
 
     // ── General structural fallbacks (must stay last; guard against no-op recursion) ──
     [/^(.+?) — (.+?)$/, (full, lhs, rhs) => {

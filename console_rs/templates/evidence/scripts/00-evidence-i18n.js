@@ -1192,6 +1192,27 @@
     "개": "items",
     "건": "records",
 
+    /* Pinpoint Tooltip & Sample phrases */
+    "장애 리스크 현황": "Incident Risk Overview",
+    "단위: records": "Unit: records",
+    "미수집 0 표시 금지": "Never display 0 for uncollected",
+    "승인 분기": "Approval Gate",
+    "3. 온톨로지 해석": "3. Ontology Resolution",
+    "온톨로지 해석": "Ontology Resolution",
+    "RCA-2026-441 · 배포 Rev#4810 이후 pg-orders-kr 커넥션 풀 해제 누락":
+      "RCA-2026-441 · pg-orders-kr Connection Pool Leak After Deploy Rev#4810",
+    "시간 선행성 · 온톨로지 의존성 · 지표 근거를 모두 충족한 경로만 실선 원인으로 표시합니다. 각 노드를 클릭해 상세 근거를 확인하세요.":
+      "Only paths meeting temporal precedence, ontology dependency, and metric evidence are shown as solid causal links. Click any node for details.",
+    "커넥션 해제 누락": "Connection Close Missing",
+    "커넥션": "connection",
+    "풀 급증 원인": "pool surge root cause",
+    "web (운영 콘솔)": "web (Operations Console)",
+    "teams (운영 채널)": "teams (Ops Channel)",
+    "conv-9102 · pg-orders-kr 커넥션 풀 급증 원인": "conv-9102 · pg-orders-kr Connection Pool Surge Root Cause",
+    "conv-9098 · kv-prod-kr 방화벽 예외 만료 조치": "conv-9098 · kv-prod-kr Expired Firewall Exception Action",
+    "conv-9081 · kr-central-redis 메모리 회수 결과": "conv-9081 · kr-central-redis Memory Reclaim Result",
+    "conv-9064 · 주간 비용 거버넌스 미수집 원천 확인": "conv-9064 · Weekly Cost Governance Uncollected Source Check",
+
     /* Sample report titles & labels */
     "주간 자율 운영 현황 보고서 (예시)": "Weekly Autonomous Operations Report (Sample)",
     "일부 미수집": "Partially Uncollected",
@@ -1692,9 +1713,27 @@
     [/^(\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?$/, function (_m, mo, d, tm) {
       return fmtKoMonthDay(mo, d, tm);
     }],
-    [/^(.+) 상태가 (.+)로 변경되었습니다\. \((.+)\)$/, function (_m, target, to, meta) {
-      return target + " state transitioned to " + to + ". (" + subTr(meta) + ")";
+    [/^(.+) 상태가 ([^\s]+)에서 ([^.]+?)(?:으)?로 변경되었습니다\.\s*\(([^)]+)\)$/, function (_m, target, from, to, meta) {
+      return target + " state transitioned from " + from + " to " + to + ". (" + subTr(meta) + ")";
     }],
+    [/^(.+) state transitioned to ([^\s]+)에서 ([^.]+)\.\s*\(([^)]+)\)$/, function (_m, target, from, to, meta) {
+      return target + " state transitioned from " + from + " to " + to + ". (" + subTr(meta) + ")";
+    }],
+    [/^(.+) 상태가 (.+)로 변경되었습니다\. \((.+)\)$/, function (_m, target, to, meta) {
+      return target + " state transitioned to " + subTr(to) + ". (" + subTr(meta) + ")";
+    }],
+    [/^(.+) 구성 비중입니다\.$/, function (_m, label) {
+      return subTr(label) + " share.";
+    }],
+    [/^([^\s]+)\s*·\s*분산 실행 워터폴 플레임그래프 \(총 ([0-9.]+)초 · (\d+)단계\)$/, function (_m, id, sec, n) {
+      return id + " · Distributed Execution Waterfall (" + sec + "s · " + n + " spans)";
+    }],
+    [/^Total (\d+) spans · Duration ([0-9.]+s) · Current stage:\s*(.+?)\s*—\s*(.+)$/, function (_m, n, dur, st, tail) {
+      return "Total " + n + " spans · Duration " + dur + " · Current stage: " + subTr(st) + " — " + subTr(tail);
+    }],
+    [/^신뢰도 ([0-9.]+)$/, function (_m, n) { return "Confidence " + n; }],
+    [/^일치 대화 ([0-9,]+)건$/, function (_m, n) { return n + " matching conversations"; }],
+    [/^Sample 표본 \(색인 ([0-9,]+)턴\)$/, function (_m, n) { return "Sample (" + n + " indexed turns)"; }],
     /* Offline / Not-measured dynamic reason notices */
     [/^현재 백엔드 또는 데이터베이스 응답을 확인할 수 없어 값을 0으로 대체하지 않고 미측정 상태로 유지합니다\.\s*\(([^)]+)\)$/, function (_m, r) {
       return "Unable to reach the backend or database; kept as not measured without substituting 0. (" + subTr(r) + ")";

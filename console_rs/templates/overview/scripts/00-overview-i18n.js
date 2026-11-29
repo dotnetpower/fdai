@@ -1205,6 +1205,18 @@
     "관측 스냅샷 (미측정 · 읽기 전용)": "Observation Snapshot (Not Measured · Read-Only)",
     "Live 모드에서 아직 해당 영역의 실측 집계 응답을 받지 못했습니다. 예제 수치나 0으로 대체하지 않습니다.":
       "Live aggregation data for this vertical has not been received yet. Never substituted with sample figures or 0.",
+    "1. 운영 이력에서 가드 평가 근거 확인": "1. Verify guard evaluation evidence in Audit Log",
+    "2. 자동화 승격 심사 게이트 검토": "2. Review Automation Promotion Gates",
+    "3. 승인 대기열 및 운영자 개입 확인": "3. Check Approval Queue & Operator Interventions",
+    "서비스 복원력 운영 성과 상세": "Service Resilience Operating Outcomes Detail",
+    "최근 30일 실측 집계": "Last 30d Live Aggregation",
+    "Copy 원장 · 기술 근거 스냅샷 (읽기 전용) code": "Copy Ledger & Technical Evidence Snapshot (Read-only) code",
+    "안전 정책 위반 차단": "Safety Policy Escape Blocking",
+    "장애 주입 자동 롤백 검증": "Fault-Injection Auto-Rollback Verification",
+    "독립 효과 사후 검증": "Independent Post-Effect Verification",
+    "영향 반경 상한 준수": "Blast-Radius Limit Compliance",
+    "상태 변경 귀속 완전성": "State-Change Attribution Completeness",
+    "외부 청구 정산 일치율": "External Billing Settlement Match Rate",
   };
 
   const OVERVIEW_RULES = [
@@ -1543,6 +1555,13 @@
     [/^([\d,]+)개 구독$/, (_m, n) => `${n} subscriptions`],
     [/^([a-zA-Z0-9._-]+)\s*\(([\d,]+)개 리소스\)$/, (_m, name, n) => `${name} (${n} resources)`],
     [/^Copy\s+(.+)\s+code$/, (_m, label) => `Copy ${tr(label)} code`],
+    [/^제어 루프 실측\s+([\d,]+)건$/, (_m, n) => `Control loop ${n} live`],
+    [/^통합 위험 관문\s+([\d,]+)건 평가$/, (_m, n) => `${n} unified risk gates evaluated`],
+    [/^승인 인계\s+([\d,]+)건$/, (_m, n) => `${n} approval handovers`],
+    [/^최근\s+([0-9]+[일시간분dhm]+)\s+실측 집계$/, (_m, p) => `Last ${tr(p)} Live Aggregation`],
+    [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*관측값:\s*(.+?)\s*\(임계치:\s*(.+)\)$/, (_m, num, title, obs, th) => `${num}. ${tr(title)} evaluation result. Observed: ${tr(obs)} (Threshold: ${tr(th)})`],
+    [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*(.+?)\s*\(([^)]+)\)$/, (_m, num, title, detail, th) => `${num}. ${tr(title)} evaluation result. ${tr(detail)} (${tr(th)})`],
+    [/^반복 운영 이벤트는 T0 결정론 규칙\(현재 실측 ([0-9.]+%), 토큰 0\)으로 먼저 해결하고, 분류는 T1, 잔여 모호성만 T2 모델을 호출해 AI 비용을 최소화합니다\.?$/, (_m, pct) => `Repeatable operational events are resolved first by T0 deterministic rules (currently ${pct} live, 0 tokens); T1 handles classification and T2 is invoked only for residual ambiguity to minimize AI cost.`],
   ];
 
   // Register immediately if engine is already present, and also queue for load-order independence.

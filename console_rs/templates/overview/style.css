@@ -559,7 +559,7 @@
       align-items: center;
       gap: 6px 14px;
       margin: -2px 0 8px;
-      font-size: 11px;
+      font-size: 12px;
       color: var(--cs-text-soft);
       line-height: 1.3;
     }
@@ -569,7 +569,7 @@
       gap: 4px;
     }
     .ov-kind-glyph {
-      font-size: 11px;
+      font-size: 12px;
       line-height: 1;
       font-weight: 700;
     }
@@ -578,7 +578,7 @@
     .ov-kind-network { color: #0d9488; }
     .ov-kind-identity { color: #4f46e5; }
     .ov-kind-delete { color: #dc5a47; }
-    .ov-kind-pulse { color: #77a8a2; font-size: 9px; }
+    .ov-kind-pulse { color: #77a8a2; font-size: 12px; }
     [data-theme="dark"] .ov-kind-rg { color: #38bdf8; }
     [data-theme="dark"] .ov-kind-compute { color: #34d399; }
     [data-theme="dark"] .ov-kind-network { color: #2dd4bf; }

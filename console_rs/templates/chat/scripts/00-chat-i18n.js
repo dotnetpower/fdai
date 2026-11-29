@@ -665,6 +665,18 @@
       [/^참고 출처 (\d+) 보기$/, (_, n) => `View citation ${n}`],
       [/^추정 ~(\d[\d,]*) 토큰$/, (_, n) => `Est. ~${n} tokens`],
       [/^이전 대화 (\d[\d,]*)턴$/, (_, n) => `${n} prior turns`],
+      [/^(.+?)\s+대상에서\s+운영\s+상태\s+주기\s+측정\s+작업이\s+정책\s+심의\s+엔진에\s+의해\s+기록되었습니다\.\s*\(([^)]+)\)$/,
+        (_, target, mode) => {
+          const modeMap = {
+            "섀도 모드": "Shadow mode",
+            "실행 모드": "Enforce mode",
+            "적용 모드": "Enforce mode",
+            "권고 모드": "Advisory mode",
+            "조회 전용": "Read-only",
+            "미측정": "Not measured",
+          };
+          return `Periodic operational state measurement on ${target} was recorded by the policy evaluation engine (${modeMap[mode] || mode}).`;
+        }],
     ];
 
     if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {

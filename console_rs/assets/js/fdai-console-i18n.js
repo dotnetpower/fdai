@@ -458,6 +458,92 @@
     ["3단계 담당자 승인 경계 명시적 승인 확인 (Var · 침묵≠권한)", "Stage 3 Human Approval · Explicit approval check (Var · Silence ≠ Authority)"],
     ["4~5단계 실행·독립 검증 안전 실행 및 독립 효과 검증 (Thor · Vidar)", "Stages 4–5 Execute & Verify · Safe execution & independent effect check (Thor · Vidar)"],
     ["6단계 운영 이력 봉인 변경 불가 운영 이력 기록 (Saga)", "Stage 6 Audit Seal · Immutable audit ledger sealing (Saga)"],
+    ["샘플", "Sample"],
+    ["Sample 표본 모드", "Sample mode"],
+    ["Sample 시연 데이터", "Sample demo data"],
+    ["자동·관측 처리", "Auto & Observe"],
+    ["제어 루프 평가", "Control-loop evaluation"],
+    ["AI 모델 토큰 소비", "AI model token usage"],
+    ["클릭하여 6축 인스펙터 보기", "Click to open 6-axis inspector"],
+    ["클릭하여 판단 근거 흐름 연동", "Click to sync evidence flow"],
+    ["클릭 또는 Enter로 하단 근거 고정", "Click or press Enter to pin bottom evidence"],
+    ["네트워크 인터페이스", "Network Interface"],
+    ["가상 머신", "Virtual Machine"],
+    ["관리 디스크", "Managed Disk"],
+    ["역할 할당", "Role Assignment"],
+    ["미국 서부 3", "West US 3"],
+    ["비용 내보내기 수집기", "Cost export collector"],
+    ["◈ 온톨로지", "◈ Ontology"],
+    ["✓ 스크린샷", "✓ Screenshot"],
+    ["✓ 텍스트", "✓ Text"],
+    ["✓ 화면 구조", "✓ DOM structure"],
+    ["근거 완료", "Evidence verified"],
+    ["매칭 통과", "Match passed"],
+    ["완전 (결손 0건)", "Complete (0 missing)"],
+    ["전체 기록 · 누락 링크 0건", "Full ledger · 0 missing links"],
+    ["관측 엔트리", "Observed entries"],
+    ["관찰 윈도우", "Observation window"],
+    ["사용자 문서", "User documents"],
+    ["OCR 검토 중", "OCR reviewing"],
+    ["탐지 운영 규칙", "Detection operating rules"],
+    ["선택 유형 상세", "Selected type details"],
+    ["선택 중심 운영 개념 · 클릭하여 직접 관계 탐색", "Selected center concept · Click to explore direct relationships"],
+    ["변경 작업", "Change operations"],
+    ["개념·상세 계통 로딩 중…", "Loading concept & detail lineage…"],
+    ["실측 관측", "Live observed"],
+    ["에지 · 로드밸런서 계층", "Edge & Load Balancer tier"],
+    ["예측 기반 자동 확장", "Forecast-driven autoscaling"],
+    ["정기 오류 분류 점검", "Scheduled error triage check"],
+    ["정기 GPU Python 분석 작업", "Scheduled GPU Python analytics job"],
+    ["보안 핵심 지표 후속 점검", "Security KPI follow-up check"],
+    ["인벤토리 정합성 대사", "Inventory reconciliation"],
+    ["운영 정책 규칙", "Operating policy rule"],
+    ["DB 연결 풀 확장", "Scale DB connection pool"],
+    ["Thor 격리 실행", "Thor isolated execution"],
+    ["이상 탐지", "Anomaly detection"],
+    ["상관 분석", "Correlation analysis"],
+    ["정책 판정", "Policy verdict"],
+    ["모의 검증", "Dry-run simulation"],
+    ["승인 요청", "Approval request"],
+    ["필터 조건에 일치하는 라우팅 이력이 없습니다.", "No routing records match the current filter."],
+    ["조건에 일치하는 승격 심사 대상이 없습니다", "No promotion candidates match the current filter"],
+    ["상태 필터나 검색어를 초기화하면 전체 관찰 대상 목록을 다시 볼 수 있습니다.",
+      "Reset the status filter or search query to view all observed candidates."],
+    ["노드를 클릭하거나 담당 영역 이름으로 검색해 담당 에이전트를 찾으세요.",
+      "Click a node or search by responsibility area to locate the owning agent."],
+    ["고정된 역할 정의를 지키며 중앙 이벤트 통로로만 협력합니다.",
+      "Adheres to fixed role contracts and collaborates strictly over the central event bus."],
+    ["승인자·실행자 분리 100% 준수", "100% approver/executor separation"],
+    ["Live 실측 연동 · 실시간 운영 기록", "Live measured · Real-time operations ledger"],
+    ["원장 · 기술 근거 스냅샷 (읽기 전용)", "Ledger & Technical Evidence Snapshot (Read-only)"],
+    ["방향키 탐색 지원", "Arrow-key navigation supported"],
+    ["근거 및 경계", "Evidence & boundaries"],
+    ["운영 제어 평면 자가 진단", "Control plane self-diagnostics"],
+    ["알림 발송 시간 창 변경", "Update alert delivery window"],
+    ["영향 반경 범위", "Blast radius scope"],
+    ["운영 대화 세션", "Operations chat session"],
+    ["운영 워크로드", "Operations workload"],
+    ["소유권 · 책임…", "Ownership & stewardship…"],
+    ["모의 검증(Shadow) 4대 증거 요건을 모두 충족한 실측 ActionType 수입니다.",
+      "Live ActionTypes satisfying all 4 Shadow-mode evidence requirements."],
+    ["1. 관련 화면 열기", "1. Open related view"],
+    ["2. 자동화 적용 심사 게이트 보기", "2. View automation promotion gates"],
+    ["1. 비용 수집기 연동 설정", "1. Configure cost collector integration"],
+    ["2. 승인 대기열에서 절감 초안 검토", "2. Review savings draft in Approval Queue"],
+    ["1. 운영 규칙 카탈로그 열기", "1. Open operating rules catalog"],
+    ["3. 감사 기록에서 호출 이력 확인", "3. Inspect call history in Audit Ledger"],
+    ["2. 진단 로그 · Collector 연동 상태 점검", "2. Check diagnostic logs & collector integration"],
+    ["1회 비활성 실행", "1 disabled run"],
+    ["1회 실행 (관측 0건)", "1 run (0 observed)"],
+    ["PostgreSQL 카탈로그 live", "PostgreSQL catalog live"],
+    ["Open 클릭하여 우측 상세", "Click to open details on right"],
+    ["클릭하여 우측 상세", "Click to open details on right"],
+    ["운영 상태", "Operational state"],
+    ["프로비저닝 상태", "Provisioning state"],
+    ["방금 감지", "Just detected"],
+    ["예산 한도", "Budget cap"],
+    ["운영 의사결정", "Operating decision"],
+    ["리소스 속성", "Resource property"],
     ["중지 조건·검증된 롤백·영향 반경·드라이런·잠금·멱등키·2단계 감사",
       "stop condition · tested rollback · blast radius · dry-run · lock · idempotency key · two-phase audit"],
     ["Azure Service Health 실시간 수집기 미연결: 미수집 상태에서는 장애 이벤트를 합성 표시하지 않습니다.",
@@ -1699,6 +1785,100 @@
     [/^신호:\s*(.+)$/, (_, s) => `Signals: ${s}`],
     [/^수신\s*대상:\s*(.+)$/, (_, r) => `Recipient: ${translateKoToEn(r)}`],
     [/^(.+?)\s*\(Signed-in account\)$/, (_, a) => `${translateKoToEn(a)} (Signed-in account)`],
+    [/^보고\s*연결:\s*(.+)$/, (_, r) => `Reporting link: ${r}`],
+    [/^Selected cell:\s*(월|화|수|목|금|토|일)\s+(\S+):\s*(.+)$/, (_, d, h, rest) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `Selected cell: ${m[d] || d} ${h}: ${translateKoToEn(rest)}`;
+    }],
+    [/^(월|화|수|목|금|토|일)\s+(\d{1,2}\/\d{1,2})$/, (_, d, md) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `${m[d] || d} ${md}`;
+    }],
+    [/^(월|화|수|목|금|토|일)\s+(\d{2}h\+?|\+\d+h):\s*(.+)$/, (_, d, h, rest) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `${m[d] || d} ${h}: ${translateKoToEn(rest)}`;
+    }],
+    [/^▼\s*([0-9,]+)건\s*→\s*([0-9,]+)$/, (_, a, b) => `▼ ${a} → ${b}`],
+    [/^(\d+)개\s*운영\s*분기$/, (_, n) => `${n} operating branches`],
+    [/^안전장치\s*(\d+)\s*\/\s*(\d+)\s*항목\s*확인$/, (_, a, b) => `${a} / ${b} safeguards verified`],
+    [/^활성\s*규칙\s*([0-9,]+)개$/, (_, n) => `${n} active rules`],
+    [/^정책\s*([0-9,]+)개$/, (_, n) => `${n} policies`],
+    [/^([0-9,]+)\s*정책$/, (_, n) => `${n} policies`],
+    [/^대화\s*전달\s*([0-9,]+)건$/, (_, n) => `${n} chat deliveries`],
+    [/^전달\s*#([0-9,]+)$/, (_, n) => `Delivery #${n}`],
+    [/^([0-9,]+)건\s*롤백$/, (_, n) => `${n} rollbacks`],
+    [/^표본\s*([0-9,]+)건\s*로드$/, (_, n) => `${n} samples loaded`],
+    [/^표본\s*전체\s*([0-9,]+)$/, (_, n) => `Sample total ${n}`],
+    [/^전체\s*([0-9,]+)개\s*통합$/, (_, n) => `All ${n} unified`],
+    [/^전체\s*([0-9,]+)개\s*리소스$/, (_, n) => `All ${n} resources`],
+    [/^표시\s*([0-9,]+)개\s*·\s*(\d+)-Hop\s*누적\s*([0-9,]+)개$/, (_, a, h, b) => `Showing ${a} · ${h}-Hop cumulative ${b}`],
+    [/^표시\s*([0-9,]+)\s*\/\s*실측\s*전체\s*([0-9,]+)개\s*리소스$/, (_, a, b) => `Showing ${a} / ${b} live resources`],
+    [/^표시\s*([0-9,]+)\s*\/\s*([0-9,]+)개\s*승격\s*후보$/, (_, a, b) => `Showing ${a} / ${b} promotion candidates`],
+    [/^표시\s*([0-9,]+)\s*\/\s*Sample\s*([0-9,]+)건$/, (_, a, b) => `Showing ${a} / ${b} samples`],
+    [/^↓\s*연결\s*관계:\s*(.+)$/, (_, r) => `↓ Relationship: ${translateKoToEn(r)}`],
+    [/^실측\s*연결\s*경로\s*확인\s*\(([^)]+)\)$/, (_, h) => `Verified live path (${h})`],
+    [/^SSE\s*확인\s*([0-9:]+)\s*\(방금\s*전\s*확인\)$/, (_, t) => `SSE checked ${t} (just now)`],
+    [/^([0-9:]+)\s*\((\d+)(초|분|시간|일)\s*전\)$/, (_, t, n, u) => `${t} (${n}${u === "초" ? "s" : u === "분" ? "m" : u === "시간" ? "h" : "d"} ago)`],
+    [/^분석\s*실행\s*이력\s*\((\d+)\)$/, (_, n) => `Analysis Runs (${n})`],
+    [/^최적화\s*케이스\s*\((\d+)\)$/, (_, n) => `Optimization Cases (${n})`],
+    [/^PostgreSQL\s+([^\s]+)\s+실측$/, (_, t) => `PostgreSQL ${t} live`],
+    [/^PostgreSQL\s*실측\s*스코프$/, () => "PostgreSQL live scope"],
+    [/^PostgreSQL\s*실측\s*커넥터\s*상태$/, () => "PostgreSQL live connector status"],
+    [/^PostgreSQL\s*카탈로그\s*실측$/, () => "PostgreSQL catalog live"],
+    [/^Azure\s*Resource\s*Graph\s*스냅샷\s*#(\d+)$/, (_, n) => `Azure Resource Graph snapshot #${n}`],
+    [/^감지된\s*주의\s*항목\s*([0-9,]+)건$/, (_, n) => `${n} detected advisory items`],
+    [/^모니터링\s*점검\s*완료율\s*([0-9.]+%)$/, (_, p) => `Monitoring check completion ${p}`],
+    [/^자동\s*삭제\s*방지\s*보관\s*([0-9.]+%)$/, (_, p) => `Soft-delete retention ${p}`],
+    [/^운영\s*이력\s*무결성\s*([0-9.]+%)$/, (_, p) => `Audit ledger integrity ${p}`],
+    [/^전체\s*([0-9,]+)건\s*중\s*차지\s*비중$/, (_, n) => `Share of ${n} total`],
+    [/^전체\s*([0-9,]+)건\s*중\s*관측\s*·\s*감시\s*비중입니다\.?$/, (_, n) => `Observe/shadow share out of ${n} total records.`],
+    [/^PostgreSQL\s*운영\s*이력\s*실측\s*집계\s*\(전체\s*누적\s*([0-9,]+)건\)\.\s*클릭하면\s*전체\s*보기로\s*전환합니다\.?$/, (_, n) => `Live PostgreSQL audit ledger count (${n} total). Click to switch to full view.`],
+    [/^포커스:\s*(.+)$/, (_, r) => `Focus: ${translateKoToEn(r)}`],
+    [/^선택된\s*영역:\s*(.+?):\s*하단\s*세부\s*지표\s*및\s*비교표\s*행이\s*강조되었습니다\.?$/, (_, r) => `Selected vertical: ${translateKoToEn(r)} — detailed metrics and comparison row highlighted below.`],
+    [/^관측\s*이벤트\s*([0-9,]+)건$/, (_, n) => `${n} observed events`],
+    [/^구간\s*전체\s*([0-9,]+)건\s*\(자동\s*(\d+)\s*·\s*SRE\s*(\d+)\s*·\s*위험관문\s*(\d+)\s*·\s*승인\s*(\d+)\)$/, (_, t, a, b, c, d) => `Bucket total ${t} (Auto ${a} · SRE ${b} · Risk Gate ${c} · Approval ${d})`],
+    [/^Azure\s*리소스\s*중\s*([0-9.]+%)\s*차지$/, (_, p) => `${p} of Azure resources`],
+    [/^클릭\s*시\s*리소스\s*맵\s*필터$/, () => "Click to filter resource map"],
+    [/^복원력\s*([0-9,]+)건$/, (_, n) => `Resilience ${n}`],
+    [/^변경\s*([0-9,]+)건$/, (_, n) => `Change ${n}`],
+    [/^비용\s*([0-9,]+)건$/, (_, n) => `Cost ${n}`],
+    [/^미귀속\s*([0-9,]+)건$/, (_, n) => `Unattributed ${n}`],
+    [/^T1\s*경량\s*([0-9,]+)토큰\s*\((\d+)회\)$/, (_, tok, n) => `T1 light ${tok} tokens (${n} calls)`],
+    [/^T2\s*심층\s*([0-9,]+)토큰\s*\((\d+)회\)$/, (_, tok, n) => `T2 deep ${tok} tokens (${n} calls)`],
+    [/^추정\s*비용\s*(.+)$/, (_, c) => `Est. cost ${c}`],
+    [/^AI\s*호출\s*([0-9,]+)건$/, (_, n) => `${n} AI calls`],
+    [/^AI\s*호출\s*현황$/, () => "AI call status"],
+    [/^Copy\s+(.+)\s+code$/, (_, inner) => `Copy ${translateKoToEn(inner)} code`],
+    [/^Open\s+2\.\s*AI\s*모델\s*라우팅\s*·\s*예산\s*설정$/, () => "2. Open AI model routing & budget settings"],
+    [/^(\d+)d\s*실측\s*집계$/, (_, d) => `${d}d live aggregate`],
+    [/^1\.\s*상태\s*미수집\s*([0-9,]+)개\s*리소스만\s*필터링해\s*원인\s*확인$/, (_, n) => `1. Filter ${n} uncollected-state resources to inspect root cause`],
+    [/^전체\s*장애\s*([0-9,]+)건\s*중\s*진행\s*([0-9,]+)건,\s*규칙\s*위반\s*([0-9,]+)건이\s*기록되었습니다\.?$/, (_, a, b, c) => `${b} active out of ${a} total incidents, with ${c} rule violations recorded.`],
+    [/^(\d+)일\s*주요\s*위반·승인\s*요청\s*상위\s*항목$/, (_, d) => `Top ${d}d violations & approval requests`],
+    [/^(\d+)일\s*규칙별\s*탐지\s*vs\s*위반·승인\s*요청$/, (_, d) => `${d}d detections vs violations & approvals by rule`],
+    [/^([A-Za-z]+)\s+([0-9,]+)\s*\/\s*전체\s*([0-9,]+)건\s*\(([^)]+)\)$/, (_, k, a, b, inner) => `${k} ${a} / ${b} total (${translateKoToEn(inner)})`],
+    [/^(.+?)\s+평가\s*([0-9,]+)건\s*중\s*위반·승인\s*([0-9,]+)건$/, (_, k, a, b) => `${b} violations/approvals out of ${a} ${translateKoToEn(k)} evaluations`],
+    [/^◀\s*마지막\s*기록\s*구간\s*보기\s*\(([^)]+)\)$/, (_, meta) => `◀ Jump to latest recorded window (${translateKoToEn(meta)})`],
+    [/^Lens:\s*(.+)$/, (_, l) => `Lens: ${translateKoToEn(l)}`],
+    [/^규칙\s*준수\s*([0-9,]+)건$/, (_, n) => `${n} compliant`],
+    [/^비용\s*([0-9,]+)$/, (_, n) => `Cost ${n}`],
+    [/^(월|화|수|목|금|토|일)\s+(오늘|어제)\s+(\d{1,2}\/\d{1,2})$/, (_, d, rel, md) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `${m[d] || d} ${rel === "오늘" ? "Today" : "Yesterday"} ${md}`;
+    }],
+    [/^(월|화|수|목|금|토|일)\s+(\d{1,2}\/\d{1,2})\s+(\d{2})시\s*에이전트\s*활동$/, (_, d, md, h) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `${m[d] || d} ${md} ${h}:00 Agent Activity`;
+    }],
+    [/^(월|화|수|목|금|토|일)\s+(\d{1,2}\/\d{1,2})\s+(\d{2})시\s*구간\s*\(KST\):\s*실측\s*([0-9,]+)건\s*\(([^)]+)\)$/, (_, d, md, h, n, note) => {
+      const m = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
+      return `${m[d] || d} ${md} ${h}:00 window (KST): ${n} live events (${translateKoToEn(note)})`;
+    }],
+    [/^해당\s*(\d+)시간\s*구간에\s*기록된\s*에이전트\s*이벤트\s*없음$/, (_, h) => `no agent events recorded in this ${h}h window`],
+    [/^전담\s*영역:\s*(.+)$/, (_, r) => `Owns: ${translateKoToEn(r)}`],
+    [/^실DB\s*전체\s*([0-9,]+)인스턴스$/, (_, n) => `Live DB ${n} instances`],
+    [/^(.+?)\s+대상에서\s+'([^']+)'\s+규칙과\s+관련해\s+(.+?)\s+작업이\s+정책\s+심의\s+엔진에\s+의해\s+기록되었습니다\.\s*\(([^)]+)\)$/, (_, t, rule, act, meta) => `Policy review engine recorded ${translateKoToEn(act)} for rule '${rule}' on ${t} (${translateKoToEn(meta)}).`],
+    [/^운영\s*활동\s*기록$/, () => "operations activity"],
+    [/^심각도\s*(긴급|높음|보통|낮음)$/, (_, lv) => `Severity ${translateKoToEn(lv)}`],
     [/^시간별\s*상태\s*·\s*감사\s*타임라인\s*\(최신\s*관측:\s*([^)]+)\)$/, (_, ts) => `Hourly Status & Audit Timeline (Latest: ${translateKoToEn(ts)})`],
     [/^(.+?)\s+기준\s*1~3홉\s*실측$/, (_, scope) => `Live 1–3 hop scope from ${scope}`],
     [/^리소스\s*그룹\s*'([^']+)'\s*변경\s*시\s*1~3홉\s*파급\s*영향\s*분석\s*대상입니다\.?$/, (_, rg) => `1–3 hop blast-radius analysis target when modifying resource group '${rg}'.`],
@@ -1881,6 +2061,22 @@
         const lhsTr = lookupExact(lhs);
         const rhsTr = translateSegment(rhs).trim();
         return preserveEdgeSpace(seg, cacheSet(norm, `${lhsTr}: ${rhsTr}`));
+      }
+    }
+
+    // Strip stray leading/trailing middle-dot separators when translating fragments
+    if (norm.startsWith("· ")) {
+      const rest = norm.slice(2).trim();
+      const restTr = translateSegment(rest).trim();
+      if (restTr !== rest) {
+        return preserveEdgeSpace(seg, cacheSet(norm, `· ${restTr}`));
+      }
+    }
+    if (norm.endsWith(" ·")) {
+      const base = norm.slice(0, -2).trim();
+      const baseTr = translateSegment(base).trim();
+      if (baseTr !== base) {
+        return preserveEdgeSpace(seg, cacheSet(norm, `${baseTr} ·`));
       }
     }
 
@@ -2357,6 +2553,17 @@
       applyLocale(readStoredLang(), document);
     }
   });
+
+  // Re-sweep dynamically revealed/swapped Sample/Tab/Drawer subtrees in English mode.
+  document.addEventListener("click", (ev) => {
+    if (currentLang !== "en") return;
+    const t = ev.target && ev.target.closest
+      ? ev.target.closest('[data-data-mode], [role="tab"], .subtab-btn, .tab-btn, .seg-btn, [data-rules-tab], [data-cost-tab], [data-onto-tab], [data-drawer-title]')
+      : null;
+    if (!t) return;
+    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 35);
+    window.setTimeout(() => { if (currentLang === "en") applyLocale("en", document); }, 180);
+  }, true);
 
   function bootI18n() {
     const lang = readStoredLang();

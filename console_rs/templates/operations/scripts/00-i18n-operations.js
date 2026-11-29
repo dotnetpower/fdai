@@ -1146,6 +1146,8 @@
     "연결 풀 92% 포화 및 p95 응답 1.8초 초과": "Connection pool 92% saturated & p95 > 1.8s",
     "연결 풀 92.4% 포화, API p95 지연 1,840ms 및 대기열 48건이 누적되었습니다.":
       "Connection pool at 92.4%, API p95 latency 1,840ms, and 48 queued requests.",
+    "연결 풀 92.4% 포화, API p95 지연 1,840ms 및 대기열 48건이 누적되었습니다. 자동 복구 전 담당자 승인(HIL-8841)이 필요합니다.":
+      "Connection pool at 92.4%, API p95 latency 1,840ms, and 48 queued requests. Human approval (HIL-8841) is required before automated recovery.",
     "연결 풀 점유율": "Connection pool usage",
     "연결 풀 증설 150 → 240 승인 대기": "Awaiting approval for connection pool scale 150 → 240",
     "연결 풀 증설 Dry-Run 및 18초 롤백 검증": "Pool scale Dry-Run & 18s rollback check",
@@ -2295,6 +2297,10 @@
       /^(.+?)\s+정기 작업 실행\(([^)]+)\) 기록입니다\.\s*규모:\s*(.+?)\.?$/,
       (_, task, st, scale) => `Scheduled run record for ${tr(task)} (${tr(st)}). Scale: ${tr(scale)}.`,
     ],
+    [/^클러스터 파드 ([0-9,]+)개 정상 수집 (?:완료|completed)$/, (_, n) => `Collected ${n} cluster pods cleanly`],
+    [/^진단 로그 스트림 ([0-9,]+)초 지연$/, (_, n) => `Diagnostic log stream ${n}s lag`],
+    [/^Decide whether to approve applying '([^']+)' to (.+?)\.?$/, (_, act, tgt) => `Decide whether to approve applying '${tr(act)}' to ${tr(tgt)}.`],
+    [/^(.+?)\s+용량 보호 워크플로$/, (_, tgt) => `${tr(tgt)} capacity protection workflow`],
     [/^(.+?)\s+완료$/, (_, lbl) => `${tr(lbl)} completed`],
   ];
 

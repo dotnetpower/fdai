@@ -1134,6 +1134,9 @@
 
       /* === AKS Commerce & Chaos Drills === */
       [/^실측 시나리오:\s*(주문 처리|카탈로그 조회)\s*·\s*온톨로지 리소스 ([\d,]+)개\s*·\s*관측 배치 ([\d,]+)건$/, (_, s, r, b) => `Live scenario: ${tr(s)} · ${r} ontology resources · ${b} observation batches`],
+      [/^실측 시나리오:\s*(.+)$/, (_, s) => `Live scenario: ${tr(s)}`],
+      [/^온톨로지 리소스 ([0-9,]+)개$/, (_, n) => `${n} ontology resources`],
+      [/^관측 배치 ([0-9,]+)건$/, (_, n) => `${n} observation batches`],
       [/^실측 시나리오\s*\(([^)]+)\)\s*조회 중\.\.\.$/, (_, s) => `Querying live scenario (${s})...`],
       [/^실측 시나리오 \(([^)]+)\) · 수집된 요약 없음$/, (_, s) => `Live scenario (${s}) · No summary collected`],
       [/^실측 전환 ([\d,]+)건 · 배치 ([\d,]+)건 \(격리 100%\)$/, (_, t, b) => `${t} live transitions · ${b} batches (100% isolated)`],
@@ -1274,8 +1277,9 @@
       [/^실측 시맨틱 응답 기록: 상태 '(.+?)', 모델 (.+?), 응답 지연 ([\d,]+)ms, 총 ([\d,]+)토큰\(캐시 ([\d,]+)토큰\)\. 현재 대화 품질 평가 원장에는 ([\d,]+)건이 기록되어 있습니다\.$/, (_, st, m, lat, tok, ctok, cnt) => `Live semantic reply: status '${tr(st)}', model ${m}, latency ${lat}ms, total ${tok} tokens (${ctok} cached). Eval ledger has ${cnt} records.`],
       [/^(.+?) #(\d+) · (.+?) \(([\d,]+) 토큰\)$/, (_, cap, id, sc, tok) => `${tr(cap)} #${id} · ${tr(sc)} (${tok} tokens)`],
       [/^모델 (.+?) · 입력 ([\d,]+) \/ 출력 ([\d,]+) 토큰$/, (_, m, p, c) => `Model ${m} · In ${p} / Out ${c} tokens`],
+      [/^(.+?)에서 실행된 '(.+?)' 모델 호출 기록입니다\.\s+최근 (\d+)일 실측 기록 기준 (.+?) 단계\((.+?)\)가 '(.+?)' 모드로 호출되어 입력 ([0-9,]+)토큰, 출력 ([0-9,]+)토큰을 사용했습니다\.(?:\s*현재 대화 품질 평가 원장에는 ([0-9,]+)건이 기록되어 있습니다\.)?$/, (_, sc, cap, days, tier, m, mode, p, c, cnt) => `'${tr(cap)}' model call executed in ${tr(sc)}. In ${days}d live records, ${tier} (${m}) ran in '${tr(mode)}' mode using ${p} input / ${c} output tokens.${cnt != null ? ` Eval ledger has ${cnt} records.` : ""}`],
       [/^(.+?)에서 실행된 '(.+?)' 모델 호출 기록입니다\.$/, (_, sc, cap) => `'${tr(cap)}' model call executed in ${tr(sc)}.`],
-      [/^최근 7일 실측 기록 기준 (.+?) 단계\((.+?)\)가 '(.+?)' 모드로 호출되어 입력 ([\d,]+)토큰, 출력 ([\d,]+)토큰을 사용했습니다\. 현재 대화 품질 평가 원장에는 ([\d,]+)건이 기록되어 있습니다\.$/, (_, tier, m, mode, p, c, cnt) => `In 7d live records, ${tier} (${m}) ran in '${tr(mode)}' mode using ${p} input / ${c} output tokens. Eval ledger has ${cnt} records.`],
+      [/^최근 (\d+)일 실측 기록 기준 (.+?) 단계\((.+?)\)가 '(.+?)' 모드로 호출되어 입력 ([0-9,]+)토큰, 출력 ([0-9,]+)토큰을 사용했습니다\.?(?:\s*현재 대화 품질 평가 원장에는 ([0-9,]+)건이 기록되어 있습니다\.)?$/, (_, days, tier, m, mode, p, c, cnt) => `In ${days}d live records, ${tier} (${m}) ran in '${tr(mode)}' mode using ${p} input / ${c} output tokens.${cnt != null ? ` Eval ledger has ${cnt} records.` : ""}`],
       [/^([\d,]+)건 \(정직 표기\)$/, (_, n) => `${n} (honest count)`],
       [/^\[세션 메모 · (.+?)\] (.+)$/, (_, r, d) => `[Session note · ${tr(r)}] ${d}`],
 
