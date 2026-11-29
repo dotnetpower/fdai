@@ -1500,6 +1500,25 @@
       "Prevent Azure OpenAI Deployment TPM Quota > 85% & Throttling",
     "MSRC 긴급 CVE 영향 컨테이너/노드 패치 누락 탐지":
       "Detect Missing Patches on Containers/Nodes Affected by Critical MSRC CVEs",
+
+    // ── /governance/rules Cognitive Load UX Simplification & Plain Operator Resource Labels ──
+    "3초 안내": "Quick Guide",
+    "운영 규칙 빠른 안내": "Operating Rules Quick Guide",
+    "긴급·높음 규칙은 자동 보호되며, 보통·낮음 규칙만 스위치로 켜고 끌 수 있습니다.":
+      "Critical & High rules are protected automatically; only Medium & Low rules can be toggled.",
+    "빠른 보기 필터": "Quick View Filters",
+    "전체 보기": "Show All",
+    "필수 보호 규칙": "Mandatory Protected",
+    "보안 핵심": "Core Security",
+    "선택 제어 가능": "Toggleable Rules",
+    "선택 제어 가능 (보통·낮음)": "Toggleable (Medium · Low)",
+    "상세 필터 ▾": "More Filters ▾",
+    "상세 보기": "Details",
+    "전체 리소스": "All Resources",
+    "역할 할당 (RBAC)": "Role Assignments (RBAC)",
+    "아웃바운드 트래픽": "Outbound Traffic",
+    "라이선스": "Licenses",
+    "계정": "Accounts",
   };
 
   const GOVERNANCE_RULES = [

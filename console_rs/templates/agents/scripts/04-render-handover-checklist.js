@@ -466,6 +466,7 @@
     const actState = {
       view: "swimlane",
       stepMode: "all",
+      quickFilter: "all",
       hmSlotFilter: null,
       agent: "all",
       corrFilter: "all",

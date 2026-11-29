@@ -856,7 +856,8 @@
       const actBtn = document.getElementById("actFilterResetBtn");
       if (actBtn) {
         const n = (actState.agent !== "all" ? 1 : 0) + (actState.corrFilter !== "all" ? 1 : 0)
-          + (actState.stepMode !== "all" ? 1 : 0) + (actState.hmSlotFilter ? 1 : 0)
+          + (actState.stepMode !== "all" ? 1 : 0) + (actState.quickFilter && actState.quickFilter !== "all" ? 1 : 0)
+          + (actState.hmSlotFilter ? 1 : 0)
           + (actState.logLane !== "all" ? 1 : 0) + (actState.batchRuleFilter ? 1 : 0)
           + (actState.q.trim() ? 1 : 0) + (actState.status !== "all" ? 1 : 0);
         actBtn.hidden = n === 0;
@@ -894,8 +895,10 @@
     });
     document.getElementById("actFilterResetBtn")?.addEventListener("click", () => {
       actState.agent = "all"; actState.corrFilter = "all"; actState.stepMode = "all";
+      actState.quickFilter = "all";
       actState.status = "all"; actState.logLane = "all"; actState.batchRuleFilter = null;
       actState.hmSlotFilter = null; actState.q = ""; actState.visibleLimit = 12;
+      if (typeof syncActQuickChips === "function") syncActQuickChips();
       if (actSearch) actSearch.value = "";
       if (actClear) actClear.hidden = true;
       const agS = document.getElementById("actAgentSelect"); if (agS) agS.value = "all";

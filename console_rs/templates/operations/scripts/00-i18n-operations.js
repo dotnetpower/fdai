@@ -83,6 +83,46 @@
     "보호 규칙": "Protected rule",
     "보호 대상 규칙": "Protected rule",
     "원본 규칙 키": "Raw rule key",
+    "원본 관측 문구": "Raw observation text",
+    "알림 품질 빠른 요약 및 보기 전환": "Alert quality summary and view switcher",
+    "알림 품질 요약": "Alert Quality Summary",
+    "반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.":
+      "Select noisy alert rules to draft safe tuning proposals.",
+    "확인 응답률 미측정 · 반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.":
+      "Ack rate not measured · Select noisy alert rules to draft safe tuning proposals.",
+    "알림 항목 보기 전환": "Switch alert view",
+    "핵심 알림 규칙만": "Core Alert Rules",
+    "분석기 세부 신호": "Analyzer Detail Signals",
+    "전체 보기": "View All",
+    "상세 필터 ▾": "Detailed Filters ▾",
+    "데이터 연결 상태": "Data connection status",
+    "알림 개선 초안 만들기 3단계 가이드": "3-step guide to draft alert tuning",
+    "알림 개선 초안 만들기 (모의 실행 · 안전)": "Draft Alert Tuning Proposal (Shadow · Safe)",
+    "실제 알림 규칙은 바로 바뀌지 않습니다. 초안 검토 후 승인 절차를 거칩니다.":
+      "Live alert rules are not modified immediately. Drafts go through review and approval first.",
+    "어떤 알림 규칙을 조정할까요?": "Which alert rule do you want to tune?",
+    "좌측 표에서 '제안에 반영'을 누르거나 목록에서 직접 선택하세요.":
+      "Click 'Apply to draft' in the table on the left or pick a rule below.",
+    "무엇을 어떻게 바꿀까요?": "What and how would you like to adjust?",
+    "변경 전/후 미리보기 확인 후 검토 요청": "Review before/after preview and request review",
+    "예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)":
+      "e.g., Alert after 5+ restarts in 15m (or threshold 180ms)",
+    "예: 15분 내 5회 이상 재시작 시 알림": "e.g., Alert after 5+ restarts in 15m",
+    "예: oncall-sre-primary (알림을 받을 담당 팀 또는 채널)":
+      "e.g., oncall-sre-primary (target team or channel)",
+    "예: oncall-sre-primary": "e.g., oncall-sre-primary",
+    "예: 15m, 30m 또는 야간 억제 창 02:00-04:00":
+      "e.g., 15m, 30m, or overnight suppression 02:00-04:00",
+    "예: 15m 또는 02:00-04:00": "e.g., 15m or 02:00-04:00",
+    "리소스 그룹 알림 평가 주기 점검": "Review resource group alert evaluation window",
+    "필수 태그 정책 및 알림 주기 점검": "Review required tag policy & alert window",
+    "현재 보기 조건에 일치하는 알림 품질 항목이 없습니다. 상단 보기 칩이나 상세 필터를 조정하세요.":
+      "No alert quality items match the current view. Adjust the quick chips or detailed filters above.",
+    "소유자(owner)": "owner",
+    "비용부서(cost_center)": "cost_center",
+    "환경(env)": "env",
+    "환경(environment)": "environment",
+    "서비스(service)": "service",
 
     // Background Tasks panel
     "조사 요청 초안 검토": "Review investigation request draft",
@@ -2019,6 +2059,8 @@
     [/^([✓○●!×])\s+(.+)$/, (_, sym, rest) => `${sym} ${tr(rest)}`],
     [/^현재 구간: (.+)$/, (_, r) => `Current bucket: ${r}`],
     [/^현재 구간 (.+?) · 주요 대상: (.+)$/, (_, t, p) => `Current bucket ${t} · Peak: ${tr(p)}`],
+    [/^(?:현재|Now) 확인 응답률 ([0-9.]+%)$/, (_, pct) => `Current ack rate ${pct}`],
+    [/^확인 응답률 ([0-9.]+%)$/, (_, pct) => `Ack rate ${pct}`],
     [/^현재 (.+)$/, (_, t) => `Now ${tr(t)}`],
     [/^주요 대상: (.+)$/, (_, p) => `Top target: ${tr(p)}`],
     [/^현재\((.+?)\) 기준 롤링 7일\(336칸\) · 우하단 마지막 칸이 현재 구간입니다\.$/, (_, t) => `Rolling 7d (336 buckets) as of ${tr(t)} · Bottom-right cell is current.`],
@@ -2301,6 +2343,26 @@
     [/^진단 로그 스트림 ([0-9,]+)초 지연$/, (_, n) => `Diagnostic log stream ${n}s lag`],
     [/^Decide whether to approve applying '([^']+)' to (.+?)\.?$/, (_, act, tgt) => `Decide whether to approve applying '${tr(act)}' to ${tr(tgt)}.`],
     [/^(.+?)\s+용량 보호 워크플로$/, (_, tgt) => `${tr(tgt)} capacity protection workflow`],
+    [/^핵심 알림 규칙만 \(([0-9,]+)\)$/, (_, n) => `Core Alert Rules (${n})`],
+    [/^분석기 세부 신호 \(([0-9,]+)\)$/, (_, n) => `Analyzer Detail Signals (${n})`],
+    [/^전체 보기 \(([0-9,]+)\)$/, (_, n) => `View All (${n})`],
+    [/^상세 필터 \(([0-9,]+)개 적용\) ▾$/, (_, n) => `Detailed Filters (${n} active) ▾`],
+    [
+      /^현재 확인 응답률 ([0-9.]+%) · 반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다\.$/,
+      (_, pct) => `Current ack rate ${pct} · Select noisy alert rules to draft safe tuning proposals.`,
+    ],
+    [
+      /^스토리지 (.+?) 태그 누락 · 대상 (.+?) \(([^)]+)\)$/,
+      (_, tag, tgt, sev) => `Storage missing ${tr(tag)} tag · Target ${tgt} (${tr(sev)})`,
+    ],
+    [
+      /^필수 태그 (.+?) 누락 \(([^)]+)\)$/,
+      (_, tag, sev) => `Missing required tag ${tr(tag)} (${tr(sev)})`,
+    ],
+    [
+      /^(.+?) 규칙의 알림 품질 진단 결과입니다\. 우측 '알림 개선 초안 만들기' 폼에 반영해 모의 실행 \(Shadow\) 초안을 검토할 수 있습니다\.$/,
+      (_, r) => `Alert quality diagnostic for ${tr(r)}. Apply it to the draft form on the right to review in Shadow mode.`,
+    ],
     [/^(.+?)\s+완료$/, (_, lbl) => `${tr(lbl)} completed`],
   ];
 

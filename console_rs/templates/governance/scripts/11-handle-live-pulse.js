@@ -527,6 +527,11 @@
 
     window.addEventListener("DOMContentLoaded", () => {
       wireGovernanceCodeHighlight();
+      if (typeof relocateRulesFloatReopenBtn === "function") {
+        relocateRulesFloatReopenBtn();
+        window.requestAnimationFrame(relocateRulesFloatReopenBtn);
+        window.setTimeout(relocateRulesFloatReopenBtn, 120);
+      }
       if (!window.__govPulseWired && window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
         window.__govPulseWired = true;
         window.fdaiV4Live.onPulse(handleLivePulse);
@@ -539,6 +544,9 @@
       window.addEventListener("fdai:panelchange", (ev) => {
         const nextPid = ev?.detail?.panelId || activeGovernancePanelId();
         if (!nextPid) return;
+        if (nextPid === "rules" && typeof relocateRulesFloatReopenBtn === "function") {
+          window.requestAnimationFrame(relocateRulesFloatReopenBtn);
+        }
         if (isGovernanceLiveMode()) ensurePanelLiveNeutralized(nextPid);
         const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
@@ -632,6 +640,7 @@
           } else if (typeof renderRulesTable === "function") {
             renderRulesTable();
           }
+          if (typeof relocateRulesFloatReopenBtn === "function") relocateRulesFloatReopenBtn();
         } else if (pid === "ontology" && isGovernanceLiveMode()) {
           const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";

@@ -92,6 +92,7 @@
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
       actState.batchRuleFilter = null;
+      actState.quickFilter = "all";
       actState.logPaused = false;
       const pauseBtnLive = document.getElementById("actLogPauseBtn");
       if (pauseBtnLive) {
@@ -919,6 +920,7 @@
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
       actState.batchRuleFilter = null;
+      actState.quickFilter = "all";
       actState.logPaused = false;
       const pauseBtnSample = document.getElementById("actLogPauseBtn");
       if (pauseBtnSample) {

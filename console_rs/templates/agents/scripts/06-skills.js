@@ -1024,6 +1024,7 @@
         }
         if (actState.corrFilter !== "all" && actState.corrFilter !== matchedTraj.id) actState.corrFilter = "all";
         if (actState.agent !== "all" && !matchedTraj.steps.some((s) => s.agent === actState.agent)) actState.agent = "all";
+        actState.quickFilter = "all";
         actState.hmSlotFilter = null;
         actState.batchRuleFilter = null;
         const matchedStep = targetStep && matchedTraj.steps.find((s) => s.id.toLowerCase() === targetStep.toLowerCase());

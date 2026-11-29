@@ -1533,10 +1533,8 @@
     }
     .ag-tj-item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
     .ag-tj-item-head {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: start;
-      gap: 4px 8px;
+      display: block;
+      min-width: 0;
     }
     .ag-tj-item-head strong {
       font-size: 13px;
@@ -1548,6 +1546,27 @@
       -webkit-box-orient: vertical;
       overflow: hidden;
       overflow-wrap: anywhere;
+    }
+    .ag-tj-item-status-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .ag-tj-kind-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: 999px;
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
     }
     .ag-tj-item-meta {
       display: flex;
@@ -1626,13 +1645,14 @@
       color: var(--cs-text-soft);
     }
     .ag-tj-eyebrow code {
-      padding: 1px 7px;
-      border-radius: 5px;
-      background: var(--cs-shade);
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
       font-family: var(--cs-font-mono);
       font-size: 12px;
-      font-weight: 500;
-      color: var(--cs-text);
+      font-weight: 400;
+      color: var(--cs-text-soft);
+      opacity: 0.82;
     }
     .ag-tj-hero h3 {
       margin: 0;

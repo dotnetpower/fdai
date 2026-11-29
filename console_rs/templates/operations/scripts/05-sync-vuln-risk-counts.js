@@ -459,10 +459,53 @@
     /* deferred via registerPanelRenderer("configuration-baselines") (Wave 4 R040) */
 
     /* ---------------- 7. ALERT-QUALITY PROPOSAL FORM ---------------- */
+    let aqViewMode = "core";
+    const AQ_AXIS_HINTS = {
+      evaluation: {
+        hint: "예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)",
+        placeholder: "예: 15분 내 5회 이상 재시작 시 알림",
+      },
+      routing: {
+        hint: "예: oncall-sre-primary (알림을 받을 담당 팀 또는 채널)",
+        placeholder: "예: oncall-sre-primary",
+      },
+      suppression: {
+        hint: "예: 15m, 30m 또는 야간 억제 창 02:00-04:00",
+        placeholder: "예: 15m 또는 02:00-04:00",
+      },
+    };
+    function syncAqViewChips(coreCnt, sigCnt) {
+      const totalCnt = (coreCnt || 0) + (sigCnt || 0);
+      const coreBtn = document.getElementById("aqViewCoreBtn");
+      const sigBtn = document.getElementById("aqViewSignalsBtn");
+      const allBtn = document.getElementById("aqViewAllBtn");
+      if (coreBtn) coreBtn.textContent = typeof coreCnt === "number" ? `핵심 알림 규칙만 (${coreCnt})` : "핵심 알림 규칙만";
+      if (sigBtn) sigBtn.textContent = typeof sigCnt === "number" ? `분석기 세부 신호 (${sigCnt})` : "분석기 세부 신호";
+      if (allBtn) allBtn.textContent = typeof coreCnt === "number" ? `전체 보기 (${totalCnt})` : "전체 보기";
+      document.querySelectorAll("[data-aq-view]").forEach((btn) => {
+        const on = (btn.getAttribute("data-aq-view") || "core") === aqViewMode;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      });
+    }
+    document.querySelectorAll("[data-aq-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        aqViewMode = btn.getAttribute("data-aq-view") || "core";
+        syncAqViewChips();
+        if (isLiveDataMode() && opsAlertQualityData) {
+          hydrateAlertQualityPanel(opsAlertQualityData);
+        }
+      });
+    });
     function updateAqPreview() {
       const rule = document.getElementById("aqRuleSelect")?.value || "";
       const axis = document.getElementById("aqAxisSelect")?.value || "evaluation";
-      const val = document.getElementById("aqValueInput")?.value || "";
+      const valInput = document.getElementById("aqValueInput");
+      const val = valInput?.value || "";
+      const axisMeta = AQ_AXIS_HINTS[axis] || AQ_AXIS_HINTS.evaluation;
+      const hintEl = document.getElementById("aqAxisHint");
+      if (hintEl) hintEl.textContent = axisMeta.hint;
+      if (valInput) valInput.setAttribute("placeholder", axisMeta.placeholder);
       const box = document.getElementById("aqPreviewBox");
       if (box) {
         if (!rule) {
@@ -494,7 +537,11 @@
         showToast(`${rule} 항목을 개선 제안 폼에 불러왔습니다.`);
       });
     });
-    ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => document.getElementById(id)?.addEventListener("input", updateAqPreview));
+    ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => {
+      const el = document.getElementById(id);
+      el?.addEventListener("input", updateAqPreview);
+      el?.addEventListener("change", updateAqPreview);
+    });
     document.getElementById("aqProposalForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const ruleVal = (document.getElementById("aqRuleSelect")?.value || "").trim();

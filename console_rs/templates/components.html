@@ -2232,6 +2232,48 @@ az network nic show --name nic-prod-vm-01 \
             <!-- @include: components/live-monitoring-specimens.html -->
           </section>
 
+          <section class="cat-section" data-section="plain_guidance_ux">
+            <div class="sec-head">
+              <div>
+                <h3>운영자 쉬운 안내 스트립 · 빠른 보기 칩 · 접이식 상세 필터 · 3단계 입력 가이드</h3>
+                <p>복잡도가 높은 화면(<code class="inline-code">/governance/rules</code>, <code class="inline-code">/agents/agent-activity</code>, <code class="inline-code">/operations/alert-quality</code>)의 인지 부하를 줄이기 위한 공용 UX 프리미티브입니다. 중립 1px 보더, 좌측·상단 컬러 레일 0건, 최소 12px 타이포그래피를 준수합니다.</p>
+              </div>
+              <span class="sec-src">assets/css/fdai-console-shared.css (.cs-guide-strip · .cs-quick-chips · .cs-filter-collapse · .cs-step-guide)</span>
+            </div>
+            <div style="display:grid;gap:12px;">
+              <div class="cs-guide-strip" role="region" aria-label="쉬운 안내 스트립 샘플">
+                <div class="cs-guide-copy">
+                  <span class="cs-badge tone-live"><span class="cs-dot"></span>3초 요약</span>
+                  <span class="cs-guide-title">지금 꼭 확인할 항목만 먼저 골라보세요</span>
+                  <span class="cs-guide-desc">복잡한 세부 필터를 펼치지 않고도 원클릭으로 핵심 보기만 추려 확인할 수 있습니다.</span>
+                </div>
+                <div class="cs-quick-chips" role="group" aria-label="빠른 보기 칩">
+                  <button type="button" class="cs-quick-chip is-active" aria-pressed="true">전체 보기</button>
+                  <button type="button" class="cs-quick-chip" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span>확인 필요</button>
+                  <button type="button" class="cs-quick-chip" aria-pressed="false">선택 제어 가능</button>
+                </div>
+              </div>
+              <details class="cs-filter-collapse">
+                <summary>상세 필터 ▾</summary>
+                <div class="cs-filter-collapse-body">
+                  <span class="cs-filter-pill">출처: 전체</span>
+                  <span class="cs-filter-pill">모드: 전체</span>
+                  <span class="cs-filter-pill">활성 상태: 전체</span>
+                </div>
+              </details>
+              <div class="cs-step-guide" style="padding:14px;border:1px solid var(--cs-hairline);border-radius:var(--cs-radius);background:var(--cs-card);">
+                <div class="cs-step-row">
+                  <div class="cs-step-head"><span class="cs-step-num">1</span><span>조정할 규칙을 선택하세요</span></div>
+                  <p class="cs-step-hint">좌측 표에서 &lsquo;제안에 반영&rsquo;을 누르거나 목록에서 규칙을 고르면 자동으로 채워집니다.</p>
+                </div>
+                <div class="cs-step-row">
+                  <div class="cs-step-head"><span class="cs-step-num">2</span><span>바꿀 기준값을 입력하세요</span></div>
+                  <p class="cs-step-hint">실제 운영 설정을 바로 바꾸지 않고 모의 실행(Shadow) 초안으로 먼저 확인합니다.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section class="cat-section" data-section="tables_catalog">
             <div class="sec-head">
               <div>

@@ -91,10 +91,12 @@
       if (!panel) return;
       const filters = opsQueryFilters.get(panelId) || {};
       const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
+      const activeAllFilterCount = ["severity", "status", "scope", "q"].filter((k) => Boolean((filters[k] || "").trim())).length;
       const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
+      const isCollapsedDetails = panelId === "alert-quality";
       let bar = panel.querySelector("[data-ops-query-filters]");
       if (!bar) {
-        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : "ops-inline-bar", style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
+        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : (isCollapsedDetails ? "cs-filter-collapse-body" : "ops-inline-bar"), style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
           attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
         const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
           "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
@@ -136,8 +138,24 @@
           }, toggleLabel, toggleChevron);
           const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
           host.appendChild(foldWrap);
+        } else if (isCollapsedDetails) {
+          const summaryEl = domEl("summary", { attrs: { "data-ops-filter-collapse-summary": "" }, text: activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾" });
+          const detailsEl = domEl("details", { className: "cs-filter-collapse", attrs: { "data-ops-filter-collapse": "" } }, summaryEl, bar);
+          detailsEl.open = activeAllFilterCount > 0;
+          const collapseHost = document.getElementById("aqFilterCollapseHost") || host;
+          collapseHost.replaceChildren(detailsEl);
         } else {
           host.prepend(bar);
+        }
+      }
+      if (isCollapsedDetails) {
+        const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
+        const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
+        if (summaryEl) {
+          summaryEl.textContent = activeAllFilterCount > 0 ? `상세 필터 (${activeAllFilterCount}개 적용) ▾` : "상세 필터 ▾";
+        }
+        if (detailsEl && activeAllFilterCount > 0 && !detailsEl.open) {
+          detailsEl.open = true;
         }
       }
       if (isInboxWorkbench) {
@@ -682,7 +700,14 @@
         badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
       }
       if (detail) detail.textContent = detailText;
-      if (ep) ep.textContent = endpoint;
+      if (ep) {
+        ep.textContent = endpoint;
+        ep.hidden = true;
+      }
+      if (badge && endpoint) {
+        badge.setAttribute("data-ut-title", "데이터 연결 상태");
+        badge.setAttribute("data-ut-meta", endpoint);
+      }
       const showRecovery = stateLabel === "error" || stateLabel === "not-measured";
       if (retryBtn) retryBtn.hidden = !showRecovery;
       if (trySampleBtn) trySampleBtn.hidden = !showRecovery;

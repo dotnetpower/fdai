@@ -16,6 +16,77 @@
       min-width: 0;
     }
     .gov-rail-group { display: grid; gap: 5px; }
+    .gov-nav-group {
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      padding: 4px;
+    }
+    .gov-nav-group[open] {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+    }
+    .gov-nav-summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--cs-radius-sm);
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--cs-text);
+      cursor: pointer;
+      user-select: none;
+    }
+    .gov-nav-summary::-webkit-details-marker { display: none; }
+    .gov-nav-summary:hover { background: var(--cs-shade); }
+    .gov-nav-summary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+    .gov-nav-group[open] > .gov-rail-group {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .gov-facet-bar.is-simplified {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 8px;
+    }
+    .gov-facet-primary {
+      display: grid;
+      grid-template-columns: minmax(200px, 1.8fr) minmax(112px, 0.85fr) minmax(112px, 0.85fr) auto;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
+    }
+    .gov-facet-primary .search-wrap { width: 100%; min-width: 0; }
+    .gov-rules-toolbar-end {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+      flex: 0 0 auto;
+    }
+    .gov-facet-bar.is-simplified .cs-filter-collapse-body .cs-select {
+      width: auto;
+      min-width: 150px;
+      flex: 1 1 160px;
+    }
+    .panel-view[data-panel-id="rules"] .cs-float-reopen-btn {
+      width: auto !important;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    @media (max-width: 1080px) {
+      .gov-facet-primary {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .gov-facet-primary .search-wrap,
+      .gov-rules-toolbar-end {
+        grid-column: 1 / -1;
+      }
+    }
     .gov-rail-title {
       font-size: 12px;
       font-weight: 700;

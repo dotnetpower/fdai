@@ -1162,10 +1162,14 @@
         if (actState === "enabled" && !r.enabled) return false;
         if (actState === "disabled" && r.enabled) return false;
         if (actState === "mandatory" && !r.mandatoryActive) return false;
+        if (actState === "optional" && r.mandatoryActive) return false;
         if (actState === "locked_constitutional_floor" && !r.lockedMandatory && r.activationPolicy !== "locked_constitutional_floor") return false;
-        if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
+        if (q && !(r.id + " " + r.title + " " + r.resLabel + " " + hResourceType(r.resLabel) + " " + r.category + " " + r.source).toLowerCase().includes(q)) return false;
         return true;
       });
+      if (typeof syncRuleQuickChipsAndFilterBadge === "function") {
+        syncRuleQuickChipsAndFilterBadge();
+      }
 
       const totalDisplay = rulesSourceMode === "live"
         ? (rulesLiveTotal != null ? rulesLiveTotal : RULES.length)
@@ -1246,23 +1250,27 @@
         const tdTitle = mkEl("td");
         tdTitle.appendChild(mkEl("span", { className: "gov-rule-title" }, r.titleKo || r.title));
         const subId = mkEl("span", { className: "gov-rule-id", title: String(r.id || "") });
-        const humanRuleSub = (rawId) => {
+        const humanRuleSub = (rawId, rawRes) => {
           const s = String(rawId || "").trim();
-          const h = window.fdaiV4Humanize;
+          const resCandidate = hResourceType(rawRes || "");
+          if (resCandidate && /[\uAC00-\uD7A3]/.test(resCandidate)) {
+            return `${resCandidate} 기준`;
+          }
           if (!s) return "운영 규칙";
-          if (h && typeof h.resourceType === "function") {
-            const parts = s.split(".");
-            if (parts.length >= 2) {
-              const resKey = `${parts[0]}.${parts[1]}`;
-              const resKo = h.resourceType(resKey);
-              if (resKo && resKo !== resKey) return `${resKo} 기준`;
-            }
+          const parts = s.split(".").filter(Boolean);
+          if (parts.length >= 2) {
+            const pairHit = hResourceType(`${parts[0]}.${parts[1]}`);
+            if (pairHit && /[\uAC00-\uD7A3]/.test(pairHit)) return `${pairHit} 기준`;
+            const part1Hit = hResourceType(parts[1]);
+            if (part1Hit && /[\uAC00-\uD7A3]/.test(part1Hit)) return `${part1Hit} 기준`;
           }
           if (s.includes("snapshot")) return "디스크 스냅샷 정책";
           if (s.includes("policy")) return "필수 정책 기준";
-          return s.replace(/[._-]+/g, " ");
+          const fallbackHit = hResourceType(s);
+          if (fallbackHit && /[\uAC00-\uD7A3]/.test(fallbackHit)) return `${fallbackHit} 기준`;
+          return "운영 규칙";
         };
-        subId.appendChild(document.createTextNode(`${humanRuleSub(r.id)} · ${r.source}`));
+        subId.appendChild(document.createTextNode(`${humanRuleSub(r.id, r.resLabel)} · ${r.source}`));
         const bo = r.baselineOutcomes || null;
         if (bo && bo.evaluated) {
           subId.appendChild(document.createTextNode(" · "));
@@ -1345,6 +1353,7 @@
             enabled: "활성화됨 (ON)",
             disabled: "비활성화됨 (OFF)",
             mandatory: "필수 잠금 (Critical·High)",
+            optional: "선택 제어 가능",
             locked_constitutional_floor: "절대 잠금 (16종)"
           };
           chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; renderRulesTable(); } });

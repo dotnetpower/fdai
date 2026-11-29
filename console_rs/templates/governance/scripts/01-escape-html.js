@@ -195,6 +195,15 @@
       "azure-resource": "Azure 리소스",
       "azure.resource": "Azure 리소스",
       "resourcetype": "리소스 유형",
+      "current resourcetype": "전체 리소스",
+      "current-resourcetype": "전체 리소스",
+      "current_resourcetype": "전체 리소스",
+      "current.resourcetype": "전체 리소스",
+      "-current--resourcetype--": "전체 리소스",
+      "all-resources": "전체 리소스",
+      "azure.subscription-graph": "전체 리소스",
+      "azure.subscription": "Azure 구독",
+      "subscriptions": "Azure 구독",
       "frameworkcontrol": "프레임워크 통제",
       "actiontype": "자동화 조치 유형",
       "benchmarkvalidation": "벤치마크 검증",
@@ -202,8 +211,35 @@
       "policyartifact": "정책 아티팩트",
       "ruleobjectivebinding": "규칙-목표 연결",
       "controlobjective": "통제 목표",
-      "authorization.role-assignment": "RBAC 역할 할당",
-      "role-assignment": "RBAC 역할 할당",
+      "authorization.role-assignment": "역할 할당 (RBAC)",
+      "authorization.roleassignments": "역할 할당 (RBAC)",
+      "microsoft.authorization/roleassignments": "역할 할당 (RBAC)",
+      "role-assignment": "역할 할당 (RBAC)",
+      "role-assignments": "역할 할당 (RBAC)",
+      "role_assignment": "역할 할당 (RBAC)",
+      "role_assignments": "역할 할당 (RBAC)",
+      "role assignment": "역할 할당 (RBAC)",
+      "role assignments": "역할 할당 (RBAC)",
+      "roleassignment": "역할 할당 (RBAC)",
+      "roleassignments": "역할 할당 (RBAC)",
+      "outboundtraffic": "아웃바운드 트래픽",
+      "outbound-traffic": "아웃바운드 트래픽",
+      "outbound_traffic": "아웃바운드 트래픽",
+      "outbound traffic": "아웃바운드 트래픽",
+      "network.outboundtraffic": "아웃바운드 트래픽",
+      "licenses": "라이선스",
+      "license": "라이선스",
+      "azure.licenses": "라이선스",
+      "billing.licenses": "라이선스",
+      "accounts": "계정",
+      "account": "계정",
+      "azure.accounts": "계정",
+      "storageaccounts": "스토리지 계정",
+      "storage-accounts": "스토리지 계정",
+      "storage accounts": "스토리지 계정",
+      "secret-store": "키 볼트 (Key Vault)",
+      "secret_store": "키 볼트 (Key Vault)",
+      "secretstore": "키 볼트 (Key Vault)",
       "anomaly-alert-rule": "이상 탐지 알림 규칙",
       "api-gateway": "API 게이트웨이",
       "cache": "캐시 서비스",
@@ -384,10 +420,21 @@
       if (!s) return "관측 리소스";
       const low = s.toLowerCase();
       if (EXTRA_RESOURCE_TYPE_KO[low]) return EXTRA_RESOURCE_TYPE_KO[low];
+      const norm = low.replace(/^[-_.\s]+|[-_.\s]+$/g, "").replace(/[-_.\s]+/g, " ");
+      if (EXTRA_RESOURCE_TYPE_KO[norm]) return EXTRA_RESOURCE_TYPE_KO[norm];
+      const compact = norm.replace(/\s+/g, "");
+      if (EXTRA_RESOURCE_TYPE_KO[compact]) return EXTRA_RESOURCE_TYPE_KO[compact];
+      if (norm.includes("current resourcetype")) return "전체 리소스";
+      if (compact.includes("roleassignment")) return "역할 할당 (RBAC)";
+      if (compact.includes("outboundtraffic")) return "아웃바운드 트래픽";
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
         const res = window.fdaiV4Humanize.resourceType(s);
         const resLow = String(res || "").trim().toLowerCase();
         if (EXTRA_RESOURCE_TYPE_KO[resLow]) return EXTRA_RESOURCE_TYPE_KO[resLow];
+        const resNorm = resLow.replace(/^[-_.\s]+|[-_.\s]+$/g, "").replace(/[-_.\s]+/g, " ");
+        if (EXTRA_RESOURCE_TYPE_KO[resNorm]) return EXTRA_RESOURCE_TYPE_KO[resNorm];
+        const resCompact = resNorm.replace(/\s+/g, "");
+        if (EXTRA_RESOURCE_TYPE_KO[resCompact]) return EXTRA_RESOURCE_TYPE_KO[resCompact];
         return res;
       }
       return s;

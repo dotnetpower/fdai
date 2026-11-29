@@ -191,7 +191,16 @@
       document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
         const on = btn.getAttribute("data-rule-rail") === railKey;
         btn.classList.toggle("is-active", on);
-        if (on) btn.setAttribute("aria-current", "page"); else btn.removeAttribute("aria-current");
+        if (on) {
+          btn.setAttribute("aria-current", "page");
+          let p = btn.parentElement;
+          while (p) {
+            if (p.tagName === "DETAILS") p.open = true;
+            p = p.parentElement;
+          }
+        } else {
+          btn.removeAttribute("aria-current");
+        }
       });
       const catPane = document.getElementById("govRulesCatalogPane");
       const fwPane = document.getElementById("govFrameworkPane");
@@ -273,6 +282,83 @@
         }
       }
     });
+    function syncRuleQuickChipsAndFilterBadge() {
+      const cat = document.getElementById("govRuleCat")?.value || "all";
+      const sev = document.getElementById("govRuleSev")?.value || "all";
+      const src = document.getElementById("govRuleSrc")?.value || "all";
+      const mode = document.getElementById("govRuleMode")?.value || "all";
+      const actState = document.getElementById("govRuleActState")?.value || "all";
+      const advCnt = [src, mode, actState].filter((v) => v !== "all").length;
+      const advBadge = document.getElementById("govRuleAdvFilterCount");
+      if (advBadge) {
+        advBadge.textContent = String(advCnt);
+        advBadge.hidden = advCnt === 0;
+      }
+      let activeQuick = "";
+      if (cat === "all" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
+        activeQuick = "all";
+      } else if (actState === "mandatory" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
+        activeQuick = "mandatory";
+      } else if (cat === "보안" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
+        activeQuick = "security";
+      } else if (actState === "optional" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
+        activeQuick = "optional";
+      }
+      document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((chip) => {
+        const on = chip.getAttribute("data-rule-quick") === activeQuick;
+        chip.classList.toggle("is-active", on);
+        chip.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    function relocateRulesFloatReopenBtn() {
+      const panel = document.querySelector('.panel-view[data-panel-id="rules"]');
+      const host = document.getElementById("govRulesDetailBtnHost");
+      if (!panel || !host) return;
+      const btn = panel.querySelector('.cs-float-reopen-btn[data-float-open-target="rules"]');
+      if (!btn) return;
+      if (btn.parentElement !== host) {
+        host.appendChild(btn);
+      }
+      const labelKo = "상세 보기";
+      const targetTxt = isGovEnglishLocale() && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(labelKo, "Details")
+        : labelKo;
+      if (btn.textContent !== targetTxt) {
+        btn.textContent = targetTxt;
+      }
+    }
+
+    document.getElementById("govRulesQuickChips")?.addEventListener("click", (e) => {
+      if (!(e.target instanceof Element)) return;
+      const chip = e.target.closest("[data-rule-quick]");
+      if (!chip) return;
+      const key = chip.getAttribute("data-rule-quick") || "all";
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal("govRuleSearch", "");
+      setVal("govRuleCat", "all");
+      setVal("govRuleSev", "all");
+      setVal("govRuleSrc", "all");
+      setVal("govRuleMode", "all");
+      setVal("govRuleActState", "all");
+      if (key === "mandatory") {
+        setVal("govRuleActState", "mandatory");
+      } else if (key === "security") {
+        setVal("govRuleCat", "보안");
+      } else if (key === "optional") {
+        setVal("govRuleActState", "optional");
+      }
+      if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+        fetchLiveRulesPage({
+          reset: true,
+          origin: activeRail === "rules-active" ? "active" : (activeRail === "rules-collected" ? "collected" : ""),
+          category: key === "security" ? "security" : "",
+          framework: activeRail === "rules-subscription-shield" ? "subscription-shield" : ""
+        });
+      }
+      renderRulesTable();
+    });
+
     document.getElementById("govRuleReset")?.addEventListener("click", () => {
       ["govRuleSearch"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; });
       ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = "all"; });

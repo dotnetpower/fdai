@@ -1006,6 +1006,8 @@
       vrPage = 1;
       blFilter = "all";
       blPage = 1;
+      aqViewMode = "core";
+      syncAqViewChips();
       delivCh = "all";
       wfMode = "all";
       contState = "all";

@@ -7335,6 +7335,203 @@ th[data-sort-key][aria-sort="descending"]::after {
 }
 
 /* ==========================================================================
+   Shared Plain-Language Guidance & Progressive-Disclosure Primitives
+   Component-First UX kit for high-complexity operational screens:
+   - Quiet 1px neutral borders only (zero colored left/top accent rails).
+   - Minimum 12px typography everywhere, Light & Dark theme tokens.
+   - Localized semantic dots/badges carry state; layout reduces visual noise.
+   ========================================================================== */
+.cs-guide-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.cs-guide-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 220px;
+}
+
+.cs-guide-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cs-text);
+}
+
+.cs-guide-desc {
+  font-size: 12.5px;
+  color: var(--cs-text-soft);
+  max-width: 72ch;
+}
+
+.cs-quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cs-quick-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 999px;
+  background: var(--cs-bg);
+  color: var(--cs-text-soft);
+  font-family: var(--cs-font);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cs-quick-chip:hover {
+  background: var(--cs-shade);
+  color: var(--cs-text);
+}
+
+.cs-quick-chip.is-active,
+.cs-quick-chip[aria-pressed="true"] {
+  background: var(--cs-card);
+  color: var(--cs-text);
+  border-color: var(--cs-text);
+  font-weight: 650;
+}
+
+.cs-quick-chip:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+.cs-filter-collapse {
+  display: grid;
+  gap: 8px;
+}
+
+.cs-filter-collapse > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  color: var(--cs-text-soft);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cs-filter-collapse > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cs-filter-collapse > summary:hover {
+  background: var(--cs-shade);
+  color: var(--cs-text);
+}
+
+.cs-filter-collapse > summary:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+.cs-filter-collapse-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--cs-hairline-soft);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-bg);
+}
+
+.cs-step-guide {
+  display: grid;
+  gap: 10px;
+}
+
+.cs-step-row {
+  display: grid;
+  gap: 6px;
+}
+
+.cs-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cs-text);
+}
+
+.cs-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 999px;
+  border: 1px solid var(--cs-hairline);
+  background: var(--cs-bg);
+  color: var(--cs-text);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-step-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cs-text-soft);
+}
+
+@media (max-width: 720px) {
+  .cs-guide-strip {
+    padding: 10px 12px;
+  }
+  .cs-guide-copy {
+    flex: 1 1 100%;
+  }
+  .cs-quick-chips {
+    max-width: 100%;
+  }
+  .cs-quick-chip {
+    min-height: 36px;
+    white-space: normal;
+  }
+}
+
+/* ==========================================================================
    Chat run record (trajectory) + live reference rail + cited source rows
    - Run-record styles apply only to `.chat-trajectory.traj-rr` (AI model call trace on);
      the legacy one-line accordion keeps its existing rules.
