@@ -537,9 +537,58 @@
     function hydrateTraceFromLive(d, fromPulse) {
       if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
-      var avail = Array.isArray(data.available_correlations) ? data.available_correlations : [];
-      var spans = Array.isArray(data.spans) ? data.spans : [];
+      var avail = Array.isArray(data.available_correlations) ? data.available_correlations.slice() : [];
+      var spans = Array.isArray(data.spans) ? data.spans.slice() : [];
       var cid = data.correlation_id || (avail[0] && avail[0].correlation_id) || "";
+
+      /* Safety fallback: if upstream returned flat audit `items` without `spans`, synthesize correlations & spans */
+      if (spans.length === 0 && Array.isArray(data.items) && data.items.length > 0) {
+        var byCorr = {};
+        var corrOrder = [];
+        data.items.forEach(function (it, idx) {
+          var itemCid = String(it.correlation_id || ("audit-seq-" + (it.seq || (idx + 1)))).trim();
+          if (!byCorr[itemCid]) {
+            byCorr[itemCid] = [];
+            corrOrder.push(itemCid);
+          }
+          byCorr[itemCid].push(it);
+        });
+        if (avail.length === 0) {
+          avail = corrOrder.slice(0, 20).map(function (cKey) {
+            var grp = byCorr[cKey] || [];
+            var head = grp[0] || {};
+            var actLbl = head.action_label_ko || hzAction(head.action_kind || "audit.record");
+            return {
+              correlation_id: cKey,
+              span_count: grp.length,
+              label: actLbl + " · " + cKey.slice(0, 14) + " (" + grp.length + "단계)",
+              origin: "operator_audit"
+            };
+          });
+        }
+        if (!cid || !byCorr[cid]) cid = corrOrder[0] || "";
+        var chosen = (byCorr[cid] || []).slice().sort(function (a, b) { return Number(a.seq || 0) - Number(b.seq || 0); });
+        spans = chosen.map(function (it, idx) {
+          var ts = pickEventTimestamp(it);
+          var parsedD = parseIsoDateSafe(ts);
+          return {
+            source_table: "audit_log",
+            seq: Number(it.seq || (idx + 1)),
+            audit_seq: Number(it.seq || (idx + 1)),
+            kind: it.action_kind || "audit.record",
+            kind_ko: it.action_label_ko || hzAction(it.action_kind || "audit.record"),
+            step_id: it.rule_id || "",
+            step_label_ko: it.rule_label_ko || "",
+            actor: it.actor_role || hzActor(it.actor || "FDAI System"),
+            agent_icon: it.agent_icon || "/agent-icons/saga.svg",
+            mode_label_ko: it.mode_label_ko || hzMode(it.mode || "shadow"),
+            status: it.status_ko || "기록 완료",
+            recorded_at: ts,
+            epoch_s: parsedD ? Math.floor(parsedD.getTime() / 1000) : idx,
+            summary: it.summary_ko || it.title_ko || ""
+          };
+        });
+      }
 
       /* Always reset TRACES in Live mode so Sample correlation IDs never leak */
       TRACES = {};
@@ -598,10 +647,24 @@
         var widthPct = spans.length === 1
           ? 32
           : Math.max(12, Math.min(28, Math.floor(90 / Math.max(1, spans.length))));
-        var toneColor = sp.source_table === "process_event" ? "var(--sig-auto)" : (String(sp.kind || "").indexOf("hil") !== -1 ? "var(--sig-human)" : "var(--sig-live)");
+        var stageKey = sp.lifecycle_stage || (function () {
+          var kd = String(sp.kind || "").toLowerCase();
+          if (kd.indexOf("verify") !== -1 || kd.indexOf("effect") !== -1) return "verify";
+          if (kd.indexOf("rollback") !== -1 || kd.indexOf("remediat") !== -1 || kd.indexOf("action.") === 0 || kd.indexOf("executor.") === 0) return "execute";
+          if (kd.indexOf("hil") !== -1 || kd.indexOf("approv") !== -1 || kd.indexOf("waiting") !== -1) return "approval";
+          if (kd.indexOf("risk_gate") === 0 || kd.indexOf("policy.") === 0 || kd.indexOf("abstain") !== -1 || kd.indexOf("compliant") !== -1 || kd.indexOf("t1_") !== -1) return "policy";
+          if (kd.indexOf("audit.") === 0 || kd.indexOf("completed") !== -1) return "audit";
+          return "observe";
+        })();
+        var toneColor = (stageKey === "approval")
+          ? "var(--sig-human)"
+          : ((stageKey === "execute" || stageKey === "verify")
+            ? "var(--sig-sre)"
+            : ((stageKey === "policy" || sp.source_table === "process_event") ? "var(--sig-auto)" : "var(--sig-live)"));
         var kindKo = sp.kind_ko || hzAction(sp.kind || "event");
         var actorKo = sp.actor ? hzActor(sp.actor) : "FDAI 시스템";
         var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "운영 이력 기록";
+        var decisionTier = sp.decision_tier || (sp.source_table === "process_event" ? "워크플로 제어" : "관측·기록");
         var stepLabelKo = sp.step_label_ko || "";
         var spTime = pickEventTimestamp(sp);
         var rawSum = sp.summary || "";
@@ -623,9 +686,9 @@
           color: toneColor,
           offset: formatTraceOffsetKo(rel),
           dur: stepLabelKo || "즉시 기록",
-          tier: (sp.mode_label_ko || "감시 전용") + " · " + sourceKo,
+          tier: (sp.mode_label_ko || "감시 전용") + " · " + decisionTier + " · " + sourceKo,
           status: sp.status || "기록 완료",
-          lineageKey: idx === 0 ? "input" : (idx === spans.length - 1 ? "audit" : "decision"),
+          lineageKey: stageKey,
           body: cleanBody,
           auditSeq: Number(sp.audit_seq || sp.seq || 0)
         };
@@ -688,30 +751,41 @@
       }
 
       var trIntStatus = (d.audit_integrity && d.audit_integrity.status) || "not-measured";
+      var hasStage = function (key) {
+        return mappedSpans.some(function (s) { return s.lineageKey === key; });
+      };
+      var honestLifecycle = (Array.isArray(data.lifecycle_summary) && data.lifecycle_summary.length > 0)
+        ? data.lifecycle_summary
+        : [
+            { key: "observe", step: "1. 감지·관측", state: hasStage("observe") || spans.length > 0 ? "기록됨" : "미관측", current: false },
+            { key: "policy", step: "2. 정책·위험 평가", state: hasStage("policy") ? "평가 완료" : "미수행", current: false },
+            { key: "approval", step: "3. 담당자 승인", state: hasWait ? "승인 대기" : (hasStage("approval") ? "승인 기록" : "해당 없음 (감시 전용)"), current: hasWait && !hasDone },
+            { key: "execute", step: "4. 안전 실행", state: hasStage("execute") ? "실행 기록됨" : "해당 없음 (감시 전용)", current: false },
+            { key: "verify", step: "5. 독립 효과 검증", state: hasStage("verify") ? "검증 완료" : "미수행", current: false },
+            { key: "audit", step: "6. 운영 이력 봉인", state: trIntStatus === "verified" ? "봉인 완료" : "기록됨", current: !hasWait && spans.length > 0 }
+          ];
+      var stageCountOf = function (key) {
+        return mappedSpans.filter(function (s) { return s.lineageKey === key; }).length;
+      };
       TRACES[cid] = {
         title: firstKindKo + " · 실행 추적 워터폴 (" + spans.length + "개 단계 · " + durLabel + ")",
         duration: durLabel,
-        complete: trIntStatus === "verified" ? "완전 (결손 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 확인 필요"),
-        badge: "실측 연결됨 · " + spans.length + "개 단계",
+        complete: trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 확인 필요"),
+        badge: "실시간 연결 · " + spans.length + "개 단계",
         badgeTone: spans.length > 0 ? "live" : "neutral",
         target: traceTargetDisplay,
         targetRef: data.target_resource_ref || cid,
         targetIcon: traceTargetIcon,
         ticks: wfTicks,
         defaultSpan: 0,
-        lifecycle: [
-          { step: "1. 관측·시작", state: hasCreated || spans.length > 0 ? "기록됨" : "대기", current: false },
-          { step: "2. 정책 평가", state: hasPolicy ? "평가 완료" : "확인", current: false },
-          { step: "3. 담당자 승인", state: hasWait ? "승인 대기" : "해당 없음", current: hasWait && !hasDone },
-          { step: "4. 실행", state: hasDone ? "완료" : "감시 모드", current: false },
-          { step: "5. 독립 관측", state: spans.length > 0 ? "연결됨" : "대기", current: false },
-          { step: "6. 종결", state: hasDone ? "봉인 완료" : "진행 중", current: hasDone }
-        ],
+        lifecycle: honestLifecycle,
         spans: mappedSpans,
         lineage: [
-          { key: "input", stage: "1단계 관측", title: "사건 감지 · 실행 시작", meta: "실시간 관측에서 첫 단계가 기록된 시점입니다." },
-          { key: "decision", stage: "2단계 판정", title: "규칙 · 승인 평가 경로", meta: "총 " + spans.length + "개 단계가 순서대로 기록되었습니다." },
-          { key: "audit", stage: "3단계 감사 기록", title: "변경 불가 운영 이력 봉인", meta: "원장 무결성: " + ((d.audit_integrity && d.audit_integrity.status === "verified") ? "정상 검증됨" : "점검 필요") }
+          { key: "observe", stage: "1단계 감지·관측", title: "사건 감지 및 상태 관측 (Heimdall · Odin)", meta: "관측·시작 기록 " + stageCountOf("observe") + "건 · 상관관계와 인과관계를 구분해 수집합니다." },
+          { key: "policy", stage: "2단계 정책·위험 평가", title: "규칙 기반 정책 및 위험도 판정 (Forseti · Mimir)", meta: stageCountOf("policy") > 0 ? ("정책·위험 평가 기록 " + stageCountOf("policy") + "건이 규칙 기반(T0/T1)으로 평가되었습니다.") : "이 사건에는 별도 정책 위반 판정 단계가 기록되지 않았습니다." },
+          { key: "approval", stage: "3단계 담당자 승인 경계", title: "명시적 승인 확인 (Var · 침묵≠권한)", meta: stageCountOf("approval") > 0 ? ("승인 절차 기록 " + stageCountOf("approval") + "건 · 승인자와 실행자 신원을 분리합니다.") : "감시 전용 또는 상태 변경이 없어 승인 요청이 발생하지 않았습니다." },
+          { key: "execute", stage: "4~5단계 실행·독립 검증", title: "안전 실행 및 독립 효과 검증 (Thor · Vidar)", meta: (stageCountOf("execute") + stageCountOf("verify")) > 0 ? ("실행 " + stageCountOf("execute") + "건 · 독립 검증 " + stageCountOf("verify") + "건 (실행 성공과 효과 검증을 분리)") : "실제 리소스 변경 실행 없음 (조회·감시 전용 안전 경계 유지)" },
+          { key: "audit", stage: "6단계 운영 이력 봉인", title: "변경 불가 운영 이력 기록 (Saga)", meta: "기록 무결성: " + (trIntStatus === "verified" ? "정상 검증됨 (누락 0건)" : (trIntStatus === "not-measured" ? "미측정" : "무결성 점검 필요")) }
         ]
       };
 

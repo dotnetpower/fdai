@@ -645,11 +645,16 @@ async fn api_evidence_trace(
         if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            if !integrity_alert && payload_is_empty_trace_or_stub(&payload) && state.db.is_configured() {
+            let lacks_trace_projection = !payload_has_non_empty_array(&payload, &["spans"]);
+            if !integrity_alert
+                && (lacks_trace_projection || payload_is_empty_trace_or_stub(&payload))
+                && state.db.is_configured()
+            {
                 upstream_trace_fallback_payload =
                     Some((payload, audit_integrity, integrity_verified, integrity_alert));
             } else {
                 normalize_upstream_trace_timestamps(&mut payload);
+                enrich_trace_payload_from_audit_items_if_needed(&mut payload, corr, &audit_integrity);
                 return json_api_response(
                     StatusCode::OK,
                     json!({
@@ -658,7 +663,9 @@ async fn api_evidence_trace(
                         "domain": "evidence",
                         "panel": "trace",
                         "mode": mode,
-                        "correlation_id": corr,
+                        "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
+                            payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+                        }),
                         "endpoint": path,
                         "measurement_state": "measured",
                         "read_only": true,
@@ -681,8 +688,10 @@ async fn api_evidence_trace(
             let prefer_db = upstream_trace_fallback_payload
                 .as_ref()
                 .map_or(true, |(up_p, _, _, _)| {
-                    payload_has_non_empty_array(&db_payload, &["spans", "items", "recent_correlations"])
-                        || is_migrated_stub_payload(up_p)
+                    payload_has_non_empty_array(
+                        &db_payload,
+                        &["spans", "available_correlations", "items"],
+                    ) || is_migrated_stub_payload(up_p)
                 });
             if prefer_db {
                 let audit_integrity = extract_audit_integrity(&db_payload);
@@ -715,9 +724,11 @@ async fn api_evidence_trace(
         }
     }
 
-    if let Some((payload, audit_integrity, integrity_verified, integrity_alert)) =
+    if let Some((mut payload, audit_integrity, integrity_verified, integrity_alert)) =
         upstream_trace_fallback_payload
     {
+        normalize_upstream_trace_timestamps(&mut payload);
+        enrich_trace_payload_from_audit_items_if_needed(&mut payload, corr, &audit_integrity);
         return json_api_response(
             StatusCode::OK,
             json!({
@@ -726,7 +737,9 @@ async fn api_evidence_trace(
                 "domain": "evidence",
                 "panel": "trace",
                 "mode": mode,
-                "correlation_id": corr,
+                "correlation_id": corr.map(Value::from).unwrap_or_else(|| {
+                    payload.get("correlation_id").cloned().unwrap_or(Value::Null)
+                }),
                 "endpoint": path,
                 "measurement_state": "measured",
                 "read_only": true,
@@ -1526,6 +1539,31 @@ fn normalize_upstream_trace_timestamps(payload: &mut Value) {
                     normalize_timestamp_aliases(obj);
                 }
             }
+        }
+    }
+}
+
+fn enrich_trace_payload_from_audit_items_if_needed(
+    payload: &mut Value,
+    requested_corr: Option<&str>,
+    integrity: &Value,
+) {
+    if payload_has_non_empty_array(payload, &["spans"]) {
+        return;
+    }
+    let Some(items) = payload
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+        .cloned()
+    else {
+        return;
+    };
+    let synthesized =
+        crate::repos::evidence::build_trace_from_audit_items(&items, requested_corr, integrity);
+    if let (Some(dst), Some(src)) = (payload.as_object_mut(), synthesized.as_object()) {
+        for (k, v) in src {
+            dst.entry(k.clone()).or_insert_with(|| v.clone());
         }
     }
 }
@@ -2835,6 +2873,92 @@ mod tests {
                 assert_eq!(be_db.get("upstream_status"), Some(&json!(200)));
                 assert!(be_db.pointer("/data/items").and_then(Value::as_array).is_some());
                 assert!(be_db.pointer("/data/summary").and_then(Value::as_object).is_some());
+            }
+        }
+
+        server_handle.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn evidence_trace_discovery_synthesizes_spans_from_audit_items_and_uses_db_when_configured() -> TestResult {
+        let mock_upstream = Router::new().route(
+            "/audit",
+            get(|| async {
+                Json(json!({
+                    "items": [
+                        {
+                            "seq": 5001,
+                            "correlation_id": "corr-trace-synth-1",
+                            "actor": "fdai.pantheon.forseti",
+                            "action_kind": "risk_gate.unified",
+                            "mode": "shadow",
+                            "recorded_at": "2026-11-29T01:00:00Z",
+                            "entry": { "rule_id": "compute.vm.environment-tag.required", "decision": "hil" }
+                        },
+                        {
+                            "seq": 5002,
+                            "correlation_id": "corr-trace-synth-1",
+                            "actor": "fdai.core.hil_resume",
+                            "action_kind": "hil.requested",
+                            "mode": "enforce",
+                            "recorded_at": "2026-11-29T01:00:05Z",
+                            "entry": { "rule_id": "compute.vm.environment-tag.required" }
+                        }
+                    ],
+                    "next_cursor": null,
+                    "summary": {
+                        "integrity": { "status": "verified", "current_link_gap_count": 0 }
+                    }
+                }))
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_upstream).await;
+        });
+
+        // Without DB configured, /api/v4/evidence/trace still synthesizes spans, available_correlations & honest 6-stage lifecycle
+        let no_db_app = build_router(test_state(format!("http://{addr}")));
+        let (st, bytes) = fetch_body(&no_db_app, "/api/v4/evidence/trace").await?;
+        assert_eq!(st, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body.get("measurement_state"), Some(&json!("measured")));
+        assert_eq!(body.get("correlation_id"), Some(&json!("corr-trace-synth-1")));
+        let spans = body
+            .pointer("/data/spans")
+            .and_then(Value::as_array)
+            .ok_or("missing synthesized spans")?;
+        assert_eq!(spans.len(), 2);
+        let avail = body
+            .pointer("/data/available_correlations")
+            .and_then(Value::as_array)
+            .ok_or("missing synthesized available_correlations")?;
+        assert_eq!(avail.len(), 1);
+        let lifecycle = body
+            .pointer("/data/lifecycle_summary")
+            .and_then(Value::as_array)
+            .ok_or("missing honest 6-stage lifecycle_summary")?;
+        assert_eq!(lifecycle.len(), 6);
+        assert_eq!(lifecycle[4].get("state"), Some(&json!("미수행")));
+
+        // With local DB configured, /api/v4/evidence/trace enriches from repos::evidence::fetch_trace (postgres-direct)
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let db_state = AppState::from_repo_root_with_local_db(root, format!("http://{addr}"));
+        if db_state.db.is_configured() {
+            let db_app = build_router(db_state);
+            let (db_st, db_bytes) = fetch_body(&db_app, "/api/v4/evidence/trace").await?;
+            assert_eq!(db_st, StatusCode::OK);
+            let db_body: Value = serde_json::from_slice(&db_bytes)?;
+            if db_body.get("source") == Some(&json!("postgres-direct")) {
+                assert!(db_body.pointer("/data/spans").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+                assert!(db_body.pointer("/data/available_correlations").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+                assert_eq!(db_body.pointer("/data/lifecycle_summary").and_then(Value::as_array).map(Vec::len), Some(6));
             }
         }
 

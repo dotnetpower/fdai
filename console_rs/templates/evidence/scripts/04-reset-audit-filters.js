@@ -534,10 +534,13 @@
       var lcHost = document.getElementById("evTraceLifecycle");
       var lcFrag = document.createDocumentFragment();
       (tr.lifecycle || []).forEach(function (lc, idx) {
-        var isDone = lc.state === "완료" || lc.state === "통과" || lc.state === "기록 완료" || lc.state === "기록됨" || lc.state === "평가 완료" || lc.state === "연결됨" || lc.state === "봉인 완료";
-        var tone = lc.current ? "human" : (isDone ? "live" : "neutral");
-        var dotColor = lc.current ? "var(--sig-human)" : (isDone ? "var(--sig-live)" : "var(--cs-hairline)");
-        var stepSym = lc.current ? "▲" : (isDone ? "✓" : "○");
+        var st = String(lc.state || "");
+        var isAlert = st.indexOf("차단") !== -1 || st.indexOf("경고") !== -1;
+        var isWait = lc.current || st.indexOf("대기") !== -1 || st.indexOf("요청") !== -1;
+        var isDone = !isAlert && !isWait && (st === "완료" || st === "통과" || st === "기록 완료" || st === "기록됨" || st === "평가 완료" || st === "연결됨" || st === "봉인 완료" || st === "실행 기록됨" || st === "검증 완료" || st === "승인 완료" || st === "승인 기록");
+        var tone = isAlert ? "sec" : (isWait ? "human" : (isDone ? "live" : "neutral"));
+        var dotColor = isAlert ? "var(--sig-sec)" : (isWait ? "var(--sig-human)" : (isDone ? "var(--sig-live)" : "var(--cs-hairline)"));
+        var stepSym = isAlert ? "!" : (isWait ? "▲" : (isDone ? "✓" : "○"));
         lcFrag.appendChild(mk("div", {
           className: "cs-step" + (lc.current ? " is-current" : isDone ? " is-done" : ""),
           "aria-current": lc.current ? "step" : null,
