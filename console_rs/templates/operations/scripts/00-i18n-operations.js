@@ -104,6 +104,10 @@
     "예시 사전 검증 중...": "Running sample dry-run...",
     "사전 검증 평가를 사용할 수 없습니다 (미측정)": "Dry-run evaluation unavailable (not_measured)",
     "미측정 대기": "Awaiting measurement",
+    "등록된 변경 요청 없음 (0건)": "No registered change requests (0)",
+    "등록된 변경 창 없음 (0건)": "No registered change windows (0)",
+    "Sample 모드 격리": "Sample mode isolation",
+    "탐지 상태": "Detection status",
 
     // Code Security panel
     "스캔 요청 초안 검토": "Review scan request draft",

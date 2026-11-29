@@ -8,9 +8,11 @@
     }
     .ag-icon-sm { width: 16px; height: 16px; }
     .ag-icon-lg { width: 26px; height: 26px; }
-    :root[data-theme="dark"] .ag-icon,
-    :root[data-theme="dark"] image.ag-icon {
-      filter: invert(0.92);
+    /* Agent icons v2 carry their own gradient palette tuned for both the light (#ffffff) and
+       dark (#181f27) cards, so no theme filter is applied in either theme. */
+    .ag-icon,
+    image.ag-icon {
+      filter: none;
     }
 
     .ag-avatar {

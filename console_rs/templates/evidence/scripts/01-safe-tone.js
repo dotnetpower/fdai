@@ -840,7 +840,7 @@
 
     function csvCell(val) {
       var s = String(val == null ? "" : val).replace(/\r?\n/g, " ");
-      if (/^[=+\-@\t\r]/.test(s)) {
+      if (/^\s*[=+\-@\t\r]/.test(s)) {
         s = "'" + s;
       }
       return '"' + s.replace(/"/g, '""') + '"';

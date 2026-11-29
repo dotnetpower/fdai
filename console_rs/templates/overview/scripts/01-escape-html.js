@@ -991,6 +991,7 @@
                 updateResourceInspector(r, true);
                 tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                 tr.classList.add("is-active");
+                openResourceInspectorFloat(tr);
               });
               tr.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {
@@ -998,6 +999,7 @@
                   updateResourceInspector(r, true);
                   tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                   tr.classList.add("is-active");
+                  openResourceInspectorFloat(tr);
                 }
               });
 
@@ -1035,6 +1037,14 @@
         }
       }
 
+      function openResourceInspectorFloat(triggerEl) {
+        const aside = document.getElementById("ovResInspector");
+        if (!aside) return;
+        if (typeof window.fdaiOpenInlineInspector === "function") {
+          window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined);
+        }
+      }
+
       document.getElementById("ovResourceWorkbench")?.addEventListener("click", (ev) => {
         const btn = ev.target?.closest?.("[data-res-select]");
         if (!btn) return;
@@ -1045,6 +1055,10 @@
         if (found) {
           updateResourceInspector(found, true);
           renderResourceViews();
+          const liveBtn = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select]"))
+            .find((el) => el.getAttribute("data-res-select") === id) || btn;
+          lastResTriggerEl = liveBtn;
+          openResourceInspectorFloat(liveBtn);
         }
       });
 

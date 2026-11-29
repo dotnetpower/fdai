@@ -2,11 +2,22 @@
         liveDashData = data;
         const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
         if (!sec) return;
+        const subOpts = Array.isArray(data.subscriptions) ? data.subscriptions : [];
         const scopeOpts = Array.isArray(data.scope_options) ? data.scope_options : [];
         if (globalSub) {
           const liveSubPairs = [["all", "스코프: 전체 실측"]];
+          const seenIds = new Set(["all"]);
+          subOpts.forEach((sub) => {
+            if (sub && sub.id && !seenIds.has(sub.id)) {
+              seenIds.add(sub.id);
+              liveSubPairs.push([sub.id, `구독: ${sub.label || sub.id}`]);
+            }
+          });
           scopeOpts.forEach((opt) => {
-            if (opt && opt.id) liveSubPairs.push([opt.id, `리소스 그룹: ${opt.id} (${fmtNum(opt.count)})`]);
+            if (opt && opt.id && !seenIds.has(opt.id)) {
+              seenIds.add(opt.id);
+              liveSubPairs.push([opt.id, `리소스 그룹: ${opt.id} (${fmtNum(opt.count)})`]);
+            }
           });
           restoreSelectOptions(globalSub, liveSubPairs, resState.sub);
         }

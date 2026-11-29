@@ -158,7 +158,7 @@
                     <div class="cd-micro-toast" id="cdMicroToast" hidden role="status" aria-live="polite"></div>
                     <button type="button" class="cd-scroll-bottom-btn" id="cdScrollBottomBtn" hidden aria-label="최신 답변으로 이동">최신 답변으로 ↓</button>
                     <div class="cd-slash-popover" id="cdSlashPopover" hidden role="listbox" aria-label="빠른 명령어">
-                      <button type="button" class="cd-slash-row" role="option" aria-selected="true" data-cmd="/risks" data-slash="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘" data-slash-en="/risks Summarize active incidents and top operational risks">
+                      <button type="button" class="cd-slash-row" role="option" aria-selected="true" data-cmd="/risks" data-aliases="/incidents" data-slash="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘" data-slash-en="/risks Summarize active incidents and top operational risks">
                         <span><strong>/risks</strong> <span>· 지금 대응할 인시던트와 핵심 리스크를 표로 요약합니다</span></span>
                         <span class="cd-slash-tag">위험 · 대응</span>
                       </button>
@@ -206,7 +206,7 @@
                         <button type="button" id="cdAttachmentRemove" aria-label="첨부 파일 제거" title="첨부 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다." style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:13px;line-height:1;">×</button>
                       </div>
                       <input type="file" id="cdFileInput" hidden>
-                      <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황, 인시던트, 리소스 관계, 감사 기록을 자연스럽게 물어보세요... (/ 입력 시 빠른 명령)" aria-label="질문 입력"></textarea>
+                      <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황, 인시던트, 리소스 관계, 감사 기록을 자연스럽게 물어보세요... (/ 입력 시 빠른 명령)" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
                       <div class="chat-pill-bar">
                         <div class="chat-pill-left">
                           <button type="button" class="chat-pill-icon-btn" id="cdAttachBtn" title="참고 파일 첨부" aria-label="참고 파일 첨부" data-ut-title="파일 첨부" data-ut-body="질문에 함께 참고할 로컬 파일을 첨부합니다.">+</button>
@@ -248,13 +248,13 @@
                   <button type="button" class="cd-rail-overlay-close" id="cdCloseRightOverlayBtn" aria-label="자료 패널 닫기" title="패널 접기/닫기 (Esc)" data-ut-title="자료 패널 닫기" data-ut-body="우측 실측 자료 패널을 접거나 닫습니다 (Esc).">×</button>
                 </div>
                 <div class="cd-insp-tabs" role="tablist" aria-label="자료 패널 탭">
-                  <button type="button" class="cd-insp-tab is-active" role="tab" aria-selected="true" data-insp-tab="evidence">실측 자료</button>
-                  <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="context">연결 · 환경</button>
-                  <button type="button" class="cd-insp-tab" role="tab" aria-selected="false" data-insp-tab="lineage">계통 · 감사</button>
+                  <button type="button" class="cd-insp-tab is-active" id="cdTabBtnEvidence" role="tab" aria-selected="true" aria-controls="cdTabEvidence" data-insp-tab="evidence">실측 자료</button>
+                  <button type="button" class="cd-insp-tab" id="cdTabBtnContext" role="tab" aria-selected="false" aria-controls="cdTabContext" data-insp-tab="context">연결 · 환경</button>
+                  <button type="button" class="cd-insp-tab" id="cdTabBtnLineage" role="tab" aria-selected="false" aria-controls="cdTabLineage" data-insp-tab="lineage">계통 · 감사</button>
                 </div>
                 <div class="cd-insp-body" id="cdInspBody">
                   <!-- Tab 1: 5-Block Evidence & Journey Hierarchy -->
-                  <div id="cdTabEvidence" style="display:grid;gap:4px;">
+                  <div id="cdTabEvidence" role="tabpanel" aria-labelledby="cdTabBtnEvidence" style="display:grid;gap:4px;">
                     <div class="cd-insp-card" id="inspSessionSummary">
                       <div class="cd-insp-card-head">
                         <span>현재 대화</span>
@@ -311,7 +311,7 @@
                   </div>
 
                   <!-- Tab 2: Source Readiness & Collapsible Session Technical Metadata -->
-                  <div id="cdTabContext" hidden style="display:grid;gap:4px;">
+                  <div id="cdTabContext" role="tabpanel" aria-labelledby="cdTabBtnContext" hidden style="display:grid;gap:4px;">
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
                         <span>데이터 소스 준비 상태</span>
@@ -340,7 +340,7 @@
                   </div>
 
                   <!-- Tab 3: Lineage & Audit Preview -->
-                  <div id="cdTabLineage" hidden style="display:grid;gap:4px;">
+                  <div id="cdTabLineage" role="tabpanel" aria-labelledby="cdTabBtnLineage" hidden style="display:grid;gap:4px;">
                     <div class="cd-insp-card">
                       <div class="cd-insp-card-head">
                         <span>계통 노드 미리보기</span>

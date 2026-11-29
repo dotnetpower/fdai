@@ -125,6 +125,11 @@
           liveReqSeq += 1;
           inFlightHydrateUrl = "";
           if (liveAbortCtrl) { liveAbortCtrl.abort(); liveAbortCtrl = null; }
+          const refreshBtn = document.getElementById("ovLiveRefreshBtn");
+          if (refreshBtn) {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = "새로고침";
+          }
           if (banner) {
             banner.hidden = true;
             banner.setAttribute("data-hydration-state", "sample");
@@ -183,10 +188,10 @@
           refreshBtn.disabled = false;
           refreshBtn.textContent = "새로고침";
         }
-        lastHydratedUrl = url;
-        lastHydratedAt = Date.now();
 
         if (!res.ok || !res.data) {
+          lastHydratedUrl = "";
+          lastHydratedAt = 0;
           const isTimeout = Boolean(res && (res.timedOut || res.status === 408));
           const isServerErr = Boolean(res && res.status >= 500);
           const errHeadline = isTimeout
@@ -209,6 +214,8 @@
         }
 
         const env = res.data;
+        lastHydratedUrl = url;
+        lastHydratedAt = Date.now();
         const mState = env.measurement_status || env.measurement_state || "not-measured";
         const srcName = env.source === "postgres-direct" ? "실시간 운영 기록" : (env.source || "운영 서비스");
         if (mState === "measured") {
@@ -784,6 +791,8 @@
         appendRealtimePulseEventToScatter(payload);
       }
 
+      let ovMissedPulseWhileHidden = false;
+
       function handleLivePulse(payload) {
         if (!payload || typeof payload !== "object" || !isLiveModeActive()) return;
         const key = `${payload.tick || ""}:${payload.audit_latest_seq || ""}:${payload.journal_watermark || ""}:${payload.delta_audit || ""}`;
@@ -806,6 +815,12 @@
         lastPulseKey = key;
         lastPulsePayload = payload;
         lastPulseRxAt = Date.now();
+
+        if (document.hidden) {
+          const changedHidden = Number(payload.delta_audit || 0) > 0 || Number(payload.delta_watermark || 0) > 0;
+          if (changedHidden) ovMissedPulseWhileHidden = true;
+          return;
+        }
 
         renderLivePulseMeta();
         if (dashPulsePaused) {
@@ -860,7 +875,13 @@
         renderLivePulseMeta();
         hydrateActivePanel(undefined, { force: true });
       });
-      window.setInterval(renderLivePulseMeta, 1000);
+      const ovPulseMetaTimer = window.setInterval(() => {
+        if (document.hidden || !isLiveModeActive()) return;
+        renderLivePulseMeta();
+      }, 1000);
+      window.addEventListener("beforeunload", () => {
+        window.clearInterval(ovPulseMetaTimer);
+      });
 
       // R037: Pause periodic sliding timer when backgrounded; resume quietly on return
       document.addEventListener("visibilitychange", () => {
@@ -869,7 +890,10 @@
         } else if (!dashPulsePaused) {
           if (isLiveModeActive()) {
             renderLivePulseMeta();
-            if (resolveActivePanelId() === "dashboard" && liveDashData) {
+            if (ovMissedPulseWhileHidden) {
+              ovMissedPulseWhileHidden = false;
+              hydrateActivePanel(undefined, { force: true });
+            } else if (resolveActivePanelId() === "dashboard" && liveDashData) {
               if (ovScatterGl.canSlide()) {
                 renderLiveDashboardScatter(liveDashData);
                 startDashSlidingTimer();

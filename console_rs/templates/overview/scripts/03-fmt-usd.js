@@ -301,13 +301,19 @@
           if (el && window.fdaiV4Selection?.focusItemElement) {
             window.fdaiV4Selection.focusItemElement(el);
           }
+          if (typeof openResourceInspectorFloat === "function") {
+            openResourceInspectorFloat(el);
+          }
           lastAppliedDeepLinkKey = dedupKey;
           return true;
         }
 
         if (activePanel === "verticals") {
           const vKey = targetId.startsWith("vertical:") ? targetId.slice("vertical:".length) : targetId;
-          const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${vKey}"]`);
+          const safeVertKey = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(vKey)
+            : vKey.replace(/["\\]/g, "\\$&");
+          const cardBtn = document.querySelector(`.panel-view[data-panel-id="verticals"] [data-vert-key="${safeVertKey}"]`);
           if (!cardBtn) return false;
           document.querySelectorAll("[data-vert-key]").forEach((b) => {
             const on = b === cardBtn;
@@ -771,7 +777,15 @@
         if (modeBar) modeBar.hidden = true;
         syncStreamingContainers(false);
 
+        // Prevent Live-only subscription/RG IDs from leaking into Sample mode filters
+        if (SAMPLE_SNAPSHOT.globalSubOpts && !SAMPLE_SNAPSHOT.globalSubOpts.some(([val]) => val === resState.sub)) {
+          resState.sub = "all";
+        }
+        if (SAMPLE_SNAPSHOT.costGovernance?.budgetOpts && !SAMPLE_SNAPSHOT.costGovernance.budgetOpts.some(([val]) => val === activeCostBudget)) {
+          activeCostBudget = "all";
+        }
         restoreSelectOptions(document.getElementById("ovGlobalSubFilter"), SAMPLE_SNAPSHOT.globalSubOpts, resState.sub);
+        updateResActiveFilterChip();
 
         // 1. Dashboard
         const dashSec = document.querySelector('.panel-view[data-panel-id="dashboard"]');

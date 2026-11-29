@@ -8,8 +8,8 @@
                   </div>
                 </div>
                 <div class="table-wrap">
-                  <table class="cs-table">
-                    <thead><tr><th>작업 ID · 요약</th><th>담당 에이전트</th><th>상태</th><th>진행 단계</th><th>갱신</th></tr></thead>
+                  <table class="cs-table" id="bgTaskTable" data-sortable>
+                    <thead><tr><th data-sort-key="id">작업 ID · 요약</th><th data-sort-key="agent">담당 에이전트</th><th data-sort-key="status">상태</th><th data-sort-key="progress">진행 단계</th><th data-sort-key="updated">갱신</th></tr></thead>
                     <tbody id="bgTaskTableBody"></tbody>
                   </table>
                 </div>

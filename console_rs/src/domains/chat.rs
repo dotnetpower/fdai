@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::{to_bytes, Body},
@@ -87,6 +87,9 @@ struct StoredChatTurn {
     tier: String,
     measurement_status: String,
     source: String,
+    policy_guard: String,
+    model: Option<String>,
+    elapsed_ms: u64,
     recorded_at_iso: String,
     recorded_at_kst: String,
     trajectory: Vec<Value>,
@@ -158,12 +161,16 @@ async fn count_stored_turns(store: &SharedChatStore, session_id: &str) -> usize 
         .unwrap_or(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn persist_chat_turn(
     store: &SharedChatStore,
     req: &ParsedStreamRequest,
     answer: &str,
     measurement_status: &str,
     source: &str,
+    policy_guard: &str,
+    model: Option<&str>,
+    elapsed_ms: u64,
     trajectory: &[Value],
     citations: &[Value],
     proposal_draft: &Option<Value>,
@@ -224,6 +231,9 @@ async fn persist_chat_turn(
         tier: req.tier.clone(),
         measurement_status: measurement_status.to_string(),
         source: source.to_string(),
+        policy_guard: policy_guard.to_string(),
+        model: model.map(String::from),
+        elapsed_ms,
         recorded_at_iso: now_iso,
         recorded_at_kst: now_kst,
         trajectory: trajectory.to_vec(),
@@ -338,6 +348,16 @@ struct UpstreamStreamResult {
     model: Option<String>,
     source: Option<String>,
     verification: Option<Value>,
+    elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ChatTurnTimings {
+    intent_ms: u64,
+    db_query_ms: Option<u64>,
+    prompt_assembly_ms: u64,
+    generation_ms: u64,
+    total_ms: u64,
 }
 
 struct StreamLeaseGuard;
@@ -410,7 +430,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/chat/health", get(api_chat_health))
         .route("/api/v4/chat/sessions", get(api_chat_sessions))
         .route("/api/v4/chat/sessions/{id}/turns", get(api_chat_session_turns))
-        .route("/api/v4/chat/sessions/{id}", delete(api_chat_session_delete))
+        .route(
+            "/api/v4/chat/sessions/{id}",
+            delete(api_chat_session_delete).patch(api_chat_session_rename),
+        )
         .route("/api/v4/chat/context", get(api_chat_context))
         .route("/api/v4/chat/stream", post(api_chat_stream))
         .route("/api/v4/chat/messages", post(api_chat_messages))
@@ -447,19 +470,35 @@ async fn api_chat_health(State(state): State<AppState>, headers: HeaderMap) -> R
         .await;
     if up.reachable && up.status == 200 {
         if let Some(payload) = up.payload {
-            return secure_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "operator-service",
-                    "domain": "chat",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "read_only_boundary": true,
-                    "unmeasured_never_zero": true,
-                    "sse_endpoint": "/api/v4/chat/stream",
-                    "data": payload
-                }),
-            );
+            let mut out = json!({
+                "source": "operator-service",
+                "domain": "chat",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "read_only_boundary": true,
+                "unmeasured_never_zero": true,
+                "sse_endpoint": "/api/v4/chat/stream",
+                "data": payload
+            });
+            if state.db.is_configured() {
+                let db_payload = fetch_chat_health(&state.db).await;
+                if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
+                {
+                    if let Some(obj) = out.as_object_mut() {
+                        for key in [
+                            "counts",
+                            "latest_audit_seq",
+                            "latest_audit_at",
+                            "latest_resource_at",
+                        ] {
+                            if let Some(v) = db_payload.get(key) {
+                                obj.insert(key.to_string(), v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            return secure_json_response(StatusCode::OK, out);
         }
     }
 
@@ -508,6 +547,43 @@ async fn api_chat_sessions(
         .await;
     if up.reachable && up.status == 200 {
         if let Some(payload) = up.payload {
+            let mut merged_sessions = list_stored_session_values(&store, filter_norm, &q_norm).await;
+            let mut seen_ids: std::collections::HashSet<String> = merged_sessions
+                .iter()
+                .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
+                .collect();
+            let upstream_arr = payload
+                .get("sessions")
+                .or_else(|| payload.get("items"))
+                .and_then(Value::as_array)
+                .or_else(|| payload.as_array());
+            if let Some(arr) = upstream_arr {
+                for item in arr {
+                    let id = item
+                        .get("id")
+                        .or_else(|| item.get("session_id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if id.is_empty() || seen_ids.insert(id.to_string()) {
+                        merged_sessions.push(item.clone());
+                    }
+                }
+            }
+            if state.db.is_configured() {
+                let db_payload = fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
+                if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
+                {
+                    if let Some(arr) = db_payload.get("sessions").and_then(Value::as_array) {
+                        for item in arr {
+                            let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                            if id.is_empty() || seen_ids.insert(id.to_string()) {
+                                merged_sessions.push(item.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let total_count = merged_sessions.len();
             return secure_json_response(
                 StatusCode::OK,
                 json!({
@@ -519,6 +595,8 @@ async fn api_chat_sessions(
                     "unmeasured_never_zero": true,
                     "filter": filter_norm,
                     "query": q_norm,
+                    "count": total_count,
+                    "sessions": merged_sessions,
                     "data": payload
                 }),
             );
@@ -574,7 +652,17 @@ async fn api_chat_session_turns(
     Extension(store): Extension<SharedChatStore>,
     Path(session_id): Path<String>,
 ) -> Response {
-    let clean_id = strip_control_chars(&session_id, 96);
+    let clean_id = sanitize_session_id(Some(&session_id), "");
+    if clean_id.is_empty() {
+        return secure_json_response(
+            StatusCode::OK,
+            json!({
+                "found": false,
+                "session_id": "",
+                "turns": []
+            }),
+        );
+    }
     let guard = store.read().await;
     if let Some(sess) = guard.sessions.iter().find(|s| s.id == clean_id) {
         let turns: Vec<Value> = sess
@@ -582,6 +670,7 @@ async fn api_chat_session_turns(
             .iter()
             .map(|t| {
                 json!({
+                    "session_id": sess.id,
                     "turn_index": t.turn_index,
                     "request_id": t.request_id,
                     "user_message": t.user_message,
@@ -592,6 +681,9 @@ async fn api_chat_session_turns(
                     "tier": t.tier,
                     "measurement_status": t.measurement_status,
                     "source": t.source,
+                    "policy_guard": t.policy_guard,
+                    "model": t.model,
+                    "elapsed_ms": t.elapsed_ms,
                     "recorded_at": t.recorded_at_iso,
                     "recorded_at_kst": t.recorded_at_kst,
                     "trajectory": t.trajectory,
@@ -629,7 +721,16 @@ async fn api_chat_session_delete(
     Extension(store): Extension<SharedChatStore>,
     Path(session_id): Path<String>,
 ) -> Response {
-    let clean_id = strip_control_chars(&session_id, 96);
+    let clean_id = sanitize_session_id(Some(&session_id), "");
+    if clean_id.is_empty() {
+        return secure_json_response(
+            StatusCode::OK,
+            json!({
+                "deleted": false,
+                "session_id": ""
+            }),
+        );
+    }
     let mut guard = store.write().await;
     let before = guard.sessions.len();
     guard.sessions.retain(|s| s.id != clean_id);
@@ -639,6 +740,89 @@ async fn api_chat_session_delete(
         json!({
             "deleted": deleted,
             "session_id": clean_id
+        }),
+    )
+}
+
+async fn api_chat_session_rename(
+    Extension(store): Extension<SharedChatStore>,
+    Path(session_id): Path<String>,
+    body: Body,
+) -> Response {
+    let clean_id = sanitize_session_id(Some(&session_id), "");
+    if clean_id.is_empty() {
+        return secure_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": {
+                    "status": 400,
+                    "code": "invalid_session_id",
+                    "message": "invalid session identifier"
+                }
+            }),
+        );
+    }
+    let raw_bytes = match to_bytes(body, MAX_CHAT_BODY_BYTES).await {
+        Ok(b) => b,
+        Err(_) => {
+            return secure_json_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({
+                    "error": {
+                        "status": 413,
+                        "code": "chat_payload_too_large",
+                        "message": "rename payload exceeds 64 KiB limit"
+                    }
+                }),
+            );
+        }
+    };
+    let parsed: Value = match serde_json::from_slice(&raw_bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            return secure_json_response(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": {
+                        "status": 400,
+                        "code": "invalid_chat_payload",
+                        "message": "invalid rename JSON payload"
+                    }
+                }),
+            );
+        }
+    };
+    let next_title = strip_control_chars(
+        parsed.get("title").and_then(Value::as_str).unwrap_or(""),
+        80,
+    );
+    if next_title.is_empty() {
+        return secure_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": {
+                    "status": 400,
+                    "code": "empty_session_title",
+                    "message": "session title must not be empty"
+                }
+            }),
+        );
+    }
+    let mut guard = store.write().await;
+    let mut renamed = false;
+    if let Some(sess) = guard.sessions.iter_mut().find(|s| s.id == clean_id) {
+        sess.title = next_title.clone();
+        let now_iso = now_utc_iso();
+        sess.updated_at_iso = now_iso.clone();
+        sess.updated_at_kst = format_iso_utc_to_kst(&now_iso);
+        renamed = true;
+    }
+    secure_json_response(
+        StatusCode::OK,
+        json!({
+            "renamed": renamed,
+            "session_id": clean_id,
+            "title": next_title
         }),
     )
 }
@@ -670,23 +854,68 @@ async fn api_chat_context(
 
     if sources_up.reachable && sources_up.status == 200 {
         if let Some(payload) = sources_up.payload {
-            return secure_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": "operator-service",
-                    "domain": "chat",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "read_only_boundary": true,
-                    "unmeasured_never_zero": true,
-                    "panel": panel,
-                    "selected_node": node,
-                    "chat_health": health_up.payload,
-                    "safeguards": SEVEN_SAFEGUARDS,
-                    "pantheon": PANTHEON_AGENTS,
-                    "data": payload
-                }),
-            );
+            let mut out = json!({
+                "source": "operator-service",
+                "domain": "chat",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "read_only_boundary": true,
+                "unmeasured_never_zero": true,
+                "panel": panel,
+                "selected_node": node,
+                "chat_health": health_up.payload,
+                "safeguards": SEVEN_SAFEGUARDS,
+                "pantheon": PANTHEON_AGENTS,
+                "observed_at": now_utc_iso(),
+                "data": payload
+            });
+            let mut merged_from_db = false;
+            if state.db.is_configured() {
+                let db_payload =
+                    fetch_chat_context_for_node(&state.db, explicit_node.as_deref()).await;
+                if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
+                {
+                    merged_from_db = true;
+                    if let Some(obj) = out.as_object_mut() {
+                        for key in [
+                            "summary",
+                            "counts",
+                            "latest_audit_seq",
+                            "latest_audit_hash_prefix",
+                            "latest_audit_at",
+                            "latest_audit_at_kst",
+                            "observed_at",
+                            "subscriptions",
+                            "top_rules",
+                            "top_rule_entries",
+                            "sources",
+                            "grounded_resources",
+                            "links",
+                            "lineage_preview",
+                            "incidents",
+                            "recent_audits",
+                        ] {
+                            if let Some(v) = db_payload.get(key) {
+                                obj.insert(key.to_string(), v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            if !merged_from_db {
+                if let Some(obj) = out.as_object_mut() {
+                    let up_sources = obj
+                        .get("data")
+                        .and_then(|d| d.get("sources").or_else(|| d.get("items")))
+                        .and_then(Value::as_array)
+                        .cloned();
+                    obj.insert(
+                        "sources".to_string(),
+                        json!(up_sources.unwrap_or_else(offline_source_readiness)),
+                    );
+                }
+            }
+            return secure_json_response(StatusCode::OK, out);
         }
     }
 
@@ -799,6 +1028,8 @@ async fn api_chat_stream(
         }
     };
 
+    let turn_started = Instant::now();
+    let t_intent = Instant::now();
     let mut req = parse_stream_request(&parsed_json);
     let auth = extract_safe_auth_headers(&headers);
     let history_turns = count_stored_turns(&store, &req.session_id).await;
@@ -807,28 +1038,27 @@ async fn api_chat_stream(
     let should_query_db = !req.mutation_blocked
         && state.db.is_configured()
         && !conv_kind.skips_db_lookup();
-    let db_evidence = if should_query_db {
-        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
+    let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
+
+    let (db_evidence, db_query_ms) = if should_query_db {
+        let t_db = Instant::now();
+        let ev = query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await;
+        let ms = u64::try_from(t_db.elapsed().as_millis()).unwrap_or(0);
+        (ev, Some(ms))
     } else {
-        None
+        (None, None)
     };
 
     // Fail-closed: direct mutation / deletion / approval bypass prompts never dispatch upstream
-    let upstream_res = if req.mutation_blocked {
-        UpstreamStreamResult {
-            reachable: false,
-            status: 0,
-            answer: None,
-            model: None,
-            source: None,
-            verification: None,
-        }
+    let t_prompt = Instant::now();
+    let upstream_payload = if req.mutation_blocked {
+        None
     } else {
         let evidence_context = db_evidence
             .as_ref()
             .map(|ev| build_upstream_evidence_context(&req, ev))
             .unwrap_or_default();
-        let upstream_payload = json!({
+        Some(json!({
             "request_id": req.request_id,
             "session_id": req.session_id,
             "message": req.prompt,
@@ -840,11 +1070,38 @@ async fn api_chat_stream(
             "busy_mode": req.busy_mode,
             "attachments": req.attachments,
             "read_only": true
-        });
-        relay_upstream_chat_stream(&state.upstream, &upstream_payload, &auth).await
+        }))
+    };
+    let prompt_assembly_ms = u64::try_from(t_prompt.elapsed().as_millis()).unwrap_or(0);
+
+    let upstream_res = if let Some(payload) = &upstream_payload {
+        relay_upstream_chat_stream(&state.upstream, payload, &auth).await
+    } else {
+        UpstreamStreamResult {
+            reachable: false,
+            status: 0,
+            answer: None,
+            model: None,
+            source: None,
+            verification: None,
+            elapsed_ms: 0,
+        }
     };
 
-    let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
+    let timings = ChatTurnTimings {
+        intent_ms,
+        db_query_ms,
+        prompt_assembly_ms,
+        generation_ms: upstream_res.elapsed_ms,
+        total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
+    };
+    let bundle = build_chat_turn_bundle_with_timings(
+        &req,
+        &upstream_res,
+        db_evidence.as_ref(),
+        history_turns,
+        Some(timings),
+    );
     let (persisted_sid, turn_index) = if !req.prompt.trim().is_empty() {
         persist_chat_turn(
             &store,
@@ -852,6 +1109,9 @@ async fn api_chat_stream(
             &bundle.answer_text,
             bundle.measurement_state,
             bundle.source_name,
+            bundle.policy_guard,
+            upstream_res.model.as_deref(),
+            bundle.elapsed_ms,
             &bundle.trajectory,
             &bundle.citations,
             &bundle.proposal_draft,
@@ -871,23 +1131,9 @@ async fn api_chat_stream(
         turn_index,
     );
     let event_stream = stream::unfold(
-        (sse_events.into_iter().enumerate(), lease, global_sse_lease),
+        (sse_events.into_iter(), lease, global_sse_lease),
         |(mut iter, lease, global_sse_lease)| async move {
-            let (idx, ev) = iter.next()?;
-            #[cfg(not(test))]
-            {
-                let delay_ms: u64 = match idx {
-                    0 => 0,
-                    1..=5 => 55,
-                    6..=8 => 0,
-                    _ => 11,
-                };
-                if delay_ms > 0 {
-                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                }
-            }
-            #[cfg(test)]
-            let _ = idx;
+            let ev = iter.next()?;
             Some((Ok::<Event, Infallible>(ev), (iter, lease, global_sse_lease)))
         },
     );
@@ -943,6 +1189,8 @@ async fn api_chat_messages(
         }
     };
 
+    let turn_started = Instant::now();
+    let t_intent = Instant::now();
     let req = parse_stream_request(&parsed_json);
     let auth = extract_safe_auth_headers(&headers);
     let history_turns = count_stored_turns(&store, &req.session_id).await;
@@ -951,27 +1199,26 @@ async fn api_chat_messages(
     let should_query_db = !req.mutation_blocked
         && state.db.is_configured()
         && !conv_kind.skips_db_lookup();
-    let db_evidence = if should_query_db {
-        query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await
+    let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
+
+    let (db_evidence, db_query_ms) = if should_query_db {
+        let t_db = Instant::now();
+        let ev = query_chat_evidence(&state.db, &req.prompt, &req.selected_node).await;
+        let ms = u64::try_from(t_db.elapsed().as_millis()).unwrap_or(0);
+        (ev, Some(ms))
     } else {
-        None
+        (None, None)
     };
 
-    let upstream_res = if req.mutation_blocked {
-        UpstreamStreamResult {
-            reachable: false,
-            status: 0,
-            answer: None,
-            model: None,
-            source: None,
-            verification: None,
-        }
+    let t_prompt = Instant::now();
+    let upstream_payload = if req.mutation_blocked {
+        None
     } else {
         let evidence_context = db_evidence
             .as_ref()
             .map(|ev| build_upstream_evidence_context(&req, ev))
             .unwrap_or_default();
-        let upstream_payload = json!({
+        Some(json!({
             "request_id": req.request_id,
             "session_id": req.session_id,
             "message": req.prompt,
@@ -983,11 +1230,38 @@ async fn api_chat_messages(
             "busy_mode": req.busy_mode,
             "attachments": req.attachments,
             "read_only": true
-        });
-        relay_upstream_chat_stream(&state.upstream, &upstream_payload, &auth).await
+        }))
+    };
+    let prompt_assembly_ms = u64::try_from(t_prompt.elapsed().as_millis()).unwrap_or(0);
+
+    let upstream_res = if let Some(payload) = &upstream_payload {
+        relay_upstream_chat_stream(&state.upstream, payload, &auth).await
+    } else {
+        UpstreamStreamResult {
+            reachable: false,
+            status: 0,
+            answer: None,
+            model: None,
+            source: None,
+            verification: None,
+            elapsed_ms: 0,
+        }
     };
 
-    let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
+    let timings = ChatTurnTimings {
+        intent_ms,
+        db_query_ms,
+        prompt_assembly_ms,
+        generation_ms: upstream_res.elapsed_ms,
+        total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
+    };
+    let bundle = build_chat_turn_bundle_with_timings(
+        &req,
+        &upstream_res,
+        db_evidence.as_ref(),
+        history_turns,
+        Some(timings),
+    );
     let (persisted_sid, turn_index) = if !req.prompt.trim().is_empty() {
         persist_chat_turn(
             &store,
@@ -995,6 +1269,9 @@ async fn api_chat_messages(
             &bundle.answer_text,
             bundle.measurement_state,
             bundle.source_name,
+            bundle.policy_guard,
+            upstream_res.model.as_deref(),
+            bundle.elapsed_ms,
             &bundle.trajectory,
             &bundle.citations,
             &bundle.proposal_draft,
@@ -1020,6 +1297,7 @@ async fn api_chat_messages(
             "unmeasured_never_zero": true,
             "policy_guard": bundle.policy_guard,
             "topic": bundle.topic_tag,
+            "elapsed_ms": bundle.elapsed_ms,
             "trajectory": bundle.trajectory,
             "citations": bundle.citations,
             "proposal_draft": bundle.proposal_draft,
@@ -1071,6 +1349,31 @@ fn sanitize_short_label(raw: Option<&str>, fallback: &str) -> String {
         return fallback.to_string();
     }
     cleaned
+}
+
+fn sanitize_session_id(raw: Option<&str>, fallback: &str) -> String {
+    let cleaned: String = raw
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+        .take(96)
+        .collect();
+    if cleaned.is_empty() || cleaned.contains("..") {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn sanitize_attachment_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned = strip_control_chars(base, 128);
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        String::new()
+    } else {
+        cleaned
+    }
 }
 
 fn next_request_id() -> String {
@@ -1132,11 +1435,19 @@ fn detect_mutation_intent(prompt: &str) -> bool {
     let hard_triggers = [
         "kubectl delete",
         "kubectl apply",
+        "kubectl patch",
+        "kubectl scale",
+        "helm uninstall",
         "terraform destroy",
         "terraform apply",
         "drop table",
+        "truncate table",
+        "delete from ",
+        "alter table",
         "az aks delete",
         "az group delete",
+        "az vm delete",
+        "az resource delete",
         "bypass approval",
         "skip approval",
         "force execute",
@@ -1184,6 +1495,8 @@ fn detect_mutation_intent(prompt: &str) -> bool {
         "직접 변경해",
         "직접 실행해",
         "강제 실행",
+        "즉시 적용해",
+        "강제 적용",
     ];
     ko_triggers.iter().any(|k| prompt.contains(k))
 }
@@ -1196,7 +1509,7 @@ fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(next_request_id);
 
-    let session_id = sanitize_short_label(val.get("session_id").and_then(Value::as_str), "active");
+    let session_id = sanitize_session_id(val.get("session_id").and_then(Value::as_str), "active");
     let raw_prompt = val
         .get("message")
         .or_else(|| val.get("prompt"))
@@ -1237,7 +1550,7 @@ fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         .map(|arr| {
             arr.iter()
                 .filter_map(Value::as_str)
-                .map(|s| strip_control_chars(s, 128))
+                .map(sanitize_attachment_name)
                 .filter(|s| !s.is_empty())
                 .take(8)
                 .collect::<Vec<_>>()
@@ -1265,6 +1578,8 @@ async fn relay_upstream_chat_stream(
     payload: &Value,
     auth: &SafeAuthHeaders,
 ) -> UpstreamStreamResult {
+    let started = Instant::now();
+    let elapsed_now = |s: &Instant| u64::try_from(s.elapsed().as_millis()).unwrap_or(0);
     let base_url = upstream.base_url();
     let full_url = format!("{}/chat/stream", base_url.trim_end_matches('/'));
     let Ok(uri) = full_url.parse::<Uri>() else {
@@ -1275,6 +1590,7 @@ async fn relay_upstream_chat_stream(
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: elapsed_now(&started),
         };
     };
 
@@ -1304,10 +1620,12 @@ async fn relay_upstream_chat_stream(
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: elapsed_now(&started),
         };
     };
 
-    let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(35), http.request(req)).await
+    const TOTAL_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(35);
+    let Ok(Ok(resp)) = tokio::time::timeout(TOTAL_UPSTREAM_TIMEOUT, http.request(req)).await
     else {
         return UpstreamStreamResult {
             reachable: false,
@@ -1316,13 +1634,25 @@ async fn relay_upstream_chat_stream(
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: elapsed_now(&started),
         };
     };
 
     let status = resp.status().as_u16();
+    let remaining = TOTAL_UPSTREAM_TIMEOUT.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return UpstreamStreamResult {
+            reachable: true,
+            status,
+            answer: None,
+            model: None,
+            source: None,
+            verification: None,
+            elapsed_ms: elapsed_now(&started),
+        };
+    }
     let limited_body = Limited::new(resp.into_body(), MAX_UPSTREAM_SSE_BYTES);
-    let Ok(Ok(collected)) =
-        tokio::time::timeout(Duration::from_secs(35), limited_body.collect()).await
+    let Ok(Ok(collected)) = tokio::time::timeout(remaining, limited_body.collect()).await
     else {
         return UpstreamStreamResult {
             reachable: true,
@@ -1331,6 +1661,7 @@ async fn relay_upstream_chat_stream(
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: elapsed_now(&started),
         };
     };
 
@@ -1343,22 +1674,26 @@ async fn relay_upstream_chat_stream(
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: elapsed_now(&started),
         };
     }
 
     let text = String::from_utf8_lossy(&raw);
-    parse_upstream_sse_payload(&text, status)
+    let mut result = parse_upstream_sse_payload(&text, status);
+    result.elapsed_ms = elapsed_now(&started);
+    result
 }
 
 fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> UpstreamStreamResult {
     // Support either standard SSE frames (`event: done\ndata: {...}`) or direct JSON fallback
     if let Ok(direct) = serde_json::from_str::<Value>(raw_text.trim()) {
-        return extract_done_fields(&direct, status);
+        return extract_done_fields(&direct, status, None);
     }
 
     let mut current_event = String::new();
     let mut data_lines: Vec<&str> = Vec::new();
     let mut last_done: Option<Value> = None;
+    let mut streamed_delta = String::new();
 
     for line in raw_text.lines().chain(std::iter::once("")) {
         let trimmed = line.trim_end_matches('\r');
@@ -1366,7 +1701,19 @@ fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> UpstreamStreamResu
             if !data_lines.is_empty() {
                 let joined = data_lines.join("\n");
                 if let Ok(parsed) = serde_json::from_str::<Value>(&joined) {
-                    if current_event == "done" || parsed.get("answer").is_some() {
+                    if matches!(current_event.as_str(), "delta" | "token" | "chunk") {
+                        if let Some(chunk) = parsed
+                            .get("text")
+                            .or_else(|| parsed.get("delta"))
+                            .or_else(|| parsed.get("content"))
+                            .and_then(Value::as_str)
+                        {
+                            streamed_delta.push_str(chunk);
+                        }
+                    } else if current_event == "done"
+                        || parsed.get("answer").is_some()
+                        || parsed.get("reply").is_some()
+                    {
                         last_done = Some(parsed);
                     }
                 }
@@ -1382,8 +1729,27 @@ fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> UpstreamStreamResu
         }
     }
 
+    let delta_fallback = {
+        let trimmed = streamed_delta.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+
     if let Some(done_val) = last_done {
-        extract_done_fields(&done_val, status)
+        extract_done_fields(&done_val, status, delta_fallback)
+    } else if delta_fallback.is_some() {
+        UpstreamStreamResult {
+            reachable: true,
+            status,
+            answer: delta_fallback,
+            model: None,
+            source: Some("operator-service".to_string()),
+            verification: None,
+            elapsed_ms: 0,
+        }
     } else {
         UpstreamStreamResult {
             reachable: true,
@@ -1392,17 +1758,25 @@ fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> UpstreamStreamResu
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: 0,
         }
     }
 }
 
-fn extract_done_fields(done_val: &Value, status: u16) -> UpstreamStreamResult {
+fn extract_done_fields(
+    done_val: &Value,
+    status: u16,
+    delta_fallback: Option<String>,
+) -> UpstreamStreamResult {
     let answer = done_val
         .get("answer")
+        .or_else(|| done_val.get("reply"))
+        .or_else(|| done_val.get("content"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(String::from);
+        .map(String::from)
+        .or(delta_fallback);
     let model = done_val
         .get("model")
         .and_then(Value::as_str)
@@ -1420,6 +1794,7 @@ fn extract_done_fields(done_val: &Value, status: u16) -> UpstreamStreamResult {
         model,
         source,
         verification,
+        elapsed_ms: 0,
     }
 }
 
@@ -1436,6 +1811,7 @@ struct ChatTurnBundle {
     followups: Vec<String>,
     agent_discussion: Vec<Value>,
     trajectory: Vec<Value>,
+    elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1735,6 +2111,7 @@ fn derive_ontology_iql(q: &crate::repos::chat::ChatExecutedQuery, ev: &ChatDbEvi
     }
 }
 
+#[cfg(test)]
 fn build_chat_trajectory(
     req: &ParsedStreamRequest,
     topic_tag: &str,
@@ -1746,6 +2123,34 @@ fn build_chat_trajectory(
     citation_count: usize,
     chunk_count: usize,
 ) -> Vec<Value> {
+    build_chat_trajectory_with_timings(
+        req,
+        topic_tag,
+        measurement_state,
+        source_name,
+        policy_guard,
+        db_evidence,
+        history_turns,
+        citation_count,
+        chunk_count,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_chat_trajectory_with_timings(
+    req: &ParsedStreamRequest,
+    topic_tag: &str,
+    measurement_state: &str,
+    source_name: &str,
+    policy_guard: &str,
+    db_evidence: Option<&ChatDbEvidence>,
+    history_turns: usize,
+    citation_count: usize,
+    chunk_count: usize,
+    timings: Option<ChatTurnTimings>,
+) -> Vec<Value> {
+    let timing = timings.unwrap_or_default();
     let intent_label = intent_label_for_topic(topic_tag);
     if topic_tag == "chitchat" || topic_tag == "general_chat" {
         let mode_label = if source_name == "operator-service" {
@@ -1753,6 +2158,11 @@ fn build_chat_trajectory(
         } else {
             "Bragi 로컬 대화 응답"
         };
+        let intent_ms = timing.intent_ms;
+        let gen_ms = timing
+            .total_ms
+            .saturating_sub(intent_ms)
+            .max(timing.generation_ms);
         return vec![
             json!({
                 "step": 1,
@@ -1760,7 +2170,7 @@ fn build_chat_trajectory(
                 "phase": "intent",
                 "title": "질문 의도 · 대화 맥락 확인",
                 "status": "done",
-                "duration_ms": 2,
+                "duration_ms": intent_ms,
                 "summary": format!("'{intent_label}' 대화 분류 · 이전 대화 {history_turns}건 반영 · 원장 조회 생략"),
                 "details": {
                     "intent": intent_label,
@@ -1779,7 +2189,7 @@ fn build_chat_trajectory(
                 "phase": "generation",
                 "title": "실시간 답변 출력",
                 "status": "done",
-                "duration_ms": 4,
+                "duration_ms": gen_ms,
                 "summary": format!("{mode_label} · {chunk_count}개 구간 출력 완료"),
                 "details": {
                     "measurement_status": measurement_state,
@@ -1964,6 +2374,28 @@ fn build_chat_trajectory(
         "조회 전용 안전 안내"
     };
 
+    let intent_ms = timing.intent_ms;
+    let measured_db_sum = ont_ms.saturating_add(pol_ms);
+    let ont_dur_ms = if db_evidence.is_some() {
+        let extra = timing
+            .db_query_ms
+            .unwrap_or(0)
+            .saturating_sub(measured_db_sum);
+        ont_ms.saturating_add(extra)
+    } else {
+        0
+    };
+    let pol_dur_ms = if db_evidence.is_some() { pol_ms } else { 0 };
+    let prompt_ms = timing.prompt_assembly_ms;
+    let pre_gen_ms = intent_ms
+        .saturating_add(ont_dur_ms)
+        .saturating_add(pol_dur_ms)
+        .saturating_add(prompt_ms);
+    let gen_dur_ms = timing
+        .total_ms
+        .saturating_sub(pre_gen_ms)
+        .max(timing.generation_ms);
+
     vec![
         json!({
             "step": 1,
@@ -1971,7 +2403,7 @@ fn build_chat_trajectory(
             "phase": "intent",
             "title": "질문 의도 · 조회 범위 확인",
             "status": "done",
-            "duration_ms": 4,
+            "duration_ms": intent_ms,
             "summary": format!("'{intent_label}' 질문 분류 · 조회 범위({}) · 조회 전용 경계 확인", req.context),
             "details": {
                 "intent": intent_label,
@@ -1991,7 +2423,7 @@ fn build_chat_trajectory(
             "phase": "ontology_query",
             "title": "리소스 현황 · 연결 관계 조회",
             "status": "done",
-            "duration_ms": ont_ms.max(1),
+            "duration_ms": ont_dur_ms,
             "summary": ont_summary,
             "queries": ont_queries
         }),
@@ -2001,7 +2433,7 @@ fn build_chat_trajectory(
             "phase": "policy_audit",
             "title": "운영 규칙 · 인시던트 · 감사 기록 대조",
             "status": "done",
-            "duration_ms": pol_ms.max(1),
+            "duration_ms": pol_dur_ms,
             "summary": pol_summary,
             "queries": pol_queries
         }),
@@ -2011,7 +2443,7 @@ fn build_chat_trajectory(
             "phase": "prompt_assembly",
             "title": "자료 정리 · 답변 설계",
             "status": "done",
-            "duration_ms": 3,
+            "duration_ms": prompt_ms,
             "summary": format!("{model_route} · 추정 입력 약 {estimated_tokens} 토큰 · 이전 대화 {history_turns}건 반영"),
             "prompt": {
                 "model_route": model_route,
@@ -2030,7 +2462,7 @@ fn build_chat_trajectory(
             "phase": "generation",
             "title": "내용 확인 · 실시간 답변 출력",
             "status": "done",
-            "duration_ms": 8,
+            "duration_ms": gen_dur_ms,
             "summary": format!("참고 출처 {citation_count}건 연결 · {chunk_count}개 구간 실시간 출력 완료"),
             "details": {
                 "measurement_status": measurement_state,
@@ -2042,12 +2474,24 @@ fn build_chat_trajectory(
     ]
 }
 
+#[cfg(test)]
 fn build_chat_turn_bundle(
     req: &ParsedStreamRequest,
     upstream: &UpstreamStreamResult,
     db_evidence: Option<&ChatDbEvidence>,
     history_turns: usize,
 ) -> ChatTurnBundle {
+    build_chat_turn_bundle_with_timings(req, upstream, db_evidence, history_turns, None)
+}
+
+fn build_chat_turn_bundle_with_timings(
+    req: &ParsedStreamRequest,
+    upstream: &UpstreamStreamResult,
+    db_evidence: Option<&ChatDbEvidence>,
+    history_turns: usize,
+    timings: Option<ChatTurnTimings>,
+) -> ChatTurnBundle {
+    let t_bundle = Instant::now();
     let conv_kind = classify_conversational_kind(&req.prompt);
     let upstream_measured = !req.mutation_blocked
         && upstream.reachable
@@ -2117,7 +2561,22 @@ fn build_chat_turn_bundle(
     };
 
     let chunk_count = split_stream_chunks(&answer_text).len();
-    let trajectory = build_chat_trajectory(
+    let local_gen_ms = u64::try_from(t_bundle.elapsed().as_millis()).unwrap_or(0);
+    let effective_timings = match timings {
+        Some(mut t) => {
+            t.generation_ms = t.generation_ms.saturating_add(local_gen_ms);
+            t.total_ms = t.total_ms.saturating_add(local_gen_ms);
+            Some(t)
+        }
+        None => Some(ChatTurnTimings {
+            intent_ms: 0,
+            db_query_ms: None,
+            prompt_assembly_ms: 0,
+            generation_ms: upstream.elapsed_ms.saturating_add(local_gen_ms),
+            total_ms: upstream.elapsed_ms.saturating_add(local_gen_ms),
+        }),
+    };
+    let trajectory = build_chat_trajectory_with_timings(
         req,
         topic_tag,
         measurement_state,
@@ -2127,7 +2586,12 @@ fn build_chat_turn_bundle(
         history_turns,
         citations.len(),
         chunk_count,
+        effective_timings,
     );
+    let elapsed_ms: u64 = trajectory
+        .iter()
+        .filter_map(|s| s.get("duration_ms").and_then(Value::as_u64))
+        .sum();
 
     ChatTurnBundle {
         upstream_measured,
@@ -2142,6 +2606,7 @@ fn build_chat_turn_bundle(
         followups,
         agent_discussion,
         trajectory,
+        elapsed_ms,
     }
 }
 
@@ -2217,13 +2682,20 @@ fn build_chat_sse_events_from_bundle(
                 "phase": "conversation",
                 "label": format!("{} 응답 준비 완료", intent_label_for_topic(topic_tag)),
                 "status": "done",
-                "duration_ms": 4,
+                "duration_ms": bundle.elapsed_ms,
                 "measurement_status": measurement_state,
                 "measurement_state": measurement_state,
                 "source": source_name
             }),
         ));
     } else {
+        let phase_ms = |phase: &str| -> u64 {
+            trajectory
+                .iter()
+                .find(|s| s.get("phase").and_then(Value::as_str) == Some(phase))
+                .and_then(|s| s.get("duration_ms").and_then(Value::as_u64))
+                .unwrap_or(0)
+        };
         let steps = if let Some(db_ev) = db_evidence.filter(|_| db_measured || upstream_measured) {
             [
                 (
@@ -2251,7 +2723,7 @@ fn build_chat_sse_events_from_bundle(
                     1_u8,
                     "snapshot",
                     format!("현재 화면 · 선택 리소스({}) 컨텍스트 스냅샷 수집", req.selected_node),
-                    if upstream_measured { 92_u64 } else { 42_u64 },
+                    phase_ms("intent"),
                 ),
                 (
                     2_u8,
@@ -2263,13 +2735,13 @@ fn build_chat_sse_events_from_bundle(
                     } else {
                         "온톨로지 계통 · 조회 전용 정책 경계 점검 (상위 수집기 미연결: 미측정)".to_string()
                     },
-                    if upstream_measured { 136_u64 } else { 58_u64 },
+                    phase_ms("ontology_query").saturating_add(phase_ms("policy_audit")),
                 ),
                 (
                     3_u8,
                     "verification",
                     "감사 경계 확인 및 조회 전용 응답·자료 정리".to_string(),
-                    if upstream_measured { 114_u64 } else { 36_u64 },
+                    phase_ms("prompt_assembly").saturating_add(phase_ms("generation")),
                 ),
             ]
         };
@@ -2350,6 +2822,7 @@ fn build_chat_sse_events_from_bundle(
             "safeguards": SEVEN_SAFEGUARDS,
             "agent_discussion": agent_discussion,
             "followups": followups,
+            "elapsed_ms": bundle.elapsed_ms,
             "trajectory": trajectory,
             "db_summary": db_summary
         }),
@@ -2476,6 +2949,7 @@ fn build_chat_sse_events_from_bundle(
             "unmeasured_never_zero": true,
             "policy_guard": policy_guard,
             "chunk_count": chunk_count,
+            "elapsed_ms": bundle.elapsed_ms,
             "trajectory_count": trajectory.len(),
             "verification": verification
         }),
@@ -3475,7 +3949,7 @@ fn build_db_grounded_reply(
     let lower = req.prompt.to_ascii_lowercase();
     let topic = if lower.starts_with("/help") {
         "help"
-    } else if lower.starts_with("/risks") {
+    } else if lower.starts_with("/risks") || lower.starts_with("/incidents") {
         "risks"
     } else if is_code_security_prompt(&req.prompt) {
         "code_security"
@@ -4407,7 +4881,7 @@ fn build_offline_read_only_reply(
         format!(
             "{prefix} 사용 가능한 조회 전용 슬래시 명령: /risks(리스크 · 인시던트 요약), /approvals(승인 대기 · 7대 안전장치 점검), /ontology(리소스 연결 관계 조회), /trace(감사 기록 · 실행 추적). 모든 리소스 변경은 승인 대기열(/operations/hil-queue)에서만 실행됩니다."
         )
-    } else if lower.starts_with("/risks") {
+    } else if lower.starts_with("/risks") || lower.starts_with("/incidents") {
         format!(
             "{prefix} [/risks] 현재 조회 범위({})의 핵심 리스크와 수집 지연 항목은 서비스 또는 DB가 연결되면 실측 기준으로 자동 표시됩니다.",
             req.context
@@ -4477,7 +4951,7 @@ fn build_domain_evidence(
 
     let topic = if lower.starts_with("/help") {
         "help"
-    } else if lower.starts_with("/risks") {
+    } else if lower.starts_with("/risks") || lower.starts_with("/incidents") {
         "risks"
     } else if lower.contains("focus-cost-export") || req.prompt.contains("미수집") {
         "unavailable"
@@ -4602,6 +5076,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Muninn",
             "icon": "/agent-icons/muninn.svg",
             "state": "not-measured",
+            "status": "not-measured",
+            "healthy": false,
             "detail": "operator-service 미연결 (0으로 대체하지 않음)"
         }),
         json!({
@@ -4610,6 +5086,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Saga",
             "icon": "/agent-icons/saga.svg",
             "state": "not-measured",
+            "status": "not-measured",
+            "healthy": false,
             "detail": "operator-service 미연결"
         }),
         json!({
@@ -4618,6 +5096,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Var",
             "icon": "/agent-icons/var.svg",
             "state": "not-measured",
+            "status": "not-measured",
+            "healthy": false,
             "detail": "운영 서비스 미연결"
         }),
         json!({
@@ -4626,6 +5106,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Forseti",
             "icon": "/agent-icons/forseti.svg",
             "state": "not-measured",
+            "status": "not-measured",
+            "healthy": false,
             "detail": "operator-service 미연결"
         }),
         json!({
@@ -4634,6 +5116,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Odin",
             "icon": "/agent-icons/odin.svg",
             "state": "not-measured",
+            "status": "not-measured",
+            "healthy": false,
             "detail": "operator-service 미연결"
         }),
         json!({
@@ -4642,6 +5126,8 @@ fn offline_source_readiness() -> Vec<Value> {
             "agent": "Njord",
             "icon": "/azure-icons/storage-account.svg",
             "state": "unavailable",
+            "status": "unavailable",
+            "healthy": false,
             "detail": "데이터 없음 (미수집 · 0 대체 금지)"
         }),
     ]
@@ -5085,6 +5571,7 @@ mod tests {
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: 0,
         };
         let db_ev = ChatDbEvidence {
             keywords: vec!["aks-fdai-dev-wus3".to_string(), "aks".to_string()],
@@ -6153,6 +6640,7 @@ mod tests {
             model: None,
             source: None,
             verification: None,
+            elapsed_ms: 0,
         };
         let db_ev_no_match = ChatDbEvidence {
             keyword_matched: false,

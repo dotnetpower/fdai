@@ -13,8 +13,9 @@
       function resolveActivePanelId() {
         const visible = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
         if (visible) return visible.getAttribute("data-panel-id") || "dashboard";
-        const hashMatch = (location.hash || "").match(/tab=([a-z0-9-]+)/i);
-        return hashMatch ? hashMatch[1] : "dashboard";
+        const pathMatch = (location.pathname || "").match(/^\/overview\/([a-z0-9-]+)/i);
+        if (pathMatch) return pathMatch[1];
+        return "dashboard";
       }
 
       function endpointForPanel(panelId) {

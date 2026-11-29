@@ -366,7 +366,6 @@
       }
     }
 
-    const neutralizedLivePanels = new Set();
     function ensurePanelLiveNeutralized(panelId) {
       if (!panelId || !isGovernanceLiveMode() || neutralizedLivePanels.has(panelId) || panelStates.has(panelId)) return;
       neutralizedLivePanels.add(panelId);
@@ -571,9 +570,21 @@
       DOCS.length = 0;
       deepClone(SAMPLE_DOCS).forEach((d) => DOCS.push(d));
       activeDocCol = "all";
+      activeDocStatusFilter = "all";
+      document.querySelectorAll("#govDocWorkbench [data-doc-status-filter]").forEach((b) => {
+        b.classList.toggle("is-active", b.getAttribute("data-doc-status-filter") === "all");
+      });
+      if (typeof closeDocEditor === "function") closeDocEditor();
+      const upBox = document.getElementById("govDocUploadLineageBox");
+      if (upBox) upBox.hidden = true;
+      const listPane = document.getElementById("govDocListPane");
+      if (listPane) listPane.hidden = false;
       selectedDocId = DOCS[0].id;
       docsLiveStatusText = "";
       renderDocsTable();
+
+      // Change Policies badge restore
+      setBadgeEl(document.getElementById("govChgPolicyStatusBadge"), "neutral", "카탈로그 기본값", true);
 
       shimmerStream(document.getElementById("govLiveStatusBadge"), false);
       ["govOntologyIntegrityBadge", "archSummaryBadge", "blastToolbarBadge", "govRulePolicySummaryBadge", "scopePolicyBadge"].forEach((id) => {
@@ -609,7 +620,6 @@
       return matches.length === 1 ? matches[0] : null;
     }
 
-    let governanceSelectionSeq = 0;
     async function applyDeepLinkSelection(panelId, explicitItemId) {
       const seq = ++governanceSelectionSeq;
       const epoch = governanceDataEpoch;
@@ -983,8 +993,10 @@
       lastPulseTickHandled = -1;
       lastLivePulse = null;
       govPulseReceivedAt = 0;
-      if (Array.isArray(ontoCenterHistory)) ontoCenterHistory.length = 0;
-      if (typeof updateOntoBackBtn === "function") updateOntoBackBtn();
+      if (Array.isArray(window.__ontoCenterHist)) window.__ontoCenterHist.length = 0;
+      const ontoBackBtn = document.getElementById("ontoInstBackCenter");
+      if (ontoBackBtn) ontoBackBtn.hidden = true;
+      liveSchemaHistory.length = 0;
       liveOntologyItems = [];
       liveOntologyGraphData = null;
       liveOntologySelectedNodeId = null;
@@ -997,9 +1009,22 @@
         linGraphState.layoutCacheKey = "";
         linGraphState.layoutCardIndices = [];
       }
+      secPostureCache = null;
+      secCvePageCache = null;
+      secUnknownCache = null;
+      ruleDetailCache.clear();
+      activeDocStatusFilter = "all";
+      docUploadAnalysis = null;
+      docUploadTargetId = null;
+      if (typeof closeDocEditor === "function") closeDocEditor();
+      const uploadBox = document.getElementById("govDocUploadLineageBox");
+      if (uploadBox) uploadBox.hidden = true;
+      const docListPane = document.getElementById("govDocListPane");
+      if (docListPane) docListPane.hidden = false;
       panelStates.clear();
       panelSources.clear();
       panelLastFetchedAt.clear();
+      neutralizedLivePanels.clear();
       loadedLiveFrameworks.clear();
       bgPrehydrateStarted = false;
       document.querySelectorAll(".panel-view .gov-inline-notice").forEach((n) => n.remove());
@@ -1020,7 +1045,40 @@
       }
     }
 
-    const govPanelProbeSeq = new Map();
+    function hydrateLiveChangePolicies(payload) {
+      if (!isGovernanceLiveMode() || !payload) return;
+      const badge = document.getElementById("govChgPolicyStatusBadge");
+      const statusRaw = String(payload.measurement_status || "catalog_defaults_only");
+      if (badge) {
+        setBadgeEl(
+          badge,
+          statusRaw === "measured" ? "live" : "neutral",
+          statusRaw === "measured" ? "PostgreSQL 실DB 기준" : "카탈로그 기본값",
+          true
+        );
+      }
+      const listEl = document.getElementById("govStdTemplateList");
+      const templates = Array.isArray(payload.standard_templates) ? payload.standard_templates : [];
+      if (listEl && templates.length) {
+        clearEl(listEl);
+        const card = mkEl("div", { className: "insp-card" });
+        templates.forEach((tpl) => {
+          const row = mkEl("div", { className: "insp-kv" });
+          const idTxt = String(tpl.template_id || tpl.id || tpl.name || "std.template");
+          const risk = String(tpl.risk_class || "A2");
+          const mode = String(tpl.autonomy_mode || tpl.mode || "Shadow");
+          const score = tpl.min_success_score != null
+            ? `Score ≥ ${Math.round(Number(tpl.min_success_score) * (Number(tpl.min_success_score) <= 1 ? 100 : 1))}%`
+            : "";
+          row.appendChild(mkEl("strong", {}, idTxt));
+          const badgeTxt = [risk, mode, score].filter(Boolean).join(" · ");
+          row.appendChild(mkEl("span", { className: "cs-badge tone-human" }, badgeTxt));
+          card.appendChild(row);
+        });
+        listEl.appendChild(card);
+      }
+    }
+
     async function probeGovernanceApi(panelId, forceRefresh) {
       const live = window.fdaiV4Live;
       const isLive = isGovernanceLiveMode();
@@ -1075,18 +1133,25 @@
       try {
         const res = await govFetchAbortable(`panel:${panelId}`, url);
         if (res?.aborted || reqSeq !== govPanelProbeSeq.get(panelId) || !isGovernanceLiveMode()) return;
-        const state = res && res.ok && res.data && res.data.measurement_state ? res.data.measurement_state : "not-measured";
-        const src = res && res.ok && res.data && res.data.source ? res.data.source : "";
+        const rawBody = res && res.ok && res.data ? res.data : null;
+        const isChangePoliciesDirect = panelId === "change-policies" && rawBody && !rawBody.data && Array.isArray(rawBody.standard_templates);
+        const state = isChangePoliciesDirect
+          ? (rawBody.measurement_status === "measured" ? "measured" : "partial")
+          : (rawBody && rawBody.measurement_state ? rawBody.measurement_state : "not-measured");
+        const src = isChangePoliciesDirect
+          ? (rawBody.measurement_status === "measured" ? "postgres-direct" : "change-policy-catalog")
+          : (rawBody && rawBody.source ? rawBody.source : "");
         panelStates.set(panelId, state);
         panelSources.set(panelId, src);
         if (panel) {
           panel.setAttribute("data-live-measurement-state", state);
           if (src) panel.setAttribute("data-live-source", src);
         }
-        if ((state === "measured" || state === "partial") && res.data && res.data.data) {
+        const effectivePayload = isChangePoliciesDirect ? rawBody : (rawBody && rawBody.data ? rawBody.data : null);
+        if ((state === "measured" || state === "partial") && effectivePayload) {
           panelLastFetchedAt.set(panelId, Date.now());
           setGovPanelInlineNotice(panelId, "clear");
-          const payload = res.data.data;
+          const payload = effectivePayload;
           if (panelId === "rules") hydrateLiveRulesFromApi(payload);
           else if (panelId === "trust-routing") hydrateLiveTrustRouting(payload);
           else if (panelId === "ontology") {
@@ -1103,6 +1168,7 @@
           else if (panelId === "architecture") hydrateLiveArchitecture(payload);
           else if (panelId === "blast-radius") hydrateLiveBlastRadius(payload);
           else if (panelId === "promotion-gates") hydrateLivePromotionGates(payload);
+          else if (panelId === "change-policies") hydrateLiveChangePolicies(payload);
           else if (panelId === "workflow-builder") hydrateLiveWorkflows(payload);
           else if (panelId === "knowledge" || panelId === "github" || panelId === "gitlab" || panelId === "azure-devops") {
             hydrateLiveKnowledge(payload);
@@ -1156,5 +1222,3 @@
     }
 
     /* ── 10. Real-Time Live Pulse Subscription (/api/v4/live/pulse SSE, Stabilized, Watchdog & Background-Aware) ─ */
-    let lastPulseSigHandled = "";
-    let govPulseReceivedAt = 0;

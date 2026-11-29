@@ -513,7 +513,10 @@
     let archActiveEdgeFilters = new Set(["traffic", "pe", "peering", "security"]);
 
     function truncateAsciiEllipsis(raw, maxLen) {
-      const s = String(raw || "");
+      let s = String(raw || "");
+      if (isGovEnglishLocale() && s && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
+        s = window.fdaiV4I18n.translate(s);
+      }
       const limit = Math.max(4, Number(maxLen || 16));
       let units = 0;
       let out = "";

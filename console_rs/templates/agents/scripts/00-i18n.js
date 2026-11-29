@@ -89,6 +89,24 @@
       "Reset search or filters to view all 15 agents.",
     "검색 초기화": "Reset search",
     "활동 이력 →": "Activity →",
+    "활동 이력": "Activity",
+    "작업 중": "Working",
+    "감시 중": "Watching",
+    "원천 수집": "Source Ingestion",
+    "이상 감지": "Anomaly Detection",
+    "정책 판정": "Policy Judgment",
+    "승인 중재": "Approval Mediation",
+    "격리 실행": "Isolated Execution",
+    "복구 검증": "Recovery Verification",
+    "대화 서술": "Dialogue Narration",
+    "운영 이력": "Audit Ledger",
+    "규칙 관리": "Rule Management",
+    "기억 저장": "Memory Store",
+    "회고 학습": "Retrospective Learning",
+    "비용 자문": "Cost Advisory",
+    "용량 예측": "Capacity Forecast",
+    "카오스 검증": "Chaos Validation",
+    "총괄 조정": "Orchestration",
     "활동 비중 및 실행 모드": "Activity share & execution mode",
     "협력 핸드오프 및 담당자": "Collaboration handoffs & stewards",
     "담당 영역": "Owned scope",
@@ -1305,6 +1323,11 @@
   };
 
   const DAY_EN = { "월": "Mon", "화": "Tue", "수": "Wed", "목": "Thu", "금": "Fri", "토": "Sat", "일": "Sun" };
+  const MONTH_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function fmtEnMonthDay(m, d) {
+    const mon = MONTH_EN[Number(m)] || `M${m}`;
+    return `${mon} ${Number(d)}`;
+  }
 
   function translateOwnsList(raw) {
     let s = String(raw || "").trim();
@@ -1411,8 +1434,17 @@
     [/^직접 ([\d,]+)건 · 귀속 ([\d,]+)건$/, (_, d, a) => `${d} direct · ${a} attributed`],
     [/^최근 관측 ([\d,]+)건 · (.+)$/, (_, n, lbl) => `${n} recent · ${tr(lbl)}`],
     [/^최근 관측: (.+)$/, (_, s) => `Last observed: ${tr(s)}`],
-    [/^최근 (.+) · (.+)$/, (_, rel, clk) => `Last ${tr(rel)} · ${clk}`],
+    [/^최근\s+(\d{4})년\s+(\d{1,2})월\s+(\d{1,2})일(?:\s+([0-9:]+))?$/,
+      (_, y, m, d, t) => `Last ${fmtEnMonthDay(m, d)}, ${y}${t ? ` ${t}` : ""}`],
+    [/^최근\s+(\d{1,2})월\s+(\d{1,2})일\s+([0-9:]+)$/,
+      (_, m, d, t) => `Last ${fmtEnMonthDay(m, d)} ${t}`],
+    [/^최근\s+(\d{1,2})월\s+(\d{1,2})일$/, (_, m, d) => `Last ${fmtEnMonthDay(m, d)}`],
+    [/^최근 (.+) · (.+)$/, (_, rel, clk) => `Last ${tr(rel)} · ${tr(clk)}`],
     [/^최근 ([0-9:.-]+)$/, (_, clk) => `Last ${clk}`],
+    [/^(\d{4})년\s+(\d{1,2})월\s+(\d{1,2})일(?:\s+([0-9:]+))?(.*)$/,
+      (_, y, m, d, t, rest) => `${fmtEnMonthDay(m, d)}, ${y}${t ? ` ${t}` : ""}${rest ? tr(rest) : ""}`],
+    [/^(\d{1,2})월\s+(\d{1,2})일(?:\s+([0-9:]+))?(.*)$/,
+      (_, m, d, t, rest) => `${fmtEnMonthDay(m, d)}${t ? ` ${t}` : ""}${rest ? tr(rest) : ""}`],
     [/^SSE 재연결 시도 중 \((\d+)\/3\)$/, (_, n) => `SSE reconnecting (${n}/3)`],
     [/^재연결 시도 중 \((\d+)\/3\)$/, (_, n) => `Reconnecting (${n}/3)`],
     [/^지연 \((.+)\)$/, (_, a) => `Delayed (${tr(a)})`],
@@ -1476,6 +1508,10 @@
         `Handling ${pct}% of total Pantheon activity (${ev} / ${tot} events).${rest ? ` ${tr(rest)}` : ""}`],
     [/^보고 상위: (.+)$/, (_, r) => `Reports to: ${tr(r)}`],
     [/^주 담당: (.+) · 백업: (.+)$/, (_, p, b) => `Primary: ${tr(p)} · Backup: ${tr(b)}`],
+    [/^([A-Za-z]+) 관할 · 전담 (\d+)종$/, (_, mgr, n) => `${mgr} Jurisdiction · ${n} owned types`],
+    [/^([0-9,]+)건 · 최근 (.+) · (\d{1,2})월 (\d{1,2})일 ([0-9:]+)$/,
+      (_, cnt, rel, m, d, t) => `${cnt} · Last ${tr(rel)} · ${fmtEnMonthDay(m, d)} ${t}`],
+    [/^전담:\s*(.+)$/, (_, owns) => `Owns: ${translateOwnsList(owns)}`],
     [/^(.+) · 전담 (\d+)종$/, (_, br, n) => `${tr(br)} · ${n} owned types`],
     [/^(.+) · 전담: (.+)$/, (_, w, owns) => `${tr(w)} · Owns: ${translateOwnsList(owns)}`],
     [/^Owns:\s*(.+)$/, (_, owns) => `Owns: ${translateOwnsList(owns)}`],

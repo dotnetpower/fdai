@@ -445,6 +445,14 @@
       beState.q = e.target.value;
       onBeSearchDebounced();
     });
+    document.getElementById("evBeSearch").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        beState.q = e.target.value;
+        renderBrowserEvidence();
+        if (isEvidenceLiveMode()) hydrateEvidencePanel("browser-evidence");
+      }
+    });
     document.getElementById("evBeRetention").addEventListener("change", function (e) {
       beState.retention = e.target.value;
       renderBrowserEvidence();
@@ -894,6 +902,14 @@
     document.getElementById("evConvSearch").addEventListener("input", function (e) {
       convState.q = e.target.value;
       onConvSearchDebounced();
+    });
+    document.getElementById("evConvSearch").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        convState.q = e.target.value;
+        renderConversations();
+        if (isEvidenceLiveMode()) hydrateEvidencePanel("conversation-search");
+      }
     });
     document.getElementById("evConvMode").addEventListener("change", function (e) {
       convState.mode = e.target.value;

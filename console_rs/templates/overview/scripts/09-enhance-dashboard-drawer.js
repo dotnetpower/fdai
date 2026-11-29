@@ -851,11 +851,34 @@
       });
 
       let lastSyncedDataMode = null;
+      const SAMPLE_ONLY_SUBS = new Set(["prod-core-kr", "prod-data-platform", "sec-shared-hub"]);
       function handleDataModeTransition() {
         const curLive = isLiveModeActive();
         if (lastSyncedDataMode === curLive) return;
         lastSyncedDataMode = curLive;
         if (curLive) {
+          // Reset Sample-only subscriptions & stale Live caches so Sample never pollutes Live queries
+          if (SAMPLE_ONLY_SUBS.has(resState.sub)) {
+            resState.sub = "all";
+            if (globalSub) globalSub.value = "all";
+            if (resSub) resSub.value = "all";
+          }
+          if (SAMPLE_ONLY_SUBS.has(activeCostBudget)) {
+            activeCostBudget = "all";
+            if (costBudgetSel) costBudgetSel.value = "all";
+          }
+          liveDashData = null;
+          liveOutData = null;
+          liveVertDetails = null;
+          liveLlmData = null;
+          liveResState.active = false;
+          liveResState.items = [];
+          liveResState.offset = 0;
+          liveHydratedPanels.clear();
+          lastAppliedDeepLinkKey = "";
+          lastHydratedUrl = "";
+          lastHydratedAt = 0;
+          updateResActiveFilterChip();
           applyAllPanelsLiveReset("실시간 운영 기록 조회 중...");
           hydrateActivePanel(undefined, { force: true });
           if (lastPulsePayload && !dashPulsePaused) {
@@ -893,8 +916,13 @@
           if (resolveActivePanelId() === "dashboard") {
             ovScatterGl.renderAll(true);
           }
-          if (!isLiveModeActive()) {
-            const p = resolveActivePanelId();
+          const p = resolveActivePanelId();
+          if (isLiveModeActive()) {
+            if (p === "dashboard" && liveDashData) applyLiveDashboard(liveDashData);
+            else if (p === "dashboard-v2" && liveResState.active) renderResourceViews();
+            else if (p === "operating-outcomes" && liveOutData) applyLiveOutcomes(liveOutData);
+            else if (p === "llm-cost" && liveLlmData) applyLiveLlmCost(liveLlmData);
+          } else {
             if (p === "operating-outcomes" && typeof renderOutcomeTrend === "function") renderOutcomeTrend();
             else if (p === "cost-governance" && typeof renderCostTrend === "function") renderCostTrend(activeCostBudget);
             else if (p === "llm-cost" && typeof renderLlmRange === "function") renderLlmRange(activeLlmRange);

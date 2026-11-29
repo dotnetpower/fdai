@@ -126,7 +126,10 @@
       const measured = !liveMode || skillState.measured;
 
       const agSel = document.getElementById("skillAgentFilter");
-      if (agSel && agSel.options.length === 0) {
+      const curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function")
+        ? window.fdaiV4I18n.getLang()
+        : (document.documentElement.lang || "ko");
+      if (agSel && (agSel.options.length === 0 || agSel.dataset.i18nLang !== curLang)) {
         const frag = document.createDocumentFragment();
         const allOpt = document.createElement("option");
         allOpt.value = "all";
@@ -139,6 +142,8 @@
           frag.appendChild(opt);
         });
         agSel.replaceChildren(frag);
+        agSel.dataset.i18nLang = curLang;
+        agSel.value = skillState.agent;
       }
 
       updateSkillFacetCounts();
@@ -265,6 +270,7 @@
           }
         }
         listEl.replaceChildren(frag);
+        applyDomainI18nSync(document.querySelector('[data-panel-id="skills"]'));
       }
 
       const sk = SKILLS.find((s) => s.id === skillState.selected) || list[0] || null;
@@ -629,6 +635,7 @@
           }
         }
         listEl.replaceChildren(frag);
+        applyDomainI18nSync(document.querySelector('[data-panel-id="capabilities"]'));
       }
 
       const cap = CAPABILITIES.find((c) => c.id === capState.selected) || list[0] || null;
@@ -1007,6 +1014,18 @@
           return false;
         }
         actState.selectedCorr = matchedTraj.id;
+        if (actState.stepMode === "multi" && (!matchedTraj.steps || matchedTraj.steps.length < 2)) {
+          actState.stepMode = "all";
+          document.querySelectorAll("[data-act-step-mode]").forEach((b) => {
+            const on = b.getAttribute("data-act-step-mode") === "all";
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+        }
+        if (actState.corrFilter !== "all" && actState.corrFilter !== matchedTraj.id) actState.corrFilter = "all";
+        if (actState.agent !== "all" && !matchedTraj.steps.some((s) => s.agent === actState.agent)) actState.agent = "all";
+        actState.hmSlotFilter = null;
+        actState.batchRuleFilter = null;
         const matchedStep = targetStep && matchedTraj.steps.find((s) => s.id.toLowerCase() === targetStep.toLowerCase());
         actState.selectedStepId = matchedStep
           ? matchedStep.id
@@ -1040,6 +1059,14 @@
           if (agent) openSafeAgentDrawer(agent);
           return false;
         }
+        if (!agent) {
+          if (skillState.facet !== "all" && hit.status !== skillState.facet) skillState.facet = "all";
+          const hitKind = hit.kind || (String(hit.id || "").startsWith("workflow:") ? "workflow" : "action_type");
+          if (skillState.kind !== "all" && hitKind !== skillState.kind) skillState.kind = "all";
+          const hitCat = hit.categoryLabel || H.category(hit.publisher);
+          if (skillState.category !== "all" && hitCat !== skillState.category) skillState.category = "all";
+          if (skillState.agent !== "all" && !hit.allowedAgents.includes(skillState.agent)) skillState.agent = "all";
+        }
         skillState.selected = hit.id;
         renderSkillsPanel();
         syncAgentFilterControls();
@@ -1065,6 +1092,12 @@
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
           if (agent) openSafeAgentDrawer(agent);
           return false;
+        }
+        if (!agent) {
+          if (capState.cat !== "all" && hit.category !== capState.cat) capState.cat = "all";
+          if (capState.effect !== "all" && hit.effect !== capState.effect) capState.effect = "all";
+          if (capState.role !== "all" && hit.requiredRole !== capState.role) capState.role = "all";
+          if (capState.agent !== "all" && !hit.agents.includes(capState.agent)) capState.agent = "all";
         }
         capState.selected = hit.id;
         renderCapabilitiesPanel();

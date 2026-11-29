@@ -342,12 +342,39 @@
     }
   });
 
+  function activeTargetPanelVisible() {
+    const panels = document.querySelectorAll(".panel-view[data-panel-id]");
+    for (let i = 0; i < panels.length; i += 1) {
+      const p = panels[i];
+      const pid = p.getAttribute("data-panel-id") || "";
+      if (!TARGET_PANELS.has(pid)) continue;
+      if (p.classList.contains("is-active") || (!p.hidden && window.getComputedStyle(p).display !== "none")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function ensureLoadedWhenVisible() {
+    if (!activeTargetPanelVisible()) return;
+    mountIntoVisiblePanels();
+    if (!st.loaded) {
+      refreshAll();
+    }
+  }
+
   function init() {
     const hasTarget = Array.from(document.querySelectorAll(".panel-view[data-panel-id]"))
       .some((el) => TARGET_PANELS.has(el.getAttribute("data-panel-id") || ""));
     if (!hasTarget) return;
-    mountIntoVisiblePanels();
-    refreshAll();
+    ensureLoadedWhenVisible();
+    window.addEventListener("popstate", () => window.setTimeout(ensureLoadedWhenVisible, 60));
+    window.addEventListener("fdai:panel-change", ensureLoadedWhenVisible);
+    document.addEventListener("click", (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest("[data-panel-link], .sub-nav-item, .explorer-item")) {
+        window.setTimeout(ensureLoadedWhenVisible, 80);
+      }
+    });
   }
 
   if (document.readyState === "loading") {

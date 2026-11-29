@@ -128,6 +128,10 @@
       setAuditDrawerOpen(false);
       clearUrlSelectedItem();
       renderAuditList();
+      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading) {
+        stalePanels.audit = false;
+        fetchLiveAudit({ append: false, fromPulse: true });
+      }
     }
     var auditBackdropEl = document.getElementById("evAuditBackdrop");
     if (auditBackdropEl) {
@@ -158,6 +162,7 @@
     }
     document.getElementById("evAuditExportJson").addEventListener("click", function () {
       var rows = filteredAuditRecords();
+      if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
       var payload = Object.assign({}, currentExportBoundaryMeta(), {
         exported_count: rows.length,
         records: rows.map(function (r) { return Object.assign({}, r.raw, { title: r.title, entry_hash: r.entryHash, previous_hash: r.prevHash }); })
@@ -168,11 +173,12 @@
     document.getElementById("evAuditDownloadSingleJson").addEventListener("click", exportSingleAuditJson);
     document.getElementById("evAuditExportCsv").addEventListener("click", function () {
       var rows = filteredAuditRecords();
+      if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
       var header = "seq,recorded_at,actor,title,target,authority_mode,status,correlation_id,action_kind,entry_hash";
       var body = rows.map(function (r) {
         return [r.seq, r.time, r.actor, r.title, r.target, r.mode, r.status, r.corr, r.action, r.entryHash].map(csvCell).join(",");
       }).join("\n");
-      downloadText("audit-ledger-export.csv", header + "\n" + body, "text/csv;charset=utf-8", "필터링된 감사 로그 " + rows.length + "건(SHA-256 증적 포함)을 CSV로 내보냈습니다.");
+      downloadText("audit-ledger-export.csv", "\uFEFF" + header + "\n" + body, "text/csv;charset=utf-8", "필터링된 감사 로그 " + rows.length + "건(SHA-256 증적 포함)을 CSV로 내보냈습니다.");
       flashButtonFeedback(document.getElementById("evAuditExportMenuBtn"), "저장됨 ✓", 1800);
     });
     document.getElementById("evAuditJumpPrev").addEventListener("click", function () {
@@ -228,6 +234,8 @@
       setAuditDrawerOpen(false);
       var sel = document.getElementById("evTraceSelector");
       var corr = rec && rec.corr && rec.corr.indexOf("seq-") !== 0 ? rec.corr : "";
+      if (corr) setUrlSelectedItem("trace:" + corr);
+      jumpToTab("trace");
       if (corr && !isEvidenceLiveMode() && TRACES[corr]) {
         sel.value = corr;
         traceState.id = corr;
@@ -236,8 +244,6 @@
       } else if (corr && isEvidenceLiveMode()) {
         hydrateEvidencePanel("trace", corr);
       }
-      jumpToTab("trace");
-      if (corr) setUrlSelectedItem("trace:" + corr);
     });
     function openRcaForCorr(corr) {
       var keys = Object.keys(RCA_CASES);

@@ -1,6 +1,131 @@
   (function () {
     "use strict";
 
+    /* ── 0. Hoisted Cross-Module Domain State (Zero-TDZ Guarantee) ────────── */
+    const panelStates = new Map();
+    const panelSources = new Map();
+    const govPanelProbeSeq = new Map();
+    const neutralizedLivePanels = new Set();
+    let governanceSelectionSeq = 0;
+    let applyingGovernanceUrlState = false;
+    let lastPulseSigHandled = "";
+    let govPulseReceivedAt = 0;
+    let bgPrehydrateStarted = false;
+
+    const RULES_PAGE_SIZE = 20;
+    let rulesLiveOffset = 0;
+    let rulesLiveFilteredTotal = 0;
+    let rulesHasMore = false;
+    let rulesInfLoading = false;
+    let rulesReqSeq = 0;
+    const ruleDetailCache = new Map();
+    const loadedLiveFrameworks = new Set();
+    let governanceDataEpoch = 0;
+    const pendingLiveFrameworks = new Map();
+
+    let secPostureCache = null;
+    let secCvePageCache = null;
+    let secUnknownCache = null;
+    let secCveOffset = 0;
+    let secCveReqSeq = 0;
+    const SEC_CVE_LIMIT = 40;
+    let pendingSecPostureReq = null;
+
+    let liveOntologyItems = [];
+    let liveOntologyTotalRes = null;
+    let liveOntologyLinkCnt = null;
+    let liveOntologyGraphData = null;
+    let liveLineagePayload = null;
+    let liveLineageActiveTab = "transform";
+    let liveLineageSelectedId = "__all__";
+    let liveLineageTargetDetail = null;
+    let liveKgZoom = 1;
+    let liveKgSelectedId = null;
+    let liveOntologySelectedNodeId = null;
+    let liveSchemaCenterId = "Resource";
+    const liveSchemaHistory = [];
+    let lastOntoSchemaSig = "";
+
+    const linGraphState = {
+      mode: "full",
+      cache: new Map(),
+      data: null,
+      nodes: [],
+      edges: [],
+      outAdj: [],
+      inAdj: [],
+      childrenByParent: new Map(),
+      types: [],
+      edgeKinds: [],
+      camX: 0.5,
+      camY: 0.5,
+      zoom: 1.0,
+      animRaf: 0,
+      selectedIdx: -1,
+      hoveredIdx: -1,
+      highlightNodes: new Set(),
+      highlightEdges: new Set(),
+      searchMatches: new Set(),
+      showAncestors: true,
+      showDescendants: true,
+      backend: "uninitialized",
+      gl: null,
+      glNodeProg: null,
+      glEdgeProg: null,
+      glNodeBuf: null,
+      glEdgeBuf: null,
+      ctx2d: null,
+      rafPending: false,
+      dragging: false,
+      dragMoved: false,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragCamX: 0.5,
+      dragCamY: 0.5,
+      dragW: 960,
+      dragH: 580,
+      layoutCacheKey: "",
+      layoutCardIndices: [],
+      lastRenderMs: 0,
+      wheelToastTimer: 0,
+      wired: false,
+      reqSeq: 0
+    };
+
+    let archLastContainers = [];
+    let blastTargetSeq = 0;
+    let ontoSearchSeq = 0;
+    let linTargetSeq = 0;
+    let docCausalSeq = 0;
+    let docUploadSeq = 0;
+
+    let activeDocStatusFilter = "all";
+    let docEditorState = {
+      open: false,
+      docId: null,
+      forkedFrom: null,
+      mdMode: false,
+      blocks: [],
+      slashIdx: -1,
+      slashQuery: "",
+      slashSelected: 0,
+      dragSrcIdx: -1
+    };
+    let docUploadAnalysis = null;
+    let docUploadTargetId = null;
+    const DOC_BLOCK_TYPES = [
+      { key: "heading1", label: "제목 1 (H1)", hint: "/h1" },
+      { key: "heading2", label: "제목 2 (H2)", hint: "/h2" },
+      { key: "heading3", label: "제목 3 (H3)", hint: "/h3" },
+      { key: "paragraph", label: "본문 문단", hint: "/p" },
+      { key: "bullet", label: "글머리 목록", hint: "/list" },
+      { key: "todo", label: "체크리스트", hint: "/todo" },
+      { key: "callout", label: "콜아웃 메모", hint: "/callout" },
+      { key: "code", label: "코드 (YAML/Rego)", hint: "/code" },
+      { key: "causal_rule", label: "인과 규칙 (A → B)", hint: "/causal" },
+      { key: "divider", label: "구분선", hint: "/hr" }
+    ];
+
     function escapeHtml(value) {
       return String(value == null ? "" : value)
         .replace(/&/g, "&amp;")

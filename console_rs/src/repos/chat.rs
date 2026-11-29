@@ -807,7 +807,7 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
 }
 
 pub async fn fetch_chat_health(db: &DbHandle) -> Value {
-    // Single consolidated read-only aggregate query (6 PostgreSQL round-trips -> 1)
+    // Single consolidated read-only aggregate query (7 PostgreSQL round-trips -> 1)
     let consolidated_sql = "SELECT \
         (SELECT count(*) FROM ontology_resource), \
         (SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource), \
@@ -817,7 +817,8 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         (SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), \
         (SELECT count(*) FROM operator_incident_projection), \
         (SELECT count(*) FROM conversation_outbound_delivery), \
-        (SELECT count(*) FROM llm_invocation)";
+        (SELECT count(*) FROM llm_invocation), \
+        (SELECT GREATEST(0, count(*) FILTER (WHERE action_kind = 'HIL_REQUESTED') - count(*) FILTER (WHERE action_kind IN ('HIL_TIMEOUT', 'HIL_APPROVED', 'HIL_DENIED', 'HIL_REJECTED'))) FROM audit_log)";
 
     match db.query_single_readonly(consolidated_sql).await {
         Ok(res) => {
@@ -838,7 +839,8 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                     "audit_log": cell_i64(row, 3),
                     "incident_projections": cell_i64(row, 6),
                     "outbound_deliveries": cell_i64(row, 7),
-                    "llm_invocations": cell_i64(row, 8)
+                    "llm_invocations": cell_i64(row, 8),
+                    "hil_pending": cell_i64(row, 9)
                 },
                 "latest_audit_seq": cell_i64(row, 4),
                 "latest_audit_at": cell_str(row, 5),
@@ -1597,6 +1599,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                     json!({
                         "seq": cell_i64(r, 0),
                         "actor": actor,
+                        "action": action_kind,
                         "action_kind": action_kind,
                         "mode": mode,
                         "correlation_id": cell_str(r, 4),
@@ -1607,6 +1610,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                         "rule_id": rule_id,
                         "remediation_action": rem_act,
                         "severity": severity,
+                        "summary": event_sentence,
                         "event_sentence": event_sentence
                     })
                 })
@@ -1630,6 +1634,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Muninn",
             "icon": "/agent-icons/muninn.svg",
             "state": "connected",
+            "status": "ready",
+            "healthy": true,
             "detail": format!(
                 "로컬 DB 실측 · 전체 엔티티 {res_total}건 (Azure 리소스 {resource_instances}건) · 관계 {links_total}건 · 연결률 {conn_label}"
             )
@@ -1640,6 +1646,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Saga",
             "icon": "/agent-icons/saga.svg",
             "state": "connected",
+            "status": "ready",
+            "healthy": true,
             "detail": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
         }),
         json!({
@@ -1648,6 +1656,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Var",
             "icon": "/agent-icons/var.svg",
             "state": "connected",
+            "status": "ready",
+            "healthy": true,
             "detail": format!(
                 "로컬 DB 실측 · 인시던트 {}건 (진행 중 {active_incidents}건) · 승인 대기 {hil_pending}건",
                 incidents.len()
@@ -1659,6 +1669,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Forseti",
             "icon": "/agent-icons/forseti.svg",
             "state": "connected",
+            "status": "ready",
+            "healthy": true,
             "detail": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
         }),
         json!({
@@ -1667,6 +1679,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Odin",
             "icon": "/agent-icons/odin.svg",
             "state": "connected",
+            "status": "ready",
+            "healthy": true,
             "detail": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
         }),
         json!({
@@ -1675,6 +1689,8 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "agent": "Njord",
             "icon": "/azure-icons/storage-account.svg",
             "state": if focus_cost_count > 0 { "connected" } else { "unavailable" },
+            "status": if focus_cost_count > 0 { "ready" } else { "unavailable" },
+            "healthy": focus_cost_count > 0,
             "detail": if focus_cost_count > 0 {
                 format!("로컬 DB 실측 · 비용 내보내기 리소스 {focus_cost_count}건")
             } else {
@@ -1741,11 +1757,61 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         .filter_map(|v| v.get("name").and_then(Value::as_str).map(String::from))
         .collect();
 
+    let lineage_nodes: Vec<Value> = grounded_resources
+        .iter()
+        .take(8)
+        .map(|r| {
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("");
+            let name = r
+                .get("short_name")
+                .or_else(|| r.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or(id);
+            let obj_type = r
+                .get("object_type")
+                .and_then(Value::as_str)
+                .unwrap_or("Resource");
+            let location = r.get("location").and_then(Value::as_str).unwrap_or("");
+            let relation = if location.is_empty() {
+                "온톨로지 관측 리소스".to_string()
+            } else {
+                format!("리전 · {}", human_location_ko(location))
+            };
+            json!({
+                "id": id,
+                "name": name,
+                "label": name,
+                "kind": obj_type,
+                "type": obj_type,
+                "relation": relation,
+                "location": location
+            })
+        })
+        .collect();
+    let observed_at = if !latest_audit_at.is_empty() {
+        latest_audit_at.clone()
+    } else {
+        grounded_resources
+            .first()
+            .and_then(|r| r.get("updated_at").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string()
+    };
+
     json!({
         "measurement_status": "measured",
         "measurement_state": "measured",
         "source": "postgres-direct",
         "domain": "chat",
+        "observed_at": observed_at,
+        "summary": {
+            "ontology_resources_total": res_total,
+            "ontology_links_total": links_total,
+            "incidents_total": incidents.len(),
+            "open_incidents": active_incidents,
+            "hil_pending": hil_pending,
+            "audits_total": audits_total
+        },
         "counts": {
             "ontology_resources": res_total,
             "resource_instances": resource_instances,
@@ -1776,6 +1842,10 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         "sources": sources,
         "grounded_resources": grounded_resources,
         "links": sample_links,
+        "lineage_preview": {
+            "nodes": lineage_nodes,
+            "edges": sample_links
+        },
         "incidents": incidents,
         "recent_audits": recent_audits
     })

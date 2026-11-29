@@ -405,22 +405,53 @@
       const hasTlArtifact = allTl.some((ev) => Boolean(ev && ev.artifact));
       const sevTone = cur.tone === "live" ? "live" : cur.severity === "치명" ? "sec" : "sre";
       const focusSet = new Set(cur.focusHops || [Math.max(0, (cur.hops || [cur.resource || cur.sub]).length - 1)]);
-      const hopsHtml = (cur.hops || [cur.resource || cur.sub]).map((h, idx, arr) => {
+      const hopsNodes = [];
+      (cur.hops || [cur.resource || cur.sub]).forEach((h, idx, arr) => {
         const isFocus = focusSet.has(idx);
-        const dotColor = sevTone === "neutral" ? "auto" : sevTone;
-        return `<span class="ops-inc-hop ${isFocus ? "is-focus" : ""}">${isFocus ? `<span class="cs-dot" style="background:var(--sig-${escapeHtml(dotColor)})"></span>` : ""}${escapeHtml(h)}</span>${idx < arr.length - 1 ? '<span class="ops-inc-hop-arrow" aria-hidden="true">›</span>' : ""}`;
-      }).join("");
-      const metricsHtml = (cur.metrics || []).map((m) => `
-        <div class="ops-inc-metric" tabindex="0" data-ut-title="${escapeHtml(cur.id)} · ${escapeHtml(m.label)}" data-ut-val="${escapeHtml(m.val)}" data-ut-meta="${escapeHtml(m.th)} · ${escapeHtml(m.tip || "")}" data-ut-tone="${escapeHtml(m.tone)}">
-          <span class="ops-inc-metric-k"><span class="cs-dot" style="background:var(--sig-${m.tone === "neutral" ? "auto" : escapeHtml(m.tone)})"></span>${escapeHtml(m.label)}</span>
-          <span class="ops-inc-metric-v">${escapeHtml(m.val)}</span>
-          <span class="ops-inc-metric-th">${escapeHtml(m.th)}</span>
-        </div>`).join("");
-      const checklistHtml = (cur.checklist || []).map((c) => `
-        <li class="${c.done ? "is-done" : ""}">
-          <span>${c.done ? "✓" : "○"} ${escapeHtml(c.label)}</span>
-          <span class="ops-inc-check-owner">${escapeHtml(c.owner)}</span>
-        </li>`).join("");
+        const dotColor = sevTone === "neutral" ? "auto" : safeTone(sevTone);
+        hopsNodes.push(
+          domEl(
+            "span",
+            { className: `ops-inc-hop${isFocus ? " is-focus" : ""}` },
+            isFocus ? domEl("span", { className: "cs-dot", style: `background:var(--sig-${dotColor})` }) : null,
+            String(h ?? "")
+          )
+        );
+        if (idx < arr.length - 1) {
+          hopsNodes.push(domEl("span", { className: "ops-inc-hop-arrow", attrs: { "aria-hidden": "true" }, text: "›" }));
+        }
+      });
+      const metricsNodes = (cur.metrics || []).map((m) =>
+        domEl(
+          "div",
+          {
+            className: "ops-inc-metric",
+            attrs: {
+              tabindex: "0",
+              "data-ut-title": `${cur.id} · ${m.label}`,
+              "data-ut-val": String(m.val ?? ""),
+              "data-ut-meta": `${m.th ?? ""} · ${m.tip || ""}`,
+              "data-ut-tone": safeTone(m.tone),
+            },
+          },
+          domEl(
+            "span",
+            { className: "ops-inc-metric-k" },
+            domEl("span", { className: "cs-dot", style: `background:var(--sig-${m.tone === "neutral" ? "auto" : safeTone(m.tone)})` }),
+            String(m.label ?? "")
+          ),
+          domEl("span", { className: "ops-inc-metric-v", text: m.val }),
+          domEl("span", { className: "ops-inc-metric-th", text: m.th })
+        )
+      );
+      const checklistNodes = (cur.checklist || []).map((c) =>
+        domEl(
+          "li",
+          { className: c.done ? "is-done" : "" },
+          domEl("span", { text: `${c.done ? "✓" : "○"} ${c.label}` }),
+          domEl("span", { className: "ops-inc-check-owner", text: c.owner })
+        )
+      );
 
       const cleanTitle = hCleanParens(cur.title);
       const cleanRes = hCleanParens(cur.resource || cur.sub);
@@ -490,188 +521,282 @@
             `- 권한 경계: 조회 전용 · 클라우드 변경 시 담당자 명시적 승인 필수`,
           ].join("\n");
 
-      centerEl.innerHTML = `
-        <div class="cs-workbench-header wb-center-head">
-          <div class="cs-wb-head-row">
-            <div class="cs-wb-title-col">
-              <h3 class="cs-wb-title"><img class="ops-ico" src="${escapeHtml(cur.icon)}" alt=""><span>${escapeHtml(cur.id)} · ${escapeHtml(cleanTitle)}</span></h3>
-              <p class="cs-wb-meta">${escapeHtml(hSub(cur.sub))} · ${escapeHtml(cleanRes)} · ${escapeHtml(cur.vertical)} · ${escapeHtml(cur.origin || "자동 탐지")}</p>
-            </div>
-            <div class="cs-wb-actions">
-              <span class="cs-badge tone-${escapeHtml(cur.tone)}"><span class="cs-dot"></span>${escapeHtml(cur.status)}</span>
-              ${cur.linkedHil
-                ? `<button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-jump-hil="${escapeHtml(cur.linkedHil)}" data-no-float-open="true">연결 승인(${escapeHtml(cur.linkedHil)}) →</button>
-                   <button type="button" class="cs-btn cs-btn-sm" id="incQuickInterveneToggle" aria-expanded="${String(incInterveneOpen)}" data-no-float-open="true">${incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모"}</button>`
-                : `<button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incQuickInterveneToggle" aria-expanded="${String(incInterveneOpen)}" data-no-float-open="true">${incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모"}</button>`}
-              <button type="button" class="cs-btn cs-btn-sm" id="incOpenInspectorBtn">AI 요약 · 기술 상세</button>
-            </div>
-          </div>
-          <div class="cs-wb-linkbar" aria-label="장애 교차 추적 바로가기">
-            <div class="cs-wb-links">
-              <a class="cs-wb-link" href="${escapeHtml(incOntologyUrl)}">온톨로지 영향 →</a>
-              <a class="cs-wb-link" href="${escapeHtml(incTraceQuickUrl)}">실행 추적 →</a>
-              <a class="cs-wb-link" href="${escapeHtml(incRcaQuickUrl)}">원인 분석 →</a>
-              <a class="cs-wb-link" href="${escapeHtml(incAuditQuickUrl)}">운영 이력 →</a>
-            </div>
-            <div class="cs-wb-links">
-              <button type="button" class="cs-wb-link" id="incCopyBriefBtn" data-no-float-open="true">${isResolved ? "사후 보고서 복사" : "1분 상황 보고서 복사"}</button>
-              <button type="button" class="cs-wb-link" id="incQuickCopyLink" data-no-float-open="true">링크 복사</button>
-            </div>
-          </div>
-        </div>
-        <div class="wb-center-body">
-          <div class="ops-inc-shell">
-            <section class="ops-inc-intervene-bar" id="incInterveneDrawer" aria-label="운영자 개입 요청"${incInterveneOpen ? "" : " hidden"}>
-              <h4 class="cs-editorial-sec-title">운영자 개입 요청 (조회 전용 운영 이력 기록 · 즉시 실행 안 함)</h4>
-              <div class="toolbar-inline">
-                <select class="cs-select" id="incInterveneAction" aria-label="개입 유형">
-                  <option value="guidance">운영 가이드 메모 기록</option>
-                  <option value="dev_exception">개발 예외 생성 요청</option>
-                  <option value="close">개발 환경 종결 요청</option>
-                </select>
-                <input type="text" class="cs-input" style="flex:1 1 200px" id="incInterveneReason" maxlength="2000" placeholder="개입 사유 5자 이상 (우측 타임라인에 즉시 기록)..." aria-label="개입 사유">
-                <button type="button" class="cs-btn cs-btn-accent" id="incInterveneBtn" data-no-float-open="true">운영 개입 메모 기록 (변경 없음)</button>
-              </div>
-            </section>
+      const incHeaderEl = domEl(
+        "div",
+        { className: "cs-workbench-header wb-center-head" },
+        domEl(
+          "div",
+          { className: "cs-wb-head-row" },
+          domEl(
+            "div",
+            { className: "cs-wb-title-col" },
+            domEl(
+              "h3",
+              { className: "cs-wb-title" },
+              domEl("img", { className: "ops-ico", src: safeIcon(cur.icon, "/azure-icons/monitor.svg"), alt: "" }),
+              domEl("span", { text: `${cur.id} · ${cleanTitle}` })
+            ),
+            domEl("p", { className: "cs-wb-meta", text: `${hSub(cur.sub)} · ${cleanRes} · ${cur.vertical} · ${cur.origin || "자동 탐지"}` })
+          ),
+          domEl(
+            "div",
+            { className: "cs-wb-actions" },
+            domEl("span", { className: `cs-badge tone-${safeTone(cur.tone)}` }, domEl("span", { className: "cs-dot" }), String(cur.status ?? "")),
+            cur.linkedHil
+              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true" }, text: `연결 승인(${cur.linkedHil}) →` })
+              : null,
+            domEl("button", {
+              type: "button",
+              className: cur.linkedHil ? "cs-btn cs-btn-sm" : "cs-btn cs-btn-sm cs-btn-accent",
+              id: "incQuickInterveneToggle",
+              attrs: { "aria-expanded": String(incInterveneOpen), "data-no-float-open": "true" },
+              text: incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모",
+            }),
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incOpenInspectorBtn", text: "AI 요약 · 기술 상세" })
+          )
+        ),
+        domEl(
+          "div",
+          { className: "cs-wb-linkbar", attrs: { "aria-label": "장애 교차 추적 바로가기" } },
+          domEl(
+            "div",
+            { className: "cs-wb-links" },
+            domEl("a", { className: "cs-wb-link", href: incOntologyUrl, text: "온톨로지 영향 →" }),
+            domEl("a", { className: "cs-wb-link", href: incTraceQuickUrl, text: "실행 추적 →" }),
+            domEl("a", { className: "cs-wb-link", href: incRcaQuickUrl, text: "원인 분석 →" }),
+            domEl("a", { className: "cs-wb-link", href: incAuditQuickUrl, text: "운영 이력 →" })
+          ),
+          domEl(
+            "div",
+            { className: "cs-wb-links" },
+            domEl("button", { type: "button", className: "cs-wb-link", id: "incCopyBriefBtn", attrs: { "data-no-float-open": "true" }, text: isResolved ? "사후 보고서 복사" : "1분 상황 보고서 복사" }),
+            domEl("button", { type: "button", className: "cs-wb-link", id: "incQuickCopyLink", attrs: { "data-no-float-open": "true" }, text: "링크 복사" })
+          )
+        )
+      );
 
-            <section class="cs-bluf-summary" aria-label="${isResolved ? "장애 종결 핵심 결론" : "장애 상황 핵심 결론"}">
-              <div class="cs-bluf-main">
-                <span class="cs-bluf-kicker"><span class="cs-dot" style="background:var(--sig-${sevTone})"></span>${isResolved ? "종결 결론 · 사후 검토" : "핵심 결론 · 현재 상황"} · ${escapeHtml(cur.sevCode || "SEV")} ${escapeHtml(cur.severity)}</span>
-                <p class="cs-bluf-text">${escapeHtml(blufLine)}</p>
-              </div>
-              <div class="cs-bluf-aside">
-                <span class="cs-bluf-meta-strong">${escapeHtml(blufActionLabel)}</span>
-                <span class="cs-bluf-deadline">${escapeHtml(cur.time)}${cur.elapsed && cur.elapsed !== "종결됨" ? ` · ${escapeHtml(cur.elapsed)}` : ""}</span>
-              </div>
-            </section>
+      const incInterveneSection = domEl(
+        "section",
+        { className: "ops-inc-intervene-bar", id: "incInterveneDrawer", attrs: { "aria-label": "운영자 개입 요청" } },
+        domEl("h4", { className: "cs-editorial-sec-title", text: "운영자 개입 요청 (조회 전용 운영 이력 기록 · 즉시 실행 안 함)" }),
+        domEl(
+          "div",
+          { className: "toolbar-inline" },
+          domEl(
+            "select",
+            { className: "cs-select", id: "incInterveneAction", attrs: { "aria-label": "개입 유형" } },
+            domEl("option", { value: "guidance", text: "운영 가이드 메모 기록" }),
+            domEl("option", { value: "dev_exception", text: "개발 예외 생성 요청" }),
+            domEl("option", { value: "close", text: "개발 환경 종결 요청" })
+          ),
+          domEl("input", {
+            type: "text",
+            className: "cs-input",
+            id: "incInterveneReason",
+            style: "flex:1 1 200px",
+            attrs: { maxlength: "2000", placeholder: "개입 사유 5자 이상 (우측 타임라인에 즉시 기록)...", "aria-label": "개입 사유" },
+          }),
+          domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "incInterveneBtn", attrs: { "data-no-float-open": "true" }, text: "운영 개입 메모 기록 (변경 없음)" })
+        )
+      );
+      incInterveneSection.hidden = !incInterveneOpen;
 
-            <ol class="ops-inc-stepper" aria-label="장애 대응 4단계 수명주기">
-              ${cur.phases.map((p) => {
-                const sym = p.st === "done" ? "✓" : p.st === "current" ? "●" : "○";
-                const symColor = p.tone === "neutral" ? "var(--cs-text-soft)" : `var(--sig-${escapeHtml(safeTone(p.tone))})`;
-                return `
-                <li class="ops-inc-step ${p.st === "current" ? "is-current" : ""}">
-                  <div class="ops-inc-step-top">
-                    <span class="ops-inc-step-sym" style="color:${symColor}">${sym}</span>
-                    <span>${escapeHtml(p.n)}</span>
-                    <span class="ops-inc-step-line" aria-hidden="true"></span>
-                  </div>
-                  <div class="ops-inc-step-meta">
-                    <span class="ops-inc-step-state">${escapeHtml(p.badge)}</span>
-                    <span>· ${escapeHtml(p.who)}</span>
-                  </div>
-                </li>`;
-              }).join("")}
-            </ol>
+      const incBlufSection = domEl(
+        "section",
+        { className: "cs-bluf-summary", attrs: { "aria-label": isResolved ? "장애 종결 핵심 결론" : "장애 상황 핵심 결론" } },
+        domEl(
+          "div",
+          { className: "cs-bluf-main" },
+          domEl(
+            "span",
+            { className: "cs-bluf-kicker" },
+            domEl("span", { className: "cs-dot", style: `background:var(--sig-${safeTone(sevTone)})` }),
+            `${isResolved ? "종결 결론 · 사후 검토" : "핵심 결론 · 현재 상황"} · ${cur.sevCode || "SEV"} ${cur.severity}`
+          ),
+          domEl("p", { className: "cs-bluf-text", text: blufLine })
+        ),
+        domEl(
+          "div",
+          { className: "cs-bluf-aside" },
+          domEl("span", { className: "cs-bluf-meta-strong", text: blufActionLabel }),
+          domEl("span", { className: "cs-bluf-deadline", text: `${cur.time}${cur.elapsed && cur.elapsed !== "종결됨" ? ` · ${cur.elapsed}` : ""}` })
+        )
+      );
 
-            <div class="ops-inc-grid-2">
-              <div class="ops-inc-left-col">
-                <section class="cs-brief-section" aria-label="${isResolved ? "발생 경위 및 실제 결과" : "검증된 사실"}">
-                  <div class="cs-brief-head">
-                    <div class="cs-brief-title-wrap">
-                      <span class="cs-brief-num">01</span>
-                      <h4 class="cs-brief-title">${isResolved ? "발생 경위 및 실제 결과" : "검증된 사실"}</h4>
-                    </div>
-                    <span class="cs-brief-tag">관측 팩트</span>
-                  </div>
-                  <dl class="cs-fact-grid is-single">
-                    <div class="cs-fact-row"><dt>발생 시각</dt><dd>${escapeHtml(cur.time)}${cur.elapsed ? ` · ${escapeHtml(cur.elapsed)}` : ""}</dd></div>
-                    <div class="cs-fact-row"><dt>심각도 · 이력</dt><dd>${escapeHtml(cur.sevCode || "SEV")} (${escapeHtml(cur.severity)}) · ${escapeHtml(slaSub)}</dd></div>
-                    <div class="cs-fact-row"><dt>대상 · 영역</dt><dd>${escapeHtml(cleanRes)} · ${escapeHtml(cur.vertical)}</dd></div>
-                    <div class="cs-fact-row"><dt>관측 현상</dt><dd>${escapeHtml(cur.summary)}</dd></div>
-                  </dl>
-                  ${(cur.metrics && cur.metrics.length)
-                    ? `<div class="ops-inc-metric-list">${metricsHtml}</div>`
-                    : `<p class="cs-editorial-note">연결된 실시간 메트릭 표본이 아직 없습니다 · 미수집 항목은 0으로 대체하지 않습니다.</p>`}
-                </section>
+      const incStepperEl = domEl(
+        "ol",
+        { className: "ops-inc-stepper", attrs: { "aria-label": "장애 대응 4단계 수명주기" } },
+        ...(cur.phases || []).map((p) => {
+          const sym = p.st === "done" ? "✓" : p.st === "current" ? "●" : "○";
+          const symColor = p.tone === "neutral" ? "var(--cs-text-soft)" : `var(--sig-${safeTone(p.tone)})`;
+          return domEl(
+            "li",
+            { className: `ops-inc-step${p.st === "current" ? " is-current" : ""}` },
+            domEl(
+              "div",
+              { className: "ops-inc-step-top" },
+              domEl("span", { className: "ops-inc-step-sym", style: `color:${symColor}`, text: sym }),
+              domEl("span", { text: p.n }),
+              domEl("span", { className: "ops-inc-step-line", attrs: { "aria-hidden": "true" } })
+            ),
+            domEl(
+              "div",
+              { className: "ops-inc-step-meta" },
+              domEl("span", { className: "ops-inc-step-state", text: p.badge }),
+              domEl("span", { text: `· ${p.who}` })
+            )
+          );
+        })
+      );
 
-                <section class="cs-brief-section" aria-label="${isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가"}">
-                  <div class="cs-brief-head">
-                    <div class="cs-brief-title-wrap">
-                      <span class="cs-brief-num">02</span>
-                      <h4 class="cs-brief-title">${isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가"}</h4>
-                    </div>
-                    <span class="cs-brief-tag ${isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : "")}">${isResolved ? "확인 완료" : (hypUnconfirmed ? "추정 가설 · 미확정" : "원인 분석 완료")}</span>
-                  </div>
-                  <dl class="cs-editorial-dl">
-                    ${cur.hypothesis ? `<div class="cs-editorial-row"><dt>${isResolved ? "확인 원인" : "추정 원인"}</dt><dd>${escapeHtml(cur.hypothesis)}</dd></div>` : ""}
-                    <div class="cs-editorial-row">
-                      <dt>영향 경로</dt>
-                      <dd><div class="ops-inc-hops">${hopsHtml}</div></dd>
-                    </div>
-                    ${cur.limitation ? `<div class="cs-editorial-row"><dt>판단 한계</dt><dd style="color:var(--cs-text-soft);font-size:13px">${escapeHtml(cur.limitation)}</dd></div>` : ""}
-                  </dl>
-                </section>
+      const incTlFilterBtns = [
+        ["all", "전체"],
+        ["observe", "탐지·관측"],
+        ["analyze", "분석·정책"],
+        ["approval", "승인·개입"],
+        ["execute", "검증·실행"],
+      ].map(([k, lbl]) =>
+        domEl("button", { type: "button", className: `wb-chip${incTimelineFilter === k ? " is-active" : ""}`, attrs: { "data-tl-filter": k }, text: lbl })
+      );
 
-                <section class="cs-brief-section" aria-label="${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"}">
-                  <div class="cs-brief-head">
-                    <div class="cs-brief-title-wrap">
-                      <span class="cs-brief-num">03</span>
-                      <h4 class="cs-brief-title">${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"} (${(cur.checklist || []).filter((c) => c.done).length} / ${(cur.checklist || []).length})</h4>
-                    </div>
-                    <span class="cs-brief-tag ${isResolved ? "is-ok" : ""}">${isResolved ? "검증 완료" : "진행 추적"}</span>
-                  </div>
-                  <ul class="ops-inc-checklist">${checklistHtml}</ul>
-                </section>
+      const incTlItemNodes = tlItems.length
+        ? tlItems.map((ev, idx) =>
+            domEl(
+              "li",
+              { className: "ops-tl-item" },
+              domEl("div", { className: "ops-tl-time" }, domEl("strong", { text: ev.time }), domEl("span", { text: ev.delta || "" })),
+              domEl("div", { className: "ops-tl-rail", attrs: { "aria-hidden": "true" } }, domEl("span", { className: `ops-tl-node tone-${safeTone(ev.tone || "live")}` })),
+              domEl(
+                "div",
+                { className: "ops-tl-body" },
+                domEl(
+                  "div",
+                  { className: "ops-tl-row-head" },
+                  domEl(
+                    "span",
+                    { className: "ops-tl-actor" },
+                    ev.actorIcon
+                      ? domEl("img", { className: "ops-ico-sm", src: safeIcon(ev.actorIcon, "/azure-icons/monitor.svg"), alt: "" })
+                      : domEl("span", { className: "cs-dot", style: "background:var(--sig-human)" }),
+                    domEl("span", { text: ev.actor }),
+                    domEl("span", { className: "ops-tl-cat", text: `· ${ev.catLabel || "기록"}` })
+                  ),
+                  domEl("button", { type: "button", className: "ops-tl-link-btn", attrs: { "data-tl-open": String(idx) }, text: "근거 상세 →" })
+                ),
+                domEl("div", { className: "ops-tl-title", text: ev.title }),
+                domEl("p", { className: "ops-tl-detail", text: ev.detail }),
+                ev.chips && ev.chips.length
+                  ? domEl("div", { className: "ops-tl-meta-inline" }, ...ev.chips.map((c) => domEl("span", { text: c })))
+                  : null,
+                incTimelineExpandAll && ev.artifact
+                  ? domEl("div", { className: "ops-tl-artifact", text: ev.artifact })
+                  : null
+              )
+            )
+          )
+        : [domEl("li", { className: "ops-wb-empty", style: "margin-top:8px" }, domEl("span", { text: "선택한 카테고리에 해당하는 타임라인 이벤트가 없습니다." }))];
 
-                <section class="cs-brief-section" aria-label="${isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 필요한 지원"}">
-                  <div class="cs-brief-head">
-                    <div class="cs-brief-title-wrap">
-                      <span class="cs-brief-num">04</span>
-                      <h4 class="cs-brief-title">${isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 필요한 지원"}</h4>
-                    </div>
-                    <span class="cs-brief-tag">${isResolved ? "사후 관리" : "권고 · 지원"}</span>
-                  </div>
-                  <p class="cs-recommendation-line">${escapeHtml(cur.recommendedAction || "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청을 진행합니다.")}</p>
-                  <p class="cs-editorial-note">권한 경계: 조회 전용 관측 화면이며, 클라우드 리소스 변경은 담당자 승인 후 격리 실행기에서만 수행됩니다.</p>
-                </section>
-              </div>
-
-              <div class="ops-tl-col" role="region" aria-label="변화 타임라인">
-                <div class="ops-tl-head">
-                  <div class="ops-tl-head-top">
-                    <h4 class="cs-editorial-sec-title">변화 타임라인 (${tlItems.length} / ${allTl.length}건)</h4>
-                    ${hasTlArtifact ? `<button type="button" class="cs-wb-link" id="incTlExpandBtn" aria-pressed="${String(incTimelineExpandAll)}" data-no-float-open="true">${incTimelineExpandAll ? "기술 상세 접기" : "기술 상세 펼치기"}</button>` : ""}
-                  </div>
-                  ${showTlFilters ? `
-                  <div class="wb-filter-chips" role="group" aria-label="타임라인 카테고리 필터">
-                    <button type="button" class="wb-chip ${incTimelineFilter === "all" ? "is-active" : ""}" data-tl-filter="all">전체</button>
-                    <button type="button" class="wb-chip ${incTimelineFilter === "observe" ? "is-active" : ""}" data-tl-filter="observe">탐지·관측</button>
-                    <button type="button" class="wb-chip ${incTimelineFilter === "analyze" ? "is-active" : ""}" data-tl-filter="analyze">분석·정책</button>
-                    <button type="button" class="wb-chip ${incTimelineFilter === "approval" ? "is-active" : ""}" data-tl-filter="approval">승인·개입</button>
-                    <button type="button" class="wb-chip ${incTimelineFilter === "execute" ? "is-active" : ""}" data-tl-filter="execute">검증·실행</button>
-                  </div>` : ""}
-                </div>
-                <ol class="ops-tl-list" aria-label="장애 상세 타임라인 목록">
-                  ${tlItems.map((ev, idx) => `
-                    <li class="ops-tl-item">
-                      <div class="ops-tl-time">
-                        <strong>${escapeHtml(ev.time)}</strong>
-                        <span>${escapeHtml(ev.delta || "")}</span>
-                      </div>
-                      <div class="ops-tl-rail" aria-hidden="true">
-                        <span class="ops-tl-node tone-${escapeHtml(ev.tone || "live")}"></span>
-                      </div>
-                      <div class="ops-tl-body">
-                        <div class="ops-tl-row-head">
-                          <span class="ops-tl-actor">
-                            ${ev.actorIcon ? `<img class="ops-ico-sm" src="${escapeHtml(ev.actorIcon)}" alt="">` : '<span class="cs-dot" style="background:var(--sig-human)"></span>'}
-                            <span>${escapeHtml(ev.actor)}</span>
-                            <span class="ops-tl-cat">· ${escapeHtml(ev.catLabel || "기록")}</span>
-                          </span>
-                          <button type="button" class="ops-tl-link-btn" data-tl-open="${idx}">근거 상세 →</button>
-                        </div>
-                        <div class="ops-tl-title">${escapeHtml(ev.title)}</div>
-                        <p class="ops-tl-detail">${escapeHtml(ev.detail)}</p>
-                        ${(ev.chips && ev.chips.length) ? `<div class="ops-tl-meta-inline">${ev.chips.map((c) => `<span>${escapeHtml(c)}</span>`).join("")}</div>` : ""}
-                        ${incTimelineExpandAll && ev.artifact ? `<div class="ops-tl-artifact">${escapeHtml(ev.artifact)}</div>` : ""}
-                      </div>
-                    </li>`).join("") || '<li class="ops-wb-empty" style="margin-top:8px"><span>선택한 카테고리에 해당하는 타임라인 이벤트가 없습니다.</span></li>'}
-                </ol>
-              </div>
-            </div>
-          </div>
-        </div>`;
+      const incBodyEl = domEl(
+        "div",
+        { className: "wb-center-body" },
+        domEl(
+          "div",
+          { className: "ops-inc-shell" },
+          incInterveneSection,
+          incBlufSection,
+          incStepperEl,
+          domEl(
+            "div",
+            { className: "ops-inc-grid-2" },
+            domEl(
+              "div",
+              { className: "ops-inc-left-col" },
+              domEl(
+                "section",
+                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "발생 경위 및 실제 결과" : "검증된 사실" } },
+                domEl(
+                  "div",
+                  { className: "cs-brief-head" },
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "발생 경위 및 실제 결과" : "검증된 사실" })),
+                  domEl("span", { className: "cs-brief-tag", text: "관측 팩트" })
+                ),
+                domEl(
+                  "dl",
+                  { className: "cs-fact-grid is-single" },
+                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "발생 시각" }), domEl("dd", { text: `${cur.time}${cur.elapsed ? ` · ${cur.elapsed}` : ""}` })),
+                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "심각도 · 이력" }), domEl("dd", { text: `${cur.sevCode || "SEV"} (${cur.severity}) · ${slaSub}` })),
+                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "대상 · 영역" }), domEl("dd", { text: `${cleanRes} · ${cur.vertical}` })),
+                  domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "관측 현상" }), domEl("dd", { text: cur.summary }))
+                ),
+                metricsNodes.length
+                  ? domEl("div", { className: "ops-inc-metric-list" }, ...metricsNodes)
+                  : domEl("p", { className: "cs-editorial-note", text: "연결된 실시간 메트릭 표본이 아직 없습니다 · 미수집 항목은 0으로 대체하지 않습니다." })
+              ),
+              domEl(
+                "section",
+                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가" } },
+                domEl(
+                  "div",
+                  { className: "cs-brief-head" },
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "02" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가" })),
+                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : "")}`.trim(), text: isResolved ? "확인 완료" : (hypUnconfirmed ? "추정 가설 · 미확정" : "원인 분석 완료") })
+                ),
+                domEl(
+                  "dl",
+                  { className: "cs-editorial-dl" },
+                  cur.hypothesis ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: isResolved ? "확인 원인" : "추정 원인" }), domEl("dd", { text: cur.hypothesis })) : null,
+                  domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "영향 경로" }), domEl("dd", null, domEl("div", { className: "ops-inc-hops" }, ...hopsNodes))),
+                  cur.limitation ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "판단 한계" }), domEl("dd", { style: "color:var(--cs-text-soft);font-size:13px", text: cur.limitation })) : null
+                )
+              ),
+              domEl(
+                "section",
+                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트" } },
+                domEl(
+                  "div",
+                  { className: "cs-brief-head" },
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "03" }), domEl("h4", { className: "cs-brief-title", text: `${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"} (${(cur.checklist || []).filter((c) => c.done).length} / ${(cur.checklist || []).length})` })),
+                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : ""}`.trim(), text: isResolved ? "검증 완료" : "진행 추적" })
+                ),
+                domEl("ul", { className: "ops-inc-checklist" }, ...checklistNodes)
+              ),
+              domEl(
+                "section",
+                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 필요한 지원" } },
+                domEl(
+                  "div",
+                  { className: "cs-brief-head" },
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 필요한 지원" })),
+                  domEl("span", { className: "cs-brief-tag", text: isResolved ? "사후 관리" : "권고 · 지원" })
+                ),
+                domEl("p", { className: "cs-recommendation-line", text: cur.recommendedAction || "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청을 진행합니다." }),
+                domEl("p", { className: "cs-editorial-note", text: "권한 경계: 조회 전용 관측 화면이며, 클라우드 리소스 변경은 담당자 승인 후 격리 실행기에서만 수행됩니다." })
+              )
+            ),
+            domEl(
+              "div",
+              { className: "ops-tl-col", attrs: { role: "region", "aria-label": "변화 타임라인" } },
+              domEl(
+                "div",
+                { className: "ops-tl-head" },
+                domEl(
+                  "div",
+                  { className: "ops-tl-head-top" },
+                  domEl("h4", { className: "cs-editorial-sec-title", text: `변화 타임라인 (${tlItems.length} / ${allTl.length}건)` }),
+                  hasTlArtifact
+                    ? domEl("button", { type: "button", className: "cs-wb-link", id: "incTlExpandBtn", attrs: { "aria-pressed": String(incTimelineExpandAll), "data-no-float-open": "true" }, text: incTimelineExpandAll ? "기술 상세 접기" : "기술 상세 펼치기" })
+                    : null
+                ),
+                showTlFilters
+                  ? domEl("div", { className: "wb-filter-chips", attrs: { role: "group", "aria-label": "타임라인 카테고리 필터" } }, ...incTlFilterBtns)
+                  : null
+              ),
+              domEl("ol", { className: "ops-tl-list", attrs: { "aria-label": "장애 상세 타임라인 목록" } }, ...incTlItemNodes)
+            )
+          )
+        )
+      );
+      centerEl.replaceChildren(incHeaderEl, incBodyEl);
 
       document.getElementById("incQuickInterveneToggle")?.addEventListener("click", () => {
         window._opsIncInterveneOpen = !window._opsIncInterveneOpen;
@@ -809,6 +934,9 @@
               });
               showToast(`${cur.id} 운영자 개입 메모가 운영 원장에 기록되었습니다.`);
               renderIncidents();
+              opsPanelFetchedAt.delete("incidents");
+              probeActivePanelApi("incidents", { force: true });
+              if (action === "close") probeSummaryForBadges();
               return;
             } else {
               showToast(`${cur.id} Live 모드: operator-service 미연결로 개입 기록이 차단되었습니다 (Fail-Closed).`);
@@ -1119,6 +1247,9 @@
             const upstreamId = res.data?.data?.id || res.data?.data?.incident_id || null;
             appendCreatedIncident(Object.assign({}, payload, { id: upstreamId }), "live");
             showToast("새 인시던트가 운영 원장에 정식 등록되었습니다.");
+            opsPanelFetchedAt.delete("incidents");
+            probeActivePanelApi("incidents", { force: true });
+            probeSummaryForBadges();
             return;
           }
           pendingDraftPayload = payload;

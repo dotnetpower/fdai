@@ -246,7 +246,20 @@
       list.replaceChildren(frag);
     }
 
+    let agPromptSeq = 0;
+    let agPromptAbort = null;
+    let agSummarySeq = 0;
+    let agSummaryAbort = null;
+    let agInvokeSeq = 0;
+    let agInvokeAbort = null;
+
     async function agRefreshPrompt() {
+      const seq = ++agPromptSeq;
+      if (agPromptAbort) {
+        try { agPromptAbort.abort(); } catch (_e) {}
+      }
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      agPromptAbort = controller;
       const preview = document.getElementById("agPromptPreview");
       const metaEl = document.getElementById("agPromptMetaCount");
       const pinBadge = document.getElementById("agPromptPinBadge");
@@ -257,10 +270,13 @@
       });
       try {
         const res = await fetch(`/api/v4/labs/agent-gateway/handoff-prompt?${qs.toString()}`, {
-          headers: { Accept: "application/json" }
+          headers: { Accept: "application/json" },
+          signal: controller ? controller.signal : undefined
         });
+        if (seq !== agPromptSeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const env = await res.json();
+        if (seq !== agPromptSeq) return;
         const data = env && env.data ? env.data : null;
         if (!data) throw new Error("empty handoff prompt");
         agState.promptBundle = data;
@@ -271,8 +287,11 @@
         if (pinBadge && data.manifest_sha256) {
           pinBadge.textContent = `SHA-256 ${String(data.manifest_sha256).slice(0, 12)}...`;
         }
-      } catch (_e) {
+      } catch (err) {
+        if ((err && err.name === "AbortError") || seq !== agPromptSeq) return;
         agPaintCode("agPromptPreviewCode", "연동 프롬프트를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.", "plain");
+      } finally {
+        if (agPromptAbort === controller) agPromptAbort = null;
       }
     }
 
@@ -523,20 +542,32 @@
     }
 
     async function agFetchAndRender() {
+      const seq = ++agSummarySeq;
+      if (agSummaryAbort) {
+        try { agSummaryAbort.abort(); } catch (_e) {}
+      }
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      agSummaryAbort = controller;
       try {
         const res = await fetch("/api/v4/labs/agent-gateway/summary", {
-          headers: { Accept: "application/json" }
+          headers: { Accept: "application/json" },
+          signal: controller ? controller.signal : undefined
         });
+        if (seq !== agSummarySeq) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const env = await res.json();
+        if (seq !== agSummarySeq) return;
         if (env && env.data) {
           agRenderSummary(env.data);
         }
-      } catch (_e) {
+      } catch (err) {
+        if ((err && err.name === "AbortError") || seq !== agSummarySeq) return;
         const badge = document.getElementById("agGatewayStatusBadge");
         if (badge) setBadge(badge, "tone-neutral", "게이트웨이 상태 조회 실패");
+      } finally {
+        if (agSummaryAbort === controller) agSummaryAbort = null;
       }
-      await agRefreshPrompt();
+      if (seq === agSummarySeq) await agRefreshPrompt();
     }
 
     LAB_HYDRATORS["agent-gateway"] = (data) => {
@@ -643,10 +674,23 @@
       });
 
       document.getElementById("agApplyBaseUrlBtn")?.addEventListener("click", () => {
-        const v = (document.getElementById("agBaseUrlInput")?.value || "").trim();
-        if (v.startsWith("http://") || v.startsWith("https://")) {
-          agState.baseUrl = v.replace(/\/+$/, "");
+        const inputEl = document.getElementById("agBaseUrlInput");
+        const v = (inputEl?.value || "").trim();
+        let parsed = null;
+        try {
+          if (v && !/[\s\x00-\x1f\x7f"'<>]/.test(v)) {
+            const u = new URL(v);
+            if (u.protocol === "http:" || u.protocol === "https:") {
+              parsed = `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+            }
+          }
+        } catch (_e) {}
+        if (parsed) {
+          agState.baseUrl = parsed;
+          if (inputEl) inputEl.value = parsed;
           agRefreshPrompt();
+        } else if (typeof toast === "function") {
+          toast("올바른 http:// 또는 https:// 배포 URL을 입력하세요.");
         }
       });
 
@@ -798,6 +842,12 @@
           return;
         }
 
+        const invokeSeq = ++agInvokeSeq;
+        if (agInvokeAbort) {
+          try { agInvokeAbort.abort(); } catch (_e) {}
+        }
+        const invokeController = typeof AbortController === "function" ? new AbortController() : null;
+        agInvokeAbort = invokeController;
         agUpdatePipelineStepper("running");
         agRenderSseTimeline([]);
         if (statusTxt) statusTxt.textContent = "Playground 실행 중...";
@@ -808,6 +858,7 @@
           const res = await fetch("/api/v4/labs/agent-gateway/sandbox-invoke", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+            signal: invokeController ? invokeController.signal : undefined,
             body: JSON.stringify({
               protocol: proto,
               method,
@@ -816,9 +867,11 @@
               hop_depth: Number.isFinite(hop) ? hop : 0
             })
           });
+          if (invokeSeq !== agInvokeSeq) return;
           const elapsed = Math.max(1, Math.round(performance.now() - t0));
           const ct = (res.headers.get("content-type") || "").toLowerCase();
           const text = await res.text();
+          if (invokeSeq !== agInvokeSeq) return;
           agState.lastRespRaw = text;
 
           if (latencyEl) latencyEl.textContent = `${elapsed} ms`;
@@ -848,10 +901,13 @@
               : `정책 또는 헌법 경계에서 안전 차단됨 (HTTP ${res.status})`;
           }
           agFetchAndRender();
-        } catch (_e) {
+        } catch (err) {
+          if ((err && err.name === "AbortError") || invokeSeq !== agInvokeSeq) return;
           agPaintCode("agInspResponseCode", "Playground 실행에 실패했습니다.", "plain");
           if (httpBadge) setPlainBadge(httpBadge, "tone-alert", "네트워크 오류");
           agUpdatePipelineStepper("blocked");
+        } finally {
+          if (agInvokeAbort === invokeController) agInvokeAbort = null;
         }
       });
     }

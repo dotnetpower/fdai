@@ -291,14 +291,20 @@
   }
 
   const savedSubOptions = new WeakMap();
+  let subHydrateSeq = 0;
 
   async function hydrateGlobalSubscriptionSelects() {
+    const seq = ++subHydrateSeq;
     const selects = Array.from(
       document.querySelectorAll(
         'select[aria-label="Azure 구독 필터"], select[aria-label="Azure Subscription Filter"], select[data-scope-select="subscription"]'
       )
     );
     if (!selects.length) return;
+    const tSub = (v) =>
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(String(v))
+        : String(v);
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
@@ -318,7 +324,7 @@
         for (const item of orig) {
           const opt = document.createElement("option");
           opt.value = item.value;
-          opt.textContent = item.text;
+          opt.textContent = tSub(item.text);
           frag.appendChild(opt);
         }
         sel.replaceChildren(frag);
@@ -333,20 +339,20 @@
       if (hasSample) {
         const loadingOpt = document.createElement("option");
         loadingOpt.value = "all";
-        loadingOpt.textContent = "구독: 실측 구독 조회 중...";
+        loadingOpt.textContent = tSub("구독: 실측 구독 조회 중...");
         sel.replaceChildren(loadingOpt);
       }
     }
     const res = await fetchJsonSafe("/api/v4/overview/summary");
+    if (seq !== subHydrateSeq || !isLive()) return;
     const subs = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.subscriptions)
       ? res.data.data.subscriptions
       : null;
-    if (!isLive()) return;
     if (!subs || !subs.length) {
       for (const sel of selects) {
         const emptyOpt = document.createElement("option");
         emptyOpt.value = "all";
-        emptyOpt.textContent = "구독: 연결된 실측 구독 없음 (미측정)";
+        emptyOpt.textContent = tSub("구독: 연결된 실측 구독 없음 (미측정)");
         sel.replaceChildren(emptyOpt);
       }
       return;
@@ -356,12 +362,12 @@
       const frag = document.createDocumentFragment();
       const allOpt = document.createElement("option");
       allOpt.value = "all";
-      allOpt.textContent = "구독: 전체 연결 구독 (" + subs.length + " · 실DB)";
+      allOpt.textContent = tSub("구독: 전체 연결 구독 (" + subs.length + " · 실DB)");
       frag.appendChild(allOpt);
       for (const s of subs) {
         const opt = document.createElement("option");
         opt.value = String(s.id || "");
-        opt.textContent = "구독: " + String(s.label || s.id || "");
+        opt.textContent = tSub("구독: " + String(s.label || s.id || ""));
         frag.appendChild(opt);
       }
       sel.replaceChildren(frag);

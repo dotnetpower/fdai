@@ -9,7 +9,7 @@
 use crate::db::{cell_i64, cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 fn merge_local_rust_ocr_projection(raw: Option<&Value>) -> Value {
@@ -1780,19 +1780,59 @@ pub async fn fetch_settings_memory(
         return None;
     };
 
+    let mut deleted_memory_ids: HashSet<String> = HashSet::new();
+    let mut extended_memory_days: HashMap<String, i64> = HashMap::new();
+    for (_k, v, _ts) in &actions_kv {
+        let Some(mem_id) = v
+            .get("memory_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        match v.get("action").and_then(Value::as_str) {
+            Some("delete") if v.get("confirmed").and_then(Value::as_bool) == Some(true) => {
+                deleted_memory_ids.insert(mem_id.to_string());
+            }
+            Some("extend") => {
+                if let Some(days) = v.get("extend_days").and_then(Value::as_i64) {
+                    if days > 0 {
+                        extended_memory_days
+                            .entry(mem_id.to_string())
+                            .or_insert(days);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     let search_lower = search_q.to_ascii_lowercase();
     let mut items: Vec<Value> = Vec::new();
 
     for r in &op_res.rows {
+        let mem_id = cell_str(r, 0);
+        if deleted_memory_ids.contains(&mem_id) {
+            continue;
+        }
         let scope_kind = cell_str(r, 1);
         let ttl_sec = cell_i64(r, 5).unwrap_or(0);
-        let expires_days: Option<i64> = if ttl_sec > 0 {
+        let base_expires_days: Option<i64> = if ttl_sec > 0 {
             Some((ttl_sec / 86400).max(1))
         } else {
             None
         };
+        let expires_days: Option<i64> = match (
+            base_expires_days,
+            extended_memory_days.get(&mem_id).copied(),
+        ) {
+            (Some(base), Some(extra)) => Some(base + extra),
+            (None, Some(extra)) => Some(extra),
+            (base, None) => base,
+        };
         let item = json!({
-            "memory_id": cell_str(r, 0),
+            "memory_id": mem_id,
             "scope": scope_kind,
             "scope_ref": cell_str(r, 2),
             "category": cell_str(r, 3),
@@ -1810,9 +1850,21 @@ pub async fn fetch_settings_memory(
     }
 
     for r in &user_res.rows {
-        let expires_days = cell_i64(r, 5);
+        let mem_id = cell_str(r, 0);
+        if deleted_memory_ids.contains(&mem_id) {
+            continue;
+        }
+        let base_expires_days = cell_i64(r, 5);
+        let expires_days: Option<i64> = match (
+            base_expires_days,
+            extended_memory_days.get(&mem_id).copied(),
+        ) {
+            (Some(base), Some(extra)) => Some(base + extra),
+            (None, Some(extra)) => Some(extra),
+            (base, None) => base,
+        };
         let item = json!({
-            "memory_id": cell_str(r, 0),
+            "memory_id": mem_id,
             "scope": "resource",
             "scope_ref": cell_str(r, 1),
             "category": cell_str(r, 1),

@@ -352,52 +352,6 @@
     }
 
     /* ── 9c-webgl. Single-Canvas Pure WebGL2 (+ 2D Fallback) 3-Level Continuous Semantic Zoom Lineage ── */
-    const linGraphState = {
-      mode: "full",
-      cache: new Map(),
-      data: null,
-      nodes: [],
-      edges: [],
-      outAdj: [],
-      inAdj: [],
-      childrenByParent: new Map(),
-      types: [],
-      edgeKinds: [],
-      camX: 0.5,
-      camY: 0.5,
-      zoom: 1.0,
-      animRaf: 0,
-      selectedIdx: -1,
-      hoveredIdx: -1,
-      highlightNodes: new Set(),
-      highlightEdges: new Set(),
-      searchMatches: new Set(),
-      showAncestors: true,
-      showDescendants: true,
-      backend: "uninitialized",
-      gl: null,
-      glNodeProg: null,
-      glEdgeProg: null,
-      glNodeBuf: null,
-      glEdgeBuf: null,
-      ctx2d: null,
-      rafPending: false,
-      dragging: false,
-      dragMoved: false,
-      dragStartX: 0,
-      dragStartY: 0,
-      dragCamX: 0.5,
-      dragCamY: 0.5,
-      dragW: 960,
-      dragH: 580,
-      layoutCacheKey: "",
-      layoutCardIndices: [],
-      lastRenderMs: 0,
-      wheelToastTimer: 0,
-      wired: false,
-      reqSeq: 0
-    };
-
     const LIN_STAGE_COLORS = [
       [0.055, 0.647, 0.914], // 0: source (#0ea5e9)
       [0.388, 0.400, 0.945], // 1: snapshot (#6366f1)
@@ -746,7 +700,10 @@
       const linCardHalfWidth = (n) => Math.round(linCardDims(n).w / 2);
       const linCardHalfHeight = (n) => Math.round(linCardDims(n).h / 2);
       const fitCanvasText = (ctx2, text, maxPx) => {
-        const s = String(text || "");
+        let s = String(text || "");
+        if (isGovEnglishLocale() && s && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
+          s = window.fdaiV4I18n.translate(s);
+        }
         if (!s || !ctx2 || maxPx <= 16) return s;
         if (ctx2.measureText(s).width <= maxPx) return s;
         let lo = 1;

@@ -50,7 +50,7 @@
     }
     const LAB_IDS = new Set([
       "labs", "aks-commerce", "assurance-twin", "forecast-learning",
-      "conversation-assurance", "context-selection-comparisons"
+      "conversation-assurance", "context-selection-comparisons", "agent-gateway"
     ]);
     const THEME_STORAGE_KEY = ["fdai", "mockup", "theme"].join("-");
 
@@ -131,6 +131,7 @@
       ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
       ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
       ["#slDiscardAndGoBtn", "입력 변경 취소 후 이동", "현재 패널에서 저장하지 않은 입력값을 되돌린 뒤 선택한 패널로 이동합니다. 서버 설정은 변경하지 않습니다."],
+      ["#slCloseSettingsBtn", "설정 닫기 (Esc)", "설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다."],
     ];
 
     function annotateSettingsActions(root = document) {
@@ -143,11 +144,12 @@
       });
       root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend], #slIamUserResetBtn, #slGeneralDefaultsBtn, #slIamAzureSaveBtn").forEach((button) => {
         if (button.getAttribute("aria-busy") === "true") return;
-        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = "연결 경계 검사";
-        else if (button.hasAttribute("data-mem-extend")) button.textContent = "기한 연장 요청 (+14일)";
-        else if (button.id === "slIamUserResetBtn") button.textContent = "필터 초기화";
-        else if (button.id === "slGeneralDefaultsBtn") button.textContent = "계정 기본값 채우기";
-        else if (button.id === "slIamAzureSaveBtn") button.textContent = "IAM 초안 저장 요청";
+        const trBtn = (ko) => (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko) : ko);
+        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = trBtn("연결 경계 검사");
+        else if (button.hasAttribute("data-mem-extend")) button.textContent = trBtn("기한 연장 요청 (+14일)");
+        else if (button.id === "slIamUserResetBtn") button.textContent = trBtn("필터 초기화");
+        else if (button.id === "slGeneralDefaultsBtn") button.textContent = trBtn("계정 기본값 채우기");
+        else if (button.id === "slIamAzureSaveBtn") button.textContent = trBtn("IAM 초안 저장 요청");
       });
     }
 
@@ -197,9 +199,30 @@
       yes.focus();
     }
 
+    function isActionPreValidationBlocked(button) {
+      if (!button || !button.id) return false;
+      if (button.id === "slIamAssignUserBtn") {
+        const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
+        const reason = (document.getElementById("slIamUserReason")?.value || "").trim();
+        return !sub || reason.length < 10;
+      }
+      if (button.id === "slIamAssignStewardBtn") {
+        const id = (document.getElementById("slIamStewardId")?.value || "").trim();
+        const reason = (document.getElementById("slIamStewardReason")?.value || "").trim();
+        return !id || reason.length < 10;
+      }
+      if (button.id === "slIamReqSubmitBtn") {
+        const req = (document.getElementById("slIamReqRequester")?.value || "").trim();
+        const reason = (document.getElementById("slIamReqReason")?.value || "").trim();
+        return !req || reason.length < 20;
+      }
+      return false;
+    }
+
     document.addEventListener("click", (ev) => {
       const button = ev.target?.closest?.("[data-sl-save], [data-iam-decide], [data-mem-extend], #slIamAzureSaveBtn, #slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn");
       if (!button || button.disabled) return;
+      if (isActionPreValidationBlocked(button)) return;
       if (confirmedSettingsActions.has(button)) {
         confirmedSettingsActions.delete(button);
         return;
@@ -211,9 +234,6 @@
     }, true);
     document.addEventListener("input", () => cancelSettingsConfirmation?.());
     document.addEventListener("change", () => cancelSettingsConfirmation?.());
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && cancelSettingsConfirmation) cancelSettingsConfirmation(true);
-    });
 
     function renderStatusBadge(container, tone, label, tipTitle, tipBody) {
       if (!container) return;
@@ -262,7 +282,11 @@
         toast("요청을 완료하지 못했습니다. 입력값은 유지됩니다. 연결 상태를 확인한 뒤 다시 시도하세요.");
       } finally {
         btn.setAttribute("aria-busy", "false");
-        if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) btn.disabled = false;
+        if (btn.id === "slIamReqSubmitBtn") {
+          btn.disabled = (document.getElementById("slIamReqReason")?.value || "").trim().length < 20;
+        } else if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
+          btn.disabled = false;
+        }
         const form = btn.closest("[data-sl-form-panel]");
         if (form && btn.hasAttribute("data-sl-save")) evaluateFormPanel(form);
         enhanceSettingsCode();
@@ -895,9 +919,13 @@
     let floatDrawerCloseObserverBound = false;
 
     function closeOpenFloatDrawerSilently() {
+      if (typeof window.fdaiCloseFloatingDrawer === "function") {
+        window.fdaiCloseFloatingDrawer(false);
+        return;
+      }
       const dr = document.getElementById("fdaiFloatDrawer");
       if (dr && !dr.hidden) {
-        document.getElementById("fdaiFloatDrawerDismiss")?.click();
+        (document.getElementById("fdaiFloatDrawerClose") || document.getElementById("fdaiFloatDrawerDismiss"))?.click();
       }
     }
 
@@ -988,6 +1016,7 @@
     }
 
     let dbWritesAllowed = null;
+    let currentIamActorId = "";
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;
       const showReadonly = isLiveMode() && dbWritesAllowed === false;
@@ -997,7 +1026,7 @@
           pill.setAttribute("data-ut-title", "읽기 전용 보호 모드 안내");
           pill.setAttribute(
             "data-ut-body",
-            "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요."
+            "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요."
           );
           pill.setAttribute("data-ut-tone", "neutral");
         }
@@ -1087,6 +1116,7 @@
       return [params.get("subtab"), params.get("tab")].find((key) => VALID_IAM_SUBTABS.includes(key)) || "";
     }
     function activateIamSubtab(tabKey, opts) {
+      cancelSettingsConfirmation?.();
       const key = VALID_IAM_SUBTABS.includes(tabKey) ? tabKey : "iam-actors";
       document.querySelectorAll("[data-iam-subtab]").forEach((btn) => {
         const on = btn.getAttribute("data-iam-subtab") === key;
@@ -1208,8 +1238,12 @@
         }
         return;
       }
-      // R047: Esc closes inline confirmations & unsaved prompt cleanly
+      // R047: Esc closes inline confirmations, unsaved prompt, dialogs, or exits fullscreen Settings cleanly
       if (ev.key === "Escape") {
+        if (cancelSettingsConfirmation) {
+          cancelSettingsConfirmation(true);
+          return;
+        }
         const unsaved = document.getElementById("slUnsavedPrompt");
         if (unsaved && !unsaved.hidden) {
           pendingNavTarget = null;
@@ -1223,11 +1257,30 @@
           if (defBtn) defBtn.hidden = false;
           return;
         }
-        document.querySelectorAll("[data-mem-del-confirm]:not([hidden])").forEach((c) => {
-          c.hidden = true;
-          const ask = c.parentElement?.querySelector("[data-mem-del-ask]");
-          if (ask) ask.hidden = false;
-        });
+        const openMemConfirms = document.querySelectorAll("[data-mem-del-confirm]:not([hidden])");
+        if (openMemConfirms.length > 0) {
+          openMemConfirms.forEach((c) => {
+            c.hidden = true;
+            const ask = c.parentElement?.querySelector("[data-mem-del-ask]");
+            if (ask) ask.hidden = false;
+          });
+          return;
+        }
+        const memModal = document.getElementById("slMemoryConfirmModal");
+        if (memModal && !memModal.hidden) return;
+        const blockingSurface = document.querySelector(
+          "#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), #fdaiExplorer:not([hidden]), #settings-overlay:not([hidden]), #fdaiCmdPaletteBackdrop:not([hidden]), [role=\"dialog\"]:not([hidden])"
+        );
+        if (blockingSurface) return;
+        const activeEl = document.activeElement;
+        if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
+          activeEl.blur();
+          return;
+        }
+        if (typeof closeSettingsView === "function") {
+          ev.preventDefault();
+          closeSettingsView(false);
+        }
       }
     });
 

@@ -302,6 +302,42 @@ fn is_db_measured(val: &Value) -> bool {
         .is_some_and(|s| s == "measured")
 }
 
+fn is_empty_json_value(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Array(arr) => arr.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+fn payload_needs_db_enrichment(panel: &str, payload: &Value) -> bool {
+    let Some(obj) = payload.as_object() else {
+        return true;
+    };
+    if obj.is_empty() {
+        return true;
+    }
+    match panel {
+        "aks-commerce" => {
+            obj.get("topology_nodes").is_none_or(is_empty_json_value)
+                || (obj.get("signals").is_none_or(is_empty_json_value)
+                    && obj.get("transitions").is_none_or(is_empty_json_value))
+        }
+        "forecast-learning" => {
+            obj.get("summary").is_none_or(is_empty_json_value)
+                || (obj.get("calibration_bins").is_none_or(is_empty_json_value)
+                    && obj.get("outcomes").is_none_or(is_empty_json_value))
+        }
+        "conversation-assurance" => {
+            obj.get("cases").is_none_or(is_empty_json_value)
+                && obj.get("agent_summary").is_none_or(is_empty_json_value)
+        }
+        "context-selection-comparisons" => obj.get("comparisons").is_none_or(is_empty_json_value),
+        _ => false,
+    }
+}
+
 async fn proxy_lab_endpoint_with_db<F, Fut>(
     state: &AppState,
     headers: &HeaderMap,
@@ -317,7 +353,13 @@ where
     let auth = extract_auth(headers);
     let up = state.upstream.get_json(endpoint, auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            if state.db.is_configured() && payload_needs_db_enrichment(panel, &payload) {
+                let db_val = db_fallback().await;
+                if is_db_measured(&db_val) {
+                    merge_db_enrichment(&mut payload, &db_val);
+                }
+            }
             return build_measured_response(panel, endpoint, payload, extra);
         }
     }
@@ -357,7 +399,14 @@ async fn page_labs(State(state): State<AppState>) -> Response {
 fn merge_db_enrichment(payload: &mut Value, db_val: &Value) {
     if let (Some(dst), Some(src)) = (payload.as_object_mut(), db_val.as_object()) {
         for (k, v) in src {
-            if k != "source" && !dst.contains_key(k) {
+            if k == "source" || k == "measurement_status" {
+                continue;
+            }
+            let should_fill = match dst.get(k) {
+                None => true,
+                Some(existing) => is_empty_json_value(existing) && !is_empty_json_value(v),
+            };
+            if should_fill {
                 dst.insert(k.clone(), v.clone());
             }
         }
@@ -461,17 +510,17 @@ async fn api_labs_assurance_twin(
         None => None,
     };
 
-    let posture_data = if posture_up.reachable && posture_up.status == 200 {
+    let mut posture_data = if posture_up.reachable && posture_up.status == 200 {
         posture_up.payload.clone()
     } else {
         None
     };
-    let reviews_data = if reviews_up.reachable && reviews_up.status == 200 {
+    let mut reviews_data = if reviews_up.reachable && reviews_up.status == 200 {
         reviews_up.payload.clone()
     } else {
         None
     };
-    let detail_data = detail_up.as_ref().and_then(|(_, outcome)| {
+    let mut detail_data = detail_up.as_ref().and_then(|(_, outcome)| {
         if outcome.reachable && outcome.status == 200 {
             outcome.payload.clone()
         } else {
@@ -480,6 +529,29 @@ async fn api_labs_assurance_twin(
     });
 
     if posture_data.is_some() || reviews_data.is_some() || detail_data.is_some() {
+        let missing_any = posture_data.is_none()
+            || reviews_data.as_ref().is_none_or(is_empty_json_value)
+            || (review_key.is_some() && detail_data.is_none());
+        if missing_any && state.db.is_configured() {
+            let db_val = labs_repo::fetch_assurance_twin(&state.db, review_key).await;
+            if is_db_measured(&db_val) {
+                if posture_data.is_none() {
+                    if let Some(p) = db_val.get("posture").filter(|v| !is_empty_json_value(v)) {
+                        posture_data = Some(p.clone());
+                    }
+                }
+                if reviews_data.as_ref().is_none_or(is_empty_json_value) {
+                    if let Some(r) = db_val.get("reviews").filter(|v| !is_empty_json_value(v)) {
+                        reviews_data = Some(r.clone());
+                    }
+                }
+                if review_key.is_some() && detail_data.is_none() {
+                    if let Some(d) = db_val.get("detail").filter(|v| !is_empty_json_value(v)) {
+                        detail_data = Some(d.clone());
+                    }
+                }
+            }
+        }
         let mut partial_gaps = Vec::new();
         if posture_data.is_none() {
             partial_gaps.push(json!({

@@ -67,6 +67,10 @@
         }
         return;
       }
+      if (pid === "documents" && (docEditorState.open || Boolean(docUploadAnalysis))) {
+        // Never overwrite active document block editor or upload lineage confirmation on background SSE pulse
+        return;
+      }
       if (deltaWm > 0 && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 15000) {
         livePulseRefreshing = true;
         lastPulseGraphRefreshMs = nowMs;
@@ -215,12 +219,17 @@
           const tab = ontoPanel?.getAttribute("data-active-graph-view") || "instance";
           if (tab === "knowledge") renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
           else if (tab === "schema") renderLiveOntologySchemaSvg(liveOntologyGraphData);
+        } else if (activeGovernancePanelId() === "documents" && typeof renderDocOntologyTab === "function") {
+          const curDoc = DOCS.find((d) => d.id === selectedDocId);
+          if (curDoc) renderDocOntologyTab(curDoc);
         }
       });
       govThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
       const govLangObserver = new MutationObserver(() => {
         if (activeRail.startsWith("fw-")) renderFrameworkMatrix(activeRail);
-        else if (activeRail === "sec-unknown" && secUnknownCache) renderSecUnknownView(secUnknownCache);
+        else if (activeRail === "sec-unknown" && secUnknownCache && typeof renderSecurityGovernanceView === "function") {
+          renderSecurityGovernanceView("sec-unknown");
+        }
       });
       govLangObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
     }
@@ -231,11 +240,11 @@
         if (pid) probeGovernanceApi(pid, true);
       }
     });
-    if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+    if (!window.__govPulseWired && window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+      window.__govPulseWired = true;
       window.fdaiV4Live.onPulse(handleLivePulse);
     }
 
-    let bgPrehydrateStarted = false;
     async function prehydrateRemainingLivePanels() {
       if (bgPrehydrateStarted || !isGovernanceLiveMode()) return;
       bgPrehydrateStarted = true;
@@ -434,7 +443,6 @@
         syncGovernanceChatContext();
       }, 30);
     });
-    let applyingGovernanceUrlState = false;
     function applyUrlStateToActivePanel(params, restoreSelection = true) {
       if (!params || applyingGovernanceUrlState) return Promise.resolve();
       const pid = activeGovernancePanelId();
@@ -519,7 +527,8 @@
 
     window.addEventListener("DOMContentLoaded", () => {
       wireGovernanceCodeHighlight();
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+      if (!window.__govPulseWired && window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
+        window.__govPulseWired = true;
         window.fdaiV4Live.onPulse(handleLivePulse);
       }
       if (window.FdaiUrlState && typeof window.FdaiUrlState.onChange === "function") {
@@ -626,7 +635,10 @@
         } else if (pid === "ontology" && isGovernanceLiveMode()) {
           const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
-          if (activeTab === "knowledge" && liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
+          if (activeTab === "instance" && typeof loadLiveOntologyExplore === "function") {
+            lastOnto3ZoneSig = "";
+            loadLiveOntologyExplore(liveOntologySelectedNodeId || "");
+          } else if (activeTab === "knowledge" && liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
             lastOntoKgSig = "";
             renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
           } else if (activeTab === "schema" && liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
@@ -637,6 +649,8 @@
           } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
             scheduleLineageRender();
           }
+        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+          renderDocsTable();
         }
       });
     });

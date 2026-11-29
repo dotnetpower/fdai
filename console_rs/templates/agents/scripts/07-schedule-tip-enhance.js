@@ -91,6 +91,13 @@
       actState.liveHeatmap = null;
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
+      actState.batchRuleFilter = null;
+      actState.logPaused = false;
+      const pauseBtnLive = document.getElementById("actLogPauseBtn");
+      if (pauseBtnLive) {
+        pauseBtnLive.setAttribute("aria-pressed", "false");
+        pauseBtnLive.textContent = i18nText("스트림 일시정지");
+      }
       actState.corrFilter = "all";
       actState.selectedCorr = "";
       actState.selectedStepId = "";
@@ -117,7 +124,15 @@
       hoState.lastSaved = "미측정";
       hoState.memos = liveHoMemos;
       const editBox = document.getElementById("hoEditBox");
-      if (editBox) editBox.hidden = true;
+      if (editBox) {
+        editBox.hidden = true;
+        editBox.removeAttribute("data-editing-agent");
+      }
+      const editErr = document.getElementById("hoEditError");
+      if (editErr) {
+        editErr.hidden = true;
+        editErr.textContent = "";
+      }
       renderHoDirtyBar();
 
       syncLiveStatStrip("not-measured");
@@ -396,25 +411,22 @@
 
     async function refreshOnAuditDelta() {
       const live = window.fdaiV4Live;
-      if (!live || !isLiveModeNow()) return;
+      if (!live || !isLiveModeNow() || document.hidden) return;
       const now = Date.now();
       if (pulseRefreshInFlight || now - lastPulseRefreshAt < 2000) return;
+      const curPid = activePanelId();
+      const tasks = [];
+      if (curPid === "agents" || curPid === "pantheon") {
+        tasks.push(probePanelEndpoint("agents", { force: true }));
+      } else if (curPid === "agent-activity" && !actState.logPaused) {
+        tasks.push(probeActivityWithFilters({ shimmerDelta: true }));
+      }
+      if (tasks.length === 0) return;
       pulseRefreshInFlight = true;
       lastPulseRefreshAt = now;
       try {
-        const curPid = activePanelId();
-        const tasks = [];
-        if (curPid === "agents" || curPid === "pantheon") {
-          tasks.push(probePanelEndpoint("agents", { force: true }));
-        }
-        if (curPid === "agent-activity" && !actState.logPaused) {
-          tasks.push(probeActivityWithFilters({ shimmerDelta: true }));
-        }
-        if (tasks.length === 0) {
-          tasks.push(probePanelEndpoint("agents", { force: true }));
-        }
         await Promise.all(tasks);
-        if (isLiveModeNow() && curPid === "pantheon") {
+        if (isLiveModeNow() && !document.hidden && curPid === "pantheon") {
           await fetchPantheonAgentLive(orgState.selected);
         }
       } finally {
@@ -533,7 +545,7 @@
 
     function handleLivePulse(payload) {
       const live = window.fdaiV4Live;
-      if (!live || !isLiveModeNow() || !payload || typeof payload !== "object") return;
+      if (!live || !isLiveModeNow() || document.hidden || !payload || typeof payload !== "object") return;
       const ms = payload.measurement_status || payload.measurement_state || "not-measured";
       const seq = Number(payload.audit_latest_seq || (payload.latest_event && payload.latest_event.seq) || 0);
       const delta = Number(payload.delta_audit || 0);
@@ -862,6 +874,7 @@
       lastAgentsSseSig = "";
       lastConstellationSig = "";
       Object.keys(panelLastError).forEach((k) => { delete panelLastError[k]; });
+      Object.keys(panelMeasurementState).forEach((k) => { delete panelMeasurementState[k]; });
       syncStreamingContainers(false);
       stopLiveSyncClock();
       liveHydrateSeq += 1;
@@ -886,17 +899,32 @@
       hoState.findingsByAgent = {};
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
       });
       applyHoOverridesFromStorage();
       const editBox = document.getElementById("hoEditBox");
-      if (editBox) editBox.hidden = true;
+      if (editBox) {
+        editBox.hidden = true;
+        editBox.removeAttribute("data-editing-agent");
+      }
+      const editErr = document.getElementById("hoEditError");
+      if (editErr) {
+        editErr.hidden = true;
+        editErr.textContent = "";
+      }
 
       actState.activityMeasured = true;
       actState.heatmapMeasured = false;
       actState.liveHeatmap = null;
       actState.liveHeatmapTz = null;
       actState.hmSlotFilter = null;
+      actState.batchRuleFilter = null;
+      actState.logPaused = false;
+      const pauseBtnSample = document.getElementById("actLogPauseBtn");
+      if (pauseBtnSample) {
+        pauseBtnSample.setAttribute("aria-pressed", "false");
+        pauseBtnSample.textContent = i18nText("스트림 일시정지");
+      }
       actState.corrFilter = "all";
       actState.selectedCorr = TRAJECTORIES[0] ? TRAJECTORIES[0].id : "";
       actState.selectedStepId = (TRAJECTORIES[0] && TRAJECTORIES[0].steps[0]) ? TRAJECTORIES[0].steps[0].id : "";
@@ -933,6 +961,8 @@
         applyNotMeasuredPanel("agents", "empty_summary");
         return;
       }
+      panelMeasurementState.agents = "measured";
+      panelMeasurementState.pantheon = "measured";
       liveSummaryCache = data;
       const pAct = data.pantheon_activity || {};
       const tzLabel = getLocalTzLabel();
@@ -1034,6 +1064,8 @@
       highlightOrgNode(orgState.selected);
       renderOrgInspector(orgState.selected);
       hydrateAgentNodeTooltips();
+      applyDomainI18nSync(document.querySelector('[data-panel-id="agents"]'));
+      applyDomainI18nSync(document.querySelector('[data-panel-id="pantheon"]'));
       // Seed hover popover with the most recently active agents on first summary load
       if (liveRecentBriefings.length === 0) {
         const topActive = AGENTS
@@ -1062,10 +1094,15 @@
       const myPanSeq = ++pantheonReqSeq;
       const mySeq = liveHydrateSeq;
       const slug = safeAgentSlug(agentName);
-      const res = await live.fetchJson(
-        `/api/v4/agents/pantheon/${encodeURIComponent(slug)}`,
-        ctrl ? { signal: ctrl.signal } : undefined
-      );
+      let res;
+      try {
+        res = await live.fetchJson(
+          `/api/v4/agents/pantheon/${encodeURIComponent(slug)}`,
+          ctrl ? { signal: ctrl.signal } : undefined
+        );
+      } catch (_err) {
+        return;
+      }
       if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq || !isLiveModeNow()) return;
       if (!res.ok || !res.data) return;
       const ms = res.data.measurement_status || res.data.measurement_state;
@@ -1149,8 +1186,14 @@
       });
       hoState.baseStewards = {};
       AGENTS.forEach((a) => {
-        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal };
+        hoState.baseStewards[a.name] = { primary: a.primary, backup: a.backup, sla: a.sla, proposal: a.proposal, stewardMeasured: a.stewardMeasured };
       });
+      const prevOverrides = hoState.overrides && typeof hoState.overrides === "object"
+        ? JSON.parse(JSON.stringify(hoState.overrides))
+        : {};
+      const prevMemos = hoState.memos && typeof hoState.memos === "object"
+        ? Object.assign({}, hoState.memos)
+        : {};
       hoState.checksByAgent = {};
       hoState.measured = true;
       hoState.memos = liveHoMemos;
@@ -1161,6 +1204,22 @@
         ? H.timestamp(updatedMs)
         : (data.updated_at ? H.timestamp(data.updated_at) : "미측정");
       applyHoOverridesFromStorage();
+      // Preserve in-memory dirty overrides/memos when localStorage is unavailable or mid-edit
+      Object.assign(hoState.memos, prevMemos);
+      if (Object.keys(prevOverrides).length > 0) {
+        Object.entries(prevOverrides).forEach(([nm, ov]) => {
+          if (!hoState.overrides[nm] && ov && AGENT_MAP[nm]) {
+            hoState.overrides[nm] = ov;
+            const a = AGENT_MAP[nm];
+            a.stewardMeasured = true;
+            a.primary = ov.primary || a.primary;
+            a.backup = ov.backup != null ? ov.backup : a.backup;
+            a.sla = ov.sla || a.sla;
+            a.proposal = true;
+          }
+        });
+        renderHoDirtyBar();
+      }
 
       renderHandoverTable();
       renderHandoverChecklist();

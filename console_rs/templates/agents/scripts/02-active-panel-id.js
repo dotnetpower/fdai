@@ -229,10 +229,15 @@
       agentDetailAbortCtrl = ctrl;
       const mySeq = ++agentDetailReqSeq;
       const myHydrate = liveHydrateSeq;
-      const res = await live.fetchJson(
-        `/api/v4/agents/pantheon/${encodeURIComponent(a.id)}`,
-        ctrl ? { signal: ctrl.signal } : undefined
-      );
+      let res;
+      try {
+        res = await live.fetchJson(
+          `/api/v4/agents/pantheon/${encodeURIComponent(a.id)}`,
+          ctrl ? { signal: ctrl.signal } : undefined
+        );
+      } catch (_err) {
+        return;
+      }
       if ((ctrl && ctrl.signal.aborted) || mySeq !== agentDetailReqSeq || myHydrate !== liveHydrateSeq || !isLiveModeNow()) return;
       if (!res.ok || !res.data) return;
       const ms = res.data.measurement_status || res.data.measurement_state;
@@ -594,6 +599,7 @@
       }
 
       bd.hidden = false;
+      applyDomainI18nSync(bd);
       document.getElementById("fdaiDrawerClose")?.focus();
     }
 
@@ -627,6 +633,13 @@
         return window.fdaiV4I18n.t(koText);
       }
       return String(koText ?? "");
+    }
+
+    function applyDomainI18nSync(rootEl) {
+      if (!rootEl) return;
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn() && typeof window.fdaiV4I18n.apply === "function") {
+        window.fdaiV4I18n.apply("en", rootEl);
+      }
     }
 
     function showLocalToast(msg) {
@@ -772,6 +785,7 @@
         if (head) insp.replaceChildren(head, body);
         else insp.replaceChildren(body);
       }
+      applyDomainI18nSync(insp);
       return body;
     }
 

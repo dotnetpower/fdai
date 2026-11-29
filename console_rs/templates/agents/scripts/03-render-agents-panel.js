@@ -139,8 +139,10 @@
       syncConstellationSvgModeAndDots();
       document.querySelectorAll("#agConstellationSvg [data-ag-node]").forEach((node) => {
         const nm = node.getAttribute("data-ag-node") || "";
-        node.classList.toggle("is-selected", nm === agState.selected);
-        node.setAttribute("aria-selected", String(nm === agState.selected));
+        const isSel = nm === agState.selected;
+        node.classList.toggle("is-selected", isSel);
+        node.setAttribute("aria-selected", String(isSel));
+        node.setAttribute("aria-pressed", String(isSel));
         node.classList.toggle("is-dimmed", !visibleSet.has(nm));
       });
       document.querySelectorAll("#agConstellationEdges [data-edge]").forEach((edge) => {
@@ -596,6 +598,7 @@
         })
       );
       host.replaceChildren(left, actions);
+      applyDomainI18nSync(host);
     }
 
     function highlightOrgNode(name) {
@@ -609,8 +612,10 @@
         const inSearch = !q || (a && matchesOrgQuery(a, q));
         const visible = inBranch && inSearch;
         if (visible && a) matchedAgents.push(a);
-        node.classList.toggle("is-selected", nm === name);
-        node.setAttribute("aria-selected", String(nm === name));
+        const isSel = nm === name;
+        node.classList.toggle("is-selected", isSel);
+        node.setAttribute("aria-selected", String(isSel));
+        node.setAttribute("aria-pressed", String(isSel));
         node.classList.toggle("is-dimmed", !visible);
       });
       document.querySelectorAll("#agOrgEdges [data-org-edge]").forEach((edge) => {
@@ -731,6 +736,17 @@
           b.classList.toggle("is-active", on);
           b.setAttribute("aria-pressed", String(on));
         });
+        const curAgent = AGENT_MAP[orgState.selected];
+        if (orgState.branch !== "all" && curAgent && curAgent.branch !== "root" && curAgent.branch !== orgState.branch) {
+          const branchLead = { forseti: "Forseti", thor: "Thor", staff: "Mimir" }[orgState.branch];
+          if (branchLead && AGENT_MAP[branchLead]) {
+            orgState.selected = branchLead;
+            renderOrgInspector(orgState.selected);
+            if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+              fetchPantheonAgentLive(orgState.selected);
+            }
+          }
+        }
         highlightOrgNode(orgState.selected);
       });
     });
@@ -741,8 +757,12 @@
       if (q) {
         const hit = AGENTS.find((a) => matchesOrgQuery(a, q));
         if (hit) {
+          const changed = orgState.selected !== hit.name;
           orgState.selected = hit.name;
           renderOrgInspector(hit.name);
+          if (changed && isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+            fetchPantheonAgentLive(hit.name);
+          }
         }
       }
       highlightOrgNode(orgState.selected);
@@ -918,7 +938,9 @@
           if (ov.backup) lines.push(`    backup: ${JSON.stringify(ov.backup)}`);
           lines.push(`    escalation: ${JSON.stringify(ov.sla || "")}`);
         });
-        pre.replaceChildren(createAgentCodeBlock(lines.join("\n"), "yaml", "담당자 변경안 미리보기"));
+        const rawYaml = lines.join("\n");
+        pre.dataset.rawYaml = entries.length > 0 ? rawYaml : "";
+        pre.replaceChildren(createAgentCodeBlock(rawYaml, "yaml", "담당자 변경안 미리보기"));
       }
     }
 
@@ -984,11 +1006,15 @@
           ? "Loki 자율 예외 규칙: 카오스 검증 제안은 항상 담당자 승인을 거쳐야 하며 상시 도메인 소유자를 강제하지 않습니다. 변경 사항은 미리보기로만 기록되며 실행 권한을 부여하지 않습니다."
           : `${a.name} 책임 연결 전용 · 담당자 변경은 실행 권한을 부여하지 않으며 거버넌스 변경 제안 미리보기로 기록됩니다.`;
       }
-      if (pInp) pInp.value = (isLiveModeNow() && !a.stewardMeasured) ? "" : a.primary;
+      if (pInp) {
+        const isPlaceholderPrimary = !a.primary || a.primary === "미지정" || a.primary === "미측정";
+        pInp.value = ((isLiveModeNow() && !a.stewardMeasured) || isPlaceholderPrimary) ? "" : a.primary;
+      }
       if (bInp) bInp.value = a.backup || "";
       if (sSel) {
         const hasOpt = Array.from(sSel.options).some((o) => o.value === a.sla);
         if (hasOpt) sSel.value = a.sla;
+        else if (sSel.options.length > 0) sSel.selectedIndex = 0;
       }
       if (box) {
         box.hidden = false;
@@ -1112,7 +1138,7 @@
           const isSelectedRow = hoState.editing === a.name || hoState.target === a.name;
           const tr = createEl("tr", {
             className: isSelectedRow ? "ag-table-row-active is-selected" : "",
-            attrs: { "data-ho-row": a.name, "data-item-id": a.id, "aria-selected": String(isSelectedRow) },
+            attrs: { "data-ho-row": a.name, "data-item-id": a.id, "aria-selected": String(isSelectedRow), tabindex: "0" },
             style: "cursor:pointer",
             onClick: (ev) => {
               if (ev.target instanceof Element && ev.target.closest("button")) return;
@@ -1158,6 +1184,7 @@
       }
       tb.replaceChildren(frag);
       renderHoDirtyBar();
+      applyDomainI18nSync(document.querySelector('[data-panel-id="handover"]'));
     }
 
     document.getElementById("hoTableBody")?.addEventListener("click", (e) => {

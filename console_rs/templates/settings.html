@@ -9,7 +9,7 @@
 /* @include: settings/style.css */
   </style>
 </head>
-<body data-domain="settings_labs" data-domain-label="설정" data-open-chat-default="false">
+<body data-domain="settings_labs" data-domain-label="설정" data-open-chat-default="false" data-settings-fullscreen="true">
   <div id="fdaiShellRoot" class="console-app">
     <header id="fdaiTopbar" class="topbar" role="banner"></header>
     <div class="workspace-frame">
@@ -27,8 +27,12 @@
               <p class="page-subtitle" id="activePanelSubtitle">언어(한국어/영어), 타임존, 모션 축소, 테마 및 표시 환경설정</p>
             </div>
             <div class="page-head-actions">
-              <button type="button" class="cs-btn" id="slOpenOverlayBtn" data-ut-title="전역 설정 오버레이 (Ctrl+,)" data-ut-body="어느 화면에서든 현재 페이지를 이탈하지 않고 5개 그룹·8개 설정 화면을 중앙 모달로 열 수 있습니다." data-ut-tone="neutral">오버레이 모달 (Ctrl+,)</button>
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context>이 화면 질문하기</button>
+              <button type="button" class="cs-btn sl-close-btn" id="slCloseSettingsBtn" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+                <span>닫기</span>
+                <kbd class="sl-kbd" aria-hidden="true">ESC</kbd>
+              </button>
             </div>
           </header>
 
@@ -47,7 +51,7 @@
           <div class="sl-scope-bar">
             <div class="seg-group" role="tablist" aria-label="설정 및 실험실 영역 전환">
               <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-settings-scope="settings">운영 설정 (8)</button>
-              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-settings-scope="labs" data-ut-title="개발 전용 실험실로 이동" data-ut-body="개발 전용 격리 워크스페이스로 전환합니다. 미저장 설정이 있으면 먼저 확인합니다." data-ut-tone="neutral">개발 전용 실험실 (6) →</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-settings-scope="labs" data-ut-title="개발 전용 실험실로 이동" data-ut-body="개발 전용 격리 워크스페이스로 전환합니다. 미저장 설정이 있으면 먼저 확인합니다." data-ut-tone="neutral">개발 전용 실험실 (7) →</button>
             </div>
             <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">좌측 카테고리 메뉴에서 8개 운영 설정 화면을 바로 전환할 수 있습니다.</span>
           </div>
@@ -86,7 +90,7 @@
 
           <div class="principle-bar" role="note">
             <span>측정 기준: 수집되지 않은 값은 0으로 대체하지 않음 · 안전 정책 위반 허용치 0건</span>
-            <span>운영 설정 · 8개 카테고리 · 빠른 설정 오버레이 지원</span>
+            <span>운영 설정 · 8개 카테고리 · Esc 키로 이전 화면 복귀</span>
           </div>
         </div>
       </main>

@@ -569,7 +569,10 @@
       const right = mkEl("div", { className: "toolbar-inline", style: "gap:8px" });
       if (typeof undoAction === "function") {
         const undoBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "되돌리기");
-        undoBtn.addEventListener("click", () => { undoBtn.disabled = true; undoAction(); });
+        undoBtn.addEventListener("click", () => {
+          undoBtn.disabled = true;
+          Promise.resolve(undoAction()).finally(() => { undoBtn.disabled = false; });
+        });
         right.appendChild(undoBtn);
       }
       right.appendChild(mkStatusInline(tone || "live", tone === "sec" ? "정책 잠금" : tone === "sre" ? "안내" : "적용됨"));

@@ -226,6 +226,7 @@
     }
 
     .cd-session-del,
+    .cd-session-rename,
     .cd-session-pin {
       flex: 0 0 auto;
       appearance: none;
@@ -257,18 +258,22 @@
 
     .cd-session-row:hover .cd-session-del,
     .cd-session-row:focus-within .cd-session-del,
+    .cd-session-row:hover .cd-session-rename,
+    .cd-session-row:focus-within .cd-session-rename,
     .cd-session-row:hover .cd-session-pin,
     .cd-session-row:focus-within .cd-session-pin {
       opacity: 1;
     }
 
     .cd-session-del:hover,
+    .cd-session-rename:hover,
     .cd-session-pin:hover {
       background: var(--cs-card);
       color: var(--cs-text);
     }
 
     .cd-session-del:active,
+    .cd-session-rename:active,
     .cd-session-pin:active {
       transform: scale(0.94);
     }
@@ -332,6 +337,7 @@
     .cd-filter-pill:focus-visible,
     .cd-session-btn:focus-visible,
     .cd-session-del:focus-visible,
+    .cd-session-rename:focus-visible,
     .cd-session-pin:focus-visible,
     .cd-starter-card:focus-visible,
     .cd-insp-item-btn:focus-visible,
@@ -640,7 +646,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 8px 16px;
+      padding: 8px clamp(18px, 2.2vw, 28px);
       border-bottom: 1px solid var(--cs-hairline-soft);
       background: var(--cs-card);
     }
@@ -747,7 +753,7 @@
       overflow-x: hidden;
       overscroll-behavior: contain;
       scrollbar-gutter: stable;
-      padding: 24px 24px 18px;
+      padding: 28px clamp(36px, 4.5vw, 64px) 22px;
       scroll-behavior: smooth;
     }
 
@@ -1518,7 +1524,7 @@
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
-      padding: 8px 24px 14px;
+      padding: 10px clamp(36px, 4.5vw, 64px) 16px;
       background: var(--cs-surface-fade);
       position: relative;
       z-index: 2;
@@ -2172,11 +2178,11 @@
         grid-template-columns: 0px minmax(0, 1fr) 0px;
       }
       .cd-transcript {
-        padding: 18px 16px 14px;
+        padding: 20px 24px 16px;
       }
       .cd-composer-dock {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 24px;
+        padding-right: 24px;
       }
       #cdComposerHint {
         display: none;
@@ -2218,8 +2224,8 @@
       }
       .cd-transcript,
       .cd-composer-dock {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 16px;
+        padding-right: 16px;
       }
       .cd-composer-shell .chat-pill-bar {
         flex-wrap: wrap;

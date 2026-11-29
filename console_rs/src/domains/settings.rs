@@ -609,14 +609,33 @@ fn is_safe_webhook_url(raw: &str) -> bool {
                         return false;
                     }
                 }
+                // Block NAT64 well-known prefix (64:ff9b::/96) and 6to4 (2002::/16) carrying blocked IPv4.
+                if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+                    return false;
+                }
+                if segs[0] == 0x2002 {
+                    let embedded = Ipv4Addr::new(
+                        (segs[1] >> 8) as u8,
+                        (segs[1] & 0xff) as u8,
+                        (segs[2] >> 8) as u8,
+                        (segs[2] & 0xff) as u8,
+                    );
+                    if is_blocked_ipv4(embedded) {
+                        return false;
+                    }
+                }
                 let seg0 = segs[0];
                 let is_ula = (seg0 & 0xfe00) == 0xfc00;
                 let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                let is_site_local = (seg0 & 0xffc0) == 0xfec0;
+                let is_doc = seg0 == 0x2001 && segs[1] == 0x0db8;
                 !(v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || is_ula
-                    || is_link_local)
+                    || is_link_local
+                    || is_site_local
+                    || is_doc)
             }
         };
     }
@@ -627,6 +646,10 @@ fn is_safe_webhook_url(raw: &str) -> bool {
         || lower.ends_with(".local")
         || lower.ends_with(".internal")
         || lower.ends_with(".home.arpa")
+        || lower.ends_with(".svc")
+        || lower.ends_with(".lan")
+        || lower.ends_with(".corp")
+        || lower.ends_with(".intranet")
         || !lower.contains('.'))
 }
 
@@ -2338,25 +2361,7 @@ async fn api_settings_iam_decision(
         "self_approval_blocked": true
     });
 
-    if self_up.reachable && self_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-iam",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "request_id": req_id,
-                "decision": req.decision,
-                "authority": "proposal_only",
-                "execution_authority": false,
-                "self_approval_blocked": true,
-                "provider_mutation_required": true,
-                "persisted": false
-            }),
-        );
-    }
+    let upstream_ok = self_up.reachable && self_up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(req_id);
@@ -2382,7 +2387,7 @@ async fn api_settings_iam_decision(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-iam",
                         "measurement_status": "measured",
@@ -2402,12 +2407,14 @@ async fn api_settings_iam_decision(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
-    let source_label = if state.db.is_configured() {
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
         "postgres-direct"
     } else {
         "console-v4-rust"
@@ -2470,7 +2477,11 @@ async fn api_settings_iam_user_assign(
     Json(req): Json<IamUserAssignRequest>,
 ) -> Response {
     let subject_id = req.subject_id.trim();
-    if subject_id.is_empty() || subject_id.len() > MAX_ID_LEN || has_control_chars(subject_id) {
+    if subject_id.is_empty()
+        || subject_id.len() > MAX_ID_LEN
+        || has_control_chars(subject_id)
+        || subject_id.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -2540,7 +2551,11 @@ async fn api_settings_iam_user_assign(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("subscription");
-    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -2730,7 +2745,11 @@ async fn api_settings_iam_request_create(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("subscription");
-    if scope.len() > MAX_ID_LEN || has_control_chars(scope) {
+    if scope.len() > MAX_ID_LEN
+        || has_control_chars(scope)
+        || scope.contains("..")
+        || scope.chars().any(char::is_whitespace)
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -3363,26 +3382,12 @@ async fn api_settings_integrations_test(
 
     let auth = extract_auth(&headers);
     let rt_up = state.upstream.get_json("/runtime/settings", auth).await;
-    if rt_up.reachable && rt_up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-integrations",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "channel": channel,
-                "boundary": boundary,
-                "url_masked": masked_url,
-                "secrets_exposed": false,
-                "ssrf_guard": "enforced",
-                "delivery_status": "verified_boundary",
-                "persisted": false,
-                "note": "Channel boundary validated against operator-service runtime configuration without exposing secrets."
-            }),
-        );
-    }
+    let upstream_ok = rt_up.reachable && rt_up.status == 200;
+    let delivery_status = if upstream_ok {
+        "verified_boundary"
+    } else {
+        "not-measured"
+    };
 
     let masked_receipt = json!({
         "channel": channel,
@@ -3390,7 +3395,7 @@ async fn api_settings_integrations_test(
         "url_masked": masked_url,
         "secrets_exposed": false,
         "ssrf_guard": "enforced",
-        "delivery_status": "not-measured"
+        "delivery_status": delivery_status
     });
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(channel);
@@ -3411,7 +3416,7 @@ async fn api_settings_integrations_test(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-integrations",
                         "measurement_status": "measured",
@@ -3421,10 +3426,14 @@ async fn api_settings_integrations_test(
                         "url_masked": masked_url,
                         "secrets_exposed": false,
                         "ssrf_guard": "enforced",
-                        "delivery_status": "not-measured",
+                        "delivery_status": delivery_status,
                         "persisted": true,
                         "db_receipt": receipt,
-                        "note": "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                        "note": if upstream_ok {
+                            "Channel boundary validated against operator-service and masked receipt recorded in PostgreSQL without exposing secrets."
+                        } else {
+                            "Masked boundary receipt recorded in PostgreSQL; remote webhook delivery remains not-measured while operator-service is offline."
+                        }
                     }),
                 )
             }
@@ -3432,15 +3441,22 @@ async fn api_settings_integrations_test(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": status_label,
@@ -3450,9 +3466,13 @@ async fn api_settings_integrations_test(
             "url_masked": masked_url,
             "secrets_exposed": false,
             "ssrf_guard": "enforced",
-            "delivery_status": "not-measured",
+            "delivery_status": delivery_status,
             "persisted": false,
-            "note": "operator-service offline or unauthenticated; webhook delivery is not-measured (never fabricated as sent)."
+            "note": if upstream_ok {
+                "Channel boundary validated against operator-service runtime configuration without exposing secrets."
+            } else {
+                "operator-service offline or unauthenticated; webhook delivery is not-measured (never fabricated as sent)."
+            }
         }),
     )
 }
@@ -3721,6 +3741,67 @@ async fn api_settings_memory(
                             db_enriched = true;
                         }
                     }
+                } else if let Some(actions) = db_data.get("recent_actions").and_then(Value::as_array)
+                {
+                    let mut deleted_ids: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
+                    let mut extended_days: std::collections::HashMap<String, i64> =
+                        std::collections::HashMap::new();
+                    for entry in actions {
+                        let Some(act) = entry.get("action") else {
+                            continue;
+                        };
+                        let Some(mem_id) = act
+                            .get("memory_id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        match act.get("action").and_then(Value::as_str) {
+                            Some("delete")
+                                if act.get("confirmed").and_then(Value::as_bool) == Some(true) =>
+                            {
+                                deleted_ids.insert(mem_id.to_string());
+                            }
+                            Some("extend") => {
+                                if let Some(days) = act.get("extend_days").and_then(Value::as_i64) {
+                                    if days > 0 {
+                                        extended_days.entry(mem_id.to_string()).or_insert(days);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !deleted_ids.is_empty() || !extended_days.is_empty() {
+                        items.retain(|it| {
+                            it.get("memory_id")
+                                .and_then(Value::as_str)
+                                .map(|id| !deleted_ids.contains(id))
+                                .unwrap_or(true)
+                        });
+                        for it in &mut items {
+                            if let Some(mem_id) = it
+                                .get("memory_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                            {
+                                if let Some(&extra) = extended_days.get(&mem_id) {
+                                    if let Some(obj) = it.as_object_mut() {
+                                        let next_days = obj
+                                            .get("expires_days")
+                                            .and_then(Value::as_i64)
+                                            .map(|base| base + extra)
+                                            .unwrap_or(extra);
+                                        obj.insert("expires_days".to_string(), json!(next_days));
+                                    }
+                                }
+                            }
+                        }
+                        db_enriched = true;
+                    }
                 }
                 if db_data
                     .get("retention_policies")
@@ -3869,22 +3950,7 @@ async fn api_settings_memory_extend(
 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/me/context", auth).await;
-    if up.reachable && up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-memory",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "memory_id": mem_id,
-                "extended_by_days": days,
-                "persisted": false,
-                "execution_authority": false
-            }),
-        );
-    }
+    let upstream_ok = up.reachable && up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
@@ -3911,7 +3977,7 @@ async fn api_settings_memory_extend(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-memory",
                         "measurement_status": "measured",
@@ -3928,15 +3994,22 @@ async fn api_settings_memory_extend(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-memory",
             "measurement_status": status_label,
@@ -3982,22 +4055,7 @@ async fn api_settings_memory_delete(
 
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/me/context", auth).await;
-    if up.reachable && up.status == 200 {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-memory",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "memory_id": mem_id,
-                "deleted": true,
-                "persisted": false,
-                "execution_authority": false
-            }),
-        );
-    }
+    let upstream_ok = up.reachable && up.status == 200;
 
     if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
@@ -4024,7 +4082,7 @@ async fn api_settings_memory_delete(
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
-                        "source": "postgres-direct",
+                        "source": if upstream_ok { "operator-service+postgres" } else { "postgres-direct" },
                         "domain": "settings",
                         "panel": "settings-memory",
                         "measurement_status": "measured",
@@ -4041,15 +4099,22 @@ async fn api_settings_memory_delete(
         }
     }
 
-    let status_label = if state.db.is_configured() {
+    let status_label = if upstream_ok || state.db.is_configured() {
         "measured"
     } else {
         "not-measured"
     };
+    let source_label = if upstream_ok {
+        "operator-service"
+    } else if state.db.is_configured() {
+        "postgres-direct"
+    } else {
+        "console-v4-rust"
+    };
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": source_label,
             "domain": "settings",
             "panel": "settings-memory",
             "measurement_status": status_label,
@@ -4998,7 +5063,7 @@ mod tests {
             "showPanelRecoveryError(",
             "id=\"slBoundaryRetryBtn\"",
             "data-sl-memory-reset",
-            "FDAI_CONSOLE_ALLOW_MUTATIONS=1",
+            "FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1",
             "@media print",
             ":root[data-theme=\"dark\"]",
             "prefers-reduced-motion: reduce",

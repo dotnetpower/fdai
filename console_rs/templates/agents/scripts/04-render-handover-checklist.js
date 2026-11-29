@@ -82,7 +82,7 @@
         if (pctEl) pctEl.textContent = "—";
         if (fill) fill.style.width = "0%";
         if (saved) saved.textContent = "마지막 기록: 미측정";
-        if (memo) memo.value = hoState.memos[hoState.target] || "";
+        if (memo && document.activeElement !== memo) memo.value = hoState.memos[hoState.target] || "";
         if (ul) {
           ul.replaceChildren(createEl("li", {
             className: "ag-check-item",
@@ -100,7 +100,7 @@
       if (pctEl) pctEl.textContent = `${pct}%`;
       if (fill) fill.style.width = `${pct}%`;
       if (saved) saved.textContent = `마지막 기록: ${hoState.lastSaved || "—"} (${revLabel})`;
-      if (memo) memo.value = hoState.memos[hoState.target] || "";
+      if (memo && document.activeElement !== memo) memo.value = hoState.memos[hoState.target] || "";
 
       if (ul) {
         const frag = document.createDocumentFragment();
@@ -128,6 +128,7 @@
         });
         ul.replaceChildren(frag);
       }
+      applyDomainI18nSync(document.querySelector('[data-panel-id="handover"]'));
     }
 
     const hoSearch = document.getElementById("hoSearchInput");
@@ -168,18 +169,18 @@
       if (!hoState.editing) return;
       const a = AGENT_MAP[hoState.editing];
       if (!a) return;
-      const pVal = (document.getElementById("hoEditPrimary")?.value || "").trim();
-      const bVal = (document.getElementById("hoEditBackup")?.value || "").trim();
+      const pVal = (document.getElementById("hoEditPrimary")?.value || "").replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 80);
+      const bVal = (document.getElementById("hoEditBackup")?.value || "").replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 80);
       const sVal = document.getElementById("hoEditSla")?.value || a.sla;
       const errEl = document.getElementById("hoEditError");
       if (errEl) { errEl.hidden = true; errEl.textContent = ""; }
-      if (!pVal) {
-        if (errEl) { errEl.textContent = "주 담당자 이름은 필수 입력 항목입니다."; errEl.hidden = false; }
+      if (!pVal || pVal === "미지정" || pVal === "미측정") {
+        if (errEl) { errEl.textContent = i18nText("주 담당자 이름은 필수 입력 항목입니다."); errEl.hidden = false; }
         document.getElementById("hoEditPrimary")?.focus();
         return;
       }
       if (bVal && pVal.toLowerCase() === bVal.toLowerCase()) {
-        if (errEl) { errEl.textContent = "주 담당자와 백업 담당자는 서로 다른 사람이어야 합니다."; errEl.hidden = false; }
+        if (errEl) { errEl.textContent = i18nText("주 담당자와 백업 담당자는 서로 다른 사람이어야 합니다."); errEl.hidden = false; }
         document.getElementById("hoEditBackup")?.focus();
         return;
       }
@@ -213,7 +214,10 @@
       }
     });
     document.getElementById("hoCopyYamlBtn")?.addEventListener("click", (ev) => {
-      const text = document.querySelector("#hoYamlPreview code")?.textContent || "";
+      const previewEl = document.getElementById("hoYamlPreview");
+      const text = (previewEl && previewEl.dataset && previewEl.dataset.rawYaml)
+        || document.querySelector("#hoYamlPreview code")?.textContent
+        || "";
       if (text) copyText(text, "담당자 변경안", ev.currentTarget);
       else showLocalToast("복사할 담당자 변경안이 없습니다.");
     });
@@ -222,19 +226,18 @@
       const btn = ev.currentTarget;
       if (btn.getAttribute("data-armed") !== "true") {
         btn.setAttribute("data-armed", "true");
-        if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent || "전체 되돌리기";
-        btn.textContent = "정말 되돌리기? (다시 클릭)";
+        btn.textContent = i18nText("정말 되돌리기? (다시 클릭)");
         if (hoResetArmTimer) window.clearTimeout(hoResetArmTimer);
         hoResetArmTimer = window.setTimeout(() => {
           btn.removeAttribute("data-armed");
-          btn.textContent = btn.dataset.origLabel || "전체 되돌리기";
+          btn.textContent = i18nText("전체 되돌리기");
           hoResetArmTimer = null;
         }, 4000);
         return;
       }
       if (hoResetArmTimer) { window.clearTimeout(hoResetArmTimer); hoResetArmTimer = null; }
       btn.removeAttribute("data-armed");
-      btn.textContent = btn.dataset.origLabel || "전체 되돌리기";
+      btn.textContent = i18nText("전체 되돌리기");
       Object.entries(hoState.baseStewards || {}).forEach(([nm, base]) => {
         const a = AGENT_MAP[nm];
         if (!a || !base) return;
@@ -242,6 +245,9 @@
         a.backup = base.backup;
         a.sla = base.sla;
         a.proposal = base.proposal;
+        if (typeof base.stewardMeasured === "boolean") {
+          a.stewardMeasured = base.stewardMeasured;
+        }
       });
       hoState.overrides = {};
       hoState.checksByAgent = {};

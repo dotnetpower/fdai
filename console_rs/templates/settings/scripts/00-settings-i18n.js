@@ -24,6 +24,15 @@
     "실측 연결 상태를 표시하며 측정되지 않은 값을 0으로 대체하지 않습니다.":
       "Displays live connection status and never substitutes 0 for unmeasured values.",
     "개발 전용 실험실로 이동": "Go to Development Labs",
+    "개발 전용 실험실 (7) →": "Developer Labs (7) →",
+    "설정 닫기 (Esc)": "Close Settings (Esc)",
+    "설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다.":
+      "Close Settings and return to the previous view. Unsaved changes will be confirmed first.",
+    "저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 설정을 닫을까요?":
+      "You have unsaved settings changes. Discard changes and close Settings?",
+    "변경 취소 후 닫기": "Discard & close",
+    "운영 설정 · 8개 카테고리 · Esc 키로 이전 화면 복귀":
+      "Operational Settings · 8 categories · Press Esc to return to previous view",
     "개발 전용 격리 워크스페이스로 전환합니다. 미저장 설정이 있으면 먼저 확인합니다.":
       "Switch to the isolated development workspace. Unsaved settings will be confirmed first.",
     "모달 닫기": "Close modal",
@@ -644,8 +653,8 @@
     "온톨로지 계통 워터마크": "Ontology Lineage Watermark",
     "최신 관측 이벤트": "Latest Observed Event",
     "읽기 전용 보호 모드 안내": "Read-Only Protection Mode Notice",
-    "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요.":
-      "The console is running in safe validation-only mode with DB persistence locked. For local development saves, restart with FDAI_CONSOLE_ALLOW_MUTATIONS=1.",
+    "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요.":
+      "The console is running in safe validation-only mode with DB persistence locked. For local development saves, restart with FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
     "✕ 오류": "✕ Error",
     "이 브라우저에서는 클립보드를 사용할 수 없습니다. 복사할 내용을 직접 선택하세요.":
       "Clipboard is unavailable in this browser. Select and copy the content manually.",
@@ -668,6 +677,22 @@
       "The current autonomy profile and approval expiry will be saved together. High-impact changes require explicit confirmation.",
     "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.":
       "Check the JSON format. It must be a JSON object wrapped in { }.",
+    "정책 JSON 크기는 4096바이트를 초과할 수 없습니다.":
+      "Policy JSON cannot exceed 4096 bytes.",
+    "정책 JSON 중첩 깊이는 최대 4단계까지 허용됩니다.":
+      "Policy JSON nesting depth cannot exceed 4 levels.",
+    "정책 JSON 배열 항목은 최대 32개까지 허용됩니다.":
+      "Policy JSON arrays cannot exceed 32 items.",
+    "정책 JSON 키 개수는 최대 32개까지 허용됩니다.":
+      "Policy JSON cannot exceed 32 keys.",
+    "허용되지 않는 예약 키(__proto__/constructor/prototype)가 포함되어 있습니다.":
+      "Contains prohibited reserved keys (__proto__, constructor, or prototype).",
+    "정책 JSON 키에 제어 문자가 포함되어 있습니다.":
+      "Policy JSON key contains control characters.",
+    "정책 JSON 문자열 값이 너무 길거나 제어 문자가 포함되어 있습니다.":
+      "Policy JSON string value is too long or contains control characters.",
+    "자가 승인 금지 불변식: 본인 요청은 승인하거나 반려할 수 없습니다.":
+      "No-self-approval invariant: you cannot approve or reject your own request.",
     "조사 턴 예산은 10~300 사이 정수여야 저장할 수 있습니다.":
       "Investigation turn budget must be an integer between 10 and 300.",
     "배치 동시 실행 상한은 1~4 사이 정수여야 저장할 수 있습니다.":
@@ -918,6 +943,7 @@
     "메모 식별자": "Memory ID",
     "원본 범위 키": "Raw Scope Key",
     "출처 테이블": "Source Table",
+    "저장된 운영 메모 · 운영 보존 정책": "Stored Operational Memories · Retention Policy",
     "저장된 운영 메모 · 온톨로지 참조 범위": "Stored Operational Memories · Ontology Reference Scope",
     "저장된 메모": "Stored Memories",
     "최근 갱신 시각": "Last Updated",
@@ -935,8 +961,8 @@
     "구독 기본": "Subscription default",
     "사용자 이메일 또는 Entra 그룹 ID를 입력하세요.": "Enter a user email or Entra group ID.",
     "할당 사유는 최소 10자 이상 입력해야 합니다.": "Assignment rationale must be at least 10 characters.",
-    "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_ALLOW_MUTATIONS=1로 기동하세요).":
-      "Safety rules passed (read-only protection mode: restart with FDAI_CONSOLE_ALLOW_MUTATIONS=1 to enable DB saves).",
+    "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요).":
+      "Safety rules passed (read-only protection mode: restart with FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 to enable DB saves).",
     "담당자 이메일 또는 계정 ID를 입력하세요.": "Enter a steward email or account ID.",
     "배정 사유는 최소 10자 이상 입력해야 합니다.": "Assignment rationale must be at least 10 characters.",
     "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 영속 저장 비활성).":
@@ -956,6 +982,18 @@
     "Azure 권한 그룹 초안을 저장했습니다.": "Saved Azure permission group draft.",
     "안전 규칙 검사를 통과했습니다 (읽기 전용 초안).": "Passed safety rule validation (read-only draft).",
     "규칙 위반 차단": "Blocked by policy",
+    "검토 사유는 최소 20자 이상 입력해야 합니다.": "Review rationale must be at least 20 characters.",
+    "Sample · 초안 검증됨": "Sample · Draft validated",
+    "Sample 모드: 안전 규칙 검사를 통과했습니다 (화면 표시 전용 · 서버 미저장).":
+      "Sample Mode: Passed safety rule validation (display only · not saved to server).",
+    "Sample 모드: Azure 권한 그룹 초안 검증을 통과했습니다.":
+      "Sample Mode: Azure permission group draft passed validation.",
+    "Sample 모드: T2 교차 검증 차단 (동일 공급자 금지)":
+      "Sample Mode: T2 cross-verification blocked (same provider prohibited)",
+    "Sample 모드: Teams A1 승인 콜백 경계 점검 완료 (실제 전송 없음)":
+      "Sample Mode: Teams A1 approval callback boundary check completed (no live send)",
+    "Sample 모드: 웹훅 주소 안전성 사전 점검을 통과했습니다.":
+      "Sample Mode: Webhook URL passed safety preflight.",
     "선택한 권한 그룹 조합이 안전 규칙에 위배됩니다.":
       "The selected permission group combination violates safety rules.",
 
@@ -1097,6 +1135,8 @@
     [/^최근 웹훅 테스트 차단 \((.+?)\):\s*(.+?) · (.+?) · (.+)$/, (_m, st, ch, err, ts) => `Last webhook test blocked (${st}): ${ch} · ${tr(err)} · ${ts}`],
     [/^(.+?) 차단됨 \((.+?)\):\s*(.+)$/, (_m, ch, st, err) => `${ch} blocked (${st}): ${tr(err)}`],
     [/^최근 웹훅 테스트:\s*(.+?) → (.+?) · (.+?) \(단방향 알림 경계\)$/, (_m, ch, st, ts) => `Last webhook test: ${ch} → ${tr(st)} · ${ts} (one-way alert boundary)`],
+    [/^Sample 모드:\s*(.+?) 경계 점검 완료 \(실제 전송 없음\)$/,
+      (_m, ch) => `Sample Mode: ${ch} boundary check completed (no live send)`],
     [/^(.+?) 점검 완료 \((.+)\)$/, (_m, ch, st) => `${ch} check completed (${tr(st)})`],
     [/^Teams A1 승인 경계 점검 실패 \((.+)\)$/, (_m, st) => `Teams A1 approval boundary check failed (${tr(st)})`],
     [/^Teams A1 승인 콜백 경계 점검 완료 \((.+)\)$/, (_m, d) => `Teams A1 approval callback boundary check completed (${tr(d)})`],
@@ -1217,6 +1257,17 @@
     [/^(.+?) 검토 사유$/, (_m, id) => `Review rationale for ${id}`],
     [/^검토자:\s*(.+?) · 시각:\s*(.+?) · 사유:\s*(.+)$/, (_m, rev, ts, rsn) => `Reviewer: ${tr(rev)} · Time: ${tr(ts)} · Reason: ${rsn}`],
     [/^(\d+)개 역할 · (.+?) · (.+)$/, (_m, n, pim, sc) => `${n} roles · ${tr(pim)} · ${tr(sc)}`],
+    [/^Sample 모드:\s*(.+?) 변경 사항을 화면에만 반영했습니다\.$/, (_m, lbl) => `Sample Mode: Applied ${tr(lbl)} changes to view only.`],
+    [/^Sample 모드 검증 통과:\s*(.+?) \/ (.+?) · PR 초안 전용 \(실행 권한 없음\)$/,
+      (_m, p, s) => `Sample Mode validation passed: ${p} / ${s} · PR draft only (no execution authority)`],
+    [/^Sample 모드:\s*T2 공급자 분리 검증 통과 \((.+?) ≠ (.+?)\)$/,
+      (_m, p, s) => `Sample Mode: T2 provider separation passed (${p} ≠ ${s})`],
+    [/^Sample 모드:\s*(.+?) (승인 제안이 기록|반려 처리)되었습니다\.$/,
+      (_m, id, act) => `Sample Mode: ${id} ${act === "승인 제안이 기록" ? "approval proposal recorded" : "rejected"}.`],
+    [/^Sample 모드:\s*(.+?) 보존 기한을 14일 연장했습니다 \(화면 표시 전용\)\.$/,
+      (_m, id) => `Sample Mode: Extended retention of ${id} by 14 days (display only).`],
+    [/^Sample 모드:\s*(.+?) 운영 메모를 화면에서 제거했습니다\.$/,
+      (_m, id) => `Sample Mode: Removed operational memory ${id} from view.`],
     [/^Sample 모드:\s*(.+?)에 (.+?) 역할을 반영했습니다\.$/, (_m, name, role) => `Sample Mode: Assigned ${tr(role)} role to ${name}.`],
     [/^Sample 모드:\s*(.+?) → (.+?) 할당 완료$/, (_m, name, role) => `Sample Mode: Assigned ${name} → ${tr(role)}`],
     [/^역할 할당이 거부되었습니다 \((.+)\)\.$/, (_m, st) => `Role assignment denied (${st}).`],

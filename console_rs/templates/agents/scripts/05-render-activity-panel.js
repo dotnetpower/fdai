@@ -1209,6 +1209,7 @@
         };
         setBadgeTextSafe(viewStatusEl, measured ? "live" : "neutral", viewLabels[actState.view] || "확인 중");
       }
+      applyDomainI18nSync(document.querySelector('[data-panel-id="agent-activity"]'));
     }
 
     document.querySelectorAll("[data-act-view]").forEach((btn) => {

@@ -1,4 +1,29 @@
     /* Settings domain-scoped styles — shared CSS tokens only, >= 12px, 0 colored left/top bars */
+    body[data-settings-fullscreen="true"] #fdaiRail {
+      display: none;
+    }
+    body[data-settings-fullscreen="true"] .main-canvas {
+      max-width: 100%;
+    }
+    .sl-close-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .sl-kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: 4px;
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      line-height: 1.2;
+      font-weight: 500;
+    }
     .sl-scope-bar {
       display: flex;
       flex-wrap: wrap;

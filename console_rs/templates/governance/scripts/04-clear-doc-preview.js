@@ -59,14 +59,21 @@
       if (docOntoLink && doc.onto && doc.onto[0]) {
         docOntoLink.setAttribute("href", selBuildUrl("ontology", doc.onto[0]));
       }
+      if (typeof syncDocStudioInspector === "function") {
+        syncDocStudioInspector(doc);
+      }
     }
     let docVisibleLimit = 15;
     function renderDocsTable() {
       const tbody = document.getElementById("govDocTbody");
       if (!tbody) return;
       const q = (document.getElementById("govDocSearch")?.value || "").trim().toLowerCase();
+      const stFilter = typeof activeDocStatusFilter === "string" ? activeDocStatusFilter : "all";
       const rows = DOCS.filter((d) => {
         if (activeDocCol !== "all" && d.collection !== activeDocCol) return false;
+        if (stFilter === "user" && d.origin !== "user") return false;
+        if (stFilter === "active" && d.active === false) return false;
+        if (stFilter === "inactive" && d.active !== false) return false;
         if (q && !(d.name + " " + d.collection + " " + hCollection(d.collection) + " " + (d.onto || []).join(" ")).toLowerCase().includes(q)) return false;
         return true;
       });
@@ -113,11 +120,16 @@
           .replace(/\bcompute\.container-app-job\b/gi, "컨테이너 앱 작업")
           .replace(/\bnetwork\.load-balancer\b/gi, "부하 분산 장치");
         td1.appendChild(mkEl("span", { className: "gov-rule-title" }, cleanDocName));
-        td1.appendChild(mkEl("span", { className: "gov-rule-id" }, d.version));
+        const originTag = d.origin === "user" ? " · 사용자" : "";
+        td1.appendChild(mkEl("span", { className: "gov-rule-id" }, `${d.version}${originTag}`));
         tr.appendChild(td1);
         tr.appendChild(mkEl("td", { className: "cell-muted" }, hCollection(d.collection)));
         tr.appendChild(mkEl("td", { className: "cell-mono", "data-sort-val": String(d.chunksCount) }, String(d.chunksCount)));
-        tr.appendChild(mkEl("td", { className: "cell-mono" }, d.cites24h == null ? "미측정" : `${d.cites24h}회`));
+        const edgeCnt = Number(d.distillation?.causal_edge_count || 0);
+        const citeOrEdgeTxt = edgeCnt > 0
+          ? `인과 ${edgeCnt}건`
+          : (d.cites24h == null ? "미측정" : `${d.cites24h}회`);
+        tr.appendChild(mkEl("td", { className: "cell-mono" }, citeOrEdgeTxt));
         const ontoTxt = (d.onto || []).slice(0, 2).map((o) => hResourceType(o)).join(" · ") || "—";
         tr.appendChild(mkEl("td", { className: "cell-muted" }, ontoTxt));
         const td6 = mkEl("td");
@@ -268,8 +280,6 @@
       "azure-devops": "/api/v4/governance/knowledge/azure-devops",
       "documents": "/api/v4/governance/documents"
     };
-    const panelStates = new Map();
-    const panelSources = new Map();
     let lastLivePulse = null;
     let lastPulseTickHandled = -1;
     let livePulseRefreshing = false;
@@ -569,14 +579,6 @@
       }
     }
 
-    const RULES_PAGE_SIZE = 20;
-    let rulesLiveOffset = 0;
-    let rulesLiveFilteredTotal = 0;
-    let rulesHasMore = false;
-    let rulesInfLoading = false;
-    let rulesReqSeq = 0;
-    const ruleDetailCache = new Map();
-
     function updateRulesInfiniteBar() {
       const bar = document.getElementById("govRulesInfiniteBar");
       const info = document.getElementById("govRulesInfiniteInfo");
@@ -632,12 +634,15 @@
       const reqRail = activeRail;
       rulesInfLoading = true;
       updateRulesInfiniteBar();
-      const res = await live.fetchJson(`/api/v4/governance/rules?${qs.toString()}`);
-      rulesInfLoading = false;
-      if (!isGovernanceLiveMode() || seq !== rulesReqSeq) {
-        updateRulesInfiniteBar();
+      const res = await govFetchAbortable("rules:page", `/api/v4/governance/rules?${qs.toString()}`);
+      if (seq !== rulesReqSeq || res?.aborted || !isGovernanceLiveMode()) {
+        if (seq === rulesReqSeq) {
+          rulesInfLoading = false;
+          updateRulesInfiniteBar();
+        }
         return;
       }
+      rulesInfLoading = false;
       if (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data) {
         rulesLoadedRail = reqRail;
         hydrateLiveRulesFromApi(res.data.data, !reset);
@@ -654,11 +659,8 @@
         if (selectedRuleId === rule.id) renderInspectorRule(rule);
         return;
       }
-      const live = window.fdaiV4Live;
-      if (!live || typeof live.fetchJson !== "function") return;
-      rule.detailLoaded = true;
-      const res = await live.fetchJson(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}`);
-      if (!isGovernanceLiveMode() || !res || !res.ok || !res.data?.data?.rule) return;
+      const res = await govFetchAbortable("rules:detail", `/api/v4/governance/rules/${encodeURIComponent(rule.id)}`);
+      if (!isGovernanceLiveMode() || res?.aborted || !res || !res.ok || !res.data?.data?.rule) return;
       const raw = res.data.data.rule;
       const patch = {
         descriptionKo: String(raw.description_ko || raw.summary || rule.descriptionKo || ""),
@@ -699,7 +701,6 @@
       }
     }
 
-    const loadedLiveFrameworks = new Set();
     let liveRuleSearchTimer = 0;
     document.getElementById("govRuleSearch")?.addEventListener("input", () => {
       if (!isGovernanceLiveMode()) return;
@@ -713,8 +714,6 @@
       }, 240);
     });
 
-    let governanceDataEpoch = 0;
-    const pendingLiveFrameworks = new Map();
     function loadLiveFramework(fwKey, countsOnly) {
       const key = `${governanceDataEpoch}:${fwKey}:${Boolean(countsOnly)}`;
       if (pendingLiveFrameworks.has(key)) return pendingLiveFrameworks.get(key);
@@ -911,13 +910,6 @@
     }
 
     /* ── 9b-sec. Security Governance (MSRC 9,058 CVEs · 10 Unknown-Vuln LLM Lenses · Policies) ── */
-    let secPostureCache = null;
-    let secCvePageCache = null;
-    let secUnknownCache = null;
-    let secCveOffset = 0;
-    let secCveReqSeq = 0;
-    const SEC_CVE_LIMIT = 40;
-
     function fmtNumKo(v) {
       return typeof v === "number" && Number.isFinite(v) ? Number(v).toLocaleString("ko-KR") : "미측정";
     }
@@ -1043,7 +1035,6 @@
       if (actAt) actAt.textContent = item.updatedAt || "카탈로그 · 실DB 동기화";
     }
 
-    let pendingSecPostureReq = null;
     async function loadLiveSecurityPosture() {
       if (!isGovernanceLiveMode()) return null;
       if (secPostureCache) return secPostureCache;

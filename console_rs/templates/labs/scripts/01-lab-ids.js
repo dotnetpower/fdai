@@ -130,9 +130,21 @@
       }, durationMs || 1800);
     }
 
+    function safeNavHref(href) {
+      if (typeof href !== "string") return "";
+      const s = href.trim();
+      if (!s) return "";
+      if (s.startsWith("/") && !s.startsWith("//")) return s;
+      try {
+        const u = new URL(s);
+        if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+      } catch (_e) {}
+      return "";
+    }
+
     function csvCellSafe(val) {
-      const raw = String(val == null ? "" : val).replace(/\r?\n/g, " ").trim();
-      const neutralized = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+      const raw = String(val == null ? "" : val).replace(/[\r\n]+/g, " ").trim();
+      const neutralized = /^[\t\r\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
       return `"${neutralized.replace(/"/g, '""')}"`;
     }
 
@@ -140,7 +152,7 @@
       const tbl = document.getElementById(tableId);
       if (!tbl) return;
       const headers = Array.from(tbl.querySelectorAll("thead tr:first-child th")).map((th) => th.textContent || "");
-      const bodyRows = Array.from(tbl.querySelectorAll("tbody tr")).filter((tr) => !tr.hidden && !tr.querySelector("td[colspan]"));
+      const bodyRows = Array.from(tbl.querySelectorAll("tbody tr")).filter((tr) => (!tr.hidden || tr.dataset.slCapped === "1") && !tr.querySelector("td[colspan]"));
       if (!bodyRows.length) {
         toast("내보낼 표시 데이터가 없습니다.");
         return;
@@ -201,6 +213,7 @@
           const frag = document.createDocumentFragment();
           rows.forEach((r) => frag.appendChild(r));
           tbody.replaceChildren(frag);
+          tbl.dispatchEvent(new CustomEvent("sl:table-sorted", { bubbles: true }));
         };
         thead.addEventListener("click", (ev) => {
           const th = ev.target instanceof Element ? ev.target.closest("th[data-sortable]") : null;
@@ -291,6 +304,9 @@
       const txtEl = document.getElementById(textId);
       const btn = document.getElementById(btnId);
       const totalMatched = matchedRows.length;
+      matchedRows.forEach((tr) => {
+        delete tr.dataset.slCapped;
+      });
       if (isFiltered || totalMatched <= TABLE_ROW_CAP) {
         if (bar) bar.hidden = true;
         return totalMatched;
@@ -299,7 +315,10 @@
       let shown = totalMatched;
       if (!expanded) {
         matchedRows.forEach((tr, idx) => {
-          if (idx >= TABLE_ROW_CAP) tr.hidden = true;
+          if (idx >= TABLE_ROW_CAP) {
+            tr.hidden = true;
+            tr.dataset.slCapped = "1";
+          }
         });
         shown = TABLE_ROW_CAP;
       }
@@ -469,6 +488,9 @@
       items.forEach((r) => {
         const row = document.createElement("div");
         row.className = "settings-row";
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.style.cursor = "pointer";
 
         const pair = document.createElement("div");
         pair.className = "sl-icon-pair";
@@ -488,6 +510,38 @@
         const badge = document.createElement("span");
         badge.className = `cs-badge ${r.cls || "tone-neutral"}`;
         badge.textContent = r.sev || "미측정";
+
+        const openResDrawer = () => {
+          openUpgradedDrawer({
+            triggerEl: row,
+            itemId: activeTwinPrKey || r.name || "",
+            skipUrl: true,
+            title: r.name || "영향받는 리소스",
+            badge: r.sev || "미측정",
+            tone: r.cls || "tone-neutral",
+            meta: "사전 검증 시뮬레이션 · lab-sandbox",
+            summary: r.sub || "변경 영향 분석 대상 리소스입니다.",
+            primaryFacts: [
+              ["대상 리소스", r.name || "—"],
+              ["영향 수준", r.sev || "미측정"],
+              ["연관 리뷰", activeTwinPrKey || "—"],
+              ["격리 범위", "lab-sandbox (운영 변이 0건)"]
+            ],
+            techFacts: [
+              ["원본 리뷰 키", document.getElementById("slTwinRawKey")?.textContent || "—"],
+              ["원본 리소스 유형", document.getElementById("slTwinRawType")?.textContent || "—"]
+            ],
+            href: Sel.buildUrl("ontology", r.name || ""),
+            hrefLabel: "온톨로지 보기 →"
+          });
+        };
+        row.addEventListener("click", openResDrawer);
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openResDrawer();
+          }
+        });
 
         row.append(pair, badge);
         frag.appendChild(row);
@@ -837,14 +891,19 @@
     }
 
     let lastSyncedSubFilter = "";
+    let isRestoringLabScopeSelect = false;
     const observedLabScopeSelects = new WeakSet();
     function restoreLabScopeSelects() {
+      if (isRestoringLabScopeSelect) return false;
+      isRestoringLabScopeSelect = true;
+      try {
       const requested = getGlobalSubscriptionFilter();
       let changed = false;
       document.querySelectorAll('select[aria-label="Azure 구독 필터"], select[aria-label="Azure Subscription Filter"]').forEach((select) => {
         if (!observedLabScopeSelects.has(select)) {
           observedLabScopeSelects.add(select);
           new MutationObserver(() => {
+            if (isRestoringLabScopeSelect) return;
             if (restoreLabScopeSelects()) refreshLabScopePanel();
           }).observe(select, { childList: true, subtree: true });
           select.addEventListener("change", () => {
@@ -879,6 +938,9 @@
         }
       });
       return changed;
+      } finally {
+        isRestoringLabScopeSelect = false;
+      }
     }
 
     function refreshLabScopePanel() {
@@ -1077,8 +1139,9 @@
           jmp.className = "cs-btn cs-btn-sm cs-btn-accent";
           foot.prepend(jmp);
         }
-        if (cfg.href) {
-          jmp.href = cfg.href;
+        const safeHref = safeNavHref(cfg.href);
+        if (safeHref) {
+          jmp.href = safeHref;
           jmp.textContent = cfg.hrefLabel || "관련 상세 화면 열기 →";
           jmp.hidden = false;
         } else {

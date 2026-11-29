@@ -151,12 +151,16 @@
         syncBtn.hidden = true;
       }
     }
-    window.setInterval(syncLiveFreshnessStale, 15000);
+    const liveFreshnessTimerId = window.setInterval(syncLiveFreshnessStale, 15000);
 
     document.getElementById("slLiveSyncNowBtn")?.addEventListener("click", (ev) =>
       refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
 
     window.addEventListener("offline", () => {
+      if (activeProbeController) {
+        try { activeProbeController.abort(); } catch (_e) {}
+        activeProbeController = null;
+      }
       if (!isLabLiveMode()) return;
       const badge = document.getElementById("slLivePulseBadge");
       const bar = document.getElementById("slLiveBoundaryBar");
@@ -165,6 +169,15 @@
       if (bar) bar.setAttribute("data-pulse-status", "offline");
       setTxt("slLivePulseText", "네트워크 연결이 끊어졌습니다 · 복구 시 자동 재동기화됩니다.");
       if (syncBtn) syncBtn.hidden = false;
+    });
+
+    window.addEventListener("pagehide", () => {
+      window.clearInterval(liveFreshnessTimerId);
+      if (typeof stopChaosTimer === "function") stopChaosTimer("대기 (300초 상한)");
+      if (activeProbeController) {
+        try { activeProbeController.abort(); } catch (_e) {}
+        activeProbeController = null;
+      }
     });
 
     window.addEventListener("online", () => {
@@ -274,10 +287,10 @@
             lastHydratedDigest[digestKey] = nextDigest;
             LAB_HYDRATORS[pid](res.data.data, res.data, opts || {});
             enhanceLabCode(activeSection);
-            if (pid === getActivePanelId()) {
+            if (pid === getActivePanelId() && !(opts && opts.skipDeepLink)) {
               restoreLabDeepLink(pid, {
                 fallbackItem: preservedItem,
-                skipFocus: Boolean(opts && (opts.fromPulse || opts.skipDeepLink))
+                skipFocus: Boolean(opts && opts.fromPulse)
               });
             }
             if (opts && opts.fromPulse) {
@@ -348,6 +361,13 @@
       if (!target) target = views[0];
       if (!target) return;
       const resolvedId = target.getAttribute("data-panel-id") || "labs";
+      if (resolvedId !== "aks-commerce" && typeof chaosTimerId !== "undefined" && chaosTimerId !== null) {
+        if (typeof invalidateChaosVerification === "function") {
+          invalidateChaosVerification("다른 실험 모듈로 이동하여 모의훈련 타이머를 안전하게 중단했습니다.");
+        } else if (typeof stopChaosTimer === "function") {
+          stopChaosTimer("대기 (300초 상한)");
+        }
+      }
       lastActivatedLabPanel = resolvedId;
       activePanelEpoch += 1;
       const title = target.getAttribute("data-panel-title") || "실험실 개요";
@@ -629,8 +649,18 @@
           ? currentHydrated !== "sample"
           : (!currentHydrated || currentHydrated === "sample"));
       const deepItem = requestedLabItem(resolved);
+      const alreadySelectedInPanel = Boolean(deepItem) && (
+        (resolved === "assurance-twin" && (deepItem === activeTwinPrKey || deepItem === activeTwinPrMap[activeTwinPrKey]?.reviewKey))
+        || (resolved === "conversation-assurance" && deepItem === activeConvId)
+        || (resolved === "context-selection-comparisons" && deepItem === activeAbRunId)
+        || (resolved === "forecast-learning" && deepItem === activeForecastItemId)
+        || (deepItem === labDrawerItemId)
+      );
       if (resolved === lastActivatedLabPanel && resolved === getActivePanelId() && !needsHydration) {
         if (deepItem || labUrlParam("q")) {
+          if (ev && ev.type === "fdai:urlstatechange" && alreadySelectedInPanel && !scopeRefreshed) {
+            return;
+          }
           if (isLabLiveMode() && !scopeRefreshed) {
             probePanelApi(resolved, buildActiveLabQuery(resolved), { force: true });
           } else if (!isLabLiveMode()) {
@@ -976,12 +1006,12 @@
         badge: `${fromKo} → ${toKo}`,
         tone,
         meta: `기록 시각: ${H.timestamp(trItem.recorded_at)} · 격리 범위: lab-sandbox`,
-        summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${typeof trItem.completeness_pct === "number" ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"}입니다.`,
+        summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"}입니다.`,
         primaryFacts: [
           ["대상 리소스", trItem.subject || "—"],
           ["상태 항목", stKo],
           ["상태 변화", `${fromKo} → ${toKo}`],
-          ["근거 완전성", typeof trItem.completeness_pct === "number" ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"]
+          ["근거 완전성", Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"]
         ],
         techFacts: [
           ["전환 ID", trItem.raw_transition_id || tid],
@@ -1065,7 +1095,7 @@
         const stKo = item.display_state_type || H.action(item.state_type);
         const fromKo = item.display_from || H.mode(item.from_state);
         const toKo = item.display_to || H.mode(item.to_state);
-        const compTxt = typeof item.completeness_pct === "number" ? `${item.completeness_pct.toFixed(1)}%` : "미측정";
+        const compTxt = Number.isFinite(item.completeness_pct) ? `${item.completeness_pct.toFixed(1)}%` : "미측정";
         const tr = document.createElement("tr");
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";

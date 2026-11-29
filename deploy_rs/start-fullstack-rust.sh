@@ -103,6 +103,10 @@ if [[ "$RUNTIME_ENV_LC" == "dev" \
       export FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM="true"
       export FDAI_RUNTIME_LOCAL_AZURE_CLI="1"
       unset FDAI_OPERATOR_API_DEV_MODE FDAI_OPERATOR_API_LOCAL_ENTRA
+      if [[ -z "${FDAI_OPERATOR_CONTROL_TOKEN:-}" ]]; then
+        FDAI_OPERATOR_CONTROL_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+        export FDAI_OPERATOR_CONTROL_TOKEN
+      fi
       echo "[fullstack] Local dev auth: enabled Local Azure CLI session (az login verified, loopback only)"
     fi
   fi

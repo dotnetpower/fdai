@@ -270,6 +270,9 @@
 
       // Update top IAM self & summary strip
       const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
+      currentIamActorId = d.self?.principal?.subject_id
+        ? String(d.self.principal.subject_id).trim()
+        : "console-v4-operator";
       const selfPrincipal = d.self?.principal?.subject_id
         ? `${d.self.principal.subject_id} (${slHumanize.role(d.self.principal.role)})`
         : (res.data.db_writes_allowed === false ? "로컬 관리자 (읽기 전용 보호)" : "로컬 관리자 (저장 가능)");
@@ -513,9 +516,16 @@
             box.setAttribute("data-iam-req", reqId);
             box.setAttribute("data-sl-item-id", itemId);
             box.tabIndex = 0;
-            if (req.actor_subject_id) box.setAttribute("data-iam-actor", String(req.actor_subject_id));
+            const resolvedActorId = String(req.actor_subject_id || currentIamActorId || "console-v4-operator");
+            box.setAttribute("data-iam-actor", resolvedActorId);
             if (req.requester_subject_id) box.setAttribute("data-iam-requester", String(req.requester_subject_id));
             if (req.target_subject_id) box.setAttribute("data-iam-target", String(req.target_subject_id));
+            const actorLower = resolvedActorId.toLowerCase();
+            const isSelfOwned = Boolean(req.self_owned)
+              || (Boolean(actorLower) && (
+                actorLower === String(req.requester_subject_id || "").trim().toLowerCase()
+                || actorLower === String(req.target_subject_id || "").trim().toLowerCase()
+              ));
 
             const head = document.createElement("div");
             head.className = "card-head";
@@ -527,13 +537,13 @@
             sub.textContent = `대상: ${slHumanize.actor(req.target_subject_id)} · 요청자: ${slHumanize.actor(req.requester_subject_id)} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "—"}`;
             info.append(st, sub);
             const b = document.createElement("span");
-            b.className = "cs-badge tone-human";
+            b.className = isSelfOwned ? "cs-badge tone-sec" : "cs-badge tone-human";
             b.setAttribute("data-iam-req-badge", "");
-            b.textContent = "검토 대기";
+            b.textContent = isSelfOwned ? "자가 승인 차단" : "검토 대기";
             head.append(info, b);
             box.appendChild(head);
 
-            if (req.self_owned) {
+            if (isSelfOwned) {
               const note = document.createElement("div");
               note.className = "wb-item-sub";
               note.textContent = "본인 요청은 자가 승인 금지 규칙에 따라 다른 소유자만 검토할 수 있습니다.";
@@ -542,15 +552,19 @@
               const input = document.createElement("input");
               input.type = "text";
               input.className = "cs-input";
+              const charId = `slIamChar_${reqId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
               input.setAttribute("data-iam-reason", reqId);
+              input.setAttribute("aria-describedby", charId);
               input.placeholder = "검토 사유 입력 (최소 20자 필수)...";
               input.setAttribute("aria-label", `${reqId} 검토 사유`);
               const foot = document.createElement("div");
               foot.className = "card-head";
               foot.style.alignItems = "center";
               const cnt = document.createElement("span");
+              cnt.id = charId;
               cnt.className = "cell-muted";
               cnt.setAttribute("data-iam-char", reqId);
+              cnt.setAttribute("aria-live", "polite");
               cnt.style.fontSize = "12px";
               cnt.textContent = "0 / 20자 이상";
               const tools = document.createElement("div");
@@ -578,8 +592,8 @@
               itemId,
               title: `${slHumanize.role(reqRole)} 권한 요청`,
               subtitle: "사용자 · 권한 (IAM) · 대기 요청",
-              badgeText: req.self_owned ? "자가 승인 차단" : "검토 대기",
-              badgeTone: req.self_owned ? "sec" : "human",
+              badgeText: isSelfOwned ? "자가 승인 차단" : "검토 대기",
+              badgeTone: isSelfOwned ? "sec" : "human",
               body: String(req.reason || "권한 부여 검토 요청입니다."),
               facts: [
                 ["요청 역할", `${slHumanize.role(reqRole)} (${reqRole})`],
@@ -893,6 +907,9 @@
       if (!isMeasuredResp(res)) {
         renderMemoryUnmeasured(res.data?.reason || "메모 저장소 미연결");
         return res.data;
+      }
+      if (typeof res.data.db_writes_allowed === "boolean") {
+        syncReadonlyPills(res.data.db_writes_allowed);
       }
       const policies = Array.isArray(res.data.retention_policies) ? res.data.retention_policies : [];
       const items = Array.isArray(res.data.items) ? res.data.items : [];

@@ -229,167 +229,266 @@
         `- 권한 분리: 승인자 ≠ 격리 실행기 · 침묵 시 자동 거부`,
       ].join("\n");
 
-      const safeguardsHtml = `
-        <section class="cs-brief-section" aria-label="위험 및 7대 안전장치 통제">
-          <div class="cs-brief-head">
-            <div class="cs-brief-title-wrap">
-              <span class="cs-brief-num">03</span>
-              <h4 class="cs-brief-title">위험 및 7대 안전장치 통제</h4>
-            </div>
-            <span class="cs-brief-tag ${unverifiedSgList.length ? "is-warn" : "is-ok"}">${verifiedSgCount} / ${safeguards.length} ${unverifiedSgList.length ? "미확인 항목 우선 표시" : "전체 통과"}</span>
-          </div>
-          <div class="cs-safeguard-matrix">
-            ${sortedSafeguards.map(([k, v]) => {
+      const buildSafeguardsSection = () =>
+        domEl(
+          "section",
+          { className: "cs-brief-section", attrs: { "aria-label": "위험 및 7대 안전장치 통제" } },
+          domEl(
+            "div",
+            { className: "cs-brief-head" },
+            domEl(
+              "div",
+              { className: "cs-brief-title-wrap" },
+              domEl("span", { className: "cs-brief-num", text: "03" }),
+              domEl("h4", { className: "cs-brief-title", text: "위험 및 7대 안전장치 통제" })
+            ),
+            domEl("span", {
+              className: `cs-brief-tag ${unverifiedSgList.length ? "is-warn" : "is-ok"}`,
+              text: `${verifiedSgCount} / ${safeguards.length} ${unverifiedSgList.length ? "미확인 항목 우선 표시" : "전체 통과"}`,
+            })
+          ),
+          domEl(
+            "div",
+            { className: "cs-safeguard-matrix" },
+            ...sortedSafeguards.map(([k, v]) => {
               const unv = isUnverifiedSg(v);
               const tipDesc = sgTipMap[k] || (unv ? "추가 확인이 필요한 안전장치 항목입니다." : "검증이 완료된 안전장치 항목입니다.");
-              return `<div class="cs-safeguard-cell${unv ? " is-unverified" : ""}" tabindex="0" data-ut-title="안전장치 · ${escapeHtml(k)}" data-ut-val="${escapeHtml(v)}" data-ut-meta="${escapeHtml(tipDesc)}" data-ut-tone="${unv ? "sre" : "live"}"><strong>${unv ? "○" : "✓"} ${escapeHtml(k)}</strong><span>${escapeHtml(hCleanParens(v))}</span></div>`;
-            }).join("")}
-          </div>
-        </section>`;
+              return domEl(
+                "div",
+                {
+                  className: `cs-safeguard-cell${unv ? " is-unverified" : ""}`,
+                  attrs: {
+                    tabindex: "0",
+                    "data-ut-title": `안전장치 · ${k}`,
+                    "data-ut-val": String(v ?? ""),
+                    "data-ut-meta": tipDesc,
+                    "data-ut-tone": unv ? "sre" : "live",
+                  },
+                },
+                domEl("strong", { text: `${unv ? "○" : "✓"} ${k}` }),
+                domEl("span", { text: hCleanParens(v) })
+              );
+            })
+          )
+        );
 
-      const problemAndOptionsHtml = `
-        <section class="cs-brief-section" aria-label="문제 및 검증된 사실">
-          <div class="cs-brief-head">
-            <div class="cs-brief-title-wrap">
-              <span class="cs-brief-num">01</span>
-              <h4 class="cs-brief-title">문제 및 검증된 사실</h4>
-            </div>
-            <span class="cs-brief-tag">검증된 사실</span>
-          </div>
-          <dl class="cs-fact-grid">
-            <div class="cs-fact-row"><dt>위험 등급</dt><dd>${escapeHtml(hCleanParens(cur.risk))}</dd></div>
-            <div class="cs-fact-row"><dt>실행 모드</dt><dd>${escapeHtml(hCleanParens(cur.mode))}</dd></div>
-            <div class="cs-fact-row"><dt>요청 시각</dt><dd>${escapeHtml(cur.humanTime || cur.time)}</dd></div>
-            <div class="cs-fact-row"><dt>권한 분리</dt><dd>승인자 ≠ 격리 실행기</dd></div>
-          </dl>
-          <dl class="cs-editorial-dl">
-            <div class="cs-editorial-row"><dt>무엇을</dt><dd>${escapeHtml(hCleanParens(cur.what))}</dd></div>
-            <div class="cs-editorial-row"><dt>왜</dt><dd>${escapeHtml(hCleanParens(cur.why))}</dd></div>
-          </dl>
-        </section>
+      const buildProblemAndOptionsNodes = () => [
+        domEl(
+          "section",
+          { className: "cs-brief-section", attrs: { "aria-label": "문제 및 검증된 사실" } },
+          domEl(
+            "div",
+            { className: "cs-brief-head" },
+            domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: "문제 및 검증된 사실" })),
+            domEl("span", { className: "cs-brief-tag", text: "검증된 사실" })
+          ),
+          domEl(
+            "dl",
+            { className: "cs-fact-grid" },
+            domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "위험 등급" }), domEl("dd", { text: hCleanParens(cur.risk) })),
+            domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "실행 모드" }), domEl("dd", { text: hCleanParens(cur.mode) })),
+            domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "요청 시각" }), domEl("dd", { text: cur.humanTime || cur.time })),
+            domEl("div", { className: "cs-fact-row" }, domEl("dt", { text: "권한 분리" }), domEl("dd", { text: "승인자 ≠ 격리 실행기" }))
+          ),
+          domEl(
+            "dl",
+            { className: "cs-editorial-dl" },
+            domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "무엇을" }), domEl("dd", { text: hCleanParens(cur.what) })),
+            domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "왜" }), domEl("dd", { text: hCleanParens(cur.why) }))
+          )
+        ),
+        domEl(
+          "section",
+          { className: "cs-brief-section", attrs: { "aria-label": "선택지 비교" } },
+          domEl(
+            "div",
+            { className: "cs-brief-head" },
+            domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "02" }), domEl("h4", { className: "cs-brief-title", text: "선택지 비교" })),
+            domEl("span", { className: "cs-brief-tag", text: "대안 검토" })
+          ),
+          domEl(
+            "div",
+            { className: "cs-option-grid" },
+            domEl(
+              "div",
+              { className: "cs-option-col" },
+              domEl("div", { className: "cs-option-head" }, domEl("h5", { className: "cs-option-title", text: "대안 A · 현 상태 유지 (보류 / 거절)" }), domEl("span", { className: "cs-brief-tag", text: "변경 없음" })),
+              domEl("p", { className: "cs-option-summary", text: "클라우드 변경 위험은 없지만 현재 감지된 정책 위반 상태가 유지됩니다." }),
+              domEl(
+                "ul",
+                { className: "cs-option-points" },
+                domEl("li", null, domEl("span", { text: "위반 기준" }), domEl("span", { text: ruleTextClean })),
+                domEl("li", null, domEl("span", { text: "대상 리소스" }), domEl("span", { text: targetLabelClean }))
+              )
+            ),
+            domEl(
+              "div",
+              { className: "cs-option-col is-recommended" },
+              domEl("div", { className: "cs-option-head" }, domEl("h5", { className: "cs-option-title", text: "대안 B · 제안 조치 적용" }), domEl("span", { className: `cs-brief-tag ${unverifiedSgList.length ? "is-warn" : "is-ok"}`, text: unverifiedSgList.length ? "조건부 검토" : "검토 권고" })),
+              domEl("p", { className: "cs-option-summary", text: "명시적 승인 시 사전 모의 검증 범위 내에서만 격리 실행기가 적용합니다." }),
+              domEl(
+                "ul",
+                { className: "cs-option-points" },
+                domEl("li", null, domEl("span", { text: "제안 조치" }), domEl("span", { text: `${actLabelClean} · ${hCleanParens(cur.modeClean || cur.mode)}` })),
+                domEl("li", null, domEl("span", { text: "롤백 기준" }), domEl("span", { className: rollbackTextClean === "미확인" ? "" : "ops-mono", text: rollbackTextClean }))
+              )
+            )
+          )
+        ),
+      ];
 
-        <section class="cs-brief-section" aria-label="선택지 비교">
-          <div class="cs-brief-head">
-            <div class="cs-brief-title-wrap">
-              <span class="cs-brief-num">02</span>
-              <h4 class="cs-brief-title">선택지 비교</h4>
-            </div>
-            <span class="cs-brief-tag">대안 검토</span>
-          </div>
-          <div class="cs-option-grid">
-            <div class="cs-option-col">
-              <div class="cs-option-head">
-                <h5 class="cs-option-title">대안 A · 현 상태 유지 (보류 / 거절)</h5>
-                <span class="cs-brief-tag">변경 없음</span>
-              </div>
-              <p class="cs-option-summary">클라우드 변경 위험은 없지만 현재 감지된 정책 위반 상태가 유지됩니다.</p>
-              <ul class="cs-option-points">
-                <li><span>위반 기준</span><span>${escapeHtml(ruleTextClean)}</span></li>
-                <li><span>대상 리소스</span><span>${escapeHtml(targetLabelClean)}</span></li>
-              </ul>
-            </div>
-            <div class="cs-option-col is-recommended">
-              <div class="cs-option-head">
-                <h5 class="cs-option-title">대안 B · 제안 조치 적용</h5>
-                <span class="cs-brief-tag ${unverifiedSgList.length ? "is-warn" : "is-ok"}">${unverifiedSgList.length ? "조건부 검토" : "검토 권고"}</span>
-              </div>
-              <p class="cs-option-summary">명시적 승인 시 사전 모의 검증 범위 내에서만 격리 실행기가 적용합니다.</p>
-              <ul class="cs-option-points">
-                <li><span>제안 조치</span><span>${escapeHtml(actLabelClean)} · ${escapeHtml(hCleanParens(cur.modeClean || cur.mode))}</span></li>
-                <li><span>롤백 기준</span><span class="${rollbackTextClean === "미확인" ? "" : "ops-mono"}">${escapeHtml(rollbackTextClean)}</span></li>
-              </ul>
-            </div>
-          </div>
-        </section>`;
+      const hilHeaderEl = domEl(
+        "div",
+        { className: "cs-workbench-header wb-center-head" },
+        domEl(
+          "div",
+          { className: "cs-wb-head-row" },
+          domEl(
+            "div",
+            { className: "cs-wb-title-col" },
+            domEl(
+              "h3",
+              { className: "cs-wb-title" },
+              domEl("img", { className: "ops-ico", src: safeIcon(cur.icon, "/azure-icons/monitor.svg"), alt: "" }),
+              domEl("span", { text: hilHeading })
+            ),
+            domEl("p", { className: "cs-wb-meta" }, `${ruleTextClean} · ${hSub(cur.sub)} · `, domEl("span", { className: "ops-mono", text: hilShortId }))
+          ),
+          domEl(
+            "div",
+            { className: "cs-wb-actions" },
+            domEl("span", { className: `cs-badge tone-${safeTone(stTone)}` }, domEl("span", { className: "cs-dot" }), stLabel),
+            !isClosed ? domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: "#hilDecisionSection", attrs: { "data-no-float-open": "true" }, text: "결정으로 이동 ↓" }) : null,
+            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "hilOpenInspectorBtn", text: "AI 요약 · 기술 상세" })
+          )
+        ),
+        domEl(
+          "div",
+          { className: "cs-wb-linkbar", attrs: { "aria-label": "승인 요청 교차 추적 바로가기" } },
+          domEl(
+            "div",
+            { className: "cs-wb-links" },
+            domEl("a", { className: "cs-wb-link", href: hilOntoUrl, text: "온톨로지 영향 →" }),
+            domEl("a", { className: "cs-wb-link", href: hilTraceUrl, text: "실행 추적 →" }),
+            domEl("a", { className: "cs-wb-link", href: hilAuditUrl, text: "운영 이력 →" })
+          ),
+          domEl(
+            "div",
+            { className: "cs-wb-links" },
+            domEl("button", { type: "button", className: "cs-wb-link", id: "hilCopyBriefBtn", attrs: { "data-no-float-open": "true" }, text: "결정 보고서 복사" }),
+            domEl("button", { type: "button", className: "cs-wb-link", id: "hilQuickCopyLink", attrs: { "data-no-float-open": "true" }, text: "링크 복사" })
+          )
+        )
+      );
 
-      centerEl.innerHTML = `
-        <div class="cs-workbench-header wb-center-head">
-          <div class="cs-wb-head-row">
-            <div class="cs-wb-title-col">
-              <h3 class="cs-wb-title"><img class="ops-ico" src="${escapeHtml(safeIcon(cur.icon, "/azure-icons/monitor.svg"))}" alt=""><span>${escapeHtml(hilHeading)}</span></h3>
-              <p class="cs-wb-meta">${escapeHtml(ruleTextClean)} · ${escapeHtml(hSub(cur.sub))} · <span class="ops-mono">${escapeHtml(hilShortId)}</span></p>
-            </div>
-            <div class="cs-wb-actions">
-              <span class="cs-badge tone-${stTone}"><span class="cs-dot"></span>${escapeHtml(stLabel)}</span>
-              ${!isClosed ? `<a class="cs-btn cs-btn-sm cs-btn-accent" href="#hilDecisionSection" data-no-float-open="true">결정으로 이동 ↓</a>` : ""}
-              <button type="button" class="cs-btn cs-btn-sm" id="hilOpenInspectorBtn">AI 요약 · 기술 상세</button>
-            </div>
-          </div>
-          <div class="cs-wb-linkbar" aria-label="승인 요청 교차 추적 바로가기">
-            <div class="cs-wb-links">
-              <a class="cs-wb-link" href="${escapeHtml(hilOntoUrl)}">온톨로지 영향 →</a>
-              <a class="cs-wb-link" href="${escapeHtml(hilTraceUrl)}">실행 추적 →</a>
-              <a class="cs-wb-link" href="${escapeHtml(hilAuditUrl)}">운영 이력 →</a>
-            </div>
-            <div class="cs-wb-links">
-              <button type="button" class="cs-wb-link" id="hilCopyBriefBtn" data-no-float-open="true">결정 보고서 복사</button>
-              <button type="button" class="cs-wb-link" id="hilQuickCopyLink" data-no-float-open="true">링크 복사</button>
-            </div>
-          </div>
-        </div>
-        <div class="wb-center-body ops-hil-body">
-          <section class="cs-bluf-summary" aria-label="${isClosed ? "확정된 결정 요약" : "핵심 결정 요청"}">
-            <div class="cs-bluf-main">
-              <span class="cs-bluf-kicker"><span class="cs-dot" style="background:var(--sig-${stTone})"></span>${isClosed ? "결정 완료 · 변경 불가 운영 이력 기록됨" : "결정 필요 · 담당자 명시적 승인 요청"}</span>
-              <p class="cs-bluf-text">${escapeHtml(decisionBlufText)}</p>
-            </div>
-            <div class="cs-bluf-aside">
-              <span class="cs-bluf-meta-strong">${!isClosed ? (typeof cur.ttlMin === "number" ? `만료 ${escapeHtml(cur.ttlMin)}분 전` : "승인 대기 중") : escapeHtml(stLabel)}</span>
-              <span class="cs-bluf-deadline">${!isClosed ? "미응답 시 자동 거부" : `기록 시각 · ${escapeHtml(cur.humanTime || cur.time)}`}</span>
-            </div>
-          </section>
+      const hilBlufSection = domEl(
+        "section",
+        { className: "cs-bluf-summary", attrs: { "aria-label": isClosed ? "확정된 결정 요약" : "핵심 결정 요청" } },
+        domEl(
+          "div",
+          { className: "cs-bluf-main" },
+          domEl(
+            "span",
+            { className: "cs-bluf-kicker" },
+            domEl("span", { className: "cs-dot", style: `background:var(--sig-${safeTone(stTone)})` }),
+            isClosed ? "결정 완료 · 변경 불가 운영 이력 기록됨" : "결정 필요 · 담당자 명시적 승인 요청"
+          ),
+          domEl("p", { className: "cs-bluf-text", text: decisionBlufText })
+        ),
+        domEl(
+          "div",
+          { className: "cs-bluf-aside" },
+          domEl("span", { className: "cs-bluf-meta-strong", text: !isClosed ? (typeof cur.ttlMin === "number" ? `만료 ${cur.ttlMin}분 전` : "승인 대기 중") : stLabel }),
+          domEl("span", { className: "cs-bluf-deadline", text: !isClosed ? "미응답 시 자동 거부" : `기록 시각 · ${cur.humanTime || cur.time}` })
+        )
+      );
 
-          ${isClosed
-            ? `<section class="cs-decision-panel" id="hilDecisionSection" aria-label="확정된 결정 영수증">
-                 <div class="cs-brief-head">
-                   <div class="cs-brief-title-wrap">
-                     <span class="cs-brief-num">01</span>
-                     <h4 class="cs-brief-title">확정된 결정 영수증</h4>
-                   </div>
-                   <span class="cs-brief-tag">${escapeHtml(stLabel)}</span>
-                 </div>
-                 <p class="cs-recommendation-line">${dec ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${escapeHtml(dec.reason)}"` : "이미 처리 완료되어 변경 불가 운영 이력에 봉인된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다."}</p>
-                 <div class="cs-wb-links">
-                   <a class="cs-wb-link" href="${escapeHtml(hilAuditUrl)}">운영 이력에서 봉인 기록 확인 →</a>
-                 </div>
-               </section>
-               <details class="cs-disclosure">
-                 <summary>원래 검토 근거 · 선택지 비교 · 7대 안전장치 (${verifiedSgCount}/${safeguards.length} 확인) 펼치기</summary>
-                 <div class="cs-disclosure-body" style="display:grid;gap:18px;padding-top:14px;">
-                   ${problemAndOptionsHtml}
-                   ${safeguardsHtml}
-                 </div>
-               </details>`
-            : `${problemAndOptionsHtml}
-               ${safeguardsHtml}
-               <section class="cs-brief-section" id="hilDecisionSection" aria-label="권고 및 명시적 결정 요청">
-                 <div class="cs-brief-head">
-                   <div class="cs-brief-title-wrap">
-                     <span class="cs-brief-num">04</span>
-                     <h4 class="cs-brief-title">권고 및 명시적 결정 요청</h4>
-                   </div>
-                   <span class="cs-brief-tag">승인자 ≠ 실행자 · 침묵=거부</span>
-                 </div>
-                 <p class="cs-recommendation-line"><strong>권고:</strong> ${escapeHtml(recommendationText)}</p>
-                 <div class="cs-decision-panel ops-proposal-boundary">
-                   <textarea class="chat-textarea" id="hilReasonInput" rows="2" maxlength="2000" aria-label="승인 또는 거절 사유 입력" placeholder="승인 또는 거절 사유를 5자 이상 입력하세요 (침묵 시 만료와 함께 자동 거부됩니다)"></textarea>
-                   <div class="ops-reason-foot">
-                     <span id="hilReasonHint">사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다.</span>
-                     <span class="ops-mono" id="hilReasonCount">0 / 2000</span>
-                   </div>
-                   <div class="ops-hil-preview-note" id="hilDecisionPreview" hidden></div>
-                   <div class="toolbar-inline">
-                     <button type="button" class="cs-btn cs-btn-accent" id="hilApproveBtn" disabled>승인 결정 기록 (운영 이력 저장)</button>
-                     <button type="button" class="cs-btn" id="hilRejectBtn" disabled>거절 결정 기록 (실행 차단)</button>
-                   </div>
-                 </div>
-               </section>`}
+      const hilMainSections = [];
+      if (isClosed) {
+        hilMainSections.push(
+          domEl(
+            "section",
+            { className: "cs-decision-panel", id: "hilDecisionSection", attrs: { "aria-label": "확정된 결정 영수증" } },
+            domEl(
+              "div",
+              { className: "cs-brief-head" },
+              domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "01" }), domEl("h4", { className: "cs-brief-title", text: "확정된 결정 영수증" })),
+              domEl("span", { className: "cs-brief-tag", text: stLabel })
+            ),
+            domEl("p", {
+              className: "cs-recommendation-line",
+              text: dec
+                ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${dec.reason}"`
+                : "이미 처리 완료되어 변경 불가 운영 이력에 봉인된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다.",
+            }),
+            domEl("div", { className: "cs-wb-links" }, domEl("a", { className: "cs-wb-link", href: hilAuditUrl, text: "운영 이력에서 봉인 기록 확인 →" }))
+          ),
+          domEl(
+            "details",
+            { className: "cs-disclosure" },
+            domEl("summary", { text: `원래 검토 근거 · 선택지 비교 · 7대 안전장치 (${verifiedSgCount}/${safeguards.length} 확인) 펼치기` }),
+            domEl("div", { className: "cs-disclosure-body", style: "display:grid;gap:18px;padding-top:14px;" }, ...buildProblemAndOptionsNodes(), buildSafeguardsSection())
+          )
+        );
+      } else {
+        const previewNoteEl = domEl("div", { className: "ops-hil-preview-note", id: "hilDecisionPreview" });
+        previewNoteEl.hidden = true;
+        const approveBtnEl = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "hilApproveBtn", text: "승인 결정 기록 (운영 이력 저장)" });
+        approveBtnEl.disabled = true;
+        const rejectBtnEl = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", text: "거절 결정 기록 (실행 차단)" });
+        rejectBtnEl.disabled = true;
+        hilMainSections.push(
+          ...buildProblemAndOptionsNodes(),
+          buildSafeguardsSection(),
+          domEl(
+            "section",
+            { className: "cs-brief-section", id: "hilDecisionSection", attrs: { "aria-label": "권고 및 명시적 결정 요청" } },
+            domEl(
+              "div",
+              { className: "cs-brief-head" },
+              domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: "권고 및 명시적 결정 요청" })),
+              domEl("span", { className: "cs-brief-tag", text: "승인자 ≠ 실행자 · 침묵=거부" })
+            ),
+            domEl("p", { className: "cs-recommendation-line" }, domEl("strong", { text: "권고:" }), ` ${recommendationText}`),
+            domEl(
+              "div",
+              { className: "cs-decision-panel ops-proposal-boundary" },
+              domEl("textarea", {
+                className: "chat-textarea",
+                id: "hilReasonInput",
+                attrs: {
+                  rows: "2",
+                  maxlength: "2000",
+                  "aria-label": "승인 또는 거절 사유 입력",
+                  placeholder: "승인 또는 거절 사유를 5자 이상 입력하세요 (침묵 시 만료와 함께 자동 거부됩니다)",
+                },
+              }),
+              domEl(
+                "div",
+                { className: "ops-reason-foot" },
+                domEl("span", { id: "hilReasonHint", text: "사유 5자 이상 입력 후 승인·거절 버튼이 활성화됩니다." }),
+                domEl("span", { className: "ops-mono", id: "hilReasonCount", text: "0 / 2000" })
+              ),
+              previewNoteEl,
+              domEl("div", { className: "toolbar-inline" }, approveBtnEl, rejectBtnEl)
+            )
+          )
+        );
+      }
 
-          <details class="cs-disclosure" id="hilPayloadDisclosure">
-            <summary>기술 상세 · 승인 요청 페이로드 원문 (조회 전용)</summary>
-            <div class="cs-disclosure-body" id="hilPayloadBody"></div>
-          </details>
-        </div>`;
+      const hilBodyEl = domEl(
+        "div",
+        { className: "wb-center-body ops-hil-body" },
+        hilBlufSection,
+        ...hilMainSections,
+        domEl(
+          "details",
+          { className: "cs-disclosure", id: "hilPayloadDisclosure" },
+          domEl("summary", { text: "기술 상세 · 승인 요청 페이로드 원문 (조회 전용)" }),
+          domEl("div", { className: "cs-disclosure-body", id: "hilPayloadBody" })
+        )
+      );
+      centerEl.replaceChildren(hilHeaderEl, hilBodyEl);
 
       document.getElementById("hilOpenInspectorBtn")?.addEventListener("click", (e) => {
         openInlineInspectorPane(inspEl, e.currentTarget);
@@ -475,6 +574,9 @@
             hilDecisions[cur.id] = { kind, reason };
             showToast(`${cur.id} ${kind === "approve" ? "승인" : "거절"} 결정이 2단계 운영 이력에 기록되었습니다.`);
             renderHilQueue();
+            opsPanelFetchedAt.delete("hil-queue");
+            probeActivePanelApi("hil-queue", { force: true });
+            probeSummaryForBadges();
             return;
           }
           hilDecisions[cur.id] = { kind, reason };
@@ -1163,6 +1265,7 @@
         tbody.addEventListener("click", (ev) => {
           const tr = ev.target instanceof Element ? ev.target.closest("tr[data-cs-id]") : null;
           if (!tr) return;
+          ev.stopPropagation();
           selectCodeSecurityRow(tr.getAttribute("data-cs-id"), tr, true);
         });
         tbody.addEventListener("keydown", (ev) => {
@@ -1171,9 +1274,11 @@
           const cid = tr.getAttribute("data-cs-id");
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
+            ev.stopPropagation();
             selectCodeSecurityRow(cid, tr, true);
           } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
             ev.preventDefault();
+            ev.stopPropagation();
             const trs = Array.from(tbody.querySelectorAll("tr[data-cs-id]"));
             const idx = trs.indexOf(tr);
             if (idx >= 0 && trs.length) {

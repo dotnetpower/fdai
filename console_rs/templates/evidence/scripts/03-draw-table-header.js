@@ -738,6 +738,9 @@
 
       function renderCorrTimelineItems(items) {
         var host = document.getElementById("evAuditCorrTimeline");
+        if (Object.keys(corrTimelineCacheBySeq).length > 200) {
+          corrTimelineCacheBySeq = {};
+        }
         var frag = document.createDocumentFragment();
         items.forEach(function (item) {
           corrTimelineCacheBySeq[item.seq] = item;
@@ -788,6 +791,7 @@
             if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
             var mapped = (res.data.data.items || []).map(mapLiveAuditItem);
             if (mapped.length > 0) {
+              if (Object.keys(corrTimelineCache).length > 40) corrTimelineCache = {};
               corrTimelineCache[rec.corr] = mapped;
               if (auditState.selectedSeq === rec.seq && auditState.drawerOpen) {
                 renderCorrTimelineItems(mapped);
@@ -817,8 +821,12 @@
       document.getElementById("evAuditHashVal").textContent = rec.entryHash || "—";
       document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "—";
       document.getElementById("evAuditChainCheck").textContent = liveBridgeState.integrityAlert
-        ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
-        : ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 결손(Gap) 0건");
+        ? (rec.prevSeq > 0
+          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 무결성 경고 · 체인 결손 점검 필요")
+          : ("원장 기록 #" + rec.seq + " 무결성 경고 · 체인 결손 점검 필요"))
+        : (rec.prevSeq > 0
+          ? ("원장 기록 #" + rec.seq + " → #" + rec.prevSeq + " 체인 연결 일치 · 결손(Gap) 0건")
+          : ("원장 기록 #" + rec.seq + " (최초 기록) · 결손(Gap) 0건"));
       document.getElementById("evAuditTechIds").textContent = "action=" + rec.action + " · idem=" + rec.idem + " · rollback=" + rec.rollback;
       document.getElementById("evAuditJsonMeta").textContent = liveBridgeState.integrityAlert ? "무결성 주의 · 펼쳐서 확인" : "검증됨 · 펼쳐서 확인";
       renderHighlightedCodeInto(

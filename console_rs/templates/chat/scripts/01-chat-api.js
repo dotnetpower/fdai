@@ -19,26 +19,34 @@
         !/[\\\u0000-\u001f\u007f]/.test(trimmed) &&
         !lower.includes("javascript:") &&
         !lower.includes("data:") &&
-        !lower.includes("vbscript:")
+        !lower.includes("vbscript:") &&
+        !lower.includes("file:")
       ) {
-        const url = new URL(trimmed, window.location.origin);
-        const routes = {
-          incidents: "/operations/incidents",
-          "hil-queue": "/operations/hil-queue",
-          live: "/operations/live",
-          rules: "/governance/rules",
-          ontology: "/governance/ontology",
-          audit: "/evidence/audit",
-          trace: "/evidence/trace",
-        };
-        const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
-        if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
-          url.pathname = routes[tab];
-          url.hash = "";
-        } else if (routes[url.pathname.slice(1)]) {
-          url.pathname = routes[url.pathname.slice(1)];
+        try {
+          const url = new URL(trimmed, window.location.origin);
+          if (url.origin !== window.location.origin || !url.pathname.startsWith("/")) {
+            return fb;
+          }
+          const routes = {
+            incidents: "/operations/incidents",
+            "hil-queue": "/operations/hil-queue",
+            live: "/operations/live",
+            rules: "/governance/rules",
+            ontology: "/governance/ontology",
+            audit: "/evidence/audit",
+            trace: "/evidence/trace",
+          };
+          const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
+          if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
+            url.pathname = routes[tab];
+            url.hash = "";
+          } else if (routes[url.pathname.slice(1)]) {
+            url.pathname = routes[url.pathname.slice(1)];
+          }
+          return url.pathname + url.search + url.hash;
+        } catch (_e) {
+          return fb;
         }
-        return url.pathname + url.search + url.hash;
       }
       return fb;
     }
@@ -154,6 +162,8 @@
       scopeOptions: [],
       scopesError: false,
       scopesLoadSeq: 0,
+      contextLoadSeq: 0,
+      welcomeMetricsSig: "",
       contextLabel: "AI 채팅 · 전체 관측 범위",
       sessions: [],
       sessionsSignature: "",
@@ -189,10 +199,13 @@
       slashIndex: 0,
       activeInspTab: "evidence",
       microToastTimer: null,
+      lastSubmittedText: "",
+      lastSubmittedAt: 0,
       prevStageStatus: { label: "연결 확인 중", tone: "tone-neutral" },
     };
 
     const MAX_PROMPT_CHARS = 4000;
+    const MAX_PROMPT_QUEUE = 8;
     const PREFS_STORAGE_KEY = "fdai.chat.prefs.v1";
     const CHAT_BUTTON_HELP = {
       cdNewChatBtn: ["새 대화", "저장된 대화는 보관합니다. 작성 중인 질문이나 예약이 있으면 초기화 전에 확인합니다."],
@@ -215,6 +228,7 @@
       const actionHelp = {
         select: ["대화 열기", "선택한 대화의 이력과 관련 자료를 불러옵니다."],
         pin: ["대화 고정 전환", "이 브라우저에서 대화를 목록 상단에 고정하거나 해제합니다."],
+        rename: ["대화 이름 변경", "선택한 대화의 표시 제목을 변경합니다. 이력은 유지됩니다."],
         delete: ["대화 삭제 검토", "삭제 확인 화면을 엽니다. 확인 후에도 5초 동안 실행 취소할 수 있습니다."],
         retry: ["목록 다시 조회", "실패한 대화 목록 조회를 다시 시도합니다."],
         "reset-filter": ["검색 · 필터 초기화", "목록의 검색어와 분류만 초기화합니다. 대화는 삭제하지 않습니다."],
@@ -950,19 +964,24 @@
       }
     }
 
-    function applyMetricsToWelcome(summary) {
+    function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
       state.lastWelcomeSummary = summary;
-      const setVal = (valId, valText) => {
-        const vEl = document.getElementById(valId);
-        if (vEl && valText != null) vEl.textContent = String(valText);
-      };
+      const silent = Boolean(opts && opts.silent);
       const loc = chatNumberLocale();
       const en = chatIsEn();
       const res = summary.ontology_resources_total;
       const incs = summary.incidents_total ?? summary.open_incidents;
       const hil = summary.hil_pending;
       const audits = summary.audits_total;
+      const nextSig = JSON.stringify([en, res ?? null, incs ?? null, hil ?? null, audits ?? null]);
+      if (nextSig === state.welcomeMetricsSig) return;
+      state.welcomeMetricsSig = nextSig;
+
+      const setVal = (valId, valText) => {
+        const vEl = document.getElementById(valId);
+        if (vEl && valText != null) vEl.textContent = String(valText);
+      };
 
       if (res != null && Number.isFinite(Number(res))) {
         setVal("kpiResourcesVal", Number(res).toLocaleString(loc) + (en ? "" : "개"));
@@ -977,7 +996,8 @@
         setVal("kpiAuditVal", Number(audits).toLocaleString(loc) + (en ? "" : "건"));
       }
       const kpiRow = document.getElementById("cdWelcomeKpis");
-      if (kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
+      const welcomeVisible = Boolean(welcomeHeroEl && !welcomeHeroEl.hidden);
+      if (!silent && welcomeVisible && kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
         kpiRow.querySelectorAll(".cd-live-metric-pill").forEach((pill) => window.fdaiV4Shimmer.pulse(pill));
       }
     }
@@ -1325,9 +1345,18 @@
         const sqlCount = steps.reduce((acc, p) => acc + (Array.isArray(p.queries) ? p.queries.length : 0), 0);
         const promptStep = steps.find((p) => p.prompt && typeof p.prompt === "object");
         const measuredDurations = steps.filter((p) => p && p.duration_ms != null && Number.isFinite(Number(p.duration_ms)));
-        const totalMs = measuredDurations.length
+        const stepSumMs = measuredDurations.length
           ? measuredDurations.reduce((acc, p) => acc + Number(p.duration_ms), 0)
           : null;
+        const reportedElapsedMs = evidence && evidence.elapsed_ms != null && Number.isFinite(Number(evidence.elapsed_ms))
+          ? Number(evidence.elapsed_ms)
+          : null;
+        const totalMs =
+          stepSumMs != null && reportedElapsedMs != null
+            ? Math.max(stepSumMs, reportedElapsedMs)
+            : reportedElapsedMs != null
+            ? reportedElapsedMs
+            : stepSumMs;
         if (badgeEl) {
           badgeEl.textContent = chatIsEn()
             ? steps.length + " steps · " + (totalMs != null ? formatDurationHuman(totalMs) : "Latency not measured")

@@ -1223,8 +1223,6 @@
       }, 220));
     })();
 
-    let archLastContainers = [];
-
     const SAMPLE_ARCHITECTURE_PAYLOAD = {
       active_scope: "all",
       total_resources: 2213,

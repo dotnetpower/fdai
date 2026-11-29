@@ -59,7 +59,7 @@
       } else if (panelId === "browser-evidence") {
         ARTIFACTS = [];
         beState.selectedId = "";
-        ["evBeStatTotal", "evBeStatInj", "evBeStatMask", "evBeStatHold"].forEach(function (id) {
+        ["evBeStatTotal", "evBeStatInj", "evBeStatHold"].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) el.textContent = "미측정";
           setPillDrawerAttrs(id, "미측정 (not-measured)", "상태|미측정;사유|" + rTxt);
@@ -158,15 +158,12 @@
       beState.selectedId = "art-2026-901";
       var beTot = document.getElementById("evBeStatTotal");
       var beInj = document.getElementById("evBeStatInj");
-      var beMask = document.getElementById("evBeStatMask");
       var beHold = document.getElementById("evBeStatHold");
       if (beTot) beTot.textContent = "28건";
       if (beInj) beInj.textContent = "1건";
-      if (beMask) beMask.textContent = "100%";
       if (beHold) beHold.textContent = "2건";
       setPillDrawerAttrs("evBeStatTotal", "격리 브라우저 수집 보관소 (Sample)", "허용됨|28건;검증 지문 3종|스크린샷 · 텍스트 · DOM 구조;원문 노출|차단(안전 경계)");
       setPillDrawerAttrs("evBeStatInj", "신뢰 경계 보호 (Sample)", "인젝션 차단|1건;자동 권한 부여|불가;조치 상태|격리 완료");
-      setPillDrawerAttrs("evBeStatMask", "정제 파이프라인 (Sample)", "마스킹 적용률|100%;제거 항목|인증 토큰 · 구독 키 · 세션 쿠키");
       setPillDrawerAttrs("evBeStatHold", "Legal Hold 보관 정책 (Sample)", "자동 삭제 중지|2건;의미|만료일이 지나도 감사 보존;해제 권한|감사 책임자 승인 필요");
       setBrowserWithheldStrip("보류된 스냅샷 (Withheld 2건 · Sample)", [
         "메타데이터 오류: ", mk("strong", { text: "1건" }),
@@ -299,7 +296,7 @@
         shortTime: timePart,
         entryHash: fc.entry_hash || item.entry_hash || "",
         prevHash: fc.previous_hash || item.previous_hash || "",
-        prevSeq: Math.max(1, seq - 1),
+        prevSeq: seq > 1 ? (seq - 1) : 0,
         idem: item.idempotency_key || ("audit-seq-" + seq),
         rollback: modeKo === "감시 전용" ? "해당 없음 (감시 전용)" : "안전 롤백 경로 연결",
         recordedPhase: item.recorded_phase || "close",
@@ -319,8 +316,13 @@
       var data = d.data || {};
       var kpis = (data.summary && data.summary.kpis) || {};
       var total = typeof data.total_count === "number" ? data.total_count : (typeof kpis.total === "number" ? kpis.total : AUDIT_RECORDS.length);
-      var approval = typeof kpis.approval === "number" ? kpis.approval : 0;
-      var action = typeof kpis.action === "number" ? kpis.action : 0;
+      var allLoaded = AUDIT_RECORDS.length >= total;
+      var approval = typeof kpis.approval === "number"
+        ? kpis.approval
+        : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "approval"; }).length : null);
+      var action = typeof kpis.action === "number"
+        ? kpis.action
+        : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "action"; }).length : null);
       var integrity = d.audit_integrity || data.audit_integrity || {};
       var intStatus = integrity.status || "not-measured";
       var gaps = typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
@@ -339,19 +341,19 @@
       );
       applyAuditKpiCard(
         "evAuditKpiApproval",
-        fmtNum(approval) + "건",
-        "승인 요청 · 위험 게이트 실측 집계",
+        approval === null ? "미측정" : (fmtNum(approval) + "건"),
+        approval === null ? "미측정 (0 대체 금지)" : "승인 요청 · 위험 게이트 실측 집계",
         "담당자 승인 · 정책 차단 (실측)",
-        fmtNum(approval) + "건",
+        approval === null ? "미측정" : (fmtNum(approval) + "건"),
         "PostgreSQL 운영 이력에서 집계된 담당자 승인 요청 및 위험 정책 평가 기록입니다."
       );
       applyAuditKpiCard(
         "evAuditKpiAction",
-        fmtNum(action) + "건 실행",
-        action === 0 ? "감시 전용 기준 · 자동 변경 0건" : "실측 실행 · 독립 효과 검증 연동",
+        action === null ? "미측정" : (fmtNum(action) + "건 실행"),
+        action === null ? "미측정 (0 대체 금지)" : (action === 0 ? "감시 전용 기준 · 자동 변경 0건" : "실측 실행 · 독립 효과 검증 연동"),
         "실행 완료 · 롤백 복구 (실측)",
-        fmtNum(action) + "건",
-        action === 0 ? "현재 선택 범위에서 기록된 상태 변경 실행이 0건입니다." : "운영 원장에 기록된 실행 및 복구 건수입니다."
+        action === null ? "미측정" : (fmtNum(action) + "건"),
+        action === null ? "실행 집계 미제공 (0으로 대체하지 않음)." : (action === 0 ? "현재 선택 범위에서 기록된 상태 변경 실행이 0건입니다." : "운영 원장에 기록된 실행 및 복구 건수입니다.")
       );
       var intLabel = intStatus === "not-measured" || gaps === null
         ? "미측정"
@@ -367,8 +369,12 @@
         intLabel,
         "변경 불가 운영 이력의 위변조 방지 연결 검증 결과입니다."
       );
-      var observeCnt = typeof kpis.observe === "number" ? kpis.observe : Math.max(0, total - approval - action);
-      renderAuditRatioBar({ total: total, approval: approval, action: action, observe: observeCnt }, true);
+      if (approval !== null && action !== null) {
+        var observeCnt = typeof kpis.observe === "number" ? kpis.observe : Math.max(0, total - approval - action);
+        renderAuditRatioBar({ total: total, approval: approval, action: action, observe: observeCnt }, true);
+      } else {
+        renderAuditRatioBar(null, false);
+      }
     }
 
     var knownLiveAuditAgents = {};
@@ -421,13 +427,10 @@
       var url = "/api/v4/evidence/audit?" + params.join("&");
       if (!opts.fromPulse) setPanelBusy("audit", true);
       liveFetchJson(url, opts.append ? "audit-append" : "audit").then(function (res) {
+        if (mySeq !== auditFetchSeq) return;
         setPanelBusy("audit", false);
-        if (res && res.aborted) {
-          auditLiveMeta.loading = false;
-          return;
-        }
-        if (mySeq !== auditFetchSeq || !isEvidenceLiveMode()) return;
         auditLiveMeta.loading = false;
+        if ((res && res.aborted) || !isEvidenceLiveMode()) return;
         var moreBtn = document.getElementById("evAuditLoadMore");
         if (moreBtn) moreBtn.textContent = "이전 기록 25건 더 보기";
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
@@ -515,7 +518,13 @@
         moreBtn.hidden = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
         moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
       }
+      var auditTableEl = document.getElementById("evAuditTable");
+      var tableWrapEl = (fromPulse && auditTableEl && auditTableEl.closest) ? auditTableEl.closest(".aud-table-wrap") : null;
+      var savedScrollTop = tableWrapEl ? tableWrapEl.scrollTop : 0;
       renderAuditList();
+      if (tableWrapEl && savedScrollTop > 0) {
+        tableWrapEl.scrollTop = savedScrollTop;
+      }
       if (append && appendedSeqs.length > 0) {
         showToast("이전 감사 기록 " + appendedSeqs.length + "건을 추가로 불러왔습니다.");
         appendedSeqs.slice(0, 6).forEach(function (sq) {
@@ -959,14 +968,11 @@
 
       var elTotal = document.getElementById("evBeStatTotal");
       var elInj = document.getElementById("evBeStatInj");
-      var elMask = document.getElementById("evBeStatMask");
       var elHold = document.getElementById("evBeStatHold");
       if (elTotal) elTotal.textContent = fmtNum(totalNum) + "건";
       setPillDrawerAttrs("evBeStatTotal", "격리 브라우저 수집 보관소 (실측)", "보관 아티팩트|" + fmtNum(totalNum) + "건;원문 노출|차단(안전 경계)", "조회 원천|웹 수집 보관소");
       if (elInj) elInj.textContent = fmtNum(injNum) + "건";
       setPillDrawerAttrs("evBeStatInj", "신뢰 경계 보호 (실측)", "인젝션 차단|" + fmtNum(injNum) + "건;자동 권한 부여|불가", "조회 원천|웹 수집 보관소");
-      if (elMask) elMask.textContent = totalNum > 0 ? "100% (원문 차단)" : "— (수집 아티팩트 없음)";
-      setPillDrawerAttrs("evBeStatMask", "정제 파이프라인 (실측)", "원문 차단 정책|활성;측정 대상|" + fmtNum(totalNum) + "건", "");
       if (elHold) elHold.textContent = fmtNum(holdNum) + "건";
       setPillDrawerAttrs("evBeStatHold", "법적 보류 보관 정책 (실측)", "자동 삭제 중지|" + fmtNum(holdNum) + "건;해제 권한|감사 책임자 승인 필요", "조회 원천|웹 수집 보관소");
 
@@ -1038,6 +1044,44 @@
         var summaryTxt = (!c.summary || /^Operational posture notification delivered$/i.test(String(c.summary).trim()))
           ? "운영 상태 알림이 정상 전달되었습니다."
           : c.summary;
+        var mapTurn = function (t) {
+          var role = (t && (t.role === "operator" || t.role === "user")) ? "operator" : "assistant";
+          return {
+            role: role,
+            author: (t && t.author) || (role === "operator" ? "운영자" : "Bragi"),
+            icon: safeAssetSrc((t && t.icon) || (role === "operator" ? "/agent-icons/odin.svg" : "/agent-icons/bragi.svg")),
+            time: (t && t.time) ? hzLocalClock(t.time) : shortTime,
+            text: (t && (t.text || t.content)) || summaryTxt
+          };
+        };
+        var mappedTurns = (Array.isArray(c.turns) && c.turns.length > 0)
+          ? c.turns.map(mapTurn)
+          : [
+              {
+                role: "assistant",
+                author: "Bragi",
+                icon: "/agent-icons/bragi.svg",
+                time: shortTime,
+                text: summaryTxt + " (" + (c.channel_label || "웹 콘솔") + " · " + (c.status_ko || "전달 완료") + ")"
+              }
+            ];
+        var mappedBefore = Array.isArray(c.before) ? c.before.map(mapTurn) : [];
+        var mappedAfter = Array.isArray(c.after) ? c.after.map(mapTurn) : [];
+        var mappedRefs = (Array.isArray(c.refs) && c.refs.length > 0)
+          ? c.refs.map(String)
+          : [
+              "채널: " + (c.channel_label || c.channel_kind || "웹 콘솔"),
+              "전달 ID: " + (c.delivery_id || cid)
+            ];
+        var mappedIncident = (c.incident && typeof c.incident === "object")
+          ? c.incident
+          : {
+              isIncident: false,
+              id: c.delivery_id || cid,
+              title: "채널 전달 상태: " + (c.status_ko || hzMode(c.state) || "전달 완료") + " (시도 " + (c.attempt_count || 1) + "회)",
+              status: c.status_ko || "전달 완료",
+              tone: c.state === "failed" ? "sec" : "live"
+            };
         return {
           id: cid,
           distinctChip: "전달 #" + (idx + 1),
@@ -1047,30 +1091,13 @@
           shortTime: shortTime,
           tone: c.state === "failed" ? "sec" : "live",
           status: c.status_ko || hzMode(c.state) || "전달 완료",
-          roles: Array.isArray(c.roles) && c.roles.length ? c.roles : ["assistant"],
-          corr: c.delivery_id || cid,
-          incident: {
-            isIncident: false,
-            id: c.delivery_id || cid,
-            title: "채널 전달 상태: " + (c.status_ko || hzMode(c.state) || "전달 완료") + " (시도 " + (c.attempt_count || 1) + "회)",
-            status: c.status_ko || "전달 완료",
-            tone: c.state === "failed" ? "sec" : "live"
-          },
-          refs: [
-            "채널: " + (c.channel_label || c.channel_kind || "웹 콘솔"),
-            "전달 ID: " + (c.delivery_id || cid)
-          ],
-          before: [],
-          turns: [
-            {
-              role: "assistant",
-              author: "Bragi",
-              icon: "/agent-icons/bragi.svg",
-              time: shortTime,
-              text: summaryTxt + " (" + (c.channel_label || "웹 콘솔") + " · " + (c.status_ko || "전달 완료") + ")"
-            }
-          ],
-          after: []
+          roles: Array.isArray(c.roles) && c.roles.length ? c.roles : mappedTurns.map(function (t) { return t.role; }),
+          corr: c.correlation_id || c.delivery_id || cid,
+          incident: mappedIncident,
+          refs: mappedRefs,
+          before: mappedBefore,
+          turns: mappedTurns,
+          after: mappedAfter
         };
       });
       liveHydrationFlags.conv = true;

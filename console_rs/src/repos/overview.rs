@@ -1019,7 +1019,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         let q_exact = pg_quote_literal(sub_clean);
         let q_like = quote_like_contains(sub_clean);
         format!(
-            "WHERE (COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
+            "WHERE (COALESCE(properties->>'subscription_id', '') = {q_exact} \
+             OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
              OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
              OR id ILIKE {q_like} ESCAPE '\\')"
         )
@@ -1934,6 +1935,42 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "reason": "no_measured_forecast_series"
     });
 
+    let az_subs_res = db
+        .query_single_readonly(
+            "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), split_part(id, '/', 3)) AS sub_key, \
+             count(*) \
+             FROM ontology_resource WHERE object_type = 'Resource' \
+             GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
+        )
+        .await;
+    let subscriptions: Vec<Value> = az_subs_res
+        .ok()
+        .map(|res| {
+            res.rows
+                .iter()
+                .filter_map(|row| {
+                    let raw = cell_str(row, 0);
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    let cnt = cell_i64(row, 1).unwrap_or(0);
+                    let prefix: String = trimmed.chars().take(8).collect();
+                    let masked = if trimmed.len() > 10 {
+                        format!("sub-{prefix}…")
+                    } else {
+                        trimmed.to_string()
+                    };
+                    Some(json!({
+                        "id": trimmed,
+                        "label": format!("{masked} ({cnt}개 리소스)"),
+                        "resource_count": cnt
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut scope_options: Vec<Value> = Vec::new();
     if let Ok(sres) = subs_res {
         for row in &sres.rows {
@@ -2099,11 +2136,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "time_buckets": time_buckets,
         "scatter_points": scatter_points,
         "live_pulses": live_pulses,
-        "live_pulses": live_pulses,
         "timeline_meta": timeline_meta,
         "forecast": forecast,
         "domain_breakdown": domain_breakdown,
         "recent_observations": recent_observations,
+        "subscriptions": subscriptions,
         "scope_options": scope_options
     });
 

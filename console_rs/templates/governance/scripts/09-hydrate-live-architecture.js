@@ -172,10 +172,10 @@
                 b.classList.toggle("is-active", on);
                 b.setAttribute("aria-pressed", String(on));
               });
-              const live = window.fdaiV4Live;
-              if (!tid || !live || typeof live.fetchJson !== "function") return;
-              const resp = await live.fetchJson(`/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
-              if (!isGovernanceLiveMode()) return;
+              if (!tid) return;
+              const seq = ++blastTargetSeq;
+              const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
+              if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
               if (resp && resp.ok && resp.data && resp.data.data) {
                 hydrateLiveBlastRadius(resp.data.data);
               }
@@ -380,7 +380,7 @@
           bindDelegatedTableRowClicks(tbody);
         } else {
           const tr = mkEl("tr", { "data-blast-hop": "1" });
-          const hasFilter = Boolean(qVal || hopFilter !== "all");
+          const hasFilter = Boolean(qVal || hopSub !== "all");
           tr.appendChild(mkFilterEmptyTd(
             5,
             hasFilter
@@ -1037,15 +1037,53 @@
       let totalChunks = 0;
       const colCounts = { all: list.length, "sre-runbooks": 0, "arch-guides": 0, handover: 0 };
       const mapped = list.map((d, idx) => {
-        const chunks = Number(d.chunk_count || 1);
+        const isUser = d.origin === "user";
+        const chunks = Number(d.chunk_count || (Array.isArray(d.chunks) ? d.chunks.length : 1) || 1);
         totalChunks += chunks;
         const col = String(d.collection || "sre-runbooks");
         if (Object.prototype.hasOwnProperty.call(colCounts, col)) colCounts[col] += 1;
+        if (isUser) {
+          const isActive = d.active !== false;
+          const curVer = Number(d.current_version || 1);
+          const dist = d.distillation || { entities: [], causal_edges: [], entity_count: 0, causal_edge_count: 0 };
+          const refs = Array.isArray(d.ontology_refs) ? d.ontology_refs : [];
+          return {
+            id: String(d.doc_id || d.id || `udoc-${idx}`),
+            origin: "user",
+            editable: true,
+            active: isActive,
+            currentVersion: curVer,
+            versions: Array.isArray(d.versions) ? d.versions : [],
+            blocks: Array.isArray(d.blocks) ? d.blocks : [],
+            markdown: String(d.markdown || ""),
+            distillation: dist,
+            originalFilename: String(d.original_filename || ""),
+            sourceFormat: String(d.source_format || "blocks"),
+            name: String(d.title || `document-${idx}`),
+            version: `v${curVer} · ${String(d.source_format || "blocks").toUpperCase()}`,
+            collection: col,
+            chunksCount: chunks,
+            cites24h: null,
+            scanLabel: d.document_kind === "upload" ? "업로드 추출 · ClamAV 통과" : "운영자 작성 · 증류 완료",
+            status: isActive ? "활성" : "비활성",
+            tone: isActive ? "live" : "neutral",
+            hash: d.content_hash ? `sha256:${String(d.content_hash).slice(0, 16)}` : "",
+            extract: `블록/Markdown 증류 (${chunks}청크 · 인과 ${dist.causal_edge_count || 0}건)`,
+            onto: refs.length ? refs : ["운영 문서"],
+            rawOnto: refs,
+            chunks: Array.isArray(d.chunks) && d.chunks.length
+              ? d.chunks
+              : [{ loc: `v${curVer} 본문`, text: String(d.excerpt || d.markdown || "").slice(0, 480) }]
+          };
+        }
         const rtypeRaw = String(d.resource_type || "azure-resource");
         const ruleRaw = String(d.rule_id || "");
         const kindKo = d.document_kind === "rule" ? "운영 규칙" : String(d.document_kind || "문서");
         return {
           id: String(d.id || `pg-doc-${idx}`),
+          origin: "catalog",
+          editable: false,
+          active: true,
           name: hInlineMachineText(d.title || hRuleKey(ruleRaw) || `document-${idx}`),
           version: `${kindKo} · ${hCategory(d.category)}`,
           collection: col,
@@ -1068,11 +1106,16 @@
       });
       DOCS.length = 0;
       mapped.forEach((d) => DOCS.push(d));
-      selectedDocId = DOCS.length ? DOCS[0].id : "";
+      if (!DOCS.some((d) => d.id === selectedDocId)) {
+        selectedDocId = DOCS.length ? DOCS[0].id : "";
+      }
 
-      setPanelStatPillMeta("documents", 0, `${totalDocs.toLocaleString("ko-KR")}건`, "도메인: governance · PostgreSQL 카탈로그 실측", `항목|보관 문서;현재 값|${totalDocs.toLocaleString("ko-KR")}건`, "PostgreSQL catalog_search_generation_document에서 실측된 문서 수입니다.");
+      const distSummary = payload.distilled_ontology_summary || {};
+      const activeEdges = distSummary.active_causal_edge_count;
+      const activeEnts = distSummary.active_entity_count;
+      setPanelStatPillMeta("documents", 0, `${totalDocs.toLocaleString("ko-KR")}건`, "도메인: governance · PostgreSQL 카탈로그 실측", `항목|보관 문서;현재 값|${totalDocs.toLocaleString("ko-KR")}건;사용자 문서|${Number(payload.user_documents_count || 0)}건`, "PostgreSQL 운영 문서 및 카탈로그 실측 합계입니다.");
       setPanelStatPillMeta("documents", 1, `${totalChunks.toLocaleString("ko-KR")}개`, "도메인: governance · 색인 청크 합계", `항목|근거 청크;현재 값|${totalChunks.toLocaleString("ko-KR")}개`, "실측 로드된 문서의 색인 청크 합계입니다.");
-      setPanelStatPillMeta("documents", 2, "미측정", "도메인: governance · 24h 인용 집계 미수집", "항목|24h 답변 인용;현재 값|미측정;규칙|미수집 시 0 대체 금지", "최근 24시간 문서 인용 횟수는 별도 수집 전까지 미측정으로 표시합니다.");
+      setPanelStatPillMeta("documents", 2, activeEdges != null ? `${Number(activeEdges).toLocaleString("ko-KR")}건` : "미측정", "도메인: governance · 활성 문서 인과 증류", `항목|증류 인과 엣지;현재 값|${activeEdges != null ? `${activeEdges}건` : "미측정"};증류 엔티티|${activeEnts != null ? `${activeEnts}개` : "미측정"}`, "활성 운영 문서에서 증류된 온톨로지 인과 관계 수입니다(실행 권한 없음).");
       setPanelStatPillMeta("documents", 3, "미측정", "도메인: governance · 악성코드 격리 집계 미수집", "항목|격리된 파일;현재 값|미측정;규칙|미수집 시 0 대체 금지", "업로드 파일 ClamAV 격리 카운터는 별도 수집 전까지 미측정으로 표시합니다.");
 
       document.querySelectorAll("#govDocWorkbench [data-doc-col]").forEach((btn) => {

@@ -54,7 +54,17 @@
 
       if (opts && opts.skipRebuild) {
         if (data.detail && typeof data.detail === "object") {
-          applyTwinDetail(mapLiveTwinReview(data.detail, 0));
+          const mappedDetail = mapLiveTwinReview(data.detail, 0);
+          const targetKey = activeTwinPrKey
+            || Object.keys(activeTwinPrMap).find((k) =>
+              k === mappedDetail.reviewKey || activeTwinPrMap[k]?.reviewKey === mappedDetail.reviewKey
+            );
+          if (targetKey && activeTwinPrMap[targetKey]) {
+            activeTwinPrMap[targetKey] = { ...activeTwinPrMap[targetKey], ...mappedDetail };
+            applyTwinDetail(activeTwinPrMap[targetKey]);
+          } else {
+            applyTwinDetail(mappedDetail);
+          }
         }
         return;
       }
@@ -161,10 +171,10 @@
             : "예측 정확도 검증 곡선 (실측)"
         );
         const calBadge = document.getElementById("slForecastCalBadge");
-        const comp = typeof data.summary.avg_completeness_pct === "number"
+        const comp = Number.isFinite(data.summary.avg_completeness_pct)
           ? `${data.summary.avg_completeness_pct.toFixed(1)}%`
           : "미측정";
-        const badgeTone = typeof data.summary.avg_completeness_pct === "number" ? "tone-live" : "tone-neutral";
+        const badgeTone = Number.isFinite(data.summary.avg_completeness_pct) ? "tone-live" : "tone-neutral";
         setBadge(
           calBadge,
           badgeTone,
@@ -615,6 +625,10 @@
 
       const activePid = getActivePanelId();
       lastActivatedLabPanel = activePid;
+      hideChaosConfirm();
+      chaosVerifiedScenario = null;
+      setChaosStepProgress(0);
+      activeForecastItemId = null;
       if (mode === "sample") {
         stopChaosTimer("대기 (300초 상한)");
         syncStreamingIndicators(false);

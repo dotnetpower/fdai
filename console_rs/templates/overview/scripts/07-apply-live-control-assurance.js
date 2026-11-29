@@ -956,8 +956,8 @@
         const outMetrics = sec.querySelectorAll('[data-cost-pane="outcomes"] .ov-fin-metric strong');
         if (outMetrics.length >= 4) {
           outMetrics[0].textContent = collectorUp ? `${fmtNum(sum.completed_runs)}건` : "미수집";
-          outMetrics[1].textContent = collectorUp ? `${fmtNum(sum.slo_regressions)}` : "미측정";
-          outMetrics[2].textContent = collectorUp ? `${fmtNum(sum.rollbacks)}` : "미측정";
+          outMetrics[1].textContent = collectorUp && typeof sum.slo_regressions === "number" ? `${fmtNum(sum.slo_regressions)}` : "미측정";
+          outMetrics[2].textContent = collectorUp && typeof sum.rollbacks === "number" ? `${fmtNum(sum.rollbacks)}` : "미측정";
           outMetrics[3].textContent = `${fmtNum(sum.disabled_runs)}회 비활성 실행`;
         }
         applyDeepLinkSelection("cost-governance", { fromHydration: true });

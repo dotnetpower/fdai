@@ -411,18 +411,24 @@
     "무결성 경고": "Integrity Warning",
     "기록됨": "Recorded",
     "1. 감지·관측": "1. Detect & Observe",
+    "감지·관측": "Detect & Observe",
     "2. 정책·위험 평가": "2. Policy & Risk Eval",
+    "정책·위험 평가": "Policy & Risk Eval",
     "미수행": "Not Run",
     "3. 담당자 승인": "3. Steward Approval",
+    "담당자 승인": "Steward Approval",
     "승인 차단": "Approval Blocked",
     "승인 완료": "Approved",
     "미요청": "Not Requested",
     "4. 안전 실행": "4. Safe Execution",
+    "안전 실행": "Safe Execution",
     "실행 기록됨": "Execution Recorded",
     "미실행": "Not Executed",
     "5. 독립 효과 검증": "5. Independent Verification",
+    "독립 효과 검증": "Independent Verification",
     "검증 대기": "Awaiting Verification",
     "6. 운영 이력 봉인": "6. Ledger Sealing",
+    "운영 이력 봉인": "Ledger Sealing",
     "운영 이벤트": "Operational Event",
     "운영 기록": "Operational Record",
     "기록 완료": "Recorded",
@@ -1254,6 +1260,13 @@
     "만료 임박 (3일 후 자동 파기 예정)": "Expiring Soon (Auto-purge in 3 days)"
   };
 
+  var EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function fmtKoMonthDay(mo, day, time) {
+    var mIdx = Number(mo) - 1;
+    var mName = EN_MONTHS[mIdx] || ("M" + mo);
+    return mName + " " + Number(day) + (time ? (" " + time) : "");
+  }
+
   /* Dynamic pattern rules: never hardcode individual counts/IDs/variables */
   var RULES = [
     /* Subscriptions & Scopes */
@@ -1498,6 +1511,9 @@
     [/^이전 기록 (\d[\d,]*)건 더 보기$/, function (_m, n) { return "Load " + n + " Older Records"; }],
     [/^초기화 \((\d[\d,]*)건\)$/, function (_m, n) { return "Reset (" + n + ")"; }],
     [/^초기화 \((\d[\d,]*)\)$/, function (_m, n) { return "Reset (" + n + ")"; }],
+    [/^원장 기록 #(\d+) → #(\d+) 무결성 경고 · 체인 결손 점검 필요$/, function (_m, a, b) { return "Ledger #" + a + " → #" + b + " Integrity Alert · Check hash-chain gap"; }],
+    [/^원장 기록 #(\d+) → #(\d+) 체인 연결 일치 · 결손\(Gap\) 0건$/, function (_m, a, b) { return "Ledger #" + a + " → #" + b + " Chain Verified · 0 Gaps"; }],
+    [/^원장 기록 #(\d+) \(최초 기록\) · 결손\(Gap\) 0건$/, function (_m, n) { return "Ledger #" + n + " (Genesis Record) · 0 Gaps"; }],
     [/^원장 기록 #(\d+) 무결성 경고 · 체인 결손 점검 필요$/, function (_m, n) { return "Ledger #" + n + " Integrity Alert · Check hash-chain gap"; }],
     [/^원장 기록 #(\d+) 체인 연결 일치 · 결손\(Gap\) 0건$/, function (_m, n) { return "Ledger #" + n + " Chain Verified · 0 Gaps"; }],
     [/^원본 JSONB 원장 레코드 \(#(\d+)\)$/, function (_m, n) { return "Raw JSONB Ledger Record (#" + n + ")"; }],
@@ -1544,9 +1560,12 @@
 
     /* Trace & RCA Dynamic */
     [/^(\d[\d,]*)개 단계$/, function (_m, n) { return n + " spans"; }],
-    [/^(\d[\d,]*)개 사건 \((\d[\d,]*)단계\)$/, function (_m, a, b) { return a + " events (" + b + " spans)"; }],
-    [/^(.+) · 실행 추적 워터폴 \((\d[\d,]*)개 단계 · (.+)\)$/, function (_m, id, n, dur) {
-      return id + " · Execution Waterfall (" + n + " spans · " + subTr(dur) + ")";
+    [/^(\d[\d,]*)개 사건 \((\d[\d,]*)(?:단계|\s*steps?)\)$/, function (_m, a, b) { return a + " events (" + b + " spans)"; }],
+    [/^총 (\d[\d,]*)단계 · 소요 (.+) · 현재 단계 상태: (.+): 단계를 누르면 근거가 연동됩니다\.$/, function (_m, n, dur, st) {
+      return "Total " + n + " spans · Duration " + subTr(dur) + " · Current stage: " + subTr(st) + " — click any span to sync evidence.";
+    }],
+    [/^(.+) · (?:실행 추적 워터폴|Execution Waterfall) \((\d[\d,]*)(?:개 단계|\s*spans?) · (.+)\)$/, function (_m, id, n, dur) {
+      return subTr(id) + " · Execution Waterfall (" + n + " spans · " + subTr(dur) + ")";
     }],
     [/^실시간 연결 · (.+)$/, function (_m, rest) { return "Live Connected · " + subTr(rest); }],
     [/^기록 무결성: (.+)$/, function (_m, rest) { return "Record Integrity: " + subTr(rest); }],
@@ -1665,7 +1684,13 @@
       return "Current incident status is '" + subTr(st) + "'; held without guessing due to an unproven direct causal path.";
     }],
     [/^(.+)에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다\.$/, function (_m, ts) {
-      return "State transition concurrently observed at " + ts + ", excluded because no direct causal path to this incident was proven.";
+      return "State transition concurrently observed at " + subTr(ts) + ", excluded because no direct causal path to this incident was proven.";
+    }],
+    [/^State transition concurrently observed at (\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?, excluded because no direct causal path to this incident was proven\.$/, function (_m, mo, d, tm) {
+      return "State transition concurrently observed at " + fmtKoMonthDay(mo, d, tm) + ", excluded because no direct causal path to this incident was proven.";
+    }],
+    [/^(\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?$/, function (_m, mo, d, tm) {
+      return fmtKoMonthDay(mo, d, tm);
     }],
     [/^(.+) 상태가 (.+)로 변경되었습니다\. \((.+)\)$/, function (_m, target, to, meta) {
       return target + " state transitioned to " + to + ". (" + subTr(meta) + ")";
@@ -1722,11 +1747,17 @@
     [/^(\d[\d,]*)건$/, function (_m, n) { return n; }],
     [/^(\d[\d,]*)개$/, function (_m, n) { return n; }],
     [/^(\d[\d,]*)종$/, function (_m, n) { return n + " reports"; }],
-    [/^(\d+)시간 (\d+)분$/, function (_m, h, m) { return h + "h " + m + "m"; }],
-    [/^(\d+)시간$/, function (_m, h) { return h + "h"; }],
-    [/^(\d+(?:\.\d+)?)초$/, function (_m, s) { return s + "s"; }],
+    [/^(\+?)(\d+)시간 (\d+)분$/, function (_m, sgn, h, m) { return sgn + h + "h " + m + "m"; }],
+    [/^(\+?)(\d+)시간$/, function (_m, sgn, h) { return sgn + h + "h"; }],
+    [/^(\+?)(\d+)분 (\d+)초$/, function (_m, sgn, m, s) { return sgn + m + "m " + s + "s"; }],
+    [/^(\+?)(\d+)분$/, function (_m, sgn, m) { return sgn + m + "m"; }],
+    [/^(\+?)(\d+(?:\.\d+)?)초$/, function (_m, sgn, s) { return sgn + s + "s"; }],
     [/^< 1초$/, function () { return "< 1s"; }],
-    [/^\+(\d+(?:\.\d+)?)초$/, function (_m, s) { return "+" + s + "s"; }],
+
+    /* Numbered steps, status-prefixed lifecycle items, and leading middot items */
+    [/^([✓○●!•]\s*)(\d+)\.\s*(.+)$/, function (_m, sym, n, rest) { return sym + n + ". " + subTr(rest); }],
+    [/^(\d+)\.\s*(.+)$/, function (_m, n, rest) { return n + ". " + subTr(rest); }],
+    [/^·\s*(.+)$/, function (_m, rest) { return "· " + subTr(rest); }],
 
     /* Chat context prompt templates */
     [/^감사 기록 #(\d+) \((.+)\)의 발생 배경과 후속 확인 사항을 요약해 줘\.$/, function (_m, seq, meta) {

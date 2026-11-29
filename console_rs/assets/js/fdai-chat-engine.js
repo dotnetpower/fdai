@@ -82,7 +82,12 @@
     badgeEl.className = `cs-badge ${toneClass || "tone-neutral"}${streaming ? " fdai-live-streaming" : ""}`;
     const nodes = [];
     if (wantDot) nodes.push(el("span", { className: "cs-dot" }));
-    nodes.push(document.createTextNode(String(text ?? "")));
+    const rawText = String(text ?? "");
+    const displayText =
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(rawText)
+        : rawText;
+    nodes.push(document.createTextNode(displayText));
     badgeEl.replaceChildren(...nodes);
   }
 
@@ -2994,7 +2999,9 @@
     if (!container || !turn) return;
     const o = opts || {};
     const timeLabel = localClockShort(turn.recorded_at || Date.now());
-    container.appendChild(buildUserTurn(String(turn.user_message || ""), timeLabel, null, false));
+    container.appendChild(
+      buildUserTurn(String(turn.user_message || ""), timeLabel, turn.attachments || null, false)
+    );
 
     const steps = Array.isArray(turn.trajectory) ? turn.trajectory : [];
     const citations = Array.isArray(turn.citations) ? turn.citations : null;
@@ -3335,6 +3342,40 @@
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
 
+      const processFrame = (frame) => {
+        let evName = "message";
+        const dataLines = [];
+        for (const rawLine of frame.split(/\r?\n/)) {
+          if (rawLine.startsWith("event:")) evName = rawLine.slice(6).trim();
+          else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trimStart());
+        }
+        if (dataLines.length) {
+          try {
+            const parsedEv = JSON.parse(dataLines.join("\n"));
+            if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
+              const evLow = String(evName || "").toLowerCase();
+              const isChunk = evLow === "token" || evLow === "delta" || evLow === "chunk";
+              window.fdaiV4Live.recordSseSignal({
+                weight: isChunk ? 0.35 : 1.2,
+                count: 1,
+                isPing: true,
+                source: "/api/v4/chat/stream",
+                kind: evLow || "chat",
+              });
+            }
+            handleEvent(evName, parsedEv);
+          } catch (_e) {
+            // Ignore keepalive comments and malformed frames
+          }
+        }
+        if (serverError !== null && !pendingDonePayload) {
+          const failure = new Error("SSE error event");
+          failure.name = "StreamError";
+          failure.publicMessage = serverError;
+          throw failure;
+        }
+      };
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -3345,37 +3386,13 @@
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || "";
         for (const frame of frames) {
-          let evName = "message";
-          const dataLines = [];
-          for (const rawLine of frame.split(/\r?\n/)) {
-            if (rawLine.startsWith("event:")) evName = rawLine.slice(6).trim();
-            else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trimStart());
-          }
-          if (dataLines.length) {
-            try {
-              const parsedEv = JSON.parse(dataLines.join("\n"));
-              if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
-                const evLow = String(evName || "").toLowerCase();
-                const isChunk = evLow === "token" || evLow === "delta" || evLow === "chunk";
-                window.fdaiV4Live.recordSseSignal({
-                  weight: isChunk ? 0.35 : 1.2,
-                  count: 1,
-                  isPing: true,
-                  source: "/api/v4/chat/stream",
-                  kind: evLow || "chat",
-                });
-              }
-              handleEvent(evName, parsedEv);
-            } catch (_e) {
-              // Ignore keepalive comments and malformed frames
-            }
-          }
-          if (serverError !== null && !pendingDonePayload) {
-            const failure = new Error("SSE error event");
-            failure.name = "StreamError";
-            failure.publicMessage = serverError;
-            throw failure;
-          }
+          processFrame(frame);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const frame of buffer.split(/\r?\n\r?\n/)) {
+          if (frame.trim()) processFrame(frame);
         }
       }
       dropSkeleton();

@@ -43,12 +43,15 @@
       btn.addEventListener("click", () => {
         activeAksService = btn.getAttribute("data-aks-service") || "order-fulfillment";
         document.querySelectorAll("[data-aks-service]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        saveLabFilterState();
         if (isLabLiveMode()) {
+          hideChaosConfirm();
+          chaosVerifiedScenario = null;
           stopChaosTimer("대기 (300초 상한)");
           if (typeof LIVE_EMPTY_RENDERERS["aks-commerce"] === "function") {
             LIVE_EMPTY_RENDERERS["aks-commerce"](`실측 시나리오(${activeAksService}) 조회 중...`);
           }
-          probePanelApi("aks-commerce", `service_id=${encodeURIComponent(activeAksService)}`);
+          probePanelApi("aks-commerce", buildActiveLabQuery("aks-commerce"), { force: true });
         } else {
           invalidateChaosVerification("서비스 시나리오가 전환되었습니다. 1단계 [사전 검증]을 먼저 실행하세요.");
         }
@@ -354,6 +357,7 @@
       const rows = Array.from(document.querySelectorAll("#slTwinPrTable tbody tr[data-twin-pr]"));
       const matched = [];
       rows.forEach((tr) => {
+        delete tr.dataset.slCapped;
         const v = tr.getAttribute("data-twin-verdict") || "clear";
         const ok = (!q || `${tr.textContent || ""} ${tr.getAttribute("data-search-text") || ""}`.toLowerCase().includes(q))
           && (activeTwinVerdictFilter === "all" || v === activeTwinVerdictFilter);
@@ -415,7 +419,8 @@
       exportTableToCsv("slTwinPrTable", "assurance-twin", ev.currentTarget);
     });
 
-    document.getElementById("slTwinPrSelect")?.addEventListener("change", (ev) => selectTwinPr(ev.target.value, false));
+    document.getElementById("slTwinPrTable")?.addEventListener("sl:table-sorted", filterTwinRows);
+    document.getElementById("slTwinPrSelect")?.addEventListener("change", (ev) => selectTwinPr(ev.target.value, !isLabLiveMode()));
     document.getElementById("slTwinCopyLinkBtn")?.addEventListener("click", (ev) => {
       copyItemDeepLink("assurance-twin", activeTwinPrKey || Sel.get(), ev.currentTarget);
     });
@@ -993,6 +998,7 @@
       const rows = Array.from(document.querySelectorAll("#slConvTable tbody tr[data-conv-id]"));
       const matched = [];
       rows.forEach((tr) => {
+        delete tr.dataset.slCapped;
         const ok = (!q || (tr.textContent || "").toLowerCase().includes(q)) && (v === "all" || tr.getAttribute("data-conv-verdict") === v);
         tr.hidden = !ok;
         if (ok) matched.push(tr);
@@ -1013,6 +1019,7 @@
       if (empty) empty.hidden = rows.length === 0 || matched.length > 0;
       saveLabFilterState();
     }
+    document.getElementById("slConvTable")?.addEventListener("sl:table-sorted", filterConv);
     document.getElementById("slConvMoreBtn")?.addEventListener("click", () => {
       tableExpandedState.conv = !tableExpandedState.conv;
       filterConv();

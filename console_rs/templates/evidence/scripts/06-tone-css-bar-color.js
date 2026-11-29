@@ -264,8 +264,11 @@
     }
 
     function buildHighlightedHighlightNodes(txt) {
-      var s = String(txt || "");
-      var re = /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
+      var s = evTr(String(txt || ""));
+      var isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn();
+      var re = isEn
+        ? /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?%?)/g
+        : /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
       var out = [];
       var last = 0;
       var m;
@@ -1158,9 +1161,19 @@
       convState.severity = "";
       convState.showCtx = false;
       repState.q = "";
+      repState.scope = "all";
       repState.status = "";
       repState.severity = "";
       repState.actor = "";
+      traceState.id = "";
+      traceState.spanIdx = 0;
+      rcaState.nodeId = "";
+      rcaState.hideExcluded = false;
+      liveBridgeState.integrity = "not-measured";
+      liveBridgeState.integrityAlert = false;
+      lastAppliedDeepLinkKey = "";
+      deepLinkFallbackTried = {};
+      clearUrlSelectedItem();
       ["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].forEach(function (pid) {
         setPanelDeepLinkNotice(pid, null);
       });
@@ -1178,7 +1191,10 @@
       setVal("evConvMode", "terms");
       setVal("evConvRole", "all");
       setVal("evRepSearch", "");
+      setVal("evRepScope", "all");
       setVal("evTraceLookupInput", "");
+      var topSubEl = document.querySelector("[data-sub-filter]");
+      if (topSubEl) topSubEl.value = "all";
       setTraceLookupError("");
       lastAuditVerifiedAt = "";
     }
