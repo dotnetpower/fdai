@@ -245,6 +245,9 @@
     };
 
     function isGovEnglishLocale() {
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function") {
+        return Boolean(window.fdaiV4I18n.isEn());
+      }
       const prefLang = window.fdaiV4Prefs?.get?.()?.lang;
       if (prefLang === "en" || prefLang === "ko") return prefLang === "en";
       const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();

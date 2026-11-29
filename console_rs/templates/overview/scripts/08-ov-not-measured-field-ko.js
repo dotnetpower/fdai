@@ -389,7 +389,7 @@
           if (firstRule && isDataChange) ovShimmer.bg(firstRule, 1100);
         } else if (activeId === "control-assurance") {
           ovShimmer.pulse(sec.querySelector(".ov-banner"), 1150);
-          ovShimmer.border(sec.querySelector('section[aria-label*="성숙도"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="maturity"], section[aria-label*="성숙도"]'), 1100);
           const firstGuard = sec.querySelector(".ov-guard-list .ov-guard-row");
           if (firstGuard) ovShimmer.bg(firstGuard, 1050);
           const firstAside = sec.querySelector("aside .ov-inspector-card");
@@ -397,7 +397,7 @@
         } else if (activeId === "verticals") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.pulse(sec.querySelector(".ov-vertical-card.is-selected"), 1150);
-          ovShimmer.border(sec.querySelector('section[aria-label*="선택 영역"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="selected-vertical"], section[aria-label*="선택 영역"]'), 1100);
         } else if (activeId === "cost-governance") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.border(sec.querySelector('[data-cost-pane="overview"] .surface-card'), 1100);
@@ -406,7 +406,7 @@
         } else if (activeId === "llm-cost") {
           ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
           ovShimmer.pulse(document.getElementById("ovLlmTotalBadge"), 1100);
-          ovShimmer.border(sec.querySelector('section[aria-label*="토큰 추이"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"], section[aria-label*="토큰 추이"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
         }

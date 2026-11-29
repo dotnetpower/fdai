@@ -1063,5 +1063,31 @@
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
+    // Locale switch (ko <-> en) immediate dynamic re-render across all 6 panels
+    window.addEventListener("fdai:locale-change", () => {
+      renderAgentsPanel();
+      highlightOrgNode(orgState.selected);
+      renderOrgInspector(orgState.selected);
+      renderHandoverTable();
+      renderHandoverChecklist();
+      renderHoDirtyBar();
+      renderActivityPanel();
+      updateSkillFacetCounts();
+      renderSkillsPanel();
+      updateCapFacetCounts();
+      renderCapabilitiesPanel();
+      hydrateAgentNodeTooltips();
+      renderLivePopoverList();
+      syncAllFilterResetChips();
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (bd && !bd.hidden) {
+        const agName = bd.getAttribute("data-drawer-agent");
+        if (agName && AGENT_MAP[agName]) {
+          openSafeAgentDrawer(AGENT_MAP[agName], { skipFetch: true });
+        }
+      }
+      scheduleTipEnhance();
+    });
+
     syncAllFilterResetChips();
   })();

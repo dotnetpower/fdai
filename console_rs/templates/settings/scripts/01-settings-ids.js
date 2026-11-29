@@ -5,6 +5,49 @@
       "settings-general", "settings-environment", "settings-models", "settings-runtime",
       "settings-iam", "settings-integrations", "settings-diagnostics", "settings-memory"
     ]);
+    const PANEL_META_KO = {
+      "settings-general": {
+        title: "일반",
+        summary: "언어(한국어/영어), 타임존, 모션 축소, 테마 및 표시 환경설정"
+      },
+      "settings-environment": {
+        title: "실행 환경 · 수집기",
+        summary: "로컬·배포 실행 환경, 수집기 준비 상태 및 설치 버전 수명주기"
+      },
+      "settings-models": {
+        title: "AI 모델",
+        summary: "T0/T1/T2 라우팅 정책, 승인된 Azure OpenAI 카탈로그 및 기능별 모델 바인딩"
+      },
+      "settings-runtime": {
+        title: "운영 정책",
+        summary: "Shadow 불변식, 자율성·위험 한도, 고영향 변경 위험 확인 및 실행 가드레일"
+      },
+      "settings-iam": {
+        title: "사용자 · 권한",
+        summary: "승인자·실행자 분리 불변식, Owner/Operator/Viewer 권한 매트릭스, 담당자 배정 및 권한 요청 인박스"
+      },
+      "settings-integrations": {
+        title: "외부 연동",
+        summary: "A1 승인(Teams 양방향), A2/A4 알림(Slack·Webhook·Email), URL 마스킹/테스트 발송 및 이메일 미리보기"
+      },
+      "settings-diagnostics": {
+        title: "시스템 상태 진단",
+        summary: "조회 전용 실시간 진단: 핵심 6개 서비스 상태 표 및 주요 인프라 4종 연결 진단"
+      },
+      "settings-memory": {
+        title: "저장된 운영 메모",
+        summary: "범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력"
+      }
+    };
+    function getPanelMetaKo(pid, fallbackEl) {
+      if (pid && Object.prototype.hasOwnProperty.call(PANEL_META_KO, pid)) {
+        return PANEL_META_KO[pid];
+      }
+      return {
+        title: fallbackEl?.getAttribute("data-panel-title") || "설정",
+        summary: fallbackEl?.getAttribute("data-panel-summary") || ""
+      };
+    }
     const LAB_IDS = new Set([
       "labs", "aks-commerce", "assurance-twin", "forecast-learning",
       "conversation-assurance", "context-selection-comparisons"
@@ -28,15 +71,16 @@
         const lang = pre.getAttribute("data-settings-code-lang")
           || pre.getAttribute("data-code-lang")
           || (isTfPreview ? "hcl" : (isEmailPreview ? "email" : ""));
-        const title = pre.getAttribute("data-settings-code-title")
+        const rawTitle = pre.getAttribute("data-settings-code-title")
           || pre.getAttribute("data-code-title")
           || (isTfPreview ? "terraform.tfvars" : (isEmailPreview ? "알림 이메일 · 일반텍스트" : ""));
-        const block = api.createBlock(source, lang, { title, copyable: true });
+        const displayTitle = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(rawTitle) : rawTitle;
+        const block = api.createBlock(source, lang, { title: displayTitle, copyable: true });
         const nextPre = block.querySelector("pre");
         if (nextPre) {
           if (pre.id) nextPre.id = pre.id;
           if (lang) nextPre.setAttribute("data-settings-code-lang", lang);
-          if (title) nextPre.setAttribute("data-settings-code-title", title);
+          if (rawTitle) nextPre.setAttribute("data-settings-code-title", rawTitle);
           nextPre.dataset.hlDone = "1";
         }
         if (isTfPreview) {
@@ -52,7 +96,10 @@
       const json = document.getElementById("slRuntimeJson");
       const preview = document.getElementById("slRuntimeJsonPreview");
       if (json && preview && (scope === document || scope.contains(preview))) {
-        const rBlock = api.createBlock(json.value, "json", { title: "읽기 전용 정책 미리보기", copyable: true });
+        const previewTitle = window.fdaiV4I18n?.t
+          ? window.fdaiV4I18n.t("읽기 전용 정책 미리보기")
+          : "읽기 전용 정책 미리보기";
+        const rBlock = api.createBlock(json.value, "json", { title: previewTitle, copyable: true });
         const rPre = rBlock.querySelector("pre");
         if (rPre) rPre.dataset.hlDone = "1";
         preview.replaceChildren(rBlock);
@@ -258,7 +305,7 @@
         el.setAttribute("aria-live", "polite");
         document.body.appendChild(el);
       }
-      el.textContent = msg;
+      el.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
       el.hidden = false;
       if (toastTimer) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
@@ -658,7 +705,9 @@
     function syncSettingsChatContext(drawerOpts) {
       const pid = getActivePanelId();
       const activePanel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
-      const panelTitle = activePanel?.getAttribute("data-panel-title") || "설정";
+      const metaKo = getPanelMetaKo(pid, activePanel);
+      const panelTitle = metaKo.title;
+      const baseSum = metaKo.summary;
       const modeLabel = isLiveMode() ? "실측 모드" : "Sample 모드";
       const writeState = (isLiveMode() && dbWritesAllowed === false) ? "읽기 전용" : "편집 가능";
       const selectedTitle = drawerOpts?.title || "";
@@ -673,10 +722,7 @@
       };
       window.fdaiSettingsChatContext = ctx;
       if (activePanel) {
-        if (!activePanel.hasAttribute("data-base-panel-summary")) {
-          activePanel.setAttribute("data-base-panel-summary", activePanel.getAttribute("data-panel-summary") || "");
-        }
-        const baseSum = activePanel.getAttribute("data-base-panel-summary") || "";
+        activePanel.setAttribute("data-base-panel-summary", baseSum);
         const extra = selectedTitle
           ? ` · 선택 항목: ${selectedTitle} (${modeLabel} · ${writeState})`
           : ` · ${modeLabel} · ${writeState}`;
@@ -691,7 +737,7 @@
       if (inspSum) {
         inspSum.textContent = selectedTitle
           ? `${panelTitle} > ${selectedTitle}: ${drawerOpts?.body || "선택한 설정 항목의 영향과 안전 기준을 질문할 수 있습니다."}`
-          : `${panelTitle} 컨텍스트 요약: ${activePanel?.getAttribute("data-base-panel-summary") || ""} (${modeLabel} · ${writeState})`;
+          : `${panelTitle} 컨텍스트 요약: ${baseSum} (${modeLabel} · ${writeState})`;
       }
     }
 

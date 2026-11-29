@@ -6,7 +6,10 @@
       const el = document.getElementById("opsToast");
       const txt = document.getElementById("opsToastMsg");
       if (!el || !txt) return;
-      txt.textContent = msg;
+      const text = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()
+        ? window.fdaiV4I18n.translate(msg)
+        : String(msg ?? "");
+      txt.textContent = text;
       el.hidden = false;
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);

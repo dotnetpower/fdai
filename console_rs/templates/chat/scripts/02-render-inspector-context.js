@@ -279,14 +279,16 @@
 
     function syncActiveFilterBar() {
       if (!activeFilterBarEl || !activeFilterTextEl) return;
-      const filterNames = { all: "전체", user: "내 대화", incidents: "인시던트", governance: "거버넌스" };
+      const filterNames = chatIsEn()
+        ? { all: "All", user: "My chats", incidents: "Incidents", governance: "Governance" }
+        : { all: "전체", user: "내 대화", incidents: "인시던트", governance: "거버넌스" };
       const parts = [];
       if (state.activeFilter && state.activeFilter !== "all") {
-        parts.push("분류: " + (filterNames[state.activeFilter] || state.activeFilter));
+        parts.push(chatT("분류: ", "Category: ") + (filterNames[state.activeFilter] || state.activeFilter));
       }
       if (state.searchQuery) {
         const qShort = state.searchQuery.length > 14 ? state.searchQuery.slice(0, 14) + "…" : state.searchQuery;
-        parts.push("검색: \"" + qShort + "\"");
+        parts.push(chatT("검색: \"", "Search: \"") + qShort + "\"");
       }
       if (!parts.length) {
         activeFilterBarEl.hidden = true;
@@ -490,8 +492,10 @@
       const timeLabel = live
         ? (rawTs ? formatKstTime(rawTs) : (s.subtitle || s.display_subtitle || "실측 기록"))
         : (s.sub || "Sample");
-      const turnText = s.turn_count ? " · " + s.turn_count + "턴" : "";
-      meta.textContent = (pinned ? "고정 · " : "") + timeLabel + turnText;
+      const turnText = s.turn_count
+        ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " turn" : " turns") : " · " + s.turn_count + "턴")
+        : "";
+      meta.textContent = (pinned ? chatT("고정 · ", "Pinned · ") : "") + timeLabel + turnText;
       btn.appendChild(meta);
       row.appendChild(btn);
 
@@ -501,8 +505,8 @@
         pinBtn.setAttribute("data-session-action", "pin");
         pinBtn.setAttribute("data-session-id", id);
         pinBtn.setAttribute("aria-pressed", String(pinned));
-        pinBtn.title = pinned ? "상단 고정 해제" : "상단에 고정";
-        pinBtn.setAttribute("aria-label", titleText + (pinned ? " 고정 해제" : " 상단 고정"));
+        pinBtn.title = pinned ? chatT("상단 고정 해제", "Unpin from top") : chatT("상단에 고정", "Pin to top");
+        pinBtn.setAttribute("aria-label", pinned ? chatT(titleText + " 고정 해제", "Unpin " + titleText) : chatT(titleText + " 상단 고정", "Pin " + titleText + " to top"));
         row.appendChild(pinBtn);
       }
 
@@ -511,8 +515,8 @@
         delBtn.type = "button";
         delBtn.setAttribute("data-session-action", "delete");
         delBtn.setAttribute("data-session-id", id);
-        delBtn.title = "대화 삭제 (5초 내 실행 취소 가능)";
-        delBtn.setAttribute("aria-label", titleText + " 대화 삭제");
+        delBtn.title = chatT("대화 삭제 (5초 내 실행 취소 가능)", "Delete chat (undo within 5s)");
+        delBtn.setAttribute("aria-label", chatT(titleText + " 대화 삭제", "Delete chat " + titleText));
         row.appendChild(delBtn);
       }
 
@@ -870,7 +874,8 @@
       sendBtnEl.disabled = trimmedLen === 0 || overLimit;
       if (charCounterEl) {
         if (totalLen >= 300) {
-          charCounterEl.textContent = totalLen.toLocaleString("ko-KR") + " / " + MAX_PROMPT_CHARS.toLocaleString("ko-KR") + "자";
+          const loc = chatNumberLocale();
+          charCounterEl.textContent = totalLen.toLocaleString(loc) + " / " + MAX_PROMPT_CHARS.toLocaleString(loc) + (chatIsEn() ? " chars" : "자");
           charCounterEl.classList.toggle("is-warn", totalLen >= 3600 && !overLimit);
           charCounterEl.classList.toggle("is-over", overLimit);
           charCounterEl.hidden = false;
@@ -972,7 +977,8 @@
       const opts = submitOpts || {};
       if (!text) return;
       if (text.length > MAX_PROMPT_CHARS) {
-        showMicroToast("질문은 최대 " + MAX_PROMPT_CHARS.toLocaleString("ko-KR") + "자까지 입력할 수 있습니다");
+        const maxStr = MAX_PROMPT_CHARS.toLocaleString(chatNumberLocale());
+        showMicroToast(chatT("질문은 최대 " + maxStr + "자까지 입력할 수 있습니다", "Questions can be up to " + maxStr + " characters."));
         return;
       }
 
@@ -1045,7 +1051,7 @@
       if (stopBtnEl) stopBtnEl.hidden = false;
       if (busyModeEl) busyModeEl.hidden = false;
       if (welcomeHeroEl) welcomeHeroEl.hidden = true;
-      if (stageTitleEl && (stageTitleEl.textContent === "새 운영 대화" || !stageTitleEl.textContent)) {
+      if (stageTitleEl && (stageTitleEl.textContent === "새 운영 대화" || stageTitleEl.textContent === "New operations chat" || !stageTitleEl.textContent)) {
         stageTitleEl.textContent = text.length > 34 ? text.slice(0, 34) + "…" : text;
       }
 

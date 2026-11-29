@@ -293,7 +293,11 @@
   const savedSubOptions = new WeakMap();
 
   async function hydrateGlobalSubscriptionSelects() {
-    const selects = Array.from(document.querySelectorAll('select[aria-label="Azure 구독 필터"]'));
+    const selects = Array.from(
+      document.querySelectorAll(
+        'select[aria-label="Azure 구독 필터"], select[aria-label="Azure Subscription Filter"], select[data-scope-select="subscription"]'
+      )
+    );
     if (!selects.length) return;
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
@@ -920,7 +924,9 @@
   function ensureGlobalPulsePill() {
     let pill = document.getElementById("fdaiGlobalLivePulse");
     if (pill) return pill;
-    const modeGroup = document.querySelector('[role="group"][aria-label="데이터 모드"]');
+    const modeGroup =
+      document.querySelector('[role="group"][aria-label="데이터 모드"], [role="group"][aria-label="Data mode"]') ||
+      document.querySelector("[data-data-mode]")?.closest('[role="group"]');
     if (!modeGroup || !modeGroup.parentElement) return null;
     pill = document.createElement("button");
     pill.type = "button";
@@ -1647,13 +1653,17 @@
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";
-    pill.setAttribute("data-ut-title", "실시간 연결됨");
-    pill.setAttribute("data-ut-val", age + " 갱신");
+    const tLive = (v) =>
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(String(v))
+        : String(v);
+    pill.setAttribute("data-ut-title", tLive("실시간 연결됨"));
+    pill.setAttribute("data-ut-val", tLive(age + " 갱신"));
     pill.setAttribute(
       "data-ut-body",
-      age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo
+      tLive(age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo)
     );
-    pill.setAttribute("data-ut-meta", "원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개");
+    pill.setAttribute("data-ut-meta", tLive("원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개"));
     pill.setAttribute("data-ut-tone", "live");
     refreshTip();
   }
@@ -2441,6 +2451,12 @@
           startGlobalLivePulse();
         }, 40);
       }
+    });
+    window.addEventListener("fdai:locale-change", () => {
+      try {
+        renderGlobalPulsePill();
+      } catch (_e) {}
+      hydrateGlobalSubscriptionSelects().catch(() => {});
     });
     window.addEventListener("fdai:data-mode-change", () => {
       hydrateGlobalSubscriptionSelects().catch(() => {});

@@ -1167,7 +1167,7 @@
     function injectEvidenceChatContext(clickedBtn) {
       if (_injectingChatCtx) return;
       _injectingChatCtx = true;
-      var promptText = buildEvidenceChatContextPrompt();
+      var promptText = evTr(buildEvidenceChatContextPrompt());
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
         try {
           window.fdaiOpenChatWithPrompt(promptText);
@@ -1269,6 +1269,13 @@
         lastHydrateKey = "";
         lastAppliedMode = null;
         setTimeout(hydrateEvidenceLive, 60);
+      });
+      window.addEventListener("fdai:locale-change", function () {
+        lastTraceRenderSig = "";
+        lastRcaSvgSig = "";
+        lastReportChartsSig = "";
+        renderLiveBridgeBadge();
+        renderPanelById(activeEvidencePanelId());
       });
       var topSubFilter = document.querySelector("[data-sub-filter]");
       if (topSubFilter) {

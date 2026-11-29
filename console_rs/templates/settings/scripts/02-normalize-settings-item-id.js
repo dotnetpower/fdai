@@ -139,8 +139,9 @@
         target = document.querySelector('.panel-view[data-panel-id="settings-general"]') || views[0];
       }
       const resolvedId = target.getAttribute("data-panel-id") || "settings-general";
-      const title = target.getAttribute("data-panel-title") || "설정";
-      const summary = target.getAttribute("data-panel-summary") || "";
+      const metaKo = getPanelMetaKo(resolvedId, target);
+      const title = metaKo.title;
+      const summary = metaKo.summary;
       views.forEach((v) => { v.hidden = v !== target; });
       const titleEl = document.getElementById("activePanelTitle");
       const subEl = document.getElementById("activePanelSubtitle");
@@ -265,7 +266,7 @@
       navigateToPanel(targetPid, false);
       if (targetPid && SETTINGS_IDS.has(targetPid)) {
         const activePanel = document.querySelector(`.panel-view[data-panel-id="${targetPid}"]`);
-        const panelTitle = activePanel?.getAttribute("data-panel-title") || btn.textContent?.trim() || "설정";
+        const panelTitle = getPanelMetaKo(targetPid, activePanel).title;
         activePanel?.querySelectorAll("[data-sl-nav]").forEach((nb) => {
           const on = nb.getAttribute("data-sl-nav") === targetPid;
           nb.classList.toggle("is-active", on);
@@ -595,10 +596,11 @@
 
     function setPanelAutoSaveStatus(panel, tone, text) {
       if (!panel) return;
-      const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(text)
-        : text;
       panel.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
+        el.dataset.slStatusKo = String(text ?? "");
+        const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+          ? window.fdaiV4I18n.t(text)
+          : text;
         el.textContent = out;
         el.classList.toggle("sl-hint-err", tone === "error" || tone === "warn");
         el.style.color = tone === "saved" ? "var(--sig-live)" : "";

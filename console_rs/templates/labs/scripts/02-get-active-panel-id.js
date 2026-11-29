@@ -85,6 +85,7 @@
         : document.getElementById("fdaiMain");
       syncDisclosureBodies(activeSection);
       syncTableColumnAlignment(activeSection);
+      if (typeof syncLabsLocaleAwareElements === "function") syncLabsLocaleAwareElements(activeSection);
       if (!(window.fdaiTip && typeof window.fdaiTip.enhance === "function")) return;
       if (activeSection) window.fdaiTip.enhance(activeSection);
     }

@@ -94,8 +94,8 @@
           const metas = triggerEl.querySelectorAll(".ov-guard-meta span");
           s1.appendChild(drStatGrid([
             ["평가 상태", badgeTxt],
-            ["안전 임계치", metas[1] ? metas[1].textContent.replace(/^임계치:\s*/, "") : "엄격 기준 적용"],
-            ["관측 근거", metas[0] ? metas[0].textContent.replace(/^관측값:\s*/, "") : "운영 이력 실측"],
+            ["안전 임계치", metas[1] ? metas[1].textContent.replace(/^(?:임계치|Threshold):\s*/i, "") : "엄격 기준 적용"],
+            ["관측 근거", metas[0] ? metas[0].textContent.replace(/^(?:관측값|Observed):\s*/i, "") : "운영 이력 실측"],
             ["안전 불변식", "위반 허용치 0 · 즉시 회수 활성"],
           ]));
           rich.appendChild(s1);
@@ -909,6 +909,15 @@
           obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
         }
         window.addEventListener("fdai:theme-change", () => window.requestAnimationFrame(refreshThemeSvgs));
+        window.addEventListener("fdai:locale-change", () => {
+          window.requestAnimationFrame(() => {
+            refreshThemeSvgs();
+            const bd = document.getElementById("fdaiDrawerBackdrop");
+            if (bd && !bd.hidden && lastDrawerTriggerEl) {
+              enhanceDashboardDrawer(lastDrawerTriggerEl);
+            }
+          });
+        });
       })();
 
       window.addEventListener("hashchange", () => window.requestAnimationFrame(() => {

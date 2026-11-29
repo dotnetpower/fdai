@@ -72,15 +72,31 @@
       return true;
     }
 
+    function chatIsEn() {
+      return Boolean(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    }
+
+    function chatT(koText, enOverride) {
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
+        return window.fdaiV4I18n.t(koText, enOverride);
+      }
+      return chatIsEn() && typeof enOverride === "string" && enOverride.length > 0 ? enOverride : String(koText ?? "");
+    }
+
+    function chatNumberLocale() {
+      return chatIsEn() ? "en-US" : "ko-KR";
+    }
+
     function formatKstTime(iso) {
-      if (!iso) return "미측정";
+      if (!iso) return chatT("미측정", "Not measured");
       if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
         return window.fdaiV4Humanize.timestamp(iso);
       }
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return String(iso);
+      const loc = chatNumberLocale();
       try {
-        return new Intl.DateTimeFormat("ko-KR", {
+        return new Intl.DateTimeFormat(loc, {
           timeZone: "Asia/Seoul",
           month: "2-digit",
           day: "2-digit",
@@ -89,7 +105,7 @@
           hour12: false,
         }).format(d);
       } catch (_e) {
-        return d.toLocaleString("ko-KR");
+        return d.toLocaleString(loc);
       }
     }
 
@@ -145,6 +161,8 @@
       contextSignature: "",
       sessionsError: false,
       lastContext: null,
+      lastWelcomeSummary: null,
+      lastTurnCount: 0,
       lastEvidence: null,
       lastTrajectory: null,
       stagedFile: null,
@@ -219,14 +237,14 @@
       if (!help && button.hasAttribute("data-queue-remove")) help = [label, "확인 후 이 예약 질문만 취소합니다. 현재 답변은 유지합니다."];
       if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 자료의 출처와 기술 상세를 드로어에서 확인합니다."];
       if (!help && button.classList.contains("ed-refs-toggle")) help = ["참조한 내용 펼치기 · 접기", "이 답변에 기록된 조회와 인용 출처를 펼치거나 접습니다."];
-      if (!help && label === "도움됨") help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
-      if (!help && label === "보완 필요") help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
-      if (!help && label === "다시 질문") help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
-      if (!help && label.startsWith("기술 상세")) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
-      if (!help && /다시 시도/.test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
+      if (!help && (label === "도움됨" || label === "Helpful")) help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && (label === "보완 필요" || label === "Needs work")) help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && (label === "다시 질문" || label === "Ask again")) help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
+      if (!help && (label.startsWith("기술 상세") || label.startsWith("Technical details"))) help = ["기술 상세 펼치기 · 접기", "이 답변의 요청·세션·출처 메타데이터를 펼치거나 접습니다."];
+      if (!help && (/다시 시도|Retry/i).test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
       if (help) {
-        button.setAttribute("data-ut-title", help[0]);
-        button.setAttribute("data-ut-body", help[1]);
+        button.setAttribute("data-ut-title", chatT(help[0]));
+        button.setAttribute("data-ut-body", chatT(help[1]));
       }
       if (!button.title) button.title = button.getAttribute("data-ut-title") || label;
     }
@@ -493,7 +511,7 @@
               const vb = parseSortableCellValue(rb.children[colIdx]?.textContent || "");
               const cmp = va.numeric && vb.numeric
                 ? va.num - vb.num
-                : va.text.localeCompare(vb.text, "ko", { numeric: true, sensitivity: "base" });
+                : va.text.localeCompare(vb.text, chatIsEn() ? "en" : "ko", { numeric: true, sensitivity: "base" });
               return nextDir === "ascending" ? cmp : -cmp;
             });
             const frag = document.createDocumentFragment();
@@ -571,6 +589,122 @@
 
     // Sample-only scenarios (never rendered in Live mode)
     function getSampleScenarios() {
+      if (chatIsEn()) {
+        return [
+          {
+            id: "sample-rca",
+            title: "Cluster CPU saturation & pending approval analysis",
+            sub: "Sample scenario · SRE",
+            user: "Summarize the root cause of the production cluster CPU spike and pending approval actions",
+            trajectory: [
+              {
+                step: 1,
+                total: 5,
+                phase: "intent",
+                title: "Intent & query scope check",
+                status: "done",
+                duration_ms: 12,
+                summary: "Classified as 'Incidents · Risk analysis' · Mode: Multi-agent discussion · Read-only boundary verified",
+                details: { topic: "risks", mode: "discussion", tier: "t1", keywords: ["cluster", "CPU", "approval"] },
+              },
+              {
+                step: 2,
+                total: 5,
+                phase: "ontology_query",
+                title: "Ontology resource & lineage query",
+                status: "done",
+                duration_ms: 38,
+                summary: "Matched 3 of 2,213 sample resources · Retrieved 5 two-hop relationships",
+                queries: [
+                  {
+                    stage: "ontology_resources",
+                    title: "Ontology resource keyword match lookup",
+                    iql: "ontology_resource\n| where name ~ 'aks' or object_type ~ 'kubernetes'\n| sort updated_at desc\n| limit 6",
+                    sql: "SELECT name, object_type, resource_group, region, properties\nFROM ontology_resource\nWHERE name ILIKE '%aks%' OR object_type ILIKE '%kubernetes%'\nORDER BY updated_at DESC LIMIT 6;",
+                    row_count: 3,
+                    duration_ms: 18,
+                  },
+                  {
+                    stage: "ontology_links",
+                    title: "2-Hop resource dependency lineage lookup",
+                    iql: "ontology_link\n| where from_id in ('aks-prod-02', 'pg-orders-kr') or to_id in ('aks-prod-02', 'pg-orders-kr')\n| sort created_at desc\n| limit 12",
+                    sql: "SELECT link_type, from_id, to_id\nFROM ontology_link\nWHERE from_id IN ($matched_ids) OR to_id IN ($matched_ids)\nLIMIT 12;",
+                    row_count: 5,
+                    duration_ms: 20,
+                  },
+                ],
+              },
+              {
+                step: 3,
+                total: 5,
+                phase: "policy_audit",
+                title: "Operating rules, incidents & audit cross-check",
+                status: "done",
+                duration_ms: 24,
+                summary: "All 7 safeguards verified · Direct mutation blocked · Routed to Approval Queue",
+              },
+              {
+                step: 4,
+                total: 5,
+                phase: "prompt_assembly",
+                title: "Evidence synthesis & answer planning",
+                status: "done",
+                duration_ms: 14,
+                summary: "Fast data analysis · ~310 est. input tokens · Safety rules and live summary grounded",
+                prompt: {
+                  model_route: "Fast data analysis (Sample)",
+                  estimated_tokens: 310,
+                  history_turns: 0,
+                  system_prompt: "[FDAI Grounded Operations Prompt · Read-Only]\nYou are Bragi, the explanation agent of the FDAI autonomous operations control plane. Cite only observed facts and never guess unmeasured values. State changes are allowed only in the Approval Queue after verifying all 7 safeguards.",
+                  grounding_context: "- Resource: Sample AKS Node Pool (CPU 91% forecast)\n- Linked DB: Sample Orders PostgreSQL (connection pool 92%)\n- Pending Approval: Node pool scale-out (A3 high risk · 18s rollback verified)",
+                  user_prompt: "Summarize the root cause of the production cluster CPU spike and pending approval actions",
+                },
+              },
+              {
+                step: 5,
+                total: 5,
+                phase: "generation",
+                title: "Verification & live response streaming",
+                status: "done",
+                duration_ms: 106,
+                summary: "3 citations linked · High-speed streaming completed with Markdown table",
+              },
+            ],
+            answer: [
+              "### Cluster CPU Saturation & Pending Approval Analysis (Sample)",
+              "",
+              "Based on 2-hop ontology lineage [1] and recent audit records [2], connection pool contention accumulated right after the Orders API deployment, forecasting cluster CPU utilization to reach **91%**.",
+              "",
+              "| Category | Target Resource | Observed Metric | Risk Class · Action |",
+              "| --- | --- | --- | --- |",
+              "| Compute | Sample AKS Cluster | CPU 91% (+5m forecast) | A3 · Node pool scale-out pending approval |",
+              "| Database | Sample Orders PostgreSQL | Pool 92% · p95 1.8s | Recommend checking connection timeout |",
+              "| Security · Policy | Sample Key Vault | 2 exceptions expiring soon | Governance review required |",
+              "",
+              "- **Safety Boundary**: Chat never mutates resources directly. Execution is permitted only via the Approval Queue after verifying all 7 safeguards (stop condition, 18s rollback, target lock, idempotency key, two-phase audit).",
+            ].join("\n"),
+            citations: [
+              { title: "Ontology 2-Hop Dependency Graph", tag: "Sample · Ontology", href: "/governance/ontology", panel_id: "ontology" },
+              { title: "Approval Queue · Node Pool Scale-out Request", tag: "Sample · A3 Approval", href: "/operations/hil-queue", panel_id: "hil-queue" },
+              { title: "Audit History Timeline", tag: "Sample · Audit", href: "/evidence/audit", panel_id: "audit" },
+            ],
+            proposal_draft: {
+              title: "Node Pool Scale-out Approval Review (Sample)",
+              badge: "A3 · Pending Approval",
+              description: "Transferred to the Approval Queue after verifying all 7 safeguards.",
+              safeguards: ["Stop condition", "18s rollback", "Blast-radius limit", "Dry-run passed", "Target lock", "Idempotency key", "Two-phase audit"],
+              primary_label: "Open Approval Queue →",
+              primary_href: "/operations/hil-queue",
+              secondary_label: "View Audit History →",
+              secondary_href: "/evidence/audit",
+            },
+            followups: [
+              "Show detailed verification status for all 7 safeguards",
+              "Analyze the linked database latency root cause further",
+            ],
+          },
+        ];
+      }
       return [
         {
           id: "sample-rca",
@@ -795,8 +929,8 @@
     function markMetricsUnmeasured() {
       ["kpiResourcesVal", "kpiIncidentsVal", "kpiHilVal", "kpiAuditVal"].forEach((id) => {
         const node = document.getElementById(id);
-        if (node && (node.textContent === "확인 중" || !node.textContent)) {
-          node.textContent = "미측정";
+        if (node && (node.textContent === "확인 중" || node.textContent === "Checking" || node.textContent === "미측정" || node.textContent === "Not measured" || !node.textContent)) {
+          node.textContent = chatT("미측정", "Not measured");
         }
       });
     }
@@ -804,8 +938,12 @@
     function syncThreadNotice(turnCount) {
       if (!threadNoticeEl || !threadNoticeTextEl) return;
       const n = Number(turnCount || 0);
+      state.lastTurnCount = n;
       if (n >= 8) {
-        threadNoticeTextEl.textContent = "저장된 대화 " + n + "턴 · 위로 스크롤해 이전 질문을 확인하거나 하단 버튼으로 최신 답변으로 이동하세요.";
+        threadNoticeTextEl.textContent = chatT(
+          "저장된 대화 " + n + "턴 · 위로 스크롤해 이전 질문을 확인하거나 하단 버튼으로 최신 답변으로 이동하세요.",
+          n + " saved turns · Scroll up for earlier questions or use the bottom button to jump to the latest answer.",
+        );
         threadNoticeEl.hidden = false;
       } else {
         threadNoticeEl.hidden = true;
@@ -814,26 +952,29 @@
 
     function applyMetricsToWelcome(summary) {
       if (!summary) return;
+      state.lastWelcomeSummary = summary;
       const setVal = (valId, valText) => {
         const vEl = document.getElementById(valId);
         if (vEl && valText != null) vEl.textContent = String(valText);
       };
+      const loc = chatNumberLocale();
+      const en = chatIsEn();
       const res = summary.ontology_resources_total;
       const incs = summary.incidents_total ?? summary.open_incidents;
       const hil = summary.hil_pending;
       const audits = summary.audits_total;
 
       if (res != null && Number.isFinite(Number(res))) {
-        setVal("kpiResourcesVal", Number(res).toLocaleString("ko-KR") + "개");
+        setVal("kpiResourcesVal", Number(res).toLocaleString(loc) + (en ? "" : "개"));
       }
       if (incs != null && Number.isFinite(Number(incs))) {
-        setVal("kpiIncidentsVal", Number(incs).toLocaleString("ko-KR") + "건");
+        setVal("kpiIncidentsVal", Number(incs).toLocaleString(loc) + (en ? "" : "건"));
       }
       if (hil != null && Number.isFinite(Number(hil))) {
-        setVal("kpiHilVal", Number(hil).toLocaleString("ko-KR") + "건");
+        setVal("kpiHilVal", Number(hil).toLocaleString(loc) + (en ? "" : "건"));
       }
       if (audits != null && Number.isFinite(Number(audits))) {
-        setVal("kpiAuditVal", Number(audits).toLocaleString("ko-KR") + "건");
+        setVal("kpiAuditVal", Number(audits).toLocaleString(loc) + (en ? "" : "건"));
       }
       const kpiRow = document.getElementById("cdWelcomeKpis");
       if (kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
@@ -885,11 +1026,11 @@
     }
 
     function formatDurationHuman(ms) {
-      if (ms === null || ms === undefined || ms === "") return "미측정";
+      if (ms === null || ms === undefined || ms === "") return chatT("미측정", "Not measured");
       const n = Number(ms);
-      if (!Number.isFinite(n) || n < 0) return "미측정";
+      if (!Number.isFinite(n) || n < 0) return chatT("미측정", "Not measured");
       if (n === 0) return "<1ms";
-      if (n >= 1000) return (n / 1000).toFixed(1) + "초";
+      if (n >= 1000) return (n / 1000).toFixed(1) + (chatIsEn() ? "s" : "초");
       return Math.round(n) + "ms";
     }
 
@@ -1188,18 +1329,31 @@
           ? measuredDurations.reduce((acc, p) => acc + Number(p.duration_ms), 0)
           : null;
         if (badgeEl) {
-          badgeEl.textContent = steps.length + "단계 · " + (totalMs != null ? formatDurationHuman(totalMs) : "지연 미측정");
+          badgeEl.textContent = chatIsEn()
+            ? steps.length + " steps · " + (totalMs != null ? formatDurationHuman(totalMs) : "Latency not measured")
+            : steps.length + "단계 · " + (totalMs != null ? formatDurationHuman(totalMs) : "지연 미측정");
         }
         if (summaryEl) {
-          const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
+          const loc = chatNumberLocale();
           const rawTokens = Number(promptStep?.prompt?.estimated_tokens);
-          const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
-            ? " · 입력 분량 약 " + rawTokens.toLocaleString("ko-KR") + "토큰"
-            : "";
-          summaryEl.textContent =
-            queryTxt +
-            tokTxt +
-            "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
+          if (chatIsEn()) {
+            const queryTxt = hasQueryField && sqlCount > 0
+              ? "Verified " + sqlCount + " live ledger lookup" + (sqlCount === 1 ? "" : "s") + " (IQL · Ledger)"
+              : "Verified " + steps.length + " live check step" + (steps.length === 1 ? "" : "s");
+            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
+              ? " · ~" + rawTokens.toLocaleString(loc) + " input tokens"
+              : "";
+            summaryEl.textContent = queryTxt + tokTxt + ". Expand the run record bar above the answer to inspect IQL queries and steps.";
+          } else {
+            const queryTxt = hasQueryField && sqlCount > 0 ? "실측 원장 조회 " + sqlCount + "건 (IQL · 원장)" : "실측 확인 단계 " + steps.length + "건";
+            const tokTxt = Number.isFinite(rawTokens) && rawTokens > 0
+              ? " · 입력 분량 약 " + rawTokens.toLocaleString(loc) + "토큰"
+              : "";
+            summaryEl.textContent =
+              queryTxt +
+              tokTxt +
+              "을 확인했습니다. 답변 위 실행 기록 바를 펼치면 IQL 조회문과 단계별 처리 과정을 바로 볼 수 있습니다.";
+          }
         }
       }
 

@@ -4,7 +4,10 @@
 
       // Populate selects safely via DOM API
       const agSel = document.getElementById("actAgentSelect");
-      if (agSel && agSel.options.length === 0) {
+      const curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function")
+        ? window.fdaiV4I18n.getLang()
+        : (document.documentElement.lang || "ko");
+      if (agSel && (agSel.options.length === 0 || agSel.dataset.i18nLang !== curLang)) {
         const frag = document.createDocumentFragment();
         const allOpt = document.createElement("option");
         allOpt.value = "all";
@@ -17,6 +20,7 @@
           frag.appendChild(opt);
         });
         agSel.replaceChildren(frag);
+        agSel.dataset.i18nLang = curLang;
         agSel.value = actState.agent;
       }
 

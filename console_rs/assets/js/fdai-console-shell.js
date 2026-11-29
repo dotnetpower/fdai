@@ -1694,7 +1694,10 @@
       el.setAttribute("aria-live", "polite");
       document.body.appendChild(el);
     }
-    el.textContent = msg;
+    el.textContent =
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(msg)
+        : msg;
     el.hidden = false;
     if (toastTimer) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
@@ -1928,10 +1931,14 @@
     const foot = bd?.querySelector(".drawer-foot");
     const escD = escapeShellHtml;
 
-    const rawTitle = el.getAttribute("data-drawer-title") || "상세 보기";
-    const rawMeta = el.getAttribute("data-drawer-meta") || "";
-    const rawBody = el.getAttribute("data-drawer-body") || "";
-    const rawBadge = el.getAttribute("data-drawer-badge") || "";
+    const tD = (v) =>
+      v && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(String(v))
+        : String(v ?? "");
+    const rawTitle = tD(el.getAttribute("data-drawer-title") || "상세 보기");
+    const rawMeta = tD(el.getAttribute("data-drawer-meta") || "");
+    const rawBody = tD(el.getAttribute("data-drawer-body") || "");
+    const rawBadge = tD(el.getAttribute("data-drawer-badge") || "");
     const rawTone = el.getAttribute("data-drawer-tone") || "live";
     const itemId = (el.getAttribute("data-drawer-item-id") || "").trim();
 
@@ -1990,16 +1997,16 @@
       const gridHtml = primaryRows.length
         ? `<div class="drawer-kv-grid">${primaryRows.map(([k, v]) => `
             <div class="drawer-kv-cell">
-              <dt>${escD(k)}</dt>
-              <dd>${escD(v || "—")}</dd>
+              <dt>${escD(tD(k))}</dt>
+              <dd>${escD(tD(v) || "—")}</dd>
             </div>`).join("")}</div>`
         : "";
 
       const techHtml = autoTechRows.length
         ? `<details class="drawer-tech-details">
-            <summary><span>기술 상세 (${autoTechRows.length}개 항목)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+            <summary><span>${escD(tD(`기술 상세 (${autoTechRows.length}개 항목)`))}</span><span class="drawer-tech-hint">${escD(tD("펼쳐서 확인"))}</span></summary>
             <div class="drawer-tech-list">${autoTechRows.map(([k, v]) => `
-              <div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v || "—")}</code></div>`).join("")}
+              <div class="drawer-tech-row"><span>${escD(tD(k))}</span><code class="cell-mono">${escD(v || "—")}</code></div>`).join("")}
             </div>
           </details>`
         : "";
@@ -2020,6 +2027,7 @@
         });
         foot.prepend(copyBtn);
       }
+      copyBtn.textContent = tD("링크 복사");
       copyBtn.hidden = !itemId;
 
       let jmp = document.getElementById("fdaiDrawerJump");
@@ -2034,7 +2042,7 @@
         const hashMatch = rawHref.match(/^#tab=([a-z0-9-]+)$/i);
         const cleanHref = hashMatch ? panelUrl(hashMatch[1]) : rawHref;
         jmp.href = cleanHref;
-        jmp.textContent = el.getAttribute("data-drawer-href-label") || "관련 상세 화면 열기 →";
+        jmp.textContent = tD(el.getAttribute("data-drawer-href-label") || "관련 상세 화면 열기 →");
         jmp.hidden = false;
       } else {
         jmp.hidden = true;
@@ -6664,28 +6672,33 @@
     }
 
     function renderTipContent(p) {
-      const key = JSON.stringify(p);
+      const lang = window.fdaiV4I18n?.getLang?.() || document.documentElement.lang || "ko";
+      const tTip = (v) =>
+        v && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+          ? window.fdaiV4I18n.t(String(v))
+          : String(v ?? "");
+      const key = `${lang}|${JSON.stringify(p)}`;
       if (key === lastPayloadKey) return;
       lastPayloadKey = key;
       const parts = [];
       if (p.title || p.val || p.value || p.kbd) {
         const dot = p.tone ? `<span class="cs-ut-dot" data-tone="${escTip(p.tone)}"></span>` : "";
-        const val = p.val || p.value ? `<span class="cs-ut-val">${escTip(p.val || p.value)}</span>` : "";
+        const val = p.val || p.value ? `<span class="cs-ut-val">${escTip(tTip(p.val || p.value))}</span>` : "";
         const kbd = p.kbd ? `<kbd class="cs-ut-kbd">${escTip(p.kbd)}</kbd>` : "";
         parts.push(
-          `<div class="cs-ut-head"><span class="cs-ut-title-wrap">${dot}<span class="cs-ut-title">${escTip(p.title || "")}</span></span>${val}${kbd}</div>`
+          `<div class="cs-ut-head"><span class="cs-ut-title-wrap">${dot}<span class="cs-ut-title">${escTip(tTip(p.title || ""))}</span></span>${val}${kbd}</div>`
         );
       }
-      if (p.body) parts.push(`<div class="cs-ut-body">${escTip(p.body)}</div>`);
+      if (p.body) parts.push(`<div class="cs-ut-body">${escTip(tTip(p.body))}</div>`);
       if (p.rows && p.rows.length) {
         parts.push(
           `<div class="cs-ut-rows">${p.rows.map((r) => {
             const rd = r.tone ? `<span class="cs-ut-dot" data-tone="${escTip(r.tone)}"></span>` : "";
-            return `<div class="cs-ut-row"><span class="cs-ut-row-k">${rd}${escTip(r.k)}</span><span class="cs-ut-row-v">${escTip(r.v)}</span></div>`;
+            return `<div class="cs-ut-row"><span class="cs-ut-row-k">${rd}${escTip(tTip(r.k))}</span><span class="cs-ut-row-v">${escTip(tTip(r.v))}</span></div>`;
           }).join("")}</div>`
         );
       }
-      if (p.meta) parts.push(`<div class="cs-ut-meta">${escTip(p.meta)}</div>`);
+      if (p.meta) parts.push(`<div class="cs-ut-meta">${escTip(tTip(p.meta))}</div>`);
       tipEl.innerHTML = parts.join("");
       const rect = tipEl.getBoundingClientRect();
       tipWidth = rect.width || 220;

@@ -1118,6 +1118,17 @@
       });
     };
     window.addEventListener("fdai:theme-change", syncOpsThemeVisuals);
+    window.addEventListener("fdai:locale-change", () => {
+      lastAqChartSig = "";
+      lastProcDagSig = "";
+      lastSchedSig = "";
+      const pid = activePanelId();
+      if (!isLiveDataMode() || hydratedPanels.has(pid)) {
+        renderOpsQueryPanel(pid);
+      }
+      syncOpsThemeVisuals();
+      window.fdaiTip?.enhance?.(document);
+    });
     if (typeof MutationObserver === "function") {
       new MutationObserver(syncOpsThemeVisuals).observe(document.documentElement, {
         attributes: true,

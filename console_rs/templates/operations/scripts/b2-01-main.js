@@ -786,4 +786,5 @@
     loadPrivateAksProposals();
     window.addEventListener("fdai:panelchange", loadPrivateAksProposals);
     window.addEventListener("hashchange", loadPrivateAksProposals);
+    window.addEventListener("fdai:locale-change", loadPrivateAksProposals);
   })();

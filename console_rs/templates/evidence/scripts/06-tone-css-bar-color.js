@@ -829,36 +829,36 @@
       computeReportContentHash(rep).then(function (digest) {
         var metrics = (rep.metricsByWin && (rep.metricsByWin[repState.win] || rep.metricsByWin["7d"])) || [];
         var lines = [
-          "# " + rep.title,
+          "# " + evTr(rep.title),
           "- ID: " + rep.id + " (" + rep.version + ")",
-          "- Window: " + repState.win + " · Scope: " + repState.scope,
+          "- Window: " + repState.win + " · Scope: " + evTr(repState.scope),
           "- Content Hash (SHA-256): " + digest,
           "- Read-Only Projection: true (execution_authority=false)",
           ""
         ];
         if (rep.executiveHighlights && rep.executiveHighlights.length) {
-          lines.push("## 핵심 분석 요약", "");
-          rep.executiveHighlights.forEach(function (h, i) { lines.push((i + 1) + ". " + h); });
+          lines.push(evTr("## 핵심 분석 요약"), "");
+          rep.executiveHighlights.forEach(function (h, i) { lines.push((i + 1) + ". " + evTr(h)); });
           lines.push("");
         }
         if (rep.decisions && rep.decisions.length) {
-          lines.push("## 의사결정 · 검토 요청", "", "| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |", "|---|---|---|---|");
+          lines.push(evTr("## 의사결정 · 검토 요청"), "", evTr("| 구분 | 사항 | 사유 및 영향 | 담당 · 기한 |"), "|---|---|---|---|");
           rep.decisions.forEach(function (d) {
-            lines.push("| " + (d.kind || "-") + " | " + (d.title || "-") + " | " + (d.reason || "-") + " | " + (d.owner || "지정 필요") + " |");
+            lines.push("| " + evTr(d.kind || "-") + " | " + evTr(d.title || "-") + " | " + evTr(d.reason || "-") + " | " + evTr(d.owner || "지정 필요") + " |");
           });
           lines.push("");
         }
-        lines.push("## 핵심 지표", "");
+        lines.push(evTr("## 핵심 지표"), "");
         metrics.forEach(function (m) {
-          lines.push("- **" + m.k + "**: " + m.v + " (" + m.note + ")");
+          lines.push("- **" + evTr(m.k) + "**: " + evTr(m.v) + " (" + evTr(m.note) + ")");
         });
-        lines.push("", "## 검증 항목 분해", "", "| 항목 | 담당 | 결과 | 기준 시각 |", "|---|---|---|---|");
+        lines.push("", evTr("## 검증 항목 분해"), "", evTr("| 항목 | 담당 | 결과 | 기준 시각 |"), "|---|---|---|---|");
         (rep.rows || []).forEach(function (row) {
-          lines.push("| " + row.item + " | " + row.owner + " | " + row.result + " | " + row.asOf + " |");
+          lines.push("| " + evTr(row.item) + " | " + evTr(row.owner) + " | " + evTr(row.result) + " | " + evTr(row.asOf) + " |");
         });
-        lines.push("", "## 데이터 출처 연결 상태", "");
+        lines.push("", evTr("## 데이터 출처 연결 상태"), "");
         (rep.sources || []).forEach(function (s) {
-          lines.push("- " + s.name + ": " + s.state + " (" + s.asOf + ")");
+          lines.push("- " + evTr(s.name) + ": " + evTr(s.state) + " (" + evTr(s.asOf) + ")");
         });
         downloadText(rep.id + "-" + repState.win + ".md", lines.join("\n") + "\n", "text/markdown;charset=utf-8", rep.title + " Markdown 파일을 내보냈습니다.");
         flashButtonFeedback(document.getElementById("evRepExportMenuBtn"), "저장됨 ✓", 1800);

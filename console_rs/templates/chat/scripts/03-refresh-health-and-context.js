@@ -401,7 +401,7 @@
     welcomeHeroEl?.addEventListener("click", (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest("[data-starter]") : null;
       if (!btn) return;
-      const q = btn.getAttribute("data-starter") || "";
+      const q = (chatIsEn() ? btn.getAttribute("data-starter-en") : "") || btn.getAttribute("data-starter") || "";
       if (q) submitPrompt(q);
     });
 
@@ -487,7 +487,7 @@
         if (ev.key === "Tab" && visible.length) {
           ev.preventDefault();
           const chosen = visible[state.slashIndex] || visible[0];
-          const cmdText = chosen.getAttribute("data-slash") || "";
+          const cmdText = (chatIsEn() ? chosen.getAttribute("data-slash-en") : "") || chosen.getAttribute("data-slash") || "";
           slashPopoverEl.hidden = true;
           inputEl.value = cmdText;
           autoGrowTextarea();
@@ -497,7 +497,7 @@
         if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && visible.length) {
           ev.preventDefault();
           const chosen = visible[state.slashIndex] || visible[0];
-          const cmdText = chosen.getAttribute("data-slash") || "";
+          const cmdText = (chatIsEn() ? chosen.getAttribute("data-slash-en") : "") || chosen.getAttribute("data-slash") || "";
           slashPopoverEl.hidden = true;
           inputEl.value = "";
           autoGrowTextarea();
@@ -570,7 +570,8 @@
         autoGrowTextarea();
         syncSendButtonEmptyState();
       }
-      submitPrompt(btn.getAttribute("data-slash") || "");
+      const slashPrompt = (chatIsEn() ? btn.getAttribute("data-slash-en") : "") || btn.getAttribute("data-slash") || "";
+      submitPrompt(slashPrompt);
     });
 
     document.addEventListener("click", (ev) => {
@@ -656,7 +657,7 @@
       if (!f) return;
       state.stagedFile = f.name;
       const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
-      if (attachmentNameEl) attachmentNameEl.textContent = f.name + " (" + sizeKb.toLocaleString("ko-KR") + " KB)";
+      if (attachmentNameEl) attachmentNameEl.textContent = f.name + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
       if (attachmentChipEl) attachmentChipEl.hidden = false;
       fileInputEl.value = "";
       showMicroToast("파일 첨부됨: " + f.name);
@@ -810,6 +811,46 @@
     });
     window.addEventListener("fdai:urlstatechange", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
     window.addEventListener("fdai:graph-node-select", (ev) => syncScopeFromUrlOrEvent(ev?.detail));
+
+    window.addEventListener("fdai:locale-change", () => {
+      state.sessionsSignature = "";
+      state.citesSignature = "";
+      state.contextSignature = "";
+      setChatScope(state.selectedNode, state.selectedScopeLabel, false);
+      syncActiveFilterBar();
+      renderQueueBar();
+      syncSendButtonEmptyState();
+      syncChatScopeSelect();
+      syncThreadNotice(state.lastTurnCount);
+      if (state.lastWelcomeSummary) {
+        applyMetricsToWelcome(state.lastWelcomeSummary);
+      } else {
+        markMetricsUnmeasured();
+      }
+      if (state.prevStageStatus && !state.streaming) {
+        setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);
+      }
+      if (isLiveMode()) {
+        if (state.lastContext) renderInspectorContext(state.lastContext);
+        if (state.lastEvidence || state.lastTrajectory) {
+          renderInspectorEvidence(state.lastEvidence || {}, state.lastTrajectory || []);
+        } else {
+          renderInspectorTrajTimeline([]);
+        }
+        renderSessionList(state.sessions, true);
+        if (sessionCountEl) {
+          sessionCountEl.textContent = chatIsEn() ? String(state.sessions.length) : state.sessions.length + "건";
+        }
+      } else {
+        renderSampleSessions();
+        const activeSample = getSampleScenarios().find((sc) => sc.id === state.activeSessionId) || getSampleScenarios()[0];
+        if (activeSample && turnsContainerEl && turnsContainerEl.children.length) {
+          selectSampleScenario(activeSample);
+        }
+      }
+      document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);
+      annotateTurnButtons();
+    });
 
     async function boot() {
       document.querySelectorAll("#cdWorkspace button, #fdaiDrawerPanel button").forEach(annotateChatButton);

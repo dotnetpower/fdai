@@ -454,7 +454,7 @@
     .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .sec-head h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
     .sec-head p { margin: 4px 0 0; font-size: 13.5px; color: var(--cs-text-soft); }
-    .sec-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); white-space: nowrap; }
+    .sec-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); white-space: normal; overflow-wrap: anywhere; }
 
     /* Single-Layer Crisp Specimen Cards on Neutral Canvas */
     .specimen-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -465,14 +465,14 @@
       border-radius: var(--cs-radius);
       padding: 18px 20px;
       box-shadow: var(--cs-shadow-card);
-      display: flex; flex-direction: column; gap: 14px; min-width: 0;
+      display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow: hidden;
     }
     .specimen-title {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px;
       font-size: 14px; font-weight: 700; letter-spacing: -0.01em;
       padding-bottom: 10px; border-bottom: 1px solid var(--cs-hairline-soft);
     }
-    .specimen-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); font-weight: 500; white-space: nowrap; }
+    .specimen-src { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
 
     /* Token Swatches */
     .swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
@@ -839,6 +839,215 @@
       transition: top 120ms ease;
     }
     .skip-link:focus, .skip-link:focus-visible { top: 8px; outline: 2px solid var(--cs-focus-ring); }
+
+    /* Shared Calm Slate Primitives, Badges, Disclosures, Workbench & Canvas Studio (parity with fdai-console-shared.css & v2) */
+    .cs-btn-accent {
+      background: var(--cs-steel);
+      border-color: var(--cs-steel);
+      color: #ffffff;
+    }
+    .cs-btn-accent:hover {
+      background: var(--cs-steel-hover, var(--cs-steel));
+      border-color: var(--cs-steel-hover, var(--cs-steel));
+      color: #ffffff;
+    }
+    .cs-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 2px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: 5px;
+      background: var(--cs-card);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      overflow-wrap: anywhere;
+    }
+    .cs-dot {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: var(--cs-text-faint);
+      display: inline-block;
+    }
+    .cs-badge.tone-live { color: var(--sig-live-text); border-color: var(--sig-live-line); background: var(--sig-live-soft); }
+    .cs-badge.tone-live .cs-dot { background: var(--sig-live); }
+    .cs-badge.tone-human { color: var(--sig-human-text); border-color: var(--sig-human-line); background: var(--sig-human-soft); }
+    .cs-badge.tone-human .cs-dot { background: var(--sig-human); }
+    .cs-badge.tone-sre { color: var(--sig-sre-text); border-color: var(--sig-sre-line); background: var(--sig-sre-soft); }
+    .cs-badge.tone-sre .cs-dot { background: var(--sig-sre); }
+    .cs-badge.tone-sec { color: var(--sig-sec-text); border-color: var(--sig-sec-line); background: var(--sig-sec-soft); }
+    .cs-badge.tone-sec .cs-dot { background: var(--sig-sec); }
+    .cs-badge.tone-neutral { color: var(--cs-text-soft); border-color: var(--cs-hairline); background: var(--cs-shade); }
+    .cs-inline-code {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+    }
+    .cs-disclosure {
+      border: 1px solid var(--cs-hairline);
+      border-radius: 8px;
+      background: var(--cs-card);
+      overflow: hidden;
+    }
+    .cs-disclosure > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cs-text);
+      cursor: pointer;
+      list-style: none;
+    }
+    .cs-disclosure > summary::-webkit-details-marker { display: none; }
+    .cs-disclosure > summary::after { content: "▾"; font-size: 12px; color: var(--cs-text-soft); }
+    .cs-disclosure[open] > summary { border-bottom: 1px solid var(--cs-hairline-soft); }
+    .cs-disclosure > .disc-body { padding: 10px 12px; font-size: 13px; color: var(--cs-text-soft); line-height: 1.55; }
+    .cs-empty-state { display: grid; gap: 8px; padding: 16px 18px; border: 1px dashed var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); }
+    .cs-empty-state-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-empty-state-title, .cs-prompt-copy-title, .cs-wb-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cs-text); overflow-wrap: anywhere; }
+    .cs-empty-state-desc { margin: 0; max-width: 76ch; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-empty-state-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .cs-subtabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; box-shadow: inset 0 -1px 0 var(--cs-hairline); }
+    .cs-subtab {
+      appearance: none;
+      padding: 7px 0 9px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .cs-subtab:hover { color: var(--cs-text); }
+    .cs-subtab.is-active, .cs-subtab[aria-selected="true"] { border-bottom-color: var(--cs-steel); color: var(--cs-text); font-weight: 700; }
+    .cs-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; font-weight: 600; }
+    .cs-step { padding: 3px 9px; border: 1px solid var(--cs-hairline); border-radius: 5px; background: var(--cs-card); color: var(--cs-text-soft); }
+    .cs-step.is-done { border-color: var(--sig-live-line); background: var(--sig-live-soft); color: var(--sig-live-text); }
+    .cs-step-sep { color: var(--cs-text-faint); }
+    .chat-turn-user { display: flex; justify-content: flex-end; }
+    .chat-bubble-user { max-width: 86%; padding: 9px 13px; border-radius: 10px; background: var(--cs-shade); color: var(--cs-text); font-size: 14px; overflow-wrap: anywhere; }
+    .chat-turn-agent { display: grid; gap: 6px; }
+    .agent-prose { font-size: 14px; line-height: 1.65; color: var(--cs-text); overflow-wrap: anywhere; }
+    .agent-prose p { margin: 0; }
+    .chat-action-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .chat-ghost-action {
+      appearance: none;
+      height: 28px;
+      padding: 0 9px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      cursor: pointer;
+    }
+    .chat-ghost-action:hover { background: var(--cs-shade); color: var(--cs-text); }
+    .cs-table-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); font-size: 13px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .cs-table-pager-controls { display: inline-flex; align-items: center; gap: 8px; }
+    .cs-job-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+      padding: 5px 11px;
+      border: 1px solid var(--cs-hairline-strong);
+      border-radius: 999px;
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cs-job-pill-meta { color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .cs-job-pill-bar { width: 56px; height: 4px; border-radius: 999px; background: var(--cs-shade-hover, var(--cs-hairline)); overflow: hidden; display: inline-block; }
+    .cs-job-pill-bar-fill, .ops-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--sig-live); }
+    .ops-meter-track { height: 8px; border-radius: 999px; background: var(--cs-shade-hover, var(--cs-hairline)); overflow: hidden; }
+    .cs-spinner { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; border: 2px solid var(--cs-hairline-strong); border-top-color: var(--sig-live); border-radius: 50%; }
+    .cs-job-reassure { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-job-reassure .cs-spinner { margin-top: 3px; }
+    .cs-prompt-copy { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cs-prompt-copy-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+    .cs-prompt-copy-meta { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+    .cs-prompt-copy-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cs-endpoint-pill { padding: 2px 8px; border: 1px solid var(--cs-hairline); border-radius: 5px; background: var(--cs-shade); font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text); overflow-wrap: anywhere; }
+    .cs-prompt-copy-body { margin: 0; padding: 10px 12px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card-subtle); overflow: auto; font-family: var(--cs-font-mono); font-size: 12px; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--cs-text); }
+    .cs-prompt-copy-foot { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 12px; color: var(--cs-text-faint); }
+    .cs-workbench-header { display: grid; gap: 8px; padding: 14px 20px; border-bottom: 1px solid var(--cs-hairline); }
+    .cs-wb-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+    .cs-wb-title-col { min-width: 0; flex: 1 1 320px; }
+    .cs-wb-title { font-size: 16px; font-weight: 700; line-height: 1.4; }
+    .cs-wb-meta { margin: 3px 0 0; font-size: 12px; color: var(--cs-text-soft); }
+    .cs-wb-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cs-wb-linkbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-wb-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .cs-wb-link { font-size: 13px; font-weight: 600; color: var(--cs-steel); }
+    .cs-inbox-time { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-faint); }
+    .cs-fact-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 1px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-hairline); overflow: hidden; }
+    .cs-fact-cell { display: grid; gap: 2px; padding: 10px 12px; background: var(--cs-card); }
+    .cs-fact-k { font-size: 12px; color: var(--cs-text-faint); }
+    .cs-fact-v { font-size: 14px; font-weight: 700; color: var(--cs-text); }
+    .cs-fact-sub { font-size: 12px; color: var(--cs-text-soft); }
+    .cs-editorial-dl { margin: 0; display: grid; }
+    .cs-editorial-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--cs-hairline-soft); }
+    .cs-editorial-row dt { font-size: 12px; font-weight: 700; color: var(--cs-text-soft); padding-top: 2px; }
+    .cs-editorial-row dd { margin: 0; max-width: 68ch; font-size: 14px; line-height: 1.65; color: var(--cs-text); }
+    .cs-safeguard-strip { display: grid; gap: 8px; }
+    .cs-safeguard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-editorial-sec-title, .cs-option-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cs-text); }
+    .cs-safeguard-matrix { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
+    .cs-safeguard-cell { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--cs-hairline); border-radius: 6px; font-size: 12px; color: var(--cs-text-soft); background: var(--cs-card-subtle); }
+    .cs-safeguard-cell strong { font-size: 13px; color: var(--sig-live-text); }
+    .cs-bluf-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card-subtle); }
+    .cs-bluf-main { display: grid; gap: 4px; flex: 1 1 300px; min-width: 0; }
+    .cs-bluf-kicker { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 700; color: var(--cs-text-soft); }
+    .cs-bluf-text { margin: 0; font-size: 14px; line-height: 1.65; color: var(--cs-text); }
+    .cs-bluf-aside { display: grid; gap: 4px; justify-items: start; }
+    .cs-bluf-deadline { font-size: 12px; color: var(--cs-text-soft); }
+    .cs-option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+    .cs-option-col { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cs-option-col.is-recommended { border-color: var(--cs-steel); }
+    .cs-option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .cs-option-summary { margin: 0; font-size: 13px; color: var(--cs-text-soft); }
+    .cs-canvas-studio { display: flex; flex-direction: column; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); overflow: hidden; }
+    .cs-canvas-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--cs-hairline); background: var(--cs-card); position: relative; z-index: 2; }
+    .cs-canvas-topbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cs-canvas-popover { position: relative; }
+    .cs-canvas-popover > summary { display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: 1px solid var(--cs-hairline-strong); border-radius: 6px; background: var(--cs-card); font-size: 12px; font-weight: 600; color: var(--cs-text); cursor: pointer; list-style: none; }
+    .cs-canvas-popover > summary::-webkit-details-marker { display: none; }
+    .cs-canvas-popover-panel { position: absolute; right: 0; top: calc(100% + 5px); z-index: 5; display: grid; gap: 8px; min-width: 168px; padding: 10px 12px; border: 1px solid var(--cs-hairline-strong); border-radius: 8px; background: var(--cs-card); box-shadow: var(--cs-shadow-popover, 0 8px 24px rgba(15, 23, 42, 0.14)); font-size: 12px; }
+    .cs-canvas-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: var(--cat-stage-bg); }
+    .cs-canvas-hud { position: absolute; z-index: 2; max-width: calc(100% - 20px); }
+    .cs-canvas-hud--tl { top: 10px; left: 10px; }
+    .cs-canvas-hud--bl { bottom: 10px; left: 10px; }
+    .cs-canvas-hud--br { bottom: 10px; right: 10px; }
+    .cs-canvas-hud-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--cs-hairline); border-radius: 999px; background: var(--cs-card); font-size: 12px; color: var(--cs-text-soft); }
+    .cs-canvas-hud-pill strong { color: var(--cs-text); }
+    .cs-canvas-zoom-hud { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .insp-card { padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: 8px; background: var(--cs-card); }
+    .cell-mono { font-family: var(--cs-font-mono); font-size: 12px; color: var(--cs-text-soft); overflow-wrap: anywhere; }
+
+    /* @include: components/catalog-extra.css */
   </style>
 </head>
 <body>
@@ -846,7 +1055,7 @@
   <div class="shell">
     <header class="topbar">
       <a class="brand-lockup" href="/overview">
-        <img class="brand-logo" src="/brand/fdai-logo.png" alt="" />
+        <img class="brand-logo" src="/brand/fdai-favicon.svg" alt="" width="22" height="22" />
         <span class="brand-wordmark">FDAI</span>
         <span class="brand-sep" aria-hidden="true"></span>
         <span class="brand-product">운영 콘솔</span>
@@ -928,52 +1137,58 @@
           <!-- Summary Metrics -->
           <section class="kpi-grid" aria-label="컴포넌트 카탈로그 요약">
             <div class="kpi-card">
-              <span class="kpi-label">전체 UI 컴포넌트 모듈</span>
+              <span class="kpi-label">전체 Pure-Rust UI · 도메인 모듈</span>
               <div class="kpi-row">
-                <div><span class="kpi-num">93</span><span class="kpi-unit">개 파일</span></div>
-                <span class="kpi-meta">실소스 스캔</span>
+                <div><span class="kpi-num">198</span><span class="kpi-unit">개 파일</span></div>
+                <span class="kpi-meta">console_rs 실소스 스캔</span>
               </div>
-              <div class="kpi-foot"><span>components 52 · deck 41</span><span>심볼 149개</span></div>
+              <div class="kpi-foot"><span>templates 134 · domains 24</span><span>assets 8 · icons 24 · webgl 8</span></div>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">입력 · 드롭다운 · 폼 컨트롤</span>
+              <span class="kpi-label">WebGL2 · Canvas 시각화 엔진</span>
               <div class="kpi-row">
-                <div><span class="kpi-num">51</span><span class="kpi-unit">개 사용</span></div>
-                <span class="kpi-meta">콤보박스 3곳</span>
+                <div><span class="kpi-num">5</span><span class="kpi-unit">종 인터랙티브</span></div>
+                <span class="kpi-meta">WebGL2 + 2D 자동 폴백</span>
               </div>
-              <div class="kpi-foot"><span>input 22 · select 13</span><span>textarea 6 · check 7</span></div>
+              <div class="kpi-foot"><span>온톨로지 계통 · 지식 그래프</span><span>관제 산점도 · Blast · 히트맵</span></div>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">채팅 UI (Command Deck)</span>
+              <span class="kpi-label">채팅 UI · 셸 공용 런타임 API</span>
               <div class="kpi-row">
-                <div><span class="kpi-num">41</span><span class="kpi-unit">개 모듈</span></div>
-                <span class="kpi-meta">근거 추적 · 제어</span>
+                <div><span class="kpi-num">15</span><span class="kpi-unit">개 공용 API</span></div>
+                <span class="kpi-meta">Pure-Rust + Vanilla JS</span>
               </div>
-              <div class="kpi-foot"><span>console/src/deck</span><span>details 139곳</span></div>
+              <div class="kpi-foot"><span>fdai-chat-engine.js</span><span>8대 도메인 · 66패널 공유</span></div>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">디자인 토큰 · 모달</span>
+              <span class="kpi-label">디자인 토큰 · 15-판테온 에셋</span>
               <div class="kpi-row">
                 <div><span class="kpi-num">82</span><span class="kpi-unit">개 토큰</span></div>
-                <span class="kpi-meta">최소 12px 준수</span>
+                <span class="kpi-meta">최소 12px · AA 대비</span>
               </div>
-              <div class="kpi-foot"><span>dialog 14곳 · AA 대비</span><span>Light · Dark</span></div>
+              <div class="kpi-foot"><span>판테온 SVG 16종 · Zero TSX</span><span>Light · Dark</span></div>
             </div>
           </section>
 
           <!-- Precision Underline Category Tabs -->
           <nav class="cat-tabs" role="tablist" aria-label="컴포넌트 카테고리">
             <button type="button" class="cat-tab is-active" data-cat="all" aria-selected="true">전체 보기</button>
+            <button type="button" class="cat-tab" data-cat="chat_studio" aria-selected="false">최신 AI 대화 UI <span class="cat-tab-count">3-Pane</span></button>
+            <button type="button" class="cat-tab" data-cat="live_monitoring" aria-selected="false">실시간 모니터링 · 밀도 <span class="cat-tab-count">3</span></button>
+            <button type="button" class="cat-tab" data-cat="tables_catalog" aria-selected="false">테이블 변형 <span class="cat-tab-count">4</span></button>
+            <button type="button" class="cat-tab" data-cat="cards_catalog" aria-selected="false">카드 · 워크벤치 <span class="cat-tab-count">5</span></button>
+            <button type="button" class="cat-tab" data-cat="webgl_studio" aria-selected="false">WebGL2 · 온톨로지 <span class="cat-tab-count">5</span></button>
+            <button type="button" class="cat-tab" data-cat="runtime_missing" aria-selected="false">런타임 공용 · 판테온 <span class="cat-tab-count">6</span></button>
             <button type="button" class="cat-tab" data-cat="forms_inputs" aria-selected="false">입력 · 드롭다운 · 폼</button>
-            <button type="button" class="cat-tab" data-cat="chat_deck" aria-selected="false">채팅 UI <span class="cat-tab-count">41</span></button>
+            <button type="button" class="cat-tab" data-cat="chat_deck" aria-selected="false">채팅 UI (기본)</button>
             <button type="button" class="cat-tab" data-cat="tokens" aria-selected="false">디자인 토큰</button>
-            <button type="button" class="cat-tab" data-cat="shell_nav" aria-selected="false">셸 · 탐색 <span class="cat-tab-count">9</span></button>
-            <button type="button" class="cat-tab" data-cat="primitives" aria-selected="false">KPI · 데이터 <span class="cat-tab-count">11</span></button>
-            <button type="button" class="cat-tab" data-cat="states" aria-selected="false">상태 · 모달 <span class="cat-tab-count">4</span></button>
-            <button type="button" class="cat-tab" data-cat="charts_graphs" aria-selected="false">차트 · 그래프 <span class="cat-tab-count">17</span></button>
-            <button type="button" class="cat-tab" data-cat="attention_inbox" aria-selected="false">알림 · 협업 <span class="cat-tab-count">9</span></button>
-            <button type="button" class="cat-tab" data-cat="advisor_posture" aria-selected="false">어드바이저 · 포스처 <span class="cat-tab-count">6</span></button>
-            <button type="button" class="cat-tab" data-cat="inventory" aria-selected="false">인벤토리 <span class="cat-tab-count">93</span></button>
+            <button type="button" class="cat-tab" data-cat="shell_nav" aria-selected="false">셸 · 탐색</button>
+            <button type="button" class="cat-tab" data-cat="primitives" aria-selected="false">KPI · 데이터</button>
+            <button type="button" class="cat-tab" data-cat="states" aria-selected="false">상태 · 모달</button>
+            <button type="button" class="cat-tab" data-cat="charts_graphs" aria-selected="false">차트 · 그래프</button>
+            <button type="button" class="cat-tab" data-cat="attention_inbox" aria-selected="false">알림 · 협업</button>
+            <button type="button" class="cat-tab" data-cat="advisor_posture" aria-selected="false">어드바이저 · 포스처</button>
+            <button type="button" class="cat-tab" data-cat="inventory" aria-selected="false">Pure-Rust 인벤토리 <span class="cat-tab-count">198</span></button>
           </nav>
 
           <!-- 1. Forms, Inputs, Dropdowns, Buttons -->
@@ -981,9 +1196,9 @@
             <div class="sec-head">
               <div>
                 <h3>입력상자 · 드롭다운 · 폼 · 버튼</h3>
-                <p>콘솔 전 화면에서 사용하는 입력 필드(22), 드롭다운(13), 검색형 콤보박스 <code class="inline-code">SearchableSelect</code>, 멀티라인(6), 선택 컨트롤(7) 및 버튼 계층입니다.</p>
+                <p>콘솔 전 화면에서 사용하는 입력 필드, 드롭다운, 검색형 콤보박스, 멀티라인, 선택 컨트롤 및 버튼 계층입니다.</p>
               </div>
-              <span class="sec-src">searchable-select.tsx · ui.tsx · calm-slate-primitives.css</span>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js · calm-slate-primitives.css</span>
             </div>
             <div class="specimen-grid">
               <div class="specimen-box">
@@ -1068,7 +1283,7 @@
               </div>
 
               <div class="specimen-box">
-                <div class="specimen-title"><span>버튼 계층 · CopyButton · 다이얼로그 호출</span><span class="specimen-src">ui.tsx · tooltip.tsx</span></div>
+                <div class="specimen-title"><span>버튼 계층 · CopyButton · 다이얼로그 호출</span><span class="specimen-src">fdai-console-shared.css · window.fdaiTip</span></div>
                 <div class="pill-row">
                   <button type="button" class="cs-btn cs-btn-primary">기본 액션</button>
                   <button type="button" class="cs-btn cs-btn-steel">보조 강조</button>
@@ -1094,9 +1309,9 @@
             <div class="sec-head">
               <div>
                 <h3>채팅 UI: Command Deck</h3>
-                <p><code class="inline-code">console/src/deck/</code>(41개 모듈)의 운영자 대화 워크스페이스입니다. 통합 컴포저, 슬래시 명령, 근거 추적 타임라인, 진행 중 턴 제어를 직접 테스트해 보세요.</p>
+                <p><code class="inline-code">console_rs/assets/js/fdai-chat-engine.js</code> + <code class="inline-code">console_rs/templates/chat/</code>의 Pure-Rust 운영자 대화 워크스페이스입니다. 통합 컴포저, 슬래시 명령, 근거 추적 타임라인, 진행 중 턴 제어를 직접 테스트해 보세요.</p>
               </div>
-              <span class="sec-src">command-deck-view.tsx · busy-input-controls.tsx · retrieval-trace.tsx</span>
+              <span class="sec-src">fdai-chat-engine.js · templates/chat.html · templates/chat/scripts/</span>
             </div>
 
             <div class="deck-shell" aria-label="Command Deck 채팅 UI 인터랙티브 프리뷰">
@@ -1229,7 +1444,7 @@
                 <h3>셸 &amp; 내비게이션</h3>
                 <p>5+1 도메인 Activity Rail, 인라인 브레드크럼 <code class="inline-code">PageHeader</code>, 그리고 통합 허브 화면의 <code class="inline-code">PanelHubTabs</code> 패턴입니다.</p>
               </div>
-              <span class="sec-src">shell.tsx · navigation-shell.tsx · panel-hub-tabs.tsx</span>
+              <span class="sec-src">console_rs/src/shell.rs · fdai-console-shell.js · fdai-console-shared.css</span>
             </div>
             <div class="specimen-grid">
               <div class="specimen-box">
@@ -1246,7 +1461,7 @@
                 </div>
               </div>
               <div class="specimen-box">
-                <div class="specimen-title"><span>인라인 브레드크럼 &amp; 데이터 모드</span><span class="specimen-src">ui-shell.tsx · data-mode-control.tsx</span></div>
+                <div class="specimen-title"><span>인라인 브레드크럼 &amp; 데이터 모드</span><span class="specimen-src">fdai-console-shell.js · fdai-console-live.js</span></div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                   <div style="font-size:16px;font-weight:700;display:flex;align-items:center;gap:7px;">
                     <span style="color:var(--cs-text-soft)">운영</span>
@@ -1342,11 +1557,11 @@
                 <h3>핵심 KPI · 상태 배지 · 데이터 테이블</h3>
                 <p>데이터가 담긴 모든 카드는 최좁은 상세 라우트로 드릴다운하며, 미측정 상태 <code class="inline-code">not-measured</code>는 절대 0으로 대체하지 않습니다.</p>
               </div>
-              <span class="sec-src">ui.tsx · recorded-state-facts.tsx</span>
+              <span class="sec-src">fdai-console-shared.css · fdai-console-shell.js · window.fdaiV4Table</span>
             </div>
             <div class="specimen-grid">
               <div class="specimen-box">
-                <div class="specimen-title"><span>상태 배지 (StatusPill) &amp; 근거 상태</span><span class="specimen-src">ui.tsx · 5px radius</span></div>
+                <div class="specimen-title"><span>상태 배지 (StatusPill) &amp; 측정 상태</span><span class="specimen-src">fdai-console-shared.css · 5px radius</span></div>
                 <div class="pill-row">
                   <span class="status-pill pill-live">정상 · Verified</span>
                   <span class="status-pill pill-sre">SRE 이상 · 예측</span>
@@ -1382,7 +1597,7 @@
                 <h3>상태 경계 (AsyncBoundary) · 모달 · 접이식 상세</h3>
                 <p>첫 로딩 프레임 스켈레톤, 미측정·빈·오류 상태 분리, 설정 모달(<code class="inline-code">role="dialog"</code> 14곳) 및 접이식 상세(139곳) 패턴입니다.</p>
               </div>
-              <span class="sec-src">ui.tsx · settings-overlay.tsx · panel-error-boundary.tsx</span>
+              <span class="sec-src">fdai-console-shared.css · window.fdaiOpenSettingsOverlay · window.fdaiSkeleton</span>
             </div>
             <div class="seg-group" id="stateSwitcher" role="tablist" aria-label="AsyncBoundary 상태 전환">
               <button type="button" class="seg-btn is-active" data-state="ready">Ready (정상)</button>
@@ -1415,7 +1630,7 @@
                 <h3>차트 &amp; 토폴로지 시각화</h3>
                 <p>산점도 + 예측 다이아몬드, 스파크 에어리어, 분포 바, 가동률 트래커 등 대시보드와 상세 화면이 공유하는 시각화 컴포넌트입니다.</p>
               </div>
-              <span class="sec-src">charts-scatter.tsx · charts-compact.tsx · charts.tsx · ontology-graph.tsx</span>
+              <span class="sec-src">overview/panels/dashboard.html · governance/panels/ontology.html · operations/panels/live.html</span>
             </div>
             <div class="specimen-grid-3">
               <div class="specimen-box">
@@ -1465,6 +1680,18 @@
             </div>
           </section>
 
+          <!-- 7b. WebGL2 Ontology, Knowledge Graph, Live Telemetry Scatter, Blast Radius & Heatmap -->
+          <section class="cat-section" data-section="webgl_studio">
+            <div class="sec-head">
+              <div>
+                <h3>WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지 시각화</h3>
+                <p>실제 Pure-Rust Console v4(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
+              </div>
+              <span class="sec-src">07-hydrate-live-ontology.js · 04-ensure-panel-live-reset.js · lineage_graph_layout.rs</span>
+            </div>
+            <!-- @include: components/webgl-visuals.html -->
+          </section>
+
           <!-- 8. Attention & Collaboration -->
           <section class="cat-section" data-section="attention_inbox">
             <div class="sec-head">
@@ -1472,7 +1699,7 @@
                 <h3>알림 · 주의 · 인수인계 체크리스트</h3>
                 <p>노이즈를 억제하고 운영자가 직접 확인해야 하는 인시던트·승인·감지 알림만 상단 바와 인박스로 노출합니다.</p>
               </div>
-              <span class="sec-src">incident-attention.tsx · console-inbox.tsx · handover-goal-checklist.tsx</span>
+              <span class="sec-src">operations/panels/incidents.html · operations/panels/hil-queue.html · agents/panels/handover.html</span>
             </div>
             <div class="specimen-box">
               <div class="pill-row">
@@ -1552,7 +1779,7 @@
               </div>
               <span class="sec-src">fdai-console-shared.css · fdai-advisor-inline.js</span>
             </div>
-            <div class="specimen-grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));">
+            <div class="specimen-grid">
               <div class="specimen-box">
                 <div class="specimen-title"><span>1. 필러 점수 링 &amp; 요약 카드</span><span class="specimen-src">.adv-pillar-card · .adv-score-ring</span></div>
                 <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px;">
@@ -1681,7 +1908,7 @@ deny contains msg if {
 }</pre>
                   <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
-  --resource-group rg-fdai-dev-wus3 --query enableAcceleratedNetworking</pre>
+  --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
                 </div>
                 <p class="cs-help">채팅창의 Calm Slate 구문 하이라이트(<code class="inline-code">.ed-hl</code>)를 전 도메인 공용 컴포넌트(<code class="inline-code">window.fdaiCodeHighlight</code>)로 승격했습니다. 순수 DOM API(<code class="inline-code">textContent</code>)로만 토큰을 렌더링해 DOM XSS를 원천 차단하며, 긴 <code class="inline-code"># METADATA</code> 주석 포함 Rego·YAML 자동 감지·복사 버튼·다크 모드를 일관 지원합니다.</p>
               </div>
@@ -1966,7 +2193,7 @@ az network nic show --name nic-prod-vm-01 \
               </div>
               <div class="cs-canvas-stage" style="display:grid;place-items:center;">
                 <div class="cs-canvas-hud cs-canvas-hud--tl">
-                  <div class="cs-canvas-hud-pill">탐색 경로: <strong>rg-fdai-dev-wus3</strong></div>
+                  <div class="cs-canvas-hud-pill">탐색 경로: <strong>rg-example-dev</strong></div>
                 </div>
                 <span style="font-size:13px;color:var(--cs-text-soft);">풀블리드 시각화 캔버스 영역 (뷰포트 78%+ 점유)</span>
                 <div class="cs-canvas-hud cs-canvas-hud--bl">
@@ -1983,13 +2210,68 @@ az network nic show --name nic-prod-vm-01 \
             </div>
           </section>
 
+          <section class="cat-section" data-section="chat_studio">
+            <div class="sec-head">
+              <div>
+                <h3>최신 AI 대화 UI: 3-Pane Command Deck 전체 스튜디오 (/chat)</h3>
+                <p>실제 <code class="inline-code">/chat</code>에 구현된 좌측 세션 레일, Bragi 웰컴 히어로 · 실시간 원장 요약 4필 · 2×2 추천 질의 카드, 슬래시 명령 컴포저, 우측 3단 실측 자료 · 실행 패널 인스펙터입니다.</p>
+              </div>
+              <span class="sec-src">templates/chat.html · assets/js/fdai-chat-engine.js · templates/chat/style.css</span>
+            </div>
+            <!-- @include: components/chat-studio-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="live_monitoring">
+            <div class="sec-head">
+              <div>
+                <h3>실시간 모니터링: 운영 활동 밀도 (7일 매트릭스) · 관측 소스 헬스 · 제어 루프 타일 월</h3>
+                <p>실제 <code class="inline-code">/operations/live</code>의 최근 7일(30분 · KST) 날짜·요일·시간축 5단계 Teal 운영 활동 밀도 매트릭스, Azure 아이콘 관측 소스 헬스 및 미수집 점선 카드, 실시간 제어 루프 타일 월입니다.</p>
+              </div>
+              <span class="sec-src">operations/panels/live.html · operations/style.css</span>
+            </div>
+            <!-- @include: components/live-monitoring-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="tables_catalog">
+            <div class="sec-head">
+              <div>
+                <h3>전 도메인 테이블 변형 (감사 스트림 · 에이전트 로스터 · 커버리지 매트릭스 · 비용 드릴다운)</h3>
+                <p>8대 도메인 66패널에서 실제 사용되는 감사 스트림 테이블, 15-에이전트 로스터/인수인계 테이블, 인라인 바 커버리지 매트릭스, Azure 아이콘 정렬 테이블 4종입니다.</p>
+              </div>
+              <span class="sec-src">evidence/audit.html · agents/agents.html · operations/detection-readiness.html · overview/cost-governance.html</span>
+            </div>
+            <!-- @include: components/tables-catalog-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="cards_catalog">
+            <div class="sec-head">
+              <div>
+                <h3>전 도메인 카드 &amp; 워크벤치 변형 (스탯 필 · 분포 막대 · 인스펙터 · 설정 행 · 실험실 런처)</h3>
+                <p>거버넌스 상단 4열 스탯 필 스트립, 재무/도메인 분포 막대 카드, 우측 인스펙터 KV·연계 드릴다운 카드, 설정 스위치·라디오 카드·미저장 바, 실험실 런처 카드 5종입니다.</p>
+              </div>
+              <span class="sec-src">governance/ontology.html · overview/cost-governance.html · settings/settings-general.html · labs/labs.html</span>
+            </div>
+            <!-- @include: components/cards-catalog-specimens.html -->
+          </section>
+
+          <section class="cat-section" data-section="runtime_missing">
+            <div class="sec-head">
+              <div>
+                <h3>실제 콘솔웹 런타임 공용 컴포넌트 (구독 실드 · 판테온 15종 · 티커 · 감사 스트림 · API 15종)</h3>
+                <p>실제 <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 이벤트 스트림, 관측 커버리지 스트립, 15-에이전트 판테온 SVG, 셸 공용 런타임 API 15종)를 한눈에 확인합니다.</p>
+              </div>
+              <span class="sec-src">fdai-subscription-shield-inline.js · fdai-console-live.js · assets/agent-icons/*.svg</span>
+            </div>
+            <!-- @include: components/runtime-missing-specimens.html -->
+          </section>
+
           <section class="cat-section" data-section="inventory">
             <div class="sec-head">
               <div>
-                <h3>실제 콘솔 컴포넌트 인벤토리 (<span id="invVisibleCount">93</span> / 93개)</h3>
-                <p><code class="inline-code">console/src/components/*.tsx</code>(52개) + <code class="inline-code">console/src/deck/**/*.tsx</code>(41개)에서 자동 추출된 파일, 카테고리, Export 심볼 및 참조 현황입니다.</p>
+                <h3>실제 Pure-Rust 콘솔 컴포넌트 · 모듈 인벤토리 (<span id="invVisibleCount">198</span> / 198개)</h3>
+                <p><code class="inline-code">console_rs/assets/</code>(CSS·JS·아이콘) + <code class="inline-code">console_rs/templates/</code>(8대 도메인·66패널·WebGL 스크립트) + <code class="inline-code">console_rs/src/domains/</code>에서 실측 추출된 Pure-Rust 모듈 현황입니다. (레거시 TSX 0건)</p>
               </div>
-              <span class="sec-src">FNV-1a64: 0x822a20aca734684d</span>
+              <span class="sec-src">FNV-1a64: 0x873c2f84c62cbcf4 · Zero TSX</span>
             </div>
             <div class="table-wrap">
               <table class="cs-table">
@@ -2059,7 +2341,11 @@ az network nic show --name nic-prod-vm-01 \
 
   <script>
     (() => {
-      const INVENTORY = [{"file":"access-grant-attention.tsx","path":"console/src/components/access-grant-attention.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":199,"exports":["AccessGrantAttention"],"types":0,"usageCount":0,"routes":[]},{"file":"account-menu.tsx","path":"console/src/components/account-menu.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":223,"exports":["AccountMenu"],"types":0,"usageCount":0,"routes":[]},{"file":"agent-org-chart.tsx","path":"console/src/components/agent-org-chart.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":195,"exports":["AgentOrgChart"],"types":0,"usageCount":1,"routes":["pantheon"]},{"file":"agent-roster-table.tsx","path":"console/src/components/agent-roster-table.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":205,"exports":["AgentRosterTable"],"types":4,"usageCount":1,"routes":["agents.roster"]},{"file":"agent-workspace-nav.tsx","path":"console/src/components/agent-workspace-nav.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":109,"exports":["AgentWorkspaceNav"],"types":0,"usageCount":2,"routes":["agent-activity","agents"]},{"file":"architecture-inspector.tsx","path":"console/src/components/architecture-inspector.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":244,"exports":["ArchitectureInspector"],"types":0,"usageCount":1,"routes":["architecture-workbench"]},{"file":"architecture-network-path-panel.tsx","path":"console/src/components/architecture-network-path-panel.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":102,"exports":["ArchitectureNetworkPathPanel"],"types":0,"usageCount":1,"routes":["architecture-workbench"]},{"file":"architecture-topology-controls.tsx","path":"console/src/components/architecture-topology-controls.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":70,"exports":["ArchitectureTopologyControls"],"types":0,"usageCount":0,"routes":[]},{"file":"architecture-topology-graph.tsx","path":"console/src/components/architecture-topology-graph.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":466,"exports":["ArchitectureTopologyGraph"],"types":0,"usageCount":2,"routes":["architecture-workbench","blast-radius"]},{"file":"browser-notification-control.tsx","path":"console/src/components/browser-notification-control.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":474,"exports":["BrowserNotificationControl"],"types":0,"usageCount":1,"routes":["settings-system"]},{"file":"capability-detail-drawer.tsx","path":"console/src/components/capability-detail-drawer.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":133,"exports":["CapabilityDetailDrawer"],"types":4,"usageCount":2,"routes":["capabilities.detail","skills"]},{"file":"charts-compact.tsx","path":"console/src/components/charts-compact.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":282,"exports":["DonutChart","SparkAreaChart","SparkLineChart","SparkBarChart","ProgressBar","ProgressCircle","Tracker"],"types":3,"usageCount":0,"routes":[]},{"file":"charts-composed.tsx","path":"console/src/components/charts-composed.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":158,"exports":["MetricChartFrame","MetricSeriesChart","MetricDonutChart"],"types":1,"usageCount":0,"routes":[]},{"file":"charts-scatter.tsx","path":"console/src/components/charts-scatter.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":74,"exports":["ScatterChart"],"types":1,"usageCount":0,"routes":[]},{"file":"charts-series.tsx","path":"console/src/components/charts-series.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":512,"exports":["AreaChart","LineChart","BarChart","ComboChart"],"types":8,"usageCount":0,"routes":[]},{"file":"charts.tsx","path":"console/src/components/charts.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":364,"exports":["TrendChart","ComparisonBarChart","DistributionBar","BarList","CategoryBar","DensityHeatmap"],"types":7,"usageCount":4,"routes":["gpu-monitoring.view","operating-outcomes","process-view-renderer","process-view-widgets.graphs"]},{"file":"console-inbox.tsx","path":"console/src/components/console-inbox.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":323,"exports":["ConsoleInboxAttention","ConsoleInbox"],"types":0,"usageCount":1,"routes":["detection-readiness"]},{"file":"data-mode-control.tsx","path":"console/src/components/data-mode-control.tsx","area":"components","cat":"states","catLabel":"상태 · 모달","lines":31,"exports":["DataModeControl"],"types":0,"usageCount":0,"routes":[]},{"file":"detail-drawer.tsx","path":"console/src/components/detail-drawer.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":104,"exports":["DetailDrawer"],"types":1,"usageCount":1,"routes":["dashboard"]},{"file":"disclosure-panel.tsx","path":"console/src/components/disclosure-panel.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":66,"exports":["DisclosurePanel"],"types":1,"usageCount":7,"routes":["audit.filters","audit.workspace","browser-evidence.filters","reports.presentation","rule-trace"]},{"file":"domain-primitives.tsx","path":"console/src/components/domain-primitives.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":267,"exports":["ActionProposalCard","HashChainBadge","CorrelationTimeline","KnowledgeSourceCard","TimelineStepList","ConversationTurnItem"],"types":11,"usageCount":11,"routes":["agent-activity-groups","alert-quality.forms","audit.workspace","browser-evidence.detail","code-security-requests"]},{"file":"entitlement-watermark.tsx","path":"console/src/components/entitlement-watermark.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":180,"exports":["EntitlementWatermark"],"types":1,"usageCount":0,"routes":[]},{"file":"evidence-refresh.tsx","path":"console/src/components/evidence-refresh.tsx","area":"components","cat":"states","catLabel":"상태 · 모달","lines":23,"exports":["EvidenceRefresh"],"types":0,"usageCount":14,"routes":["assurance-twin","automation-blueprints","configuration-baselines","context-selection-comparisons","conversation-assurance"]},{"file":"finding-attention.tsx","path":"console/src/components/finding-attention.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":651,"exports":["FindingAttention","CurrentFindings"],"types":0,"usageCount":1,"routes":["detection-readiness"]},{"file":"finding-notifications.tsx","path":"console/src/components/finding-notifications.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":22,"exports":["FindingNotifications"],"types":0,"usageCount":0,"routes":[]},{"file":"form-controls.tsx","path":"console/src/components/form-controls.tsx","area":"components","cat":"forms_inputs","catLabel":"입력 · 폼","lines":664,"exports":["SelectField","TextInput","SearchInput","TextareaField","CheckboxField","RadioField","ToggleSwitch","FilterToolbar","SegmentedControl"],"types":12,"usageCount":70,"routes":["agent-activity","agent-activity-trajectory","agent-live-activity","agent-oversight-views","agents.roster"]},{"file":"graph-control-bar.tsx","path":"console/src/components/graph-control-bar.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":258,"exports":["GraphLegendSwatch","GraphControlBar"],"types":4,"usageCount":2,"routes":["blast-radius-impact","ontology-instance-graph"]},{"file":"handover-goal-checklist.tsx","path":"console/src/components/handover-goal-checklist.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":171,"exports":["HandoverGoalChecklist"],"types":0,"usageCount":1,"routes":["document-ingestion"]},{"file":"help-center.tsx","path":"console/src/components/help-center.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":554,"exports":["HelpCenter"],"types":3,"usageCount":0,"routes":[]},{"file":"incident-attention.tsx","path":"console/src/components/incident-attention.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":67,"exports":["IncidentAttention"],"types":0,"usageCount":0,"routes":[]},{"file":"mermaid-diagram.tsx","path":"console/src/components/mermaid-diagram.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":132,"exports":["MermaidDiagram"],"types":0,"usageCount":1,"routes":["ontology"]},{"file":"navigation-shell.tsx","path":"console/src/components/navigation-shell.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":847,"exports":["NavigationShell"],"types":0,"usageCount":0,"routes":[]},{"file":"navigation-title.tsx","path":"console/src/components/navigation-title.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":60,"exports":["NavigationTitleProvider"],"types":0,"usageCount":0,"routes":[]},{"file":"nebula-background.tsx","path":"console/src/components/nebula-background.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":279,"exports":["NebulaBackground"],"types":0,"usageCount":2,"routes":["access-required","login"]},{"file":"notification-bell-icon.tsx","path":"console/src/components/notification-bell-icon.tsx","area":"components","cat":"attention_inbox","catLabel":"알림 · 협업","lines":8,"exports":["NotificationBellIcon"],"types":0,"usageCount":0,"routes":[]},{"file":"ontology-graph.focus.tsx","path":"console/src/components/ontology-graph.focus.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":86,"exports":["FocusCard"],"types":0,"usageCount":0,"routes":[]},{"file":"ontology-graph.tsx","path":"console/src/components/ontology-graph.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":428,"exports":["OntologyGraph"],"types":1,"usageCount":4,"routes":["ontology","ontology-links","ontology-object-type-detail","ontology.types"]},{"file":"ontology-knowledge-graph.tsx","path":"console/src/components/ontology-knowledge-graph.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":263,"exports":["OntologyKnowledgeGraphExplorer"],"types":0,"usageCount":1,"routes":["ontology-knowledge-map"]},{"file":"ontology-semantic-map.tsx","path":"console/src/components/ontology-semantic-map.tsx","area":"components","cat":"charts_graphs","catLabel":"차트 · 그래프","lines":273,"exports":["OntologySemanticMap"],"types":0,"usageCount":1,"routes":["ontology"]},{"file":"overview-telemetry.tsx","path":"console/src/components/overview-telemetry.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":726,"exports":["SparkMetricCard","LiveScatterTimeline","SignalRail","LiveDecisionTicker"],"types":14,"usageCount":1,"routes":["dashboard"]},{"file":"panel-error-boundary.tsx","path":"console/src/components/panel-error-boundary.tsx","area":"components","cat":"states","catLabel":"상태 · 모달","lines":36,"exports":[],"types":0,"usageCount":0,"routes":[]},{"file":"panel-hub-tabs.tsx","path":"console/src/components/panel-hub-tabs.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":36,"exports":["PanelHubTabs"],"types":0,"usageCount":0,"routes":[]},{"file":"rail-icons.tsx","path":"console/src/components/rail-icons.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":147,"exports":[],"types":0,"usageCount":0,"routes":[]},{"file":"recorded-state-facts.tsx","path":"console/src/components/recorded-state-facts.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":48,"exports":["RecordedStateFacts"],"types":0,"usageCount":2,"routes":["dashboard-v2","ontology-instances-inspector"]},{"file":"rule-facet-toolbar.tsx","path":"console/src/components/rule-facet-toolbar.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":137,"exports":["RuleFacetToolbar"],"types":4,"usageCount":5,"routes":["best-practice-controls-body","caf-controls","ontology-actions","rule-catalog-body","rule-catalog-components"]},{"file":"searchable-select.tsx","path":"console/src/components/searchable-select.tsx","area":"components","cat":"forms_inputs","catLabel":"입력 · 폼","lines":388,"exports":["SearchableSelect"],"types":2,"usageCount":3,"routes":["architecture-workbench","blast-radius-resource-picker","dashboard-v2"]},{"file":"settings-overlay.tsx","path":"console/src/components/settings-overlay.tsx","area":"components","cat":"states","catLabel":"상태 · 모달","lines":198,"exports":["SettingsOverlay"],"types":0,"usageCount":0,"routes":[]},{"file":"shell.tsx","path":"console/src/components/shell.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":200,"exports":["Shell"],"types":0,"usageCount":0,"routes":[]},{"file":"status-badge.tsx","path":"console/src/components/status-badge.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":90,"exports":["StatusBadge","PromotionReadinessBadge"],"types":4,"usageCount":27,"routes":["agent-activity-groups","agent-activity-trajectory","agents","agents.roster","analytics-hubs"]},{"file":"tooltip.tsx","path":"console/src/components/tooltip.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":202,"exports":["Tooltip"],"types":0,"usageCount":31,"routes":["agent-activity-trajectory","agent-live-activity","architecture-workbench","best-practice-controls-body","caf-controls"]},{"file":"ui-shell.tsx","path":"console/src/components/ui-shell.tsx","area":"components","cat":"shell_nav","catLabel":"셸 · 탐색","lines":89,"exports":["PageHeader","ErrorState"],"types":1,"usageCount":0,"routes":[]},{"file":"ui.tsx","path":"console/src/components/ui.tsx","area":"components","cat":"primitives","catLabel":"KPI · 데이터","lines":512,"exports":["AsyncBoundary","LoadingState","EmptyState","UnavailableState","KpiCard","KpiGrid","DataTable","StatusPill","ExternalLink","CopyButton"],"types":11,"usageCount":136,"routes":["access-required","agent-activity","agent-activity-semantics","agent-oversight-views","agents"]},{"file":"adaptive-answer-sources.tsx","path":"console/src/deck/adaptive-answer-sources.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":42,"exports":["AdaptiveAnswerSources"],"types":0,"usageCount":1,"routes":["deck/grounded-reply"]},{"file":"agent-activity-timeline.tsx","path":"console/src/deck/agent-activity-timeline.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":68,"exports":["AgentActivityTimeline"],"types":0,"usageCount":1,"routes":["deck/rich-content"]},{"file":"agent-discussion-reply.tsx","path":"console/src/deck/agent-discussion-reply.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":105,"exports":["AgentDiscussionReply"],"types":0,"usageCount":1,"routes":["deck/grounded-reply"]},{"file":"busy-input-controls.tsx","path":"console/src/deck/busy-input-controls.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":251,"exports":["BusyInputControls"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"command-deck-digest.tsx","path":"console/src/deck/command-deck-digest.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":143,"exports":["DigestList"],"types":0,"usageCount":0,"routes":[]},{"file":"command-deck-header.tsx","path":"console/src/deck/command-deck-header.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":304,"exports":["CommandDeckHeader"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"command-deck-launcher.tsx","path":"console/src/deck/command-deck-launcher.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":52,"exports":["CommandDeckLauncher"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"command-deck-presenters.tsx","path":"console/src/deck/command-deck-presenters.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":878,"exports":["DeckLayoutIcon","ConversationSidebar","TurnBubble","BackendBadge","IntroPanel"],"types":2,"usageCount":4,"routes":["deck/command-deck","deck/command-deck-header","deck/command-deck-launcher","deck/command-deck-view"]},{"file":"command-deck-view.tsx","path":"console/src/deck/command-deck-view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":763,"exports":["CommandDeckView"],"types":0,"usageCount":1,"routes":["deck/command-deck"]},{"file":"command-deck.tsx","path":"console/src/deck/command-deck.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":515,"exports":["CommandDeck"],"types":0,"usageCount":1,"routes":["deck/deferred-command-deck"]},{"file":"composer-attachments.view.tsx","path":"console/src/deck/composer-attachments.view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":383,"exports":["ComposerAttachments"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"context-freshness.tsx","path":"console/src/deck/context-freshness.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":66,"exports":["ContextFreshnessIndicator"],"types":1,"usageCount":0,"routes":[]},{"file":"context.tsx","path":"console/src/deck/context.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":294,"exports":["ViewContextProvider"],"types":7,"usageCount":72,"routes":["agent-activity","agent-oversight-views","agents","analytics-hubs","analytics-hubs.view"]},{"file":"conversation-execution-timeline-view.tsx","path":"console/src/deck/conversation-execution-timeline-view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":167,"exports":["ConversationExecutionTimelineView","RunTrack"],"types":0,"usageCount":2,"routes":["deck/conversation-trajectory-view","deck/model-trace-waterfall"]},{"file":"conversation-history-state.tsx","path":"console/src/deck/conversation-history-state.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":43,"exports":["ConversationHistoryState"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"conversation-trajectory-decision-context.tsx","path":"console/src/deck/conversation-trajectory-decision-context.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":104,"exports":["TrajectoryDecisionContext","TrajectoryCoverage"],"types":0,"usageCount":2,"routes":["deck/conversation-execution-timeline-view","deck/conversation-trajectory-view"]},{"file":"conversation-trajectory-view.tsx","path":"console/src/deck/conversation-trajectory-view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":739,"exports":["ConversationTrajectoryView"],"types":0,"usageCount":1,"routes":["deck/command-deck-presenters"]},{"file":"conversation-turn-attachments.tsx","path":"console/src/deck/conversation-turn-attachments.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":179,"exports":["ConversationTurnAttachments"],"types":0,"usageCount":1,"routes":["deck/command-deck-presenters"]},{"file":"deferred-command-deck.tsx","path":"console/src/deck/deferred-command-deck.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":90,"exports":["DeferredCommandDeck"],"types":0,"usageCount":0,"routes":[]},{"file":"document-artifact-view.tsx","path":"console/src/deck/document-artifact-view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":93,"exports":["DocumentArtifactView"],"types":0,"usageCount":1,"routes":["deck/grounded-reply"]},{"file":"general-conversation-intro.tsx","path":"console/src/deck/general-conversation-intro.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":32,"exports":["GeneralConversationIntro"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"grounded-reply.tsx","path":"console/src/deck/grounded-reply.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":1066,"exports":["GroundedReply"],"types":1,"usageCount":1,"routes":["deck/command-deck-presenters"]},{"file":"investigation-roles.tsx","path":"console/src/deck/investigation-roles.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":167,"exports":["TurnBudgetLimits","ContextReceiptDisclosure","MilestoneLine"],"types":1,"usageCount":2,"routes":["deck/command-deck-presenters","deck/investigation-timeline"]},{"file":"investigation-timeline.tsx","path":"console/src/deck/investigation-timeline.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":1040,"exports":["InvestigationTimeline"],"types":0,"usageCount":1,"routes":["deck/command-deck-presenters"]},{"file":"json-code-block.tsx","path":"console/src/deck/json-code-block.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":109,"exports":["JsonCodeBlock"],"types":2,"usageCount":4,"routes":["deck/conversation-execution-timeline-view","deck/conversation-trajectory-view","deck/investigation-timeline","deck/model-trace-waterfall"]},{"file":"leave-consent.tsx","path":"console/src/deck/leave-consent.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":130,"exports":["DeckLeaveConsent"],"types":2,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"model-trace-waterfall.tsx","path":"console/src/deck/model-trace-waterfall.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":279,"exports":["ModelTraceWaterfall"],"types":3,"usageCount":2,"routes":["deck/command-deck-presenters","deck/conversation-trajectory-view"]},{"file":"callout.tsx","path":"console/src/deck/presentation-modules/callout.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":31,"exports":["CalloutModule"],"types":0,"usageCount":1,"routes":["deck/registry"]},{"file":"charts.tsx","path":"console/src/deck/presentation-modules/charts.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":244,"exports":["ChartModule","ExactTableDisclosure"],"types":0,"usageCount":7,"routes":["deck/registry","deck/rich-content","deck/timeline","gpu-monitoring.view","operating-outcomes"]},{"file":"evidence.tsx","path":"console/src/deck/presentation-modules/evidence.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":16,"exports":["EvidenceModule"],"types":0,"usageCount":1,"routes":["deck/registry"]},{"file":"list.tsx","path":"console/src/deck/presentation-modules/list.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":26,"exports":["ListModule"],"types":0,"usageCount":1,"routes":["deck/registry"]},{"file":"registry.tsx","path":"console/src/deck/presentation-modules/registry.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":73,"exports":["PresentationModuleView"],"types":0,"usageCount":1,"routes":["deck/structured-reply"]},{"file":"summary.tsx","path":"console/src/deck/presentation-modules/summary.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":35,"exports":["SummaryModule"],"types":0,"usageCount":1,"routes":["deck/registry"]},{"file":"table.tsx","path":"console/src/deck/presentation-modules/table.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":89,"exports":["TableModule","PresentationTable"],"types":0,"usageCount":2,"routes":["deck/charts","deck/registry"]},{"file":"timeline.tsx","path":"console/src/deck/presentation-modules/timeline.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":35,"exports":["TimelineModule"],"types":0,"usageCount":1,"routes":["deck/registry"]},{"file":"value.tsx","path":"console/src/deck/presentation-modules/value.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":98,"exports":["PresentationValue"],"types":0,"usageCount":4,"routes":["deck/evidence","deck/list","deck/summary","deck/table"]},{"file":"retrieval-trace.tsx","path":"console/src/deck/retrieval-trace.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":310,"exports":["RetrievalTrace","PendingReplyIndicator"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"rich-content.tsx","path":"console/src/deck/rich-content.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":493,"exports":["CodeBlock","RichContent"],"types":0,"usageCount":5,"routes":["deck/agent-discussion-reply","deck/conversation-trajectory-view","deck/document-artifact-view","deck/grounded-reply","deck/json-code-block"]},{"file":"source-readiness-view.tsx","path":"console/src/deck/source-readiness-view.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":160,"exports":["SourceReadinessStrip"],"types":0,"usageCount":1,"routes":["deck/command-deck-view"]},{"file":"structured-reply.tsx","path":"console/src/deck/structured-reply.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":97,"exports":["StructuredReply"],"types":0,"usageCount":1,"routes":["deck/grounded-reply"]},{"file":"test-context-review.tsx","path":"console/src/deck/test-context-review.tsx","area":"deck","cat":"chat_deck","catLabel":"채팅 UI","lines":192,"exports":["TestContextReview"],"types":0,"usageCount":1,"routes":["deck/command-deck-presenters"]}];
+      /* @include: components/pure-rust-inventory.js */
+      const INVENTORY = PURE_RUST_INV_RAW.map((row) => {
+        const cat = INV_CAT[row[1]] || ["primitives", "공용 프리미티브"];
+        return { file: row[0], cat: cat[0], catLabel: cat[1], lines: row[2], exports: row[3] ? row[3].split(",") : [], usageCount: row[4], routes: row[5] ? row[5].split(",") : [], area: row[6], path: row[7] };
+      });
       const $ = (id) => document.getElementById(id);
 
       const THEME_KEY = "fdai-overview-theme";
@@ -2354,36 +2640,93 @@ az network nic show --name nic-prod-vm-01 \
       function renderInventory() {
         const q = searchQuery.trim().toLowerCase();
         const rows = INVENTORY.filter((item) => {
-          if (activeCat !== "all" && activeCat !== "inventory" && activeCat !== "tokens" && item.cat !== activeCat) return false;
+          if (activeCat !== "all" && activeCat !== "inventory" && activeCat !== "tokens" && activeCat !== "runtime_missing" && item.cat !== activeCat) return false;
           if (!q) return true;
-          const hay = `${item.file} ${item.area} ${item.catLabel} ${item.exports.join(" ")} ${item.routes.join(" ")}`.toLowerCase();
+          const hay = `${item.file} ${item.path} ${item.area} ${item.catLabel} ${item.exports.join(" ")} ${item.routes.join(" ")}`.toLowerCase();
           return hay.includes(q);
         });
         $("invVisibleCount").textContent = String(rows.length);
         const tbody = $("inventoryTbody");
+        tbody.replaceChildren();
         if (rows.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="6" style="color:var(--cs-text-soft);text-align:center;padding:20px;">검색 조건에 일치하는 컴포넌트가 없습니다.</td></tr>`;
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.style.color = "var(--cs-text-soft)";
+          td.style.textAlign = "center";
+          td.style.padding = "20px";
+          td.textContent = "검색 조건에 일치하는 컴포넌트가 없습니다.";
+          tr.appendChild(td);
+          tbody.appendChild(tr);
           return;
         }
-        tbody.innerHTML = rows.map((item) => {
-          const syms = item.exports.length > 0
-            ? item.exports.map((s) => `<span class="sym-chip">${s}</span>`).join("")
-            : `<span style="color:var(--cs-text-faint);font-size:12px;">내부/기본 Export</span>`;
-          const areaPill = item.area === "deck"
-            ? `<span class="status-pill no-dot pill-human">deck</span>`
-            : `<span class="status-pill no-dot pill-live">components</span>`;
-          const usage = item.usageCount > 0
-            ? `<strong>${item.usageCount}</strong>곳 <span class="mono" style="color:var(--cs-text-faint)">(${item.routes.join(", ")})</span>`
-            : `<span style="color:var(--cs-text-faint)">셸/공용</span>`;
-          return `<tr>
-            <td class="mono col-nowrap"><strong>${item.file}</strong></td>
-            <td class="col-nowrap">${areaPill}</td>
-            <td class="col-nowrap"><span class="status-pill no-dot pill-neutral">${item.catLabel}</span></td>
-            <td>${syms}</td>
-            <td>${usage}</td>
-            <td class="mono col-num">${item.lines}L</td>
-          </tr>`;
-        }).join("");
+        const frag = document.createDocumentFragment();
+        rows.forEach((item) => {
+          const tr = document.createElement("tr");
+          const tdFile = document.createElement("td");
+          tdFile.className = "mono col-nowrap";
+          const strongFile = document.createElement("strong");
+          strongFile.textContent = item.file;
+          strongFile.title = item.path;
+          tdFile.appendChild(strongFile);
+
+          const tdArea = document.createElement("td");
+          tdArea.className = "col-nowrap";
+          const areaSpan = document.createElement("span");
+          const areaTone = item.area === "webgl" ? "pill-sre" : item.area === "assets" ? "pill-human" : item.area === "domains" ? "pill-live" : "pill-neutral";
+          areaSpan.className = "status-pill no-dot " + areaTone;
+          areaSpan.textContent = item.area;
+          tdArea.appendChild(areaSpan);
+
+          const tdCat = document.createElement("td");
+          tdCat.className = "col-nowrap";
+          const catSpan = document.createElement("span");
+          catSpan.className = "status-pill no-dot pill-neutral";
+          catSpan.textContent = item.catLabel;
+          tdCat.appendChild(catSpan);
+
+          const tdSyms = document.createElement("td");
+          if (item.exports.length > 0) {
+            item.exports.slice(0, 4).forEach((s) => {
+              const chip = document.createElement("span");
+              chip.className = "sym-chip";
+              chip.textContent = s;
+              tdSyms.appendChild(chip);
+            });
+          } else {
+            const emptyS = document.createElement("span");
+            emptyS.style.color = "var(--cs-text-faint)";
+            emptyS.style.fontSize = "12px";
+            emptyS.textContent = "Pure-Rust 모듈";
+            tdSyms.appendChild(emptyS);
+          }
+
+          const tdUsage = document.createElement("td");
+          if (item.usageCount > 0) {
+            const st = document.createElement("strong");
+            st.textContent = String(item.usageCount);
+            tdUsage.appendChild(st);
+            tdUsage.appendChild(document.createTextNode("곳 "));
+            const sp = document.createElement("span");
+            sp.className = "mono";
+            sp.style.color = "var(--cs-text-faint)";
+            sp.textContent = "(" + item.routes.join(", ") + ")";
+            tdUsage.appendChild(sp);
+          } else {
+            const sp = document.createElement("span");
+            sp.style.color = "var(--cs-text-faint)";
+            sp.textContent = "셸/공용";
+            tdUsage.appendChild(sp);
+          }
+
+          const tdLines = document.createElement("td");
+          tdLines.className = "mono col-num";
+          tdLines.textContent = item.lines + "L";
+
+          tr.append(tdFile, tdArea, tdCat, tdSyms, tdUsage, tdLines);
+          frag.appendChild(tr);
+        });
+        tbody.appendChild(frag);
       }
 
       function applySectionFilter() {
@@ -2392,7 +2735,7 @@ az network nic show --name nic-prod-vm-01 \
           const secId = sec.getAttribute("data-section");
           const show = activeCat === "all"
             || secId === activeCat
-            || (secId === "inventory" && ["shell_nav", "forms_inputs", "chat_deck", "primitives", "states", "charts_graphs", "attention_inbox"].includes(activeCat));
+            || (secId === "inventory" && ["webgl_studio", "shell_nav", "forms_inputs", "chat_deck", "primitives", "states", "charts_graphs", "attention_inbox", "advisor_posture"].includes(activeCat));
           sec.classList.toggle("is-hidden", !show);
           sec.classList.toggle("is-first-visible", show && !firstShown);
           if (show && !firstShown) firstShown = true;
@@ -2490,7 +2833,7 @@ az network nic show --name nic-prod-vm-01 \
 
         // Wire SparkArea & Scatter SVG previews
         const NS = "http://www.w3.org/2000/svg";
-        const sparkSvg = document.querySelector('svg[aria-label="스파크 에어리어 프리뷰"]');
+        const sparkSvg = document.querySelector('svg[aria-label="스파크 에어리어 프리뷰"], svg[aria-label="Spark area preview"]');
         if (sparkSvg) {
           const pts = (sparkSvg.querySelector("polyline")?.getAttribute("points") || "").trim().split(/\s+/).map((s, i) => {
             const [x, y] = s.split(",").map(Number); return { x, y, i };
@@ -2510,7 +2853,7 @@ az network nic show --name nic-prod-vm-01 \
           });
           sparkSvg.addEventListener("pointerleave", () => { ln.style.display = "none"; hl.style.display = "none"; hide(); });
         }
-        const scatSvg = document.querySelector('svg[aria-label="산점도 및 예측 프리뷰"]');
+        const scatSvg = document.querySelector('svg[aria-label="산점도 및 예측 프리뷰"], svg[aria-label="Scatter & forecast preview"]');
         if (scatSvg) {
           const labels = [
             ["자동 처리 #1", "위험도 23 · 정상", "auto"],
@@ -2566,7 +2909,7 @@ az network nic show --name nic-prod-vm-01 \
         };
         let active = null;
         document.addEventListener("pointerover", (e) => {
-          if (!(e.target instanceof Element) || e.target.closest('svg[aria-label="스파크 에어리어 프리뷰"]')) return;
+          if (!(e.target instanceof Element) || e.target.closest('svg[aria-label="스파크 에어리어 프리뷰"], svg[aria-label="Spark area preview"]')) return;
           const r = resolve(e.target);
           if (r) { active = r.el; show(r.p, { x: e.clientX, y: e.clientY }); }
           else if (active) { active = null; hide(); }
@@ -2652,6 +2995,7 @@ az network nic show --name nic-prod-vm-01 \
         });
       })();
     })();
+    /* @include: components/webgl-visuals.js */
   </script>
 </body>
 </html>

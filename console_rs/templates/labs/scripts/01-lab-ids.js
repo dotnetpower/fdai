@@ -195,7 +195,7 @@
             const tb = (b.children[colIdx]?.textContent || "").trim();
             const cmp = sortType === "num"
               ? parseNum(ta) - parseNum(tb)
-              : ta.localeCompare(tb, "ko");
+              : ta.localeCompare(tb, window.fdaiV4I18n && window.fdaiV4I18n.isEn && window.fdaiV4I18n.isEn() ? "en" : "ko");
             return nextDir === "ascending" ? cmp : -cmp;
           });
           const frag = document.createDocumentFragment();
@@ -841,7 +841,7 @@
     function restoreLabScopeSelects() {
       const requested = getGlobalSubscriptionFilter();
       let changed = false;
-      document.querySelectorAll('select[aria-label="Azure 구독 필터"]').forEach((select) => {
+      document.querySelectorAll('select[aria-label="Azure 구독 필터"], select[aria-label="Azure Subscription Filter"]').forEach((select) => {
         if (!observedLabScopeSelects.has(select)) {
           observedLabScopeSelects.add(select);
           new MutationObserver(() => {
@@ -861,7 +861,7 @@
         }
         // Shared hydration replaces options asynchronously. Never select a sample option in Live.
         if (isLabLiveMode() && Array.from(select.options).some((option) =>
-          /조회 중/.test(option.textContent || "") || ["prod-core-kr", "prod-data-platform", "sec-shared-hub"].includes(option.value))) return;
+          /조회 중|Loading|Fetching/i.test(option.textContent || "") || ["prod-core-kr", "prod-data-platform", "sec-shared-hub"].includes(option.value))) return;
         const normalize = (value) => String(value || "").replace(/^rg:/i, "").toLowerCase();
         let option = Array.from(select.options).find((item) => item.value === (requested || "all"))
           || (requested ? Array.from(select.options).find((item) => normalize(item.value) === normalize(requested)) : null);

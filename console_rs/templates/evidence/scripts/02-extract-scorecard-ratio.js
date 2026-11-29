@@ -131,6 +131,15 @@
         var c = cv.getContext("2d");
         c.scale(SCALE, SCALE);
         c.textBaseline = "top";
+        var rawFillText = c.fillText.bind(c);
+        var rawMeasureText = c.measureText.bind(c);
+        c.fillText = function (txt, px, py, maxW) {
+          var tr = evTr(txt);
+          return maxW !== undefined ? rawFillText(tr, px, py, maxW) : rawFillText(tr, px, py);
+        };
+        c.measureText = function (txt) {
+          return rawMeasureText(evTr(txt));
+        };
         return { cv: cv, c: c };
       }
 

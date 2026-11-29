@@ -664,10 +664,10 @@
           } : null,
           controlAssurance: ctrlSec ? {
             bannerIconRowNodes: cloneChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row")),
-            maturityDesc: ctrlSec.querySelector('section[aria-label*="성숙도"] .card-desc')?.textContent || "",
-            maturityDistNodes: cloneChildNodes(ctrlSec.querySelector('section[aria-label*="성숙도"] .ov-dist-block')),
-            guardHeadBadgeClass: ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge')?.className || "cs-badge tone-live",
-            guardHeadBadgeNodes: cloneChildNodes(ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge')),
+            maturityDesc: ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc')?.textContent || "",
+            maturityDistNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block')),
+            guardHeadBadgeClass: ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')?.className || "cs-badge tone-live",
+            guardHeadBadgeNodes: cloneChildNodes(ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge')),
             guardListNodes: cloneChildNodes(ctrlSec.querySelector(".ov-guard-list")),
             asideCards: Array.from(ctrlSec.querySelectorAll("aside .ov-inspector-card")).map((c) => cloneChildNodes(c)),
           } : null,
@@ -694,8 +694,8 @@
             spendHeadNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-dist-head')),
             spendListNodes: cloneChildNodes(document.getElementById("ovSpendList")),
             asideCards: Array.from(costSec.querySelectorAll('[data-cost-pane="overview"] aside .ov-inspector-card')).map((c) => cloneChildNodes(c)),
-            candHeadTitle: costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-title')?.textContent || "",
-            candHeadDesc: costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc')?.textContent || "",
+            candHeadTitle: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title')?.textContent || "",
+            candHeadDesc: costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc')?.textContent || "",
             candGridNodes: cloneChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2')),
             effTitle: costSec.querySelector('[data-cost-pane="efficiency"] .card-title')?.textContent || "",
             effDesc: costSec.querySelector('[data-cost-pane="efficiency"] .card-desc')?.textContent || "",
@@ -854,10 +854,10 @@
         if (ctrlSec && SAMPLE_SNAPSHOT.controlAssurance) {
           const s = SAMPLE_SNAPSHOT.controlAssurance;
           restoreChildNodes(ctrlSec.querySelector(".ov-banner .ov-icon-row"), s.bannerIconRowNodes);
-          const mDesc = ctrlSec.querySelector('section[aria-label*="성숙도"] .card-desc');
+          const mDesc = ctrlSec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
           if (mDesc) mDesc.textContent = s.maturityDesc;
-          restoreChildNodes(ctrlSec.querySelector('section[aria-label*="성숙도"] .ov-dist-block'), s.maturityDistNodes);
-          const gb = ctrlSec.querySelector('section[aria-label*="가드"] .card-head .cs-badge');
+          restoreChildNodes(ctrlSec.querySelector('section[data-ov-section="maturity"] .ov-dist-block, section[aria-label*="성숙도"] .ov-dist-block'), s.maturityDistNodes);
+          const gb = ctrlSec.querySelector('section[data-ov-section="guards"] .card-head .cs-badge, section[aria-label*="가드"] .card-head .cs-badge');
           if (gb) { gb.className = s.guardHeadBadgeClass; restoreChildNodes(gb, s.guardHeadBadgeNodes); }
           restoreChildNodes(ctrlSec.querySelector(".ov-guard-list"), s.guardListNodes);
           const asides = ctrlSec.querySelectorAll("aside .ov-inspector-card");
@@ -904,8 +904,8 @@
           if (casesEmpty) casesEmpty.hidden = true;
           const outcomesEmpty = document.getElementById("ovCostOutcomesEmpty");
           if (outcomesEmpty) outcomesEmpty.hidden = true;
-          const cTitle = costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
-          const cDesc = costSec.querySelector('[data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
+          const cTitle = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-title, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-title');
+          const cDesc = costSec.querySelector('[data-cost-pane="overview"] section[data-ov-section="idle-candidates"] .card-desc, [data-cost-pane="overview"] section[aria-label*="유휴"] .card-desc');
           if (cTitle) cTitle.textContent = s.candHeadTitle;
           if (cDesc) cDesc.textContent = s.candHeadDesc;
           restoreChildNodes(costSec.querySelector('[data-cost-pane="overview"] .ov-grid-2'), s.candGridNodes);
@@ -1096,13 +1096,13 @@
           setBadgeWithDot(sec.querySelector(".ov-banner .cs-badge"), "cs-badge", stateLabel);
           const bs = sec.querySelector(".ov-banner strong");
           if (bs) bs.textContent = msg;
-          const mDesc = sec.querySelector('section[aria-label*="성숙도"] .card-desc');
+          const mDesc = sec.querySelector('section[data-ov-section="maturity"] .card-desc, section[aria-label*="성숙도"] .card-desc');
           if (mDesc) mDesc.textContent = msg;
-          const distSpans = sec.querySelectorAll('section[aria-label*="성숙도"] .ov-dist-head span');
+          const distSpans = sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-head span, section[aria-label*="성숙도"] .ov-dist-head span');
           if (distSpans[0]) distSpans[0].textContent = `관찰 모드 ${stateLabel}`;
           if (distSpans[1]) distSpans[1].textContent = `실행 모드 ${stateLabel}`;
-          sec.querySelectorAll('section[aria-label*="성숙도"] .bar-track > span').forEach((s) => { s.style.width = "0%"; });
-          sec.querySelectorAll('section[aria-label*="성숙도"] .ov-dist-legend span').forEach((s, idx) => {
+          sec.querySelectorAll('section[data-ov-section="maturity"] .bar-track > span, section[aria-label*="성숙도"] .bar-track > span').forEach((s) => { s.style.width = "0%"; });
+          sec.querySelectorAll('section[data-ov-section="maturity"] .ov-dist-legend span, section[aria-label*="성숙도"] .ov-dist-legend span').forEach((s, idx) => {
             s.textContent = idx === 0 ? msg : stateLabel;
           });
           setInlineStatus(document.getElementById("ovCtrlGuardMeta"), "auto", stateLabel);

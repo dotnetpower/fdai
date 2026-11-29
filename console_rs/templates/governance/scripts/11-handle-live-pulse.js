@@ -608,5 +608,36 @@
         }
         await probeTask;
       });
+      window.addEventListener("fdai:locale-change", () => {
+        const pid = activeGovernancePanelId();
+        if (pid === "rules") {
+          if (typeof activeRail === "string" && activeRail.startsWith("fw-")) {
+            if (typeof renderFrameworkMatrix === "function") renderFrameworkMatrix(activeRail);
+          } else if (typeof activeRail === "string" && activeRail.startsWith("sec-")) {
+            if (typeof renderSecurityGovernanceView === "function") renderSecurityGovernanceView(activeRail);
+          } else if (typeof activeRail === "string" && activeRail === "adv-waf") {
+            const advPane = document.getElementById("govAdvisorWafPane");
+            if (advPane && window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function") {
+              window.fdaiAdvisor.loadRulesPane(advPane);
+            }
+          } else if (typeof renderRulesTable === "function") {
+            renderRulesTable();
+          }
+        } else if (pid === "ontology" && isGovernanceLiveMode()) {
+          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+          const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
+          if (activeTab === "knowledge" && liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
+            lastOntoKgSig = "";
+            renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
+          } else if (activeTab === "schema" && liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
+            lastOntoSchemaSig = "";
+            renderLiveOntologySchemaSvg(liveOntologyGraphData);
+          } else if (activeTab === "semantic" && liveOntologyGraphData && typeof renderLiveOntologySemanticTriples === "function") {
+            renderLiveOntologySemanticTriples(liveOntologyGraphData);
+          } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
+            scheduleLineageRender();
+          }
+        }
+      });
     });
   })();

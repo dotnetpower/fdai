@@ -385,6 +385,11 @@
     function extractCleanActionLabel(button) {
       const aria = button.getAttribute("aria-label");
       if (aria && aria.trim()) return aria.trim();
+      if (button.children && button.children.length > 1 && typeof button.querySelector === "function") {
+        const titleEl = button.querySelector(".act-title, .card-title, .ag-traj-title, .ag-cat-title, strong, h3, h4");
+        const titleText = titleEl && titleEl.textContent ? titleEl.textContent.replace(/\s+/g, " ").trim() : "";
+        if (titleText) return titleText;
+      }
       const clone = button.cloneNode(true);
       if (clone && typeof clone.querySelectorAll === "function") {
         clone.querySelectorAll(".tab-count, .stat-pill-v, [id$='Cnt']").forEach((el) => el.remove());
@@ -398,7 +403,10 @@
 
     function enhanceAgentAction(button) {
       const label = extractCleanActionLabel(button);
-      if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
+      const translatedLabel = (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function")
+        ? window.fdaiV4I18n.t(label)
+        : label;
+      if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", translatedLabel);
       if (!button.hasAttribute("data-ut-body")) {
         const body = button.matches("[data-ho-edit], #hoResetAllBtn")
           ? "담당자 변경안을 이 브라우저에서 미리 봅니다. 서버 설정이나 실행 권한은 변경하지 않습니다."

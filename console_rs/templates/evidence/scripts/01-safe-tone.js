@@ -1,6 +1,15 @@
   (function () {
     "use strict";
 
+    function evTr(text) {
+      var s = String(text == null ? "" : text);
+      if (!s) return s;
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
+        return window.fdaiV4I18n.translate(s);
+      }
+      return s;
+    }
+
     function safeTone(tone) {
       var t = String(tone || "").trim().toLowerCase();
       if (t === "live" || t === "human" || t === "sec" || t === "sre" || t === "auto" || t === "neutral") {
@@ -619,7 +628,7 @@
       if (!btn || !btn.isConnected) return;
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
       if (btn._evFlashTimer) clearTimeout(btn._evFlashTimer);
-      btn.textContent = label || "복사됨 ✓";
+      btn.textContent = evTr(label || "복사됨 ✓");
       btn.classList.add("ev-btn-copied");
       btn._evFlashTimer = setTimeout(function () {
         btn.textContent = btn.dataset.origLabel || btn.textContent;
@@ -821,7 +830,7 @@
     function showToast(msg) {
       var el = document.getElementById("evToast");
       if (!el) return;
-      el.textContent = msg;
+      el.textContent = evTr(msg);
       el.classList.add("is-visible");
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(function () {
@@ -1082,7 +1091,7 @@
     }
 
     function wrapCanvasLines(ctx, text, maxWidth) {
-      var raw = String(text == null ? "" : text);
+      var raw = evTr(String(text == null ? "" : text));
       if (!raw) return [""];
       var lines = [];
       raw.split(/\r?\n/).forEach(function (para) {

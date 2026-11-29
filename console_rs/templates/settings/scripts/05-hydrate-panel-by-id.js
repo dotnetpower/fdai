@@ -330,8 +330,8 @@
         pendingDeepLinkItemId = selItem;
         if (!applyDeepLinkSelection(selItem) && isLiveMode()) {
           hydratePanelById(targetTab).then(() => {
-            if (!applyDeepLinkSelection(selItem)) toast("Deep-link item is unavailable or ambiguous in this panel.");
-          }).catch(() => toast("Unable to load the deep-link item."));
+            if (!applyDeepLinkSelection(selItem)) toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
+          }).catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
         }
       } else {
         pendingDeepLinkItemId = null;
@@ -713,14 +713,14 @@
           hydratePanelById(resolved, { force: true })
             .then(() => {
               if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
-                toast("Deep-link item is unavailable or ambiguous in this panel.");
+                toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
               }
             })
-            .catch(() => toast("Unable to load the deep-link item."));
+            .catch(() => toast("딥링크 항목을 불러오지 못했습니다."));
         } else {
           restoreSampleSnapshots();
           if (pendingDeepLinkItemId && !applyDeepLinkSelection(pendingDeepLinkItemId)) {
-            toast("Deep-link item is unavailable or ambiguous in this panel.");
+            toast("현재 패널에서 딥링크 항목을 찾을 수 없거나 모호합니다.");
           }
         }
         if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
@@ -729,5 +729,34 @@
         applyBrowserPrefsToControls();
         syncThemeButtonsFromDom();
       }, 20);
+    });
+
+    window.addEventListener("fdai:locale-change", (ev) => {
+      const nextLang = ev?.detail?.lang === "en" ? "en" : "ko";
+      applyBrowserPrefsToControls();
+      const pid = getActivePanelId();
+      const activePanel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
+      const metaKo = getPanelMetaKo(pid, activePanel);
+      const titleEl = document.getElementById("activePanelTitle");
+      const subEl = document.getElementById("activePanelSubtitle");
+      if (titleEl) titleEl.textContent = metaKo.title;
+      if (subEl && metaKo.summary) subEl.textContent = metaKo.summary;
+      syncScopeChrome();
+      syncSettingsChatContext(null);
+      syncEmailRecipientPreview();
+      enhanceSettingsCode(document, { forceRebuild: true });
+      document.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
+        if (el.dataset.slStatusKo) {
+          el.textContent = window.fdaiV4I18n?.t
+            ? window.fdaiV4I18n.t(el.dataset.slStatusKo)
+            : el.dataset.slStatusKo;
+        }
+      });
+      document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
+        evaluateFormPanel(panel);
+      });
+      if (nextLang === "en" && window.fdaiV4I18n?.apply) {
+        window.fdaiV4I18n.apply("en", document.getElementById("fdaiMain") || document);
+      }
     });
   })();
