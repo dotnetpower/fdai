@@ -133,13 +133,14 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "reports", path: "/evidence/reports", group: "evidence", label: "Operational reports", label_ko: "운영 보고서", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F10.3"] },
     // 6. AI Chat (AI 채팅 — 1 panel)
     PanelSpec { id: "command-deck-chat", path: "/chat", group: "chat", label: "AI Chat (Command Deck)", label_ko: "AI 채팅", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.2"] },
-    // 7. Labs (실험실 — 6 panels)
+    // 7. Labs (실험실 — 7 panels)
     PanelSpec { id: "labs", path: "/labs", group: "labs", label: "Labs overview", label_ko: "실험실 개요", locked: false, workloads: &[], loops: &[], addons: &[], features: &[] },
     PanelSpec { id: "aks-commerce", path: "/labs/aks-commerce", group: "labs", label: "AKS commerce demo", label_ko: "AKS 데모 환경", locked: false, workloads: &[], loops: &["cost-governance"], addons: &[], features: &["F09.2"] },
     PanelSpec { id: "assurance-twin", path: "/labs/assurance-twin", group: "labs", label: "Assurance twin simulation", label_ko: "사전 검증 시뮬레이션", locked: false, workloads: &[], loops: &["assurance-twin"], addons: &[], features: &["F12.3"] },
     PanelSpec { id: "forecast-learning", path: "/labs/forecast-learning", group: "labs", label: "Forecast model learning", label_ko: "예측 모델 학습", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.4", "F13.1"] },
     PanelSpec { id: "conversation-assurance", path: "/labs/conversation-assurance", group: "labs", label: "Conversation quality check", label_ko: "대화 품질 점검", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     PanelSpec { id: "context-selection-comparisons", path: "/labs/context-selection-comparisons", group: "labs", label: "Context comparison", label_ko: "참조 정보 비교", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
+    PanelSpec { id: "agent-gateway", path: "/labs/agent-gateway", group: "labs", label: "MCP & A2A agent gateway", label_ko: "MCP · A2A 에이전트 연동", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F08.3"] },
     // 8. Settings (설정 — 8 panels)
     PanelSpec { id: "settings-general", path: "/settings/general", group: "settings", label: "General", label_ko: "일반", locked: true, workloads: &[], loops: &[], addons: &[], features: &["F01.1"] },
     PanelSpec { id: "settings-environment", path: "/settings/environment", group: "settings", label: "Environment & collectors", label_ko: "실행 환경 · 수집기", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F01.1", "F15.1"] },
@@ -924,7 +925,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 68);
+        assert_eq!(panels.len(), 69);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -948,7 +949,7 @@ mod tests {
             vec![
                 ("lite-observe-alert", 17),
                 ("standard-sre", 47),
-                ("full-enterprise", 68),
+                ("full-enterprise", 69),
             ]
         );
     }

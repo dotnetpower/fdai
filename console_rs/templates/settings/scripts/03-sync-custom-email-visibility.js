@@ -1,13 +1,20 @@
-    function syncCustomEmailVisibility() {
+    function syncCustomEmailVisibility(opts = {}) {
       const custom = document.querySelector('input[name="slEmailMode"][value="custom"]')?.checked;
+      document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {
+        r.closest(".sl-radio-card")?.classList.toggle("is-selected", r.checked);
+      });
       const wrap = document.getElementById("slCustomEmailWrap");
       if (wrap) wrap.hidden = !custom;
       if (!custom) customEmailTouched = false;
+      if (custom && opts.focusInput) {
+        const input = document.getElementById("slCustomEmailInput");
+        if (input) window.requestAnimationFrame(() => input.focus());
+      }
       syncEmailRecipientPreview();
     }
     document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => r.addEventListener("change", () => {
       customEmailTouched = false;
-      syncCustomEmailVisibility();
+      syncCustomEmailVisibility({ focusInput: r.value === "custom" && r.checked });
     }));
     document.querySelectorAll("[data-email-preview-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -779,7 +786,7 @@
       const listEl = document.getElementById("slCollectorList");
       if (listEl) {
         listEl.replaceChildren(
-          createEmptyNoticeBox("수집된 수집기 · 프로브 데이터 없음", `${msg} — 수집되지 않은 값은 0 또는 예제 데이터로 대체하지 않습니다.`)
+          createEmptyNoticeBox("수집된 수집기 · 프로브 데이터 없음", `${msg}: 수집되지 않은 값은 0 또는 예제 데이터로 대체하지 않습니다.`)
         );
       }
       const lifeBody = document.getElementById("slEnvLifecycleBody");
@@ -869,7 +876,7 @@
       const inboxList = document.getElementById("slIamInboxList");
       if (inboxList) {
         inboxList.replaceChildren(
-          createEmptyNoticeBox("수집된 권한 요청 없음", `${msg} — 자가 승인 차단 및 승인자 ≠ 실행자 규칙은 항상 활성입니다.`)
+          createEmptyNoticeBox("수집된 권한 요청 없음", `${msg}: 자가 승인 차단 및 승인자 ≠ 실행자 규칙은 항상 활성입니다.`)
         );
       }
     }
@@ -886,7 +893,7 @@
       const whList = document.getElementById("slWebhookList");
       if (whList) {
         whList.replaceChildren(
-          createEmptyNoticeBox("구성된 A2/A4 알림 웹훅 채널 없음", `${msg} — 예제 웹훅 URL을 표시하지 않습니다.`)
+          createEmptyNoticeBox("구성된 A2/A4 알림 웹훅 채널 없음", `${msg}: 예제 웹훅 URL을 표시하지 않습니다.`)
         );
       }
       const whRes = document.getElementById("slWebhookLastResult");
@@ -929,7 +936,7 @@
         title.className = "insp-title";
         title.textContent = "PostgreSQL 활성 운영 메모 (미측정)";
         frag.appendChild(title);
-        frag.appendChild(createEmptyNoticeBox("수집된 운영 메모 없음", `${msg} — 예제 메모를 표시하지 않습니다.`));
+        frag.appendChild(createEmptyNoticeBox("수집된 운영 메모 없음", `${msg}: 예제 메모를 표시하지 않습니다.`));
         const empty = createEmptyNoticeBox(
           "조건과 일치하는 저장된 운영 메모가 없습니다",
           "범위 필터나 검색어를 초기화하면 전체 활성 운영 메모와 관측 범위를 다시 확인할 수 있습니다."
@@ -988,6 +995,9 @@
         renderGeneralUnmeasured(res.data?.reason || "서버 미연결");
         return res.data;
       }
+      if (typeof res.data.db_writes_allowed === "boolean") {
+        syncReadonlyPills(res.data.db_writes_allowed);
+      }
       const d = res.data.data;
       const badge = document.getElementById("slGeneralStatusBadge");
       const envName = slHumanize.env(d.environment);
@@ -996,8 +1006,9 @@
       setBadgeElement(badge, "live", `실측 연결됨 · ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
       if (isFormPanelDirty("settings-general")) return res.data;
       const localPrefs = window.fdaiV4Prefs?.get?.() || {};
-      if (!localPrefs.lang && d.locale) {
+      if (!localPrefs.lang && (d.locale === "ko" || d.locale === "en")) {
         setControlInitial(document.getElementById("slLocaleSelect"), d.locale);
+        window.fdaiV4I18n?.apply?.(d.locale);
       }
       setControlInitial(document.getElementById("slAnswerDetail"), d.answer_detail);
       setControlInitial(document.getElementById("slAnswerFormat"), d.answer_format);

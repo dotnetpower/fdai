@@ -110,6 +110,17 @@
             "inventory.observer.sync": "인벤토리 고속 동기화",
             "ontology.resource.projected": "온톨로지 그래프 반영",
             "settings.general.patch": "콘솔 설정 변경 감사",
+            "control_loop.t0_evaluate": "T0 OPA 규칙 평가",
+            "azure.monitor.metrics.read": "Monitor 메트릭 관측",
+            "azure.log_analytics.query": "Log Analytics 질의",
+            "fdai.rule_evaluator.tick": "규칙 카탈로그 평가",
+            "observation_campaign.metrics": "메트릭 관측 캠페인",
+            "observation_campaign.logs": "로그 관측 캠페인",
+            "observation_campaign.rules": "규칙 전수 평가 캠페인",
+            "observation_campaign.activity-log": "활동 로그 수집 캠페인",
+            "observation_campaign.inventory": "인벤토리 관측 캠페인",
+            "analyzer.finding.detected": "T0 규칙 위반 탐지",
+            "ontology.finding.open": "온톨로지 규칙 탐지",
             "control_loop.t1_evaluate": "규칙 유사도 평가",
             "control_loop.abstain": "판단 유보",
             "control_loop.compliant": "규칙 준수 확인",
@@ -119,7 +130,18 @@
           const resultKo = STEP_SHORT_KO[String(rawAction).toLowerCase()] || copy.actionKo || H.stage(rawResultKey);
           const tierRaw = r.tier ? String(r.tier).toUpperCase() : "";
           const tierKo = r.tier ? `${String(r.tier).toUpperCase()} 판단` : copy.modeShort;
-          const reasonKo = r.reason ? humanizeReason(r.reason) : "";
+          const rawReason = r.reason || (() => {
+            const m = String(r.summary || "").match(/\(([a-z0-9_:-]+)\)\s*$/i);
+            return m ? m[1] : "";
+          })();
+          const reasonKo = rawReason ? humanizeReason(rawReason) : "";
+          const rawSummary = r.summary && String(r.summary).trim() ? String(r.summary).trim() : "";
+          const isKoreanSummary = rawSummary && /[가-힣]/.test(rawSummary);
+          const cleanExplicitSummary = isKoreanSummary
+            ? rawSummary
+            : (copy.targetDisplay && copy.ruleKo
+                ? `${copy.targetDisplay} · ${copy.ruleKo}${reasonKo ? ` — ${reasonKo}` : ""}`
+                : (reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence));
           const summaryText = reasonKo ? `${copy.sentence} (${reasonKo})` : copy.sentence;
           return {
             id: `seq-${r.seq || sIdx}`,
@@ -149,9 +171,9 @@
             tierLabel: tierKo,
             outcome: r.outcome || "",
             decision: r.decision || "",
-            reason: r.reason || "",
+            reason: rawReason,
             eventId: r.event_id || "",
-            explicitSummary: r.summary || "",
+            explicitSummary: cleanExplicitSummary,
             inputs: Array.isArray(r.inputs) ? r.inputs : [],
             outputs: Array.isArray(r.outputs) ? r.outputs : [],
             conversation: Array.isArray(r.conversation) ? r.conversation : [],
@@ -186,7 +208,42 @@
         });
 
         const richestStep = steps.find((s) => s.targetLabel || s.ruleLabel || s.remediationLabel) || steps[steps.length - 1];
-        const trajHeadline = richestStep ? richestStep.headline : "운영 이벤트 처리";
+        const cidLow = cid.toLowerCase();
+        const provisionalTraj = { id: cid, steps };
+        const batchFlag = isBatchTrajectory(provisionalTraj);
+        let trajHeadline = richestStep ? richestStep.headline : "운영 이벤트 처리";
+        let trajSubtitle = "";
+        let trajStatus = richestStep && richestStep.severityLabel ? `${richestStep.severityLabel} · ${statusText}` : statusText;
+        if (batchFlag) {
+          const bSum = summarizeBatchTrajectory(provisionalTraj);
+          const highTotal = bSum.sevCounts.critical + bSum.sevCounts.high;
+          const sevParts = [];
+          if (bSum.sevCounts.critical > 0) sevParts.push(`긴급 ${bSum.sevCounts.critical}`);
+          if (bSum.sevCounts.high > 0) sevParts.push(`높음 ${bSum.sevCounts.high}`);
+          if (bSum.sevCounts.medium > 0) sevParts.push(`보통 ${bSum.sevCounts.medium}`);
+          if (bSum.sevCounts.low > 0) sevParts.push(`낮음 ${bSum.sevCounts.low}`);
+          if (cidLow.startsWith("analyzer-t0:") || cidLow.startsWith("ontology-findings:")) {
+            trajHeadline = `T0 정책 일괄 평가 · ${bSum.groups.length}개 규칙 / ${stepCount}건 탐지`;
+            trajSubtitle = `${sevParts.length ? `심각도 분포: ${sevParts.join(" · ")} · ` : ""}영향 리소스 ${bSum.uniqueResourceCount}개 · 규칙 행을 클릭해 해당 리소스만 필터링하세요.`;
+            trajStatus = highTotal > 0 ? `높음 ${highTotal}건 · ${statusText}` : statusText;
+          } else if (cidLow.startsWith("ontology-sync:")) {
+            trajHeadline = `온톨로지 리소스 그래프 반영 · ${bSum.uniqueResourceCount || stepCount}건`;
+            trajSubtitle = `Muninn 온톨로지 일괄 갱신 · 대상 리소스 ${bSum.uniqueResourceCount}개`;
+          } else if (cidLow === "live" || cidLow.startsWith("azure-arg-") || cidLow.startsWith("azure-arm-") || cidLow.startsWith("inventory-observer:")) {
+            trajHeadline = `Azure 관측·수집 일괄 배치 · ${bSum.groups.length}종 / ${stepCount}건`;
+            trajSubtitle = `대상 리소스 ${bSum.uniqueResourceCount}개 · 작업 유형 ${bSum.groups.length}종`;
+          } else {
+            trajHeadline = `${richestStep ? richestStep.agent : "에이전트"} 일괄 작업 · ${bSum.groups.length}종 / ${stepCount}건`;
+            trajSubtitle = `${sevParts.length ? `심각도: ${sevParts.join(" · ")} · ` : ""}대상 리소스 ${bSum.uniqueResourceCount}개`;
+          }
+        } else if (cidLow.startsWith("observation-campaign:")) {
+          const domains = [...new Set(steps.map((s) => String(s.topic || "").replace("observation_campaign.", "")).filter(Boolean))];
+          trajHeadline = `관측 캠페인 일괄 완료 (${domains.slice(0, 4).join(" · ") || `${stepCount}종`})`;
+          trajSubtitle = `참여 에이전트 ${[...agentsInTraj].join(" → ")} · ${stepCount}개 관측 원천 동기화`;
+        } else if (cidLow.startsWith("console-settings:")) {
+          trajHeadline = `콘솔 설정 변경 감사 이력 · ${stepCount}건`;
+          trajSubtitle = `운영자 설정 변경에 대한 Saga 감사 원장 기록`;
+        }
         const latestWhenKo = maxTs != null ? H.timestamp(maxTs) : "시각 미측정";
         const corrLabel = richestStep && richestStep.incidentNumber
           ? `${richestStep.incidentNumber} · ${latestWhenKo}`
@@ -205,20 +262,22 @@
           id: cid,
           displayLabel: corrLabel,
           baseTitle: trajHeadline,
+          subtitle: trajSubtitle,
+          isBatch: batchFlag,
           title: `${trajHeadline} (${stepCount}단계)`,
-          status: richestStep && richestStep.severityLabel ? `${richestStep.severityLabel} · ${statusText}` : statusText,
+          status: trajStatus,
           tone: statusTone,
           totalMs: spanMs,
           endMs: maxTs || 0,
           durationLabel,
           axisLabels,
           phases: [
-            { label: "수집", state: phaseCounts.intake > 0 ? "done" : "pending", note: phaseCounts.intake > 0 ? `${phaseCounts.intake}건 기록` : "기록 없음" },
-            { label: "조회 · 분석", state: phaseCounts.evidence > 0 ? "done" : "pending", note: phaseCounts.evidence > 0 ? `${phaseCounts.evidence}건 기록` : "기록 없음" },
-            { label: "판단", state: phaseCounts.judgment > 0 ? "done" : "pending", note: phaseCounts.judgment > 0 ? `${phaseCounts.judgment}건 기록` : "기록 없음" },
+            { label: "수집", state: phaseCounts.intake > 0 ? "done" : "pending", note: phaseCounts.intake > 0 ? `${phaseCounts.intake}건 관측` : "기록 없음" },
+            { label: "조회 · 분석", state: phaseCounts.evidence > 0 ? "done" : "pending", note: phaseCounts.evidence > 0 ? `${phaseCounts.evidence}건 색인` : "기록 없음" },
+            { label: "판단", state: phaseCounts.judgment > 0 ? "done" : "pending", note: phaseCounts.judgment > 0 ? `${phaseCounts.judgment}건 판정` : "기록 없음" },
             { label: "승인", state: phaseCounts.approval > 0 ? "attention" : "pending", note: phaseCounts.approval > 0 ? `검토 필요 (${phaseCounts.approval})` : "기록 없음" },
             { label: "실행", state: phaseCounts.execution > 0 ? "done" : "pending", note: phaseCounts.execution > 0 ? `${phaseCounts.execution}건 적용` : "기록 없음" },
-            { label: "감사 · 결과", state: phaseCounts.outcome > 0 || stepCount > 0 ? "done" : "pending", note: phaseCounts.outcome > 0 ? `${phaseCounts.outcome}건 봉인` : `${stepCount}건 기록` }
+            { label: "감사 · 결과", state: phaseCounts.outcome > 0 ? "done" : "pending", note: phaseCounts.outcome > 0 ? `${phaseCounts.outcome}건 봉인` : "기록 없음" }
           ],
           steps
         });
@@ -536,9 +595,11 @@
       delete panelLastError[panelId];
       if (panelId === "agents") {
         applyLiveAgentsSummary(res.data);
+        if (!hoState.measured) probePanelEndpoint("handover");
       } else if (panelId === "pantheon") {
         applyLiveAgentsSummary(res.data);
         await fetchPantheonAgentLive(orgState.selected);
+        if (!hoState.measured) probePanelEndpoint("handover");
       } else if (panelId === "handover") {
         applyLiveHandover(res.data);
       } else if (panelId === "agent-activity") {

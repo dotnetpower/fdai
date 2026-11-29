@@ -6,7 +6,30 @@
 use crate::db::{cell_i64, cell_str, quote_like_contains, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
+
+#[derive(Debug, Clone)]
+struct CachedChatSnapshot {
+    fingerprint: String,
+    cached_at: Instant,
+    observed_resource_groups: Vec<ChatResourceGroupRow>,
+    resource_type_counts: Vec<(String, i64)>,
+    location_counts: Vec<(String, i64)>,
+    state_anomalies: Vec<ChatResourceStateRow>,
+    key_workload_states: Vec<ChatResourceStateRow>,
+    security_posture: Vec<ChatSecurityPostureRow>,
+    observed_rules: Vec<ChatRuleSummaryRow>,
+    rag_raw_rows: Vec<(String, String, String, String, String, String)>,
+}
+
+static CHAT_SNAPSHOT_CACHE: OnceLock<RwLock<Option<CachedChatSnapshot>>> = OnceLock::new();
+const CHAT_SNAPSHOT_TTL: Duration = Duration::from_secs(60);
+
+fn chat_snapshot_cache() -> &'static RwLock<Option<CachedChatSnapshot>> {
+    CHAT_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None))
+}
 
 #[derive(Debug, Clone)]
 pub struct ChatResourceRow {
@@ -16,6 +39,74 @@ pub struct ChatResourceRow {
     pub location: String,
     pub revision: i64,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatResourceGroupRow {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub scope_id: String,
+    pub state: String,
+    pub resource_count: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatResourceStateRow {
+    pub id: String,
+    pub resource_type: String,
+    pub name: String,
+    pub resource_group: String,
+    pub location: String,
+    pub state: String,
+    pub sku: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatChangeSummaryRow {
+    pub resource_group: String,
+    pub resource_type: String,
+    pub updated_count: i64,
+    pub latest_updated_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatTransitionRow {
+    pub subject_type: String,
+    pub state_type: String,
+    pub from_state: String,
+    pub to_state: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatKnowledgeDocRow {
+    pub source_table: String,
+    pub doc_id: String,
+    pub title: String,
+    pub section: String,
+    pub excerpt: String,
+    pub updated_at: String,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatRuleSummaryRow {
+    pub rule_id: String,
+    pub resource_type: String,
+    pub severity: String,
+    pub title_ko: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatSecurityPostureRow {
+    pub resource_type: String,
+    pub total: i64,
+    pub admin_on: i64,
+    pub pub_on: i64,
+    pub pub_off: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +178,7 @@ pub struct ChatDbEvidence {
     pub step_durations_ms: [u64; 3],
     pub resources_total: i64,
     pub azure_resources_total: i64,
+    pub resource_groups_total: i64,
     pub connected_nodes: i64,
     pub broken_links: i64,
     pub links_total: i64,
@@ -100,6 +192,32 @@ pub struct ChatDbEvidence {
     pub llm_invocations_total: i64,
     pub focus_cost_export_count: i64,
     pub matched_resources: Vec<ChatResourceRow>,
+    pub observed_resource_groups: Vec<ChatResourceGroupRow>,
+    pub resource_type_counts: Vec<(String, i64)>,
+    pub location_counts: Vec<(String, i64)>,
+    pub state_anomalies: Vec<ChatResourceStateRow>,
+    pub key_workload_states: Vec<ChatResourceStateRow>,
+    pub failed_resources_total: i64,
+    pub stopped_or_deallocated_total: i64,
+    pub resources_updated_24h: i64,
+    pub audits_24h: i64,
+    pub transitions_24h: i64,
+    pub latest_snapshot_at: String,
+    pub latest_snapshot_source: String,
+    pub oldest_resource_updated_at: String,
+    pub newest_resource_updated_at: String,
+    pub recent_changes: Vec<ChatChangeSummaryRow>,
+    pub recent_transitions: Vec<ChatTransitionRow>,
+    pub scoped_rg_name: String,
+    pub scoped_rg_type_counts: Vec<(String, i64)>,
+    pub scoped_rg_resources: Vec<ChatResourceStateRow>,
+    pub knowledge_chunks_total: i64,
+    pub document_versions_total: i64,
+    pub catalog_documents_total: i64,
+    pub framework_controls_total: i64,
+    pub rag_documents: Vec<ChatKnowledgeDocRow>,
+    pub observed_rules: Vec<ChatRuleSummaryRow>,
+    pub security_posture: Vec<ChatSecurityPostureRow>,
     pub matched_links: Vec<ChatLinkRow>,
     pub matched_rules: Vec<String>,
     pub incidents: Vec<ChatIncidentRow>,
@@ -148,7 +266,7 @@ pub fn human_object_type_ko(raw: &str) -> &'static str {
         "BenchmarkValidation" => "벤치마크 검증",
         "Incident" => "인시던트",
         "Subscription" => "구독",
-        "ResourceGroup" => "리소스 그룹",
+        "ResourceGroup" | "resource-group" => "리소스 그룹",
         _ => "운영 리소스",
     }
 }
@@ -357,11 +475,271 @@ fn chat_scope_query_value(raw: &str) -> &str {
     }
 }
 
+fn is_sentinel_scope(raw: &str) -> bool {
+    let low = raw.trim().to_ascii_lowercase();
+    low.is_empty()
+        || matches!(
+            low.as_str(),
+            "active-scope" | "all" | "global" | "command-deck-chat"
+        )
+}
+
+#[must_use]
+pub fn is_resource_group_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.contains("리소스그룹") || trimmed.contains("리소스 그룹") {
+        return true;
+    }
+    if lower.contains("resource group")
+        || lower.contains("resource-group")
+        || lower.contains("resourcegroup")
+    {
+        return true;
+    }
+    for ko_rg in [
+        "rg 목록",
+        "rg목록",
+        "rg 리스트",
+        "rg리스트",
+        "rg 개수",
+        "rg개수",
+        "rg 몇",
+        "rg 현황",
+        "rg현황",
+    ] {
+        if lower.contains(ko_rg) {
+            return true;
+        }
+    }
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|t| !t.is_empty())
+        .collect();
+    tokens.iter().any(|t| *t == "rg" || *t == "rgs")
+        && (tokens.iter().any(|t| matches!(*t, "list" | "show" | "count" | "all" | "inventory"))
+            || trimmed.contains("목록")
+            || trimmed.contains("리스트")
+            || trimmed.contains("개수")
+            || trimmed.contains("몇")
+            || trimmed.contains("알려")
+            || trimmed.contains("보여")
+            || trimmed.contains("현황"))
+}
+
+#[must_use]
+pub fn is_inventory_summary_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() || is_resource_group_prompt(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    trimmed.contains("유형별")
+        || trimmed.contains("종류별")
+        || trimmed.contains("타입별")
+        || trimmed.contains("리전별")
+        || trimmed.contains("지역별")
+        || trimmed.contains("리소스 분포")
+        || trimmed.contains("인벤토리")
+        || (trimmed.contains("관리 중") && trimmed.contains("리소스"))
+        || (trimmed.contains("구독") && (trimmed.contains("리소스") || trimmed.contains("요약")))
+        || lower.contains("by type")
+        || lower.contains("by location")
+        || lower.contains("by region")
+        || lower.contains("inventory")
+        || lower.contains("resource types")
+        || lower.contains("what resources")
+}
+
+#[must_use]
+pub fn is_resource_state_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "중지", "멈춰", "멈춘", "정지", "할당 해제", "할당해제", "실패", "비정상", "저하",
+        "사용 불가", "준비되지", "실행 중", "전원", "데이터베이스", "가상 머신", "가상머신",
+        "클러스터", "노드", "스토리지", "캐시", "컨테이너", "앱 서비스", "함수", "헬스",
+        "건강", "전체 상태", "환경 상태", "문제", "이상", "이슈", "오류", "에러", "네트워크",
+        "서브넷", "방화벽", "피어링", "꺼져", "꺼진",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "stopped", "paused", "deallocated", "failed", "degraded", "unhealthy", "unavailable",
+        "not ready", "power state", "database", "postgresql", "mysql", "virtual machine",
+        "aks", "kubernetes", "node pool", "nodepool", "storage account", "container app",
+        "health summary", "service health", "overall health", "running", "problem", "issue",
+        "anomaly", "broken", "network", "vnet", "nsg", "private endpoint", "subnet",
+        "firewall", "peering",
+    ];
+    if en_terms.iter().any(|k| lower.contains(k)) {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .any(|t| matches!(t, "db" | "dbs" | "vm" | "vms" | "aks" | "sql" | "health"))
+}
+
+#[must_use]
+pub fn is_change_or_freshness_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "24시간", "변경", "변화", "바뀐", "수정된", "생성된", "삭제된", "오래된 데이터",
+        "신선도", "마지막 갱신", "최근 갱신", "언제 것", "언제 수집", "타임라인",
+        "상태 이벤트", "전이",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "changed", "changes", "last 24", "24 hours", "24h", "freshness", "oldest data",
+        "stale", "snapshot time", "last updated", "recent updates", "state events",
+        "what changed",
+    ];
+    en_terms.iter().any(|k| lower.contains(k))
+}
+
+#[must_use]
+pub fn is_governance_rag_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "문서", "업로드", "런북", "가이드", "지침", "매뉴얼", "핸드오버", "인수인계",
+        "규정", "절차서", "표준안", "지식", "청크", "정책서", "보안 기준", "운영 기준",
+        "사내 정책", "거버넌스 문서",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "runbook", "document", "documents", "uploaded", "playbook", "guideline",
+        "handover", "knowledge", "chunk", "policy doc", "governance doc",
+    ];
+    if en_terms.iter().any(|k| lower.contains(k)) {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .any(|t| matches!(t, "rag" | "sop" | "sops" | "doc" | "docs"))
+}
+
+#[must_use]
+pub fn is_rule_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "운영 규칙", "운영규칙", "규칙", "정책", "위반", "준수", "컴플라이언스",
+        "통제 항목", "통제", "필수 태그", "중복성", "백업 규칙", "진단 설정 규칙",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "rule", "rules", "policy", "policies", "compliance", "mcsb", "wara",
+        "violation", "violations", "framework control", "ssl-enforcement",
+        "zone-redundant", "zone-redundancy", "purge-protection", "soft-delete",
+        "private-cluster", "network-policy", "rbac-enabled", "tde-required",
+        "https-only", "min-tls-version", "shared-key-access", "no-inbound-any",
+        "no-internet-inbound", "no-guest-privileged", "no-standing-privileged",
+        "no-wildcard-action", "no-privileged-subscription-scope", "ddos-plan",
+        "rotation-overdue", "snapshot-policy", "point-in-time-restore",
+        "geo-redundant-backup", "diagnostic-settings-required", "environment-tag",
+        "owner-tag", "cost-center-tag", "high-availability",
+        "cache.", "compute.vm.", "compute.vm-scale-set.", "disk.",
+        "kubernetes-cluster.", "kubernetes-node-pool.", "llm-endpoint.",
+        "managed-identity.", "network.nsg.", "network.vnet.", "object-storage.",
+        "ops.", "postgresql-server.", "resource-group.", "secret-store.",
+        "sql-database.", "subscription.",
+    ];
+    en_terms.iter().any(|k| lower.contains(k))
+}
+
+#[must_use]
+pub fn is_security_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ko_terms = [
+        "보안", "취약점", "권한", "역할 할당", "관리자 계정", "공용 접근", "공용 네트워크",
+        "암호화", "방화벽", "인바운드", "포트", "게스트", "특권", "와일드카드", "인증",
+        "비밀", "키 회전", "만료", "퍼지 보호", "삭제 보호", "프라이빗 클러스터",
+        "프라이빗 엔드포인트", "네트워크 격리", "노출", "진단 설정", "공존 위험", "태그 누락",
+        "관리 id",
+    ];
+    if ko_terms.iter().any(|k| trimmed.contains(k)) {
+        return true;
+    }
+    let en_terms = [
+        "security", "vulnerability", "vulnerabilities", "cve", "rbac", "privileged",
+        "admin user", "adminuserenabled", "public access", "public network", "publicnetworkaccess",
+        "encryption", "tde", "ssl", "tls", "https", "rdp", "ssh", "inbound", "nsg",
+        "firewall", "key vault", "secret-store", "purge protection", "soft delete",
+        "rotation", "guest", "wildcard", "role assignment", "managed identity", "mcsb",
+        "wara", "exposure", "exposed", "hardening", "posture", "zero trust",
+        "private endpoint", "private cluster", "shared key", "ddos", "diagnostic",
+        "blob", "container registry", "acr", "risk",
+    ];
+    en_terms.iter().any(|k| lower.contains(k))
+}
+
+fn extract_bilingual_rag_terms(prompt: &str) -> Vec<String> {
+    const KO_SUFFIXES: &[&str] = &[
+        "에서는", "으로는", "에서", "으로", "까지", "부터", "처럼", "보다",
+        "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만",
+    ];
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
+        "tell", "about", "please", "give", "list", "check", "문서", "알려줘", "보여줘",
+        "설명해줘", "요약해줘", "기준", "내용", "있어", "뭐야", "무엇", "어떻게",
+    ];
+    let mut terms = Vec::new();
+    for raw in prompt.split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '?' | '!' | ':' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '/')) {
+        let mut tok = raw.trim().to_ascii_lowercase();
+        if tok.chars().count() < 2 {
+            continue;
+        }
+        // Strip common Korean trailing particles for higher RAG recall
+        for suf in KO_SUFFIXES {
+            if tok.ends_with(suf) && tok.chars().count() >= suf.chars().count() + 2 {
+                tok = tok[..tok.len() - suf.len()].to_string();
+                break;
+            }
+        }
+        if tok.chars().count() >= 2 && !STOP.contains(&tok.as_str()) && !terms.contains(&tok) {
+            terms.push(tok);
+        }
+        if terms.len() >= 12 {
+            break;
+        }
+    }
+    terms
+}
+
 fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
-    const STOPWORDS: [&str; 24] = [
+    const STOPWORDS: [&str; 28] = [
         "the", "and", "for", "with", "from", "that", "this", "what", "how", "why", "show",
         "check", "status", "summary", "please", "help", "risks", "approvals", "ontology",
-        "trace", "active", "command", "deck", "chat",
+        "trace", "active", "active-scope", "all", "global", "command", "deck", "chat",
+        "command-deck-chat",
     ];
     let mut out: Vec<String> = Vec::new();
     let mut push_unique = |tok: String| {
@@ -382,7 +760,7 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
     }
 
     let selected_clean = chat_scope_query_value(selected_node);
-    if !selected_clean.is_empty() && selected_clean.len() >= 3 {
+    if !is_sentinel_scope(selected_clean) && selected_clean.len() >= 3 {
         push_unique(selected_clean.to_string());
     }
 
@@ -546,7 +924,7 @@ pub fn human_actor_ko(raw: &str) -> &'static str {
     } else if k.contains("forseti") || k.contains("policy") {
         "정책 심의 엔진"
     } else if k.contains("saga") || k.contains("audit") {
-        "감사 원장"
+        "운영 이력"
     } else if k.contains("mimir") {
         "규칙 평가기"
     } else if k.contains("thor") || k.contains("executor") {
@@ -560,9 +938,9 @@ pub fn human_actor_ko(raw: &str) -> &'static str {
 pub fn human_action_ko(raw: &str) -> &'static str {
     let k = raw.trim().to_ascii_lowercase();
     match k.as_str() {
-        "hil.requested" => "사람 승인 요청 생성",
-        "hil.approved" => "사람 승인 완료",
-        "hil.denied" => "사람 승인 거절",
+        "hil.requested" => "담당자 승인 요청 생성",
+        "hil.approved" => "담당자 승인 완료",
+        "hil.denied" => "담당자 승인 거절",
         "hil.timeout" => "승인 대기 만료",
         "hil.resumed" => "승인 후 작업 재개",
         "measurement.control_loop.v1" => "운영 상태 주기 측정",
@@ -571,7 +949,7 @@ pub fn human_action_ko(raw: &str) -> &'static str {
         "control_loop.compliant" => "정책 준수 확인",
         "risk_gate.unified" => "위험 등급 심사",
         "rca.hypothesis" => "근본 원인 가설 도출",
-        _ if k.starts_with("hil.") => "사람 승인 절차 처리",
+        _ if k.starts_with("hil.") => "담당자 승인 절차 처리",
         _ if k.starts_with("measurement.") => "운영 상태 측정 기록",
         _ if k.starts_with("incident.") => "인시던트 대응 처리",
         _ if k.starts_with("security.") || k.starts_with("code_security.") => "보안 점검 수행",
@@ -1258,7 +1636,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         }),
         json!({
             "id": "audit-log",
-            "label": "감사 원장 (2단계 무결성 검증)",
+            "label": "운영 이력 (2단계 무결성 검증)",
             "agent": "Saga",
             "icon": "/agent-icons/saga.svg",
             "state": "connected",
@@ -1408,9 +1786,14 @@ pub async fn query_chat_evidence(
     prompt: &str,
     selected_node: &str,
 ) -> Option<ChatDbEvidence> {
+    let rg_prompt = is_resource_group_prompt(prompt);
+    let inv_prompt = is_inventory_summary_prompt(prompt);
+    let state_prompt = is_resource_state_prompt(prompt);
+    let change_prompt = is_change_or_freshness_prompt(prompt);
+    let rag_prompt = is_governance_rag_prompt(prompt);
     let keywords = extract_query_keywords(prompt, selected_node);
 
-    // Stage 1: Snapshot & resource/incident lookup
+    // Stage 1: Snapshot, resource-group/type/state/freshness inventory & resource/incident lookup
     let t1 = Instant::now();
     let res_where = if keywords.is_empty() {
         String::from("WHERE object_type = 'Resource'")
@@ -1424,6 +1807,7 @@ pub async fn query_chat_evidence(
                     "(id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'name', '') ILIKE {pat} ESCAPE '\\' \
                      OR COALESCE(properties->>'title', '') ILIKE {pat} ESCAPE '\\' \
                      OR COALESCE(properties->>'mechanism_id', '') ILIKE {pat} ESCAPE '\\' \
+                     OR COALESCE(properties->>'type', '') ILIKE {pat} ESCAPE '\\' \
                      OR object_type ILIKE {pat} ESCAPE '\\')"
                 )
             })
@@ -1441,29 +1825,171 @@ pub async fn query_chat_evidence(
         String::from("(CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END)")
     };
     let match_res_sql = format!(
-        "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL}, \
+        "SELECT id, \
+         CASE WHEN object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'resource-group' THEN 'ResourceGroup' ELSE object_type END, \
+         {ENTITY_DISPLAY_NAME_SQL}, \
          COALESCE(properties->>'location', ''), revision, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM ontology_resource {res_where} \
          ORDER BY {primary_rank_sql}, updated_at DESC \
          LIMIT 6"
     );
-    let counts_sql = "SELECT count(*), \
-                      count(*) FILTER (WHERE object_type = 'Resource'), \
-                      count(*) FILTER (WHERE object_type = 'Rule'), \
-                      count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
-                      count(*) FILTER (WHERE id ILIKE '%focus-cost-export%'), \
-                      count(DISTINCT object_type), \
-                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id)) \
-                      FROM ontology_resource";
+    let rg_inventory_sql = "WITH rg_entities AS ( \
+                                SELECT \
+                                    id, \
+                                    split_part(id, '/', 1) AS scope_id, \
+                                    lower(split_part(id, '/', 3)) AS rg_key, \
+                                    COALESCE(NULLIF(trim(properties->>'name'), ''), split_part(id, '/', 3)) AS rg_name, \
+                                    COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS location, \
+                                    COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS rg_state, \
+                                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at \
+                                FROM ontology_resource \
+                                WHERE object_type = 'Resource' \
+                                  AND ( \
+                                      COALESCE(properties->>'type', '') = 'resource-group' \
+                                      OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = '') \
+                                  ) \
+                            ), \
+                            rg_member_counts AS ( \
+                                SELECT \
+                                    lower(split_part(id, '/', 3)) AS rg_key, \
+                                    count(*) FILTER (WHERE COALESCE(properties->>'type', '') <> 'resource-group') AS child_resources \
+                                FROM ontology_resource \
+                                WHERE object_type = 'Resource' \
+                                  AND split_part(id, '/', 2) = 'resource-group' \
+                                  AND split_part(id, '/', 3) <> '' \
+                                GROUP BY 1 \
+                            ) \
+                            SELECT \
+                                COALESCE(e.id, 'rg:' || m.rg_key), \
+                                COALESCE(e.rg_name, m.rg_key), \
+                                COALESCE(e.location, ''), \
+                                COALESCE(e.scope_id, ''), \
+                                COALESCE(m.child_resources, 0), \
+                                COALESCE(e.updated_at, ''), \
+                                COALESCE(e.rg_state, '') \
+                            FROM rg_entities e \
+                            FULL OUTER JOIN rg_member_counts m ON e.rg_key = m.rg_key \
+                            ORDER BY 5 DESC, 2 ASC \
+                            LIMIT 200";
+    let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
+                        FROM ontology_resource WHERE object_type = 'Resource' \
+                        GROUP BY 2 \
+                        UNION ALL \
+                        SELECT 'loc' AS kind, COALESCE(NULLIF(trim(properties->>'location'), ''), 'global') AS label, count(*) AS cnt \
+                        FROM ontology_resource WHERE object_type = 'Resource' \
+                        GROUP BY 2 \
+                        ORDER BY 1 ASC, 3 DESC, 2 ASC LIMIT 140";
+    let state_and_workloads_sql = "SELECT 'anomaly' AS bucket, id, \
+                                   COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
+                                   COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
+                                   split_part(id, '/', 3) AS rg, \
+                                   COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS loc, \
+                                   COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS st, \
+                                   COALESCE(NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), '') AS meta, \
+                                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts, \
+                                   0 AS prio \
+                                   FROM ontology_resource \
+                                   WHERE object_type = 'Resource' \
+                                     AND lower(COALESCE(properties->'properties'->>'state', properties->'properties'->>'status', properties->'properties'->'properties'->>'provisioningState', '')) ~ '(stop|dealloc|fail|degrad|unavail|pause|error|warn|unknown)' \
+                                   UNION ALL \
+                                   SELECT 'workload' AS bucket, id, \
+                                   COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
+                                   COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
+                                   split_part(id, '/', 3) AS rg, \
+                                   COALESCE(NULLIF(trim(properties->>'location'), ''), '') AS loc, \
+                                   COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), '') AS st, \
+                                   trim(both ' ' from concat_ws(',', \
+                                       NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), \
+                                       CASE WHEN COALESCE(properties->'properties'->'properties'->>'adminUserEnabled', '') = 'true' THEN 'adm=true' END, \
+                                       CASE WHEN lower(COALESCE(properties->'properties'->'properties'->>'publicNetworkAccess', '')) = 'disabled' THEN 'pub=Off' \
+                                            WHEN lower(COALESCE(properties->'properties'->'properties'->>'publicNetworkAccess', '')) = 'enabled' THEN 'pub=On' END \
+                                   )) AS meta, \
+                                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts, \
+                                   CASE \
+                                       WHEN COALESCE(properties->>'type', '') IN ('postgresql-server', 'mysql-server', 'sql-database', 'sql-server', 'cosmos-db', 'mariadb-server', 'cache') THEN 1 \
+                                       WHEN COALESCE(properties->>'type', '') IN ('compute.vm', 'kubernetes-cluster', 'kubernetes-node-pool') THEN 2 \
+                                       WHEN COALESCE(properties->>'type', '') IN ('compute.container-app', 'compute.function', 'compute.vm-scale-set') THEN 3 \
+                                       ELSE 4 END AS prio \
+                                   FROM ontology_resource \
+                                   WHERE object_type = 'Resource' \
+                                     AND COALESCE(properties->>'type', '') IN ( \
+                                         'postgresql-server', 'mysql-server', 'sql-database', 'sql-server', 'cosmos-db', 'mariadb-server', 'cache', \
+                                         'compute.vm', 'kubernetes-cluster', 'kubernetes-node-pool', 'compute.container-app', 'compute.function', \
+                                         'compute.vm-scale-set', 'object-storage', 'secret-store', 'container-registry', 'network.firewall', 'api-gateway' \
+                                     ) \
+                                   ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220";
+    let counts_and_freshness_sql = "SELECT \
+                         (SELECT count(*) FROM ontology_resource), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Rule'), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'PolicyArtifact'), \
+                         (SELECT count(*) FROM ontology_resource WHERE id ILIKE '%focus-cost-export%'), \
+                         (SELECT count(DISTINCT object_type) FROM ontology_resource), \
+                         (SELECT count(*) FROM ontology_resource WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id)), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))), \
+                         COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
+                         COALESCE((SELECT source FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1), ''), \
+                         COALESCE((SELECT min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource'), ''), \
+                         COALESCE((SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource WHERE object_type = 'Resource'), ''), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource' AND updated_at >= now() - interval '24 hours'), \
+                         (SELECT count(*) FROM audit_log WHERE created_at >= now() - interval '24 hours'), \
+                         (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
+                         (SELECT count(*) FROM audit_log), \
+                         (SELECT max(seq) FROM audit_log), \
+                         COALESCE((SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), ''), \
+                         (SELECT count(*) FROM conversation_outbound_delivery), \
+                         (SELECT count(*) FROM llm_invocation), \
+                         (SELECT count(*) FROM knowledge_chunk), \
+                         (SELECT count(*) FROM document_version WHERE active = true), \
+                         (SELECT count(*) FROM catalog_search_generation_document), \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'FrameworkControl')";
+    let recent_changes_sql = "SELECT split_part(id, '/', 3), \
+                              COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
+                              count(*), \
+                              max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+                              FROM ontology_resource \
+                              WHERE object_type = 'Resource' AND updated_at >= now() - interval '24 hours' \
+                              GROUP BY 1, 2 ORDER BY 3 DESC, 4 DESC LIMIT 25";
+    let recent_transitions_sql = "SELECT COALESCE(subject_type, ''), COALESCE(state_type, ''), \
+                                  COALESCE(from_state, ''), COALESCE(to_state, ''), \
+                                  to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                                  FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 10";
     let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5";
 
+    let rules_sql = "SELECT id, \
+                     COALESCE(properties->>'resource_type', properties->>'target_type', ''), \
+                     COALESCE(properties->>'severity', 'medium'), \
+                     COALESCE(properties->>'title', id) \
+                     FROM ontology_resource \
+                     WHERE object_type = 'Rule' \
+                     ORDER BY CASE lower(COALESCE(properties->>'severity', '')) \
+                         WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id ASC \
+                     LIMIT 80";
+    let rag_unified_sql = "SELECT 'knowledge_chunk' AS src, COALESCE(NULLIF(trim(doc_id), ''), chunk_id) AS doc_id, \
+                           COALESCE(NULLIF(trim(metadata->>'title'), ''), NULLIF(trim(metadata->>'filename'), ''), NULLIF(trim(source_ref), ''), doc_id) AS title, \
+                           COALESCE(NULLIF(trim(metadata->>'section'), ''), NULLIF(trim(metadata->>'heading'), ''), '') AS sec, \
+                           left(COALESCE(text, ''), 900) AS body, \
+                           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+                           FROM (SELECT * FROM knowledge_chunk ORDER BY created_at DESC LIMIT 60) kc \
+                           UNION ALL \
+                           SELECT 'document_version' AS src, document_id::text AS doc_id, \
+                           COALESCE(NULLIF(trim(payload->>'title'), ''), NULLIF(trim(payload->>'filename'), ''), NULLIF(trim(payload->>'name'), ''), document_id::text) AS title, \
+                           COALESCE(NULLIF(trim(payload->>'category'), ''), state) AS sec, \
+                           left(COALESCE(NULLIF(trim(payload->>'content'), ''), NULLIF(trim(payload->>'text'), ''), NULLIF(trim(payload->>'summary'), ''), payload::text), 900) AS body, \
+                           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS ts \
+                           FROM (SELECT * FROM document_version WHERE active = true ORDER BY updated_at DESC LIMIT 30) dv \
+                           UNION ALL \
+                           SELECT 'catalog_document' AS src, rule_id AS doc_id, '' AS title, COALESCE(document_kind, 'rule') AS sec, \
+                           left(COALESCE(text, ''), 700) AS body, '' AS ts \
+                           FROM (SELECT * FROM catalog_search_generation_document ORDER BY ordinal ASC LIMIT 60) cd";
+
     let (match_q, counts_q, inc_q) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
-        db.query_single_readonly(counts_sql),
+        db.query_single_readonly(counts_and_freshness_sql),
         db.query_single_readonly(inc_sql),
     );
     let Ok(counts_res) = counts_q else {
@@ -1477,34 +2003,464 @@ pub async fn query_chat_evidence(
     let focus_cost_export_count = cell_i64(cr, 4).unwrap_or(0);
     let distinct_object_types = cell_i64(cr, 5).unwrap_or(0);
     let connected_nodes = cell_i64(cr, 6).unwrap_or(0);
+    let latest_snapshot_at = cell_str(cr, 8);
+    let latest_snapshot_source = cell_str(cr, 9);
+    let oldest_resource_updated_at = cell_str(cr, 10);
+    let newest_resource_updated_at = cell_str(cr, 11);
+    let resources_updated_24h = cell_i64(cr, 12).unwrap_or(0);
+    let audits_24h = cell_i64(cr, 13).unwrap_or(0);
+    let transitions_24h = cell_i64(cr, 14).unwrap_or(0);
+    let audits_total = cell_i64(cr, 15).unwrap_or(0);
+    let latest_audit_seq = cell_i64(cr, 16);
+    let latest_audit_at = cell_str(cr, 17);
+    let deliveries_total = cell_i64(cr, 18).unwrap_or(0);
+    let llm_invocations_total = cell_i64(cr, 19).unwrap_or(0);
+    let knowledge_chunks_total = cell_i64(cr, 20).unwrap_or(0);
+    let document_versions_total = cell_i64(cr, 21).unwrap_or(0);
+    let catalog_documents_total = cell_i64(cr, 22).unwrap_or(0);
+    let framework_controls_total = cell_i64(cr, 23).unwrap_or(0);
 
-    let mut matched_resources: Vec<ChatResourceRow> = match_q
-        .ok()
+    // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/doc change)
+    let snap_fingerprint = format!(
+        "{resources_total}|{newest_resource_updated_at}|{knowledge_chunks_total}|{document_versions_total}|{catalog_documents_total}|{rules_total}"
+    );
+    let cached_hit: Option<CachedChatSnapshot> = {
+        let guard = chat_snapshot_cache().read().await;
+        guard
+            .as_ref()
+            .filter(|c| c.fingerprint == snap_fingerprint && c.cached_at.elapsed() < CHAT_SNAPSHOT_TTL)
+            .cloned()
+    };
+
+    let parse_state_rows = |rows: &[Vec<Option<String>>]| -> Vec<ChatResourceStateRow> {
+        rows.iter()
+            .filter_map(|row| {
+                let name = cell_str(row, 2);
+                if name.trim().is_empty() {
+                    return None;
+                }
+                Some(ChatResourceStateRow {
+                    id: cell_str(row, 0),
+                    resource_type: cell_str(row, 1),
+                    name,
+                    resource_group: cell_str(row, 3),
+                    location: cell_str(row, 4),
+                    state: cell_str(row, 5),
+                    sku: cell_str(row, 6),
+                    updated_at: cell_str(row, 7),
+                })
+            })
+            .collect()
+    };
+
+    let snapshot = if let Some(hit) = cached_hit {
+        hit
+    } else {
+        let (rg_q, type_loc_q, state_wl_q, rules_q, rag_unified_q) = tokio::join!(
+            db.query_single_readonly(rg_inventory_sql),
+            db.query_single_readonly(type_loc_sql),
+            db.query_single_readonly(state_and_workloads_sql),
+            db.query_single_readonly(rules_sql),
+            db.query_single_readonly(rag_unified_sql),
+        );
+        let observed_resource_groups: Vec<ChatResourceGroupRow> = rg_q
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .filter_map(|row| {
+                        let name = cell_str(row, 1);
+                        if name.trim().is_empty() {
+                            return None;
+                        }
+                        Some(ChatResourceGroupRow {
+                            id: cell_str(row, 0),
+                            name,
+                            location: cell_str(row, 2),
+                            scope_id: cell_str(row, 3),
+                            resource_count: cell_i64(row, 4).unwrap_or(0),
+                            updated_at: cell_str(row, 5),
+                            state: cell_str(row, 6),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut resource_type_counts: Vec<(String, i64)> = Vec::new();
+        let mut location_counts: Vec<(String, i64)> = Vec::new();
+        if let Ok(tl_res) = type_loc_q {
+            for row in &tl_res.rows {
+                let kind = cell_str(row, 0);
+                let label = cell_str(row, 1);
+                let cnt = cell_i64(row, 2).unwrap_or(0);
+                if label.trim().is_empty() || cnt <= 0 {
+                    continue;
+                }
+                if kind == "type" {
+                    resource_type_counts.push((label, cnt));
+                } else if kind == "loc" {
+                    location_counts.push((label, cnt));
+                }
+            }
+        }
+
+        let mut state_anomalies: Vec<ChatResourceStateRow> = Vec::new();
+        let mut key_workload_states: Vec<ChatResourceStateRow> = Vec::new();
+        if let Ok(sw_res) = state_wl_q {
+            for row in &sw_res.rows {
+                let bucket = cell_str(row, 0);
+                let name = cell_str(row, 3);
+                if name.trim().is_empty() {
+                    continue;
+                }
+                let item = ChatResourceStateRow {
+                    id: cell_str(row, 1),
+                    resource_type: cell_str(row, 2),
+                    name,
+                    resource_group: cell_str(row, 4),
+                    location: cell_str(row, 5),
+                    state: cell_str(row, 6),
+                    sku: cell_str(row, 7),
+                    updated_at: cell_str(row, 8),
+                };
+                if bucket == "anomaly" {
+                    state_anomalies.push(item);
+                } else {
+                    key_workload_states.push(item);
+                }
+            }
+        }
+
+        let mut sp_map: std::collections::BTreeMap<String, ChatSecurityPostureRow> =
+            std::collections::BTreeMap::new();
+        for (rt, cnt) in &resource_type_counts {
+            if matches!(
+                rt.as_str(),
+                "container-registry"
+                    | "object-storage"
+                    | "secret-store"
+                    | "postgresql-server"
+                    | "kubernetes-cluster"
+                    | "network.nsg"
+                    | "network.private-endpoint"
+                    | "authorization.role-assignment"
+                    | "managed-identity"
+            ) {
+                sp_map.entry(rt.clone()).or_insert(ChatSecurityPostureRow {
+                    resource_type: rt.clone(),
+                    total: *cnt,
+                    admin_on: 0,
+                    pub_on: 0,
+                    pub_off: 0,
+                });
+            }
+        }
+        for w in &key_workload_states {
+            if let Some(entry) = sp_map.get_mut(&w.resource_type) {
+                let meta_lc = w.sku.to_ascii_lowercase();
+                if meta_lc.contains("adm=true") {
+                    entry.admin_on += 1;
+                }
+                if meta_lc.contains("pub=on") {
+                    entry.pub_on += 1;
+                }
+                if meta_lc.contains("pub=off") {
+                    entry.pub_off += 1;
+                }
+            }
+        }
+        let security_posture: Vec<ChatSecurityPostureRow> = sp_map.into_values().collect();
+
+        let observed_rules: Vec<ChatRuleSummaryRow> = rules_q
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .filter_map(|row| {
+                        let rid = cell_str(row, 0);
+                        if rid.trim().is_empty() {
+                            return None;
+                        }
+                        let rtype = cell_str(row, 1);
+                        let sev = cell_str(row, 2);
+                        let raw_title = cell_str(row, 3);
+                        let ko = human_rule_ko(&rid);
+                        Some(ChatRuleSummaryRow {
+                            title_ko: if ko.is_empty() { raw_title } else { ko },
+                            rule_id: rid,
+                            resource_type: rtype,
+                            severity: sev,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let rag_raw_rows: Vec<(String, String, String, String, String, String)> = rag_unified_q
+            .ok()
+            .map(|u_res| {
+                u_res
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        (
+                            cell_str(row, 0),
+                            cell_str(row, 1),
+                            cell_str(row, 2),
+                            cell_str(row, 3),
+                            cell_str(row, 4),
+                            cell_str(row, 5),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let built = CachedChatSnapshot {
+            fingerprint: snap_fingerprint,
+            cached_at: Instant::now(),
+            observed_resource_groups,
+            resource_type_counts,
+            location_counts,
+            state_anomalies,
+            key_workload_states,
+            security_posture,
+            observed_rules,
+            rag_raw_rows,
+        };
+        let mut guard = chat_snapshot_cache().write().await;
+        *guard = Some(built.clone());
+        built
+    };
+
+    let observed_resource_groups = snapshot.observed_resource_groups;
+    let resource_type_counts = snapshot.resource_type_counts;
+    let location_counts = snapshot.location_counts;
+    let state_anomalies = snapshot.state_anomalies;
+    let key_workload_states = snapshot.key_workload_states;
+    let security_posture = snapshot.security_posture;
+    let observed_rules = snapshot.observed_rules;
+    let rag_raw_rows = snapshot.rag_raw_rows;
+
+    let resource_groups_total = cell_i64(cr, 7)
+        .unwrap_or(0)
+        .max(i64::try_from(observed_resource_groups.len()).unwrap_or(0));
+    let failed_resources_total = i64::try_from(
+        state_anomalies
+            .iter()
+            .filter(|r| {
+                let st = r.state.to_ascii_lowercase();
+                st.contains("fail")
+                    || st.contains("degrad")
+                    || st.contains("unavail")
+                    || st.contains("error")
+            })
+            .count(),
+    )
+    .unwrap_or(0);
+    let stopped_or_deallocated_total = i64::try_from(
+        state_anomalies
+            .iter()
+            .filter(|r| {
+                let st = r.state.to_ascii_lowercase();
+                st.contains("stop") || st.contains("dealloc") || st.contains("pause")
+            })
+            .count(),
+    )
+    .unwrap_or(0);
+
+    let (changes_q, trans_q) = if change_prompt {
+        let (cq, tq) = tokio::join!(
+            db.query_single_readonly(recent_changes_sql),
+            db.query_single_readonly(recent_transitions_sql),
+        );
+        (cq.ok(), tq.ok())
+    } else {
+        (None, None)
+    };
+
+    let recent_changes: Vec<ChatChangeSummaryRow> = changes_q
         .map(|r| {
             r.rows
                 .iter()
-                .map(|row| {
-                    let id = cell_str(row, 0);
-                    let obj_type = cell_str(row, 1);
-                    let raw_name = cell_str(row, 2);
-                    let display_name = display_name_for_entity(&id, &obj_type, &raw_name);
-                    ChatResourceRow {
-                        id,
-                        object_type: obj_type,
-                        name: display_name,
-                        location: cell_str(row, 3),
-                        revision: cell_i64(row, 4).unwrap_or(0),
-                        updated_at: cell_str(row, 5),
-                    }
+                .map(|row| ChatChangeSummaryRow {
+                    resource_group: cell_str(row, 0),
+                    resource_type: cell_str(row, 1),
+                    updated_count: cell_i64(row, 2).unwrap_or(0),
+                    latest_updated_at: cell_str(row, 3),
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    let keyword_matched = !keywords.is_empty() && !matched_resources.is_empty();
+    let recent_transitions: Vec<ChatTransitionRow> = trans_q
+        .map(|r| {
+            r.rows
+                .iter()
+                .map(|row| ChatTransitionRow {
+                    subject_type: cell_str(row, 0),
+                    state_type: cell_str(row, 1),
+                    from_state: cell_str(row, 2),
+                    to_state: cell_str(row, 3),
+                    recorded_at: cell_str(row, 4),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut scoped_rg_name = String::new();
+    let mut scoped_rg_type_counts: Vec<(String, i64)> = Vec::new();
+    let mut scoped_rg_resources: Vec<ChatResourceStateRow> = Vec::new();
+    if !observed_resource_groups.is_empty() {
+        let prompt_lc_rg = prompt.to_ascii_lowercase();
+        let selected_clean_rg = chat_scope_query_value(selected_node).to_ascii_lowercase();
+        // Prefer an explicit RG name mentioned in the user's prompt (longest match first)
+        let mut matched_rg: Option<&ChatResourceGroupRow> = observed_resource_groups
+            .iter()
+            .filter(|rg| {
+                let n = rg.name.to_ascii_lowercase();
+                n.len() >= 4 && prompt_lc_rg.contains(&n)
+            })
+            .max_by_key(|rg| rg.name.len());
+        if matched_rg.is_none()
+            && !is_sentinel_scope(&selected_clean_rg)
+            && !rg_prompt
+            && !inv_prompt
+        {
+            matched_rg = observed_resource_groups
+                .iter()
+                .find(|rg| rg.name.eq_ignore_ascii_case(&selected_clean_rg));
+        }
+        if let Some(target_rg) = matched_rg {
+            scoped_rg_name = target_rg.name.clone();
+            let rg_lit = pg_quote_literal(&target_rg.name.to_ascii_lowercase());
+            let scoped_types_sql = format!(
+                "SELECT COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), count(*) \
+                 FROM ontology_resource \
+                 WHERE object_type = 'Resource' \
+                   AND lower(split_part(id, '/', 3)) = {rg_lit} \
+                   AND COALESCE(properties->>'type', '') <> 'resource-group' \
+                 GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 50"
+            );
+            let scoped_res_sql = format!(
+                "SELECT id, \
+                        COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), \
+                        COALESCE(NULLIF(trim(properties->>'name'), ''), id), \
+                        split_part(id, '/', 3), \
+                        COALESCE(NULLIF(trim(properties->>'location'), ''), ''), \
+                        COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), NULLIF(trim(properties->'properties'->'properties'->>'provisioningState'), ''), ''), \
+                        COALESCE(NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), ''), \
+                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                 FROM ontology_resource \
+                 WHERE object_type = 'Resource' \
+                   AND lower(split_part(id, '/', 3)) = {rg_lit} \
+                   AND COALESCE(properties->>'type', '') <> 'resource-group' \
+                 ORDER BY CASE \
+                     WHEN lower(COALESCE(properties->'properties'->>'state', properties->'properties'->>'status', '')) ~ '(fail|degrad|unavail|stop|dealloc)' THEN 0 \
+                     WHEN COALESCE(properties->>'type', '') IN ('kubernetes-cluster','kubernetes-node-pool','postgresql-server','compute.vm','compute.container-app','compute.function','compute.vm-scale-set','object-storage','secret-store','container-registry','network.vnet','network.firewall','api-gateway','log-workspace','application-insights') THEN 1 \
+                     WHEN COALESCE(properties->>'type', '') = 'authorization.role-assignment' THEN 9 \
+                     ELSE 3 END, 2 ASC, 3 ASC LIMIT 60"
+            );
+            let (st_q, sr_q) = tokio::join!(
+                db.query_single_readonly(&scoped_types_sql),
+                db.query_single_readonly(&scoped_res_sql),
+            );
+            if let Ok(st_res) = st_q {
+                scoped_rg_type_counts = st_res
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        let rt = cell_str(row, 0);
+                        let cnt = cell_i64(row, 1).unwrap_or(0);
+                        if rt.trim().is_empty() || cnt <= 0 {
+                            None
+                        } else {
+                            Some((rt, cnt))
+                        }
+                    })
+                    .collect();
+            }
+            if let Ok(sr_res) = sr_q {
+                scoped_rg_resources = parse_state_rows(&sr_res.rows);
+            }
+        }
+    }
+
+    let mut matched_resources: Vec<ChatResourceRow> = if !scoped_rg_resources.is_empty() {
+        scoped_rg_resources
+            .iter()
+            .take(6)
+            .map(|row| ChatResourceRow {
+                id: row.id.clone(),
+                object_type: row.resource_type.clone(),
+                name: row.name.clone(),
+                location: row.location.clone(),
+                revision: 1,
+                updated_at: row.updated_at.clone(),
+            })
+            .collect()
+    } else if rg_prompt && !observed_resource_groups.is_empty() {
+        observed_resource_groups
+            .iter()
+            .take(6)
+            .map(|rg| ChatResourceRow {
+                id: rg.id.clone(),
+                object_type: String::from("ResourceGroup"),
+                name: rg.name.clone(),
+                location: rg.location.clone(),
+                revision: rg.resource_count,
+                updated_at: rg.updated_at.clone(),
+            })
+            .collect()
+    } else if state_prompt && !state_anomalies.is_empty() {
+        state_anomalies
+            .iter()
+            .take(6)
+            .map(|row| ChatResourceRow {
+                id: row.id.clone(),
+                object_type: row.resource_type.clone(),
+                name: row.name.clone(),
+                location: row.location.clone(),
+                revision: 1,
+                updated_at: row.updated_at.clone(),
+            })
+            .collect()
+    } else {
+        match_q
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .map(|row| {
+                        let id = cell_str(row, 0);
+                        let obj_type = cell_str(row, 1);
+                        let raw_name = cell_str(row, 2);
+                        let display_name = display_name_for_entity(&id, &obj_type, &raw_name);
+                        ChatResourceRow {
+                            id,
+                            object_type: obj_type,
+                            name: display_name,
+                            location: cell_str(row, 3),
+                            revision: cell_i64(row, 4).unwrap_or(0),
+                            updated_at: cell_str(row, 5),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let keyword_matched = (rg_prompt && !observed_resource_groups.is_empty())
+        || (inv_prompt && !resource_type_counts.is_empty())
+        || (state_prompt && (!state_anomalies.is_empty() || !key_workload_states.is_empty()))
+        || (change_prompt && (!recent_changes.is_empty() || !newest_resource_updated_at.is_empty()))
+        || (!keywords.is_empty() && !matched_resources.is_empty());
     if matched_resources.is_empty() {
         let fallback_sql = format!(
-            "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL}, \
+            "SELECT id, \
+             CASE WHEN object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'resource-group' THEN 'ResourceGroup' ELSE object_type END, \
+             {ENTITY_DISPLAY_NAME_SQL}, \
              COALESCE(properties->>'location', ''), revision, \
              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM ontology_resource WHERE object_type = 'Resource' \
@@ -1572,30 +2528,13 @@ pub async fn query_chat_evidence(
         "SELECT link_type, from_id, to_id FROM ontology_link ORDER BY created_at DESC LIMIT 6"
             .to_string()
     };
-    let rules_sql = if let Some(first_kw) = keywords.first() {
-        let pat = quote_like_contains(first_kw);
-        format!(
-            "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL} FROM ontology_resource \
-             WHERE object_type IN ('Rule', 'PolicyArtifact') \
-             ORDER BY (CASE WHEN id ILIKE {pat} ESCAPE '\\' OR COALESCE(properties->>'title', '') ILIKE {pat} ESCAPE '\\' THEN 0 ELSE 1 END), updated_at DESC \
-             LIMIT 5"
-        )
-    } else {
-        format!(
-            "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL} FROM ontology_resource \
-             WHERE object_type IN ('Rule', 'PolicyArtifact') \
-             ORDER BY updated_at DESC LIMIT 5"
-        )
-    };
-
     let links_meta_sql = "SELECT count(*), count(DISTINCT link_type), \
                           count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
                                               OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
                           FROM ontology_link";
-    let (links_cnt_q, links_q, rules_q) = tokio::join!(
+    let (links_cnt_q, links_q) = tokio::join!(
         db.query_single_readonly(links_meta_sql),
         db.query_single_readonly(&links_sql),
-        db.query_single_readonly(&rules_sql),
     );
     let lmr = links_cnt_q
         .ok()
@@ -1637,27 +2576,39 @@ pub async fn query_chat_evidence(
         }
     }
 
-    let matched_rules: Vec<String> = rules_q
-        .ok()
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| {
-                    let rid = cell_str(row, 0);
-                    let otype = cell_str(row, 1);
-                    let rname = cell_str(row, 2);
-                    display_name_for_entity(&rid, &otype, &rname)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let matched_rules: Vec<String> = {
+        let p_lc = prompt.to_ascii_lowercase();
+        let mut ranked: Vec<(i32, &ChatRuleSummaryRow)> = observed_rules
+            .iter()
+            .map(|r| {
+                let mut sc = 0;
+                if p_lc.contains(&r.rule_id.to_ascii_lowercase()) {
+                    sc += 20;
+                }
+                if !r.resource_type.is_empty() && p_lc.contains(&r.resource_type.to_ascii_lowercase()) {
+                    sc += 8;
+                }
+                for kw in &keywords {
+                    if r.rule_id.to_ascii_lowercase().contains(kw)
+                        || r.resource_type.to_ascii_lowercase().contains(kw)
+                    {
+                        sc += 5;
+                    }
+                }
+                (sc, r)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.rule_id.cmp(&b.1.rule_id)));
+        ranked
+            .into_iter()
+            .take(8)
+            .map(|(_, r)| r.rule_id.clone())
+            .collect()
+    };
     let step2_ms = u64::try_from(t2.elapsed().as_millis()).unwrap_or(1).max(1);
 
-    // Stage 3: Audit log & conversation delivery verification
+    // Stage 3: Audit log & conditional code security (RAG rows already served from fingerprint-validated snapshot cache!)
     let t3 = Instant::now();
-    let audit_meta_sql = "SELECT count(*), max(seq), \
-                          max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-                          FROM audit_log";
     let recent_audit_sql = "SELECT seq, actor, action_kind, mode, COALESCE(correlation_id, ''), \
                             entry_hash, \
                             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -1666,27 +2617,26 @@ pub async fn query_chat_evidence(
                             COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
                             COALESCE(entry->>'severity', '') \
                             FROM audit_log ORDER BY seq DESC LIMIT 5";
-    let counts_tail_sql = "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
-                           (SELECT count(*) FROM llm_invocation)";
     let code_sec_sql = "SELECT key, value::text, \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
                         AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
+    let want_code_sec = is_security_prompt(prompt)
+        || prompt.to_ascii_lowercase().contains("cve")
+        || prompt.to_ascii_lowercase().contains("sarif")
+        || prompt.to_ascii_lowercase().contains("package")
+        || prompt.contains("취약")
+        || prompt.contains("패치");
 
-    let (audit_meta_q, recent_audit_q, counts_tail_q, code_sec_q) = tokio::join!(
-        db.query_single_readonly(audit_meta_sql),
-        db.query_single_readonly(recent_audit_sql),
-        db.query_single_readonly(counts_tail_sql),
-        db.query_single_readonly(code_sec_sql),
-    );
-
-    let am = audit_meta_q
-        .ok()
-        .and_then(|r| r.rows.into_iter().next())
-        .unwrap_or_default();
-    let audits_total = cell_i64(&am, 0).unwrap_or(0);
-    let latest_audit_seq = cell_i64(&am, 1);
-    let latest_audit_at = cell_str(&am, 2);
+    let (recent_audit_q, code_sec_q) = if want_code_sec {
+        let (ra, cs) = tokio::join!(
+            db.query_single_readonly(recent_audit_sql),
+            db.query_single_readonly(code_sec_sql),
+        );
+        (ra, cs.ok())
+    } else {
+        (db.query_single_readonly(recent_audit_sql).await, None)
+    };
 
     let recent_audits: Vec<ChatAuditRow> = recent_audit_q
         .ok()
@@ -1715,18 +2665,11 @@ pub async fn query_chat_evidence(
         .map(|a| hash_prefix(&a.entry_hash))
         .unwrap_or_else(|| String::from("unhashed"));
 
-    let tail = counts_tail_q
-        .ok()
-        .and_then(|r| r.rows.into_iter().next())
-        .unwrap_or_default();
-    let deliveries_total = cell_i64(&tail, 0).unwrap_or(0);
-    let llm_invocations_total = cell_i64(&tail, 1).unwrap_or(0);
-
     // Stage 3b: Match real code-security scan findings (CVE / package / file / repo)
     let prompt_lc = prompt.to_ascii_lowercase();
     let code_security_findings = {
         let mut scored: Vec<(i32, ChatCodeSecurityRow)> = Vec::new();
-        if let Ok(cs_res) = code_sec_q {
+        if let Some(cs_res) = code_sec_q {
             for row in &cs_res.rows {
                 let key = cell_str(row, 0);
                 let raw_val = cell_str(row, 1);
@@ -1879,29 +2822,127 @@ pub async fn query_chat_evidence(
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         scored.into_iter().take(8).map(|(_, r)| r).collect::<Vec<_>>()
     };
+
+    // Stage 3c: Governance Document RAG retrieval (from consolidated UNION ALL query)
+    let rag_terms = extract_bilingual_rag_terms(prompt);
+    let score_doc = |title: &str, section: &str, text: &str, base_boost: i32| -> i32 {
+        let title_lc = title.to_ascii_lowercase();
+        let sec_lc = section.to_ascii_lowercase();
+        let text_lc = text.to_ascii_lowercase();
+        let mut s = 0_i32;
+        for term in &rag_terms {
+            if title_lc.contains(term) {
+                s += 6;
+            }
+            if sec_lc.contains(term) {
+                s += 4;
+            }
+            if text_lc.contains(term) {
+                s += 3;
+            }
+        }
+        if s > 0 {
+            s + base_boost
+        } else if rag_prompt {
+            base_boost.min(4)
+        } else {
+            0
+        }
+    };
+
+    let mut rag_candidates: Vec<ChatKnowledgeDocRow> = Vec::new();
+    for (src, doc_id, raw_title, section, excerpt, updated_at) in rag_raw_rows {
+        let (title, boost) = if src == "knowledge_chunk" {
+            (raw_title, 10)
+        } else if src == "document_version" {
+            (raw_title, 8)
+        } else {
+            let cat_title = excerpt
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .nth(4)
+                .unwrap_or(&doc_id)
+                .to_string();
+            (cat_title, 2)
+        };
+        let sc = score_doc(&title, if src == "catalog_document" { &doc_id } else { &section }, &excerpt, boost);
+        if sc > 0 {
+            rag_candidates.push(ChatKnowledgeDocRow {
+                source_table: src,
+                doc_id,
+                title,
+                section,
+                excerpt,
+                updated_at,
+                score: sc,
+            });
+        }
+    }
+    rag_candidates.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.doc_id.cmp(&b.doc_id)));
+    let mut seen_rag_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let rag_documents: Vec<ChatKnowledgeDocRow> = rag_candidates
+        .into_iter()
+        .filter(|d| seen_rag_ids.insert(format!("{}:{}", d.source_table, d.doc_id)))
+        .take(6)
+        .collect();
     let step3_ms = u64::try_from(t3.elapsed().as_millis()).unwrap_or(1).max(1);
 
     let conn_label = connectivity_pct(connected_nodes, resources_total)
         .map(|p| format!("{p:.1}%"))
         .unwrap_or_else(|| "미측정".to_string());
     let step_labels = [
+        if rg_prompt {
+            format!(
+                "실측 스냅샷 조회: Azure 리소스 그룹 {}건 · 온톨로지 리소스 {}건(Azure {}건 · 연결률 {}) · 인시던트 {}건",
+                resource_groups_total,
+                resources_total,
+                azure_resources_total,
+                conn_label,
+                incidents_total
+            )
+        } else if inv_prompt {
+            format!(
+                "실측 인벤토리 집계: Azure 리소스 {}건({}개 유형 · {}개 리소스 그룹 · 연결률 {})",
+                azure_resources_total,
+                resource_type_counts.len(),
+                resource_groups_total,
+                conn_label
+            )
+        } else if state_prompt {
+            format!(
+                "실측 리소스 상태 점검: 전체 Azure {}건 중 실패 {}건 · 중지/할당해제 {}건 · 주요 워크로드 {}건",
+                azure_resources_total,
+                failed_resources_total,
+                stopped_or_deallocated_total,
+                key_workload_states.len()
+            )
+        } else if change_prompt {
+            format!(
+                "실측 변경·신선도 조회: 최근 24시간 갱신 리소스 {}건 · 상태 전이 {}건 · 감사 {}건",
+                resources_updated_24h,
+                transitions_24h,
+                audits_24h
+            )
+        } else {
+            format!(
+                "실측 스냅샷 조회: 온톨로지 리소스 {}건(Azure {}건 · 연결률 {}) 중 {}건 · 인시던트 {}건",
+                resources_total,
+                azure_resources_total,
+                conn_label,
+                matched_resources.len(),
+                incidents_total
+            )
+        },
         format!(
-            "실측 스냅샷 조회 — 온톨로지 리소스 {}건(Azure {}건 · 연결률 {}) 중 {}건 · 인시던트 {}건",
-            resources_total,
-            azure_resources_total,
-            conn_label,
-            matched_resources.len(),
-            incidents_total
-        ),
-        format!(
-            "온톨로지 계통 · 정책 대조 — 관계 {}건(연관 {}건) · 규칙 {}개 · 정책 {}개",
+            "온톨로지 계통 · 정책 대조: 관계 {}건(연관 {}건) · 규칙 {}개 · 정책 {}개",
             links_total,
             matched_links.len(),
             rules_total,
             policies_total
         ),
         format!(
-            "감사 이력 요약 — 감사 원장 {}건 무결성 검증 완료",
+            "감사 이력 요약: 운영 이력 {}건 무결성 검증 완료",
             audits_total
         ),
     ];
@@ -1910,7 +2951,19 @@ pub async fn query_chat_evidence(
         let escaped = raw.replace('\\', "\\\\").replace('\'', "\\'");
         format!("'{escaped}'")
     };
-    let match_res_iql = if keywords.is_empty() {
+    let match_res_iql = if rg_prompt {
+        "ontology_resource\n| where object_type == 'Resource' and properties.type == 'resource-group'\n| summarize resource_count = count() by name, location, state, scope_id\n| sort resource_count desc, name asc\n| limit 200"
+            .to_string()
+    } else if inv_prompt {
+        "ontology_resource\n| where object_type == 'Resource'\n| summarize count = count() by properties.type\n| sort count desc"
+            .to_string()
+    } else if state_prompt {
+        "ontology_resource\n| where object_type == 'Resource'\n| project name, type = properties.type, rg, location, state = properties.properties.state\n| where state matches '(stop|dealloc|fail|degrad|unavail|pause)' or type in ('postgresql-server','compute.vm','kubernetes-cluster','kubernetes-node-pool','compute.container-app','object-storage')"
+            .to_string()
+    } else if change_prompt {
+        "ontology_resource\n| where object_type == 'Resource' and updated_at >= ago(24h)\n| summarize updated_count = count(), latest = max(updated_at) by rg, properties.type\n| sort updated_count desc"
+            .to_string()
+    } else if keywords.is_empty() {
         "ontology_resource\n| where object_type == 'Resource'\n| sort updated_at desc\n| limit 6"
             .to_string()
     } else {
@@ -1942,17 +2995,71 @@ pub async fn query_chat_evidence(
     };
 
     let mut executed_queries = vec![
-        ChatExecutedQuery {
-            stage: "ontology_resources".to_string(),
-            title: "온톨로지 리소스 · 스냅샷 검색".to_string(),
-            iql: Some(match_res_iql),
-            sql: match_res_sql.clone(),
-            row_count: matched_resources.len(),
-            duration_ms: step1_ms,
-            summary: format!(
-                "전체 {resources_total}건(Azure {azure_resources_total}건 · 연결률 {conn_label}) 중 {}건 매칭",
-                matched_resources.len()
-            ),
+        if rg_prompt {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 리소스 그룹 전체 조회".to_string(),
+                iql: Some(match_res_iql),
+                sql: rg_inventory_sql.to_string(),
+                row_count: observed_resource_groups.len(),
+                duration_ms: step1_ms,
+                summary: format!(
+                    "실측 Azure 리소스 그룹 {resource_groups_total}건 조회 (전체 관측 리소스 {azure_resources_total}건 · 연결률 {conn_label})"
+                ),
+            }
+        } else if inv_prompt {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 리소스 유형별 전체 집계".to_string(),
+                iql: Some(match_res_iql),
+                sql: type_loc_sql.to_string(),
+                row_count: resource_type_counts.len(),
+                duration_ms: step1_ms,
+                summary: format!(
+                    "전체 Azure 리소스 {azure_resources_total}건 · {}개 유형 · {}개 리전 집계 완료",
+                    resource_type_counts.len(),
+                    location_counts.len()
+                ),
+            }
+        } else if state_prompt {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 리소스 운영·전원·실패 상태 전수 조회".to_string(),
+                iql: Some(match_res_iql),
+                sql: state_and_workloads_sql.to_string(),
+                row_count: state_anomalies.len() + key_workload_states.len(),
+                duration_ms: step1_ms,
+                summary: format!(
+                    "실패 {failed_resources_total}건 · 중지/할당해제 {stopped_or_deallocated_total}건 · 주요 워크로드 {}건 상태 확인",
+                    key_workload_states.len()
+                ),
+            }
+        } else if change_prompt {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 최근 24시간 변경 · 스냅샷 신선도 조회".to_string(),
+                iql: Some(match_res_iql),
+                sql: recent_changes_sql.to_string(),
+                row_count: recent_changes.len(),
+                duration_ms: step1_ms,
+                summary: format!(
+                    "최근 24시간 갱신 리소스 {resources_updated_24h}건 ({}개 그룹/유형 버킷) · 상태 전이 {transitions_24h}건",
+                    recent_changes.len()
+                ),
+            }
+        } else {
+            ChatExecutedQuery {
+                stage: "ontology_resources".to_string(),
+                title: "온톨로지 리소스 · 스냅샷 검색".to_string(),
+                iql: Some(match_res_iql),
+                sql: match_res_sql.clone(),
+                row_count: matched_resources.len(),
+                duration_ms: step1_ms,
+                summary: format!(
+                    "전체 {resources_total}건(Azure {azure_resources_total}건 · 연결률 {conn_label}) 중 {}건 매칭",
+                    matched_resources.len()
+                ),
+            }
         },
         ChatExecutedQuery {
             stage: "ontology_links".to_string(),
@@ -1977,13 +3084,13 @@ pub async fn query_chat_evidence(
         },
         ChatExecutedQuery {
             stage: "audit_log".to_string(),
-            title: "감사 원장 · 무결성 해시 검증".to_string(),
+            title: "운영 이력 · 무결성 해시 검증".to_string(),
             iql: None,
             sql: recent_audit_sql.to_string(),
             row_count: recent_audits.len(),
             duration_ms: step3_ms,
             summary: format!(
-                "감사 원장 총 {audits_total}건 · 최근 {}건 무결성 검증 완료",
+                "운영 이력 총 {audits_total}건 · 최근 {}건 무결성 검증 완료",
                 recent_audits.len()
             ),
         },
@@ -2003,6 +3110,21 @@ pub async fn query_chat_evidence(
         });
     }
 
+    if !rag_documents.is_empty() || rag_prompt {
+        executed_queries.push(ChatExecutedQuery {
+            stage: "governance_rag".to_string(),
+            title: "거버넌스 문서 · RAG 청크 검색".to_string(),
+            iql: None,
+            sql: rag_unified_sql.to_string(),
+            row_count: rag_documents.len(),
+            duration_ms: step3_ms,
+            summary: format!(
+                "업로드 문서 {document_versions_total}건 · RAG 청크 {knowledge_chunks_total}건 · 카탈로그 문서 {catalog_documents_total}건 중 {}건 매칭",
+                rag_documents.len()
+            ),
+        });
+    }
+
     Some(ChatDbEvidence {
         keywords,
         keyword_matched,
@@ -2010,6 +3132,7 @@ pub async fn query_chat_evidence(
         step_durations_ms: [step1_ms, step2_ms, step3_ms],
         resources_total,
         azure_resources_total,
+        resource_groups_total,
         connected_nodes,
         broken_links,
         links_total,
@@ -2023,6 +3146,32 @@ pub async fn query_chat_evidence(
         llm_invocations_total,
         focus_cost_export_count,
         matched_resources,
+        observed_resource_groups,
+        resource_type_counts,
+        location_counts,
+        state_anomalies,
+        key_workload_states,
+        failed_resources_total,
+        stopped_or_deallocated_total,
+        resources_updated_24h,
+        audits_24h,
+        transitions_24h,
+        latest_snapshot_at,
+        latest_snapshot_source,
+        oldest_resource_updated_at,
+        newest_resource_updated_at,
+        recent_changes,
+        recent_transitions,
+        scoped_rg_name,
+        scoped_rg_type_counts,
+        scoped_rg_resources,
+        knowledge_chunks_total,
+        document_versions_total,
+        catalog_documents_total,
+        framework_controls_total,
+        rag_documents,
+        observed_rules,
+        security_posture,
         matched_links,
         matched_rules,
         incidents,
@@ -2087,13 +3236,51 @@ pub fn short_hash_prefix(raw: &str) -> String {
 
 #[cfg(test)]
 mod scope_tests {
-    use super::{chat_scope_query_value, extract_query_keywords};
+    use super::{chat_scope_query_value, extract_query_keywords, is_resource_group_prompt};
 
     #[test]
     fn resource_group_scope_prefix_is_not_a_postgres_search_keyword() {
         for scope in ["rg-example", "rg:rg-example", " RG:rg-example "] {
             assert_eq!(chat_scope_query_value(scope), "rg-example");
             assert_eq!(extract_query_keywords("", scope), vec!["rg-example"]);
+        }
+    }
+
+    #[test]
+    fn sentinel_scope_values_are_not_extracted_as_postgres_keywords() {
+        for scope in ["active-scope", "all", "global", "command-deck-chat", ""] {
+            assert!(
+                extract_query_keywords("리소스그룹 목록", scope).is_empty(),
+                "sentinel scope {scope:?} must not become a SQL keyword"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_group_prompt_classifier_matches_korean_and_english_queries() {
+        for positive in [
+            "리소스그룹 목록",
+            "리소스 그룹 목록 알려줘",
+            "FDAI 리소스그룹 몇 개야?",
+            "list resource groups",
+            "Show all resource-group inventory",
+            "RG 목록 보여줘",
+        ] {
+            assert!(
+                is_resource_group_prompt(positive),
+                "expected resource group prompt: {positive}"
+            );
+        }
+        for negative in [
+            "현재 인시던트 요약해 줘",
+            "merge conflict 해결 방법",
+            "target cluster cpu usage",
+            "안녕",
+        ] {
+            assert!(
+                !is_resource_group_prompt(negative),
+                "unexpected resource group prompt match: {negative}"
+            );
         }
     }
 

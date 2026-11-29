@@ -133,16 +133,21 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let rt_sql = "SELECT resource_id, change_kind, resource_type, provider_ref, \
                   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM ( \
-                    (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
-                            subject_type AS resource_type, COALESCE(provider_ref, '') AS provider_ref, \
-                            recorded_at AS observed_at \
-                     FROM inventory_observation_journal \
-                     ORDER BY recorded_at DESC LIMIT 30) \
-                    UNION ALL \
-                    (SELECT resource_id, change_kind, resource_type, COALESCE(provider_ref, ''), observed_at \
-                     FROM inventory_realtime_resource \
-                     ORDER BY observed_at DESC LIMIT 20) \
-                  ) combined \
+                    SELECT DISTINCT ON (resource_id) resource_id, change_kind, resource_type, provider_ref, observed_at \
+                    FROM ( \
+                      (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
+                              subject_type AS resource_type, COALESCE(provider_ref, '') AS provider_ref, \
+                              recorded_at AS observed_at \
+                       FROM inventory_observation_journal \
+                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' \
+                       ORDER BY recorded_at DESC LIMIT 60) \
+                      UNION ALL \
+                      (SELECT resource_id, change_kind, resource_type, COALESCE(provider_ref, ''), observed_at \
+                       FROM inventory_realtime_resource \
+                       ORDER BY observed_at DESC LIMIT 20) \
+                    ) raw_combined \
+                    ORDER BY resource_id, observed_at DESC \
+                  ) deduped \
                   ORDER BY observed_at DESC LIMIT 40";
     let dlv_sql = "SELECT delivery_id, channel_kind, state, attempt_count, \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -235,7 +240,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
                      COALESCE(mode, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', ''), \
+                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'resource_ref', ''), \
                      COALESCE(entry->>'resource_type', ''), \
                      COALESCE(entry->>'rule_id', ''), \
                      COALESCE(entry->>'action_type', ''), \
@@ -535,15 +540,20 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let rt_sql = "SELECT resource_id, change_kind, resource_type, \
                   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM ( \
-                    (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
-                            subject_type AS resource_type, recorded_at AS observed_at \
-                     FROM inventory_observation_journal \
-                     ORDER BY recorded_at DESC LIMIT 10) \
-                    UNION ALL \
-                    (SELECT resource_id, change_kind, resource_type, observed_at \
-                     FROM inventory_realtime_resource \
-                     ORDER BY observed_at DESC LIMIT 10) \
-                  ) combined \
+                    SELECT DISTINCT ON (resource_id) resource_id, change_kind, resource_type, observed_at \
+                    FROM ( \
+                      (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
+                              subject_type AS resource_type, recorded_at AS observed_at \
+                       FROM inventory_observation_journal \
+                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' \
+                       ORDER BY recorded_at DESC LIMIT 30) \
+                      UNION ALL \
+                      (SELECT resource_id, change_kind, resource_type, observed_at \
+                       FROM inventory_realtime_resource \
+                       ORDER BY observed_at DESC LIMIT 10) \
+                    ) raw_combined \
+                    ORDER BY resource_id, observed_at DESC \
+                  ) deduped \
                   ORDER BY observed_at DESC LIMIT 10";
     let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id) \
@@ -557,7 +567,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
                      COALESCE(mode, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', ''), \
+                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'resource_ref', ''), \
                      COALESCE(entry->>'resource_type', ''), \
                      COALESCE(entry->>'rule_id', ''), \
                      COALESCE(entry->>'action_type', ''), \

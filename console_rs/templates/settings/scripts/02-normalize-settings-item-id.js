@@ -527,12 +527,20 @@
           emailInput.setAttribute("aria-invalid", String(showErr));
           emailInput.classList.toggle("sl-input-invalid", showErr);
           if (emailHint) {
+            const savedEmail = panel.dataset.lastSavedEmail || "";
+            const savedAt = panel.dataset.lastSavedAt || "";
+            const isSavedMatch = customChecked && emailOk && v && v === savedEmail && Boolean(savedAt);
             emailHint.classList.toggle("sl-hint-err", showErr);
-            emailHint.textContent = showErr
+            emailHint.style.color = isSavedMatch ? "var(--sig-live)" : "";
+            emailHint.style.fontWeight = isSavedMatch ? "600" : "";
+            const rawHint = showErr
               ? "올바른 이메일 주소 형식(예: oncall@company.com)을 입력하세요."
-              : (customChecked && !v
-                  ? "전용 온콜 이메일 주소를 입력하면 저장 버튼이 활성화됩니다."
-                  : "수신할 이메일 주소를 입력하면 저장 및 미리보기에 즉시 반영됩니다.");
+              : (isSavedMatch
+                  ? `✓ 저장됨 · ${savedAt} (${v})`
+                  : (customChecked && !v
+                      ? "전용 온콜 이메일 주소를 입력하면 자동으로 저장됩니다."
+                      : "수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다."));
+            emailHint.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(rawHint) : rawHint;
           }
           if (!emailOk) invalid = true;
         }
@@ -547,11 +555,8 @@
       const badge = panel.querySelector("[data-sl-dirty-badge]");
       const txt = panel.querySelector("[data-sl-dirty-text]");
       const saveBtn = panel.querySelector("[data-sl-save]");
-      if (bar) bar.hidden = dirtyCount === 0;
-      if (badge) badge.textContent = `${dirtyCount}건 변경`;
-      if (txt) txt.textContent = `저장되지 않은 변경 ${dirtyCount}건이 있습니다.`;
-      syncNavDirtyIndicator(panelKey, dirtyCount > 0);
-      syncReadonlyPills();
+      const isAutoSave = panel.getAttribute("data-sl-autosave") === "true";
+      let riskBlocked = false;
 
       if (panel.getAttribute("data-sl-requires-risk-ack") === "true") {
         const profile = document.getElementById("slAutonomyProfile")?.value;
@@ -565,10 +570,40 @@
         const ack = document.getElementById("slRuntimeRiskAck");
         if (riskBox) riskBox.hidden = !highImpactDirty;
         if (!highImpactDirty && ack) ack.checked = false;
-        if (saveBtn) saveBtn.disabled = dirtyCount === 0 || invalid || (highImpactDirty && !ack?.checked);
+        riskBlocked = highImpactDirty && !ack?.checked;
+        if (saveBtn) saveBtn.disabled = dirtyCount === 0 || invalid || riskBlocked;
       } else if (saveBtn) {
         saveBtn.disabled = dirtyCount === 0 || invalid;
       }
+
+      const showDirtyBar = dirtyCount > 0 && (!isAutoSave || highImpactDirty || (isLiveMode() && dbWritesAllowed === false));
+      if (bar) bar.hidden = !showDirtyBar;
+      if (badge) badge.textContent = `${dirtyCount}건 변경`;
+      if (txt) txt.textContent = `저장되지 않은 변경 ${dirtyCount}건이 있습니다.`;
+      syncNavDirtyIndicator(panelKey, dirtyCount > 0);
+      syncReadonlyPills();
+
+      if (isAutoSave && dirtyCount > 0) {
+        if (invalid) {
+          setPanelAutoSaveStatus(panel, "warn", "입력 확인 필요");
+        } else if (riskBlocked) {
+          setPanelAutoSaveStatus(panel, "warn", "위험 확인 필요");
+        }
+      }
+      return { dirtyCount, invalid, highImpactDirty, riskBlocked };
+    }
+
+    function setPanelAutoSaveStatus(panel, tone, text) {
+      if (!panel) return;
+      const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(text)
+        : text;
+      panel.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
+        el.textContent = out;
+        el.classList.toggle("sl-hint-err", tone === "error" || tone === "warn");
+        el.style.color = tone === "saved" ? "var(--sig-live)" : "";
+        el.style.fontWeight = tone === "saved" ? "650" : "";
+      });
     }
 
     function commitPanelInitials(panel) {
@@ -642,9 +677,16 @@
         el.addEventListener("change", () => {
           const val = el.value;
           if (window.fdaiV4Prefs?.set) window.fdaiV4Prefs.set({ [key]: val });
+          if (key === "lang" && window.fdaiV4I18n?.apply) {
+            window.fdaiV4I18n.apply(val);
+          }
           flashBrowserSavedHint();
           if (key === "lang") {
-            toast(`표시 언어가 ${val === "en" ? "English" : "한국어"}로 브라우저에 저장되었습니다.`);
+            toast(
+              val === "en"
+                ? "Display language saved to this browser as English."
+                : "표시 언어가 한국어로 브라우저에 저장되었습니다."
+            );
           }
         });
       }
@@ -695,8 +737,11 @@
       setVal("slBriefingHour", "9");
       document.getElementById("slOpeningBriefingSwitch")?.setAttribute("aria-checked", "true");
       document.getElementById("slShareLearnerSwitch")?.setAttribute("aria-checked", "false");
-      if (panel) evaluateFormPanel(panel);
-      toast("계정 설정을 기본값으로 채웠습니다. 하단 저장 또는 '변경 취소'로 되돌릴 수 있습니다.");
+      if (panel) {
+        evaluateFormPanel(panel);
+        schedulePanelAutoSave(panel, 60);
+      }
+      toast("계정 설정을 기본값으로 복원하고 자동 저장합니다.");
     });
 
     document.getElementById("slFormatJsonBtn")?.addEventListener("click", () => {
@@ -714,58 +759,43 @@
       }
     });
 
-    document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
-      const panelKey = panel.getAttribute("data-sl-form-panel");
-      const debouncedEval = debounce(() => evaluateFormPanel(panel), 220);
-      panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
-        sw.addEventListener("click", () => {
-          sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
-          evaluateFormPanel(panel);
-        });
-      });
-      panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
-        const isTextual = ctrl.tagName === "TEXTAREA" || (ctrl.tagName === "INPUT" && ctrl.type !== "radio" && ctrl.type !== "checkbox");
-        const immediateHandler = () => {
-          if (ctrl.id === "slCustomEmailInput") customEmailTouched = true;
-          evaluateFormPanel(panel);
-        };
-        const inputHandler = isTextual
-          ? () => {
-              if (ctrl.id === "slCustomEmailInput") customEmailTouched = true;
-              debouncedEval();
-            }
-          : immediateHandler;
-        ctrl.addEventListener("input", inputHandler);
-        ctrl.addEventListener("change", immediateHandler);
-        if (ctrl.id === "slCustomEmailInput") {
-          ctrl.addEventListener("blur", immediateHandler);
+    const panelAutoSaveMeta = new WeakMap();
+    function getAutoSaveMeta(panel) {
+      let meta = panelAutoSaveMeta.get(panel);
+      if (!meta) {
+        meta = { inFlight: false, queued: false, timer: null };
+        panelAutoSaveMeta.set(panel, meta);
+      }
+      return meta;
+    }
+
+    async function persistSettingsPanel(panel, opts = {}) {
+      if (!panel) return;
+      const meta = getAutoSaveMeta(panel);
+      if (meta.inFlight) {
+        meta.queued = true;
+        return;
+      }
+      const evalState = evaluateFormPanel(panel);
+      if (opts.auto) {
+        if (evalState.dirtyCount === 0 || evalState.invalid || evalState.riskBlocked) {
+          return;
         }
-      });
-      panel.querySelector("[data-sl-reset]")?.addEventListener("click", () => {
-        customEmailTouched = false;
-        clearPanelRecoveryError(panel);
-        panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
-          sw.setAttribute("aria-checked", sw.getAttribute("data-initial-checked") || "false");
-        });
-        panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
-          if (ctrl.type === "radio") ctrl.checked = ctrl.getAttribute("data-initial-checked") === "true";
-          else ctrl.value = ctrl.getAttribute("data-initial-value") ?? "";
-        });
-        // Run only the owning panel's derived sync instead of scanning unrelated panels
-        if (panelKey === "settings-integrations") syncCustomEmailVisibility();
-        else if (panelKey === "settings-general") syncGeneralDerived();
-        else if (panelKey === "settings-models") syncT2PairStatus();
-        evaluateFormPanel(panel);
-        toast(`${panel.getAttribute("data-sl-form-label")} 변경 사항을 원래 값으로 되돌렸습니다.`);
-      });
-      const saveBtnEl = panel.querySelector("[data-sl-save]");
-      saveBtnEl?.addEventListener("click", () => runWithSubmitLock(saveBtnEl, async () => {
-        const panelKey = panel.getAttribute("data-sl-form-panel");
-        const label = panel.getAttribute("data-sl-form-label") || "설정";
-        const triggerRetry = () => saveBtnEl.click();
-        clearPanelRecoveryError(panel);
-        panel.setAttribute("aria-busy", "true");
-        try {
+        if (!isLiveMode()) {
+          commitPanelInitials(panel);
+          setPanelAutoSaveStatus(panel, "saved", "Sample 모드 · 화면에만 적용됨");
+          return;
+        }
+      }
+      meta.inFlight = true;
+      meta.queued = false;
+      const panelKey = panel.getAttribute("data-sl-form-panel");
+      const label = panel.getAttribute("data-sl-form-label") || "설정";
+      const triggerRetry = () => persistSettingsPanel(panel, { auto: false });
+      clearPanelRecoveryError(panel);
+      panel.setAttribute("aria-busy", "true");
+      setPanelAutoSaveStatus(panel, "saving", "저장 중...");
+      try {
         if (panelKey === "settings-general") {
           const payload = {
             locale: document.getElementById("slLocaleSelect")?.value || "ko",
@@ -783,14 +813,20 @@
           const res = await callSettingsApi("/api/v4/settings/general", "PATCH", payload);
           if (!res.ok) {
             const errMsg = `일반 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 서버 연결을 확인하세요."}`;
+            setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);
             return;
           }
-          if (res.data?.persisted_upstream || res.data?.persisted) commitPanelInitials(panel);
+          if (res.data?.persisted_upstream || res.data?.persisted) {
+            commitPanelInitials(panel);
+            setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
+          } else {
+            setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
+          }
           const suffix = res.data?.persisted_upstream
             ? "서버 반영 완료"
-            : (res.data?.persisted ? "PostgreSQL 감사 저장 완료" : "검증 통과 (읽기 전용 보호 모드)");
+            : (res.data?.persisted ? "자동 저장 완료" : "검증 통과 (읽기 전용 보호 모드)");
           toast(`${label} ${suffix} · ${nowTime()}`);
           return;
         }
@@ -808,13 +844,19 @@
           const res = await callSettingsApi("/api/v4/settings/models", "PATCH", payload);
           if (!res.ok) {
             const errMsg = `AI 모델 설정 저장 차단 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 공급자 분리를 확인하세요."}`;
+            setPanelAutoSaveStatus(panel, "error", "저장 차단 · 규칙 확인");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);
             return;
           }
-          if (res.data?.persisted) commitPanelInitials(panel);
+          if (res.data?.persisted) {
+            commitPanelInitials(panel);
+            setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
+          } else {
+            setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
+          }
           const suffix = res.data?.persisted
-            ? "PostgreSQL 감사 저장 완료"
+            ? "자동 저장 완료"
             : "안전 규칙 검증 통과 (읽기 전용 보호 · PR 초안 전용)";
           toast(`${label} ${suffix} · ${nowTime()}`);
           return;
@@ -824,6 +866,7 @@
           try {
             policyObj = JSON.parse(document.getElementById("slRuntimeJson")?.value || "{}");
           } catch (_e) {
+            setPanelAutoSaveStatus(panel, "warn", "JSON 형식 확인 필요");
             toast("정책 JSON 형식을 확인하세요. 저장 요청을 보내지 않았습니다.");
             return;
           }
@@ -840,14 +883,20 @@
           const res = await callSettingsApi("/api/v4/settings/runtime", "PATCH", payload);
           if (!res.ok) {
             const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
+            setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);
             return;
           }
-          if (res.data?.persisted_upstream || res.data?.persisted) commitPanelInitials(panel);
+          if (res.data?.persisted_upstream || res.data?.persisted) {
+            commitPanelInitials(panel);
+            setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
+          } else {
+            setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
+          }
           const suffix = res.data?.persisted_upstream
             ? "정책 리비전 반영 완료"
-            : (res.data?.persisted ? "PostgreSQL 정책 리비전 저장 완료" : "불변식·위험확인 검증 통과 (읽기 전용 보호)");
+            : (res.data?.persisted ? "자동 저장 완료" : "불변식·위험확인 검증 통과 (읽기 전용 보호)");
           toast(`${label} ${suffix} · ${nowTime()}`);
           return;
         }
@@ -862,25 +911,117 @@
           const res = await callSettingsApi("/api/v4/settings/integrations", "PATCH", payload);
           if (!res.ok) {
             const errMsg = `외부 연동 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값을 확인하세요."}`;
+            setPanelAutoSaveStatus(panel, "error", "저장 실패 · 재시도 필요");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);
             return;
           }
-          if (res.data?.persisted) commitPanelInitials(panel);
-          const suffix = res.data?.persisted ? "PostgreSQL 저장 완료" : "검증 통과 (시크릿 미노출 · 읽기 전용 보호)";
+          if (res.data?.persisted) {
+            const ts = nowTime();
+            panel.dataset.lastSavedAt = ts;
+            panel.dataset.lastSavedEmail = emailMode === "custom" ? (payload.custom_email || "") : "";
+            commitPanelInitials(panel);
+            setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${ts}`);
+          } else {
+            setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
+          }
+          const suffix = res.data?.persisted ? "자동 저장 완료" : "검증 통과 (시크릿 미노출 · 읽기 전용 보호)";
           toast(`${label} ${suffix} · ${nowTime()}`);
           return;
         }
         toast(`${label} 저장 경로가 등록되어 있지 않습니다. 요청을 보내지 않았습니다.`);
-        } finally {
-          panel.setAttribute("aria-busy", "false");
+      } finally {
+        panel.setAttribute("aria-busy", "false");
+        meta.inFlight = false;
+        if (meta.queued) {
+          meta.queued = false;
+          window.setTimeout(() => persistSettingsPanel(panel, { auto: true }), 80);
         }
-      }));
+      }
+    }
+
+    function schedulePanelAutoSave(panel, delayMs = 180) {
+      if (!panel || panel.getAttribute("data-sl-autosave") !== "true") return;
+      const meta = getAutoSaveMeta(panel);
+      if (meta.timer) window.clearTimeout(meta.timer);
+      const run = () => {
+        meta.timer = null;
+        persistSettingsPanel(panel, { auto: true });
+      };
+      if (delayMs <= 0) run();
+      else meta.timer = window.setTimeout(run, delayMs);
+    }
+
+    document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
+      const panelKey = panel.getAttribute("data-sl-form-panel");
+      const debouncedEval = debounce(() => {
+        evaluateFormPanel(panel);
+        schedulePanelAutoSave(panel, 450);
+      }, 220);
+      panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
+        sw.addEventListener("click", () => {
+          sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
+          evaluateFormPanel(panel);
+          schedulePanelAutoSave(panel, 120);
+        });
+      });
+      panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
+        const isTextual = ctrl.tagName === "TEXTAREA" || (ctrl.tagName === "INPUT" && ctrl.type !== "radio" && ctrl.type !== "checkbox");
+        const immediateHandler = () => {
+          if (ctrl.id === "slCustomEmailInput") customEmailTouched = true;
+          evaluateFormPanel(panel);
+          schedulePanelAutoSave(panel, isTextual ? 0 : 120);
+        };
+        const inputHandler = isTextual
+          ? () => {
+              if (ctrl.id === "slCustomEmailInput") customEmailTouched = true;
+              debouncedEval();
+            }
+          : immediateHandler;
+        ctrl.addEventListener("input", inputHandler);
+        ctrl.addEventListener("change", immediateHandler);
+        if (isTextual) {
+          ctrl.addEventListener("blur", immediateHandler);
+          ctrl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" && ctrl.tagName !== "TEXTAREA") {
+              ev.preventDefault();
+              immediateHandler();
+            }
+          });
+        }
+      });
+      panel.querySelector("[data-sl-reset]")?.addEventListener("click", () => {
+        customEmailTouched = false;
+        clearPanelRecoveryError(panel);
+        panel.querySelectorAll("[data-sl-switch]").forEach((sw) => {
+          sw.setAttribute("aria-checked", sw.getAttribute("data-initial-checked") || "false");
+        });
+        panel.querySelectorAll("[data-sl-control]").forEach((ctrl) => {
+          if (ctrl.type === "radio") {
+            ctrl.checked = ctrl.getAttribute("data-initial-checked") === "true";
+            ctrl.closest(".sl-radio-card")?.classList.toggle("is-selected", ctrl.checked);
+          } else {
+            ctrl.value = ctrl.getAttribute("data-initial-value") ?? "";
+          }
+        });
+        if (panelKey === "settings-integrations") syncCustomEmailVisibility();
+        else if (panelKey === "settings-general") syncGeneralDerived();
+        else if (panelKey === "settings-models") syncT2PairStatus();
+        evaluateFormPanel(panel);
+        setPanelAutoSaveStatus(panel, "idle", "변경 시 자동 저장");
+        toast(`${panel.getAttribute("data-sl-form-label")} 변경 사항을 원래 값으로 되돌렸습니다.`);
+      });
+      const saveBtnEl = panel.querySelector("[data-sl-save]");
+      saveBtnEl?.addEventListener("click", () => runWithSubmitLock(saveBtnEl, () => persistSettingsPanel(panel, { auto: false })));
     });
 
-    document.getElementById("slRuntimeRiskAck")?.addEventListener("change", () => {
+    document.getElementById("slRuntimeRiskAck")?.addEventListener("change", (ev) => {
       const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
-      if (panel) evaluateFormPanel(panel);
+      if (!panel) return;
+      const st = evaluateFormPanel(panel);
+      if (ev.currentTarget?.checked && st.dirtyCount > 0 && !st.invalid && !st.riskBlocked) {
+        schedulePanelAutoSave(panel, 120);
+      }
     });
 
     document.querySelectorAll("[data-sl-theme]").forEach((btn) => {

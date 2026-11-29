@@ -539,9 +539,18 @@
     }
     .panel-view[data-panel-id="rules"],
     .panel-view[data-panel-id="documents"],
-    .panel-view[data-panel-id="blast-radius"],
-    .panel-view[data-panel-id="ontology"] {
+    .panel-view[data-panel-id="blast-radius"] {
       overflow-y: auto !important;
+    }
+    .panel-view[data-panel-id="ontology"] {
+      overflow: hidden !important;
+      display: flex;
+      flex-direction: column;
+      height: calc(100dvh - 101px);
+      min-height: 520px;
+    }
+    .panel-view[data-panel-id="ontology"] > .stat-strip {
+      display: none !important;
     }
     .panel-view[data-panel-id="rules"] .gov-rules-wb,
     .panel-view[data-panel-id="documents"] .gov-doc-3pane,
@@ -555,8 +564,306 @@
       z-index: 1;
     }
     .panel-view[data-panel-id="ontology"] > .graph-wb {
+      flex: 1 1 auto !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      border-radius: 0 !important;
+      border-left: 0 !important;
+      border-right: 0 !important;
+      border-bottom: 0 !important;
+    }
+    /* Canvas-First Ontology Studio: single-row 44px topbar + collapsible rails + 80%+ canvas area */
+    .panel-view[data-panel-id="ontology"] .graph-toolbar {
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      min-height: 44px !important;
+      height: 44px !important;
+      padding: 4px 14px !important;
+      gap: 10px !important;
       flex: 0 0 auto !important;
-      min-height: 620px !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-toolbar > .toolbar-inline,
+    .panel-view[data-panel-id="ontology"] .graph-toolbar > .cs-canvas-topbar-group {
+      width: auto !important;
+      flex-wrap: nowrap !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-grid {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-grid[data-rail-collapsed="true"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-grid[data-rail-collapsed="true"] > aside.graph-tree {
+      display: none !important;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-canvas-wrap {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-studio-pane:not([hidden]) {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+      position: relative;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-compact-bar {
+      flex: 0 0 auto;
+      min-height: 40px;
+      padding: 5px 14px !important;
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-compact-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-compact-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-rel-chips {
+      display: inline-flex;
+      flex-wrap: nowrap;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-overlay-top {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      z-index: 6;
+      background: color-mix(in srgb, var(--cs-card) 86%, transparent);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-bc-pill {
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      background: transparent !important;
+      padding: 4px 14px !important;
+      border-bottom: 1px solid var(--cs-hairline-soft) !important;
+      width: 100%;
+    }
+    .panel-view[data-panel-id="ontology"] .inst-3zone-head {
+      background: transparent !important;
+      border-bottom: 0 !important;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="ontology"] .inst-3zone-head span {
+      padding: 3px 10px !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame > .svg-graph-scroll {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      overflow: auto !important;
+      padding: 12px 16px 52px !important;
+      background: transparent !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-studio-pane > .inst-timeline {
+      display: none !important;
+    }
+    .panel-view[data-panel-id="ontology"] #ontoInstCoverage {
+      border: 0 !important;
+      padding: 0 !important;
+      background: transparent !important;
+    }
+    .panel-view[data-panel-id="ontology"] #ontoInstCoverage > summary {
+      height: 32px;
+      padding: 0 10px;
+      max-width: min(680px, calc(100vw - 260px));
+      gap: 8px;
+      white-space: nowrap;
+    }
+    .panel-view[data-panel-id="ontology"] #ontoInstCoverageSummary {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .panel-view[data-panel-id="ontology"] #ontoInstCoverageBadge {
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="ontology"] #ontoInstCoverage > .cs-canvas-popover-panel {
+      top: auto;
+      bottom: calc(100% + 6px);
+      min-width: 340px;
+    }
+    /* Knowledge Graph Canvas-First viewport lock */
+    .panel-view[data-panel-id="ontology"] .onto-kg-pane:not([hidden]) {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-toolbar {
+      flex: 0 0 auto !important;
+      min-height: 40px !important;
+      padding: 5px 14px !important;
+      display: flex !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 10px !important;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-workbench {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      display: flex !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-viewport {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      width: 100% !important;
+      overflow: auto !important;
+      position: relative !important;
+      display: block !important;
+      padding: 10px 14px 52px !important;
+      box-sizing: border-box;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-viewport .onto-kg-footer-legend {
+      border: 1px solid var(--cs-hairline);
+      padding: 5px 10px;
+      background: color-mix(in srgb, var(--cs-card) 92%, transparent);
+    }
+    /* Data Lineage Canvas-First single-row stage bar + floating lane guide + collapsible rail */
+    .panel-view[data-panel-id="ontology"] .lin-workbench-host:not([hidden]) {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-workbench {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-workbench[data-rail-collapsed="true"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-workbench[data-rail-collapsed="true"] > aside.lin-explorer {
+      display: none !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-canvas-col {
+      display: flex !important;
+      flex-direction: column !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-stage-bar {
+      flex: 0 0 auto !important;
+      min-height: 40px !important;
+      padding: 5px 14px !important;
+      flex-wrap: nowrap !important;
+      gap: 8px !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-canvas-viewport,
+    .panel-view[data-panel-id="ontology"] .lin-webgl-host {
+      flex: 1 1 auto !important;
+      min-height: 400px !important;
+      height: 100% !important;
+      position: relative !important;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-stage-lanes--float {
+      position: absolute;
+      top: 8px;
+      left: 12px;
+      right: 340px;
+      z-index: 5;
+      pointer-events: none;
+      background: color-mix(in srgb, var(--cs-card) 82%, transparent);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: 7px;
+      padding: 3px 10px;
+    }
+    .panel-view[data-panel-id="ontology"] .lin-webgl-legend {
+      right: 148px !important;
+    }
+    /* Schema 1-Hop: full-width studio canvas (eliminates narrow 836px box) */
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"]:not([hidden]) {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      width: 100% !important;
+      padding: 0 !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      background-color: var(--cs-bg);
+      background-image: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--cs-hairline) 72%, transparent) 1px,
+        transparent 1px
+      );
+      background-size: 20px 20px;
+    }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] > svg.graph-canvas-svg {
+      width: 100% !important;
+      max-width: 1320px !important;
+      margin: 12px auto 24px !important;
+      padding: 0 14px;
+      box-sizing: border-box;
+    }
+    /* Semantic Map: locked inside studio height */
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"]:not([hidden]) {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      overflow-y: auto !important;
+    }
+    .panel-view[data-panel-id="ontology"] > .adv-inline-disclosure {
+      display: none !important;
     }
     .panel-view[data-panel-id="rules"] > .adv-inline-disclosure,
     .panel-view[data-panel-id="ontology"] > .adv-inline-disclosure,
@@ -621,9 +928,35 @@
     .panel-view[data-panel-id="ontology"] .svg-graph-scroll > svg.graph-canvas-svg,
     .panel-view[data-panel-id="architecture"] .svg-graph-scroll > svg.graph-canvas-svg {
       display: block;
-      max-width: none;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
       max-height: none !important;
       margin: 0;
+    }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] {
+      overflow-y: auto !important;
+      overflow-x: hidden;
+    }
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] > svg.graph-canvas-svg {
+      flex: 0 0 auto;
+      display: block;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      height: auto !important;
+      max-height: none !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-viewport {
+      overflow-y: auto !important;
+      overflow-x: hidden;
+      align-items: flex-start;
+    }
+    .panel-view[data-panel-id="ontology"] #fdaiOntologyKgLiveSvg {
+      flex: 0 0 auto;
+      width: 100% !important;
+      height: auto !important;
+      max-height: none !important;
     }
     /* Edges, edge labels, and container boxes never intercept clicks on resource nodes */
     svg.graph-canvas-svg .svg-edge-group,

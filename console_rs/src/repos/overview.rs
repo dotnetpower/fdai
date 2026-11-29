@@ -6,7 +6,7 @@
 use crate::db::{cell_i64, cell_str, clamp_limit, quote_like_contains, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default)]
@@ -834,7 +834,11 @@ fn classify_rule_vertical(rule_ref: &str) -> &'static str {
 
 fn classify_rule_domain(rule_ref: &str) -> &'static str {
     let low = rule_ref.to_ascii_lowercase();
-    if low.contains("cost") || low.contains("finops") || low.contains("budget") {
+    if low.contains("cost")
+        || low.contains("finops")
+        || low.contains("budget")
+        || low.contains("llm")
+    {
         "cost"
     } else if low.contains("nsg")
         || low.contains("rdp")
@@ -845,9 +849,22 @@ fn classify_rule_domain(rule_ref: &str) -> &'static str {
         || low.contains("key-vault")
         || low.contains("secret")
         || low.contains("ddos")
+        || low.contains("security")
+        || low.contains("cve")
+        || low.contains("ssl")
+        || low.contains("tls")
+        || low.contains("rbac")
     {
         "sec"
-    } else if low.contains("tag") || low.contains("owner") || low.contains("environment") {
+    } else if low.contains("tag")
+        || low.contains("owner")
+        || low.contains("environment")
+        || low.contains("network.interface")
+        || low.contains("resource-group")
+        || low.contains("config")
+        || low.contains("baseline")
+        || low.contains("change")
+    {
         "cfg"
     } else {
         "sre"
@@ -1719,7 +1736,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 continue;
             }
             let short_subj = subj.rsplit('/').next().unwrap_or(&subj).to_string();
-            let inferred_rt = infer_resource_type_from_ref(&subj, &raw_subj_type);
+            let inferred_rt = if !raw_subj_type.trim().is_empty() {
+                raw_subj_type.trim().to_string()
+            } else {
+                infer_resource_type_from_ref(&subj, "")
+            };
             let dl_item = if subj.is_empty() {
                 format!("journal:{wm}")
             } else {
@@ -2395,13 +2416,25 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          max(to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
          FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40";
 
-    let (audit_res, trend_res, rules_res, cl_rules_res, cat_rules_res, cov_res) = tokio::join!(
+    let code_sec_sql = "SELECT key, value::text \
+         FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+         AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
+
+    let cost_rule_sql = "SELECT \
+         (SELECT count(*) FROM cost_governance_analytics_run_receipt), \
+         (SELECT count(*) FILTER (WHERE status IN ('completed', 'succeeded', 'ok')) FROM cost_governance_analytics_run_receipt), \
+         (SELECT count(*) FROM llm_invocation), \
+         (SELECT count(*) FILTER (WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) = 0) FROM llm_invocation)";
+
+    let (audit_res, trend_res, rules_res, cl_rules_res, cat_rules_res, cov_res, code_sec_res, cost_rule_res) = tokio::join!(
         db.query_single_readonly(&audit_win_sql),
         db.query_single_readonly(&trend_sql),
         db.query_single_readonly(rules_sql),
         db.query_single_readonly(cl_rules_sql),
         db.query_single_readonly(catalog_rules_sql),
         db.query_single_readonly(cov_sql),
+        db.query_single_readonly(code_sec_sql),
+        db.query_single_readonly(cost_rule_sql),
     );
 
     let (Ok(a), Ok(cov)) = (audit_res, cov_res) else {
@@ -2521,6 +2554,113 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                         "href": format!("/governance/rules?item={}", encode_item_param(&rid))
                     }));
                 }
+            }
+        }
+    }
+
+    // Append measured Code Security (`sec`) rule outcomes grouped by rule/severity from state_kv
+    if let Ok(csq) = code_sec_res {
+        let mut sec_groups: BTreeMap<(String, String), (i64, i64, String)> = BTreeMap::new();
+        for row in &csq.rows {
+            let key = cell_str(row, 0);
+            let repo_name = key.split(':').nth(2).unwrap_or("repository").to_string();
+            let raw_val = cell_str(row, 1);
+            let Ok(parsed) = serde_json::from_str::<Value>(&raw_val) else {
+                continue;
+            };
+            let Some(issues) = parsed.get("issues").and_then(Value::as_array) else {
+                continue;
+            };
+            for iss in issues {
+                let rule_id = iss
+                    .get("rule_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("code-security.vulnerability")
+                    .to_string();
+                let sev = iss
+                    .get("severity")
+                    .and_then(Value::as_str)
+                    .unwrap_or("medium")
+                    .to_ascii_lowercase();
+                let is_high = matches!(sev.as_str(), "critical" | "high" | "p0" | "p1");
+                let entry = sec_groups
+                    .entry((repo_name.clone(), rule_id))
+                    .or_insert_with(|| (0, 0, sev));
+                entry.0 += 1;
+                if is_high {
+                    entry.1 += 1;
+                }
+            }
+        }
+        let mut sec_vec: Vec<_> = sec_groups.into_iter().collect();
+        sec_vec.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then_with(|| b.1 .0.cmp(&a.1 .0)));
+        for ((repo_name, rule_id), (total_cnt, high_cnt, _sev)) in sec_vec.into_iter().take(5) {
+            let cs_id = format!("code-security:{repo_name}:{rule_id}");
+            let suppressed_cnt = (total_cnt - high_cnt).max(0);
+            let suppress_pct = pct_rounded(suppressed_cnt, total_cnt).unwrap_or(0.0);
+            total_rule_violated += high_cnt;
+            total_rule_evaluated += total_cnt;
+            rule_outcomes.push(json!({
+                "id": cs_id,
+                "name": format!("코드 보안 스캔 · {rule_id} ({repo_name})"),
+                "domain": "sec",
+                "auth": if high_cnt > 0 { "approval" } else { "observe" },
+                "resource": repo_name,
+                "evaluated": total_cnt,
+                "detected": total_cnt,
+                "violated": high_cnt,
+                "compliant": 0,
+                "abstained": suppressed_cnt,
+                "suppress_pct": suppress_pct,
+                "href": format!("/operations/code-security?item={}", encode_item_param(&rule_id))
+            }));
+        }
+    }
+
+    // Append measured Cost Governance & LLM FinOps (`cost`) rule outcomes
+    if let Ok(crq) = cost_rule_res {
+        if let Some(row) = crq.rows.first() {
+            let cost_runs = cell_i64(row, 0).unwrap_or(0);
+            let cost_ok = cell_i64(row, 1).unwrap_or(0);
+            let llm_calls = cell_i64(row, 2).unwrap_or(0);
+            let llm_zero_tok = cell_i64(row, 3).unwrap_or(0);
+            if cost_runs > 0 {
+                let abst = (cost_runs - cost_ok).max(0);
+                rule_outcomes.push(json!({
+                    "id": "cost-governance:analytics-run",
+                    "name": "비용 거버넌스 · FOCUS 분석 실행 검증",
+                    "domain": "cost",
+                    "auth": "observe",
+                    "resource": "cost-governance",
+                    "evaluated": cost_runs,
+                    "detected": cost_runs,
+                    "violated": 0,
+                    "compliant": cost_ok,
+                    "abstained": abst,
+                    "suppress_pct": 100.0,
+                    "href": "/overview/cost-governance"
+                }));
+            }
+            if llm_calls > 0 || event_count > 0 {
+                let t0_avoided = (event_count - llm_calls).max(0);
+                let eval_n = event_count.max(llm_calls);
+                let sup_pct = pct_rounded(t0_avoided + llm_zero_tok, eval_n).unwrap_or(0.0);
+                rule_outcomes.push(json!({
+                    "id": "llm-cost:t0-deterministic-bypass",
+                    "name": "AI 비용 최적화 · T0 결정론적 무토큰 처리",
+                    "domain": "cost",
+                    "auth": "auto",
+                    "resource": "llm-metering",
+                    "evaluated": eval_n,
+                    "detected": llm_calls,
+                    "violated": 0,
+                    "compliant": t0_avoided,
+                    "abstained": llm_calls,
+                    "suppress_pct": sup_pct,
+                    "href": "/overview/llm-cost"
+                }));
             }
         }
     }
@@ -2752,7 +2892,7 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
                 "title": "1. 안전 정책 위반 차단",
                 "status": if policy_escapes == 0 { "pass" } else { "fail" },
                 "value_pct": if policy_escapes == 0 { 100.0 } else { 0.0 },
-                "detail": format!("관측값: 위반 {policy_escapes}건 (감사 원장 {total_events}건 대조)"),
+                "detail": format!("관측값: 위반 {policy_escapes}건 (운영 이력 {total_events}건 대조)"),
                 "threshold": "임계치: 위반 = 0건 (엄격)"
             },
             {
@@ -2795,7 +2935,7 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
                 "detail": if has_external_settlement {
                     format!("비용 관측 {cost_obs}건 정산 대조")
                 } else {
-                    format!("비용 분석 실행 {cost_runs}건 모두 비활성(관측 0건) — 0%로 대체하지 않음")
+                    format!("비용 분석 실행 {cost_runs}건 모두 비활성(관측 0건): 0%로 대체하지 않음")
                 },
                 "threshold": "복구: 비용 수집기 연결 필요"
             }
@@ -3285,8 +3425,14 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
     let mut inventory_groups: Vec<Value> = Vec::new();
     if let Ok(iq) = inv_res {
         for row in &iq.rows {
+            let raw_grp = cell_str(row, 0);
+            let grp_label = if raw_grp.trim().is_empty() || raw_grp.eq_ignore_ascii_case("unscoped") {
+                String::from("구독·전역 스코프")
+            } else {
+                raw_grp
+            };
             inventory_groups.push(json!({
-                "group": cell_str(row, 0),
+                "group": grp_label,
                 "resource_count": cell_i64(row, 1).unwrap_or(0)
             }));
         }

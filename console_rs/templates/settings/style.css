@@ -438,15 +438,29 @@
     .sl-action-confirm { display: grid; flex-basis: 100%; width: 100%; padding: 12px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm); font-size: 13px; }
     .sl-action-confirm p { margin: 0; overflow-wrap: anywhere; }
     .sl-action-confirm .toolbar-inline { justify-content: flex-start; flex-wrap: wrap; }
-    body[data-domain="settings_labs"] .page-head,
+    body[data-domain="settings_labs"] .page-head {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
     .settings-body .card-head,
     .settings-body .dirty-bar,
-    #slMemoryConfirmModal .card-head,
+    #slMemoryConfirmModal .card-head {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
     body[data-domain="settings_labs"] #fdaiFloatDrawer .cs-float-inline-head {
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      gap: 12px;
+      gap: 10px;
     }
     body[data-domain="settings_labs"] .page-head-copy,
     .settings-body .card-head > *,
@@ -455,14 +469,17 @@
       max-width: 100%;
       overflow-wrap: anywhere;
     }
-    .settings-body .card-head > div,
-    .settings-body .card-head > .card-title { width: 100%; }
+    .settings-body .card-head > div:first-child {
+      flex: 1 1 260px;
+      min-width: 0;
+    }
     body[data-domain="settings_labs"] .page-head-actions,
     .settings-body .card-head > .toolbar-inline,
     .settings-body .dirty-bar > .toolbar-inline {
-      width: 100%;
+      flex: 0 1 auto;
+      max-width: 100%;
       flex-wrap: wrap;
-      justify-content: flex-start;
+      justify-content: flex-end;
     }
     .settings-body button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
     .settings-body .settings-group,

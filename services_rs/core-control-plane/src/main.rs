@@ -91,9 +91,42 @@ async fn main() {
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
     observer_state.spawn_background_loop();
+    let log_observer_state =
+        fdai_core_control_plane::azure_log_observer::AzureLogObserverState::from_env();
+    log_observer_state.spawn_background_loop();
+    let pantheon_state =
+        fdai_core_control_plane::pantheon_control_loop::PantheonControlLoopState::from_env();
+    pantheon_state.spawn_pantheon_agents();
+    // Mechanical relay: bridge Azure Inventory Observer delta notifications into Huginn ingress.
+    {
+        let mut obs_rx = observer_state.subscribe();
+        let relay_tx = pantheon_state.relay_sender();
+        tokio::spawn(async move {
+            loop {
+                match obs_rx.recv().await {
+                    Ok(ev) if ev.delta_total > 0 => {
+                        let _ = relay_tx.try_send(
+                            fdai_core_control_plane::pantheon_control_loop::RelayChangeNotification {
+                                resource_id: String::from("*"),
+                                resource_type: format!("inventory.{}", ev.lane),
+                                change_kind: String::from("delta"),
+                                source: String::from("fdai.delivery.azure_inventory_observer"),
+                            },
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
     fdai_core_control_plane::telemetry_series_collector::spawn_background_compaction_loop();
-    let service_routes =
-        fdai_core_control_plane::build_service_axum_routes_with_observer(observer_state);
+    let service_routes = fdai_core_control_plane::build_service_axum_routes_with_pantheon(
+        observer_state,
+        log_observer_state,
+        pantheon_state,
+    );
     if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);

@@ -69,7 +69,7 @@
                   ],
                   footerLinks: Array.isArray(ev.footerLinks) && ev.footerLinks.length
                     ? ev.footerLinks
-                    : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", ev.rawId || itemId) }],
+                    : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", ev.rawId || itemId) }],
                 }
               );
             },
@@ -387,13 +387,21 @@
       /* Include real latest control-loop audit decisions (deduped by action+subject) */
       const seenAuditSig = new Set();
       (payload.latest_audit_events || []).forEach((ev) => {
-        if (seenAuditSig.size >= 3) return;
+        if (seenAuditSig.size >= 5) return;
         const parsed = humanizeAuditEventForTicker(ev);
         const sig = `${parsed.badge}|${parsed.title}`;
         if (seenAuditSig.has(sig)) return;
         seenAuditSig.add(sig);
-        const isHilEv = String(ev.action_kind || "").includes("hil") || Boolean(ev.approval_id);
-        const isDenyEv = String(ev.action_kind || "").includes("deny") || String(ev.action_kind || "").includes("block");
+        const ak = String(ev.action_kind || "");
+        const isHilEv = ak.includes("hil") || Boolean(ev.approval_id);
+        const isDenyEv = ak.includes("deny") || ak.includes("block");
+        const isT0Ev = ak.includes("t0_evaluate") || ak.includes("compliant");
+        const actorName = hActor(ev.actor || (isT0Ev ? "Forseti" : "Odin"));
+        const actorSlug = String(ev.actor || "").toLowerCase().includes("forseti")
+          ? "forseti"
+          : (String(ev.actor || "").toLowerCase().includes("saga")
+            ? "saga"
+            : (String(ev.actor || "").toLowerCase().includes("heimdall") ? "heimdall" : "odin"));
         tiles.push({
           id: `audit:${ev.seq != null ? ev.seq : parsed.id}`,
           rawId: parsed.rawId,
@@ -402,7 +410,7 @@
           kind: "control",
           filter: isDenyEv ? "deny" : (isHilEv ? "hil" : "control"),
           sub: defaultSub,
-          tier: String(ev.mode || "").toLowerCase() === "shadow" ? "관찰" : "T1",
+          tier: isT0Ev ? "T0" : (String(ev.mode || "").toLowerCase() === "shadow" ? "관찰" : "T1"),
           mode: hMode(ev.mode || "shadow"),
           tone: parsed.tone,
           status: parsed.badge,
@@ -411,8 +419,8 @@
           target: ev.resource_name || hRes(ev.resource_type || "제어 루프"),
           targetHuman: ev.resource_name || hRes(ev.resource_type || "제어 루프"),
           icon: iconForResourceType(ev.resource_type || ev.rule_id),
-          agent: hActor(ev.actor || "Odin"),
-          agentIcon: "/agent-icons/odin.svg",
+          agent: actorName,
+          agentIcon: `/agent-icons/${actorSlug}.svg`,
           stage: isDenyEv ? 4 : (isHilEv ? 3 : 5),
           reason: parsed.detail,
           eventAt: ev.created_at || "",
@@ -490,17 +498,18 @@
         });
       });
 
+      const nowAnchorMs = Date.now();
+      const RECENT_PIN_WINDOW_MS = 24 * 60 * 60 * 1000;
       tiles.sort((a, b) => {
-        const rank = (t) => {
-          if (String(t.id || "").startsWith("inc:") && t.tone !== "live") return 0;
-          if (t.filter === "hil") return 1;
-          if (t.filter === "deny") return 2;
-          if (String(t.id || "").startsWith("inc:")) return 3;
-          if (String(t.id || "").startsWith("audit:")) return 4;
-          return 5;
+        const isFreshPin = (t) => {
+          const age = nowAnchorMs - (t.eventMs || 0);
+          if (age > RECENT_PIN_WINDOW_MS) return false;
+          if (String(t.id || "").startsWith("inc:") && t.tone !== "live") return true;
+          if (t.filter === "hil" && t.tone === "sec") return true;
+          return false;
         };
-        const rDiff = rank(a) - rank(b);
-        if (rDiff !== 0) return rDiff;
+        const pDiff = Number(isFreshPin(b)) - Number(isFreshPin(a));
+        if (pDiff !== 0) return pDiff;
         return (b.eventMs || 0) - (a.eventMs || 0);
       });
       return tiles;
@@ -528,7 +537,7 @@
         dayBuckets: Array.isArray(d.heatmap_day_buckets) ? d.heatmap_day_buckets : [],
         anchorAt: d.server_now_utc || d.heatmap_anchor_at || "",
         latestEventAt: derivedLatestAt,
-        emptyMessage: "수집된 감사 원장 활동 이력이 없습니다 (미측정)",
+        emptyMessage: "수집된 운영 이력 활동 이력이 없습니다 (미측정)",
       });
       updateLiveDataFreshnessBadge(derivedLatestAt, d.events_last_1h, d.events_last_24h, d.events_last_7d);
 
@@ -731,23 +740,23 @@
             artifact: `correlation_id=${it.correlation_id || id}`,
           });
         }
-        const vertKo = hRes(it.vertical || "resilience");
+        const vertKo = humanizeIncidentText(hRes(it.vertical || "resilience"));
         const resRaw = it.resource || historyArr[0]?.entry?.resource_id || it.correlation_id || id;
         const resKo = hCleanParens(hRes(resRaw));
         const rawTitle = it.title || "";
         const titleKo = hCleanParens(humanizeIncidentText(rawTitle) || `${vertKo} · ${resKo} 장애`);
-        const summaryKo = hCleanParens(humanizeIncidentText(it.summary || "실시간 관측 원장에서 조회된 실제 운영 인시던트입니다."));
+        const summaryKo = hCleanParens(humanizeIncidentText(it.summary || "실시간 운영 이력에서 확인된 운영 장애입니다."));
         const rawHyp = String(it.hypothesis || it.root_cause || "").trim();
         const hypothesisKo = rawHyp && rawHyp !== it.summary
           ? hCleanParens(humanizeIncidentText(rawHyp))
-          : (isResolved ? "인벤토리 동기화 및 기준선 대사 완료로 정상 상태 복구 확인." : "추가 근본원인 가설 수집 대기 중 (1차 관측 징후 기준 추적)");
+          : (isResolved ? "인벤토리 동기화 및 설정 기준선 대사가 완료되어 정상 상태로 복구되었습니다." : "추가 근본원인 가설 수집 대기 중 (1차 관측 징후 기준 추적)");
         const openedMs = it.opened_at ? Date.parse(String(it.opened_at)) : NaN;
         const elapsedText = Number.isFinite(openedMs)
-          ? (isResolved ? `종결됨 (${formatEventClockWithDate(openedMs)})` : `개시 ${formatEventFreshnessKo(openedMs)}`)
+          ? (isResolved ? "종결됨" : `개시 ${formatEventFreshnessKo(openedMs)}`)
           : (isResolved ? "종결됨" : "경과 미측정");
         const slaText = isResolved
-          ? `개시 ${formatEventClockWithDate(it.opened_at)} · 이력 ${it.history_count || timeline.length}건`
-          : `SLA 미설정 · 이력 ${it.history_count || timeline.length}건`;
+          ? `관측 이력 ${it.history_count || timeline.length}건`
+          : `관측 이력 ${it.history_count || timeline.length}건`;
         const rawSub = it.subscription || defaultSub;
         return {
           id,
@@ -771,34 +780,29 @@
           elapsed: elapsedText,
           sla: slaText,
           blastRadius: `${vertKo} · ${resKo}`,
-          confidence: "PostgreSQL 실측 관측",
-          authorityMode: "조회 전용 관측 · 변경 시 승인 필수",
+          confidence: "실제 운영 데이터",
+          authorityMode: "조회 전용 · 변경 시 담당자 승인 필수",
           vertical: vertKo,
           agents: [it.lead_agent || "Heimdall", "Mimir", "Saga"],
           linkedHil: null,
           headline: titleKo,
           summary: summaryKo,
           hypothesis: hypothesisKo,
-          recommendedAction: isResolved ? "사후 효과 검증 및 기준선 유지 확인 완료" : "근거 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청 진행",
-          limitation: "조회 전용 관측 프로젝션이며 실제 클라우드 변경은 승인된 실행 경로만 허용됩니다.",
-          hops: ["관측 원장", vertKo, resKo],
+          recommendedAction: isResolved ? "사후 효과 검증 및 기준선 유지 확인 완료" : "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청 진행",
+          limitation: "조회 전용 관측 화면이며 실제 클라우드 변경은 승인된 실행 경로만 허용됩니다.",
+          hops: ["운영 이력", vertKo, resKo],
           focusHops: [2],
-          metrics: [
-            { label: "심각도", val: sevMeta.code, th: sevMeta.label, tone: sevMeta.tone, tip: "현재 장애 심각도" },
-            { label: "진행 상태", val: isResolved ? "해결 완료" : "대응 진행", th: hMode(st), tone: isResolved ? "live" : "sre", tip: "현재 프로젝션 상태" },
-            { label: "관측 이력", val: `${it.history_count ?? timeline.length}건`, th: "감사 추적", tone: "neutral", tip: "누적 관측 이벤트" },
-            { label: "영역", val: vertKo, th: "자동 분류", tone: "live", tip: "운영 도메인" },
-          ],
+          metrics: Array.isArray(it.metrics) && it.metrics.length ? it.metrics : [],
           checklist: [
-            { done: true, label: "운영 장애 프로젝션 적재 확인", owner: hActor(it.lead_agent || "Heimdall") },
-            { done: isResolved, label: "독립 관측 효과 검증 및 종결 확인", owner: "효과 검증기 · 감사 원장" },
+            { done: true, label: "운영 장애 목록 반영 확인", owner: hActor(it.lead_agent || "Heimdall") },
+            { done: isResolved, label: "독립 관측 효과 검증 및 종결 확인", owner: "효과 검증기 · 운영 이력" },
           ],
           aiSummary: `${vertKo} 영역의 ${resKo}에서 ${sevMeta.label}(${sevMeta.code}) 등급 장애가 확인되었습니다. ${summaryKo}`,
           phases: [
             { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: hActor(it.lead_agent || "Heimdall") },
             { n: "2. 승인", st: isResolved ? "done" : "current", badge: isResolved ? "완료" : "검토", tone: isResolved ? "live" : "human", who: hActor("Var") },
             { n: "3. 대응", st: isResolved ? "done" : "wait", badge: isResolved ? "완료" : "대기", tone: isResolved ? "live" : "neutral", who: hActor("Thor") },
-            { n: "4. 검증", st: isResolved ? "done" : "wait", badge: isResolved ? "검증됨" : "예정", tone: isResolved ? "live" : "neutral", who: "효과 검증기 · 감사 원장" },
+            { n: "4. 검증", st: isResolved ? "done" : "wait", badge: isResolved ? "검증됨" : "예정", tone: isResolved ? "live" : "neutral", who: "효과 검증기 · 운영 이력" },
           ],
           timeline,
         };
@@ -810,7 +814,7 @@
 
     function hydrateHilPanel(d) {
       const items = Array.isArray(d?.items) ? d.items : [];
-      hilTotalCountFromDb = typeof d?.total_count === "number" ? d.total_count : items.length;
+      hilTotalCountFromDb = typeof d?.total_count === "number" ? Math.max(d.total_count, items.length) : items.length;
       if (!items.length) {
         replaceArray(HIL_ITEMS, []);
         selectedHilId = "";
@@ -834,20 +838,29 @@
         const leafName = hShortRes(leafResourceName(it.target_resource_ref) || shortRef(it.target_resource_ref || it.rule_id));
         const tgtKo = hCleanParens(hRes(it.target_resource_ref || it.rule_id));
         const modeClean = hCleanParens(hMode(it.mode || "shadow"));
+        const rawRollback = String(it.rollback_ref || "").trim();
+        const shortRollback = rawRollback.length > 36 ? `${rawRollback.slice(0, 28)}…${rawRollback.slice(-6)}` : (rawRollback || "미확인");
+        const sevRank = sev === "critical" ? 0 : sev === "high" ? 1 : sev === "medium" ? 2 : 3;
         return {
           id,
           auditSeq: typeof it.audit_seq === "number" ? it.audit_seq : null,
           rawAction: it.action_type || "",
           rawRuleId: it.rule_id || "",
           rawTarget: it.target_resource_ref || "",
+          rawRollbackRef: rawRollback,
           rawSub: defaultSub,
           rawKey: it.key || "",
           filterFacts: { severity: it.severity, status: st, scope: it.subscription || defaultSub },
           rawIdempotencyKey: it.idempotency_key || "",
-          title: `${leafName} · ${ruleKo}`,
-          humanTitle: `${leafName} · ${ruleKo}`,
-          humanSubtitle: `제안 조치: ${actKo} · ${catKo}`,
+          title: `${actKo} · ${leafName}`,
+          humanTitle: `${actKo} · ${leafName}`,
+          listTitle: actKo,
+          listSub: `${leafName} · ${catKo}`,
+          humanSubtitle: `${leafName} · ${catKo}`,
           targetHuman: leafName,
+          ruleName: ruleKo,
+          modeClean,
+          rollbackSummary: shortRollback,
           action: actKo,
           sub: defaultSub,
           icon: iconForResourceType(it.rule_id || it.target_resource_ref),
@@ -855,35 +868,41 @@
           status: isPending ? "승인 대기" : (st === "approve" || st === "approved" ? "승인 기록됨" : "거절/종결"),
           urgent: sev === "critical" || sev === "high" || (ttlMin !== null && ttlMin <= 30),
           pending: isPending,
+          sevRank,
           ttlMin,
           mode: `${modeClean} · 정족수 ${it.quorum_required || "1"}`,
           risk: `심각도 ${sevKo} · 승인 필수`,
+          riskShort: `심각도 ${sevKo}`,
           time: shortClock(it.parked_at || it.updated_at),
           humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: it.correlation_id || null,
-          what: hCleanParens(`${leafName} · ${tgtKo}에 '${actKo}' 조치를 적용합니다.`),
-          why: hCleanParens(reasons || `${ruleKo} 위반이 감지되어 운영자 검토가 필요합니다 · 요청 주체: ${hActor(it.submitter_oid || "system:control-loop")}.`),
+          what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
+          why: hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다 (요청: ${hActor(it.submitter_oid || "system:control-loop")}).`),
           before: [`- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
-          after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${it.rollback_ref || "미확인"}`],
+          after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${shortRollback}`],
           safeguards: [
             ["중지 조건", it.stop_condition ? "정의됨" : "미정의"],
-            ["롤백 검증", it.rollback_ref ? "롤백 기준 확보" : "미확인"],
+            ["롤백 검증", rawRollback ? "롤백 기준 확보" : "미확인"],
             ["영향 반경", it.blast_radius ? `${hRes(it.blast_radius.scope || "단일 대상")} · ${it.blast_radius.count ?? 1}개 제한` : "미확인"],
-            ["사전 모의 검증", it.dry_run_status ? hCleanParens(hMode(it.dry_run_status)) : "원장 참조"],
+            ["사전 모의 검증", it.dry_run_status ? hCleanParens(hMode(it.dry_run_status)) : "운영 이력 확인됨"],
             ["대상 잠금", it.target_resource_ref ? `${leafName} 논리 잠금` : "미확인"],
             ["중복 실행 방지", it.idempotency_key ? "멱등키 고정됨" : "미확인"],
-            ["2단계 감사", "감사 원장 해시 체인 준비"],
+            ["2단계 감사", "운영 이력 해시 체인 준비"],
           ],
-          aiSummary: hCleanParens(`${leafName}에서 '${ruleKo}' 위반(심각도 ${sevKo})이 감지되어 '${actKo}' 조치에 대한 사람 승인이 대기 중입니다. 명시적 승인 전까지 변경은 실행되지 않으며 침묵 시 자동 거부됩니다.`),
+          aiSummary: hCleanParens(`${leafName}에서 '${ruleKo}' 위반(심각도 ${sevKo})이 감지되어 '${actKo}' 조치에 대한 담당자 승인이 대기 중입니다. 명시적 승인 전까지 변경은 실행되지 않으며 침묵 시 자동 거부됩니다.`),
         };
+      });
+      mapped.sort((a, b) => {
+        if (a.pending !== b.pending) return a.pending ? -1 : 1;
+        if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
+        if (a.sevRank !== b.sevRank) return a.sevRank - b.sevRank;
+        const ta = typeof a.ttlMin === "number" ? a.ttlMin : 99999;
+        const tb = typeof b.ttlMin === "number" ? b.ttlMin : 99999;
+        return ta - tb;
       });
       replaceArray(HIL_ITEMS, mapped);
       if (!mapped.some((it) => it.id === selectedHilId)) selectedHilId = mapped[0].id;
       renderHilQueue();
-      const countEl = document.getElementById("hilListCount");
-      if (countEl && hilTotalCountFromDb != null) {
-        countEl.textContent = `표시 ${mapped.length} / 전체 ${hilTotalCountFromDb.toLocaleString()}건 · PostgreSQL 실측`;
-      }
     }
 
     function hydrateSecurityPanels(d) {

@@ -112,7 +112,8 @@
         { id: "assurance-twin", label: "사전 검증 시뮬레이션" },
         { id: "forecast-learning", label: "예측 모델 학습", sub: true },
         { id: "conversation-assurance", label: "대화 품질 점검", sub: true },
-        { id: "context-selection-comparisons", label: "참조 정보 비교", sub: true }
+        { id: "context-selection-comparisons", label: "참조 정보 비교", sub: true },
+        { id: "agent-gateway", label: "MCP · A2A 에이전트 연동", sub: true }
       ]
     }
   ];
@@ -140,7 +141,8 @@
     "assurance-twin",
     "forecast-learning",
     "conversation-assurance",
-    "context-selection-comparisons"
+    "context-selection-comparisons",
+    "agent-gateway"
   ]);
 
   const IS_STATIC_MOCK = /\.html$/i.test(location.pathname || "");
@@ -409,13 +411,13 @@
     {
       id: "t-aks", title: "prod-aks-02 CPU 포화 예측", sub: "12분 전 · Freyr 예측", unread: true, starred: false,
       user: "prod-aks-02 노드 풀 CPU 추세 예측의 확인 자료와 사전 조치안을 알려줘.",
-      agent: "Freyr가 EWMA 추세 기울기와 14일 요일 주기를 대조한 결과 5분 내 85% 도달 가능성이 91%입니다. 조회 전용 정책에 따라 노드 풀 확장 초안을 승인 요청(HIL-8841)에 준비했습니다.",
+      agent: "Freyr가 EWMA 추세 기울기와 14일 요일 주기를 대조한 결과 5분 내 85% 도달 가능성이 91%입니다. 조회 전용 정책에 따라 노드 풀 확장 초안을 승인 요청 #8841에 준비했습니다.",
       messages: []
     },
     {
       id: "t-kv", title: "kv-prod-kr 예외 만료 검토", sub: "28분 전 · Forseti 판정", unread: false, starred: true,
       user: "kv-prod-kr 임시 IP 허용 규칙 만료 초과 건의 감사 해시와 회수 절차를 보여줘.",
-      agent: "Saga 감사 원장 #86641(sha256:9f4a...c10e)에 기록되었으며 Forseti가 고위험(A3) 승인 필수로 판정했습니다. Var 승인 요청(HIL-8839)에서 회수 승인을 진행할 수 있습니다.",
+      agent: "운영 이력 #86641(sha256:9f4a...c10e)에 기록되었으며 Forseti가 고위험 승인 필수로 판정했습니다. 승인 요청 #8839에서 회수 승인을 진행할 수 있습니다.",
       messages: []
     }
   ];
@@ -873,7 +875,7 @@
       ["영향 리소스", "3개 (2-Hop)"],
       ["위험 등급", "A3 승인 필수"],
       ["롤백 검증", "18초 통과"],
-      ["감사 원장", "#86641 봉인"]
+      ["운영 이력", "#86641 봉인"]
     ];
     const discussion = opts.discussion || [
       { agent: "Heimdall", icon: "/agent-icons/heimdall.svg", role: "실시간 탐지", status: "완료", ref: "metric:pg_pool_92%", text: "pg-orders-kr 연결 풀 점유율 92% 및 p95 응답 1.8초 급증을 19:35:10에 최초 포착했습니다." },
@@ -893,7 +895,7 @@
     const primaryHref = opts.primaryHref || panelUrl("hil-queue");
     const primaryLabel = opts.primaryLabel || "승인 요청 열기 →";
     const secondaryHref = opts.secondaryHref || panelUrl("audit");
-    const secondaryLabel = opts.secondaryLabel || "감사 원장 보기 →";
+    const secondaryLabel = opts.secondaryLabel || "운영 이력 보기 →";
 
     return `
       <div class="chat-kpi-strip" aria-label="핵심 지표 요약">
@@ -933,7 +935,7 @@
       </div>
       <div class="chat-proposal">
         <div class="card-head">
-          <strong style="font-size:13.5px">${opts.proposalTitle || "작업 제안 초안 · 승인 요청(HIL-8841)"}</strong>
+          <strong style="font-size:13.5px">${opts.proposalTitle || "작업 제안 초안 · 승인 요청 #8841"}</strong>
           <span class="cs-badge tone-human"><span class="cs-dot"></span>조회 전용 · 고위험(A3) 승인 필요</span>
         </div>
         <div style="font-size:13px;color:var(--cs-text-soft)">채팅에서는 직접 리소스 변경을 실행하지 않습니다. 아래 7대 안전장치 검증 후 승인 요청 화면에서 명시적으로 승인할 수 있습니다.</div>
@@ -997,7 +999,7 @@
         const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
         const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
         const statusDesc = (opUp || dbUp)
-          ? "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(IQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다."
+          ? "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다."
           : "실측 운영 원장 연결을 확인하고 있습니다. 바로 질문하거나 추천 질의를 눌러 점검할 수 있습니다.";
         inner.innerHTML = `
           <div class="chat-welcome-mini" data-chat-welcome="1">
@@ -1067,7 +1069,7 @@
         liveDotPill.innerHTML = `<span class="cs-dot"></span><span>${opUp ? "운영 실측" : (dbUp ? "로컬 실측" : "확인 중")}</span>`;
         const wDesc = document.getElementById("chatWelcomeDesc");
         if (wDesc && (opUp || dbUp)) {
-          wDesc.textContent = "실측 온톨로지 · 인시던트 · 감사 원장과 연결되었습니다. 질문하시면 추론 과정(IQL · 프롬프트)과 함께 고속 스트리밍으로 답변합니다.";
+          wDesc.textContent = "실제 자산 관계 · 장애 현황 · 운영 이력과 연결되었습니다. 질문하시면 추론 과정과 함께 고속 스트리밍으로 답변합니다.";
         }
       } else {
         liveDotPill.className = "cs-badge tone-human";
@@ -1100,7 +1102,7 @@
             <div class="insp-title">바로 이동</div>
             <a class="insp-action-item" href="${panelUrl("hil-queue")}"><span>승인 요청 대기열 열기</span><span>→</span></a>
             <a class="insp-action-item" href="${panelUrl("ontology")}"><span>온톨로지 인스턴스 조회</span><span>→</span></a>
-            <a class="insp-action-item" href="${panelUrl("audit")}"><span>감사 원장 이력 보기</span><span>→</span></a>
+            <a class="insp-action-item" href="${panelUrl("audit")}"><span>운영 이력 보기</span><span>→</span></a>
           </div>
         `;
       } else {
@@ -1114,7 +1116,7 @@
           </div>
           <div class="insp-card">
             <div class="insp-title">AI 요약</div>
-            <p class="insp-summary" id="chatInspSummary">prod-aks-02 CPU 포화 예측(+5m, 91%)과 kv-prod-kr 예외 만료 2건을 감사 원장과 대조했습니다. 변경 작업은 승인 요청(HIL-8841)으로 연결되었습니다.</p>
+            <p class="insp-summary" id="chatInspSummary">prod-aks-02 CPU 포화 예측(+5m, 91%)과 kv-prod-kr 예외 만료 2건을 운영 이력과 대조했습니다. 변경 작업은 승인 요청 #8841로 연결되었습니다.</p>
           </div>
           <div class="insp-card">
             <div class="insp-title">추출된 후속 조치 초안</div>
@@ -1800,7 +1802,7 @@
 
   const FULLBLEED_PANELS = new Set([
     "ontology", "architecture", "blast-radius", "workflow-builder",
-    "rules", "agents", "pantheon",
+    "rules", "agents", "pantheon", "agent-activity",
     "hil-queue", "incidents", "audit", "conversation-search"
   ]);
   const WIDE_GRAPH_AUTODOCK_PANELS = new Set([
@@ -1817,7 +1819,7 @@
     openInlineInspector(aside, target);
   }
   const FULLWIDE_PANELS = new Set([
-    "dashboard-v2", "trace", "rca", "agent-activity",
+    "dashboard-v2", "trace", "rca",
     "code-security", "vulnerability-risk", "configuration-baselines",
     "skills", "capabilities", "documents", "provision"
   ]);
@@ -3329,7 +3331,10 @@
     return { scrim, drawer };
   }
   let activeInlineInspector = null;
-  function syncInspectorPinState() {
+  let lastInspectorDockedState = null;
+  let lastInspectorOpenState = null;
+  let dispatchingInspectorResize = false;
+  function syncInspectorPinState(fromResize = false) {
     const scrim = document.getElementById("fdaiFloatDrawerScrim");
     const drawer = document.getElementById("fdaiFloatDrawer");
     const hasOpenGeneric = !!(drawer && !drawer.hidden);
@@ -3341,13 +3346,29 @@
     if (scrim) scrim.hidden = !anyOpen || docked || noScrim;
     if (drawer) drawer.classList.toggle("is-pin-docked", docked && hasOpenGeneric);
     if (activeInlineInspector) activeInlineInspector.classList.toggle("is-pin-docked", docked && hasOpenInline);
+    const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
     document.querySelectorAll("[data-float-pin]").forEach((btn) => {
       const on = drawerPinned && canDockInspector();
       btn.classList.toggle("is-pinned", on);
       btn.setAttribute("aria-pressed", String(on));
-      btn.textContent = on ? "핀 해제" : "핀 고정";
+      const desired = on ? (isEn ? "Unpin" : "핀 해제") : (isEn ? "Pin" : "핀 고정");
+      if (btn.textContent !== desired) {
+        btn.textContent = desired;
+      }
     });
-    if (anyOpen) window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+    const layoutChanged = (lastInspectorDockedState !== docked) || (lastInspectorOpenState !== anyOpen);
+    lastInspectorDockedState = docked;
+    lastInspectorOpenState = anyOpen;
+    if (!fromResize && anyOpen && layoutChanged && !dispatchingInspectorResize) {
+      window.requestAnimationFrame(() => {
+        dispatchingInspectorResize = true;
+        try {
+          window.dispatchEvent(new Event("resize"));
+        } finally {
+          dispatchingInspectorResize = false;
+        }
+      });
+    }
   }
   function toggleInspectorPin() {
     if (!drawerPinned && !canDockInspector()) {
@@ -3437,8 +3458,9 @@
   window.fdaiOpenInlineInspector = openInlineInspector;
   window.fdaiToggleInspectorPin = toggleInspectorPin;
   window.addEventListener("resize", () => {
+    if (dispatchingInspectorResize) return;
     if (activeInlineInspector || (document.getElementById("fdaiFloatDrawer") && !document.getElementById("fdaiFloatDrawer").hidden)) {
-      syncInspectorPinState();
+      syncInspectorPinState(true);
     }
   });
 
@@ -4774,8 +4796,8 @@
             <div class="settings-overlay-row-meta"><strong>학습기 데이터 공유 (선택)</strong><span>비식별화된 답변 형식 선호만 품질 개선 평가에 공유합니다.</span></div>
             <button type="button" class="cs-switch" role="switch" aria-checked="${shareLearn}" id="soLiveShareLearn" aria-label="학습기 데이터 공유"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="soLiveSaveGeneralBtn">계정 설정 저장</button>
+          <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding-top:8px;">
+            <span class="cs-status-inline tone-neutral" id="soLiveGenSaveStatus" aria-live="polite"><span class="cs-dot"></span><span>변경 시 자동 저장</span></span>
           </div>
         </div>
       `;
@@ -4884,7 +4906,7 @@
           </div>
           <div class="settings-overlay-row">
             <div class="settings-overlay-row-meta"><strong>T2 주 추론 / 독립 검증기 쌍</strong><span>${secVal ? `주 모델: ${e(priVal)} · 검증기: ${e(secVal)}` : `주 모델: ${e(priVal || "미할당")} · 독립 교차 검증기 미할당`}</span></div>
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="soLiveSaveModelsBtn">모델 선호 저장</button>
+            <span class="cs-status-inline tone-neutral" id="soLiveModelsSaveStatus" aria-live="polite"><span class="cs-dot"></span><span>변경 시 자동 저장</span></span>
           </div>
         </div>
         <div class="settings-overlay-card">
@@ -5249,9 +5271,12 @@
               <option value="custom"${emailMode === "custom" ? " selected" : ""}>직접 지정</option>
             </select>
           </div>
-          <div class="settings-overlay-row" id="soLiveCustomEmailRow"${emailMode === "custom" ? "" : " hidden"}>
-            <div class="settings-overlay-row-meta"><strong>직접 지정 이메일</strong><span>전용 온콜 메일함 주소</span></div>
-            <input type="email" class="cs-input" style="width:240px" id="soLiveCustomEmail" value="${e(prefs.custom_email || "")}" placeholder="oncall@company.com">
+          <div class="settings-overlay-row" id="soLiveCustomEmailRow"${emailMode === "custom" ? "" : " hidden"} style="align-items:flex-start;">
+            <div class="settings-overlay-row-meta">
+              <strong>직접 지정 이메일</strong>
+              <span id="soLiveCustomEmailHint">${prefs.custom_email ? `✓ 저장된 수신자: ${e(prefs.custom_email)}` : "이메일을 입력하면 자동으로 저장됩니다."}</span>
+            </div>
+            <input type="email" class="cs-input" style="width:240px" id="soLiveCustomEmail" value="${e(prefs.custom_email || "")}" placeholder="oncall@company.com" aria-label="직접 지정 이메일">
           </div>
           <div class="settings-overlay-row">
             <div class="settings-overlay-row-meta"><strong>문서 OCR 공급자</strong><span>첨부 런북·PDF 추출 엔진</span></div>
@@ -5260,8 +5285,8 @@
               <option value="azure_doc_intel"${ocrSel === "azure_doc_intel" ? " selected" : ""}>Azure Document Intelligence</option>
             </select>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="soLiveSaveIntBtn">외부 연동 저장</button>
+          <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding-top:8px;">
+            <span class="cs-status-inline tone-neutral" id="soLiveIntSaveStatus" aria-live="polite"><span class="cs-dot"></span><span>변경 시 자동 저장</span></span>
           </div>
         </div>
       `;
@@ -5404,13 +5429,30 @@
         showToast("브라우저 표시 설정이 즉시 적용되었습니다.");
       });
     });
-    ["soLiveOpenBrief", "soLiveShareLearn", "soLiveDetSwitch"].forEach((id) => {
-      const sw = document.getElementById(id);
-      sw?.addEventListener("click", () => {
-        sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
-      });
-    });
-    document.getElementById("soLiveSaveGeneralBtn")?.addEventListener("click", async () => {
+    const setSoAutoStatus = (elId, tone, label) => {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.className = `cs-status-inline tone-${tone}`;
+      const text = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(label)
+        : label;
+      const dot = document.createElement("span");
+      dot.className = "cs-dot";
+      const sp = document.createElement("span");
+      sp.textContent = text;
+      el.replaceChildren(dot, sp);
+    };
+    const soNowTime = () => {
+      try {
+        return new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      } catch (_e) {
+        return "";
+      }
+    };
+
+    let soGenSaveTimer = null;
+    const autoSaveOverlayGeneral = async () => {
+      setSoAutoStatus("soLiveGenSaveStatus", "neutral", "저장 중...");
       const payload = {
         locale: (window.fdaiV4Prefs?.get?.()?.lang) || "ko",
         answer_detail: document.getElementById("soLiveAnswerDetail")?.value || "standard",
@@ -5427,13 +5469,76 @@
       }).catch(() => null);
       const data = resp ? await resp.json().catch(() => null) : null;
       if (!resp || !resp.ok) {
+        setSoAutoStatus("soLiveGenSaveStatus", "sec", "입력 확인 필요");
         showToast(`일반 설정 검증 실패: ${data?.message || "입력값을 확인하세요."}`);
         return;
       }
-      showToast(data?.persisted ? "일반 설정이 저장되었습니다." : "일반 설정 안전 검증 통과 (읽기 전용 보호 모드)");
-      delete liveSettingsCache["settings-general"];
-      loadLiveSettingsForOverlay("settings-general");
+      if (data?.persisted || data?.persisted_upstream) {
+        const ts = soNowTime();
+        setSoAutoStatus("soLiveGenSaveStatus", "live", `✓ 저장됨 · ${ts}`);
+        if (liveSettingsCache["settings-general"]?.data?.data) {
+          Object.assign(liveSettingsCache["settings-general"].data.data, payload);
+        }
+        showToast(`일반 설정이 저장되었습니다 · ${ts}`);
+      } else {
+        setSoAutoStatus("soLiveGenSaveStatus", "sre", "읽기 전용 보호 모드");
+      }
+    };
+    const scheduleOverlayGeneralSave = (delay) => {
+      if (soGenSaveTimer) window.clearTimeout(soGenSaveTimer);
+      soGenSaveTimer = window.setTimeout(autoSaveOverlayGeneral, delay);
+    };
+
+    const autoSaveOverlayModels = async () => {
+      setSoAutoStatus("soLiveModelsSaveStatus", "neutral", "저장 중...");
+      const payload = {
+        narrator_deployment: document.getElementById("soLiveNarSel")?.value || "auto",
+        deterministic_first: document.getElementById("soLiveDetSwitch")?.getAttribute("aria-checked") === "true",
+      };
+      const resp = await fetch("/api/v4/settings/models", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => null);
+      const data = resp ? await resp.json().catch(() => null) : null;
+      if (!resp || !resp.ok) {
+        setSoAutoStatus("soLiveModelsSaveStatus", "sec", "저장 차단 · 규칙 확인");
+        showToast(`AI 모델 설정 차단: ${data?.message || "입력값을 확인하세요."}`);
+        return;
+      }
+      if (data?.persisted) {
+        const ts = soNowTime();
+        setSoAutoStatus("soLiveModelsSaveStatus", "live", `✓ 저장됨 · ${ts}`);
+        if (liveSettingsCache["settings-models"]?.data?.data) {
+          liveSettingsCache["settings-models"].data.data.saved_preferences = { values: payload };
+        }
+        showToast(`AI 모델 선호가 저장되었습니다 · ${ts}`);
+      } else {
+        setSoAutoStatus("soLiveModelsSaveStatus", "sre", "읽기 전용 보호 모드");
+      }
+    };
+
+    ["soLiveOpenBrief", "soLiveShareLearn", "soLiveDetSwitch"].forEach((id) => {
+      const sw = document.getElementById(id);
+      sw?.addEventListener("click", () => {
+        sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
+        if (id === "soLiveDetSwitch") autoSaveOverlayModels();
+        else scheduleOverlayGeneralSave(100);
+      });
     });
+    ["soLiveAnswerDetail", "soLiveAnswerFormat"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", () => scheduleOverlayGeneralSave(100));
+    });
+    ["soLiveTz", "soLiveBriefHour"].forEach((id) => {
+      const el = document.getElementById(id);
+      el?.addEventListener("input", () => scheduleOverlayGeneralSave(500));
+      el?.addEventListener("blur", () => scheduleOverlayGeneralSave(0));
+      el?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); scheduleOverlayGeneralSave(0); }
+      });
+    });
+    document.getElementById("soLiveNarSel")?.addEventListener("change", () => autoSaveOverlayModels());
+
     content.querySelectorAll("[data-so-live-env-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         liveSoUi.envFilter = btn.getAttribute("data-so-live-env-filter") || "all";
@@ -5452,23 +5557,6 @@
       navigator.clipboard?.writeText(draft).catch(() => {});
       if (ev.currentTarget) ev.currentTarget.textContent = "복사됨 ✓";
       showToast("T2 모델 정책 PR 초안을 클립보드에 복사했습니다.");
-    });
-    document.getElementById("soLiveSaveModelsBtn")?.addEventListener("click", async () => {
-      const payload = {
-        narrator_deployment: document.getElementById("soLiveNarSel")?.value || "auto",
-        deterministic_first: document.getElementById("soLiveDetSwitch")?.getAttribute("aria-checked") === "true",
-      };
-      const resp = await fetch("/api/v4/settings/models", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-      }).catch(() => null);
-      const data = resp ? await resp.json().catch(() => null) : null;
-      if (!resp || !resp.ok) {
-        showToast(`AI 모델 설정 차단: ${data?.message || "입력값을 확인하세요."}`);
-        return;
-      }
-      showToast(data?.persisted ? "AI 모델 선호가 저장되었습니다." : "AI 모델 선호 검증 통과 (읽기 전용 보호)");
     });
     document.getElementById("soLiveRiskAck")?.addEventListener("change", (ev) => {
       liveSoUi.riskAck = Boolean(ev.target.checked);
@@ -5601,15 +5689,26 @@
       const data = resp ? await resp.json().catch(() => null) : null;
       showToast(resp && resp.ok ? `SSRF·마스킹 경계 통과 (${data?.url_masked || "마스킹됨"})` : `웹훅 차단: ${data?.message || "SSRF/형식 정책 위반"}`);
     });
-    document.getElementById("soLiveEmailMode")?.addEventListener("change", (ev) => {
-      const row = document.getElementById("soLiveCustomEmailRow");
-      if (row) row.hidden = ev.target.value !== "custom";
-    });
-    document.getElementById("soLiveSaveIntBtn")?.addEventListener("click", async () => {
+    let soIntSaveTimer = null;
+    const autoSaveOverlayIntegrations = async () => {
       const emailMode = document.getElementById("soLiveEmailMode")?.value || "login";
+      const customEmail = (document.getElementById("soLiveCustomEmail")?.value || "").trim();
+      const hintEl = document.getElementById("soLiveCustomEmailHint");
+      const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customEmail);
+      if (emailMode === "custom" && !emailValid) {
+        if (hintEl) {
+          hintEl.style.color = customEmail.length > 0 ? "var(--sig-sec)" : "";
+          hintEl.textContent = customEmail.length > 0
+            ? (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("올바른 이메일 주소 형식(예: oncall@company.com)을 입력하세요.") : "올바른 이메일 주소 형식(예: oncall@company.com)을 입력하세요.")
+            : (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("이메일을 입력하면 자동으로 저장됩니다.") : "이메일을 입력하면 자동으로 저장됩니다.");
+        }
+        setSoAutoStatus("soLiveIntSaveStatus", "sre", customEmail.length > 0 ? "입력 확인 필요" : "이메일 입력 대기");
+        return;
+      }
+      setSoAutoStatus("soLiveIntSaveStatus", "neutral", "저장 중...");
       const payload = {
         email_mode: emailMode,
-        custom_email: emailMode === "custom" ? (document.getElementById("soLiveCustomEmail")?.value || "").trim() : undefined,
+        custom_email: emailMode === "custom" ? customEmail : undefined,
         ocr_provider: document.getElementById("soLiveOcrSel")?.value || "local_rust",
       };
       const resp = await fetch("/api/v4/settings/integrations", {
@@ -5619,11 +5718,53 @@
       }).catch(() => null);
       const data = resp ? await resp.json().catch(() => null) : null;
       if (!resp || !resp.ok) {
+        setSoAutoStatus("soLiveIntSaveStatus", "sec", "저장 실패 · 확인 필요");
         showToast(`외부 연동 검증 실패: ${data?.message || "이메일 형식을 확인하세요."}`);
         return;
       }
-      showToast(data?.persisted ? "외부 연동 설정이 저장되었습니다." : "외부 연동 안전 검증 통과 (시크릿 미노출)");
+      if (data?.persisted) {
+        const ts = soNowTime();
+        setSoAutoStatus("soLiveIntSaveStatus", "live", `✓ 저장됨 · ${ts}`);
+        if (hintEl && emailMode === "custom") {
+          hintEl.style.color = "var(--sig-live)";
+          const msg = `✓ 저장됨 · ${ts} (${customEmail})`;
+          hintEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
+        }
+        if (liveSettingsCache["settings-integrations"]?.data?.data) {
+          liveSettingsCache["settings-integrations"].data.data.preferences = {
+            values: { email_mode: emailMode, custom_email: emailMode === "custom" ? customEmail : null, ocr_provider: payload.ocr_provider },
+          };
+        }
+        showToast(
+          emailMode === "custom"
+            ? `이메일 수신자가 저장되었습니다 (${customEmail}) · ${ts}`
+            : `외부 연동 설정이 저장되었습니다 · ${ts}`
+        );
+      } else {
+        setSoAutoStatus("soLiveIntSaveStatus", "sre", "읽기 전용 보호 모드");
+      }
+    };
+    const scheduleOverlayIntSave = (delay) => {
+      if (soIntSaveTimer) window.clearTimeout(soIntSaveTimer);
+      soIntSaveTimer = window.setTimeout(autoSaveOverlayIntegrations, delay);
+    };
+    document.getElementById("soLiveEmailMode")?.addEventListener("change", (ev) => {
+      const isCustom = ev.target.value === "custom";
+      const row = document.getElementById("soLiveCustomEmailRow");
+      if (row) row.hidden = !isCustom;
+      if (isCustom) {
+        const inp = document.getElementById("soLiveCustomEmail");
+        if (inp) window.requestAnimationFrame(() => inp.focus());
+      }
+      scheduleOverlayIntSave(80);
     });
+    const soEmailInp = document.getElementById("soLiveCustomEmail");
+    soEmailInp?.addEventListener("input", () => scheduleOverlayIntSave(450));
+    soEmailInp?.addEventListener("blur", () => scheduleOverlayIntSave(0));
+    soEmailInp?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); scheduleOverlayIntSave(0); }
+    });
+    document.getElementById("soLiveOcrSel")?.addEventListener("change", () => scheduleOverlayIntSave(80));
     document.getElementById("soLiveDiagCopyBtn")?.addEventListener("click", (ev) => {
       const sum = liveSettingsCache["settings-diagnostics"]?.data?.redacted_support_summary || { engine: "pure-rust-axum", redacted: true, secrets_included: false };
       navigator.clipboard?.writeText(JSON.stringify(sum, null, 2)).catch(() => {});
@@ -7357,7 +7498,7 @@
     });
     scope.querySelectorAll(".svg-graph-stage.has-focus").forEach((st) => st.classList.remove("has-focus"));
     if (scope.classList?.contains("svg-graph-stage")) scope.classList.remove("has-focus");
-    if (!skipDrawerClose && !drawerPinned) closeFloatingDrawer(true);
+    if (!skipDrawerClose && !(drawerPinned && canDockInspector())) closeFloatingDrawer(true);
     window.fdaiTip?.hide?.();
   }
 
@@ -7365,7 +7506,7 @@
     if (window.__fdaiDiagramCanvasUxReady) return;
     window.__fdaiDiagramCanvasUxReady = true;
 
-    const NODE_INTERACTIVE_SEL = "g.graph-node, g[data-ag-node], g[data-org-node], g.ev-rca-node, .svg-edge-group, button, a, input, select, textarea, .svg-graph-controls, .graph-toolbar, .inst-timeline, .inst-coverage, .cs-zoom-badge";
+    const NODE_INTERACTIVE_SEL = "g.graph-node, g[data-ag-node], g[data-org-node], g.ev-rca-node, .svg-edge-group, button, a, input, select, textarea, details, summary, .svg-graph-controls, .graph-toolbar, .inst-timeline, .inst-coverage, .cs-zoom-badge, .cs-canvas-hud, .cs-canvas-popover, .onto-inst-overlay-top, .onto-kg-toolbar, .lin-stage-bar, #ontoSchemaControlBar";
 
     const applySvgTransform = (host, svg) => {
       const z = parseFloat(svg.getAttribute("data-zoom") || "1");

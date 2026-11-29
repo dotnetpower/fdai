@@ -81,8 +81,19 @@
                   <div class="insp-kv"><span>자동 중단 타이머</span><strong class="cell-mono" id="slChaosTimer">대기 (300초 상한)</strong></div>
                   <div class="sl-step-bar">
                     <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep1" data-ut-title="Sample 사전 검증" data-ut-body="운영 리소스 무영향 · 샌드박스 전용. 선택한 시나리오의 화면 시연 조건을 확인합니다." disabled>1. 사전 검증</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" data-ut-title="Sample 장애 모의훈련 시작" data-ut-body="사전 검증 후 확인 창에서 동의하면 Sample 화면만 변경합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>2. 장애 주입</button>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosStep2" data-ut-title="Sample 장애 모의훈련 시작" data-ut-body="사전 검증 후 2단계 인라인 확인에서 동의하면 Sample 화면만 변경합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>2. 장애 주입</button>
                     <button type="button" class="cs-btn cs-btn-sm" id="slChaosStep3" data-ut-title="Sample 화면 즉시 복구" data-ut-body="진행 중인 시연 타이머를 중단하고 Sample 화면을 기준선으로 복원합니다. 운영 리소스 무영향 · 샌드박스 전용." disabled>3. 즉시 복구</button>
+                  </div>
+                  <div class="adv-inline-confirm" id="slChaosConfirmBox" role="region" aria-label="Sample 장애 모의훈련 2단계 확인" hidden>
+                    <div class="adv-inline-confirm-head">
+                      <strong id="slChaosConfirmTitle">Sample 장애 모의훈련 시작 확인</strong>
+                      <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>2단계 확인</span>
+                    </div>
+                    <p class="wb-item-sub" id="slChaosConfirmDesc" style="margin:0">운영 리소스 무영향 · 샌드박스 전용. 브라우저 화면만 변경하며 300초 후 자동 복구합니다.</p>
+                    <div class="adv-inline-confirm-actions">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slChaosConfirmAccept">모의 장애 주입 시작</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slChaosConfirmCancel">취소</button>
+                    </div>
                   </div>
                   <div class="insp-summary" id="slChaosLog" role="status" aria-live="polite">1단계 [사전 검증]을 실행해 격리 안전 조건을 먼저 확인하세요.</div>
                 </div>

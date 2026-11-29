@@ -40,8 +40,12 @@ use crate::upstream::UpstreamClient;
 
 const MAX_GLOBAL_PULSE_STREAMS: usize = 128;
 const MAX_PULSE_TICKS: u64 = 12;
+const MAX_LIVE_PULSE_HISTORY: usize = 600;
+const LIVE_PULSE_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 static GLOBAL_PULSE_SEM: OnceLock<Semaphore> = OnceLock::new();
 static PULSE_CACHE: OnceLock<tokio::sync::RwLock<Option<(Instant, serde_json::Value)>>> = OnceLock::new();
+static LIVE_PULSE_HISTORY: OnceLock<tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>>> =
+    OnceLock::new();
 
 fn global_pulse_semaphore() -> &'static Semaphore {
     GLOBAL_PULSE_SEM.get_or_init(|| Semaphore::new(MAX_GLOBAL_PULSE_STREAMS))
@@ -49,6 +53,99 @@ fn global_pulse_semaphore() -> &'static Semaphore {
 
 fn pulse_cache() -> &'static tokio::sync::RwLock<Option<(Instant, serde_json::Value)>> {
     PULSE_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
+}
+
+fn live_pulse_history() -> &'static tokio::sync::RwLock<std::collections::VecDeque<serde_json::Value>> {
+    LIVE_PULSE_HISTORY.get_or_init(|| tokio::sync::RwLock::new(std::collections::VecDeque::with_capacity(128)))
+}
+
+async fn record_live_pulse_history(payload: &serde_json::Value) {
+    if payload.get("measurement_status").and_then(serde_json::Value::as_str) != Some("measured") {
+        return;
+    }
+    let Some(obs_ms) = payload
+        .get("observed_epoch_ms")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|&v| v > 0)
+    else {
+        return;
+    };
+    let compact = json!({
+        "measurement_status": "measured",
+        "source": payload.get("source").and_then(serde_json::Value::as_str).unwrap_or("postgres-direct"),
+        "observed_epoch_ms": obs_ms,
+        "audit_latest_seq": payload.get("audit_latest_seq").cloned().unwrap_or(serde_json::Value::Null),
+        "audit_total": payload.get("audit_total").cloned().unwrap_or(serde_json::Value::Null),
+        "delta_audit": payload.get("delta_audit").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        "delta_watermark": payload.get("delta_watermark").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        "journal_watermark": payload.get("journal_watermark").cloned().unwrap_or(serde_json::Value::Null),
+        "ontology_resources_total": payload.get("ontology_resources_total").cloned().unwrap_or(serde_json::Value::Null),
+        "azure_resources_total": payload.get("azure_resources_total").cloned().unwrap_or(serde_json::Value::Null),
+        "open_incidents": payload.get("open_incidents").cloned().unwrap_or(serde_json::Value::Null),
+        "hil_pending": payload.get("hil_pending").cloned().unwrap_or(serde_json::Value::Null),
+        "db_latency_ms": payload.get("db_latency_ms").cloned().unwrap_or(serde_json::Value::Null)
+    });
+
+    let mut ring = live_pulse_history().write().await;
+    if let Some(last) = ring.back() {
+        let last_ms = last
+            .get("observed_epoch_ms")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        if (obs_ms - last_ms).abs() < 3_000 {
+            return;
+        }
+    }
+    ring.push_back(compact);
+    let cutoff = obs_ms.saturating_sub(LIVE_PULSE_RETENTION_MS);
+    while ring.len() > MAX_LIVE_PULSE_HISTORY
+        || ring.front().is_some_and(|v| {
+            v.get("observed_epoch_ms")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+                < cutoff
+        })
+    {
+        ring.pop_front();
+    }
+}
+
+/// Returns measured real-time pulse samples recorded in the server ring buffer since `since_epoch_ms`.
+pub async fn recent_live_pulse_samples(since_epoch_ms: i64, max_items: usize) -> Vec<serde_json::Value> {
+    let ring = live_pulse_history().read().await;
+    let filtered: Vec<serde_json::Value> = ring
+        .iter()
+        .filter(|v| {
+            v.get("observed_epoch_ms")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+                >= since_epoch_ms
+        })
+        .cloned()
+        .collect();
+    if filtered.len() > max_items {
+        filtered[filtered.len() - max_items..].to_vec()
+    } else {
+        filtered
+    }
+}
+
+/// Spawns a lightweight background sampler (10s interval) when local PostgreSQL is configured
+/// so measured real-time telemetry flow history survives page reloads and new tabs.
+pub fn spawn_live_pulse_recorder(db: DbHandle) {
+    if !db.is_configured() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut tick: u64 = 0;
+        let mut prev_seq: i64 = 0;
+        let mut prev_wm: i64 = 0;
+        loop {
+            tick = tick.saturating_add(1);
+            let _ = sample_live_pulse_cached(&db, tick, &mut prev_seq, &mut prev_wm).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    });
 }
 
 /// RAII drop guard that tracks active SSE stream leases across all domains.
@@ -589,6 +686,7 @@ async fn sample_live_pulse_cached(db: &DbHandle, tick: u64, prev_audit_seq: &mut
     }
     let fresh = sample_live_pulse(db, tick, prev_audit_seq, prev_watermark).await;
     *pulse_cache().write().await = Some((Instant::now(), fresh.clone()));
+    record_live_pulse_history(&fresh).await;
     fresh
 }
 
@@ -683,9 +781,9 @@ mod tests {
     #[test]
     fn all_68_panels_are_registered_without_duplicates() {
         let ids = domains::all_panel_ids();
-        assert_eq!(ids.len(), 68);
+        assert_eq!(ids.len(), 69);
         let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-        assert_eq!(uniq.len(), 68);
+        assert_eq!(uniq.len(), 69);
     }
 
     #[tokio::test]
@@ -933,6 +1031,62 @@ mod tests {
         assert!(cmp_html.contains("공용 코드 블록 · 구문 하이라이트"));
         assert!(cmp_html.contains("드로어 2단 풀폭 헤더"));
         assert!(cmp_html.contains("플로팅 인스펙터 무오버플로우 · 인라인 코드 · 중립 배지 규격"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(test_state());
+
+        let cat_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/fdai-console-i18n-catalog.js")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(cat_resp.status(), StatusCode::OK);
+
+        let i18n_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/assets/fdai-console-i18n.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(i18n_resp.status(), StatusCode::OK);
+        let i18n_js =
+            String::from_utf8(i18n_resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(i18n_js.contains("window.fdaiV4I18n"));
+        assert!(i18n_js.contains("fdai:locale-change"));
+        assert!(i18n_js.contains("translateKoToEn"));
+        assert!(!i18n_js.contains(".innerHTML"));
+
+        for path in [
+            "/overview",
+            "/operations",
+            "/agents",
+            "/governance",
+            "/evidence",
+            "/settings",
+            "/labs",
+            "/chat",
+            "/components",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty())?)
+                .await?;
+            assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+            let html = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
+            assert!(
+                html.contains("/assets/fdai-console-i18n.js"),
+                "missing /assets/fdai-console-i18n.js injection on {path}"
+            );
+            assert!(
+                html.contains("data-locale"),
+                "missing early locale bootstrap on {path}"
+            );
+        }
         Ok(())
     }
 }

@@ -57,6 +57,14 @@
       <button type="button" class="legend-chip" aria-pressed="true" data-series-toggle="human"><span class="ov-legend-glyph" style="color:var(--sig-human)" aria-hidden="true">■</span>사람에게 알림</button>
       <span class="legend-summary" data-chart-summary>표본 15m: 412건 (자동 처리 330 · SRE 42 · 보안 28 · 사람 알림 12)</span>
     </div>
+    <div class="ov-kind-legend" aria-label="세부 관측 이벤트 모양 및 색조 안내">
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-rg" aria-hidden="true">❏</span>리소스 그룹</span>
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-compute" aria-hidden="true">⬡</span>컴퓨트</span>
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-network" aria-hidden="true">⬡</span>네트워크·스토리지</span>
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-identity" aria-hidden="true">⬡</span>권한·보안</span>
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-delete" aria-hidden="true">▬</span>삭제 감지</span>
+      <span class="ov-kind-item"><span class="ov-kind-glyph ov-kind-pulse" aria-hidden="true">●</span>실시간 관제 핑</span>
+    </div>
     <div class="chart-box" data-chart-view="scatter">
       <div class="ov-gl-stage cs-zoom-host" id="ovScatterGlStage" role="region" aria-label="실시간 에이전트 관제 흐름 WebGL 차트">
         <canvas id="ovScatterGridCanvas" class="ov-gl-layer" aria-hidden="true"></canvas>

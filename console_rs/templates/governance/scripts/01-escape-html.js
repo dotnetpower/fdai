@@ -948,6 +948,7 @@
       const pending = new Set();
       let scheduled = false;
       const selector = "pre:not(.cs-code-pre), [data-yaml-preview], [data-gov-code-host]";
+      const skipSubtreeTags = new Set(["TR", "TD", "TH", "SPAN", "OPTION", "LI", "BUTTON", "A", "INPUT", "SELECT", "STRONG", "EM", "SMALL", "IMG", "PATH", "G", "CIRCLE", "RECT", "LINE", "TEXT"]);
       const observer = new MutationObserver((records) => {
         records.forEach((record) => {
           const target = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -955,7 +956,11 @@
           if (codeHost) pending.add(codeHost);
           record.addedNodes.forEach((node) => {
             if (!(node instanceof Element)) return;
-            if (node.matches(selector)) pending.add(node);
+            if (node.matches(selector)) {
+              pending.add(node);
+              return;
+            }
+            if (skipSubtreeTags.has(node.tagName) || !node.firstElementChild) return;
             node.querySelectorAll(selector).forEach((el) => pending.add(el));
           });
         });

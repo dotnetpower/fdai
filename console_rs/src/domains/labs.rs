@@ -23,13 +23,14 @@ use crate::{
 #[cfg(test)]
 const TEMPLATE: &str = crate::template_loader::EMBEDDED_LABS;
 
-const PANELS: [&str; 6] = [
+const PANELS: [&str; 7] = [
     "labs",
     "aks-commerce",
     "assurance-twin",
     "forecast-learning",
     "conversation-assurance",
     "context-selection-comparisons",
+    "agent-gateway",
 ];
 
 const SANDBOX_SCOPE: &str = "lab-sandbox";
@@ -112,6 +113,12 @@ fn lab_modules_catalog() -> Value {
             "id": "context-selection-comparisons",
             "api": "/api/v4/labs/context-comparisons",
             "upstream": "/context-selection-comparisons",
+            "sandbox_scope": SANDBOX_SCOPE
+        },
+        {
+            "id": "agent-gateway",
+            "api": "/api/v4/labs/agent-gateway/summary",
+            "upstream": "/api/v4/labs/agent-gateway",
             "sandbox_scope": SANDBOX_SCOPE
         }
     ])
@@ -645,6 +652,7 @@ mod tests {
                 "forecast-learning",
                 "conversation-assurance",
                 "context-selection-comparisons",
+                "agent-gateway",
             ]
         );
     }
@@ -1520,13 +1528,19 @@ mod tests {
             ".sl-token-track.is-deterministic",
             "규칙 처리 (0 토큰)",
             "✓ 규칙 처리 · 0 토큰 (모델 미호출)",
-            "— 미수집 (0으로 추정하지 않음)",
+            "• 미수집 (0으로 추정하지 않음)",
+            "adv-drawer-head",
+            "adv-inline-confirm",
         ] {
             assert!(
                 TEMPLATE.contains(required),
                 "labs template missing Wave 7 visualization contract: {required}"
             );
         }
+        assert!(
+            !TEMPLATE.contains("window.confirm("),
+            "labs template must use .adv-inline-confirm instead of blocking window.confirm()"
+        );
     }
 
     #[test]

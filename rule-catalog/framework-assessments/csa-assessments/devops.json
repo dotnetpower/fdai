@@ -1,0 +1,3467 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "devops",
+  "short_label": "DevOps",
+  "title_ko": "DevOps 역량 평가 (DevOps Capability)",
+  "title_en": "DevOps Capability Assessment",
+  "description_ko": "Agile·버전관리·CI/CD·IaC·지속 보안·구성관리·모니터링·문화 8개 영역 65문항 평가",
+  "duration_label": "30분",
+  "source_version": "20250518134700.257",
+  "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+  "source_digest": "sha256:58d0e6ee78dca3bf362e7fdfb9f4f7db7ecbd0461561b57ff431af32328bf356",
+  "retrieved_at": "2026-11-28T23:47:57Z",
+  "has_official_ko": true,
+  "category_count": 8,
+  "question_count": 65,
+  "controls": [
+    {
+      "control_id": "DEVOPS:01",
+      "code": "DEVOPS-01",
+      "title": "Describe how your team plans, prioritizes, and schedules work.",
+      "title_ko": "팀에서 작업을 계획하고 우선 순위를 정하고 예약하는 방법을 설명합니다.",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-01-1",
+          "title_ko": "요구 사항의 사양에 따라 기능을 작성합니다.",
+          "title_en": "By completing features in accordance with the requirement specifications"
+        },
+        {
+          "code": "DEVOPS-01-2",
+          "title_ko": "스프린트 또는 반복과 같은 타임박스에서 1~4주 지속됩니다.",
+          "title_en": "Within time-boxes, such as sprints or iterations lasting 1-4 weeks"
+        },
+        {
+          "code": "DEVOPS-01-3",
+          "title_ko": "스택 순위에 따라 우선 순위가 지정된 제품 백로그 항목의 연속적인 하나의 흐름을 달성하는 것이 목표입니다.",
+          "title_en": "Our goal is to achieve a continuous, one-piece flow of product backlog items, prioritized by their stack rank"
+        },
+        {
+          "code": "DEVOPS-01-4",
+          "title_ko": "가설을 기반으로 측정 가능한 실험을 작성하고 프로덕션 데이터를 활용하여 결과를 평가합니다.",
+          "title_en": "We formulate measurable experiments based on hypotheses and utilize production data to evaluate the outcomes"
+        },
+        {
+          "code": "DEVOPS-01-5",
+          "title_ko": "다른 도구를 사용하여 계획을 세웁니다.",
+          "title_en": "We use other tools for planning"
+        },
+        {
+          "code": "DEVOPS-01-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:02",
+      "code": "DEVOPS-02",
+      "title": "Describe the methodology is used to estimate work.",
+      "title_ko": "작업 예측에 사용되는 방법론에 대해 설명합니다.",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-02-1",
+          "title_ko": "티셔츠 크기 조정",
+          "title_en": "T-shirt sizing"
+        },
+        {
+          "code": "DEVOPS-02-2",
+          "title_ko": "계획 구상 기술",
+          "title_en": "Planning poker"
+        },
+        {
+          "code": "DEVOPS-02-3",
+          "title_ko": "도트 투표",
+          "title_en": "Dot voting"
+        },
+        {
+          "code": "DEVOPS-02-4",
+          "title_ko": "스토리 포인트",
+          "title_en": "Story points"
+        },
+        {
+          "code": "DEVOPS-02-5",
+          "title_ko": "스토리 카운팅",
+          "title_en": "Story Counting"
+        },
+        {
+          "code": "DEVOPS-02-6",
+          "title_ko": "스윔 레인 크기 조정",
+          "title_en": "Swim Lane Sizing"
+        },
+        {
+          "code": "DEVOPS-02-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:03",
+      "code": "DEVOPS-03",
+      "title": "Can you describe how much work - equivalent to the number of sprints - is present on your backlog or to-do list?",
+      "title_ko": "백로그 또는 할 일 목록에 스프린트 수와 동등한 작업의 양을 설명할 수 있나요?",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-03-1",
+          "title_ko": "몇 가지 스프린트",
+          "title_en": "A couple of sprints"
+        },
+        {
+          "code": "DEVOPS-03-2",
+          "title_ko": "스프린트가 2개 이상이지만 3개월 미만의 작업 시간",
+          "title_en": "More than a couple of sprints but less than three month's worth of work"
+        },
+        {
+          "code": "DEVOPS-03-3",
+          "title_ko": "3개월 이상의 작업 시간(6개월 이하)",
+          "title_en": "Three month's worth of work or more but no more than six months"
+        },
+        {
+          "code": "DEVOPS-03-4",
+          "title_ko": "최대 1년 분량의 작업",
+          "title_en": "Up to a year's worth of work"
+        },
+        {
+          "code": "DEVOPS-03-5",
+          "title_ko": "1년 이상의 작업 가치",
+          "title_en": "More than a year's worth of work"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:04",
+      "code": "DEVOPS-04",
+      "title": "Can you describe how many products your team is currently working on simultaneously?",
+      "title_ko": "팀이 현재 동시에 작업 중인 제품 수를 설명할 수 있나요?",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-04-1",
+          "title_ko": "우리는 하나의 제품에서 독점적으로 일합니다.",
+          "title_en": "We work exclusively on one product."
+        },
+        {
+          "code": "DEVOPS-04-2",
+          "title_ko": "우리는 우리가 작업하는 몇 가지가 있습니다.",
+          "title_en": "We have a few things we are working on."
+        },
+        {
+          "code": "DEVOPS-04-3",
+          "title_ko": "우리는 수십 개의 제품을 작업합니다.",
+          "title_en": "We work on dozens of products."
+        },
+        {
+          "code": "DEVOPS-04-4",
+          "title_ko": "계산할 수가 너무 많습니다.",
+          "title_en": "There are too many to count."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:05",
+      "code": "DEVOPS-05",
+      "title": "How do members of the team collaborate?",
+      "title_ko": "팀 구성원은 어떻게 공동 작업합니까?",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-05-1",
+          "title_ko": "매일 스탠드업 모임을 개최하고 작업 항목, ChatOps 및 기타 메커니즘을 사용하여 공동 작업합니다.",
+          "title_en": "We hold daily stand-up meetings and collaborate using work items, ChatOps, and other mechanisms."
+        },
+        {
+          "code": "DEVOPS-05-2",
+          "title_ko": "필요에 따라 통신을 위해 전자 메일 또는 인스턴트 메시징을 사용합니다.",
+          "title_en": "We use e-mail or instant messaging for communication as needed."
+        },
+        {
+          "code": "DEVOPS-05-3",
+          "title_ko": "프로젝트에서 업데이트 상태를 유지하기 위해 매주 통화를 선택합니다.",
+          "title_en": "We opt for weekly calls to ensure that we stay updated on our project."
+        },
+        {
+          "code": "DEVOPS-05-4",
+          "title_ko": "우리 팀은 사일로로 운영되며, 커뮤니케이션은 주로 문제가 발생할 때 발생합니다.",
+          "title_en": "Our teams operate in silos, and communication primarily occurs when issues arise."
+        },
+        {
+          "code": "DEVOPS-05-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:06",
+      "code": "DEVOPS-06",
+      "title": "How does the team gather and measure feedback from customers and users?",
+      "title_ko": "팀은 고객과 사용자의 피드백을 어떻게 수집하고 측정하나요?",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-06-1",
+          "title_ko": "수동 테스트, 사용자 승인 테스트 또는 일반 승인 조건.",
+          "title_en": "Manual testing, user acceptance testing, or general acceptance criteria."
+        },
+        {
+          "code": "DEVOPS-06-2",
+          "title_ko": "직접 전자 메일, 전화 또는 웹 연락처 양식, 웹 모임 또는 채팅",
+          "title_en": "Direct email, phone, or web contact forms, web meetings, or chat."
+        },
+        {
+          "code": "DEVOPS-06-3",
+          "title_ko": "제품 내 질적 피드백(예: 웃는 얼굴 보내기) 및 NPS(Net 프로모터 점수)와 같은 설문 조사",
+          "title_en": "In-product qualitative feedback (e.g., Send-a-Smile) and surveys such as Net Promoter Score (NPS)."
+        },
+        {
+          "code": "DEVOPS-06-4",
+          "title_ko": "Microsoft는 이해 관계자와의 지속적인 참여를 유지하고, 피드백을 캡처 및 응답하고, 새로운 아이디어를 애플리케이션 내의 기능으로 변환 및 구현합니다.",
+          "title_en": "We maintain ongoing engagement with our stakeholders, capturing and responding to feedback, as well as transforming and implementing new ideas into functionalities within our applications."
+        },
+        {
+          "code": "DEVOPS-06-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:07",
+      "code": "DEVOPS-07",
+      "title": "How do coordinate or split work up across teams?",
+      "title_ko": "팀 간에 조정 또는 분할은 어떻게 이루어지나요?",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-07-1",
+          "title_ko": "담당 프로젝트 관리 부서가 있습니다.",
+          "title_en": "We have a Project Management Office that handles it."
+        },
+        {
+          "code": "DEVOPS-07-2",
+          "title_ko": "\"전체적인 팀 스크럼\" 방식을 활용합니다.",
+          "title_en": "We utilize a \"Scrum of Scrums\" approach."
+        },
+        {
+          "code": "DEVOPS-07-3",
+          "title_ko": "시스템과 상호 작용하는 구성 요소로 작업하는 다른 팀을 위해 데모를 수행합니다.",
+          "title_en": "We conduct demos for other teams working on components that interface with our system."
+        },
+        {
+          "code": "DEVOPS-07-4",
+          "title_ko": "포트폴리오 보드를 유지 관리합니다.",
+          "title_en": "We maintain a Portfolio Board."
+        },
+        {
+          "code": "DEVOPS-07-5",
+          "title_ko": "모든 사용자가 정보를 받을 수 있는 개방된 업무 공간이 있습니다.",
+          "title_en": "We have an open office space, ensuring that everyone is kept in the loop."
+        },
+        {
+          "code": "DEVOPS-07-6",
+          "title_ko": "백로그를 다른 팀과 정기적으로 공유하여 최신 정보를 제공합니다.",
+          "title_en": "We regularly share our backlog with other teams to keep them informed."
+        },
+        {
+          "code": "DEVOPS-07-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:08",
+      "code": "DEVOPS-08",
+      "title": "Describe how your team collaborates, shares risks, innovates, and learns.",
+      "title_ko": "팀이 공동 작업하고, 위험을 공유하고, 혁신하고, 학습하는 방법을 설명합니다.",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-08-1",
+          "title_ko": "우리는 실패에 대한 책임을 지지 않도록 자신을 고립시키고 위험을 감수하는 것은 권장되지 않습니다.",
+          "title_en": "We isolate ourselves to avoid being held responsible for failures, and risk-taking is discouraged."
+        },
+        {
+          "code": "DEVOPS-08-2",
+          "title_ko": "약간의 소통이 있습니다. 실수가 발생하면 책임 있는 사람은 책임을 집니다.",
+          "title_en": "There is some communication. When mistakes occur, the responsible person is held accountable."
+        },
+        {
+          "code": "DEVOPS-08-3",
+          "title_ko": "커뮤니케이션과 협업은 팀 간에 강력하며 혁신이 적극적으로 권장됩니다.",
+          "title_en": "Communication and collaboration are strong among teams, and innovation is actively encouraged."
+        },
+        {
+          "code": "DEVOPS-08-4",
+          "title_ko": "팀 간의 협력이 많습니다. 위험이 공유되고 실패하면 팀이 개선하는 데 도움이 되는 학습 및 문의가 발생합니다. 혁신은 권장될 뿐만 아니라 구현됩니다.",
+          "title_en": "There is high cooperation among teams. Risks are shared, and failure leads to learning and inquiry to help the team improve. Innovation is not only encouraged but also implemented."
+        },
+        {
+          "code": "DEVOPS-08-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:09",
+      "code": "DEVOPS-09",
+      "title": "Describe how your team handles risk with a project.",
+      "title_ko": "팀이 프로젝트로 위험을 처리하는 방법을 설명합니다.",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-09-1",
+          "title_ko": "명확하게 자세한 프로젝트 범위를 준비합니다.",
+          "title_en": "Prepare a clearly detailed project scope."
+        },
+        {
+          "code": "DEVOPS-09-2",
+          "title_ko": "요구 사항 사양 및 승인 조건을 정의합니다.",
+          "title_en": "Define requirement specifications and acceptance criteria."
+        },
+        {
+          "code": "DEVOPS-09-3",
+          "title_ko": "범위 계약에 대한 관련자로부터 로그오프를 가져옵니다.",
+          "title_en": "Obtain sign-off from stakeholders on the scope agreement."
+        },
+        {
+          "code": "DEVOPS-09-4",
+          "title_ko": "이해 관계자가 인식하고 동의하는 변경 제어 프로세스를 설정하고 구현합니다.",
+          "title_en": "Establish and implement a change control process that stakeholders are aware of and agree to."
+        },
+        {
+          "code": "DEVOPS-09-5",
+          "title_ko": "관련자가 인지 및 동의하는 변경 제어 프로세스의 개발과 구현",
+          "title_en": "Develop and implement a change control process that the stakeholders are aware of and agree to"
+        },
+        {
+          "code": "DEVOPS-09-6",
+          "title_ko": "정의된 범위에 대해 프로젝트 진행률을 모니터링합니다.",
+          "title_en": "Monitor project progress against the defined scope."
+        },
+        {
+          "code": "DEVOPS-09-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:10",
+      "code": "DEVOPS-10",
+      "title": "Describe how your team regularly comes together to share and evaluate new ideas.",
+      "title_ko": "팀이 정기적으로 함께 모여 새로운 아이디어를 공유하고 평가하는 방법을 설명합니다.",
+      "area": "Agile Software Development",
+      "area_ko": "Agile Software Development",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-10-1",
+          "title_ko": "아이디어를 문서화하고 몇 번의 스프린트마다 다시 검토하여 어떤 것을 추구해야 하는지 결정합니다.",
+          "title_en": "We document the ideas and revisit them every few sprints to determine which ones to pursue."
+        },
+        {
+          "code": "DEVOPS-10-2",
+          "title_ko": "우리는 제안 된 특정 아이디어를 탐구하기 위해 곧 스프린트에서 약간의 시간을 할당하려고합니다.",
+          "title_en": "We try to allocate some time in the upcoming sprint to explore certain ideas that have been suggested."
+        },
+        {
+          "code": "DEVOPS-10-3",
+          "title_ko": "우리는 팀과 토론에 참여할 수 있으며 유망한 아이디어를 위해 신속하게 후속 조치를 수행합니다. 이것이 우리가 일정에 전용 여유 시간을 갖는 이유입니다.",
+          "title_en": "We can engage in discussions with the team, and for promising ideas, we follow up promptly. This is why we have dedicated slack time in our schedule."
+        },
+        {
+          "code": "DEVOPS-10-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:11",
+      "code": "DEVOPS-11",
+      "title": "Describe how your team manages code?",
+      "title_ko": "팀에서 코드를 관리하는 방법을 설명해 주세요.",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-11-1",
+          "title_ko": "원본 파일에 공통 코드 리포지토리(예: Git 기반 리포지토리) 사용",
+          "title_en": "Use a common code repository (for example: Git based repo) for source files"
+        },
+        {
+          "code": "DEVOPS-11-2",
+          "title_ko": "구성 파일에 공통 코드 리포지토리(예: Git 기반 리포지토리) 사용",
+          "title_en": "Use a common code repository (for example: Git based repo) for configuration files"
+        },
+        {
+          "code": "DEVOPS-11-3",
+          "title_ko": "정의된 분기 구조가 있음",
+          "title_en": "Have a defined branching structure"
+        },
+        {
+          "code": "DEVOPS-11-4",
+          "title_ko": "매일 적용되는 정의된 분기 정책이 있음",
+          "title_en": "Have a defined branching policy that is enforced daily"
+        },
+        {
+          "code": "DEVOPS-11-5",
+          "title_ko": "분기 및 리포지토리 권한 관리",
+          "title_en": "Manage branch and repository permissions"
+        },
+        {
+          "code": "DEVOPS-11-6",
+          "title_ko": "인공 지능 솔루션(예: GitHub Copilot)을 활용하여 개발자 생산성 향상",
+          "title_en": "Utilize artificial intelligence solutions (such as GitHub Copilot) to boost Developer productivity"
+        },
+        {
+          "code": "DEVOPS-11-7",
+          "title_ko": "코드 커밋에 대한 체크 인 주석 및 워크플로 적용",
+          "title_en": "Enforce check-in comments and workflows for code commits"
+        },
+        {
+          "code": "DEVOPS-11-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:12",
+      "code": "DEVOPS-12",
+      "title": "Describe what files do you keep under source control?",
+      "title_ko": "소스 제어에서 유지되는 파일을 설명하시겠습니까?",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-12-1",
+          "title_ko": "애플리케이션 소스 코드",
+          "title_en": "Application source code"
+        },
+        {
+          "code": "DEVOPS-12-2",
+          "title_ko": "애플리케이션 소스 코드 및 테스트",
+          "title_en": "Application source code and tests"
+        },
+        {
+          "code": "DEVOPS-12-3",
+          "title_ko": "애플리케이션 소스 코드, 테스트 및 구성 파일",
+          "title_en": "Application source code, tests and configuration files"
+        },
+        {
+          "code": "DEVOPS-12-4",
+          "title_ko": "서비스를 빌드, 테스트, 구성, 배포, 실행 및 문서화하는 데 사용되는 모든 파일",
+          "title_en": "All files used to build, test, configure, deploy, run and document our service"
+        },
+        {
+          "code": "DEVOPS-12-5",
+          "title_ko": "해당 사항 없음/소스 제어가 사용되지 않음",
+          "title_en": "None of the above / Source control not used"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:13",
+      "code": "DEVOPS-13",
+      "title": "Describe how your team merges changes into a shared branch?",
+      "title_ko": "팀이 변경 내용을 공유 분기로 어떻게 병합하나요?",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-13-1",
+          "title_ko": "끌어오기 요청을 사용하여 코드 변경 내용을 부모 분기로 다시 풀(pull)하기",
+          "title_en": "Use Pull Requests to pull code changes back into the parent branch"
+        },
+        {
+          "code": "DEVOPS-13-2",
+          "title_ko": "끌어오기 요청 없이 부모 분기에 변경 내용 직접 병합",
+          "title_en": "Directly merge changes into the parent branch without a pull request"
+        },
+        {
+          "code": "DEVOPS-13-3",
+          "title_ko": "공유 분기의 소스 코드 직접 변경",
+          "title_en": "Directly change source code in the shared branch"
+        },
+        {
+          "code": "DEVOPS-13-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:14",
+      "code": "DEVOPS-14",
+      "title": "Describe the branch strategy in place to control pull/push requests?",
+      "title_ko": "끌어오기/밀어넣기 요청을 제어하기 위해 마련한 분기 전략을 설명해주세요.",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-14-1",
+          "title_ko": "새 작업을 별도의 분기에 보관하고 일반적으로 몇 주 또는 몇 달 내에 완료된 경우에만 병합합니다.",
+          "title_en": "We keep new work in separate branches and merge it only when finished, usually within weeks or months"
+        },
+        {
+          "code": "DEVOPS-14-2",
+          "title_ko": "분기가 없고 트렁크 또는 마스터에서만 개발합니다.",
+          "title_en": "We have no branches and develop only in the trunk or master"
+        },
+        {
+          "code": "DEVOPS-14-3",
+          "title_ko": "최대 며칠 동안은 라이브 상태인 분기를 사용하고 모든 변경 내용은 적어도 매일 마스터 또는 트렁크에 커밋합니다.",
+          "title_en": "We use branches that live for a few days at most and commit all changes to the master or trunk at least daily"
+        },
+        {
+          "code": "DEVOPS-14-4",
+          "title_ko": "코드 변경에 대한 추적 가능성을 유지하지만 분기를 임시로 취급합니다. 작업이 완료되면 마스터에 squash 병합하는 토픽 분기를 사용하는 방식입니다.",
+          "title_en": "We maintain traceability on code changes but treat branches as temporary by using topic branches that we squash-merge to master when the work is complete"
+        },
+        {
+          "code": "DEVOPS-14-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:15",
+      "code": "DEVOPS-15",
+      "title": "Describe how the team monitors and reviews code changes?",
+      "title_ko": "팀은 어떻게 코드 변경 내용을 모니터링하고 검토하나요?",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-15-1",
+          "title_ko": "정책은 없지만 일부 코드 변경은 검토를 거칠 수 있으며 때로는 검토자가 요청자가 될 수도 있습니다.",
+          "title_en": "We do not have a policy; however, some code changes may undergo review, and at times, the reviewer may also be the requestor"
+        },
+        {
+          "code": "DEVOPS-15-2",
+          "title_ko": "라이브 피어 검토 또는 쌍 프로그래밍을 통해 코드 변경 내용을 검토합니다.",
+          "title_en": "We review code changes through live peer reviews or pair programming"
+        },
+        {
+          "code": "DEVOPS-15-3",
+          "title_ko": "일부 코드를 검토하고 끌어오기 요청 워크플로나 동등한 워크플로를 사용하여 검토 기록을 캡처합니다.",
+          "title_en": "Some code is reviewed, and we capture the review history using a pull request workflow or its equivalent"
+        },
+        {
+          "code": "DEVOPS-15-4",
+          "title_ko": "끌어오기 요청 워크플로/분기 정책 또는 동등한 정책을 사용하여, 마스터 또는 트렁크에 커밋되기 전에 모든 코드 변경 내용을 피어 검토한 다음 분기 정책이 적용되었는지 확인합니다.",
+          "title_en": "We ensure that all code changes are peer-reviewed before being committed to the master or trunk through a pull request workflow, branch policies, or their equivalent, and we enforce branch policies"
+        },
+        {
+          "code": "DEVOPS-15-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:16",
+      "code": "DEVOPS-16",
+      "title": "Describe how your team deals with cross-team code dependencies?",
+      "title_ko": "자체 팀에서 팀 간 코드 종속성을 처리하는 방법을 설명해주세요.",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-16-1",
+          "title_ko": "스프레드시트나 문서에서 작업 항목을 추적합니다.",
+          "title_en": "We track work items in a spreadsheet or document"
+        },
+        {
+          "code": "DEVOPS-16-2",
+          "title_ko": "작업 항목 추적 시스템을 사용합니다.",
+          "title_en": "We use a work item tracking system"
+        },
+        {
+          "code": "DEVOPS-16-3",
+          "title_ko": "종속성은 리포지토리에 패키지로 게시되므로 코드의 종속성을 추적할 수 있습니다. 자체 아티팩트도 게시하여 우리 팀에 의존하는 다른 팀이 새 아티팩트를 볼 수 있도록 합니다.",
+          "title_en": "The dependencies are published as packages to a repository, so we can track the dependencies in our code. We publish our own artifacts as well so other teams that depend on us can see the new artifacts."
+        },
+        {
+          "code": "DEVOPS-16-4",
+          "title_ko": "다른 팀의 소스 코드에 대한 전체 액세스 권한이 있으며 필요한 경우 자체 버전의 종속성을 빌드할 수 있습니다(내부 소스).",
+          "title_en": "We have full access to the source code of other teams and can build our own version of the dependencies if necessary (inner source)"
+        },
+        {
+          "code": "DEVOPS-16-5",
+          "title_ko": "오픈 소스 모델을 가지고 있으므로 누구나 코드에 기여하고 사용할 수 있을 뿐만 아니라 다른 팀의 코드도 사용할 수 있습니다.",
+          "title_en": "We have an open-source model, so anyone can contribute and use our code as well as we can use other team's code"
+        },
+        {
+          "code": "DEVOPS-16-6",
+          "title_ko": "종속성을 전달하기 위해 임시 또는 수동 프로세스를 사용합니다.",
+          "title_en": "We use an ad-hoc or manual process for communicating dependencies."
+        },
+        {
+          "code": "DEVOPS-16-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:17",
+      "code": "DEVOPS-17",
+      "title": "Describe how your team performs static code analysis?",
+      "title_ko": "팀에서 정적 코드 분석을 수행하는 방법을 설명해주시겠어요?",
+      "area": "Version Control",
+      "area_ko": "버전 제어",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-17-1",
+          "title_ko": "정적 코드 분석은 개발 초기, 소프트웨어 테스트가 시작되기 전에 수행됩니다.",
+          "title_en": "Static code analysis is performed early in development, before software testing begins."
+        },
+        {
+          "code": "DEVOPS-17-2",
+          "title_ko": "정적 코드 분석은 개발 단계의 후반부, 소프트웨어 테스트가 시작된 후 수행됩니다.",
+          "title_en": "Static code analysis is performed later in development, after software testing begins."
+        },
+        {
+          "code": "DEVOPS-17-3",
+          "title_ko": "정적 코드 분석은 개발 후, 배포 시작 전에 수행됩니다.",
+          "title_en": "Static code analysis is performed after development, before deployment begins."
+        },
+        {
+          "code": "DEVOPS-17-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:18",
+      "code": "DEVOPS-18",
+      "title": "Describe how your team gets notified about the build status and failures?",
+      "title_ko": "빌드 상태 및 실패에 대해 팀에게 알림을 받는 방법을 설명하시겠어요?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-18-1",
+          "title_ko": "빌드 시스템으로부터 알림 수신",
+          "title_en": "Receive a notification from the build system"
+        },
+        {
+          "code": "DEVOPS-18-2",
+          "title_ko": "IT 서비스 관리 도구를 통해 경고 수신",
+          "title_en": "Receive alerts through IT service management tools"
+        },
+        {
+          "code": "DEVOPS-18-3",
+          "title_ko": "DevOps 빌드 시스템에서 직접 경고 수신",
+          "title_en": "Receive alerts from DevOps build system directly"
+        },
+        {
+          "code": "DEVOPS-18-4",
+          "title_ko": "Teams는 정기적으로 상태를 수동으로 검토합니다.",
+          "title_en": "Teams review the status manually on a regular basis"
+        },
+        {
+          "code": "DEVOPS-18-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:19",
+      "code": "DEVOPS-19",
+      "title": "Describe how frequently your team refactors code or addresses technical debt?",
+      "title_ko": "팀이 얼마나 자주 코드를 리팩터링하거나 기술적인 문제를 해결하는지 설명해 주세요.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-19-1",
+          "title_ko": "시간이 나면 이 작업을 수행합니다.",
+          "title_en": "We do this when we have time"
+        },
+        {
+          "code": "DEVOPS-19-2",
+          "title_ko": "분기마다 한 번씩 이 작업을 수행할 계획입니다.",
+          "title_en": "We plan to do this once every quarter"
+        },
+        {
+          "code": "DEVOPS-19-3",
+          "title_ko": "안정화 스프린트를 사용하여 이러한 작업 유형을 수행합니다.",
+          "title_en": "We use stabilization sprints to perform this kind of work"
+        },
+        {
+          "code": "DEVOPS-19-4",
+          "title_ko": "지속적으로 이 작업을 수행합니다.",
+          "title_en": "We continually do this"
+        },
+        {
+          "code": "DEVOPS-19-5",
+          "title_ko": "주 단위로 설정된 간격에 따라 이 작업을 수행합니다.",
+          "title_en": "We do this on a set weekly interval"
+        },
+        {
+          "code": "DEVOPS-19-6",
+          "title_ko": "팀에서 코드를 리팩터링하지 않습니다./별도의 팀이 이 작업을 처리합니다.",
+          "title_en": "We do not refactor code in our team / A separate team handles it"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:20",
+      "code": "DEVOPS-20",
+      "title": "Describe how your team release/deployment process works?",
+      "title_ko": "팀 릴리스/배포 프로세스의 작동 방식을 설명해 보세요.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-20-1",
+          "title_ko": "프로덕션 환경을 시뮬레이션하는 개발 및 테스트 단계에 환경 사용",
+          "title_en": "Use environments for development and testing stages that simulate the production environment"
+        },
+        {
+          "code": "DEVOPS-20-2",
+          "title_ko": "환경의 모든 기술적인 문제를 관리하고 적극적으로 해결",
+          "title_en": "Manage and actively resolve any technical debt in your environments"
+        },
+        {
+          "code": "DEVOPS-20-3",
+          "title_ko": "개발 및 릴리스 프로세스에 대한 체계적인 접근 방식이 있습니다.",
+          "title_en": "There is a systematic approach to the development and release process"
+        },
+        {
+          "code": "DEVOPS-20-4",
+          "title_ko": "수동 작업 없이 애플리케이션을 처음부터 자동으로 배포할 수 있습니다.",
+          "title_en": "The application can be deployed automatically from scratch without any manual operations"
+        },
+        {
+          "code": "DEVOPS-20-5",
+          "title_ko": "수동 개입이 필요한 배포 부분에 대해 문서화된 프로세스가 있습니다.",
+          "title_en": "There is a documented process for any portions of the deployment that require manual intervention"
+        },
+        {
+          "code": "DEVOPS-20-6",
+          "title_ko": "N-1 또는 N+1 버전은 자동화된 파이프라인을 통해 배포할 수 있으며, 여기서 N은 프로덕션의 현재 배포 버전입니다.",
+          "title_en": "N-1 or N+1 versions can be deployed via automated pipelines, where N is the current deployment version in production"
+        },
+        {
+          "code": "DEVOPS-20-7",
+          "title_ko": "애플리케이션 배포 프로세스는 파란색-녹색 배포 및/또는 카나리아 릴리스를 활용합니다.",
+          "title_en": "The application deployment process leverages blue-green deployments and/or canary release"
+        },
+        {
+          "code": "DEVOPS-20-8",
+          "title_ko": "프로덕션에 대한 릴리스는 다른 환경에서 성공적으로 배포 및 테스트함으로써 제어됩니다.",
+          "title_en": "Releases to production are gated by having it successfully deployed and tested in other environments"
+        },
+        {
+          "code": "DEVOPS-20-9",
+          "title_ko": "모든 사용자에게 롤아웃하기 전에 기능을 테스트하는 데 기능 플래그가 사용됩니다.",
+          "title_en": "Feature flags are used to test features before rolling them out to everyone"
+        },
+        {
+          "code": "DEVOPS-20-10",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(10개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:21",
+      "code": "DEVOPS-21",
+      "title": "Choose the deployment strategy that your team uses. If you use several, choose the one that is most frequently used.",
+      "title_ko": "팀에서 사용하는 배포 전략을 선택합니다. 여러 전략을 사용하는 경우 가장 자주 사용되는 전략을 선택합니다.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-21-1",
+          "title_ko": "파란색/녹색",
+          "title_en": "Blue/Green"
+        },
+        {
+          "code": "DEVOPS-21-2",
+          "title_ko": "카나리아",
+          "title_en": "Canary"
+        },
+        {
+          "code": "DEVOPS-21-3",
+          "title_ko": "A/B 테스트",
+          "title_en": "A/B testing"
+        },
+        {
+          "code": "DEVOPS-21-4",
+          "title_ko": "롤링",
+          "title_en": "Rolling"
+        },
+        {
+          "code": "DEVOPS-21-5",
+          "title_ko": "다시 만들기",
+          "title_en": "Recreate"
+        },
+        {
+          "code": "DEVOPS-21-6",
+          "title_ko": "Shadow",
+          "title_en": "Shadow"
+        },
+        {
+          "code": "DEVOPS-21-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:22",
+      "code": "DEVOPS-22",
+      "title": "Describe the approval process for production deployments?",
+      "title_ko": "프로덕션 배포에 대한 승인 프로세스를 설명하시겠습니까?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-22-1",
+          "title_ko": "승인 프로세스가 자주 수행되지 않거나 수동입니다",
+          "title_en": "The approval process is infrequent or manual"
+        },
+        {
+          "code": "DEVOPS-22-2",
+          "title_ko": "프로그램/프로젝트 사무실에서 내린 결정은 배포 승인 역할을 합니다",
+          "title_en": "The decision from the program/project office serves as the approval for deployment"
+        },
+        {
+          "code": "DEVOPS-22-3",
+          "title_ko": "배포 전에 승인을 설정하는 회의를 엽니다",
+          "title_en": "We hold meetings before the deployment that establish our approval"
+        },
+        {
+          "code": "DEVOPS-22-4",
+          "title_ko": "게이트 및 팀 승인을 활용하여 배포를 관리합니다",
+          "title_en": "We utilize gates and team approvals to manage our deployment"
+        },
+        {
+          "code": "DEVOPS-22-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:23",
+      "code": "DEVOPS-23",
+      "title": "Describe how your team rolls out new features to users?",
+      "title_ko": "팀이 사용자에게 새로운 기능을 배포하는 방법을 설명해 주세요.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-23-1",
+          "title_ko": "적절한 관리자가 승인할 때 배포합니다.",
+          "title_en": "We deploy when the appropriate manager approves"
+        },
+        {
+          "code": "DEVOPS-23-2",
+          "title_ko": "실제 프로덕션 환경에서 전체 테스트 도구 모음을 실행하고 필요한 승인을 가져오는 후 배포를 진행합니다.",
+          "title_en": "We run a full test suite in a production-realistic environment and proceed with deployment after obtaining any necessary approvals"
+        },
+        {
+          "code": "DEVOPS-23-3",
+          "title_ko": "기능 플래그 또는 노출 제어와 함께 점진적 배포를 사용하고 원격 분석을 모니터링하여 출시를 계속할지 여부를 결정합니다.",
+          "title_en": "We use progressive deployment with feature flags or exposure control and monitor telemetry to determine whether to continue the rollout"
+        },
+        {
+          "code": "DEVOPS-23-4",
+          "title_ko": "모든 변경 사항은 지속적으로 배포되지만 기능 플래그를 사용하여 프로덕션의 새 기능에 액세스할 수 있는 사용자를 제어합니다.",
+          "title_en": "All changes get deployed continuously but we use feature flags to control which users have access to new features in production"
+        },
+        {
+          "code": "DEVOPS-23-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:24",
+      "code": "DEVOPS-24",
+      "title": "Describe how your team is using feature flags to test features before rolling them out to all users?",
+      "title_ko": "모든 사용자에게 배포하기 전에 팀이 기능 플래그를 사용하여 기능을 테스트하는 방법을 설명해 주세요.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-24-1",
+          "title_ko": "개발자와 테스터는 새로운 기능을 테스트합니다.",
+          "title_en": "Developers and testers test new features and functionality"
+        },
+        {
+          "code": "DEVOPS-24-2",
+          "title_ko": "A/B 테스트와 같은 창의적인 용도로 사용",
+          "title_en": "Use for creative purposes, such as A/B testing"
+        },
+        {
+          "code": "DEVOPS-24-3",
+          "title_ko": "점진적인 실험에 사용",
+          "title_en": "Using for progressive experimentation"
+        },
+        {
+          "code": "DEVOPS-24-4",
+          "title_ko": "베타 피드백 및 기능 대상 지정",
+          "title_en": "Beta Feedback and Feature Targeting"
+        },
+        {
+          "code": "DEVOPS-24-5",
+          "title_ko": "가설 기반 개발",
+          "title_en": "Hypothesis-Driven Development"
+        },
+        {
+          "code": "DEVOPS-24-6",
+          "title_ko": "해당 사항 없음/기능 플래그가 구현되지 않음",
+          "title_en": "None of the above / Feature Flags not implemented"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:25",
+      "code": "DEVOPS-25",
+      "title": "Describe your team's standard for testing?",
+      "title_ko": "팀의 테스트 관련 표준을 설명해주시겠어요?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-25-1",
+          "title_ko": "요구 사항에 대한 적합성을 검증하고 식별된 버그를 해결하는 테스트",
+          "title_en": "Testing that validates conformance to requirements and addresses identified bugs"
+        },
+        {
+          "code": "DEVOPS-25-2",
+          "title_ko": "연속 통합 및 지속적인 업데이트 흐름에서 피드백을 제공할 수 있을 정도로 빠르고 철저한 테스트",
+          "title_en": "Testing that is both fast and thorough enough to provide feedback in the continuous integration and continuous delivery flow"
+        },
+        {
+          "code": "DEVOPS-25-3",
+          "title_ko": "사용자 만족도, 서비스 품질 및 비즈니스 목표 관련 성과의 지속적인 개선을 촉진하는 테스트",
+          "title_en": "Testing that fosters continuous improvement in user satisfaction, quality of service, and performance on business objectives"
+        },
+        {
+          "code": "DEVOPS-25-4",
+          "title_ko": "가장 자주 사용하는 기능, 데이터, 코드 경로 및 구성을 측정한 적용 범위를 바탕으로 검사하는 테스트",
+          "title_en": "Testing that covers the most used functionality, data, code paths, and configurations, with coverage measured against them"
+        },
+        {
+          "code": "DEVOPS-25-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:26",
+      "code": "DEVOPS-26",
+      "title": "Describe how your team runs tests on a built code package?",
+      "title_ko": "팀이 빌드된 코드 패키지에서 테스트를 실행하는 방법을 설명하시겠습니까?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-26-1",
+          "title_ko": "정기적인 DR(재해 복구) 및 비즈니스 연속성 훈련 수행",
+          "title_en": "Perform regular disaster recovery (DR) and business continuity drills"
+        },
+        {
+          "code": "DEVOPS-26-2",
+          "title_ko": "코드 및 환경 구성 배포에 대한 테스트 자동화",
+          "title_en": "Automate testing for code and environment configuration deployments"
+        },
+        {
+          "code": "DEVOPS-26-3",
+          "title_ko": "필요한 경우 수동 테스트를 사용합니다.",
+          "title_en": "We use manual testing when necessary."
+        },
+        {
+          "code": "DEVOPS-26-4",
+          "title_ko": "개발 중에 단위 테스트를 만들고 이를 빌드 프로세스의 일부로 실행합니다.",
+          "title_en": "We create unit tests during development and run them as part of our build process."
+        },
+        {
+          "code": "DEVOPS-26-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:27",
+      "code": "DEVOPS-27",
+      "title": "Describe how your team is testing and validating your applications?",
+      "title_ko": "팀이 애플리케이션을 테스트하고 유효성을 검사하는 방법을 설명하시겠습니까?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-27-1",
+          "title_ko": "애플리케이션 성능, 확장성 및 복원력이 테스트됨",
+          "title_en": "The application is tested for performance, scalability, and resiliency"
+        },
+        {
+          "code": "DEVOPS-27-2",
+          "title_ko": "프로덕션 환경에서도 테스트 하위 집합이 수행됨",
+          "title_en": "At least a subset of tests is also performed in the production environment"
+        },
+        {
+          "code": "DEVOPS-27-3",
+          "title_ko": "성능, 확장성 및 복원력에 대한 테스트가 각 주요 변경의 일환으로 실시됨",
+          "title_en": "Tests for performance, scalability, and resiliency are conducted as part of each major change"
+        },
+        {
+          "code": "DEVOPS-27-4",
+          "title_ko": "오류 주입 테스트를 사용하고 있음",
+          "title_en": "Fault injection tests are being utilized"
+        },
+        {
+          "code": "DEVOPS-27-5",
+          "title_ko": "애플리케이션 배포 중 스모크 테스트가 수행됨",
+          "title_en": "Smoke tests are performed during application deployments"
+        },
+        {
+          "code": "DEVOPS-27-6",
+          "title_ko": "단위 및 통합 테스트가 애플리케이션 배포 프로세스의 일부임",
+          "title_en": "Unit and integration testing is part of the application deployment process"
+        },
+        {
+          "code": "DEVOPS-27-7",
+          "title_ko": "이러한 테스트가 모두 자동화되고 주기적으로 수행됨",
+          "title_en": "All these tests are automated and performed periodically"
+        },
+        {
+          "code": "DEVOPS-27-8",
+          "title_ko": "테스트 실패 시 최소한 일시적으로라도 배포를 차단하고 문제를 심층적으로 분석함",
+          "title_en": "Failing tests at least temporarily block a deployment and lead to a deeper analysis of the issue"
+        },
+        {
+          "code": "DEVOPS-27-9",
+          "title_ko": "지역별 장애 조치 시나리오를 테스트하기 위해 비즈니스 연속성 '소방 훈련'이 실행됨",
+          "title_en": "Business Continuity 'fire drills' are executed to test regional failover scenarios"
+        },
+        {
+          "code": "DEVOPS-27-10",
+          "title_ko": "정기적인 보안 및 침투 테스트가 수행됨",
+          "title_en": "Regular security and penetration testing is performed"
+        },
+        {
+          "code": "DEVOPS-27-11",
+          "title_ko": "테스트는 정기적으로 업데이트되고 필요한 변경 내용을 반영하도록 유효성이 검사됨",
+          "title_en": "Tests are regularly updated and validated to reflect any necessary changes"
+        },
+        {
+          "code": "DEVOPS-27-12",
+          "title_ko": "모의 및 스텁이 비프로덕션 환경에서 외부 종속성을 테스트하는 데 사용됨",
+          "title_en": "Mocks and stubs are used to test external dependencies in non-production environments"
+        },
+        {
+          "code": "DEVOPS-27-13",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-27] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(13개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:28",
+      "code": "DEVOPS-28",
+      "title": "Describe how your team uses tests in environments other than production?",
+      "title_ko": "팀이 프로덕션 이외의 환경에서 테스트를 사용하는 방법을 설명하시겠습니까?",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-28-1",
+          "title_ko": "단위, 수락 여부, 기능 및 통합 테스트를 사용하여 모든 환경을 테스트합니다.",
+          "title_en": "We test all environments with unit, acceptance, functional, and integration tests"
+        },
+        {
+          "code": "DEVOPS-28-2",
+          "title_ko": "모든 환경을 지속적으로 테스트할 수 있도록 하는 연속적이고 자동화된 프로세스를 사용합니다.",
+          "title_en": "We use a continuous and automated process that enables ongoing testing of all our environments"
+        },
+        {
+          "code": "DEVOPS-28-3",
+          "title_ko": "가능한 많은 테스트 자동화를 활용합니다.",
+          "title_en": "We leverage test automation as much as possible"
+        },
+        {
+          "code": "DEVOPS-28-4",
+          "title_ko": "최신의 자동화된 테스트 범위를 사용하여 테스트 계획을 지속적으로 수정합니다.",
+          "title_en": "We continually revise the testing plan with an up-to-date automated testing scope"
+        },
+        {
+          "code": "DEVOPS-28-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-28] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:29",
+      "code": "DEVOPS-29",
+      "title": "Describe the code scanning tools used as part of the continuous integration (CI) process?",
+      "title_ko": "CI(연속 통합) 프로세스의 일부로 사용되는 정적 코드 검사 도구를 설명해 보세요.",
+      "area": "Continuous Integration and Continuous Delivery (CI/CD)",
+      "area_ko": "연속 통합 및 지속적인 업데이트(CI/CD)",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-29-1",
+          "title_ko": "자격 증명/비밀 스캐너",
+          "title_en": "Credential/Secret Scanner"
+        },
+        {
+          "code": "DEVOPS-29-2",
+          "title_ko": "종속성 검사",
+          "title_en": "Dependency Scanning"
+        },
+        {
+          "code": "DEVOPS-29-3",
+          "title_ko": "소스 코드 분석 도구",
+          "title_en": "Source code analysis tools"
+        },
+        {
+          "code": "DEVOPS-29-4",
+          "title_ko": "취약성 검사 도구",
+          "title_en": "Vulnerability Scanning Tools"
+        },
+        {
+          "code": "DEVOPS-29-5",
+          "title_ko": "SAST 도구",
+          "title_en": "SAST Tools"
+        },
+        {
+          "code": "DEVOPS-29-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-29] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:30",
+      "code": "DEVOPS-30",
+      "title": "Describe your team's policy on using the public or government cloud?",
+      "title_ko": "퍼블릭 또는 정부 클라우드 사용에 관한 팀의 정책은 무엇인가요?",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-30-1",
+          "title_ko": "우리 조직은 클라우드 채택을 위한 비즈니스 목표를 설정했으며 아직 클라우드 리소스를 확보하지는 못했지만 해당 방향으로 진행되고 있습니다.",
+          "title_en": "Our organization has set business objectives for cloud adoption and is progressing in that direction, though we have not yet obtained any cloud resources"
+        },
+        {
+          "code": "DEVOPS-30-2",
+          "title_ko": "필요에 따라 클라우드 서비스를 조달하여 조직에서 이러한 서비스에 대한 예산을 유연하게 책정할 수 있도록 합니다.",
+          "title_en": "We procure cloud services as needed, allowing our organization the flexibility to budget for these services"
+        },
+        {
+          "code": "DEVOPS-30-3",
+          "title_ko": "클라우드가 제공하는 규모의 경제를 활용하여 경제적으로나 운영적으로 실현 불가능한 비용 절감 및 효율성을 갖춘 조직 서비스를 제공합니다.",
+          "title_en": "Leveraging the economy of scale offered by the cloud, we provide organizational services with cost savings and efficiencies that would otherwise be economically or operationally unfeasible"
+        },
+        {
+          "code": "DEVOPS-30-4",
+          "title_ko": "리프트 앤 시프트 작업을 지원하기 위한 하이브리드 클라우드 구현을 위한 비즈니스 목표가 있습니다.",
+          "title_en": "We have business objectives for a hybridized cloud implementation to support our lift-and-shift operations"
+        },
+        {
+          "code": "DEVOPS-30-5",
+          "title_ko": "현재 우리 조직은 클라우드를 안전하게 구현하기 위한 거버넌스 조치를 개발하는 중이며 효율성 향상과 비용 절감을 목표로 하고 있습니다.",
+          "title_en": "Currently, our organization is in the process of developing governance measures to implement the cloud safely, aiming for greater efficiency and lower costs"
+        },
+        {
+          "code": "DEVOPS-30-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-30] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:31",
+      "code": "DEVOPS-31",
+      "title": "Describe your current Infrastructure as Code (IaC) deployment goals?",
+      "title_ko": "현재 IaC(Infrastructure as Code) 배포 목표를 설명해주세요.",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-31-1",
+          "title_ko": "선언적 또는 명령적 IaC 스크립트를 통해 다시 빌드를 거쳐 변경이 불가능한 인프라를 유지 관리하므로 변경에 대응하여 새 인프라가 생성됩니다.",
+          "title_en": "We maintain an immutable infrastructure that undergoes rebuilding through declarative or imperative IaC scripts, resulting in a new infrastructure in response to changes"
+        },
+        {
+          "code": "DEVOPS-31-2",
+          "title_ko": "자동화된 프로세스에서 선언적 또는 명령적 스크립트를 통해 구성 변경을 기존 인프라에 통합하는 변경 가능한 인프라가 있습니다.",
+          "title_en": "We have a mutable infrastructure that incorporates configuration changes into our existing infrastructure through declarative or imperative scripts in an automated process"
+        },
+        {
+          "code": "DEVOPS-31-3",
+          "title_ko": "수동으로 실행되면서 자동으로 인프라를 빌드하는 스크립트 모음을 관리합니다.",
+          "title_en": "We manage a compilation of scripts that, while executed manually, automatically build the infrastructure"
+        },
+        {
+          "code": "DEVOPS-31-4",
+          "title_ko": "필요에 따라 인프라를 수동으로 만들고, 인프라 배포의 여러 부분을 담당하는 관련 그룹과의 통신을 자동화하기 위해 IT 워크플로를 사용합니다.",
+          "title_en": "We manually create the infrastructure as needed and employ IT workflows for automated communication to relevant groups responsible for different parts of the infrastructure deployment."
+        },
+        {
+          "code": "DEVOPS-31-5",
+          "title_ko": "필요에 따라 수동으로 인프라를 만들어, 자동화가 부족합니다.",
+          "title_en": "We create our infrastructure manually as required, lacking automation"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-31] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:32",
+      "code": "DEVOPS-32",
+      "title": "Describe your teams considerations around the deployment of your infrastructure?",
+      "title_ko": "인프라 배포 관련 팀 고려 사항을 설명해주시겠어요?",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-32-1",
+          "title_ko": "인프라를 코드처럼 취급합니다.",
+          "title_en": "We treat our infrastructure as if it were code"
+        },
+        {
+          "code": "DEVOPS-32-2",
+          "title_ko": "고가용성이 필요한 애플리케이션 서비스 및 구성 요소가 무엇인지 이해하고 적절한 배포 전략을 구현합니다.",
+          "title_en": "We understand what application services and components require high availability and implement an appropriate deployment strategy"
+        },
+        {
+          "code": "DEVOPS-32-3",
+          "title_ko": "IaC(Infrastructure as Code) 외부에서는 애플리케이션 인프라에 대한 일상적인 운영 변경이 수행되지 않습니다.",
+          "title_en": "No routine operational changes to the application infrastructure are conducted outside of Infrastructure as Code (IaC)"
+        },
+        {
+          "code": "DEVOPS-32-4",
+          "title_ko": "구성 드리프트를 적극적으로 추적하고 해결합니다.",
+          "title_en": "We actively track and address configuration drift"
+        },
+        {
+          "code": "DEVOPS-32-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-32] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:33",
+      "code": "DEVOPS-33",
+      "title": "Describe any operational changes performed outside of Infrastructure as Code?",
+      "title_ko": "코드형 인프라 외부에서 수행되는 운영 변경 내용을 설명하세요.",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-33-1",
+          "title_ko": "작업 흐름에서 요청을 캡처하고 나머지 인프라에서 구성 변경을 테스트하는 백로그 작업 항목을 만듭니다.",
+          "title_en": "We create a backlog work item to capture the request in our workflow and test the configuration change along with the rest of the infrastructure"
+        },
+        {
+          "code": "DEVOPS-33-2",
+          "title_ko": "변경한 다음, 현재 스프린트에서 작업 항목을 만들어서 새 환경에 즉시 푸시합니다.",
+          "title_en": "We make the change, then create a work item in the current sprint and push it into the new environment immediately"
+        },
+        {
+          "code": "DEVOPS-33-3",
+          "title_ko": "새로운 변경 스크립트를 생성하여 소스 컨트롤에 체크 인하는 방식으로 변경하고 변경에 대한 비즈니스 이유를 문서화합니다.",
+          "title_en": "We make the change by creating new change scripts, checking them into our source control, and documenting the business reason for the change"
+        },
+        {
+          "code": "DEVOPS-33-4",
+          "title_ko": "수동으로 변경한 다음, 애플리케이션 성능 모니터를 사용하여 변경 내용이 긍정적인 영향을 미쳤는지 확인합니다.",
+          "title_en": "We make the change manually, and then using our Application Performance Monitor, verify that the change had a positive impact."
+        },
+        {
+          "code": "DEVOPS-33-5",
+          "title_ko": "수동으로 변경합니다.",
+          "title_en": "We make the change manually"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-33] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:34",
+      "code": "DEVOPS-34",
+      "title": "Describe how your team is testing your infrastructure?",
+      "title_ko": "팀에서 인프라를 테스트하는 방법을 설명해주세요.",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-34-1",
+          "title_ko": "재해 복구 및 오류 주입을 수행",
+          "title_en": "Perform disaster recovery and fault injection"
+        },
+        {
+          "code": "DEVOPS-34-2",
+          "title_ko": "파이프라인에서 실행되는 IaC 테스트 스크립트를 작성하여 서비스가 시작되고 정확한 수의 CPU와 메모리가 할당되도록 합니다.",
+          "title_en": "Write Infrastructure as Code (IaC) test scripts that are executed in the pipeline, ensuring services are started, and the correct number of CPUs and memory is allocated."
+        },
+        {
+          "code": "DEVOPS-34-3",
+          "title_ko": "배포 후와 배포 중에 인프라를 통해 서비스 및 연결 가능성을 폴링하는 모니터링 서비스 사용",
+          "title_en": "Using monitoring services that poll services and reachability within the infrastructure after and during deployment"
+        },
+        {
+          "code": "DEVOPS-34-4",
+          "title_ko": "코드형 인프라 테스트 실행",
+          "title_en": "Run infrastructure as code tests"
+        },
+        {
+          "code": "DEVOPS-34-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-34] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:35",
+      "code": "DEVOPS-35",
+      "title": "Describe how your team manages Infrastructure as Code (IaC) scripts?",
+      "title_ko": "팀에서 IaC(Infrastructure as Code) 스크립트를 관리하는 방법을 설명해주세요.",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-35-1",
+          "title_ko": "하나의 중앙 소스 제어 위치에서 모든 코드 제공 인프라(Infrastructure as Code) 스크립트를 관리합니다.",
+          "title_en": "We manage all our Infrastructure as Code scripts in one central source-controlled location"
+        },
+        {
+          "code": "DEVOPS-35-2",
+          "title_ko": "각 애플리케이션에는 배포 중에 인프라 요소 빌드를 책임지는 모든 IaC를 호스트하는 별도의 소스 제어 분기, 폴더 또는 리포지토리가 있습니다.",
+          "title_en": "Each application has a separate source control branch, folder, or repository that hosts all the IaC responsible for building the infrastructure elements during deployment"
+        },
+        {
+          "code": "DEVOPS-35-3",
+          "title_ko": "스크립트는 액세스가 제한된 리포지토리에 저장되어 있습니다. 비즈니스 프로세스는 필요할 때 팀이 이러한 스크립트를 실행하도록 합니다.",
+          "title_en": "Scripts are stored in a repository with limited access. Business processes trigger teams to execute these scripts when necessary"
+        },
+        {
+          "code": "DEVOPS-35-4",
+          "title_ko": "스크립트는 기능 팀 또는 개발 팀에서 유지 관리하며 실행하기 전에 운영팀에서 검토합니다.",
+          "title_en": "Scripts are maintained by the feature team or development team and are reviewed prior to execution by operations"
+        },
+        {
+          "code": "DEVOPS-35-5",
+          "title_ko": "스크립트는 즉석에서 만들어지고 중앙 파일 리포지토리에 저장됩니다. 인프라 구축에 대한 요구가 발생할 때 사용됩니다.",
+          "title_en": "Scripts are created on the fly and stored in a central file repository. They are used when the demand to create the infrastructure arises."
+        },
+        {
+          "code": "DEVOPS-35-6",
+          "title_ko": "스크립트는 파일 공유와 같은 공유 위치에 저장됩니다.",
+          "title_en": "Scripts are stored in a shared location, such as a file share"
+        },
+        {
+          "code": "DEVOPS-35-7",
+          "title_ko": "위 항목 중 없음 / 코드 제공 인프라를 사용하지 않습니다.",
+          "title_en": "None of the above / We do not use Infrastructure as Code"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-35] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:36",
+      "code": "DEVOPS-36",
+      "title": "Describe your teams policy managing secrets?",
+      "title_ko": "비밀을 관리하는 팀 정책을 설명해주세요.",
+      "area": "Infrastructure as a Flexible Resource",
+      "area_ko": "유연한 리소스로서의 인프라",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-36-1",
+          "title_ko": "보안 키 관리 서비스를 사용하여 모든 비밀을 관리합니다.",
+          "title_en": "We use a secure key management service to manage all our secrets"
+        },
+        {
+          "code": "DEVOPS-36-2",
+          "title_ko": "비밀은 암호화되며 배포 중에 암호화된 비밀을 사용하는 프로세스가 있습니다.",
+          "title_en": "Our secrets are encrypted, and we have processes that use the encrypted secrets during our deployments"
+        },
+        {
+          "code": "DEVOPS-36-3",
+          "title_ko": "비밀은 IaC 스크립트에서 유지 관리되지만 스크립트에 대한 액세스는 면밀하게 보호되고 제어됩니다.",
+          "title_en": "Secrets are maintained in our IaC scripts, but access to the scripts is closely guarded and controlled"
+        },
+        {
+          "code": "DEVOPS-36-4",
+          "title_ko": "비밀은 IaC 스크립트에 있습니다.",
+          "title_en": "Secrets are in our IaC scripts."
+        },
+        {
+          "code": "DEVOPS-36-5",
+          "title_ko": "해당 사항 없음/정책 없음",
+          "title_en": "None of the above / No policy"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-36] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:37",
+      "code": "DEVOPS-37",
+      "title": "Describe when your team conducts security testing.",
+      "title_ko": "팀에서 보안 테스트를 수행하는 시기를 설명합니다.",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-37-1",
+          "title_ko": "코드를 커밋하기 전에 끌어오기 요청 및 코드 검토 흐름의 일부로 사용합니다.",
+          "title_en": "As part of the pull request and code review flow before code is committed."
+        },
+        {
+          "code": "DEVOPS-37-2",
+          "title_ko": "보안 테스트는 연속 통합 및 지속적인 업데이트 파이프라인에서 실행됩니다.",
+          "title_en": "Security tests are run In the continuous integration and continuous delivery pipeline."
+        },
+        {
+          "code": "DEVOPS-37-3",
+          "title_ko": "프로덕션 업데이트 전 또는 주요 릴리스 이전.",
+          "title_en": "Before any production update or Before a major release."
+        },
+        {
+          "code": "DEVOPS-37-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-37] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:38",
+      "code": "DEVOPS-38",
+      "title": "How extensively is security testing conducted, and what is your team's approach to incident response in the event of a breach?",
+      "title_ko": "보안 테스트는 얼마나 광범위하게 수행되며, 위반 발생 시 인시던트 대응에 대한 팀의 방식은 무엇인가요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-38-1",
+          "title_ko": "침투 테스트는 내부적으로 또는 타사 기관에 의해 수행되어 이 워크로드의 기존 보안 방어를 평가하고 유효성 검사를 보장합니다.",
+          "title_en": "Penetration testing is conducted either internally or by a third-party entity to assess the existing security defenses of this workload and ensure their validation."
+        },
+        {
+          "code": "DEVOPS-38-2",
+          "title_ko": "피싱 캠페인을 포함한 정기적인 시뮬레이션 공격이 이 워크로드 사용자를 대상으로 실행되어 대비와 복원력을 향상시킵니다.",
+          "title_en": "Regular simulated attacks, including phishing campaigns, are executed against users of this workload to enhance preparedness and resilience."
+        },
+        {
+          "code": "DEVOPS-38-3",
+          "title_ko": "이 워크로드와 관련된 보안 담당자가 충분한 정보를 얻고 필요한 기술을 갖추도록 하기 위해 포괄적인 보안 학습 프로그램이 확립되고 지속적으로 업데이트됩니다.",
+          "title_en": "A comprehensive security training program is established and consistently updated to keep the security personnel associated with this workload well-informed and equipped with the necessary skills."
+        },
+        {
+          "code": "DEVOPS-38-4",
+          "title_ko": "인시던트 대응 플레이북은 워크로드와 해당 구성 요소를 신속하게 이해할 수 있도록 작성되어 인시던트 대응자가 효율적으로 공격을 완화하고 조사를 수행할 수 있도록 해줍니다.",
+          "title_en": "Incident response playbooks are crafted to facilitate a swift understanding of the workload and its components, enabling incident responders to efficiently mitigate attacks and conduct investigations."
+        },
+        {
+          "code": "DEVOPS-38-5",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-38] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:39",
+      "code": "DEVOPS-39",
+      "title": "What code scanning tools are utilized in the continuous integration (CI) workflow?",
+      "title_ko": "CI(연속 통합) 워크플로에서 어떤 코드 검색 도구가 사용되나요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-39-1",
+          "title_ko": "자격 증명 스캐너",
+          "title_en": "Credential Scanner"
+        },
+        {
+          "code": "DEVOPS-39-2",
+          "title_ko": "종속성 스캐너",
+          "title_en": "Dependency Scanner"
+        },
+        {
+          "code": "DEVOPS-39-3",
+          "title_ko": "OWASP 원본 코드 분석 도구",
+          "title_en": "OWASP source code analysis tools"
+        },
+        {
+          "code": "DEVOPS-39-4",
+          "title_ko": "취약성 검사 도구",
+          "title_en": "Vulnerability Scanning Tools"
+        },
+        {
+          "code": "DEVOPS-39-5",
+          "title_ko": "SAST 도구",
+          "title_en": "SAST Tools"
+        },
+        {
+          "code": "DEVOPS-39-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-39] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:40",
+      "code": "DEVOPS-40",
+      "title": "How does your team make sure that there is enough of a focus on security while writing code?",
+      "title_ko": "코드를 작성 중에 보안에 집중한 조치를 충분히 취하기 위해 팀에서는 어떻게 하나요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-40-1",
+          "title_ko": "무단 액세스에 대한 데이터 보안을 확보하기 위해 강력한 인증 및 권한 부여 조치가 구현됩니다.",
+          "title_en": "Robust authentication and authorization measures are implemented to ensure data security against unauthorized access."
+        },
+        {
+          "code": "DEVOPS-40-2",
+          "title_ko": "원본 간의 전송 프로세스 중 데이터 누출을 방지하기 위해 HTTPS(보안 채널)가 전송 중인 데이터의 암호화와 함께 구현됩니다.",
+          "title_en": "To prevent data leakage during the transmission process between sources, secure channels (HTTPS) are implemented, along with the encryption of data in transit."
+        },
+        {
+          "code": "DEVOPS-40-3",
+          "title_ko": "중요한 데이터는 사용되지 않을 때는 암호화됩니다.",
+          "title_en": "Sensitive data is encrypted at rest."
+        },
+        {
+          "code": "DEVOPS-40-4",
+          "title_ko": "액세스 권한은 인증된 사용자로만 제한되며 인증은 워크로드의 계층마다 구현됩니다.",
+          "title_en": "Access is restricted to authenticated users only and authentication is implemented at every layer of the workload."
+        },
+        {
+          "code": "DEVOPS-40-5",
+          "title_ko": "모든 통신 채널은 암호화되어 인증 토큰을 보호합니다.",
+          "title_en": "All communication channels are encrypted to safeguard authentication tokens."
+        },
+        {
+          "code": "DEVOPS-40-6",
+          "title_ko": "모든 키, 암호, 인증서를 올바르게 저장하고 보호합니다.",
+          "title_en": "All keys, passwords, and certificates are properly stored and protected."
+        },
+        {
+          "code": "DEVOPS-40-7",
+          "title_ko": "보안 개발(예: GitHub Advanced Security 및 GitHub Copilot)을 지원하는 도구는 내부 및 외부 개발 루프에서 사용됩니다.",
+          "title_en": "Tools that support secure development (such as GitHub Advanced Security and GitHub Copilot) are used throughout the inner and outer development loops."
+        },
+        {
+          "code": "DEVOPS-40-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-40] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:41",
+      "code": "DEVOPS-41",
+      "title": "How frequently does your team conduct security assessments on the code?",
+      "title_ko": "팀에서 코드에 대한 보안 평가를 얼마나 자주 수행하나요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-41-1",
+          "title_ko": "코드 변경에 대한 보안 검토는 산발적으로 발생합니다.",
+          "title_en": "Security reviews on code changes occur sporadically."
+        },
+        {
+          "code": "DEVOPS-41-2",
+          "title_ko": "특정 코드는 보안 정밀 조사를 거치며, 끌어오기 요청 워크플로 또는 비교 가능한 메서드를 통해 검토 기록을 문서화합니다.",
+          "title_en": "Certain code undergoes security scrutiny, and we document the review history through a pull request workflow or a comparable method."
+        },
+        {
+          "code": "DEVOPS-41-3",
+          "title_ko": "코드에 대한 모든 수정 사항은 마스터 또는 트렁크에 커밋되기 전에 보안 피어 검토를 거치도록 해 끌어오기 요청 워크플로, 분기 정책 또는 동등한 메커니즘을 활용합니다.",
+          "title_en": "We ensure that all modifications to the code undergo security peer-review before being committed to the master or trunk, utilizing a pull request workflow, branch policies, or equivalent mechanisms."
+        },
+        {
+          "code": "DEVOPS-41-4",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-41] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:42",
+      "code": "DEVOPS-42",
+      "title": "How does your team handle the management of passwords and other credentials?",
+      "title_ko": "팀에서 암호 및 기타 자격 증명 관리를 어떻게 처리하나요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-42-1",
+          "title_ko": "전체 IT 인프라에서 모든 형태의 암호, 키 및 기타 기밀 정보를 찾아 분류하여 관리를 중앙 집중화합니다. 새 비밀이 생성될 때 지속적으로 식별하고 중앙 집중식 시스템에 통합합니다.",
+          "title_en": "Uncover and categorize all forms of passwords, keys, and other confidential information throughout your entire IT infrastructure, centralizing their management. Continuously identify and integrate new secrets into the centralized system as they are generated."
+        },
+        {
+          "code": "DEVOPS-42-2",
+          "title_ko": "DevOps 도구, 빌드 스크립트, 코드 파일, 테스트 빌드, 프로덕션 빌드 및 애플리케이션의 구성에서 하드 코딩되거나 포함된 비밀을 제거합니다.",
+          "title_en": "Remove hardcoded or embedded secrets from configurations in DevOps tools, build scripts, code files, test builds, production builds, and applications."
+        },
+        {
+          "code": "DEVOPS-42-3",
+          "title_ko": "암호 보안에 대한 모범 사례를 적용하여 암호의 모든 범주에서 암호 길이, 복잡성, 고유성, 만료, 회전 등을 다룹니다.",
+          "title_en": "Enforce best practices for password security, covering aspects like password length, complexity, uniqueness, expiration, rotation, and more, across all categories of passwords."
+        },
+        {
+          "code": "DEVOPS-42-4",
+          "title_ko": "권한 있는 세션 모니터링을 구현하여 계정, 사용자, 스크립트 및 자동화 도구를 비롯한 모든 권한 있는 세션을 기록, 감사 및 감독하여 감독 및 책임을 강화합니다.",
+          "title_en": "Implement privileged session monitoring to record, audit, and supervise all privileged sessions, including accounts, users, scripts, and automation tools, enhancing oversight and accountability."
+        },
+        {
+          "code": "DEVOPS-42-5",
+          "title_ko": "비밀 관리를 타사 엔터티를 포함하도록 확장하여, 파트너 및 공급업체가 비밀을 사용하고 처리할 때 모범 사례를 준수하도록 합니다.",
+          "title_en": "Expand secrets management to include third-party entities, ensuring that partners and vendors adhere to best practices when using and handling secrets."
+        },
+        {
+          "code": "DEVOPS-42-6",
+          "title_ko": "위협 분석을 활용하여 비밀의 사용을 지속적으로 평가하고 변칙 및 잠재적 위협을 검색합니다.",
+          "title_en": "Utilize threat analytics to continually assess the usage of secrets, detecting anomalies and potential threats."
+        },
+        {
+          "code": "DEVOPS-42-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-42] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:43",
+      "code": "DEVOPS-43",
+      "title": "Explain the approach your team takes in conducting threat analysis.",
+      "title_ko": "팀이 위협 분석을 수행하는 데 사용하는 접근 방식을 설명합니다.",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-43-1",
+          "title_ko": "조직은 식별된 위협이 조직에 미치는 영향에 따라 우선 순위가 지정된 위협 모델링 프로세스를 따릅니다. 그런 다음 이러한 위협은 해당 완화와 연결되고 관련 이해 관계자에게 전달됩니다.",
+          "title_en": "The organization follows threat modeling processes wherein identified threats are prioritized according to their impact on the organization. These threats are then associated with corresponding mitigations and communicated to relevant stakeholders."
+        },
+        {
+          "code": "DEVOPS-43-2",
+          "title_ko": "애플리케이션 개발 수명 주기 전반에 걸쳐 보안 위협을 모니터링하고 우선 순위를 지정하며 해결하기 위한 체계적인 절차가 있습니다.",
+          "title_en": "There is a systematic procedure for monitoring, prioritizing, and resolving security threats throughout the application development lifecycle."
+        },
+        {
+          "code": "DEVOPS-43-3",
+          "title_ko": "식별된 위협을 해결하기 위해 보안 수정 사항을 배포하려면 타임라인과 절차를 설정하는 것이 필수적입니다.",
+          "title_en": "Establishing timelines and procedures is essential for deploying security fixes to address identified threats."
+        },
+        {
+          "code": "DEVOPS-43-4",
+          "title_ko": "모든 애플리케이션에 대해 명확한 보안 요구 사항이 설명되어 있습니다.",
+          "title_en": "Clear security requirements are outlined for all applications."
+        },
+        {
+          "code": "DEVOPS-43-5",
+          "title_ko": "모든 애플리케이션에 대해 포괄적인 위협 방지 조치가 구현되었습니다.",
+          "title_en": "Comprehensive threat protection measures have been implemented for all applications."
+        },
+        {
+          "code": "DEVOPS-43-6",
+          "title_ko": "중요 비즈니스용 워크로드는 적절하게 식별되고 분류됩니다. 이는 손상 또는 사용 불가가 작업에 큰 영향을 미칠 수 있기 때문에 필수적입니다.",
+          "title_en": "Business-critical workloads are identified and categorized appropriately. This is essential as their compromise or unavailability could significantly impact operations."
+        },
+        {
+          "code": "DEVOPS-43-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-43] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:44",
+      "code": "DEVOPS-44",
+      "title": "What factors related to compliance and governance are taken into account when building apps?",
+      "title_ko": "앱을 빌드할 때 규정 준수 및 거버넌스와 관련하여 고려하는 요소는 무엇인가요?",
+      "area": "Continuous Security",
+      "area_ko": "지속적인 보안",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-44-1",
+          "title_ko": "규제와 거버넌스 요구 사항에 대한 이해도가 높고 제대로 구현됩니다.",
+          "title_en": "Regulatory and governance requirements are well understood and implemented."
+        },
+        {
+          "code": "DEVOPS-44-2",
+          "title_ko": "랜딩 존 개념이 워크로드에 적용됩니다.",
+          "title_en": "The Landing Zone concept is applied to workloads."
+        },
+        {
+          "code": "DEVOPS-44-3",
+          "title_ko": "보안 및 조직 표준은 정책을 통해 적용 및 제어됩니다.",
+          "title_en": "Security and organizational standards are enforced and controlled through policies."
+        },
+        {
+          "code": "DEVOPS-44-4",
+          "title_ko": "루트 관리 그룹이 활용되고 이 그룹을 사용하여 적용된 모든 수정 사항은 신중하게 고려됩니다.",
+          "title_en": "A Root Management Group is utilized, and any modifications applied using this group undergo careful consideration."
+        },
+        {
+          "code": "DEVOPS-44-5",
+          "title_ko": "정기적인 규정 준수 증명을 통해 애플리케이션에 대한 규정 준수를 체계적으로 모니터링하고 유지 관리하기 위한 작업이 수행됩니다.",
+          "title_en": "Systematic monitoring and maintenance of compliance for applications are conducted, with regular compliance attestations."
+        },
+        {
+          "code": "DEVOPS-44-6",
+          "title_ko": "이 워크로드의 주기적 외부 또는 내부 감사가 수행됩니다.",
+          "title_en": "Periodic external or internal audits of this workload are conducted."
+        },
+        {
+          "code": "DEVOPS-44-7",
+          "title_ko": "이 워크로드의 보안 계획이 공식화되어 적극적으로 유지 관리됩니다.",
+          "title_en": "A security plan for this workload was formulated and is actively maintained."
+        },
+        {
+          "code": "DEVOPS-44-8",
+          "title_ko": "업계 권장 사항에 따라 모범 사례 및 지침의 사전 검토 및 적용이 수행됩니다.",
+          "title_en": "Proactive review and application of best practices and guidelines, based on industry recommendations, are undertaken."
+        },
+        {
+          "code": "DEVOPS-44-9",
+          "title_ko": "방어를 구현할 때 공격자와 방어자에 관련된 비용 고려 사항이 제공됩니다. 액세스 가능하고 저렴한 공격 방법을 방지하는 것이 항상 우선 순위로 지정됩니다.",
+          "title_en": "When implementing defenses, considerations are given to the costs associated for attackers and defenders. Preventing accessible and inexpensive attack methods is always prioritized."
+        },
+        {
+          "code": "DEVOPS-44-10",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-44] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(10개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:45",
+      "code": "DEVOPS-45",
+      "title": "Explain the approach your team takes in handling the configuration of your applications.",
+      "title_ko": "팀이 애플리케이션 구성을 처리하는 데 사용하는 접근방식을 설명합니다.",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-45-1",
+          "title_ko": "워크로드에서 기본 서비스의 최신 기능과 성능을 활용합니다.",
+          "title_en": "We leverage the latest features and capabilities of the underlying services in the workload.​"
+        },
+        {
+          "code": "DEVOPS-45-2",
+          "title_ko": "애플리케이션 구성 정보는 전용 관리 시스템을 사용하여 중앙에서 저장됩니다.",
+          "title_en": "Application configuration information is centrally stored using a dedicated management system. ​"
+        },
+        {
+          "code": "DEVOPS-45-3",
+          "title_ko": "애플리케이션을 다시 빌드하거나 다시 배포할 필요 없이 구성 설정을 수정할 수 있습니다.",
+          "title_en": "We can modify configuration settings without the need for rebuilding or redeploying the application"
+        },
+        {
+          "code": "DEVOPS-45-4",
+          "title_ko": "Azure Key Vault 또는 HashiCorp Vault와 같은 전용 저장소를 사용하여 암호 및 기타 중요한 정보를 안전하게 관리합니다.",
+          "title_en": "We manage passwords and other sensitive information securely using dedicated stores like Azure Key Vault or HashiCorp Vault."
+        },
+        {
+          "code": "DEVOPS-45-5",
+          "title_ko": "키/비밀 회전 절차가 잘 설정되었습니다.",
+          "title_en": "Procedures for key/secret rotation are well established."
+        },
+        {
+          "code": "DEVOPS-45-6",
+          "title_ko": "SSL 인증서 만료 날짜를 모니터링하고 필요한 경우 만료 날짜를 갱신하는 프로세스가 있습니다.",
+          "title_en": "We monitor SSL certificate expiry dates and have processes in place to renew them when necessary.​"
+        },
+        {
+          "code": "DEVOPS-45-7",
+          "title_ko": "구성 요소는 공유 애플리케이션 또는 데이터 플랫폼에서 적절하게 호스트됩니다.",
+          "title_en": "Components are hosted on shared application or data platform as appropriate"
+        },
+        {
+          "code": "DEVOPS-45-8",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-45] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:46",
+      "code": "DEVOPS-46",
+      "title": "How does your team store application configuration information?",
+      "title_ko": "팀은 애플리케이션 구성 정보를 어떻게 저장하나요?",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-46-1",
+          "title_ko": "버전이 지정된 리포지토리 또는 구성 관리 시스템을 사용합니다.",
+          "title_en": "We use a versioned repository or configuration management system."
+        },
+        {
+          "code": "DEVOPS-46-2",
+          "title_ko": "알려진 스키마에서 구성 정보를 정의합니다.",
+          "title_en": "We define configuration information in a known schema."
+        },
+        {
+          "code": "DEVOPS-46-3",
+          "title_ko": "적절한 경우 구성 저장소를 사용하여 현재 애플리케이션 구성 정보를 보관합니다.",
+          "title_en": "Where appropriate we use a configuration store to hold the current application configuration information."
+        },
+        {
+          "code": "DEVOPS-46-4",
+          "title_ko": "구성 정보 저장에 대해 정의 프로세스가 없습니다.",
+          "title_en": "We do not have a defined process for configuration information storage."
+        },
+        {
+          "code": "DEVOPS-46-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-46] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:47",
+      "code": "DEVOPS-47",
+      "title": "Explain the objectives your team has set regarding the tracking and monitoring of configuration drift.",
+      "title_ko": "구성 드리프트에 대한 추적 및 모니터링과 관련하여 팀에서 설정한 목표를 설명합니다.",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-47-1",
+          "title_ko": "인프라가 애플리케이션에 안정적인 플랫폼을 제공하도록 하는 프로세스가 마련되어 있습니다.",
+          "title_en": "We have processes in place that ensure that our infrastructure provides a stable platform for our applications."
+        },
+        {
+          "code": "DEVOPS-47-2",
+          "title_ko": "잠재적인 보안 문제를 모니터링하고 예기치 않은 구성 드리프트가 발생할 경우 경고를 발생시킬 수 있도록 합니다.",
+          "title_en": "We monitor for potential security issues and ensure that we can raise alerts if unexpected configuration drift occurs."
+        },
+        {
+          "code": "DEVOPS-47-3",
+          "title_ko": "시스템 간 및 시스템 내 성능 지표를 사용하여 워크로드의 전체 또는 일부가 비정상 상태가 되거나 드리프트되는 때를 관찰할 수 있습니다.",
+          "title_en": "Inter and intra-system performance indicators allow us to observe when all or part of our workload becomes unhealthy or drifts."
+        },
+        {
+          "code": "DEVOPS-47-4",
+          "title_ko": "드리프트가 발생하면 문제를 빠르게 감지하고 사용자 환경에 미치는 영향을 최소화하기 위한 프로세스가 마련되어 있습니다.",
+          "title_en": "When a drift occurs we detect the issue quickly and have processes in place to minimize the impact on the user experience."
+        },
+        {
+          "code": "DEVOPS-47-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-47] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:48",
+      "code": "DEVOPS-48",
+      "title": "What methods does your team utilize for tracking configurations and managing any instances of configuration drift.​",
+      "title_ko": "팀은 구성을 추적하고 구성 드리프트 인스턴스를 관리하기 위해 어떤 방법을 사용하나요?",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-48-1",
+          "title_ko": "정기적으로 환경을 제거하고 자동화된 도구를 사용하여 재구성합니다.",
+          "title_en": "Regularly destroy your environments and reconstruct them using automated tools.​"
+        },
+        {
+          "code": "DEVOPS-48-2",
+          "title_ko": "구성 도구를 활용하여 Azure VM의 변경 내용 추적 또는 Terraform 상태 변경과 같은 환경의 편차를 관찰합니다.",
+          "title_en": "Utilize configuration tools to observe any deviations in environments, such as change tracking in Azure VMs or Terraform state alterations."
+        },
+        {
+          "code": "DEVOPS-48-3",
+          "title_ko": "모든 서버 구성 또는 기타 리소스를 코드로 표현하고 이를 버전 제어에 저장합니다.",
+          "title_en": "We represent all server configurations, or any other resources, as code, and store them in version control."
+        },
+        {
+          "code": "DEVOPS-48-4",
+          "title_ko": "자동화된 점검을 통해 모든 시스템을 체계적으로 모니터링합니다.",
+          "title_en": "We systematically monitor all our systems with automated checks."
+        },
+        {
+          "code": "DEVOPS-48-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-48] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:49",
+      "code": "DEVOPS-49",
+      "title": "How does your team handle the implementation of critical security or software updates?",
+      "title_ko": "팀에서 중요한 보안 또는 소프트웨어 업데이트의 구현을 어떻게 처리하나요?",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-49-1",
+          "title_ko": "소프트웨어 구성 관리 플랫폼을 활용하여 수정 사항을 기록하고 변경 제어 보드의 검토를 받은 후 인프라 전체에 변경 내용을 적용합니다.",
+          "title_en": "We utilize Software Configuration Management platform to record our modifications, subject them to review by a change control board, and subsequently roll out the changes across our infrastructure."
+        },
+        {
+          "code": "DEVOPS-49-2",
+          "title_ko": "인프라에 대한 수정 사항을 도입하고 추가 배포를 진행하기 전에 링 배포를 사용하여 이의 유효성을 검사합니다.",
+          "title_en": "We introduce the modification to our infrastructure and use Ring Deployment to validate it before progressing with further deployment."
+        },
+        {
+          "code": "DEVOPS-49-3",
+          "title_ko": "변경 내용은 환경에서 구현 및 배포되지만 원격 분석을 통해 변경 성공이 확인될 때까지 프로덕션 배포가 보류됩니다.",
+          "title_en": "The change is implemented and deployed in our environment, but the deployment to production is withheld until telemetry confirms the success of the change.​"
+        },
+        {
+          "code": "DEVOPS-49-4",
+          "title_ko": "보안 팀과 협력하여 변경 내용을 문서화하고 모니터링하며 단계적 롤아웃을 통해 점진적으로 구현하고 각 단계에서 성공을 확인합니다.",
+          "title_en": "We document and monitor the change in collaboration with our Security team, gradually implementing it in a staged rollout and confirming its success at each stage."
+        },
+        {
+          "code": "DEVOPS-49-5",
+          "title_ko": "업데이트나 패치를 Infrastructure as Code로 통합하여 변경 내용을 즉시 배포하고 영향을 받는 서비스가 성공적으로 업데이트를 받았는지 확인합니다.",
+          "title_en": "We promptly deploy the change, incorporating the update or patch into our infrastructure as code, and ensure that impacted services have successfully received the update."
+        },
+        {
+          "code": "DEVOPS-49-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-49] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:50",
+      "code": "DEVOPS-50",
+      "title": "Explain how your team goes about developing and establishing a configuration baseline.",
+      "title_ko": "팀이 구성 기준을 개발하고 설정하는 방법을 설명합니다.",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-50-1",
+          "title_ko": "구성은 정기적인 감사를 받습니다.",
+          "title_en": "Our configurations undergo regular audits.​"
+        },
+        {
+          "code": "DEVOPS-50-2",
+          "title_ko": "모든 구성 변경은 버전 제어에 따라 달라지며, 중앙 팀 또는 위원회에서 검토합니다. 구현 시 버전 제어 시스템에는 태그 또는 레이블이 만들어집니다.",
+          "title_en": "Every configuration change is subjected to version control and reviewed by a central team or board. A tag or label is created in our version control system upon implementation."
+        },
+        {
+          "code": "DEVOPS-50-3",
+          "title_ko": "FIM(파일 무결성 모니터링)과 같은 소프트웨어 구성 요소를 사용하여 기준을 설정한 다음 변경 내용을 감사하고 모니터링할 수 있습니다.",
+          "title_en": "Software components like File Integrity Monitoring (FIM) are employed to set a baseline, subsequently allowing us to audit and monitor changes."
+        },
+        {
+          "code": "DEVOPS-50-4",
+          "title_ko": "배포를 실행하는 가상 머신 집합에 기준을 설정합니다. 주기적으로 해당 VM에 보관된 템플릿을 업데이트합니다.",
+          "title_en": "We establish a baseline in a set of virtual machines that we run our deployments from. Periodically, we update the templates held on those VMs."
+        },
+        {
+          "code": "DEVOPS-50-5",
+          "title_ko": "코드 제공 인프라(Infrastructure as Code)를 사용하여, 모든 스크립트의 버전을 지정하고, 변경이 불가능한 환경에서 배포합니다. 변경 내용은 소스 제어를 사용하여 추적됩니다.",
+          "title_en": "Utilizing Infrastructure as Code, we version all our scripts and deploy within an immutable environment. Changes are tracked using source control."
+        },
+        {
+          "code": "DEVOPS-50-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-50] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:51",
+      "code": "DEVOPS-51",
+      "title": "What is your team's process for communicating configuration changes?",
+      "title_ko": "구성 변경 내용을 전달하기 위한 팀의 프로세스는 무엇인가요?",
+      "area": "Configuration Management",
+      "area_ko": "구성 관리",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-51-1",
+          "title_ko": "필요한 경우 팀 모임을 진행하고, 코드 파일이나 스크립트를 업데이트하고, 새 구성을 배포합니다.",
+          "title_en": "When needed, we conduct team meetings, update our code files or scripts, and deploy the new configuration."
+        },
+        {
+          "code": "DEVOPS-51-2",
+          "title_ko": "인프라 구성은 예정된 모임에서 정기적으로 검토되며 필요한 변경 내용이 결정되고 구현됩니다.",
+          "title_en": "Our infrastructure's configuration is regularly reviewed during scheduled meetings, where necessary changes are decided upon and implemented.​"
+        },
+        {
+          "code": "DEVOPS-51-3",
+          "title_ko": "월간 변경 제어 및 검토 위원회는 위험 등록부 및 로그를 사용하여 제안된 변경 내용을 평가하고 자동화된 프로세스를 통한 IaC(Infrastructure as Code) 테스트를 통해 파이프라인을 통해 이를 구현합니다.",
+          "title_en": "A monthly Change Control and Review Board evaluates proposed changes using a risk register and log, implementing them through our pipelines with Infrastructure as Code (IaC) testing via automated processes."
+        },
+        {
+          "code": "DEVOPS-51-4",
+          "title_ko": "변경 내용이 있을 경우 검토 위원회가 소집됩니다.",
+          "title_en": "A Review Board convenes when changes are made."
+        },
+        {
+          "code": "DEVOPS-51-5",
+          "title_ko": "구성 감사를 검토한 후 변경 내용을 결정하고, 관련 당사자에게 이메일을 통해 통보됩니다.",
+          "title_en": "After reviewing a configuration audit, we decide on the change, and relevant parties are informed via email."
+        },
+        {
+          "code": "DEVOPS-51-6",
+          "title_ko": "변경 내용을 추적하고 구현하는 책임자 외에는 변경 내용을 전달하기 위한 공식 프로세스가 부족합니다.",
+          "title_en": "Outside of the responsible person(s) tracking and implementing the change, we lack a formal process for communicating changes."
+        },
+        {
+          "code": "DEVOPS-51-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-51] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:52",
+      "code": "DEVOPS-52",
+      "title": "Describe how your team monitors applications?",
+      "title_ko": "팀은 어떻게 애플리케이션을 모니터링하나요?",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-52-1",
+          "title_ko": "Azure Application Insights와 같은 APM(애플리케이션 성능 관리) 도구는 애플리케이션 수준 로그를 수집하는 데 사용됩니다.",
+          "title_en": "An Application Performance Management (APM) tool like Azure Application Insights is used to collect application level logs"
+        },
+        {
+          "code": "DEVOPS-52-2",
+          "title_ko": "애플리케이션 로그는 다양한 애플리케이션 환경에서 수집됩니다.",
+          "title_en": "Application logs are collected from different application environments"
+        },
+        {
+          "code": "DEVOPS-52-3",
+          "title_ko": "로그 메시지는 구조화된 형식으로 캡처되며 인덱싱하고 검색할 수 있습니다.",
+          "title_en": "Log messages are captured in a structured format and can be indexed and searched"
+        },
+        {
+          "code": "DEVOPS-52-4",
+          "title_ko": "애플리케이션 이벤트는 모든 애플리케이션 구성 요소에서 상관 관계가 있음",
+          "title_en": "Application events are correlated across all application components"
+        },
+        {
+          "code": "DEVOPS-52-5",
+          "title_ko": "애플리케이션 로그 및 메트릭을 기반으로 중요한 애플리케이션 성능 목표 및 비기능적 요구 사항을 평가할 수 있습니다.",
+          "title_en": "It is possible to evaluate critical application performance targets and non-functional requirements based on application logs and metrics"
+        },
+        {
+          "code": "DEVOPS-52-6",
+          "title_ko": "중요한 시스템 흐름의 엔드투엔드 성능이 모니터링됩니다.",
+          "title_en": "End-to-end performance of critical system flows is monitored"
+        },
+        {
+          "code": "DEVOPS-52-7",
+          "title_ko": "블랙박스 모니터링은 플랫폼 서비스와 그에 따른 고객 환경을 측정하는 데 사용됩니다.",
+          "title_en": "Black-box monitoring is used to measure platform services and the resulting customer experience."
+        },
+        {
+          "code": "DEVOPS-52-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-52] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:53",
+      "code": "DEVOPS-53",
+      "title": "Describe how your team visualizes application data and then alert relevant teams when issues occur?",
+      "title_ko": "팀은 어떻게 애플리케이션 데이터를 시각화하고 문제 발생 시 관련 팀에 경고하나요?",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-53-1",
+          "title_ko": "애플리케이션 및 리소스 수준 로그는 단일 데이터 싱크에 집계되거나 두 수준에서 이벤트를 교차 쿼리할 수 있습니다.",
+          "title_en": "Application and resource level logs are either aggregated in a single data sink, or it is possible to cross-query events at both levels"
+        },
+        {
+          "code": "DEVOPS-53-2",
+          "title_ko": "애플리케이션 수준 이벤트는 리소스 수준 메트릭과 자동으로 상호 관련되어 현재 애플리케이션 상태를 수량화합니다.",
+          "title_en": "Application level events are automatically correlated with resource-level metrics to quantify the current application state"
+        },
+        {
+          "code": "DEVOPS-53-3",
+          "title_ko": "상태 모델은 워크로드에 대해 나타내는 '정상' 및 '비정상' 상태를 한정하는 데 사용됩니다.",
+          "title_en": "A health model is used to qualify what 'healthy' and 'unhealthy' states represent for the workload"
+        },
+        {
+          "code": "DEVOPS-53-4",
+          "title_ko": "중요 시스템 흐름은 상태 모델을 알리는 데 사용됩니다.",
+          "title_en": "Critical system flows are used to inform the health model"
+        },
+        {
+          "code": "DEVOPS-53-5",
+          "title_ko": "상태 모델은 일시적 오류와 일시적이지 않은 오류를 구분할 수 있습니다.",
+          "title_en": "The health model can distinguish between transient and non-transient faults"
+        },
+        {
+          "code": "DEVOPS-53-6",
+          "title_ko": "장기적인 추세를 분석하여 운영 문제가 발생하기 전에 예측합니다.",
+          "title_en": "Long-term trends are analyzed to predict operational issues before they occur"
+        },
+        {
+          "code": "DEVOPS-53-7",
+          "title_ko": "로그 및 메트릭에 대한 보존 시간이 정의되었으며 하우스키핑 메커니즘이 구성되어 있습니다.",
+          "title_en": "Retention times for logs and metrics have been defined and with housekeeping mechanisms configured"
+        },
+        {
+          "code": "DEVOPS-53-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-53] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:54",
+      "code": "DEVOPS-54",
+      "title": "Describe how does your team get insights into metrics of production systems?",
+      "title_ko": "팀이 프로덕션 시스템의 메트릭에 대한 인사이트를 얻는 방법을 설명합니다.",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-54-1",
+          "title_ko": "하지 않습니다. 무언가 잘못되면 Ops가 연락할 것입니다.",
+          "title_en": "We don’t, Ops will contact us when something is wrong"
+        },
+        {
+          "code": "DEVOPS-54-2",
+          "title_ko": "가용성 및 평균 응답 시간 및 추세를 자세히 설명하는 월별 보고서를 받습니다.",
+          "title_en": "We receive a monthly report detailing availability and average response times and trends"
+        },
+        {
+          "code": "DEVOPS-54-3",
+          "title_ko": "가용성, 응답 시간, 요청 수 및 시스템 부하가 포함된 워크로드를 자세히 설명하는 일일 보고서를 받습니다.",
+          "title_en": "We receive a daily report detailing workload with availability, response times, numbers of requests and load on the systems"
+        },
+        {
+          "code": "DEVOPS-54-4",
+          "title_ko": "Ops는 라이브 메트릭 대시보드를 게시하고 일일 비교를 통해 요약 보고서를 보냅니다.",
+          "title_en": "Ops has published a live metrics dashboard for us and sends us a roll up report with day-to-day comparison"
+        },
+        {
+          "code": "DEVOPS-54-5",
+          "title_ko": "포털을 통해 라이브 및 집계된 데이터에 대한 전체 셀프 서비스 액세스 권한이 있습니다.",
+          "title_en": "We have full self service access to live and aggregated data through a portal"
+        },
+        {
+          "code": "DEVOPS-54-6",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-54] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:55",
+      "code": "DEVOPS-55",
+      "title": "Describe the instrumentation your team uses to monitor applications running in production?",
+      "title_ko": "팀이 프로덕션 환경에서 실행되는 애플리케이션을 모니터링하는 데 사용하는 계측을 설명하시겠습니까?",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-55-1",
+          "title_ko": "ping 또는 가상 트랜잭션을 통한 가용성 모니터링",
+          "title_en": "Availability monitoring via pinging or synthetic transactions"
+        },
+        {
+          "code": "DEVOPS-55-2",
+          "title_ko": "서버 및 인프라의 성능 모니터링",
+          "title_en": "Performance monitoring of the servers and infrastructure"
+        },
+        {
+          "code": "DEVOPS-55-3",
+          "title_ko": "실제 사용자 모니터링",
+          "title_en": "Real user monitoring"
+        },
+        {
+          "code": "DEVOPS-55-4",
+          "title_ko": "처리 및 네트워크를 결합한 엔드투엔드 트랜잭션의 다중 계층 보기",
+          "title_en": "Multi-tier views of end-to-end transactions including processing and network combined"
+        },
+        {
+          "code": "DEVOPS-55-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-55] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:56",
+      "code": "DEVOPS-56",
+      "title": "Describe how your team interprets the collected data to inform relevant teams about application health?",
+      "title_ko": "팀이 수집된 데이터를 해석하여 관련 팀에게 애플리케이션 상태에 대해 알리는 방법을 설명하시겠습니까?",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-56-1",
+          "title_ko": "Azure Log Analytics 또는 Splunk와 같은 로그 집계 기술을 사용하여 Azure 리소스에서 로그와 메트릭을 수집합니다.",
+          "title_en": "A log aggregation technology, such as Azure Log Analytics or Splunk, is used to collect logs and metrics from Azure resources"
+        },
+        {
+          "code": "DEVOPS-56-2",
+          "title_ko": "Azure 활동 로그는 로그 집계 도구 내에서 수집됩니다.",
+          "title_en": "Azure Activity Logs are collected within the log aggregation tool"
+        },
+        {
+          "code": "DEVOPS-56-3",
+          "title_ko": "리소스 수준 모니터링은 애플리케이션 전체에서 적용됩니다.",
+          "title_en": "Resource-level monitoring is enforced throughout the application"
+        },
+        {
+          "code": "DEVOPS-56-4",
+          "title_ko": "중요 내부 종속성에 로그 및 메트릭을 사용할 수 있습니다.",
+          "title_en": "Logs and metrics are available for critical internal dependencies"
+        },
+        {
+          "code": "DEVOPS-56-5",
+          "title_ko": "로그 수준은 여러 유형의 애플리케이션 이벤트를 캡처하는 데 사용됩니다.",
+          "title_en": "Log levels are used to capture different types of application events."
+        },
+        {
+          "code": "DEVOPS-56-6",
+          "title_ko": "중요한 외부 종속성이 모니터링됩니다.",
+          "title_en": "Critical external dependencies are monitored"
+        },
+        {
+          "code": "DEVOPS-56-7",
+          "title_ko": "애플리케이션 가시성에 인시던트 누락 및/또는 가양성을 초래한 알려진 간격이 없습니다.",
+          "title_en": "There are no known gaps in application observability that led to missed incidents and/or false positives."
+        },
+        {
+          "code": "DEVOPS-56-8",
+          "title_ko": "애플리케이션은 사용자 환경을 측정하기 위해 계측됩니다.",
+          "title_en": "The application is instrumented to measure customer experience."
+        },
+        {
+          "code": "DEVOPS-56-9",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-56] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:57",
+      "code": "DEVOPS-57",
+      "title": "Describe how your team uses tools to be notified and alerted about application health?",
+      "title_ko": "팀에서 도구를 사용하여 애플리케이션 상태에 대해 알리고 경고를 하는 방법을 설명하시겠습니까?",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-57-1",
+          "title_ko": "Azure Monitor 또는 Grafana와 같은 도구는 애플리케이션 상태 모델과 포괄 로그 및 메트릭을 시각화하는 데 사용됩니다.",
+          "title_en": "A tool such as Azure Monitor or Grafana is used to visualize the application health model and encompassed logs and metrics"
+        },
+        {
+          "code": "DEVOPS-57-2",
+          "title_ko": "대시보드는 개발자, 보안 또는 네트워킹 팀과 같은 특정 대상에 맞게 조정됩니다.",
+          "title_en": "Dashboards are tailored to a specific audience such as developers, security or networking teams"
+        },
+        {
+          "code": "DEVOPS-57-3",
+          "title_ko": "Azure Monitor 또는 Splunk와 같은 도구는 경고에 사용됩니다.",
+          "title_en": "A tool such as Azure Monitor or Splunk is used for alerting"
+        },
+        {
+          "code": "DEVOPS-57-4",
+          "title_ko": "특정 소유자 및 프로세스는 각 경고 유형에 대해 정의됩니다.",
+          "title_en": "Specific owners and processes are defined for each alert type"
+        },
+        {
+          "code": "DEVOPS-57-5",
+          "title_ko": "운영 이벤트는 비즈니스 영향에 따라 우선 순위가 지정됩니다.",
+          "title_en": "Operational events are prioritized based on business impact"
+        },
+        {
+          "code": "DEVOPS-57-6",
+          "title_ko": "경고는 ServiceNow와 같은 ITSM(IT 서비스 관리) 시스템과 통합됩니다.",
+          "title_en": "Alerting is integrated with an IT Service Management (ITSM) system such as ServiceNow"
+        },
+        {
+          "code": "DEVOPS-57-7",
+          "title_ko": "푸시 알림은 책임자에게 실시간으로 경고를 알리는 데 사용됩니다.",
+          "title_en": "Push notifications are used to inform responsible parties of alerts in real time"
+        },
+        {
+          "code": "DEVOPS-57-8",
+          "title_ko": "해당하는 항목이 없습니다.",
+          "title_en": "None of the above."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-57] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:58",
+      "code": "DEVOPS-58",
+      "title": "Describe how your team's applications are engineered towards providing information for operations? (logging, instrumentation)",
+      "title_ko": "작업에 대한 정보를 제공하기 위해 팀의 애플리케이션이 어떻게 엔지니어링되었는지 설명해주세요. (로깅, 계측)",
+      "area": "Continuous Monitoring",
+      "area_ko": "연속 모니터링",
+      "question_type": "singleSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:06",
+        "WAF:OE:07",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-58-1",
+          "title_ko": "프로덕션 코드에서 서비스 상태, 가동 시간, 코드 호출 및 실행을 중앙 리포지토리로 스트리밍하는 사용자 지정 카운터를 구현합니다.",
+          "title_en": "We implement custom counters in our production code that stream service health, up-time, and code invocation and execution to a central repository"
+        },
+        {
+          "code": "DEVOPS-58-2",
+          "title_ko": "IpSwitch, SolarWinds, Quest 등과 같은 모니터링 솔루션을 사용하여 정기적으로 프로덕션 시스템을 폴링하고 중앙 리포지토리에 데이터를 로그합니다.",
+          "title_en": "We poll our production system at regular intervals with a monitoring solution such as IpSwitch, SolarWinds, Quest, etc... and log the data to a central repository"
+        },
+        {
+          "code": "DEVOPS-58-3",
+          "title_ko": "AGENTLESS 기술을 사용하여 PING 테스트 및 서비스 검증을 수행합니다. 이런 데이터는 시간별 추세를 빌드하고 시각화할 수 있는 중앙 리포지토리에 기록합니다.",
+          "title_en": "We use AGENTLESS technology to conduct PING tests and verification of services. We log this data to a central repository that allows us to build and visualize trends over time"
+        },
+        {
+          "code": "DEVOPS-58-4",
+          "title_ko": "AGENT 기술을 사용하여 PING 테스트 및 서비스 검증을 수행합니다. 이런 데이터는 시간별 추세를 빌드하고 시각화할 수 있는 중앙 리포지토리에 기록합니다.",
+          "title_en": "We use AGENT technology to conduct PING tests and verification of services. We log this data to a central repository that allows us to build and visualize trends over time"
+        },
+        {
+          "code": "DEVOPS-58-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-58] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:59",
+      "code": "DEVOPS-59",
+      "title": "Which of these DevOps practices are commonplace in your organization or team?",
+      "title_ko": "다음 중 사용자의 조직이나 팀에서 일반적으로 사용되는 DevOps 사례는 무엇인가요?",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-59-1",
+          "title_ko": "변경 관리 프로세스에는 소프트웨어 개발 수명 주기의 모든 측면에서 관련자가 참여합니다.",
+          "title_en": "Our change management process involves stakeholders from all aspects of the software development lifecycle."
+        },
+        {
+          "code": "DEVOPS-59-2",
+          "title_ko": "동일한 제품에 대해 작업하는 다양한 역할의 관련자들이 효율적으로 자주 의사소통합니다.",
+          "title_en": "Stakeholders in different roles working on the same product communicate frequently and efficiently."
+        },
+        {
+          "code": "DEVOPS-59-3",
+          "title_ko": "조직에서 다기능 팀이 사용할 수 있는 플랫폼과 서비스를 운영합니다.",
+          "title_en": "The organization operates platforms and services for cross functional teams to consume."
+        },
+        {
+          "code": "DEVOPS-59-4",
+          "title_ko": "워크로드 또는 애플리케이션을 빌드할 때 만드는 모든 새로운 제품이 장기적인 유지 관리와 투자가 필요한 서비스가 될 것임을 이해합니다.",
+          "title_en": "When we build a workload or application we understand that any new product we create will be a service that needs long-term maintenance and investment."
+        },
+        {
+          "code": "DEVOPS-59-5",
+          "title_ko": "우리는 IT 제공과 관련하여 다양한 관점을 추구합니다.",
+          "title_en": "We seek a diversity of views when it comes to IT delivery"
+        },
+        {
+          "code": "DEVOPS-59-6",
+          "title_ko": "조직 강령이 소프트웨어 개발 수명 주기에 참여하는 모든 팀에 걸쳐 조정됩니다.",
+          "title_en": "Our mission statement is aligned across all teams that participate in the software development lifecycle."
+        },
+        {
+          "code": "DEVOPS-59-7",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-59] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:60",
+      "code": "DEVOPS-60",
+      "title": "Describe how frequently does your team tries new ideas?",
+      "title_ko": "팀이 새 아이디어를 얼마나 자주 시도하는지 설명하시겠습니까?",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-60-1",
+          "title_ko": "항상",
+          "title_en": "All the time"
+        },
+        {
+          "code": "DEVOPS-60-2",
+          "title_ko": "자주",
+          "title_en": "Frequently"
+        },
+        {
+          "code": "DEVOPS-60-3",
+          "title_ko": "가끔",
+          "title_en": "Occasionally"
+        },
+        {
+          "code": "DEVOPS-60-4",
+          "title_ko": "주기적으로 사용",
+          "title_en": "Periodically"
+        },
+        {
+          "code": "DEVOPS-60-5",
+          "title_ko": "많지 않음. / 전혀 그렇지 않음.",
+          "title_en": "Not very much. / Not at all."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-60] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:61",
+      "code": "DEVOPS-61",
+      "title": "Explain how your team establishes and maintains a unified and clear vision and direction.",
+      "title_ko": "팀이 어떻게 통일되고 명확한 비전과 방향을 설정하고 유지하는지 설명합니다.",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-61-1",
+          "title_ko": "전반적인 방향은 다소 분명하지만 더 명확하거나 더 명확한 비전 설명서가 있으면 도움이 될 수 있습니다.",
+          "title_en": "The overall direction is somewhat apparent but could benefit from further clarification or a clearer vision statement."
+        },
+        {
+          "code": "DEVOPS-61-2",
+          "title_ko": "하나의 비전 설명서가 있지만 해야 할 일이 더 있습니다.",
+          "title_en": "While there is a single vision statement, we have some more alignment work to do."
+        },
+        {
+          "code": "DEVOPS-61-3",
+          "title_ko": "조직은 하나의 명확한 비전을 강력히 지지하고 이를 따릅니다.",
+          "title_en": "Our organization strongly supports and aligns with a single clear vision.​"
+        },
+        {
+          "code": "DEVOPS-61-4",
+          "title_ko": "전반적인 방향/비전이 거의 또는 전혀 없습니다.",
+          "title_en": "There is little or no overall direction/vision."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-61] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:62",
+      "code": "DEVOPS-62",
+      "title": "How does your organization perceive culture change, considering it as either an ongoing, continuous effort or as a series of event-based initiatives?",
+      "title_ko": "조직은 문화권 변경을 지속적으로 진행하는 노력이나 일련의 이벤트 기반 이니셔티브로 간주하여 어떻게 인식하고 있나요?",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-62-1",
+          "title_ko": "조직은 DevOps 처리량을 수용하고 DevOps 모델을 채택한 결과 이점을 확인하고 있습니다.",
+          "title_en": "Our organization embraces DevOps throughout and is seeing benefits from having adopted a DevOps model."
+        },
+        {
+          "code": "DEVOPS-62-2",
+          "title_ko": "많은 DevOps 문화권 변경을 구현해 왔지만 여전히 해야 할 일이 더 많습니다.",
+          "title_en": "While we have implemented many DevOps culture changes, we still have more work to do."
+        },
+        {
+          "code": "DEVOPS-62-3",
+          "title_ko": "일부 DevOps 문화권 변경을 수용했지만, 갈 길이 멀고 더 많은 변화를 만들어야 합니다.",
+          "title_en": "We embraced some DevOps culture changes but we have a long way to go and further changes to make."
+        },
+        {
+          "code": "DEVOPS-62-4",
+          "title_ko": "우리 조직은 DevOps 문화 변화를 받아들이지 않았으며 우리 문화는 변화해야 합니다.",
+          "title_en": "Our organization has not embraced DevOps culture changes and our culture needs to change."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-62] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:63",
+      "code": "DEVOPS-63",
+      "title": "Explain how your team communicates and shares risks with other departments within the organization.",
+      "title_ko": "팀이 조직 내 다른 부서와 어떻게 의사소통하고 위험을 공유하는지 설명합니다.",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-63-1",
+          "title_ko": "팀은 다양한 사업팀과 공동으로 위험을 감수하고 있습니다.",
+          "title_en": "Our team jointly bears risks with various business teams.​"
+        },
+        {
+          "code": "DEVOPS-63-2",
+          "title_ko": "팀은 다른 비즈니스 팀과 함께 특정 위험을 감수합니다.",
+          "title_en": "Our team bears certain risks alongside different business teams."
+        },
+        {
+          "code": "DEVOPS-63-3",
+          "title_ko": "팀은 다른 사업팀과 위험을 공유하는 것을 자제합니다.",
+          "title_en": "Our team refrains from sharing risks with different business teams.​"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-63] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:64",
+      "code": "DEVOPS-64",
+      "title": "Does your team allocate time for innovation and learning activities?",
+      "title_ko": "사용자의 팀은 혁신과 학습 작업에 시간을 할당하나요?",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-64-1",
+          "title_ko": "지속적인 성장을 위한 사고방식을 장려합니다.",
+          "title_en": "We promote a mindset of continuous growth."
+        },
+        {
+          "code": "DEVOPS-64-2",
+          "title_ko": "실패를 학습의 기회로 받아들이고 인사이트를 프로세스에 통합합니다.",
+          "title_en": "We embrace failure as an opportunity for learning and integrate insights into our processes."
+        },
+        {
+          "code": "DEVOPS-64-3",
+          "title_ko": "직원들은 혁신을 촉진하기 위해 실험적인 프로젝트를 개발할 시간을 갖습니다.",
+          "title_en": "Employees have time to develop experimental projects to foster innovation."
+        },
+        {
+          "code": "DEVOPS-64-4",
+          "title_ko": "팀 멤버는 데이터 중심 개발 방식을 취합니다.",
+          "title_en": "Team members take a data-driven development approach."
+        },
+        {
+          "code": "DEVOPS-64-5",
+          "title_ko": "해당 항목 없음",
+          "title_en": "None of the above"
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-64] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "DEVOPS:65",
+      "code": "DEVOPS-65",
+      "title": "How seamless is the transition for your team to embrace the next innovation after facing a setback with a previous one?",
+      "title_ko": "이전 혁신으로 인해 어려움을 겪은 후 팀이 다음 혁신을 수용하기 위한 전환이 얼마나 원활하나요?",
+      "area": "Culture",
+      "area_ko": "문화권",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "engineering-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "WAF:OE:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/devops/what-is-devops",
+      "choices": [
+        {
+          "code": "DEVOPS-65-1",
+          "title_ko": "결과가 이어졌고, 프로그램으로 돌아가라는 메시지가 표시되었습니다.",
+          "title_en": "Consequences ensued, prompting us to return to the program.​"
+        },
+        {
+          "code": "DEVOPS-65-2",
+          "title_ko": "상당한 저항에 직면하고 이전의 사고를 상기시킵니다.",
+          "title_en": "We encounter significant resistance and are reminded of previous mishaps."
+        },
+        {
+          "code": "DEVOPS-65-3",
+          "title_ko": "약간의 저항에 직면해 있으며 향후 시도에서는 개선할 것을 권고합니다.",
+          "title_en": "We face some resistance and are advised to improve in future attempts."
+        },
+        {
+          "code": "DEVOPS-65-4",
+          "title_ko": "진행 중 얻은 개선 사항을 제시하면 의심의 이점을 얻을 수 있습니다.",
+          "title_en": "Presenting lessons learned allows us to receive the benefit of the doubt."
+        },
+        {
+          "code": "DEVOPS-65-5",
+          "title_ko": "치명적이지 않은 실험을 통해 그 영향을 탐구하려는 동기를 갖고 있습니다.",
+          "title_en": "We are motivated to explore the impact through non-fatal experiments."
+        }
+      ],
+      "interview_guide_ko": "[DevOps · DEVOPS-65] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(engineering-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

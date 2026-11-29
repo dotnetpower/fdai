@@ -11,8 +11,9 @@
             const frac = (pt.epochMs - st.baseStartMs) / baseSpan;
             if (frac < 0 || frac > 1) return;
             const x = g.xLeft + frac * plotW;
-            ctx.fillStyle = pal.seriesStr[pt.sKey] || pal.seriesStr.auto;
-            ctx.globalAlpha = 0.72;
+            const vis = resolvePointVisual(pt, pal);
+            ctx.fillStyle = vis.cssStr || pal.seriesStr[pt.sKey] || pal.seriesStr.auto;
+            ctx.globalAlpha = pt.isLivePulse ? 0.35 : 0.78;
             ctx.fillRect(Math.round(x), 4, 2, 6);
           });
           ctx.globalAlpha = 1;
@@ -264,6 +265,7 @@
           const pt = sp.pt;
           const ev = pt.ev;
           const rows = [
+            { k: "유형 구분", v: sp.kindLabel || ev.headerBadge },
             { k: "대상 리소스", v: ev.resDisplay },
             { k: "발동 규칙 · 원인", v: ev.causeLine },
             { k: "제안 · 처리 조치", v: ev.actionLine },
@@ -315,7 +317,7 @@
             ["출처 원장", ovHumanize.tableName(pt.raw.source_table || "audit_log")],
             ["기록 시각 (UTC)", pt.raw.recorded_at || ""],
           ];
-          if (pt.raw.seq != null) techPairs.push(["감사 원장 번호", `#${pt.raw.seq}`]);
+          if (pt.raw.seq != null) techPairs.push(["운영 이력 번호", `#${pt.raw.seq}`]);
           if (pt.raw.tier) techPairs.push(["처리 계층", String(pt.raw.tier).toUpperCase()]);
 
           const dlPanel = pt.raw.deep_link_panel || "audit";
@@ -329,7 +331,7 @@
                 ? "실행 추적 상세 열기 →"
                 : dlPanel === "ontology"
                   ? "온톨로지 리소스 열기 →"
-                  : "감사 원장 기록 열기 →";
+                  : "운영 이력 기록 열기 →";
 
           setDrawerAttrs(proxy, {
             title: ev.title,

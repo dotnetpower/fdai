@@ -7,6 +7,9 @@
         renderModelsUnmeasured(res.data?.reason || "모델 카탈로그 미연결");
         return res.data;
       }
+      if (typeof res.data.db_writes_allowed === "boolean") {
+        syncReadonlyPills(res.data.db_writes_allowed);
+      }
       const d = res.data.data;
       const badge = document.getElementById("slModelsStatusBadge");
       const regionTxt = d.region ? String(d.region) : "미측정";
@@ -204,6 +207,9 @@
       if (!isMeasuredResp(res) || !res.data.data) {
         renderRuntimeUnmeasured(res.data?.reason || "정책 저장소 미연결");
         return res.data;
+      }
+      if (typeof res.data.db_writes_allowed === "boolean") {
+        syncReadonlyPills(res.data.db_writes_allowed);
       }
       const d = res.data.data;
       const badge = document.getElementById("slRuntimeRevBadge");
@@ -843,17 +849,20 @@
         }
       }
 
+      if (typeof res.data.db_writes_allowed === "boolean") {
+        syncReadonlyPills(res.data.db_writes_allowed);
+      }
       const prefs = d.preferences?.values;
       if (!isFormPanelDirty("settings-integrations")) {
-        if (prefs?.email_mode) {
-          document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {
-            const on = r.value === prefs.email_mode;
-            r.checked = on;
-            r.setAttribute("data-initial-checked", String(on));
-          });
-          syncCustomEmailVisibility();
-        }
         setControlInitial(document.getElementById("slCustomEmailInput"), prefs?.custom_email || "");
+        const resolvedEmailMode = prefs?.email_mode === "custom" ? "custom" : "login";
+        document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {
+          const on = r.value === resolvedEmailMode;
+          r.checked = on;
+          r.setAttribute("data-initial-checked", String(on));
+          r.closest(".sl-radio-card")?.classList.toggle("is-selected", on);
+        });
+        syncCustomEmailVisibility();
         const rawPrefOcr = String(prefs?.ocr_provider || "").trim().toLowerCase();
         const rawEffOcr = String(ocr?.effective_provider || "").trim().toLowerCase();
         const effectiveOcr = (rawPrefOcr === "azure_doc_intel" || rawPrefOcr === "azure_document_intelligence")

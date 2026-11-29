@@ -16,13 +16,16 @@
                 <div class="settings-nav-sep" aria-hidden="true"></div>
                 <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
               </nav>
-              <div class="settings-body sl-body-wide" data-sl-form-panel="settings-models" data-sl-form-label="AI 모델 설정">
+              <div class="settings-body sl-body-wide" data-sl-form-panel="settings-models" data-sl-form-label="AI 모델 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">AI 모델 · 라우팅 및 바인딩 정책</h3>
                     <p class="card-desc">규칙 우선 처리(T0) · 경량 요약(T1) · 심층 추론(T2) 단계별 AI 모델과 교차 검증 정책을 관리합니다.</p>
                   </div>
-                  <span class="cs-status-inline tone-live" id="slModelsStatusBadge"><span class="cs-dot"></span>관리 ID 인증 · 비밀키 노출 없음</span>
+                  <div class="toolbar-inline">
+                    <span class="sl-scope-meta" id="slModelsAutoSaveState" data-sl-autosave-status aria-live="polite">변경 시 자동 저장</span>
+                    <span class="cs-status-inline tone-live" id="slModelsStatusBadge"><span class="cs-dot"></span>관리 ID 인증 · 비밀키 노출 없음</span>
+                  </div>
                 </div>
                 <div class="settings-group">
                   <div class="insp-title">단계별 AI 라우팅 및 교차 검증 보호 규칙</div>

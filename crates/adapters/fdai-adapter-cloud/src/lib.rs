@@ -28,18 +28,92 @@ pub struct AzureOpenAiConfig {
 }
 
 impl AzureOpenAiConfig {
-    /// Fail-Closed: requires BOTH `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT_NAME` (zero hardcoded model fallback).
+    /// Fail-Closed: requires BOTH an endpoint and a deployment name from env or
+    /// `LLM_RESOLVED_MODELS_PATH` / `resolved-models-local.json` (zero hardcoded model fallback).
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        let endpoint = std::env::var("AZURE_OPENAI_ENDPOINT").ok()?.trim().to_string();
-        let deployment = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME").ok()?.trim().to_string();
-        if endpoint.is_empty() || deployment.is_empty() {
-            return None;
-        }
-        let api_version = std::env::var("AZURE_OPENAI_API_VERSION")
+        let env_endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let env_deployment = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let env_api_version = std::env::var("AZURE_OPENAI_API_VERSION")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if let (Some(endpoint), Some(deployment)) = (env_endpoint.clone(), env_deployment) {
+            return Some(Self {
+                endpoint: endpoint.trim_end_matches('/').to_string(),
+                deployment,
+                api_version: env_api_version.unwrap_or_else(|| String::from("2024-10-21")),
+                token_endpoint_override: std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok(),
+            });
+        }
+
+        // Secondary discovery: resolved-models manifest (never hardcodes a model name).
+        // Only activate when explicitly pointed to by `LLM_RESOLVED_MODELS_PATH` or `FDAI_LLM_ENDPOINT`.
+        let manifest_path = std::env::var("LLM_RESOLVED_MODELS_PATH")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let has_fdai_ep = std::env::var("FDAI_LLM_ENDPOINT")
+                    .ok()
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_fdai_ep && env_endpoint.is_none() {
+                    return None;
+                }
+                for cand in ["resolved-models-local.json", "resolved-models.json"] {
+                    if std::path::Path::new(cand).is_file() {
+                        return Some(cand.to_string());
+                    }
+                }
+                None
+            })?;
+
+        let raw = std::fs::read_to_string(&manifest_path).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let narrator = parsed
+            .get("narrator")
+            .filter(|v| v.is_object())
+            .or_else(|| parsed.pointer("/narrator_candidates/0"))?;
+
+        let deployment = narrator
+            .get("deployment")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?
+            .to_string();
+        let endpoint = env_endpoint
+            .or_else(|| {
+                narrator
+                    .get("endpoint")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            })
+            .or_else(|| {
+                std::env::var("FDAI_LLM_ENDPOINT")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })?;
+        let api_version = env_api_version
+            .or_else(|| {
+                narrator
+                    .get("api_version")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            })
             .unwrap_or_else(|| String::from("2024-10-21"));
+
         Some(Self {
             endpoint: endpoint.trim_end_matches('/').to_string(),
             deployment,
@@ -109,6 +183,20 @@ impl KeylessAzureAdapter {
         cfg: &AzureOpenAiConfig,
         user_prompt: &str,
     ) -> Result<Vec<String>, String> {
+        self.stream_chat_completions_with_system(
+            cfg,
+            "You are the operational intelligence assistant. Respond concisely and factually.",
+            user_prompt,
+        )
+        .await
+    }
+
+    pub async fn stream_chat_completions_with_system(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        user_prompt: &str,
+    ) -> Result<Vec<String>, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
         let ep_safe = ep.starts_with("https://")
             || ep.starts_with("http://127.0.0.1")
@@ -126,14 +214,29 @@ impl KeylessAzureAdapter {
             "{ep}/openai/deployments/{}/chat/completions?api-version={}",
             cfg.deployment, cfg.api_version
         );
-        let payload = serde_json::json!({
-            "messages": [
-                {"role": "system", "content": "You are the operational intelligence assistant. Respond concisely and factually."},
-                {"role": "user", "content": user_prompt}
-            ],
-            "stream": true,
-            "temperature": 0.2
-        });
+        let dep_lc = cfg.deployment.to_ascii_lowercase();
+        let omit_temp = dep_lc.contains("gpt-5")
+            || dep_lc.contains("o1")
+            || dep_lc.contains("o3")
+            || dep_lc.contains("o4");
+        let payload = if omit_temp {
+            serde_json::json!({
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                "stream": true
+            })
+        } else {
+            serde_json::json!({
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                "stream": true,
+                "temperature": 0.2
+            })
+        };
         let https = HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_or_http()
@@ -151,15 +254,17 @@ impl KeylessAzureAdapter {
             .await
             .map_err(|_| String::from("Azure OpenAI request timed out"))?
             .map_err(|e| format!("Azure OpenAI HTTP error: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("Azure OpenAI returned HTTP {}", resp.status().as_u16()));
-        }
+        let status = resp.status();
         let body = Limited::new(resp.into_body(), MAX_HTTP_RESPONSE_BYTES)
             .collect()
             .await
             .map_err(|_| String::from("Azure OpenAI response body exceeded 4 MiB cap"))?
             .to_bytes();
         let text = String::from_utf8_lossy(&body);
+        if !status.is_success() {
+            let preview: String = text.chars().take(220).collect();
+            return Err(format!("Azure OpenAI returned HTTP {}: {preview}", status.as_u16()));
+        }
         let mut chunks = Vec::new();
         for line in text.lines() {
             let trimmed = line.trim();

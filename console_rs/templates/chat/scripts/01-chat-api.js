@@ -344,7 +344,201 @@
     const transcriptEl = document.getElementById("cdTranscript");
     const welcomeHeroEl = document.getElementById("cdWelcomeHero");
     const turnsContainerEl = document.getElementById("cdTurnsContainer");
-    const annotateTurnButtons = () => turnsContainerEl?.querySelectorAll("button").forEach(annotateChatButton);
+    function parseSortableCellValue(raw) {
+      const text = String(raw || "").trim();
+      const cleaned = text.replace(/,/g, "");
+      const numMatch = cleaned.match(/^[-+]?\d+(?:\.\d+)?/);
+      if (numMatch && cleaned.length <= numMatch[0].length + 4) {
+        const parsed = Number(numMatch[0]);
+        if (Number.isFinite(parsed)) return { numeric: true, num: parsed, text };
+      }
+      return { numeric: false, num: 0, text };
+    }
+
+    function extractTableRows(table) {
+      const headers = Array.from(table.querySelectorAll("thead th")).map((th) => {
+        const lbl = th.querySelector(".cd-th-sort-label");
+        return (lbl ? lbl.textContent : th.textContent || "").trim();
+      });
+      const rows = Array.from(table.querySelectorAll("tbody tr")).map((tr) =>
+        Array.from(tr.querySelectorAll("td")).map((td) => (td.textContent || "").replace(/\s+/g, " ").trim()),
+      );
+      return { headers, rows };
+    }
+
+    function tableToMarkdown(table) {
+      const { headers, rows } = extractTableRows(table);
+      if (!headers.length) return "";
+      const escCell = (v) => String(v || "").replace(/\|/g, "\\|");
+      const lines = [
+        "| " + headers.map(escCell).join(" | ") + " |",
+        "| " + headers.map(() => "---").join(" | ") + " |",
+      ];
+      rows.forEach((r) => lines.push("| " + r.map(escCell).join(" | ") + " |"));
+      return lines.join("\n");
+    }
+
+    function tableToCsv(table) {
+      const { headers, rows } = extractTableRows(table);
+      const escCsv = (v) => {
+        const s = String(v || "");
+        return /[",\n\r]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+      };
+      return [headers, ...rows].map((r) => r.map(escCsv).join(",")).join("\r\n");
+    }
+
+    function downloadTextFile(filename, content, mimeType) {
+      try {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return true;
+      } catch (err) {
+        console.warn("Download failed:", err);
+        return false;
+      }
+    }
+
+    function downloadChatTraceReceipt() {
+      const traj = Array.isArray(state.lastTrajectory) ? state.lastTrajectory : [];
+      const cites = Array.isArray(state.lastEvidence?.citations) ? state.lastEvidence.citations : [];
+      if (!traj.length && !cites.length) {
+        showMicroToast("저장할 추적 기록이 아직 없습니다");
+        return;
+      }
+      const receipt = {
+        schema: "fdai.chat.trace_receipt.v1",
+        exported_at: new Date().toISOString(),
+        session_id: state.activeSessionId || "active",
+        selected_scope: state.selectedNode || "active-scope",
+        read_only_boundary: true,
+        trajectory: traj,
+        citations: cites,
+      };
+      const safeId = String(state.activeSessionId || "session").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+      if (downloadTextFile("fdai-chat-trace-" + safeId + ".json", JSON.stringify(receipt, null, 2), "application/json;charset=utf-8")) {
+        showMicroToast("추적 영수증 JSON을 저장했습니다");
+      }
+    }
+
+    function enhanceMarkdownTables(container) {
+      if (!container) return;
+      container.querySelectorAll(".chat-md-table-wrap").forEach((wrap) => {
+        if (wrap.dataset.cdTableReady === "1") return;
+        const table = wrap.querySelector("table.chat-md-table");
+        const thead = table?.querySelector("thead");
+        const tbody = table?.querySelector("tbody");
+        if (!table || !thead || !tbody) return;
+        const ths = Array.from(thead.querySelectorAll("th"));
+        if (!ths.length) return;
+        wrap.dataset.cdTableReady = "1";
+
+        const rowCount = tbody.querySelectorAll("tr").length;
+        const toolbar = el("div", "cd-table-tools");
+        toolbar.appendChild(el("span", "cd-table-count", rowCount + "행 · 헤더 클릭 정렬"));
+        const actions = el("div", "cd-table-actions");
+
+        const copyMdBtn = el("button", "cd-table-tool-btn", "표 복사");
+        copyMdBtn.type = "button";
+        copyMdBtn.setAttribute("data-ut-title", "표 마크다운 복사");
+        copyMdBtn.setAttribute("data-ut-body", "표 내용을 마크다운 형식으로 클립보드에 복사합니다.");
+        copyMdBtn.addEventListener("click", async () => {
+          const md = tableToMarkdown(table);
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(md).catch(() => {});
+            showMicroToast("표를 마크다운으로 복사했습니다");
+          }
+        });
+        actions.appendChild(copyMdBtn);
+
+        const csvBtn = el("button", "cd-table-tool-btn", "CSV");
+        csvBtn.type = "button";
+        csvBtn.setAttribute("data-ut-title", "CSV 다운로드");
+        csvBtn.setAttribute("data-ut-body", "표 데이터를 CSV 파일로 다운로드합니다.");
+        csvBtn.addEventListener("click", () => {
+          if (downloadTextFile("fdai-chat-table-" + Date.now() + ".csv", "\uFEFF" + tableToCsv(table), "text/csv;charset=utf-8")) {
+            showMicroToast("표 데이터를 CSV로 저장했습니다");
+          }
+        });
+        actions.appendChild(csvBtn);
+        toolbar.appendChild(actions);
+        wrap.insertBefore(toolbar, table);
+
+        ths.forEach((th, colIdx) => {
+          const origText = (th.textContent || "").trim();
+          th.setAttribute("aria-sort", "none");
+          const sortBtn = el("button", "cd-th-sort-btn");
+          sortBtn.type = "button";
+          sortBtn.appendChild(el("span", "cd-th-sort-label", origText));
+          const arrow = el("span", "cd-th-sort-icon", "↕");
+          arrow.setAttribute("aria-hidden", "true");
+          sortBtn.appendChild(arrow);
+          sortBtn.addEventListener("click", () => {
+            const prev = th.getAttribute("aria-sort");
+            const nextDir = prev === "ascending" ? "descending" : "ascending";
+            ths.forEach((other) => {
+              other.setAttribute("aria-sort", other === th ? nextDir : "none");
+              const ic = other.querySelector(".cd-th-sort-icon");
+              if (ic) ic.textContent = other === th ? (nextDir === "ascending" ? "↑" : "↓") : "↕";
+            });
+            const rows = Array.from(tbody.querySelectorAll("tr"));
+            rows.sort((ra, rb) => {
+              const va = parseSortableCellValue(ra.children[colIdx]?.textContent || "");
+              const vb = parseSortableCellValue(rb.children[colIdx]?.textContent || "");
+              const cmp = va.numeric && vb.numeric
+                ? va.num - vb.num
+                : va.text.localeCompare(vb.text, "ko", { numeric: true, sensitivity: "base" });
+              return nextDir === "ascending" ? cmp : -cmp;
+            });
+            const frag = document.createDocumentFragment();
+            rows.forEach((r) => frag.appendChild(r));
+            tbody.replaceChildren(frag);
+          });
+          th.replaceChildren(sortBtn);
+        });
+      });
+    }
+
+    function enhanceAnalysisAndTraceUi(container) {
+      if (!container) return;
+      container.querySelectorAll(".ed-refs").forEach((refsEl) => {
+        if (refsEl.dataset.cdSafePill === "1") return;
+        const toggle = refsEl.querySelector(".ed-refs-toggle");
+        if (!toggle) return;
+        refsEl.dataset.cdSafePill = "1";
+        const pill = el("span", "cd-refs-safe-pill", "읽기 전용 · Safe");
+        const tally = toggle.querySelector(".ed-refs-tally");
+        if (tally) toggle.insertBefore(pill, tally);
+        else toggle.appendChild(pill);
+      });
+      container.querySelectorAll(".sse-turn-foot").forEach((footEl) => {
+        const bar = footEl.querySelector(".sse-turn-actions, .ed-actions")
+          || (footEl.firstElementChild && footEl.firstElementChild.querySelector("button") ? footEl.firstElementChild : null);
+        if (!bar || bar.dataset.cdTraceBtn === "1") return;
+        bar.dataset.cdTraceBtn = "1";
+        const btn = el("button", "cd-trace-export-btn", "추적 JSON");
+        btn.type = "button";
+        btn.setAttribute("data-ut-title", "추적 영수증 다운로드");
+        btn.setAttribute("data-ut-body", "이 턴의 IQL·SQL 쿼리와 출처 영수증을 JSON으로 내려받습니다.");
+        btn.addEventListener("click", downloadChatTraceReceipt);
+        bar.appendChild(btn);
+      });
+    }
+
+    const downloadTraceBtnEl = document.getElementById("cdDownloadTraceBtn");
+    downloadTraceBtnEl?.addEventListener("click", downloadChatTraceReceipt);
+
+    const annotateTurnButtons = () => {
+      enhanceMarkdownTables(turnsContainerEl);
+      enhanceAnalysisAndTraceUi(turnsContainerEl);
+      turnsContainerEl?.querySelectorAll("button").forEach(annotateChatButton);
+    };
     ["pointerover", "focusin"].forEach((eventName) => turnsContainerEl?.addEventListener(eventName, (ev) => {
       const button = ev.target instanceof Element ? ev.target.closest("button") : null;
       if (button) annotateChatButton(button);

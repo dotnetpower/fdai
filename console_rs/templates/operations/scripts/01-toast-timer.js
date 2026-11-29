@@ -212,6 +212,7 @@
       const k = String(actionKind || "").trim().toLowerCase();
       const map = {
         "measurement.control_loop.v1": { badge: "제어 루프 관측", verb: "제어 루프 관측 완료", tone: "live" },
+        "control_loop.t0_evaluate": { badge: "T0 정책 평가", verb: "OPA/Rego 결정론 정책 평가", tone: "sre" },
         "control_loop.t1_evaluate": { badge: "T1 유사 사례 평가", verb: "유사 장애 이력 비교", tone: "live" },
         "control_loop.abstain": { badge: "자동 조치 보류", verb: "안전 기준상 자동 조치 보류", tone: "neutral" },
         "control_loop.compliant": { badge: "정책 준수 확인", verb: "운영 정책 기준 충족 확인", tone: "live" },
@@ -670,6 +671,8 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 이벤트";
       const low = s.toLowerCase();
+      if (low === "provision.aks-outbound-observer") return "비공개 AKS 관측 커넥터 배포";
+      if (low.includes("assign") && low.includes("identity")) return "관리 ID 자동 할당";
       if (low.startsWith("remediate.") && window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
         const rem = window.fdaiV4Humanize.remediationAction(s);
         if (rem && rem !== s) return rem;
@@ -860,6 +863,10 @@
       const exact = {
         "Elevated container restart rate on monitored workload": "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지",
         "Configuration baseline drift reconciled after inventory sync": "인벤토리 동기화 후 설정 기준선 이탈 자동 정합화 완료",
+        "Configuration drift verified and reconciled in shadow mode.": "모의 실행 모드에서 설정 기준선 이탈을 검증하고 정상화했습니다.",
+        "change safety": "변경 안전",
+        "change-safety": "변경 안전",
+        "change_safety": "변경 안전",
       };
       if (exact[s]) return exact[s];
       if (/^Container restart threshold exceeded on\s+/i.test(s)) {
@@ -950,6 +957,8 @@
         if (mapped && mapped !== stripped && mapped !== stripped.replace(/[._-]+/g, " ")) return mapped;
       }
       const low = s.toLowerCase();
+      if (low.includes("aks-outbound-connector") || low.includes("private-cluster-observer")) return "비공개 AKS 클러스터 관측 커넥터 기준";
+      if (low.includes("managed-identity.assigned")) return "가상 머신 관리 ID 할당 기준";
       if (low.includes("environment-tag.required")) return "필수 environment 태그 기준";
       if (low.includes("container-restart-burst") || low.includes("container_restart")) return "컨테이너 반복 재시작 급증 기준";
       if (low.includes("postgres-storage-threshold")) return "PostgreSQL 스토리지 임계치 기준";

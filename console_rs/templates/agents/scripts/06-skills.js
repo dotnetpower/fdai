@@ -1018,7 +1018,10 @@
           const el = document.querySelector(`#actSwimLanes [data-pick-step="${CSS.escape(actState.selectedStepId)}"]`)
             || document.querySelector(`#actTrajList [data-pick-traj="${CSS.escape(matchedTraj.id)}"]`);
           Sel.focus(el);
-          openDomainInspector("actPayloadInspector", el);
+          // Only open the floating step payload inspector when deep-linking directly to a specific step (cid::step)
+          if (targetStep && matchedStep) {
+            openDomainInspector("actPayloadInspector", el);
+          }
         }
         pendingDeepLinkNeedsFocus = false;
         return true;

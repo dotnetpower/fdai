@@ -27,6 +27,32 @@
       const fwDisplayTitle = (it) => (isEn ? (it.titleEn || it.title || it.id) : (it.titleKo || it.title || it.id));
       const fwDisplayDomain = (it) => (isEn ? (it.domainEn || it.domain || "General") : (it.domainKo || it.domain || "일반 기준"));
       const domSel = document.getElementById("govFwDomainFilter");
+      const tierSel = document.getElementById("govFwTierFilter");
+      const ivBtn = document.getElementById("govFwAgentInterviewBtn");
+      const isCsa = Boolean(fw.isCsaAssessment);
+      if (tierSel) tierSel.hidden = !isCsa;
+      if (ivBtn) {
+        ivBtn.hidden = !isCsa;
+        if (isCsa) {
+          const pendingCnt = fw.items.filter((it) => it.assessmentState === "interview_required" || it.assessmentState === "awaiting_evidence").length;
+          ivBtn.textContent = pendingCnt > 0 ? `에이전트 인터뷰 (${pendingCnt}건 미식별)` : "에이전트 인터뷰 재검토";
+          ivBtn.onclick = () => {
+            const pending = fw.items.filter((it) => it.assessmentState === "interview_required" || it.assessmentState === "awaiting_evidence").slice(0, 5);
+            const lines = pending.map((it, i) => `${i + 1}. [${it.id}] ${it.titleKo || it.title} (영역: ${it.domainKo || it.domain}, 담당: ${it.ownerSlot || "governance-owner"}, 선택지 ${(it.choices || []).length}개)`);
+            const prompt = [
+              `[아키텍처 평가 에이전트 인터뷰 요청 — ${fw.title}]`,
+              `현재 구독에서 자동 관측으로 확정되지 않은 미식별 문항에 대해 사용자 인터뷰를 진행해 주세요.`,
+              `원칙: 한 번에 1~2문항씩 쉬운 한국어로 질문하고, 사용자의 답변을 Microsoft 공식 선택지 코드로 구조화해 확인을 받은 뒤 요약해 주세요. 자동 측정되지 않은 값을 임의로 추정하거나 통과 처리하지 마세요.`,
+              ``,
+              `우선 인터뷰 대상 문항 (상위 ${pending.length}건):`,
+              ...lines
+            ].join("\n");
+            if (typeof window.fdaiOpenChatWithPrompt === "function") {
+              window.fdaiOpenChatWithPrompt(prompt);
+            }
+          };
+        }
+      }
       const domCacheKey = `${fwKey}:${isEn ? "en" : "ko"}`;
       if (domSel && domSel.getAttribute("data-fw-loaded") !== domCacheKey) {
         const domains = [...new Set(fw.items.map((it) => fwDisplayDomain(it)))];
@@ -34,15 +60,19 @@
         domSel.appendChild(mkEl("option", { value: "all" }, isEn ? "Domain: All" : "도메인: 전체"));
         domains.forEach((d) => domSel.appendChild(mkEl("option", { value: d }, d)));
         domSel.setAttribute("data-fw-loaded", domCacheKey);
+        if (tierSel) tierSel.value = "all";
       }
       const domVal = domSel?.value || "all";
+      const tierVal = (isCsa && tierSel) ? (tierSel.value || "all") : "all";
       const q = (document.getElementById("govFwSearch")?.value || "").trim().toLowerCase();
       {
         const fwChips = [];
         if (domVal !== "all") fwChips.push({ label: `도메인: ${domVal}`, onRemove: () => { if (domSel) domSel.value = "all"; renderFrameworkMatrix(fwKey); } });
+        if (tierVal !== "all") fwChips.push({ label: `방식/상태: ${tierVal}`, onRemove: () => { if (tierSel) tierSel.value = "all"; renderFrameworkMatrix(fwKey); } });
         if (q) fwChips.push({ label: `검색: ${q}`, onRemove: () => { const i = document.getElementById("govFwSearch"); if (i) i.value = ""; renderFrameworkMatrix(fwKey); } });
         renderActiveFilterBar("govFwActiveFilters", fwChips, () => {
           if (domSel) domSel.value = "all";
+          if (tierSel) tierSel.value = "all";
           const i = document.getElementById("govFwSearch"); if (i) i.value = "";
           renderFrameworkMatrix(fwKey);
         });
@@ -50,13 +80,19 @@
       const rows = fw.items.filter((it) => {
         const dLbl = fwDisplayDomain(it);
         if (domVal !== "all" && dLbl !== domVal) return false;
+        if (tierVal === "interview_required" && it.assessmentState !== "interview_required" && it.assessmentState !== "awaiting_evidence") return false;
+        if (tierVal === "operator_interviewed" && it.assessmentState !== "operator_interviewed") return false;
+        if (tierVal === "automated" && it.automationTier !== "automated") return false;
+        if (tierVal === "semi_automated" && it.automationTier !== "semi_automated") return false;
+        if (tierVal === "manual_evidence" && it.automationTier !== "manual_evidence") return false;
+        if (tierVal === "in_scope" && it.inScope === false) return false;
         if (q && !(it.id + " " + (it.titleKo || it.title || "") + " " + (it.titleEn || "") + " " + dLbl).toLowerCase().includes(q)) return false;
         return true;
       });
       set("govFwCount", fw.notMeasured ? "미측정" : `기준 ${rows.length}건`);
       if (!tbody) return;
-      if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${q}`) {
-        window.__govFwLastKey = `${domCacheKey}|${domVal}|${q}`;
+      if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${tierVal}|${q}`) {
+        window.__govFwLastKey = `${domCacheKey}|${domVal}|${tierVal}|${q}`;
         window.__govFwLimit = 15;
       }
       const fwLim = window.__govFwLimit || 15;
@@ -124,9 +160,28 @@
 
     function governanceRulesRailKey(rawKey) {
       const key = String(rawKey || "").trim().toLowerCase().replace(/^fw-/, "");
-      const aliases = { "azure-mcsb": "mcsb", "azure-caf": "caf", "azure-waf": "waf", "best-practice": "waf", best_practice: "waf", bestpractices: "waf", "azure-wara": "wara" };
+      const aliases = {
+        "azure-mcsb": "mcsb",
+        "azure-caf": "caf",
+        "azure-waf": "waf",
+        "best-practice": "waf",
+        best_practice: "waf",
+        bestpractices: "waf",
+        "azure-wara": "wara",
+        "azure-casa": "casa",
+        "alz": "alz-review",
+        "azure-alz-review": "alz-review",
+        "go-live": "golive",
+        "azure-waf-golive": "golive",
+        "mission_critical": "mission-critical",
+        "mc": "mission-critical",
+        "waf_maturity": "waf-maturity",
+        "maturity": "waf-maturity",
+        "finops-review": "finops",
+        "devops-capability": "devops"
+      };
       const canonical = aliases[key] || key;
-      return /^(mcsb|caf|waf|wara|msrc)$/.test(canonical) ? `fw-${canonical}` : canonical;
+      return /^(mcsb|caf|waf|wara|msrc|casa|alz-review|golive|mission-critical|waf-maturity|finops|devops)$/.test(canonical) ? `fw-${canonical}` : canonical;
     }
 
     function activateRulesRail(railKey) {
@@ -142,6 +197,7 @@
       const fwPane = document.getElementById("govFrameworkPane");
       const secPane = document.getElementById("govSecurityVulnPane");
       const advPane = document.getElementById("govAdvisorWafPane");
+      const wasNonRulesPane = Boolean(catPane?.hidden);
       const loadAdvisor = railChanged || Boolean(advPane?.hidden);
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
@@ -154,7 +210,7 @@
       if (advPane) advPane.hidden = !isAdv;
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
-        const urlPatch = { framework: isFw ? railKey.replace(/^fw-/, "") : ((isSec || isAdv) ? railKey : null) };
+        const urlPatch = { framework: isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? null : railKey) };
         if (!isAdv) Object.assign(urlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
         if (!isSec) Object.assign(urlPatch, { sec_q: null, sec_sev: null, sec_exp: null });
         window.FdaiUrlState.set(urlPatch);
@@ -175,7 +231,7 @@
       } else {
         const catSel = document.getElementById("govRuleCat");
         const srcSel = document.getElementById("govRuleSrc");
-        const resetSecurityCategory = catSel && catSel.value === "보안" && railKey === "rules-all";
+        const resetSecurityCategory = catSel && catSel.value === "보안" && railKey !== "rules-security" && railKey !== "rules-subscription-shield";
         const resetSubShieldSource = srcSel && srcSel.value === "Subscription Shield" && railKey !== "rules-subscription-shield";
         if (railKey === "rules-security") {
           if (catSel) catSel.value = "보안";
@@ -188,9 +244,10 @@
           if (resetSubShieldSource) srcSel.value = "all";
         }
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
-          && (railKey === "rules-security" || railKey === "rules-subscription-shield" || resetSecurityCategory || resetSubShieldSource || (RULES.length === 0 && !rulesInfLoading))) {
+          && (railChanged || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
             reset: true,
+            origin: railKey === "rules-active" ? "active" : (railKey === "rules-collected" ? "collected" : ""),
             category: (railKey === "rules-security" || railKey === "rules-subscription-shield") ? "security" : "",
             framework: railKey === "rules-subscription-shield" ? "subscription-shield" : ""
           });
@@ -222,7 +279,7 @@
       renderRulesTable();
       document.getElementById("govRuleSearch")?.focus();
     });
-    ["govFwDomainFilter", "govFwSearch"].forEach((id) => {
+    ["govFwDomainFilter", "govFwTierFilter", "govFwSearch"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         if (el.tagName === "INPUT") {
@@ -651,6 +708,9 @@
         const v = btn.getAttribute("data-graph-view-btn") || "instance";
         const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
         if (!panel) return;
+        if (typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.fdaiCloseFloatingDrawer(true);
+        }
         panel.setAttribute("data-active-graph-view", v);
         panel.querySelectorAll("[data-graph-view-btn]").forEach((b) => {
           const on = b === btn;
@@ -670,14 +730,19 @@
         });
         if (window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
           const tabAlias = v === "instance" ? "instances" : (v === "knowledge" ? "graph" : v);
-          window.FdaiUrlState.set({ tab: tabAlias }, { push: true });
+          const curItem = String(window.FdaiUrlState.get().item || "");
+          const urlPatch = { tab: tabAlias };
+          if ((v !== "lineage" && curItem.startsWith("lin:")) || (v !== "knowledge" && curItem.startsWith("kg:"))) {
+            urlPatch.item = null;
+          }
+          window.FdaiUrlState.set(urlPatch, { push: true });
         }
         const foot = panel.querySelector(".graph-canvas-foot span");
         if (foot) {
           const labelMap = {
             instance: "인스턴스 관계 그래프 활성 · PostgreSQL 실DB 관측 리소스 기준",
             knowledge: "온톨로지 지식 그래프 활성 · 대상 유형 / 관계 유형 탐색",
-            lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 감사 원장",
+            lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 운영 이력",
             schema: "1-Hop 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
             semantic: "시맨틱 맵 활성 · 4계층(비즈니스·인프라·계통·정책/감사) 실DB 개념 분포"
           };
@@ -694,7 +759,53 @@
         if (isGovernanceLiveMode() && typeof ensureOntologyTabHydrated === "function") {
           ensureOntologyTabHydrated(v);
         }
+        if (typeof syncOntoRailToggle === "function") {
+          syncOntoRailToggle(v);
+        }
       });
+    });
+
+    function syncOntoRailToggle(viewKey) {
+      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+      const btn = document.getElementById("ontoRailToggleBtn");
+      if (!panel || !btn) return;
+      const v = viewKey || panel.getAttribute("data-active-graph-view") || "instance";
+      const hasRail = v === "instance" || v === "lineage";
+      btn.hidden = !hasRail;
+      if (!hasRail) return;
+      const host = v === "lineage"
+        ? panel.querySelector(".lin-workbench")
+        : panel.querySelector("[data-onto-grid]");
+      const collapsed = host?.getAttribute("data-rail-collapsed") === "true";
+      btn.setAttribute("aria-expanded", String(!collapsed));
+      btn.textContent = collapsed ? "탐색기" : "탐색기 접기";
+    }
+    document.getElementById("ontoRailToggleBtn")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
+      if (!panel) return;
+      const v = panel.getAttribute("data-active-graph-view") || "instance";
+      const host = v === "lineage"
+        ? panel.querySelector(".lin-workbench")
+        : panel.querySelector("[data-onto-grid]");
+      if (!host) return;
+      const nextCollapsed = host.getAttribute("data-rail-collapsed") !== "true";
+      host.setAttribute("data-rail-collapsed", nextCollapsed ? "true" : "false");
+      syncOntoRailToggle(v);
+      if (v === "lineage" && typeof scheduleLineageRender === "function") {
+        window.requestAnimationFrame(() => scheduleLineageRender());
+      }
+    });
+    syncOntoRailToggle("instance");
+    // Clicking any empty canvas area in Ontology Studio immediately dismisses the floating right sidebar (unless explicitly pin-docked).
+    document.querySelector('.panel-view[data-panel-id="ontology"]')?.addEventListener("click", (ev) => {
+      if (!(ev.target instanceof Element)) return;
+      const inCanvas = ev.target.closest(".onto-inst-canvas-frame, #fdaiOntologyKgViewport, [data-graph-view-pane='schema']");
+      if (!inCanvas) return;
+      if (ev.target.closest("g.graph-node, .svg-edge-group, button, a, input, select, textarea, details, summary, .cs-canvas-hud, .cs-canvas-popover, .onto-inst-overlay-top, #ontoSchemaControlBar, .cs-zoom-badge")) return;
+      if (typeof window.fdaiCloseFloatingDrawer === "function" && !document.body.classList.contains("has-docked-inspector")) {
+        window.fdaiCloseFloatingDrawer(true);
+      }
     });
 
     function switchArchViewMode(v, syncUrl) {
@@ -866,7 +977,7 @@
         n2: "고위험(A3) 판정",
         n3: "침묵 시 자동 거부",
         n4: "Shadow 잠금",
-        yaml: `name: draft-pg-pool-advisory\nmode: shadow # 모의 검증(Shadow) 잠금 — 자동화 적용 심사 통과 전 실제 변경 차단\ntrigger: pg_pool_utilization >= 90% for 5m\nguard: Forseti.evaluate_policy(risk_class=A3, max_policy_escapes=0)\napproval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=15m)\naction: Thor.execute_isolated(action_type=pg.adjust_pool_size, rollback_sec=18)\nverify: Vidar.verify_independent_metrics + Saga.seal_audit`
+        yaml: `name: draft-pg-pool-advisory\nmode: shadow # 모의 검증(Shadow) 잠금: 자동화 적용 심사 통과 전 실제 변경 차단\ntrigger: pg_pool_utilization >= 90% for 5m\nguard: Forseti.evaluate_policy(risk_class=A3, max_policy_escapes=0)\napproval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=15m)\naction: Thor.execute_isolated(action_type=pg.adjust_pool_size, rollback_sec=18)\nverify: Vidar.verify_independent_metrics + Saga.seal_audit`
       },
       "aks-scale": {
         name: "draft-aks-predictive-scale.yaml",
@@ -915,7 +1026,7 @@
       const wfTitleKo = String(tpl.displayTitle || hWorkflowName(wfName));
       const n1 = String(tpl.n1 || "Heimdall 트리거");
       const n2 = String(tpl.n2 || "Forseti 정책 가드");
-      const n3 = String(tpl.n3 || "Var 사람 승인 필수");
+      const n3 = String(tpl.n3 || "Var 담당자 승인 필수");
       const n4 = String(tpl.n4 || "Shadow 잠금");
       const yamlBody = String(tpl.yaml || `name: ${wfName}\nmode: shadow`);
       set("wfActiveName", wfTitleKo);
@@ -947,10 +1058,10 @@
             tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `실DB 워크플로 단계 (${stepsList.length}단계)`));
             const stages = [
               { label: `1. 트리거 (${n1})`, type: "Trigger Node", status: `mode=${wfMode}`, lineage: "Heimdall 관측 입력", note: `실DB 정의 ${wfName}의 진입 조건입니다.`, dot: "var(--sig-live)" },
-              { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 반경 검증", lineage: "Rego 정책 + 영향 반경 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 사람 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
-              { label: `3. Var 승인 관문`, type: "사람 승인 관문", status: "명시적 승인 필수", lineage: "승인자 ≠ 실행자 분리", note: "운영자의 명시적 승인 없이는 4단계 실행으로 진행하지 않습니다.", dot: "var(--sig-human)" },
+              { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 반경 검증", lineage: "Rego 정책 + 영향 반경 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 담당자 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
+              { label: `3. Var 승인 관문`, type: "담당자 승인 관문", status: "명시적 승인 필수", lineage: "승인자 ≠ 실행자 분리", note: "운영자의 명시적 승인 없이는 4단계 실행으로 진행하지 않습니다.", dot: "var(--sig-human)" },
               { label: `4. 실행 (${n4})`, type: "Action Node", status: wfMode, lineage: stepsList.join(" → ") || "Shadow 잠금", note: "자동화 적용 심사 통과 전까지 Shadow 모드로 잠금 유지됩니다.", dot: "var(--sig-auto)" },
-              { label: "5. Vidar · Saga 검증", type: "Verification + Audit", status: "독립 관측 · 감사 봉인", lineage: "실행 후 독립 지표 확인", note: "API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 감사 원장에 기록합니다.", dot: "var(--sig-live)" }
+              { label: "5. Vidar · Saga 검증", type: "Verification + Audit", status: "독립 관측 · 감사 봉인", lineage: "실행 후 독립 지표 확인", note: "API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 운영 이력에 기록합니다.", dot: "var(--sig-live)" }
             ];
             stages.forEach((st, sIdx) => {
               const b = mkEl("button", {
@@ -973,7 +1084,7 @@
           setF("[data-ginsp-type]", `자동화 워크플로 · ${hMode(tpl.origin || "upstream")}`);
           setF("[data-ginsp-status]", `${hMode(wfMode)} · ${stepsList.length}단계`);
           setF("[data-ginsp-lineage]", stepsList.map((s) => hAction(s)).join(" → ") || "관찰 전용 (Shadow)");
-          setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 미승격 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 사람 승인 없이는 실행되지 않습니다.");
+          setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 미승격 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 담당자 승인 없이는 실행되지 않습니다.");
           const wfNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
           renderInspectorTechDetails(wfNoteCard, [
             ["워크플로 파일", wfName],
@@ -1151,7 +1262,7 @@
         extract: "OCR 처리 중 (19청크 추출)",
         onto: ["kv-prod-kr", "prod-aks-02"],
         chunks: [
-          { loc: "p.2 · 야간 교대 인수인계 항목", text: "미해결 고위험(A3) 승인 요청(HIL-8841), 만료된 Key Vault 임시 예외 2건, Shadow 모의 검증 중인 비용 규칙 상태를 교대 담당자에게 전달한다." }
+          { loc: "p.2 · 야간 교대 인수인계 항목", text: "미해결 고위험(A3) 승인 요청 #8841, 만료된 Key Vault 임시 예외 2건, Shadow 모의 검증 중인 비용 규칙 상태를 교대 담당자에게 전달한다." }
         ]
       }
     ];

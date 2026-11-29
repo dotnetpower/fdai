@@ -804,7 +804,7 @@ async fn api_settings_summary(State(state): State<AppState>, headers: HeaderMap)
                 }
                 let enriched = enrich_json_value(&mut resp, &pg_sum);
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
                     if enriched {
                         obj.insert("source".to_string(), json!("operator-service+postgres"));
                     }
@@ -828,7 +828,7 @@ async fn api_settings_summary(State(state): State<AppState>, headers: HeaderMap)
                 "measurement_state".to_string(),
                 json!(if is_pg_measured { "measured" } else { "not-measured" }),
             );
-            obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+            obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
         }
         return settings_json_response(StatusCode::OK, pg_sum);
     }
@@ -866,6 +866,38 @@ async fn api_settings_general_get(State(state): State<AppState>, headers: Header
             if state.db.is_configured() {
                 if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
                     db_enriched = enrich_json_value(&mut payload, &db_data);
+                    // User-persisted console preferences (`settings:general:v1`) take precedence
+                    // over upstream default values so saved settings survive reloads.
+                    if db_data
+                        .get("persisted_in_kv")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        if let (Some(p_obj), Some(d_obj)) =
+                            (payload.as_object_mut(), db_data.as_object())
+                        {
+                            for key in [
+                                "locale",
+                                "answer_detail",
+                                "answer_format",
+                                "timezone",
+                                "briefing_hour",
+                                "opening_briefing",
+                                "share_with_learner",
+                                "browser_preferences",
+                                "persisted_in_kv",
+                                "has_persisted_preference",
+                                "updated_at",
+                            ] {
+                                if let Some(v) = d_obj.get(key) {
+                                    if !v.is_null() {
+                                        p_obj.insert(key.to_string(), v.clone());
+                                        db_enriched = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let mut resp = json!({
@@ -880,7 +912,7 @@ async fn api_settings_general_get(State(state): State<AppState>, headers: Header
             });
             if state.db.is_configured() {
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
                 }
             }
             return settings_json_response(StatusCode::OK, resp);
@@ -899,7 +931,7 @@ async fn api_settings_general_get(State(state): State<AppState>, headers: Header
                     "measurement_state": "measured",
                     "scopes": scopes,
                     "validation_rules": validation_rules,
-                    "db_writes_allowed": state.db.mutations_allowed(),
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
             );
@@ -1055,7 +1087,7 @@ async fn api_settings_general_patch(
         );
     }
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-general-patch");
         match state
             .db
@@ -1215,18 +1247,24 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
                 (false, true) => "operator-service+local-models",
                 (false, false) => "operator-service",
             };
-            return settings_json_response(
-                StatusCode::OK,
-                json!({
-                    "source": source,
-                    "domain": "settings",
-                    "panel": "settings-models",
-                    "measurement_status": "measured",
-                    "measurement_state": "measured",
-                    "invariants": invariants,
-                    "data": payload
-                }),
-            );
+            let mut resp = json!({
+                "source": source,
+                "domain": "settings",
+                "panel": "settings-models",
+                "measurement_status": "measured",
+                "measurement_state": "measured",
+                "invariants": invariants,
+                "data": payload
+            });
+            if state.db.is_configured() {
+                if let Some(obj) = resp.as_object_mut() {
+                    obj.insert(
+                        "db_writes_allowed".to_string(),
+                        json!(state.db.settings_mutations_allowed()),
+                    );
+                }
+            }
+            return settings_json_response(StatusCode::OK, resp);
         }
     }
 
@@ -1248,6 +1286,7 @@ async fn api_settings_models(State(state): State<AppState>, headers: HeaderMap) 
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "invariants": invariants,
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
             );
@@ -1344,7 +1383,7 @@ async fn api_settings_models_patch(
     }
 
     let payload = Value::Object(changes);
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-prefs");
         match state
             .db
@@ -1445,7 +1484,7 @@ async fn api_settings_models_validate_t2(
         "execution_authority": false
     });
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-t2-draft");
         match state
             .db
@@ -1514,6 +1553,33 @@ async fn api_settings_runtime_get(State(state): State<AppState>, headers: Header
             if state.db.is_configured() {
                 if let Some(db_data) = repos::settings::fetch_settings_runtime(&state.db).await {
                     db_enriched = enrich_json_value(&mut payload, &db_data);
+                    if db_data
+                        .get("has_persisted_runtime_settings")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        if let (Some(p_obj), Some(d_obj)) =
+                            (payload.as_object_mut(), db_data.as_object())
+                        {
+                            for key in [
+                                "revision",
+                                "autonomy_profile",
+                                "approval_expiry_min",
+                                "turn_budget_sec",
+                                "batch_concurrency",
+                                "availability_policy",
+                                "has_persisted_runtime_settings",
+                                "updated_at",
+                            ] {
+                                if let Some(v) = d_obj.get(key) {
+                                    if !v.is_null() {
+                                        p_obj.insert(key.to_string(), v.clone());
+                                        db_enriched = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let mut resp = json!({
@@ -1527,7 +1593,7 @@ async fn api_settings_runtime_get(State(state): State<AppState>, headers: Header
             });
             if state.db.is_configured() {
                 if let Some(obj) = resp.as_object_mut() {
-                    obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                    obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
                 }
             }
             return settings_json_response(StatusCode::OK, resp);
@@ -1545,7 +1611,7 @@ async fn api_settings_runtime_get(State(state): State<AppState>, headers: Header
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "locked_invariants": locked_invariants,
-                    "db_writes_allowed": state.db.mutations_allowed(),
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
             );
@@ -1732,7 +1798,7 @@ async fn api_settings_runtime_patch(
         );
     }
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-runtime-patch");
         match state
             .db
@@ -1896,7 +1962,7 @@ async fn api_settings_iam_azure_groups_get(State(state): State<AppState>) -> Res
             "panel": "settings-iam",
             "measurement_status": "measured",
             "measurement_state": "measured",
-            "db_writes_allowed": state.db.mutations_allowed(),
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
             "azure_iam_groups": payload
         }),
     )
@@ -1984,7 +2050,7 @@ async fn api_settings_iam_azure_groups_patch(
     });
     let tfvars_preview = render_azure_iam_tfvars_preview(&draft);
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-iam-azure-groups");
         match state
             .db
@@ -2081,7 +2147,7 @@ async fn api_settings_iam(State(state): State<AppState>, headers: HeaderMap) -> 
         });
         if state.db.is_configured() {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
             }
         }
         return settings_json_response(StatusCode::OK, resp);
@@ -2099,7 +2165,7 @@ async fn api_settings_iam(State(state): State<AppState>, headers: HeaderMap) -> 
                     "measurement_state": "measured",
                     "invariants": invariants,
                     "azure_iam_groups": azure_iam_groups,
-                    "db_writes_allowed": state.db.mutations_allowed(),
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
             );
@@ -2292,7 +2358,7 @@ async fn api_settings_iam_decision(
         );
     }
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(req_id);
         let kv_key = format!("settings:iam:decision:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-decision");
@@ -2547,7 +2613,7 @@ async fn api_settings_iam_user_assign(
         "direct_infra_mutation_blocked": true
     });
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(subject_id);
         let kv_key = format!("settings:iam:user:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-user-assign");
@@ -2590,7 +2656,7 @@ async fn api_settings_iam_user_assign(
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
             "validated": true,
             "persisted": false,
-            "db_writes_allowed": state.db.mutations_allowed(),
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
             "user": record
         }),
     )
@@ -2710,7 +2776,7 @@ async fn api_settings_iam_request_create(
         "execution_authority": false
     });
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(&request_id);
         let kv_key = format!("settings:iam:request:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-request-create");
@@ -2753,7 +2819,7 @@ async fn api_settings_iam_request_create(
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
             "validated": true,
             "persisted": false,
-            "db_writes_allowed": state.db.mutations_allowed(),
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
             "request": record
         }),
     )
@@ -2868,7 +2934,7 @@ async fn api_settings_iam_assignment_upsert(
         "execution_authority": false
     });
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let kv_key = format!(
             "settings:iam:assignment:{}:{}",
             agent.to_ascii_lowercase(),
@@ -2914,7 +2980,7 @@ async fn api_settings_iam_assignment_upsert(
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
             "validated": true,
             "persisted": false,
-            "db_writes_allowed": state.db.mutations_allowed(),
+            "db_writes_allowed": state.db.settings_mutations_allowed(),
             "assignment": record
         }),
     )
@@ -3007,7 +3073,7 @@ async fn api_settings_integrations_get(
         });
         if state.db.is_configured() {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
             }
         }
         return settings_json_response(StatusCode::OK, resp);
@@ -3058,7 +3124,7 @@ async fn api_settings_integrations_get(
                     "secrets_exposed": false,
                     "channels_boundary": db_channels_boundary,
                     "email_preview": db_email_preview,
-                    "db_writes_allowed": state.db.mutations_allowed(),
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
             );
@@ -3156,7 +3222,7 @@ async fn api_settings_integrations_patch(
         "execution_authority": false
     });
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-integrations-patch");
         match state
             .db
@@ -3326,7 +3392,7 @@ async fn api_settings_integrations_test(
         "ssrf_guard": "enforced",
         "delivery_status": "not-measured"
     });
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(channel);
         let kv_key = format!("settings:integrations:test:{seg}");
         let idem = extract_idempotency_key(&headers, "settings-integrations-test");
@@ -3689,7 +3755,7 @@ async fn api_settings_memory(
         });
         if let Some(db_data) = extra_db {
             if let Some(obj) = resp.as_object_mut() {
-                obj.insert("db_writes_allowed".to_string(), json!(state.db.mutations_allowed()));
+                obj.insert("db_writes_allowed".to_string(), json!(state.db.settings_mutations_allowed()));
                 obj.insert(
                     "retention_policies".to_string(),
                     db_data.get("retention_policies").cloned().unwrap_or_else(|| json!([])),
@@ -3736,7 +3802,7 @@ async fn api_settings_memory(
                     "measurement_state": "measured",
                     "execution_authority": false,
                     "pii_secret_storage_blocked": true,
-                    "db_writes_allowed": state.db.mutations_allowed(),
+                    "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "filters": { "scope": scope_filter, "q": search_q },
                     "count": count,
                     "items": items,
@@ -3820,7 +3886,7 @@ async fn api_settings_memory_extend(
         );
     }
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
         let kv_key = format!("settings:memory:action:extend:{seg}");
         let idem = extract_idempotency_key(&headers, "settings-memory-extend");
@@ -3933,7 +3999,7 @@ async fn api_settings_memory_delete(
         );
     }
 
-    if state.db.mutations_allowed() {
+    if state.db.settings_mutations_allowed() {
         let seg = sanitize_kv_segment(mem_id);
         let kv_key = format!("settings:memory:action:delete:{seg}");
         let idem = extract_idempotency_key(&headers, "settings-memory-delete");
@@ -5258,5 +5324,26 @@ mod tests {
                 .and_then(Value::as_str),
             Some("upstream-only-cap")
         );
+    }
+
+    #[test]
+    fn loopback_settings_writes_enables_local_only_and_blocks_remote_hosts() {
+        let mut local_db = crate::db::DbHandle::from_dsn_opt(
+            Some("postgres://fdai:pass@127.0.0.1:5432/fdai"),
+            false,
+        );
+        assert!(!local_db.mutations_allowed());
+        assert!(!local_db.settings_mutations_allowed());
+        local_db.enable_loopback_settings_writes();
+        assert!(!local_db.mutations_allowed());
+        assert!(local_db.settings_mutations_allowed());
+
+        let mut remote_db = crate::db::DbHandle::from_dsn_opt(
+            Some("postgres://fdai:pass@prod-pg.example.com:5432/fdai"),
+            false,
+        );
+        remote_db.enable_loopback_settings_writes();
+        assert!(!remote_db.mutations_allowed());
+        assert!(!remote_db.settings_mutations_allowed());
     }
 }

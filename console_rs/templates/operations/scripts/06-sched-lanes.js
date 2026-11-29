@@ -166,7 +166,7 @@
                       badgeText: t.status,
                       badgeTone: t.tone,
                       techFacts: [["작업 ID", t.id], ["갱신 시각", t.time]],
-                      footerLinks: [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", t.id) }],
+                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.id) }],
                     }
                   );
                 },
@@ -282,7 +282,7 @@
                       badgeText: c.label,
                       badgeTone: c.tone,
                       techFacts: [["앵커 ID", c.id], ["결과 다이제스트", c.rawDigest || c.digest]],
-                      footerLinks: [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", c.id) }],
+                      footerLinks: [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", c.id) }],
                     }
                   );
                 },

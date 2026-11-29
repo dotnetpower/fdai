@@ -295,7 +295,7 @@
             ? "로컬 관측 데이터베이스에 연결할 수 없습니다"
             : (res.data.reason || "상위 수집기 미연결");
           if (isDbDown) {
-            setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "PostgreSQL 연결이 복구되면 [다시 시도]를 누르거나, Sample 모드에서 예시 데이터를 확인할 수 있습니다.");
+            setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르거나, Sample 모드에서 예시 데이터를 확인할 수 있습니다.");
           } else {
             setApiErrorBanner(false);
           }
@@ -1094,8 +1094,10 @@
     function syncChaosPanelMode(isSample) {
       const liveCard = document.getElementById("slChaosLiveCard");
       const sampleWrap = document.getElementById("slChaosSampleControls");
+      const confirmBox = document.getElementById("slChaosConfirmBox");
       if (liveCard) liveCard.hidden = Boolean(isSample);
       if (sampleWrap) sampleWrap.hidden = !isSample;
+      if (confirmBox && !isSample) confirmBox.hidden = true;
     }
 
     function setChaosStepProgress(stage) {

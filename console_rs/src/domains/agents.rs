@@ -217,7 +217,7 @@ pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
         slug: "saga",
         icon: "/agent-icons/saga.svg",
         role_en: "Auditor",
-        role_ko: "2단계 감사 원장",
+        role_ko: "2단계 운영 이력",
         layer: "governance",
         branch: "staff",
         reports_to: Some("Odin"),
@@ -944,11 +944,26 @@ async fn api_agents_handover(State(state): State<AppState>, headers: HeaderMap) 
         .collect();
 
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_handover_db = match payload.as_object() {
+                None => true,
+                Some(obj) => obj
+                    .get("map")
+                    .and_then(|m| m.get("agents"))
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty),
+            };
+            if state.db.is_configured() && needs_handover_db {
+                let db_val = repos::agents::fetch_handover_stewardship(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "handover",
                     "measurement_state": "measured",
@@ -1336,11 +1351,22 @@ async fn api_agents_skills(State(state): State<AppState>, headers: HeaderMap) ->
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/skills", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_skills_db = match payload.as_object() {
+                None => true,
+                Some(obj) => !has_non_empty_array(obj, &["workflows", "action_types", "skills", "items"]),
+            };
+            if state.db.is_configured() && needs_skills_db {
+                let db_val = repos::agents::fetch_skills(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "skills",
                     "measurement_state": "measured",
@@ -1401,11 +1427,22 @@ async fn api_agents_capabilities(State(state): State<AppState>, headers: HeaderM
     let auth = extract_auth(&headers);
     let up = state.upstream.get_json("/capabilities", auth).await;
     if up.reachable && up.status == 200 {
-        if let Some(payload) = up.payload {
+        if let Some(mut payload) = up.payload {
+            let mut source = "operator-service";
+            let needs_caps_db = match payload.as_object() {
+                None => true,
+                Some(obj) => !has_non_empty_array(obj, &["capabilities", "items"]),
+            };
+            if state.db.is_configured() && needs_caps_db {
+                let db_val = repos::agents::fetch_capabilities(&state.db).await;
+                if merge_agents_db_enrichment(&mut payload, &db_val) {
+                    source = "operator-service+postgres";
+                }
+            }
             return json_no_store(
                 StatusCode::OK,
                 json!({
-                    "source": "operator-service",
+                    "source": source,
                     "domain": "agents",
                     "panel": "capabilities",
                     "measurement_state": "measured",
@@ -2220,6 +2257,112 @@ mod tests {
         });
         assert!(!merge_agents_db_enrichment(&mut untouched, &db_unmeasured));
         assert_eq!(untouched, json!({"items": []}));
+    }
+
+    #[test]
+    fn agents_supplementary_attribution_and_recency_status_are_honest() {
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_inventory_observer",
+                "azure.resource_graph.observe"
+            ),
+            Some("Huginn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai-aks-observer-provision-executor",
+                "aks_observer.job.progress"
+            ),
+            Some("Thor")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai-aks-observer-provision-executor",
+                "aks_observer.image.verify"
+            ),
+            Some("Vidar")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "local-console-operator",
+                "hil.aks_observer.owner_immediate_approve"
+            ),
+            Some("Var")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.ontology_projection",
+                "ontology.resource.projected"
+            ),
+            Some("Muninn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "console-v4-operator",
+                "settings.general.patch"
+            ),
+            Some("Saga")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.pantheon.forseti",
+                "control_loop.t0_evaluate"
+            ),
+            Some("Forseti")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.pantheon.forseti.t0_opa",
+                "analyzer.finding.detected"
+            ),
+            Some("Forseti")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_log_observer",
+                "azure.monitor.metrics.read"
+            ),
+            Some("Heimdall")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.azure_log_observer",
+                "Microsoft.Compute/virtualMachines/write"
+            ),
+            Some("Huginn")
+        );
+        assert_eq!(
+            repos::agents::attribute_pantheon_agent(
+                "fdai.delivery.rule_evaluator",
+                "fdai.rule_evaluator.tick"
+            ),
+            Some("Mimir")
+        );
+        let forseti_where = repos::agents::build_agent_where_clause("Forseti");
+        assert!(forseti_where.contains("'fdai.pantheon.forseti'"));
+        assert!(forseti_where.contains("'fdai.pantheon.forseti.%'"));
+
+        let now_ms: i64 = 1_795_900_000_000;
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(0, now_ms, now_ms),
+            "idle"
+        );
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(
+                5,
+                now_ms - 2 * 3_600_000,
+                now_ms
+            ),
+            "working"
+        );
+        assert_eq!(
+            repos::agents::classify_agent_status_with_recency(
+                156,
+                now_ms - 72 * 3_600_000,
+                now_ms
+            ),
+            "watching"
+        );
     }
 }
 

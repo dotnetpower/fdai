@@ -703,15 +703,18 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .wb-3pane[data-ops-wb="incidents"] .wb-list-head {
-      padding: 10px 12px;
-      gap: 7px;
+    .wb-3pane[data-ops-wb="incidents"] .wb-list-head,
+    .wb-3pane[data-ops-wb="hil-queue"] .wb-list-head {
+      padding: 12px 12px 10px;
+      gap: 8px;
     }
-    .wb-3pane[data-ops-wb="incidents"] .wb-center-head {
-      padding: 12px 16px;
+    .wb-3pane[data-ops-wb="incidents"] .wb-center-head,
+    .wb-3pane[data-ops-wb="hil-queue"] .wb-center-head {
+      padding: 18px 24px 14px;
     }
-    .wb-3pane[data-ops-wb="incidents"] .wb-center-body {
-      padding: 12px 16px 16px;
+    .wb-3pane[data-ops-wb="incidents"] .wb-center-body,
+    .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body {
+      padding: 18px 24px 28px;
     }
     /* 1. Flat top metadata bar (hairline dividers only, no boxed cards) */
     .ops-inc-meta-strip {
@@ -994,7 +997,7 @@
     }
     .ops-tl-item {
       display: grid;
-      grid-template-columns: 72px 18px minmax(0, 1fr);
+      grid-template-columns: 94px 18px minmax(0, 1fr);
       gap: 0 10px;
       align-items: stretch;
     }
@@ -1003,14 +1006,15 @@
       text-align: right;
       display: grid;
       align-content: start;
-      gap: 1px;
+      gap: 2px;
     }
     .ops-tl-time strong {
       font-family: var(--cs-font-mono);
-      font-size: 12.5px;
+      font-size: 12px;
       font-variant-numeric: tabular-nums;
       color: var(--cs-text);
       font-weight: 600;
+      white-space: nowrap;
     }
     .ops-tl-time span {
       font-family: var(--cs-font-mono);
@@ -1589,7 +1593,9 @@
       gap: 14px;
     }
     .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="hil-queue"] > .wb-3pane[data-ops-wb="hil-queue"],
-    .wb-3pane[data-ops-wb="hil-queue"] {
+    .wb-3pane[data-ops-wb="hil-queue"],
+    .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="incidents"] > .wb-3pane[data-ops-wb="incidents"],
+    .wb-3pane[data-ops-wb="incidents"] {
       min-height: 620px !important;
       height: auto !important;
       max-height: none !important;
@@ -1597,11 +1603,12 @@
       flex: 0 0 auto !important;
       align-items: stretch;
     }
-    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list {
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list,
+    .wb-3pane[data-ops-wb="incidents"] > .wb-col-list {
       min-width: 0;
       max-width: 100%;
       min-height: 580px;
-      max-height: 680px;
+      max-height: calc(100vh - 150px);
       overflow: hidden;
       display: flex;
       flex-direction: column;
@@ -1610,22 +1617,89 @@
       align-self: start;
       padding-bottom: 0;
     }
-    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list > .wb-list-body {
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-list > .wb-list-body,
+    .wb-3pane[data-ops-wb="incidents"] > .wb-col-list > .wb-list-body {
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
     }
-    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-center {
+    .wb-3pane[data-ops-wb="hil-queue"] > .wb-col-center,
+    .wb-3pane[data-ops-wb="incidents"] > .wb-col-center {
       min-width: 0;
       max-width: 100%;
       height: auto !important;
       max-height: none !important;
       overflow: visible !important;
     }
-    .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body {
+    .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body,
+    .wb-3pane[data-ops-wb="incidents"] .wb-center-body {
       min-width: 0;
       max-width: 100%;
       overflow: visible;
+      padding: 18px 24px 28px;
+    }
+    .ops-hil-body {
+      display: grid;
+      gap: 20px;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-inc-shell {
+      gap: 18px;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-inc-left-col {
+      gap: 20px;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-inc-sec-divided {
+      padding-top: 18px;
+      gap: 10px;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-tl-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.5;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+      text-wrap: pretty;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-tl-detail {
+      font-size: 13px;
+      line-height: 1.6;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+      text-wrap: pretty;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .ops-inc-checklist li {
+      font-size: 13.5px;
+      padding: 9px 0;
+      word-break: keep-all;
+    }
+    .wb-3pane[data-ops-wb] .wb-item {
+      word-break: keep-all;
+    }
+    .wb-3pane[data-ops-wb] .wb-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wb-3pane[data-ops-wb] .wb-item-top > .ops-inline-flex {
+      min-width: 0;
+      flex: 1 1 auto;
+      align-items: center;
+    }
+    .wb-3pane[data-ops-wb] .wb-item-top > .ops-inline-flex > span {
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.4;
+      word-break: keep-all;
+    }
+    .wb-3pane[data-ops-wb] .wb-item-sub {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .wb-3pane[data-ops-wb="hil-queue"] .cs-code-block {
       min-width: 0;

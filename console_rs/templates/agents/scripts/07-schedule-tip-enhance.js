@@ -229,8 +229,20 @@
       if (direct) return direct.name;
       const low = rawActor.toLowerCase();
       const kind = String(actionKind || "").trim().toLowerCase();
+      if (low.startsWith("fdai.pantheon.")) {
+        const slug = low.slice("fdai.pantheon.".length).split(".")[0];
+        const hit = AGENTS.find((a) => a.name.toLowerCase() === slug || a.id === slug);
+        if (hit) return hit.name;
+      }
       if (low === "fdai.core.control_loop") return "Forseti";
       if (low === "fdai.measurement" || low === "fdai.delivery.observation_campaign") return "Heimdall";
+      if (low === "fdai.delivery.azure_log_observer") {
+        if (kind.startsWith("azure.monitor.") || kind.startsWith("azure.log_analytics.") || kind.includes("resourcehealth")) {
+          return "Heimdall";
+        }
+        return "Huginn";
+      }
+      if (low === "fdai.delivery.rule_evaluator") return "Mimir";
       if (low === "fdai.delivery.azure_inventory_observer" || low === "fdai.delivery.inventory_delta") return "Huginn";
       if (low === "fdai.delivery.ontology_projection" || low === "fdai.ontology.writer") return "Muninn";
       if (low === "fdai.core.rca") return "Norns";
@@ -992,21 +1004,34 @@
         recent24hSet.forEach((nm) => liveRecentActiveAgents.add(nm));
       }
       // On initial Live load (before any manual selection or deep-link), focus the most recently active agent
-      if (!agState.userPicked && !new URLSearchParams(window.location.search).get("item")) {
-        const freshest = [...AGENTS]
-          .filter((x) => (x.liveEventCount || 0) > 0)
-          .sort((x, y) => ((y.lastSeenEpochMs || 0) - (x.lastSeenEpochMs || 0)) || ((y.liveEventCount || 0) - (x.liveEventCount || 0)))[0];
-        if (freshest) {
-          agState.selected = freshest.name;
-        }
+      const hasItemDeepLink = Boolean(new URLSearchParams(window.location.search).get("item"));
+      const freshest = [...AGENTS]
+        .filter((x) => (x.liveEventCount || 0) > 0)
+        .sort((x, y) => ((y.lastSeenEpochMs || 0) - (x.lastSeenEpochMs || 0)) || ((y.liveEventCount || 0) - (x.liveEventCount || 0)))[0];
+      if (!agState.userPicked && !hasItemDeepLink && freshest) {
+        agState.selected = freshest.name;
+      }
+      if (!orgState.userPicked && !hasItemDeepLink && freshest) {
+        orgState.selected = freshest.name;
       }
       const auditTotal = Number(data.audit_total || 0);
+      const orgBadge = document.getElementById("orgInvariantBadge");
+      if (orgBadge && data.status_counts) {
+        const wCnt = Number(data.status_counts.working || 0);
+        const latestRel = data.latest_audit_at ? formatRelativeAgeKo(data.latest_audit_at) : "";
+        setBadgeTextSafe(
+          orgBadge,
+          "live",
+          `승인(Var) ≠ 실행(Thor) · 38종 전담 · 24h 활성 ${wCnt}명${latestRel ? ` · 최신 ${latestRel}` : ""}`
+        );
+      }
       updateLiveBoundaryBadge(
         "measured",
         `실측 연결됨 (누적 ${auditTotal.toLocaleString()}건)`,
         data.status_counts
       );
       renderAgentsPanel();
+      highlightOrgNode(orgState.selected);
       renderOrgInspector(orgState.selected);
       hydrateAgentNodeTooltips();
       // Seed hover popover with the most recently active agents on first summary load

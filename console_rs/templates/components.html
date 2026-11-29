@@ -1845,6 +1845,141 @@ az network nic show --name nic-prod-vm-01 \
                   <span><strong>서버 백그라운드에서 실행 중</strong> · 페이지를 새로고침하거나 다른 메뉴로 이동해도 계속 진행됩니다 · 경과 01:24</span>
                 </div>
               </div>
+              <div class="cs-prompt-copy" aria-label="에이전트 연동 프롬프트 복사 컴포넌트 예시">
+                <div class="cs-prompt-copy-head">
+                  <div class="cs-prompt-copy-meta">
+                    <h4 class="cs-prompt-copy-title">에이전트 개발 도구 연동 프롬프트 (.cs-prompt-copy · .cs-endpoint-pill · .cs-switch-inline)</h4>
+                    <span class="cs-badge tone-neutral"><span class="cs-dot"></span>Copilot · Claude Code · Foundry</span>
+                  </div>
+                  <div class="cs-prompt-copy-actions">
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">프롬프트 복사</button>
+                  </div>
+                </div>
+                <div class="cs-prompt-copy-toolbar">
+                  <span class="cs-endpoint-pill">POST /mcp/v1</span>
+                  <span class="cs-endpoint-pill">GET /.well-known/agent.json</span>
+                  <span class="cs-endpoint-pill">POST /a2a/v1</span>
+                </div>
+                <pre class="cs-prompt-copy-body ed-hl" data-code-lang="prompt" data-code-title="에이전트 연동 프롬프트"># FDAI MCP + A2A 연동 구현 및 테스트 지시서
+현재 워크스페이스에 FDAI MCP(/mcp/v1) 및 A2A(/a2a/v1) 클라이언트를 연결하고,
+도구 SHA-256 검증, 읽기 전용 조회, A2A 작업 왕복 및 차단 경로 테스트를 자동 실행하세요.</pre>
+                <div class="cs-prompt-copy-foot">
+                  <span>좌측·상단 컬러 액센트 레일 없음 · 중립 테두리 · 키보드 포커스 지원</span>
+                  <span class="cell-mono">Component-First Primitive</span>
+                </div>
+              </div>
+              <div style="border:1px solid var(--cs-hairline);border-radius:8px;background:var(--cs-card);overflow:hidden;" aria-label="의사결정 워크벤치 공용 프리미티브 예시">
+                <div class="cs-workbench-header">
+                  <div class="cs-wb-head-row">
+                    <div class="cs-wb-title-col">
+                      <h4 class="cs-wb-title">의사결정 워크벤치 프리미티브 (.cs-workbench-header · .cs-fact-strip · .cs-editorial-dl · .cs-safeguard-strip)</h4>
+                      <p class="cs-wb-meta">장애 대응 · 승인 요청 공용 · 18px 제목 / 14px 본문 / 12px 보조 메타 3단 타이포그래피 · 좌측·상단 컬러 레일 없음</p>
+                    </div>
+                    <div class="cs-wb-actions">
+                      <span class="cs-badge tone-human"><span class="cs-dot"></span>승인 대기</span>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent">주 작업 실행</button>
+                    </div>
+                  </div>
+                  <div class="cs-wb-linkbar">
+                    <div class="cs-wb-links">
+                      <span class="cs-wb-link">온톨로지 영향 →</span>
+                      <span class="cs-wb-link">실행 추적 →</span>
+                      <span class="cs-wb-link">운영 이력 →</span>
+                    </div>
+                    <span class="cs-inbox-time">11:55:00</span>
+                  </div>
+                </div>
+                <div style="padding:14px 24px 18px;display:grid;gap:16px;">
+                  <div class="cs-fact-strip">
+                    <div class="cs-fact-cell"><span class="cs-fact-k">심각도</span><span class="cs-fact-v">SEV-2 · 높음</span><span class="cs-fact-sub">최근 관측 1분 전</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">현재 단계</span><span class="cs-fact-v">2. 승인 검토</span><span class="cs-fact-sub">승인 중재 (Var)</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">권한 경계</span><span class="cs-fact-v">조회 전용</span><span class="cs-fact-sub">변경 시 명시적 승인 필수</span></div>
+                    <div class="cs-fact-cell"><span class="cs-fact-k">안전장치</span><span class="cs-fact-v">7 / 7 통과</span><span class="cs-fact-sub">침묵 = 자동 거부</span></div>
+                  </div>
+                  <dl class="cs-editorial-dl">
+                    <div class="cs-editorial-row"><dt>무엇을</dt><dd>좌측 정렬 에디토리얼 설명 목록으로 68ch 가독 폭과 14px / 1.65 행간을 유지합니다.</dd></div>
+                    <div class="cs-editorial-row"><dt>왜</dt><dd>중첩 박스 대신 미세 구분선과 여백으로 정보 계층을 명확히 분리합니다.</dd></div>
+                  </dl>
+                  <div class="cs-safeguard-strip">
+                    <div class="cs-safeguard-head">
+                      <h5 class="cs-editorial-sec-title">7대 안전장치 검증 결과</h5>
+                      <span class="cs-badge tone-live"><span class="cs-dot"></span>7 / 7 통과</span>
+                    </div>
+                    <div class="cs-safeguard-matrix">
+                      <div class="cs-safeguard-cell"><strong>✓ 중지 조건</strong><span>정의됨</span></div>
+                      <div class="cs-safeguard-cell"><strong>✓ 롤백 검증</strong><span>사전 검증 완료</span></div>
+                      <div class="cs-safeguard-cell"><strong>✓ 대상 잠금</strong><span>논리 잠금 확보</span></div>
+                    </div>
+                  </div>
+                  <div class="cs-bluf-summary" aria-label="BLUF 핵심 결론 요약 예시">
+                    <div class="cs-bluf-main">
+                      <span class="cs-bluf-kicker"><span class="cs-dot" style="background:var(--sig-human)"></span>핵심 결론 · BLUF (.cs-bluf-summary · .cs-brief-section · .cs-fact-grid · .cs-option-grid)</span>
+                      <p class="cs-bluf-text">결론을 최상단에 1~2문장으로 제시하고, 검증된 사실 · 영향 평가 · 대안 비교 · 결정 요청을 번호 섹션으로 엄격히 분리합니다.</p>
+                    </div>
+                    <div class="cs-bluf-aside">
+                      <span class="cs-badge tone-human"><span class="cs-dot"></span>결정 필요</span>
+                      <span class="cs-bluf-deadline">미응답 시 자동 거부</span>
+                    </div>
+                  </div>
+                  <div class="cs-option-grid" aria-label="대안 비교 예시">
+                    <div class="cs-option-col">
+                      <div class="cs-option-head"><h5 class="cs-option-title">대안 A · 현 상태 유지</h5><span class="cs-badge tone-neutral"><span class="cs-dot"></span>변경 없음</span></div>
+                      <p class="cs-option-summary">변경 위험은 없지만 정책 기준 이탈 상태가 유지됩니다.</p>
+                    </div>
+                    <div class="cs-option-col is-recommended">
+                      <div class="cs-option-head"><h5 class="cs-option-title">대안 B · 제안 조치 적용</h5><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권고</span></div>
+                      <p class="cs-option-summary">사전 모의 검증 통과 후 승인 범위 내에서만 제한 적용합니다.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="cat-section" data-section="canvas-studio">
+            <div class="sec-head">
+              <div>
+                <h3>Canvas-First Graph Studio 프리미티브</h3>
+                <p>온톨로지·지식 그래프·데이터 계통·아키텍처 등 시각화 중심 화면에서 캔버스 면적을 극대화하는 단일 뷰포트 잠금(<code class="inline-code">.cs-canvas-studio</code>), 통합 탑바(<code class="inline-code">.cs-canvas-topbar</code>), 플로팅 HUD(<code class="inline-code">.cs-canvas-hud</code>), 경량 팝오버(<code class="inline-code">.cs-canvas-popover</code>) 공용 컴포넌트입니다.</p>
+              </div>
+              <span class="sec-src">fdai-console-shared.css</span>
+            </div>
+            <div class="cs-canvas-studio" style="height:260px;border:1px solid var(--cs-hairline);border-radius:8px;">
+              <div class="cs-canvas-topbar">
+                <div class="cs-canvas-topbar-group">
+                  <div class="seg-group" role="tablist" aria-label="스튜디오 뷰 예시">
+                    <button type="button" class="seg-btn is-active" aria-selected="true">인스턴스</button>
+                    <button type="button" class="seg-btn" aria-selected="false">지식 그래프</button>
+                    <button type="button" class="seg-btn" aria-selected="false">데이터 계통</button>
+                  </div>
+                </div>
+                <div class="cs-canvas-topbar-group">
+                  <button type="button" class="cs-btn cs-btn-sm" aria-expanded="false">탐색기</button>
+                  <details class="cs-canvas-popover">
+                    <summary>필터 ▾</summary>
+                    <div class="cs-canvas-popover-panel">
+                      <label><input type="checkbox" checked> 연결 관계</label>
+                      <label><input type="checkbox" checked> 의존 관계</label>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              <div class="cs-canvas-stage" style="display:grid;place-items:center;">
+                <div class="cs-canvas-hud cs-canvas-hud--tl">
+                  <div class="cs-canvas-hud-pill">탐색 경로: <strong>rg-fdai-dev-wus3</strong></div>
+                </div>
+                <span style="font-size:13px;color:var(--cs-text-soft);">풀블리드 시각화 캔버스 영역 (뷰포트 78%+ 점유)</span>
+                <div class="cs-canvas-hud cs-canvas-hud--bl">
+                  <div class="cs-canvas-hud-pill"><span class="cs-dot" style="background:var(--sig-live)"></span>실측 동기화됨 · 2,219개 객체</div>
+                </div>
+                <div class="cs-canvas-hud cs-canvas-hud--br">
+                  <div class="cs-canvas-zoom-hud">
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="축소">−</button>
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="화면 맞춤">맞춤</button>
+                    <button type="button" class="cs-btn cs-btn-sm" aria-label="확대">+</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 

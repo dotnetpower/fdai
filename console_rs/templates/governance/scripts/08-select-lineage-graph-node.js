@@ -91,10 +91,10 @@
           ["좌표 (DAG)", `(${n.x.toFixed(3)}, ${n.y.toFixed(3)})`]
         ], "linWebglTechDetails");
       }
-      if (opts.openDrawer !== false) {
+      if (opts.openDrawer === true) {
         const aside = document.querySelector('.panel-view[data-panel-id="ontology"] .lin-inspector, body > .lin-inspector.is-float-open');
         if (aside && typeof window.fdaiOpenInlineInspector === "function") {
-          window.fdaiOpenInlineInspector(aside, document.getElementById("linWebglCanvas"));
+          window.fdaiOpenInlineInspector(aside, opts.triggerEl || document.getElementById("linWebglCanvas"));
         }
       }
     }
@@ -115,18 +115,20 @@
         if (!matches.length) {
           const box = mkEl("div", { className: "gov-filter-empty-box" });
           box.appendChild(mkEl("span", null, `'${searchQuery}'에 일치하는 계통 노드가 없습니다.`));
-          const clrBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "필터 초기화");
+          const clrBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-no-float-open": "1" }, "필터 초기화");
           clrBtn.addEventListener("click", () => {
-            const si = document.getElementById("linSearchInput");
+            const si = document.getElementById("linResSearch");
             if (si) si.value = "";
-            renderLineageExplorerList("");
+            linGraphState.searchMatches.clear();
+            renderLineageAccordionExplorer("");
+            scheduleLineageRender();
           });
           box.appendChild(clrBtn);
           listEl.appendChild(box);
           return;
         }
         matches.slice(0, 60).forEach((n) => {
-          const btn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(n.idx), "data-ut-tip": `${n.label} (L${n.lod})` });
+          const btn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-no-float-open": "1", "data-lin-node-idx": String(n.idx), "data-ut-tip": `${n.label} (L${n.lod})` });
           btn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(n.label, 24)));
           btn.appendChild(mkEl("span", { className: "gov-rail-count" }, `L${n.lod}`));
           btn.addEventListener("click", () => selectLineageGraphNode(n.idx, { flyTo: true }));
@@ -151,7 +153,7 @@
         det.appendChild(sum);
 
         const body = mkEl("div", { className: "lin-acc-body" });
-        const focusDomBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(domNode.idx) });
+        const focusDomBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-no-float-open": "1", "data-lin-node-idx": String(domNode.idx) });
         focusDomBtn.appendChild(mkEl("span", {}, "이 도메인으로 확대 이동 →"));
         focusDomBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, "L2"));
         focusDomBtn.addEventListener("click", () => selectLineageGraphNode(domNode.idx, { flyTo: true, zoom: 1.95 }));
@@ -170,22 +172,30 @@
           sub.addEventListener("toggle", () => {
             if (!sub.open || sub.dataset.rendered === "1") return;
             sub.dataset.rendered = "1";
-            const focusTypeBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(typeNode.idx) });
+            const focusTypeBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-no-float-open": "1", "data-lin-node-idx": String(typeNode.idx) });
             focusTypeBtn.appendChild(mkEl("span", {}, "유형 전체 확대 보기 →"));
             focusTypeBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, "L3"));
             focusTypeBtn.addEventListener("click", () => selectLineageGraphNode(typeNode.idx, { flyTo: true, zoom: 3.30 }));
             leaves.appendChild(focusTypeBtn);
 
             const l3Kids = (linGraphState.childrenByParent.get(typeNode.idx) || []).map((i) => linGraphState.nodes[i]).filter(Boolean);
-            l3Kids.slice(0, 35).forEach((resNode) => {
-              const rBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-lin-node-idx": String(resNode.idx) });
-              rBtn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(resNode.label, 22)));
-              rBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, resNode.rg ? truncateAsciiEllipsis(resNode.rg, 8) : "L3"));
-              rBtn.addEventListener("click", () => selectLineageGraphNode(resNode.idx, { flyTo: true, zoom: 3.80 }));
-              leaves.appendChild(rBtn);
-            });
+            const appendL3Batch = (sliceArr) => {
+              sliceArr.forEach((resNode) => {
+                const rBtn = mkEl("button", { type: "button", className: "gov-rail-btn", "data-no-float-open": "1", "data-lin-node-idx": String(resNode.idx) });
+                rBtn.appendChild(mkEl("span", {}, truncateAsciiEllipsis(resNode.label, 22)));
+                rBtn.appendChild(mkEl("span", { className: "gov-rail-count" }, resNode.rg ? truncateAsciiEllipsis(resNode.rg, 8) : "L3"));
+                rBtn.addEventListener("click", () => selectLineageGraphNode(resNode.idx, { flyTo: true, zoom: 3.80 }));
+                leaves.appendChild(rBtn);
+              });
+            };
+            appendL3Batch(l3Kids.slice(0, 35));
             if (l3Kids.length > 35) {
-              leaves.appendChild(mkEl("span", { className: "cell-muted", style: "padding:4px 8px;font-size:12px" }, `외 ${(l3Kids.length - 35).toLocaleString("ko-KR")}개는 검색 또는 캔버스 확대로 탐색`));
+              const moreBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm linShowAllL3Btn", "data-no-float-open": "1", style: "margin:4px 8px;font-size:12px" }, `나머지 ${(l3Kids.length - 35).toLocaleString("ko-KR")}개 모두 보기`);
+              moreBtn.addEventListener("click", () => {
+                moreBtn.remove();
+                appendL3Batch(l3Kids.slice(35));
+              });
+              leaves.appendChild(moreBtn);
             }
           });
           body.appendChild(sub);
@@ -241,6 +251,7 @@
           return;
         }
         const hit = pickLineageNodeAt(sx, sy, cssW, cssH);
+        canvas.style.cursor = hit >= 0 ? "pointer" : "grab";
         if (hit !== linGraphState.hoveredIdx) {
           linGraphState.hoveredIdx = hit;
           scheduleLineageRender();
@@ -279,6 +290,9 @@
             selectLineageGraphNode(hit, { flyTo: n.lod < 3, openDrawer: true });
           } else {
             selectLineageGraphNode(-1, { openDrawer: false, updateUrl: false });
+            if (typeof window.fdaiCloseFloatingDrawer === "function" && !document.body.classList.contains("has-docked-inspector")) {
+              window.fdaiCloseFloatingDrawer(true);
+            }
           }
         }
       };
@@ -332,6 +346,17 @@
       };
       document.getElementById("linZoomFitBtn")?.addEventListener("click", resetView);
       document.getElementById("linShowAllFleetBtn")?.addEventListener("click", resetView);
+      document.getElementById("linOpenInspBtn")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (linGraphState.selectedIdx >= 0 && linGraphState.selectedIdx < linGraphState.nodes.length) {
+          selectLineageGraphNode(linGraphState.selectedIdx, { openDrawer: true, triggerEl: ev.currentTarget });
+        } else {
+          const aside = document.querySelector('.panel-view[data-panel-id="ontology"] .lin-inspector, body > .lin-inspector.is-float-open');
+          if (aside && typeof window.fdaiOpenInlineInspector === "function") {
+            window.fdaiOpenInlineInspector(aside, ev.currentTarget);
+          }
+        }
+      });
       document.getElementById("linToggleAncestors")?.addEventListener("click", (e) => {
         linGraphState.showAncestors = !linGraphState.showAncestors;
         e.currentTarget?.setAttribute("aria-pressed", linGraphState.showAncestors ? "true" : "false");
@@ -363,7 +388,15 @@
       }, { passive: true });
     }
 
-    function applyLineageGraphPayload(d) {
+    function applyLineageGraphPayload(d, opts = {}) {
+      const preserveView = Boolean(opts && opts.preserveView && linGraphState.nodes.length > 0);
+      const prevSelectedId = preserveView && linGraphState.selectedIdx >= 0
+        ? (linGraphState.nodes[linGraphState.selectedIdx]?.id || "")
+        : "";
+      const prevCamX = linGraphState.camX;
+      const prevCamY = linGraphState.camY;
+      const prevZoom = linGraphState.zoom;
+
       linGraphState.data = d;
       linGraphState.types = Array.isArray(d.types) ? d.types : [];
       linGraphState.edgeKinds = Array.isArray(d.edge_kinds) ? d.edge_kinds : [];
@@ -399,25 +432,40 @@
         if (linGraphState.outAdj[s]) linGraphState.outAdj[s].push({ nodeIdx: t, edgeIdx: eIdx, kindIdx: k });
         if (linGraphState.inAdj[t]) linGraphState.inAdj[t].push({ nodeIdx: s, edgeIdx: eIdx, kindIdx: k });
       });
-      linGraphState.selectedIdx = -1;
       linGraphState.hoveredIdx = -1;
       linGraphState.layoutCacheKey = "";
       linGraphState.layoutCardIndices = [];
-      linGraphState.highlightNodes.clear();
-      linGraphState.highlightEdges.clear();
-      linGraphState.camX = 0.5;
-      linGraphState.camY = 0.5;
-      linGraphState.zoom = 1.0;
+      if (preserveView) {
+        linGraphState.camX = prevCamX;
+        linGraphState.camY = prevCamY;
+        linGraphState.zoom = prevZoom;
+        const restoredIdx = prevSelectedId
+          ? linGraphState.nodes.findIndex((n) => n && n.id === prevSelectedId)
+          : -1;
+        linGraphState.selectedIdx = restoredIdx;
+        computeLineageHighlightSet();
+      } else {
+        linGraphState.selectedIdx = -1;
+        linGraphState.highlightNodes.clear();
+        linGraphState.highlightEdges.clear();
+        linGraphState.camX = 0.5;
+        linGraphState.camY = 0.5;
+        linGraphState.zoom = 1.0;
+      }
 
       const host = document.getElementById("linWebglHost");
       if (host) host.hidden = false;
       const totRes = Number(d.metrics?.total_resources || linGraphState.nodes.length);
       const cntEl = document.getElementById("linInstanceCount");
       if (cntEl) cntEl.textContent = `${totRes.toLocaleString("ko-KR")}개 · ${Number(d.concept_domain_count || 7)}개 개념 도메인`;
-      const targetBadge = document.getElementById("linActiveTargetBadge");
-      if (targetBadge) setBadgeEl(targetBadge, "live", `전체 ${totRes.toLocaleString("ko-KR")}개 리소스 · Ctrl+스크롤 자동 상세 확장`, true);
+      if (!preserveView || linGraphState.selectedIdx < 0) {
+        const targetBadge = document.getElementById("linActiveTargetBadge");
+        if (targetBadge) setBadgeEl(targetBadge, "live", `전체 ${totRes.toLocaleString("ko-KR")}개 리소스 · Ctrl+스크롤 자동 상세 확장`, true);
+      }
 
-      renderLineageAccordionExplorer("");
+      if (!preserveView || !document.querySelector("#linInstanceList details.lin-acc-group")) {
+        renderLineageAccordionExplorer("");
+      }
       wireLineageWebglInteractions();
       scheduleLineageRender();
     }
@@ -463,20 +511,26 @@
       const normMode = "full";
       linGraphState.mode = normMode;
       if (!force && linGraphState.cache.has(normMode)) {
-        applyLineageGraphPayload(linGraphState.cache.get(normMode));
+        // Already loaded & hydrated: NEVER reset user zoom/pan/selection on repeated tab/pulse calls!
+        if (linGraphState.nodes.length > 0 && linGraphState.data === linGraphState.cache.get(normMode)) {
+          wireLineageWebglInteractions();
+          scheduleLineageRender();
+          return;
+        }
+        applyLineageGraphPayload(linGraphState.cache.get(normMode), { preserveView: linGraphState.nodes.length > 0 });
         return;
       }
       const seq = ++linGraphState.reqSeq;
       const badge = document.getElementById("linWebglStatsBadge");
-      if (badge) setBadgeEl(badge, "neutral", "개념·상세 계통 로딩 중…", true);
+      if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "neutral", "개념·상세 계통 로딩 중…", true);
       const res = await live.fetchJson("/api/v4/governance/ontology/lineage/graph?mode=full");
       if (!isGovernanceLiveMode() || seq !== linGraphState.reqSeq) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
-        if (badge) setBadgeEl(badge, "sec", "미측정 · 계통 API 연결 대기", true);
+        if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "sec", "미측정 · 계통 API 연결 대기", true);
         return;
       }
       linGraphState.cache.set(normMode, res.data.data);
-      applyLineageGraphPayload(res.data.data);
+      applyLineageGraphPayload(res.data.data, { preserveView: linGraphState.nodes.length > 0 });
     }
     function hydrateLiveScope(payload) {
       if (!isGovernanceLiveMode() || !payload) return;

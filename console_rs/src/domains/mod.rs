@@ -3,6 +3,7 @@
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
 pub mod advisor;
+pub mod agent_gateway;
 pub mod agents;
 pub mod changes;
 pub mod chat;
@@ -108,13 +109,14 @@ pub fn router() -> Router<AppState> {
         .merge(evidence::router())
         .merge(settings::router())
         .merge(labs::router())
+        .merge(agent_gateway::router())
         .merge(chat::router())
         .merge(components::router());
     register_clean_panel_routes(base)
 }
 
 pub fn all_panel_ids() -> Vec<&'static str> {
-    let mut ids = Vec::with_capacity(68);
+    let mut ids = Vec::with_capacity(69);
     ids.extend_from_slice(overview::panel_ids());
     ids.extend_from_slice(operations::panel_ids());
     ids.extend_from_slice(agents::panel_ids());

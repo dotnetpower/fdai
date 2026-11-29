@@ -1,0 +1,1377 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "casa",
+  "short_label": "CASA",
+  "title_ko": "클라우드 보안 성숙도 (CASA)",
+  "title_en": "Cloud Adoption Security Assessment (CASA)",
+  "description_ko": "Azure CAF Secure Methodology 기반 조직 클라우드 보안 성숙도 7개 영역 · 25문항 평가 (자동 실측 프리필 + 미식별 항목 에이전트·운영자 인터뷰 수집)",
+  "duration_label": "120분",
+  "source_version": "20250929205929.899",
+  "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+  "source_digest": "sha256:25fa930737c445f2974e5107dc824a24d6476c8cc854d7d8723607e3a1fc399f",
+  "retrieved_at": "2026-11-28T23:47:55Z",
+  "has_official_ko": true,
+  "category_count": 7,
+  "question_count": 25,
+  "controls": [
+    {
+      "control_id": "CASA:T-1",
+      "code": "T-1",
+      "title": "T-1: How well-defined and integrated are security roles and responsibilities across your organization to address the cloud lifecycle, from development to continuous improvement?",
+      "title_ko": "T-1: 개발에서 지속적인 개선에 이르기까지 클라우드 수명 주기를 해결하기 위해 조직 전체에서 보안 역할 및 책임이 얼마나 잘 정의되고 통합되어 있습니까?",
+      "area": "CAF - Teams, roles and functions",
+      "area_ko": "CAF - Teams, roles and functions",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:01",
+        "CAF:secure"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "T-1-1",
+          "title_ko": "T-1-1: 보안 역할 및 책임은 포괄적이며 각 클라우드 수명 주기 단계에 맞게 조정됩니다.",
+          "title_en": "T-1-1: Security roles and responsibilities are comprehensive and aligned with each cloud lifecycle stage."
+        },
+        {
+          "code": "T-1-2",
+          "title_ko": "T-1-2: 보안 역할은 정의되지만 주로 격리된 영역(예: IAM, 네트워킹)에 초점을 맞춥니다.",
+          "title_en": "T-1-2: Security roles are defined but focus mainly on isolated areas (e.g., IAM, networking)."
+        },
+        {
+          "code": "T-1-3",
+          "title_ko": "T-1-3: 보안 역할이 존재하지만 클라우드별 책임에 부합하지 않습니다.",
+          "title_en": "T-1-3: Security roles exist but lack alignment with cloud-specific responsibilities."
+        },
+        {
+          "code": "T-1-4",
+          "title_ko": "T-1-4: 보안 책임은 임시이며 팀 간에 일관되게 정의되지 않습니다.",
+          "title_en": "T-1-4: Security responsibilities are ad hoc and not consistently defined across teams."
+        },
+        {
+          "code": "T-1-5",
+          "title_ko": "T-1-5: 보안 역할은 조직 내에서 명확하게 정의되지 않습니다.",
+          "title_en": "T-1-5: Security roles are not clearly defined within the organization."
+        }
+      ],
+      "interview_guide_ko": "[CASA · T-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:T-2",
+      "code": "T-2",
+      "title": "T-2: To what extent does your organization implement collaborative practices between security and technical teams to support cloud security?",
+      "title_ko": "T-2: 조직은 클라우드 보안을 지원하기 위해 보안 및 기술 팀 간의 공동 작업 사례를 어느 정도까지 구현하나요?",
+      "area": "CAF - Teams, roles and functions",
+      "area_ko": "CAF - Teams, roles and functions",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:OE:01",
+        "CAF:secure"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "T-2-1",
+          "title_ko": "T-2-1: 보안 및 기술 팀은 모든 클라우드 기능에서 효과적으로 협업합니다.",
+          "title_en": "T-2-1: Security and technical teams collaborate effectively across all cloud functions."
+        },
+        {
+          "code": "T-2-2",
+          "title_ko": "T-2-2: 협업은 프로젝트 요구 사항에 따라 비공식적이며 대부분 임시입니다.",
+          "title_en": "T-2-2: Collaboration is informal and mostly ad hoc, depending on project needs."
+        },
+        {
+          "code": "T-2-3",
+          "title_ko": "T-2-3: 협업은 제한되며, 팀은 대부분 독립적으로 작업합니다.",
+          "title_en": "T-2-3: Collaboration is limited, with teams working largely independently."
+        },
+        {
+          "code": "T-2-4",
+          "title_ko": "T-2-4: 협업은 주로 규정 준수 평가 또는 보안 인시던트 중에 발생합니다.",
+          "title_en": "T-2-4: Collaboration occurs mainly during compliance assessments or security incidents."
+        },
+        {
+          "code": "T-2-5",
+          "title_ko": "T-2-5: 보안 및 기술 팀은 주로 IAM 또는 네트워크 보안과 같은 특정 영역에서 함께 작동합니다.",
+          "title_en": "T-2-5: Security and technical teams work together primarily on specific areas like IAM or network security."
+        }
+      ],
+      "interview_guide_ko": "[CASA · T-2] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:T-3",
+      "code": "T-3",
+      "title": "T-3: Does your organization adopt a shared responsibility model or similar structure to define security accountability in cloud services?",
+      "title_ko": "T-3: 조직에서 공유 책임 모델 또는 유사한 구조를 채택하여 클라우드 서비스에서 보안 책임을 정의하나요?",
+      "area": "CAF - Teams, roles and functions",
+      "area_ko": "CAF - Teams, roles and functions",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:govern",
+        "WAF:SE:01"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "T-3-1",
+          "title_ko": "T-3-1: 팀 간에 공유 책임 모델이 명확하게 설정되고 뒤따릅니다.",
+          "title_en": "T-3-1: A shared responsibility model is clearly established and followed across teams"
+        },
+        {
+          "code": "T-3-2",
+          "title_ko": "T-3-2: 모델이 존재하지만 일관되지 않게 적용되거나 이해됩니다.",
+          "title_en": "T-3-2: A model exists but is inconsistently applied or understood."
+        },
+        {
+          "code": "T-3-3",
+          "title_ko": "T-3-3: 공유 책임 모델이 개발 중이거나 아직 구현되지 않았습니다.",
+          "title_en": "T-3-3: A shared responsibility model is in development or not yet implemented."
+        },
+        {
+          "code": "T-3-4",
+          "title_ko": "T-3-4: 클라우드 보안에 대한 책임은 구조화된 모델 없이 비공식적으로 관리됩니다.",
+          "title_en": "T-3-4: Responsibility for cloud security is informally managed without a structured model."
+        },
+        {
+          "code": "T-3-5",
+          "title_ko": "T-3-5: 클라우드 보안 책임은 외부 클라우드 공급자만 관리합니다.",
+          "title_en": "T-3-5: Cloud security responsibility is managed solely by external cloud providers."
+        }
+      ],
+      "interview_guide_ko": "[CASA · T-3] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:T-5",
+      "code": "T-5",
+      "title": "T-5: How comprehensive and integrated are your Governance, Risk, and Compliance (GRC) processes within your cloud security strategy?",
+      "title_ko": "T-5: 클라우드 보안 전략 내에서 GRC(거버넌스, 위험 및 규정 준수) 프로세스는 얼마나 포괄적이고 통합되었나요?",
+      "area": "CAF - Teams, roles and functions",
+      "area_ko": "CAF - Teams, roles and functions",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "governance-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "CAF:govern",
+        "MCSB:AM-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "T-5-1",
+          "title_ko": "T-5-1: GRC 프로세스는 완전히 정의되고 통합되며 클라우드 환경에 일관되게 적용됩니다.",
+          "title_en": "T-5-1: GRC processes are fully defined, integrated, and consistently applied to cloud environments."
+        },
+        {
+          "code": "T-5-2",
+          "title_ko": "T-5-2: GRC 역할 및 프로세스는 부분적으로 정의되지만 일관성이 없습니다.",
+          "title_en": "T-5-2: GRC roles and processes are partially defined but inconsistently followed."
+        },
+        {
+          "code": "T-5-3",
+          "title_ko": "T-5-3: GRC 함수는 최소한의 사전 위험 관리를 통해 규정 준수에 초점을 맞춥니다.",
+          "title_en": "T-5-3: GRC functions focus on compliance, with minimal proactive risk management."
+        },
+        {
+          "code": "T-5-4",
+          "title_ko": "T-5-4: 거버넌스 및 위험 관리는 명확한 프로세스 없이 비공식적으로 처리됩니다.",
+          "title_en": "T-5-4: Governance and risk management are handled informally without clear processes."
+        },
+        {
+          "code": "T-5-5",
+          "title_ko": "T-5-5: GRC 책임은 외부 클라우드 공급자 정책에 의존합니다.",
+          "title_en": "T-5-5: GRC responsibilities rely on external cloud provider policies."
+        }
+      ],
+      "interview_guide_ko": "[CASA · T-5] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(governance-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:S-1",
+      "code": "S-1",
+      "title": "S-1: How well is your organization modernizing its security posture to align with cloud adoption?",
+      "title_ko": "S-1: 조직에서 클라우드 채택에 맞게 보안 태세를 얼마나 현대화하고 있나요?",
+      "area": "CAF - Strategy",
+      "area_ko": "CAF - Strategy",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:01",
+        "MCSB:PV-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "S-1-1",
+          "title_ko": "S-1-1: 클라우드별 요구 사항에 초점을 맞춘 명확한 보안 현대화 로드맵을 수립했습니다.",
+          "title_en": "S-1-1: Established a clear security modernization roadmap focused on cloud-specific requirements."
+        },
+        {
+          "code": "S-1-5",
+          "title_ko": "S-1-5: 조직 전체에서 제로 트러스트 원칙을 일관되게 적용하도록 거버넌스 정책을 정의했습니다.",
+          "title_en": "S-1-5: Defined governance policies to ensure consistent application of Zero Trust principles across the organization."
+        },
+        {
+          "code": "S-1-6",
+          "title_ko": "S-1-6: 보안 현대화 노력의 효율성을 모니터링하기 위한 명확한 메트릭을 설정했습니다.",
+          "title_en": "S-1-6: Established clear metrics to monitor the effectiveness of security modernization efforts."
+        },
+        {
+          "code": "S-1-7",
+          "title_ko": "S-1-7: 추가 클라우드별 보안 향상이 필요한 영역을 식별하기 위해 보안 격차 분석을 수행했습니다.",
+          "title_en": "S-1-7: Conducted a security gap analysis to identify areas needing further cloud-specific security enhancements."
+        },
+        {
+          "code": "S-1-8",
+          "title_ko": "S-1-8: 새로운 클라우드 기반 보안 요구 사항 및 사례에 맞게 보안 설명서가 업데이트되었습니다.",
+          "title_en": "S-1-8: Updated security documentation to align with new cloud-based security requirements and practices."
+        },
+        {
+          "code": "S-1-6",
+          "title_ko": "S-1-9 보안 보안 관리 지원 및 보안 현대화 이니셔티브에 대한 자금 지원.",
+          "title_en": "S-1-9 Secured executive support and funding for the security modernization initiative."
+        },
+        {
+          "code": "S-1-10",
+          "title_ko": "S-1-10: 위 중 어느 것도 없습니다.",
+          "title_en": "S-1-10: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · S-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:S-2",
+      "code": "S-2",
+      "title": "S-2: How prepared is your organization for incident response and preparedness in the cloud?",
+      "title_ko": "S-2: 클라우드에서 인시던트 대응 및 준비에 대한 조직은 얼마나 준비되어 있나요?",
+      "area": "CAF - Strategy",
+      "area_ko": "CAF - Strategy",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "secops-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:SE:12",
+        "MCSB:IR-1",
+        "MCSB:IR-2"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "S-2-1",
+          "title_ko": "S-2-1: 전체 비즈니스 전략에 맞게 클라우드별 인시던트 대응 계획을 수립했습니다.",
+          "title_en": "S-2-1: Established a cloud-specific incident response plan aligned with the overall business strategy."
+        },
+        {
+          "code": "S-2-2",
+          "title_ko": "S-2-2: 클라우드 서비스 공급자와 조정하도록 인시던트 에스컬레이션 프로토콜을 정의했습니다.",
+          "title_en": "S-2-2: Defined incident escalation protocols to coordinate with cloud service providers."
+        },
+        {
+          "code": "S-2-3",
+          "title_ko": "S-2-3: 클라우드 환경과 관련된 정기적인 인시던트 대응 훈련 및 시뮬레이션을 수행했습니다.",
+          "title_en": "S-2-3: Conducted regular incident response drills and simulations specific to cloud environments."
+        },
+        {
+          "code": "S-2-4",
+          "title_ko": "S-2-4: 클라우드 인시던트에 대한 신속한 포렌식 데이터 수집 및 분석을 위한 프로세스를 수립했습니다.",
+          "title_en": "S-2-4: Established a process for rapid forensic data collection and analysis for cloud incidents."
+        },
+        {
+          "code": "S-2-5",
+          "title_ko": "S-2-5: 인시던트 대응과 관련된 각 팀에 대해 명확한 역할을 정의하여 겹치거나 모호성을 보장합니다.",
+          "title_en": "S-2-5: Defined clear roles for each team involved in incident response, ensuring no overlap or ambiguity."
+        },
+        {
+          "code": "S-2-6",
+          "title_ko": "S-2-6: 잠재적인 위협 및 변칙을 실시간으로 감지하는 통합 연속 모니터링 도구입니다.",
+          "title_en": "S-2-6: Integrated continuous monitoring tools to detect potential threats and anomalies in real time."
+        },
+        {
+          "code": "S-2-7",
+          "title_ko": "S-2-7: 조직의 안정성 및 성능 요구 사항에 맞게 인시던트 대응 프로세스를 조정합니다.",
+          "title_en": "S-2-7: Aligned incident response processes with the organization’s reliability and performance requirements."
+        },
+        {
+          "code": "S-2-8",
+          "title_ko": "S-2-8: 비즈니스 연속성에 대한 클라우드 관련 인시던트의 잠재적 영향을 평가하기 위해 위험 평가를 수행했습니다.",
+          "title_en": "S-2-8: Conducted a risk assessment to evaluate potential impacts of cloud-specific incidents on business continuity."
+        },
+        {
+          "code": "S-2-10",
+          "title_ko": "S-2-10: 새로운 클라우드 위협을 고려하여 인시던트 대응 전략을 정기적으로 검토하고 업데이트했습니다.",
+          "title_en": "S-2-10: Reviewed and updated the incident response strategy periodically to account for emerging cloud threats."
+        },
+        {
+          "code": "S-2-11",
+          "title_ko": "S-2-11: 비상 시 적절한 응급 액세스 계정이 구성됩니다.",
+          "title_en": "S-2-11: Appropriate emergency access accounts are configured in case of an emergency."
+        },
+        {
+          "code": "S-2-12",
+          "title_ko": "S-2-12: 위 중 어느 것도 없습니다.",
+          "title_en": "S-2-12: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · S-2] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(secops-owner)와 함께 공식 선택지(11개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:S-3",
+      "code": "S-3",
+      "title": "S-3: How well has your organization defined a strategy for data confidentiality in the cloud?",
+      "title_ko": "S-3: 조직에서 클라우드에서 데이터 기밀성을 위한 전략을 얼마나 잘 정의했는지 여부",
+      "area": "CAF - Strategy",
+      "area_ko": "CAF - Strategy",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:03",
+        "MCSB:DP-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "S-3-1",
+          "title_ko": "S-3-1: GDPR 및 HIPAA와 같은 규정에 부합하는 설정된 데이터 개인 정보 보호 및 보호 정책.",
+          "title_en": "S-3-1: Established data privacy and protection policies aligned with regulations like GDPR and HIPAA."
+        },
+        {
+          "code": "S-3-2",
+          "title_ko": "S-3-2: 데이터 기밀성에 대한 위험을 식별하고 완화하기 위한 위험 관리 프레임워크를 정의했습니다.",
+          "title_en": "S-3-2: Defined a risk management framework to identify and mitigate risks to data confidentiality."
+        },
+        {
+          "code": "S-3-4",
+          "title_ko": "S-3-4: 중요한 데이터에 대한 모든 액세스에 대한 감사 로그를 만들고 정기적으로 변칙을 검토합니다.",
+          "title_en": "S-3-4: Created audit logs for all access to sensitive data and review them periodically for anomalies."
+        },
+        {
+          "code": "S-3-5",
+          "title_ko": "S-3-5: 중요한 정보를 처리하는 직원을 위한 데이터 기밀성, 무결성 및 가용성(CIA)에 대한 교육 프로그램을 개발했습니다.",
+          "title_en": "S-3-5: Developed training programs on data confidentiality, integrity and availability (CIA) for employees handling sensitive information."
+        },
+        {
+          "code": "S-3-6",
+          "title_ko": "S-3-6: 클라우드 데이터 기밀 위험 관리를 담당하는 데이터 보호 책임자로 지정되었습니다.",
+          "title_en": "S-3-6: Designated a data protection officer responsible for managing cloud data confidentiality risks."
+        },
+        {
+          "code": "S-3-7",
+          "title_ko": "S-3-7: 정기적으로 데이터 개인 정보 보호 조치를 평가하고 규정 변경 및 새로운 위험에 따라 조정합니다.",
+          "title_en": "S-3-7: Periodically assess data privacy measures and make adjustments based on regulatory changes and new risks."
+        },
+        {
+          "code": "S-3-8",
+          "title_ko": "S-3-8: 중요한 계정에 대한 수명 주기 관리 정책이 있으며 권한 있는 계정은 정기적으로 검토됩니다.",
+          "title_en": "S-3-8: There is a lifecycle management policy for critical accounts, and privileged accounts are reviewed regularly."
+        },
+        {
+          "code": "S-3-9",
+          "title_ko": "S-3-9: 위 중 어느 것도 없습니다.",
+          "title_en": "S-3-9: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · S-3] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:S-4",
+      "code": "S-4",
+      "title": "S-4: How comprehensive is your organization’s strategy for data and system integrity in the cloud?",
+      "title_ko": "S-4: 클라우드의 데이터 및 시스템 무결성에 대한 조직의 전략은 얼마나 포괄적입니까?",
+      "area": "CAF - Strategy",
+      "area_ko": "CAF - Strategy",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:07",
+        "MCSB:DP-3"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "S-4-2",
+          "title_ko": "S-4-2: 액세스 제어, 암호화 및 변조 방지 로깅을 포함하여 데이터 무결성에 대한 정의된 컨트롤입니다.",
+          "title_en": "S-4-2: Defined controls for data integrity, including access control, encryption, and tamper-proof logging."
+        },
+        {
+          "code": "S-4-4",
+          "title_ko": "S-4-4: 중요한 시스템에 대한 무결성 요구 사항의 우선 순위를 지정하는 시스템 분류 프로세스를 설정했습니다.",
+          "title_en": "S-4-4: Established a system classification process to prioritize integrity requirements for critical systems."
+        },
+        {
+          "code": "S-4-7",
+          "title_ko": "S-4-7: 자동화를 사용하여 인프라 및 애플리케이션 배포에서 무결성을 적용합니다.",
+          "title_en": "S-4-7: Used automation to enforce integrity across infrastructure and application deployments."
+        },
+        {
+          "code": "S-4-8",
+          "title_ko": "S-4-8: 위 중 어느 것도 없습니다.",
+          "title_en": "S-4-8: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · S-4] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:S-5",
+      "code": "S-5",
+      "title": "S-5: How well has your organization defined a strategy for availability in the cloud?",
+      "title_ko": "S-5: 조직에서 클라우드의 가용성 전략을 얼마나 잘 정의했는지 여부",
+      "area": "CAF - Strategy",
+      "area_ko": "CAF - Strategy",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:RE:09",
+        "MCSB:BR-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "S-5-1",
+          "title_ko": "S-5-1: 중요한 시스템에 대한 가용성 요구 사항을 정의하고 클라우드 채택 전략에 포함했습니다.",
+          "title_en": "S-5-1: Defined availability requirements for critical systems and included them in the cloud adoption strategy."
+        },
+        {
+          "code": "S-5-2",
+          "title_ko": "S-5-2: 중단 중에 가동 중지 시간을 최소화하기 위해 설정된 중복성 및 장애 조치(failover) 메커니즘입니다.",
+          "title_en": "S-5-2: Established redundancy and failover mechanisms to ensure minimal downtime during disruptions."
+        },
+        {
+          "code": "S-5-3",
+          "title_ko": "S-5-3: 위의 내용이 없습니다.",
+          "title_en": "S-5-3: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · S-5] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(3개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:P-1",
+      "code": "P-1",
+      "title": "P-1: How effectively has your organization defined a strategy for confidentiality in the cloud?",
+      "title_ko": "P-1: 조직에서 클라우드의 기밀 유지 전략을 얼마나 효과적으로 정의했는지 여부",
+      "area": "CAF - Plan",
+      "area_ko": "CAF - 계획",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:03",
+        "MCSB:DP-1",
+        "MCSB:DP-2"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "P-1-1",
+          "title_ko": "P-1-1: 규정 요구 사항 및 비즈니스 요구 사항에 따라 중요한 데이터를 식별하고 분류합니다.",
+          "title_en": "P-1-1: Identified and classified sensitive data based on regulatory requirements and business needs."
+        },
+        {
+          "code": "P-1-2",
+          "title_ko": "P-1-2: 중요한 클라우드 데이터에 액세스하기 위한 MFA(다단계 인증) 구현",
+          "title_en": "P-1-2: Implemented multi-factor authentication (MFA) for accessing sensitive cloud data."
+        },
+        {
+          "code": "P-1-3",
+          "title_ko": "P-1-3: 엔드포인트 및 클라우드 서비스에서 중요한 데이터를 모니터링하고 보호하는 DLP(데이터 손실 방지) 도구를 배포했습니다.",
+          "title_en": "P-1-3: Deployed Data Loss Prevention (DLP) tools to monitor and protect sensitive data across endpoints and cloud services."
+        },
+        {
+          "code": "P-1-5",
+          "title_ko": "P-1-5: Microsoft Entra ID 또는 다른 관리 ID 공급자가 사용자 인증에 사용됩니다.",
+          "title_en": "P-1-5: Microsoft Entra ID or another managed identity provider is used for user authentication."
+        },
+        {
+          "code": "P-1-6",
+          "title_ko": "P-1-6: 최신 인증 및 권한 부여 프로토콜(OpenID Connect, OAuth 2.0)은 애플리케이션 및 서비스에서 사용됩니다.",
+          "title_en": "P-1-6: Modern authentication and authorization protocols (OpenID Connect, OAuth 2.0) are used in applications and services."
+        },
+        {
+          "code": "P-1-7",
+          "title_ko": "P-1-7: Azure 플랫폼 서비스에 액세스할 때 API 키 및 연결 문자열 관리 ID를 사용하는 것이 좋습니다.",
+          "title_en": "P-1-7: When accessing Azure platform services, managed identities are preferred over API keys and connection strings."
+        },
+        {
+          "code": "P-1-8",
+          "title_ko": "P-1-8: 위 중 어느 것도 없습니다.",
+          "title_en": "P-1-8: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · P-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:P-2",
+      "code": "P-2",
+      "title": "P-2: How comprehensive is your organization’s approach for data and system integrity in the cloud?",
+      "title_ko": "P-2: 클라우드의 데이터 및 시스템 무결성에 대한 조직의 접근 방식은 얼마나 포괄적입니까?",
+      "area": "CAF - Plan",
+      "area_ko": "CAF - 계획",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:07",
+        "MCSB:DP-3"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "P-2-1",
+          "title_ko": "P-2-1: 데이터 및 시스템에 대한 무단 변경을 감지하고 방지하기 위해 자동화된 무결성 모니터링을 설정했습니다.",
+          "title_en": "P-2-1: Established automated integrity monitoring to detect and prevent unauthorized changes to data and systems."
+        },
+        {
+          "code": "P-2-2",
+          "title_ko": "P-2-2: 일관되고 규정을 준수하는 시스템 설정을 보장하기 위한 표준화된 구성 관리 프로세스입니다.",
+          "title_en": "P-2-2: Standardized configuration management processes to ensure consistent and compliant system setups."
+        },
+        {
+          "code": "P-2-4",
+          "title_ko": "P-2-4: 중요한 클라우드 시스템 및 데이터 자산의 실시간 변경 내용을 모니터링하는 관찰성 도구를 배포했습니다.",
+          "title_en": "P-2-4: Deployed observability tools to monitor real-time changes in critical cloud systems and data assets."
+        },
+        {
+          "code": "P-2-6",
+          "title_ko": "P-2-6: 위 중 어느 것도 없습니다.",
+          "title_en": "P-2-6: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · P-2] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:P-3",
+      "code": "P-3",
+      "title": "P-3: How robust is your organization’s strategy for availability in the cloud?",
+      "title_ko": "P-3: 클라우드에서 가용성을 위한 조직의 전략은 얼마나 강력합니까?",
+      "area": "CAF - Plan",
+      "area_ko": "CAF - 계획",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "sre-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:RE:05",
+        "WAF:RE:09",
+        "MCSB:BR-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "P-3-1",
+          "title_ko": "P-3-1: 고가용성을 위한 표준화된 애플리케이션 및 인프라 디자인 패턴.",
+          "title_en": "P-3-1: Standardized application and infrastructure design patterns for high availability."
+        },
+        {
+          "code": "P-3-3",
+          "title_ko": "P-3-3: 가용성 메트릭을 실시간으로 추적하도록 가동 시간 모니터링 및 경고 시스템을 설정했습니다.",
+          "title_en": "P-3-3: Established uptime monitoring and alerting systems to track availability metrics in real time."
+        },
+        {
+          "code": "P-3-4",
+          "title_ko": "P-3-4: 비용, 성능 및 복원력 목표의 균형을 맞추기 위해 주기적으로 가용성 표준을 검토했습니다.",
+          "title_en": "P-3-4: Periodically reviewed availability standards to balance cost, performance, and resilience objectives."
+        },
+        {
+          "code": "P-3-5",
+          "title_ko": "P-3-5: 침투 테스트 프로세스가 설정되고 수행됩니다.",
+          "title_en": "P-3-5: Penetration testing processes are established and conducted."
+        },
+        {
+          "code": "P-3-6",
+          "title_ko": "P-3-6: 위 중 어느 것도 없습니다.",
+          "title_en": "P-3-6: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · P-3] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(sre-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:R-1",
+      "code": "R-1",
+      "title": "R-1: How mature is your organization’s implementation of a secure and scalable cloud foundation (Azure landing zone)?",
+      "title_ko": "R-1: 조직이 안전하고 확장 가능한 클라우드 기반(Azure 랜딩 존)을 구현하는 것이 얼마나 성숙합니까?",
+      "area": "CAF - Ready",
+      "area_ko": "CAF - 준비됨",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "CAF:ready",
+        "MCSB:NS-1",
+        "MCSB:LT-1",
+        "WAF:RE:05"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "R-1-1",
+          "title_ko": "R-1-1: 확장 가능하고 안전한 기반을 제공하기 위해 Azure의 디자인 원칙에 따라 랜딩 존을 설정했습니다.",
+          "title_en": "R-1-1: Established a landing zone based on Azure’s design principles to provide a scalable and secure foundation."
+        },
+        {
+          "code": "R-1-2",
+          "title_ko": "R-1-2: 여러 구독에서 리소스를 효율적으로 관리하도록 관리 그룹을 구현했습니다.",
+          "title_en": "R-1-2: Implemented management groups to govern resources across subscriptions efficiently."
+        },
+        {
+          "code": "R-1-3",
+          "title_ko": "R-1-3: 액세스를 보호하기 위해 랜딩 존의 일부로 IAM(ID 및 액세스 관리) 정책을 정의했습니다.",
+          "title_en": "R-1-3: Defined identity and access management (IAM) policies as part of the landing zone to secure access."
+        },
+        {
+          "code": "R-1-4",
+          "title_ko": "R-1-4: 랜딩 존 내에서 조직 정책 준수를 적용하는 거버넌스 전략을 개발했습니다.",
+          "title_en": "R-1-4: Developed a governance strategy within the landing zone to enforce compliance with organizational policies."
+        },
+        {
+          "code": "R-1-5",
+          "title_ko": "R-1-5: 안전하고 안정적인 연결을 지원하도록 랜딩 존 내에서 허브 및 스포크 네트워크 토폴로지 구성",
+          "title_en": "R-1-5: Configured a hub-and-spoke network topology within the landing zone to support secure and reliable connectivity."
+        },
+        {
+          "code": "R-1-6",
+          "title_ko": "R-1-6: 랜딩 존 성능 및 규정 준수에 대한 가시성을 제공하는 통합 모니터링 및 로깅 도구입니다.",
+          "title_en": "R-1-6: Integrated monitoring and logging tools to provide visibility into landing zone performance and compliance."
+        },
+        {
+          "code": "R-1-7",
+          "title_ko": "R-1-7: 관리 효율성 및 보고를 개선하기 위해 설정된 리소스 조직 표준입니다.",
+          "title_en": "R-1-7: Established resource organization standards to improve manageability and reporting."
+        },
+        {
+          "code": "R-1-8",
+          "title_ko": "R-1-8: 랜딩 존에서 워크로드를 추가하거나 수정하기 위한 모듈식 템플릿을 포함하여 확장성을 위해 설계되었습니다.",
+          "title_en": "R-1-8: Designed for scalability by including modular templates for adding or modifying workloads in the landing zone."
+        },
+        {
+          "code": "R-1-9",
+          "title_ko": "R-1-9: 랜딩 존 설계에 재해 복구 및 장애 조치(failover) 전략을 통합했습니다.",
+          "title_en": "R-1-9: Incorporated disaster recovery and failover strategies into the landing zone design."
+        },
+        {
+          "code": "R-1-10",
+          "title_ko": "R-1-10: 랜딩 존 구성을 진화하는 비즈니스 요구 사항 및 모범 사례에 맞게 정기적으로 검토 및 업데이트를 수행했습니다.",
+          "title_en": "R-1-10: Conducted regular reviews and updates to align landing zone configurations with evolving business needs and best practices."
+        },
+        {
+          "code": "R-1-11",
+          "title_ko": "R-1-11: 랜딩 존을 효과적으로 관리하고 유지 관리하도록 훈련된 이해 관계자입니다.",
+          "title_en": "R-1-11: Trained stakeholders to manage and maintain the landing zone effectively."
+        },
+        {
+          "code": "R-1-12",
+          "title_ko": "R-1-12: 위 중 어느 것도 없습니다.",
+          "title_en": "R-1-12: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · R-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(12개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-1",
+      "code": "A-1",
+      "title": "A-1: How well has your organization adopted modern security posture practices?",
+      "title_ko": "A-1: 조직에서 최신 보안 태세 관행을 얼마나 잘 채택했는지 여부",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "WAF:OE:05",
+        "MCSB:IM-1",
+        "MCSB:PA-1",
+        "MCSB:DS-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-1-1",
+          "title_ko": "A-1-1: Azure Resource Manager 템플릿, Bicep 또는 Terraform과 같은 도구를 사용하여 자동화된 인프라 배포 및 구성",
+          "title_en": "A-1-1: Automated infrastructure deployments and configurations using tools like Azure Resource Manager templates, Bicep, or Terraform."
+        },
+        {
+          "code": "A-1-2",
+          "title_ko": "A-1-2: 단위, 통합 및 회귀 테스트와 같은 자동화된 보안 테스트 절차를 설정하여 워크로드의 유효성을 검사합니다.",
+          "title_en": "A-1-2: Established automated security testing procedures, such as unit, integration, and regression tests, to validate workloads."
+        },
+        {
+          "code": "A-1-3",
+          "title_ko": "A-1-3: Azure Monitor 또는 Microsoft Sentinel과 같은 도구를 사용하여 인프라 및 워크로드에 대한 모니터링 및 경고를 구현했습니다.",
+          "title_en": "A-1-3: Implemented monitoring and alerting for infrastructure and workloads using tools like Azure Monitor or Microsoft Sentinel."
+        },
+        {
+          "code": "A-1-4",
+          "title_ko": "A-1-4: 인프라 및 소프트웨어 구성에 대한 수정 사항을 추적, 검토 및 승인하기 위한 변경 관리 사례를 채택했습니다.",
+          "title_en": "A-1-4: Adopted change management practices to track, review, and approve modifications to infrastructure and software configurations."
+        },
+        {
+          "code": "A-1-5",
+          "title_ko": "A-1-5: 잘못된 구성 또는 규정 준수 위반과 같은 일반적인 보안 문제에 대한 자동화된 수정 워크플로입니다.",
+          "title_en": "A-1-5: Automated remediation workflows for common security issues, such as misconfigurations or compliance violations."
+        },
+        {
+          "code": "A-1-6",
+          "title_ko": "A-1-6: 인프라 및 애플리케이션에 대한 액세스를 보호하기 위해 RBAC(역할 기반 액세스 제어) 및 다단계 인증을 구성했습니다.",
+          "title_en": "A-1-6: Configured role-based access controls (RBAC) and multifactor authentication to secure access to infrastructure and applications."
+        },
+        {
+          "code": "A-1-7",
+          "title_ko": "A-1-7: 진화하는 보안 표준을 준수하기 위해 IaC(Infrastructure as Code) 템플릿 및 CI/CD 파이프라인에 대한 정기적인 검토를 수행했습니다.",
+          "title_en": "A-1-7: Conducted periodic reviews of infrastructure as code (IaC) templates and CI/CD pipelines to ensure compliance with evolving security standards."
+        },
+        {
+          "code": "A-1-8",
+          "title_ko": "A-1-8: 보안 코딩 및 인프라 관리 사례에 대해 정기적으로 학습된 개발자 및 관리자.",
+          "title_en": "A-1-8: Regularly trained developers and administrators on secure coding and infrastructure management practices."
+        },
+        {
+          "code": "A-1-9",
+          "title_ko": "A-1-9: 위 중 어느 것도 없습니다.",
+          "title_en": "A-1-9: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-2",
+      "code": "A-2",
+      "title": "A-2: How effectively does your organization secure its network and application layers?",
+      "title_ko": "A-2: 조직에서 네트워크 및 애플리케이션 계층을 얼마나 효과적으로 보호하나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "network-security-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:NS-1",
+        "MCSB:NS-2",
+        "MCSB:NS-3",
+        "MCSB:NS-5",
+        "MCSB:NS-6",
+        "WAF:SE:04",
+        "WAF:SE:06",
+        "sub-shield.ap-01"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-2-1",
+          "title_ko": "A-2-1: DDoS 공격으로부터 보호하기 위해 모든 공용 IP 주소에서 DDoS Protection을 사용하도록 설정됩니다.",
+          "title_en": "A-2-1: DDoS Protection is enabled on all public-facing IP addresses to protect against DDoS attacks."
+        },
+        {
+          "code": "A-2-2",
+          "title_ko": "A-2-2: 고급 위협 인텔리전스 기능이 있는 중앙에서 관리되는 차세대 계층 3-7 방화벽은 트래픽 흐름을 제어하고, 알려진 악성 IP/도메인과의 통신을 차단하고, 안전하지 않은 레거시 프로토콜을 검색하는 데 사용됩니다.",
+          "title_en": "A-2-2: A centrally-managed, next-generation Layer 3-7 firewall with advanced threat intelligence capabilities is used to govern traffic flows, block communication with known malicious IPs/domains, and detect insecure legacy protocols."
+        },
+        {
+          "code": "A-2-3",
+          "title_ko": "A-2-3: WAF(웹 애플리케이션 방화벽)는 일반적인 악용 및 취약성으로부터 모든 웹 애플리케이션 및 API를 보호하는 데 사용됩니다.",
+          "title_en": "A-2-3: A web application firewall (WAF) is used to protect all web applications and APIs from common exploits and vulnerabilities."
+        },
+        {
+          "code": "A-2-4",
+          "title_ko": "A-2-4: VNet(가상 네트워크) 및 서브넷은 코어/공유 서비스, 고부가가치 애플리케이션 및 비프로덕션 환경을 분할하는 데 사용됩니다.",
+          "title_en": "A-2-4: Virtual Networks (VNets) and Subnets are used to segment core/shared services, high-value applications, and non-production environments."
+        },
+        {
+          "code": "A-2-5",
+          "title_ko": "A-2-5: NSG(네트워크 보안 그룹)가 서브넷에 적용되어 권한 있는 트래픽 흐름을 명시적으로 허용합니다.",
+          "title_en": "A-2-5: Network Security Groups (NSGs) are applied to subnets to explicitly allow authorized traffic flows."
+        },
+        {
+          "code": "A-2-6",
+          "title_ko": "A-2-6: 프라이빗 엔드포인트는 Vnet의 애플리케이션 또는 서버에 대한 Azure 서비스에 대한 액세스를 제한하도록 구성됩니다.",
+          "title_en": "A-2-6: Private Endpoints are configured to restrict access to Azure services to applications or servers on your Vnets"
+        },
+        {
+          "code": "A-2-7",
+          "title_ko": "A-2-7: 위 중 어느 것도 없습니다.",
+          "title_en": "A-2-7: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-2] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(network-security-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-3",
+      "code": "A-3",
+      "title": "A-3: How effectively are cryptographic standards and secure communication practices implemented?",
+      "title_ko": "A-3: 암호화 표준 및 보안 통신 관행이 얼마나 효과적으로 구현되나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "security-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "MCSB:DP-3",
+        "MCSB:DP-4",
+        "WAF:SE:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-3-1",
+          "title_ko": "A-3-1: AES-256과 같은 업계 표준 암호화 알고리즘은 암호화에 사용되며 SHA-2와 같은 보안 최신 해시 알고리즘은 무결성 확인을 위해 사용됩니다.",
+          "title_en": "A-3-1: Industry-standard cryptographic algorithms like AES-256 are used for encryption, and secure modern hashing algorithms like SHA-2 are employed for integrity verification."
+        },
+        {
+          "code": "A-3-2",
+          "title_ko": "A-3-2: TLS 1.2 이상만 통신 채널을 보호하는 데 사용됩니다.",
+          "title_en": "A-3-2: Only TLS 1.2 or later is used to secure communication channels."
+        },
+        {
+          "code": "A-3-3",
+          "title_ko": "A-3-3: 미사용 데이터 및 전송 중인 데이터는 클라우드 공급자가 제공하는 네이티브 암호화 메커니즘을 포함하여 강력한 암호화 표준을 사용하여 암호화됩니다.",
+          "title_en": "A-3-3: Data at rest and data in transit are encrypted using strong encryption standards, including native encryption mechanisms provided by the cloud provider."
+        },
+        {
+          "code": "A-3-4",
+          "title_ko": "A-3-4: 암호화 프로토콜 및 구성에 대한 정기적인 검토 및 감사를 수행하여 진화하는 보안 표준에 부합하는지 확인합니다.",
+          "title_en": "A-3-4: Periodic reviews and audits of cryptographic protocols and configurations are performed to ensure they align with evolving security standards."
+        },
+        {
+          "code": "A-3-5",
+          "title_ko": "A-3-5: 위 중 어느 것도 없습니다.",
+          "title_en": "A-3-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-3] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-4",
+      "code": "A-4",
+      "title": "A-4: How well are passwords, secrets, and access management practices implemented?",
+      "title_ko": "A-4: 암호, 비밀 및 액세스 관리 방법이 얼마나 잘 구현되었나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "identity-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:DP-6",
+        "MCSB:DP-7",
+        "MCSB:DP-8",
+        "WAF:SE:09",
+        "sub-shield.en-01"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-4-1",
+          "title_ko": "A-4-1: 암호, 비밀 및 키는 Azure Key Vault와 같은 도구를 사용하여 애플리케이션 아티팩트 외부에서 관리됩니다.",
+          "title_en": "A-4-1: Passwords, secrets and keys are managed outside of application artifacts, using tools like Azure Key Vault."
+        },
+        {
+          "code": "A-4-2",
+          "title_ko": "A-4-2: 키 및 비밀에 대한 액세스 모델이 정의되고 모든 작업 및 액세스가 감사됩니다.",
+          "title_en": "A-4-2: The access model for keys and secrets is defined, and all operations and access are audited."
+        },
+        {
+          "code": "A-4-3",
+          "title_ko": "A-4-3: 손상된 자격 증명의 노출을 최소화하기 위해 비밀 및 키 회전 프로시저가 마련되어 있습니다.",
+          "title_en": "A-4-3: Secret and key rotation procedures are in place to minimize exposure of compromised credentials."
+        },
+        {
+          "code": "A-4-4",
+          "title_ko": "A-4-4: SSL/TLS 인증서의 만료 날짜가 모니터링되며 중단을 방지하기 위한 갱신 프로세스가 준비됩니다.",
+          "title_en": "A-4-4: Expiry dates for SSL/TLS certificates are monitored, with renewal processes in place to prevent disruptions."
+        },
+        {
+          "code": "A-4-5",
+          "title_ko": "A-4-5: 위 중 어느 것도 없습니다.",
+          "title_en": "A-4-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-4] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(identity-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-5",
+      "code": "A-5",
+      "title": "A-5: How effectively are endpoint and workload protections implemented?",
+      "title_ko": "A-5: 엔드포인트 및 워크로드 보호가 얼마나 효과적으로 구현되나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "secops-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:ES-1",
+        "MCSB:ES-2",
+        "MCSB:PV-5",
+        "MCSB:PV-6",
+        "WAF:SE:08"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-5-1",
+          "title_ko": "A-5-1: 엔드포인트 검색 및 응답(EDR)은 클라이언트 및 서버 엔드포인트에서 구현됩니다.",
+          "title_en": "A-5-1: Endpoint detection and response (EDR) is implemented on client and server endpoints."
+        },
+        {
+          "code": "A-5-2",
+          "title_ko": "A-5-2: 맬웨어 방지 솔루션은 모든 클라이언트 및 서버 엔드포인트에 배포됩니다.",
+          "title_en": "A-5-2: Anti-malware solutions are deployed on all client and server endpoints."
+        },
+        {
+          "code": "A-5-3",
+          "title_ko": "A-5-3: 환경의 컴퓨팅, 데이터 및 서비스 계층에 대해 위협 방지를 사용할 수 있습니다.",
+          "title_en": "A-5-3: Threat protection is enabled for the compute, data, and service layers of the environment."
+        },
+        {
+          "code": "A-5-4",
+          "title_ko": "A-5-4: 취약성을 최소화하기 위해 모든 엔드포인트 및 워크로드에 보안 업데이트 및 패치가 즉시 적용됩니다.",
+          "title_en": "A-5-4: Security updates and patches are applied to all endpoints and workloads promptly to minimize vulnerabilities."
+        },
+        {
+          "code": "A-4-5",
+          "title_ko": "A-4-5: 위 중 어느 것도 없습니다.",
+          "title_en": "A-4-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-5] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(secops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-6",
+      "code": "A-6",
+      "title": "A-6: How effectively are governance and management practices implemented across the hybrid estate?",
+      "title_ko": "A-6: 하이브리드 자산 전체에서 거버넌스 및 관리 관행이 얼마나 효과적으로 구현되나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "platform-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "MCSB:AM-1",
+        "MCSB:PV-2",
+        "MCSB:ES-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-6-1",
+          "title_ko": "A-6-1: 단일 거버넌스 및 관리 계층은 Azure, 비 Azure 및 온-프레미스 워크로드에서 사용됩니다.",
+          "title_en": "A-6-1: A single governance and management layer is used across Azure, non-Azure, and on-premises workloads."
+        },
+        {
+          "code": "A-6-2",
+          "title_ko": "A-6-2: 온-프레미스 및 다중 클라우드 워크로드의 보안 권장 사항 및 경고는 단일 콘솔로 통합됩니다.",
+          "title_en": "A-6-2: Security recommendations and alerts from on-premises and multi-cloud workloads are consolidated into a single console."
+        },
+        {
+          "code": "A-6-3",
+          "title_ko": "A-6-3: MDE(Defender for Servers)를 활용하여 하이브리드 워크로드를 보호합니다.",
+          "title_en": "A-6-3: Defender for Servers (MDE) is leveraged to protect hybrid workloads."
+        },
+        {
+          "code": "A-6-4",
+          "title_ko": "A-6-4: 정책 및 구성은 하이브리드 자산 전체에서 규정 준수를 위해 지속적으로 모니터링됩니다.",
+          "title_en": "A-6-4: Policies and configurations are continuously monitored for compliance across the hybrid estate."
+        },
+        {
+          "code": "A-6-5",
+          "title_ko": "A-6-5: 위 중 어느 것도 없습니다.",
+          "title_en": "A-6-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-6] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(platform-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-7",
+      "code": "A-7",
+      "title": "A-7: How well is security integrated into the development lifecycle and DevOps processes?",
+      "title_ko": "A-7: 개발 수명 주기 및 DevOps 프로세스에 보안이 얼마나 잘 통합되어 있나요?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "MCSB:DS-1",
+        "MCSB:DS-2",
+        "MCSB:DS-3",
+        "WAF:SE:02",
+        "sub-shield.sc-01"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-7-1",
+          "title_ko": "A-7-1: 보안은 개발 및 릴리스 수명 주기의 모든 단계에 통합되었습니다.",
+          "title_en": "A-7-1: Security has been integrated into all phases of the development and release lifecycle."
+        },
+        {
+          "code": "A-7-2",
+          "title_ko": "A-7-2: SDL(보안 개발 수명 주기) 사례는 모든 프로젝트에 적용됩니다.",
+          "title_en": "A-7-2: Security Development Lifecycle (SDL) practices are applied in all projects."
+        },
+        {
+          "code": "A-7-3",
+          "title_ko": "A-7-3: 게이트 및 승인은 DevOps 릴리스 프로세스에서 구성됩니다.",
+          "title_en": "A-7-3: Gates and approvals are configured in DevOps release processes."
+        },
+        {
+          "code": "A-7-4",
+          "title_ko": "A-7-4: 분기 정책은 소스 제어 관리에 사용되고, 주 분기는 보호되며, 코드 검토가 필요합니다.",
+          "title_en": "A-7-4: Branch policies are used in source control management, the main branch is protected, and code reviews are required."
+        },
+        {
+          "code": "A-7-5",
+          "title_ko": "A-7-5: 모든 IaC/CaC 및 소스 코드 아티팩트가 CI/CD 파이프라인의 정적 코드 분석 및 취약성 검사를 비롯한 통합 보안 검사를 통해 소스 제어에서 검토, 검사 및 유지 관리됩니다.",
+          "title_en": "A-7-5: All IaC/CaC and source code artifacts are reviewed, scanned, and maintained in source control, with integrated security checks, including static code analysis and vulnerability scanning in CI/CD pipelines."
+        },
+        {
+          "code": "A-7-6",
+          "title_ko": "A-7-6: 위 중 어느 것도 없습니다.",
+          "title_en": "A-7-6: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-7] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-8",
+      "code": "A-8",
+      "title": "A-8: How secure are your development environments and tools?",
+      "title_ko": "A-8: 개발 환경 및 도구는 얼마나 안전합니까?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 30,
+      "crosswalk": [
+        "MCSB:DS-4",
+        "MCSB:DS-5",
+        "sub-shield.sc-02"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-8-1",
+          "title_ko": "A-8-1: 개발자 컴퓨터(자체 호스팅 빌드 에이전트 포함)는 보안 인시던트에 대해 관리 및 모니터링됩니다.",
+          "title_en": "A-8-1: Developer machines (including self-hosted build agents) are managed and monitored for security incidents."
+        },
+        {
+          "code": "A-8-2",
+          "title_ko": "A-8-2: 모든 개발 도구, 확장 및 통합이 신뢰성에 대해 평가됩니다.",
+          "title_en": "A-8-2: All development tools, extensions, and integrations are assessed for trustworthiness."
+        },
+        {
+          "code": "A-8-3",
+          "title_ko": "A-8-3: 빌드 환경의 모든 변경 내용에 대해 감사가 활성화됩니다.",
+          "title_en": "A-8-3: Auditing is enabled for all changes to the build environment."
+        },
+        {
+          "code": "A-8-4",
+          "title_ko": "A-8-4: 위 중 어느 것도 없습니다.",
+          "title_en": "A-8-4: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-8] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:A-9",
+      "code": "A-9",
+      "title": "A-9: How well are vulnerabilities and dependencies managed in your software development processes?",
+      "title_ko": "A-9: 소프트웨어 개발 프로세스에서 취약성 및 종속성을 얼마나 잘 관리합니까?",
+      "area": "CAF - Adopt",
+      "area_ko": "CAF - 채택",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "devsecops-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:DS-6",
+        "MCSB:PV-5",
+        "WAF:SE:11",
+        "sub-shield.sc-03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "A-9-1",
+          "title_ko": "A-9-1: SBoM(소프트웨어 청구서)은 사용되는 모든 종속성, 프레임워크 및 라이브러리에 대해 유지 관리됩니다.",
+          "title_en": "A-9-1: A software bill of materials (SBoM) is maintained for all dependencies, frameworks, and libraries used."
+        },
+        {
+          "code": "A-9-2",
+          "title_ko": "A-9-2: 취약성 데이터가 수집되고 취약한 종속성이 사용 중일 때 보안 버그를 자동으로 업데이트하거나 만드는 데 사용됩니다.",
+          "title_en": "A-9-2: Vulnerability data is ingested and used to automatically update or create security bugs when vulnerable dependencies are in use."
+        },
+        {
+          "code": "A-9-3",
+          "title_ko": "A-9-3: 일반 빌드(예: 매일)는 자동화된 보안 테스트를 수행하여 CI/CD 파이프라인의 일부로 비프로덕션 환경에 자동으로 배포됩니다.",
+          "title_en": "A-9-3: Regular builds (e.g., daily) are deployed automatically to non-production environments as part of a CI/CD pipeline, with automated security testing performed."
+        },
+        {
+          "code": "A-9-4",
+          "title_ko": "A-9-4: 위 중 어느 것도 없습니다.",
+          "title_en": "A-9-4: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · A-9] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(devsecops-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:G-1",
+      "code": "G-1",
+      "title": "G-1: How comprehensive are your organization's efforts in maintaining a dynamic and secure governance framework for your cloud estate?",
+      "title_ko": "G-1: 클라우드 자산에 대한 동적 및 보안 거버넌스 프레임워크를 유지 관리하는 조직의 노력은 얼마나 포괄적입니까?",
+      "area": "CAF - Govern",
+      "area_ko": "CAF - Govern",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "governance-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:AM-1",
+        "MCSB:PV-2",
+        "MCSB:PV-5",
+        "WAF:CO:07"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "G-1-1",
+          "title_ko": "G-1-1: 자산 검색 및 추적은 가상 머신, 컨테이너 및 SaaS 애플리케이션에 대해 지속적으로 구현됩니다.",
+          "title_en": "G-1-1: Asset discovery and tracking are continuously implemented for virtual machines, containers, and SaaS applications."
+        },
+        {
+          "code": "G-1-2",
+          "title_ko": "G-1-2: 지속적인 취약성 평가가 수행되고 식별된 위험이 즉시 해결됩니다.",
+          "title_en": "G-1-2: Continuous vulnerability assessments are conducted, and identified risks are promptly addressed."
+        },
+        {
+          "code": "G-1-3",
+          "title_ko": "G-1-3: Azure Policy는 기준 보안 표준을 적용하고 MCSB와 같은 프레임워크의 준수를 모니터링하는 데 사용됩니다.",
+          "title_en": "G-1-3: Azure Policy is used to enforce baseline security standards and monitor compliance with frameworks like MCSB."
+        },
+        {
+          "code": "G-1-4",
+          "title_ko": "G-1-4: 사용하지 않는 클라우드 리소스의 서비스 해제 또는 격리 정책이 적용됩니다.",
+          "title_en": "G-1-4: Policies for decommissioning or isolating unused cloud resources are enforced."
+        },
+        {
+          "code": "G-1-5",
+          "title_ko": "G-1-5: 위 중 어느 것도 없습니다.",
+          "title_en": "G-1-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · G-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(governance-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:G-2",
+      "code": "G-2",
+      "title": "G-2: How effectively does your organization sustain its security posture in the cloud over time?",
+      "title_ko": "G-2: 조직은 시간이 지남에 따라 클라우드에서 보안 태세를 얼마나 효과적으로 유지하나요?",
+      "area": "CAF - Govern",
+      "area_ko": "CAF - Govern",
+      "question_type": "multiSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "security-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:SE:01",
+        "WAF:OE:01",
+        "MCSB:PV-1"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "G-2-1",
+          "title_ko": "G-2-1: 개선 영역을 식별하기 위해 주기적인 보안 상태 평가가 수행됩니다.",
+          "title_en": "G-2-1: Periodic security posture assessments are conducted to identify areas for improvement."
+        },
+        {
+          "code": "G-2-2",
+          "title_ko": "G-2-2: 시간에 따른 보안 상태 지속 가능성을 모니터링하고 보고하는 통합 보안 메트릭입니다.",
+          "title_en": "G-2-2: Integrated security metrics to monitor and report on security posture sustainability over time."
+        },
+        {
+          "code": "G-2-3",
+          "title_ko": "G-2-3: 클라우드 보안 팀을 위한 지속적인 보안 교육 및 교육을 위한 프레임워크를 정의했습니다.",
+          "title_en": "G-2-3: Defined a framework for ongoing security training and education for cloud security teams."
+        },
+        {
+          "code": "G-2-4",
+          "title_ko": "G-2-4: 새로운 위협을 처리하기 위한 지침이 확립되어 알 수 없는 위험에 대한 준비를 보장합니다.",
+          "title_en": "G-2-4: Established guidelines for handling emerging threats, ensuring preparedness for unknown risks."
+        },
+        {
+          "code": "G-2-5",
+          "title_ko": "G-2-5: 장기 보안 목표를 조직의 비즈니스 목표에 맞게 조정하는 로드맵을 만들었습니다.",
+          "title_en": "G-2-5: Created a roadmap to align long-term security goals with the organization’s business objectives."
+        },
+        {
+          "code": "G-2-6",
+          "title_ko": "G-2-6: 보안 상태를 모니터링하고 정책 준수를 보장하는 팀을 지정했습니다.",
+          "title_en": "G-2-6: Designated a team responsible for monitoring security posture and ensuring policy adherence."
+        },
+        {
+          "code": "G-2-7",
+          "title_ko": "G-2-7: 인시던트에서 배운 교훈을 보안 전략에 통합하는 피드백 루프를 설정했습니다.",
+          "title_en": "G-2-7: Established a feedback loop to incorporate lessons learned from incidents into the security strategy."
+        },
+        {
+          "code": "G-2-8",
+          "title_ko": "G-2-8: 지속적인 자세 관리에 자원을 사용할 수 있도록 보안 유지 예산을 유지합니다.",
+          "title_en": "G-2-8: Maintain a security sustainment budget to ensure resources are available for ongoing posture management."
+        },
+        {
+          "code": "G-2-9",
+          "title_ko": "G-2-9: 위 중 어느 것도 없습니다.",
+          "title_en": "G-2-9: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · G-2] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(security-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "CASA:M-1",
+      "code": "M-1",
+      "title": "M-1: How effectively is your cloud environment's security monitoring?",
+      "title_ko": "M-1: 클라우드 환경의 보안 모니터링이 얼마나 효과적으로 수행되나요?",
+      "area": "CAF - Manage",
+      "area_ko": "CAF - 관리",
+      "question_type": "multiSelect",
+      "automation_tier": "automated",
+      "severity": "high",
+      "owner_slot": "secops-owner",
+      "cadence_days": 14,
+      "crosswalk": [
+        "MCSB:LT-1",
+        "MCSB:LT-2",
+        "MCSB:LT-3",
+        "MCSB:LT-4",
+        "WAF:SE:10"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/secure/",
+      "choices": [
+        {
+          "code": "M-1-1",
+          "title_ko": "M-1-1: 리소스 간 보안 이벤트에 대한 로깅을 사용하도록 설정했습니다.",
+          "title_en": "M-1-1: Enabled logging for security events across resources."
+        },
+        {
+          "code": "M-1-2",
+          "title_ko": "M-1-2: Microsoft Sentinel(또는 타사)을 보안 원격 분석 수집을 위한 중앙 집중식 SIEM으로 구성했습니다.",
+          "title_en": "M-1-2: Configured Microsoft Sentinel (or 3rd party) as a centralized SIEM for security telemetry ingestion."
+        },
+        {
+          "code": "M-1-3",
+          "title_ko": "M-1-3: 무단 액세스 시도에 대한 경고가 설정되었습니다.",
+          "title_en": "M-1-3: Established alerting for unauthorized access attempts."
+        },
+        {
+          "code": "M-1-4",
+          "title_ko": "M-1-4: 고급 위협 탐지를 위해 Microsoft Defender XDR을 구현했습니다.",
+          "title_en": "M-1-4: Implemented Microsoft Defender XDR for advanced threat detection."
+        },
+        {
+          "code": "M-1-5",
+          "title_ko": "M-1-5: 위 중 어느 것도 없습니다.",
+          "title_en": "M-1-5: None of the above."
+        }
+      ],
+      "interview_guide_ko": "[CASA · M-1] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(secops-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

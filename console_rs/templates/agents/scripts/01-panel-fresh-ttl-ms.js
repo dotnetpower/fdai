@@ -70,7 +70,7 @@
         name: "Var", id: "var", role: "승인 요청 중재 (Approver)", shortRole: "승인 중재",
         layer: "pipeline", layerLabel: "핵심 운영 파이프라인", branch: "thor", branchLabel: "Thor 관할",
         reportsTo: "Thor", status: "working", statusLabel: "작업 중", tone: "human",
-        work: "HIL-8841 (pg-orders-kr 연결 풀 증설) 사람 승인 확인 대기 중재",
+        work: "HIL-8841 (pg-orders-kr 연결 풀 증설) 담당자 승인 확인 대기 중재",
         incident: "INC-2026-441", since: "19:41:05", observed: true,
         authority: "승인 중재 전담 · 침묵 시 자동 거부",
         separation: "승인자(Var) ≠ 실행자(Thor) 엄격 분리 (헌법 제7조)",
@@ -154,7 +154,7 @@
         name: "Loki", id: "loki", role: "카오스 복원력 검증 (Chaos)", shortRole: "카오스 검증",
         layer: "domain", layerLabel: "도메인 전문", branch: "forseti", branchLabel: "Forseti 관할",
         reportsTo: "Forseti", status: "unobserved", statusLabel: "상태 미확인", tone: "neutral",
-        work: "데이터 없음 (미수집) — 전용 테스트 범위 외부에서는 대기·비활성 유지",
+        work: "데이터 없음 (미수집): 전용 테스트 범위 외부에서는 대기·비활성 유지",
         incident: "없음", since: "-", observed: false,
         authority: "격리 카오스 검증 전담 · 전용 테스트 범위 외 실행 금지",
         separation: "운영 구독 직접 주입 차단 · 상태 미확인 시 0으로 표시하지 않음",
@@ -193,7 +193,7 @@
         primary: "안기억 (데이터 플랫폼팀)", backup: "플랫폼 운영팀", sla: "30분 내 백업 전환", proposal: false
       },
       {
-        name: "Saga", id: "saga", role: "2단계 감사 원장 (Auditor)", shortRole: "감사 원장",
+        name: "Saga", id: "saga", role: "2단계 운영 이력 (Auditor)", shortRole: "운영 이력",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
         reportsTo: "Odin (직속 스태프)", status: "watching", statusLabel: "감시 중", tone: "live",
         work: "SHA-256 해시 사슬 원장 #86641 무결성 봉인 및 추가 전용 감사 기록",
@@ -210,7 +210,7 @@
         name: "Norns", id: "norns", role: "이력 회고 · 규칙 제안 (Learner)", shortRole: "회고 학습",
         layer: "governance", layerLabel: "거버넌스 · 감사", branch: "staff", branchLabel: "Odin 직속 스태프",
         reportsTo: "Odin (직속 스태프)", status: "idle", statusLabel: "대기", tone: "neutral",
-        work: "감사 원장 기반 야간 회고 배치 대기 · Mimir 규칙 개선 후보 초안 생성",
+        work: "운영 이력 기반 야간 회고 배치 대기 · Mimir 규칙 개선 후보 초안 생성",
         incident: "없음", since: "19:15:00", observed: true,
         authority: "오프패스 학습 · 제안 전담 · 직접 규칙 활성화 불가",
         separation: "규칙 후보만 Mimir에 제안, 운영 적용은 심사 게이트 필수",
@@ -382,8 +382,22 @@
       return node;
     }
 
+    function extractCleanActionLabel(button) {
+      const aria = button.getAttribute("aria-label");
+      if (aria && aria.trim()) return aria.trim();
+      const clone = button.cloneNode(true);
+      if (clone && typeof clone.querySelectorAll === "function") {
+        clone.querySelectorAll(".tab-count, .stat-pill-v, [id$='Cnt']").forEach((el) => el.remove());
+      }
+      const cleaned = (clone && clone.textContent ? clone.textContent : button.textContent || "")
+        .replace(/[\u2014\u2013—]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return cleaned || button.getAttribute("data-ut-title") || "상세 보기";
+    }
+
     function enhanceAgentAction(button) {
-      const label = button.getAttribute("aria-label") || button.textContent.trim() || button.getAttribute("data-ut-title") || "상세 보기";
+      const label = extractCleanActionLabel(button);
       if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", label);
       if (!button.hasAttribute("data-ut-body")) {
         const body = button.matches("[data-ho-edit], #hoResetAllBtn")
@@ -616,7 +630,7 @@
       "decision-evidence.admission-retained": "판단 근거 증적 보존 완료",
       "measurement.control_loop.v1": "운영 제어 루프 관측 완료",
       "measurement.control_loop": "운영 제어 루프 관측 완료",
-      "audit.record": "감사 원장 해시 봉인",
+      "audit.record": "운영 이력 해시 봉인",
       "semantic.graph_evidence_refresh": "온톨로지 대화 근거 갱신",
       "observer.deployment.refreshed": "배포 환경 관측 갱신",
       "rca.hypothesis": "원인 분석 가설 수립",
@@ -626,23 +640,58 @@
       "fdai.anomaly.resolved": "운영 이상 정상화 확인",
       "fdai.forecast.updated": "용량 포화 사전 예측",
       "fdai.verdict.issued": "정책·위험 판정 발행",
-      "fdai.approval.requested": "사람 승인 요청 등록",
-      "fdai.audit.recorded": "감사 원장 해시 봉인",
+      "fdai.approval.requested": "담당자 승인 요청 등록",
+      "fdai.audit.recorded": "운영 이력 해시 봉인",
       "fdai.rule.grounded": "보안·운영 규칙 근거 대조",
       "fdai.effect.verified": "독립 효과 검증 통과",
       "fdai.context.indexed": "인벤토리 스냅샷 색인",
       "fdai.domain.advisory": "도메인 전문 자문 발행",
-      "fdai.chat.summary": "운영자 요약 브리핑 생성"
+      "fdai.chat.summary": "운영자 요약 브리핑 생성",
+      "aks_observer.plan.configure": "AKS 관측기 배포 계획 구성",
+      "hil.aks_observer.owner_immediate_approve": "소유자 즉시 승인",
+      "aks_observer.bundle.prepare_execute": "AKS 관측기 배포 번들 실행",
+      "aks_observer.image.verify": "컨테이너 이미지 서명·다이제스트 검증",
+      "aks_observer.job.progress": "AKS 관측기 배포 작업 진행",
+      "settings.general.patch": "콘솔 운영 설정 변경 기록",
+      "settings.integrations.patch": "외부 연동 설정 변경 기록",
+      "settings.notifications.patch": "알림 채널 설정 변경 기록",
+      "settings.security.patch": "보안·권한 설정 변경 기록",
+      "settings.models.patch": "AI 모델 설정 변경 기록",
+      "azure.resource_graph.observe": "Azure 리소스 인벤토리 관측",
+      "azure.resource_graph.tombstone": "삭제 리소스 툼스톤 기록",
+      "inventory.observer.sync": "Azure 인벤토리 고속 동기화",
+      "ontology.resource.projected": "온톨로지 리소스 그래프 반영",
+      "control_loop.t0_evaluate": "T0 OPA 정책 규칙 평가",
+      "azure.monitor.metrics.read": "Azure Monitor 메트릭 관측",
+      "azure.log_analytics.query": "Log Analytics 로그 질의",
+      "fdai.rule_evaluator.tick": "규칙 카탈로그 정기 평가",
+      "observation_campaign.metrics": "메트릭 관측 캠페인 완료",
+      "observation_campaign.logs": "로그 관측 캠페인 완료",
+      "observation_campaign.rules": "규칙 전수 평가 캠페인 완료",
+      "observation_campaign.activity-log": "활동 로그 수집 캠페인 완료",
+      "observation_campaign.inventory": "인벤토리 관측 캠페인 완료",
+      "analyzer.finding.detected": "T0 규칙 위반 탐지",
+      "ontology.finding.open": "온톨로지 규칙 탐지 기록"
     };
 
     const AGENT_ACTOR_KO = {
       "handover-readiness-observer": "인수인계 관측기 (Odin)",
       "runtime.startup": "런타임 기동 관리자 (Odin)",
       "fdai.core.control_loop": "정책·제어 루프 엔진 (Forseti)",
+      "fdai.pantheon.forseti": "정책·위험 판정 엔진 (Forseti)",
+      "fdai.pantheon.forseti.t0_opa": "T0 OPA 규칙 판정기 (Forseti)",
       "fdai.core.rca": "이력 회고 엔진 (Norns)",
       "fdai.core.hil_resume": "승인 워크플로 중재 (Var)",
       "fdai.core.hil_resume.load_control": "승인 부하 제어 (Var)",
       "fdai.delivery.observation_campaign": "연속 관측 수집기 (Heimdall)",
+      "fdai.delivery.azure_log_observer": "Azure 로그·메트릭 관측기 (Heimdall/Huginn)",
+      "fdai.delivery.rule_evaluator": "규칙 평가 엔진 (Mimir)",
+      "fdai.delivery.azure_inventory_observer": "Azure 인벤토리 관측기 (Huginn)",
+      "fdai.delivery.inventory_delta": "인벤토리 변경 수집기 (Huginn)",
+      "fdai.delivery.ontology_projection": "온톨로지 그래프 프로젝터 (Muninn)",
+      "fdai-aks-observer-provision-executor": "AKS 관측기 실행기 (Thor/Vidar)",
+      "local-console-operator": "콘솔 운영자 요청·승인 (Var/Odin)",
+      "console-v4-operator": "콘솔 감사 기록기 (Saga)",
       "fdai.system": "시스템 조정기 (Odin)"
     };
 
@@ -687,7 +736,7 @@
       SecurityEvent: "보안 이벤트",
       ArbitrationRequest: "조정 요청",
       ProspectiveLineage: "변경 영향 계보",
-      Approval: "사람 승인 요청",
+      Approval: "담당자 승인 요청",
       ActionRun: "격리 실행 이력",
       Rollback: "자동 복구·롤백",
       Conversation: "운영자 대화",
@@ -707,7 +756,7 @@
       RuleGenerationBuildResult: "규칙 생성 결과",
       StateSnapshot: "인벤토리 상태 스냅샷",
       ContextIndex: "운영 문맥 색인",
-      AuditEntry: "감사 원장 기록",
+      AuditEntry: "운영 이력 기록",
       Issue: "운영 추적 이슈",
       RuleCandidate: "규칙 개선 후보",
       Pattern: "반복 장애 패턴"
@@ -834,20 +883,20 @@
       "knowledge.document-search": ["운영 런북 · 절차서 검색", "런북, 아키텍처 가이드, 운영 절차서를 색인해 근거와 함께 검색합니다."],
       "knowledge.user-memory": ["확인된 운영 사실 기억 저장", "출처와 만료 기한을 포함해 담당자가 확인한 운영 사실을 저장합니다."],
       "operations.typed-mutation": ["거버넌스 Azure 변경 적용", "사전 검증·잠금·롤백·승인이 포함된 등록 작업으로만 Azure를 변경합니다."],
-      "safety.human-approval": ["위험도 기반 사람 승인 강제", "결정론 정책·위험도·권한·승인 게이트를 통과해야만 변경을 허용합니다."],
+      "safety.human-approval": ["위험도 기반 담당자 승인 강제", "결정론 정책·위험도·권한·승인 게이트를 통과해야만 변경을 허용합니다."],
       "operations.kubectl": ["거버넌스 쿠버네티스 작업", "등록된 kubectl 진단과 승격된 안전 조치만 제한적으로 수행합니다."],
       "reporting.pdf": ["인쇄용 PDF 보고서 생성", "운영·감사 보고서를 인쇄 품질의 PDF 문서로 생성합니다."],
       "reporting.visualization": ["차트 · 대시보드 시각화 생성", "시계열·히트맵·흐름·신뢰도 지표를 선언형 차트로 렌더링합니다."],
       "investigation.report": ["원인 분석 종합 보고서 작성", "타임라인·상관 분석·우선순위 권고안을 제한 시간 내에 보고서로 정리합니다."],
       "measurement.dora": ["DORA 배포 성과 지표 측정", "배포 빈도·리드 타임·변경 실패율·복구 시간을 자동 산출합니다."],
       "measurement.slo": ["SLO 오류 예산 측정", "다중 시간창 소진율을 계산하고 임계 초과 시 경보를 발행합니다."],
-      "audit.append-only": ["불변 운영 감사 증적 기록", "모든 종료 판단과 결과를 해시 사슬 추가 전용 감사 원장에 기록합니다."],
+      "audit.append-only": ["불변 운영 감사 증적 기록", "모든 종료 판단과 결과를 해시 사슬 변경 불가 운영 이력에 기록합니다."],
       "communication.teams": ["Microsoft Teams 상황 공유", "서명된 상황 요약 카드와 스레드 답글로 운영 팀에 공유합니다."],
       "communication.email": ["이메일 보고서 발송", "정기 운영 보고서와 이해관계자 브리핑을 이메일로 발송합니다."],
       "irp.author": ["장애 대응 계획 작성", "유사 장애로 사전 시험한 게이트 기반 대응 계획을 작성합니다."],
       "automation.workflow": ["거버넌스 자동화 워크플로 작성", "버전 관리되는 워크플로 정의를 검증하고 표준 경로로 실행합니다."],
       "incident.response-filter": ["장애 대응 계획 조건 필터링", "이벤트 트리거·담당자 연결·활성 워크플로 조건을 정밀 매칭합니다."],
-      "irp.respond": ["경보 자동 대응 절차", "경보 수신→조사→완화 제안→사람 승인→알림까지 일관 대응합니다."],
+      "irp.respond": ["경보 자동 대응 절차", "경보 수신→조사→완화 제안→담당자 승인→알림까지 일관 대응합니다."],
       "incident.specialist-routing": ["전담 에이전트 자동 배정", "대상 객체 유형에 따라 책임이 고정된 전담 에이전트로 작업을 배정합니다."],
       "incident.run-mode": ["검토 · 자율 실행 모드 판정", "승격 상태·정책·위험도·증거·권한에 따라 자율 수준을 결정합니다."],
       "automation.specialists": ["15개 전문 에이전트 협업", "역할이 고정된 15개 에이전트와 검증된 도구가 이벤트 통로로 협업합니다."],
@@ -933,8 +982,26 @@
       ruleId(raw) {
         const s = String(raw || "").trim();
         if (!s) return "";
+        const RULE_KO = {
+          "kubernetes-cluster.private-cluster": "AKS 프라이빗 클러스터 기준",
+          "object-storage.private-endpoint.required": "스토리지 프라이빗 엔드포인트 필수",
+          "object-storage.owner-tag.required": "스토리지 소유자(owner) 태그 필수",
+          "object-storage.cost-center-tag.required": "스토리지 비용센터 태그 필수",
+          "compute.vm.environment-tag.required": "가상 머신 환경(environment) 태그 필수",
+          "compute.vm.managed-identity.assigned": "가상 머신 관리 ID 할당 필수",
+          "secret-store.purge-protection.enabled": "Key Vault 영구 삭제 보호 활성화",
+          "postgresql-server.high-availability": "PostgreSQL 고가용성 구성 필수",
+          "resource-group.cost-center-tag.required": "리소스 그룹 비용센터 태그 필수",
+          "resource-group.environment-tag.required": "리소스 그룹 환경 태그 필수",
+          "resource-group.owner-tag.required": "리소스 그룹 소유자 태그 필수"
+        };
+        const low = s.toLowerCase();
+        if (RULE_KO[low]) return RULE_KO[low];
         const h = this.humanize();
-        if (h && typeof h.ruleId === "function") return h.ruleId(s);
+        if (h && typeof h.ruleId === "function") {
+          const ko = h.ruleId(s);
+          if (ko && /[가-힣]/.test(ko)) return ko;
+        }
         return s.replace(/[._-]+/g, " ");
       },
       remediationAction(raw) {
@@ -968,6 +1035,12 @@
         const s = String(raw || "").trim();
         if (!s) return "기록 완료";
         const low = s.toLowerCase();
+        if (low === "recorded") return "기록 완료";
+        if (low === "evaluated") return "판정 완료";
+        if (low === "observed") return "관측 완료";
+        if (low === "indexed") return "색인 완료";
+        if (low === "open") return "미해결 탐지";
+        if (low === "healthy") return "정상";
         if (STAGE_KO[low]) return STAGE_KO[low];
         if (AGENT_ACTION_KO[low]) return AGENT_ACTION_KO[low];
         return this.modeShort(s);
@@ -1049,7 +1122,7 @@
         const parts = [];
         if (hasRealTarget) parts.push(targetDisplay);
         if (coreAction) parts.push(coreAction);
-        let headline = parts.join(" — ") || actionKo;
+        let headline = parts.join(": ") || actionKo;
         if (remedKo && remedKo !== coreAction) {
           headline = `${headline} → ${remedKo}`;
         }
@@ -1095,7 +1168,7 @@
         if (h && typeof h.eventSummary === "function") {
           const base = h.eventSummary({ actor: rawActor, action_kind: rawAction, target: rawTarget, mode: rawMode, id: ev?.id });
           return {
-            title: rawTarget && targetKo !== "관측 대상" ? `${targetKo} — ${actionKo}` : actionKo,
+            title: rawTarget && targetKo !== "관측 대상" ? `${targetKo}: ${actionKo}` : actionKo,
             actorKo,
             actionKo,
             targetKo,
@@ -1105,7 +1178,7 @@
           };
         }
         return {
-          title: rawTarget && targetKo !== "관측 대상" ? `${targetKo} — ${actionKo}` : actionKo,
+          title: rawTarget && targetKo !== "관측 대상" ? `${targetKo}: ${actionKo}` : actionKo,
           actorKo,
           actionKo,
           targetKo,

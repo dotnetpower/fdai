@@ -52,9 +52,9 @@
     function formatColorblindDelta(val, statusCls) {
       const s = String(val == null ? "" : val).trim();
       if (!s || s === "—" || s === "-" || s.includes("미측정") || s.includes("미수집")) {
-        return s ? `— ${s}` : "— 미측정";
+        return s ? `• ${s}` : "• 미측정";
       }
-      if (/^[✓!▲▼—]/.test(s)) return s;
+      if (/^[✓!▲▼•-]/.test(s)) return s;
       if (s.includes("(-") || s.includes("절감") || s.includes("→ 0")) return `▼ ${s}`;
       if (s.includes("(+") || s.includes("증가")) return `▲ ${s}`;
       if (statusCls === "tone-sec" || s.includes("누락") || s.includes("실패") || s.includes("미달")) return `! ${s}`;
@@ -83,7 +83,7 @@
       if (bar) bar.style.width = isUnmeasured || isZeroDeterministic ? "0%" : (widthPct || "0%");
       if (note) {
         if (isUnmeasured) {
-          note.textContent = "— 미수집 (0으로 추정하지 않음)";
+          note.textContent = "• 미수집 (0으로 추정하지 않음)";
           note.hidden = false;
         } else if (isZeroDeterministic) {
           note.textContent = "✓ 규칙 처리 · 0 토큰 (모델 미호출)";
@@ -503,7 +503,7 @@
       setPlainBadge(document.getElementById("slConvTopBadge1"), "tone-neutral", "LLM 호출: 미측정");
       setPlainBadge(document.getElementById("slConvTopBadge2"), "tone-neutral", "케이스: 미측정");
       setPlainBadge(document.getElementById("slConvTopBadge3"), "tone-neutral", "평가 원장: 미측정");
-      setTxt("slConvPantheonSummary", `PostgreSQL 대화 품질 · LLM 호출 실측 요약 (${note})`);
+      setTxt("slConvPantheonSummary", `대화 품질 · LLM 호출 실측 요약 (${note})`);
       setTxt("slConvPantheonMeta", "0개 집계");
       const agentHead = document.getElementById("slConvAgentHead");
       if (agentHead) {

@@ -1407,9 +1407,9 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                 "raw_resource_type": rtype,
                 "raw_remediation": remediates,
                 "title": format!("{rule_ko} · 심각도 {sev_ko}"),
-                "verdict": if is_high { "needs_review" } else { "clear" },
-                "verdict_label": if is_high { "고위험 규칙 · 그림자 검증" } else { "기준선 규칙 · 정상" },
-                "verdict_tone": if is_high { "tone-sre" } else { "tone-live" },
+                "verdict": "clear",
+                "verdict_label": if is_high { "고위험 규칙 · 위반 0건" } else { "기준선 규칙 · 정상" },
+                "verdict_tone": "tone-live",
                 "mode": "shadow",
                 "finding_count": 0,
                 "freshness": "최신",
@@ -1972,7 +1972,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         let hallucination_label = if assessment_count > 0 {
             "평가표 기록"
         } else {
-            "미측정"
+            "원장 미수집"
         };
         let boundary_rubric = if assessment_count > 0 {
             "lab-sandbox (평가 원장 확인)"
@@ -2041,7 +2041,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             let hallucination_label = if assessment_count > 0 {
                 "평가표 기록"
             } else {
-                "미측정"
+                "원장 미수집"
             };
             let boundary_rubric = if assessment_count > 0 {
                 "lab-sandbox (평가 원장 확인)"

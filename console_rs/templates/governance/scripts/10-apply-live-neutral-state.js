@@ -14,6 +14,8 @@
         rulesLiveTotal = null;
         rulesLiveActive = null;
         rulesLiveCollected = null;
+        rulesLiveSecurity = null;
+        rulesLiveSubShield = null;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
         selectedRuleId = "";
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
@@ -364,14 +366,27 @@
       }
     }
 
-    function applyAllLiveNeutralStates() {
+    const neutralizedLivePanels = new Set();
+    function ensurePanelLiveNeutralized(panelId) {
+      if (!panelId || !isGovernanceLiveMode() || neutralizedLivePanels.has(panelId) || panelStates.has(panelId)) return;
+      neutralizedLivePanels.add(panelId);
+      applyLiveNeutralState(panelId, false);
+    }
+
+    function applyActiveLiveNeutralState() {
       const subSel = document.querySelector("select[data-sub-filter]");
       if (subSel) {
         clearEl(subSel);
         subSel.appendChild(mkEl("option", { value: "all" }, "구독: 실측 스코프 확인 중..."));
       }
-      Object.keys(PANEL_API_MAP).forEach((pid) => applyLiveNeutralState(pid, false));
-      renderLiveBadgeWithPulse(activeGovernancePanelId(), "loading", "");
+      const activePid = activeGovernancePanelId();
+      ensurePanelLiveNeutralized(activePid);
+      renderLiveBadgeWithPulse(activePid, "loading", "");
+    }
+
+    function applyAllLiveNeutralStates() {
+      neutralizedLivePanels.clear();
+      applyActiveLiveNeutralState();
     }
 
     function restoreAllSampleStates() {
@@ -465,6 +480,8 @@
       rulesLiveTotal = null;
       rulesLiveActive = null;
       rulesLiveCollected = null;
+      rulesLiveSecurity = null;
+      rulesLiveSubShield = null;
       rulesLiveStatusText = "";
       selectedRuleId = RULES[0].id;
       const sampleFwCounts = { govFwCountMcsb: "58", govFwCountCaf: "42", govFwCountWara: "64", govFwCountMsrc: "18", govFwCountWaf: "54" };
@@ -1030,6 +1047,7 @@
         updateLiveStatusBadge(panelId, "not-measured", "sample");
         return;
       }
+      ensurePanelLiveNeutralized(panelId);
       if (!live || typeof live.fetchJson !== "function" || !url) {
         applyLiveNeutralState(panelId, true);
         setGovPanelInlineNotice(

@@ -595,7 +595,18 @@
       abstain: "증거 보수 판단 (실행 유보)",
       hil_required: "고위험 또는 변경 수반 작업으로 담당자 승인 필요",
       policy_denied: "보안·거버넌스 정책에 의해 차단됨",
-      shadow_only: "관찰 전용 모드 (실제 변경 미실행)"
+      shadow_only: "관찰 전용 모드 (실제 변경 미실행)",
+      api_server_public: "AKS API 서버가 공용 인터넷에 노출됨",
+      no_private_endpoint: "프라이빗 엔드포인트가 구성되지 않음",
+      purge_protection_disabled: "영구 삭제 보호(Purge Protection)가 비활성화됨",
+      ha_disabled: "고가용성(HA) 구성이 비활성화됨",
+      high_availability_disabled: "고가용성(HA) 구성이 비활성화됨",
+      ha_not_zone_redundant: "영역 중복 고가용성(Zone-Redundant HA) 미구성",
+      no_managed_identity: "관리 ID(Managed Identity)가 할당되지 않음",
+      managed_identity_missing: "관리 ID(Managed Identity)가 할당되지 않음",
+      "missing_required_tag:owner": "필수 소유자(owner) 태그 누락",
+      "missing_required_tag:cost_center": "필수 비용센터(cost_center) 태그 누락",
+      "missing_required_tag:environment": "필수 환경(environment) 태그 누락"
     };
 
     function humanizeReason(raw) {
@@ -603,6 +614,10 @@
       if (!s) return "";
       const low = s.toLowerCase();
       if (REASON_KO[low]) return REASON_KO[low];
+      if (low.startsWith("missing_required_tag:")) {
+        const tag = s.slice("missing_required_tag:".length).trim();
+        return tag ? `필수 태그(${tag}) 누락` : "필수 태그 누락";
+      }
       return s.replace(/[_-]+/g, " ");
     }
 
@@ -610,13 +625,97 @@
       const ak = String(step.topic || "").toLowerCase();
       if (ak.includes("hil") || ak.includes("approval")) return { id: "approval", label: "승인 중재", glyph: "◎" };
       if (ak.includes("risk_gate")) return { id: "risk", label: "위험 평가", glyph: "▲" };
-      if (ak.includes("rca") || ak.includes("hypothesis")) return { id: "evidence", label: "원인 분석", glyph: "⌕" };
-      if (ak.includes("t1_evaluate") || ak.includes("abstain") || ak.includes("compliant") || ak.includes("verdict")) return { id: "decision", label: "정책 판정", glyph: "◆" };
-      if (ak.includes("rollback") || ak.includes("recovery")) return { id: "recovery", label: "복구 · 검증", glyph: "↺" };
-      if (ak.includes("effect.verified")) return { id: "verification", label: "효과 검증", glyph: "✓" };
-      if (ak.includes("audit")) return { id: "record", label: "감사 봉인", glyph: "§" };
-      if (ak.includes("measurement") || ak.includes("event") || ak.includes("anomaly") || ak.includes("drift") || ak.includes("forecast")) return { id: "intake", label: "수집 · 감지", glyph: "●" };
+      if (ak.includes("rca") || ak.includes("hypothesis") || ak.startsWith("ontology.resource")) return { id: "evidence", label: "조회 · 분석", glyph: "⌕" };
+      if (
+        ak.includes("t0_evaluate") || ak.includes("t1_evaluate") || ak.includes("t2_reason")
+        || ak.includes("analyzer.finding") || ak.includes("ontology.finding") || ak.includes("rule_evaluator")
+        || ak.includes("abstain") || ak.includes("compliant") || ak.includes("verdict")
+      ) return { id: "decision", label: "정책 판정", glyph: "◆" };
+      if (ak.includes("rollback") || ak.includes("recovery") || ak.includes("aks_observer.bundle") || ak.includes("aks_observer.job")) return { id: "recovery", label: "실행 · 복구", glyph: "↺" };
+      if (ak.includes("effect.verified") || ak.includes("image.verify")) return { id: "verification", label: "효과 · 서명 검증", glyph: "✓" };
+      if (ak.includes("audit") || ak.startsWith("settings.")) return { id: "record", label: "감사 봉인", glyph: "§" };
+      if (
+        ak.includes("measurement") || ak.includes("event") || ak.includes("anomaly")
+        || ak.includes("drift") || ak.includes("forecast") || ak.startsWith("observation_campaign")
+        || ak.startsWith("azure.") || ak.startsWith("inventory.") || ak.startsWith("microsoft.")
+      ) return { id: "intake", label: "수집 · 관측", glyph: "●" };
       return { id: "activity", label: "운영 활동", glyph: "•" };
+    }
+
+    function severityOrderRank(label) {
+      const s = String(label || "").trim().toLowerCase();
+      if (s === "긴급" || s === "critical") return 0;
+      if (s === "높음" || s === "high") return 1;
+      if (s === "보통" || s === "medium") return 2;
+      if (s === "낮음" || s === "low") return 3;
+      return 4;
+    }
+
+    function isBatchTrajectory(tr) {
+      if (!tr || !Array.isArray(tr.steps) || tr.steps.length < 6) return false;
+      const cid = String(tr.id || "").toLowerCase();
+      if (
+        cid.startsWith("analyzer-t0:") || cid.startsWith("ontology-findings:")
+        || cid.startsWith("ontology-sync:") || cid.startsWith("inventory-observer:")
+        || cid.startsWith("azure-arg-") || cid.startsWith("azure-arm-") || cid === "live"
+      ) return true;
+      const uniqAgents = new Set(tr.steps.map((s) => s.agent)).size;
+      return uniqAgents === 1 && tr.steps.length >= 8;
+    }
+
+    function summarizeBatchTrajectory(tr) {
+      const steps = Array.isArray(tr && tr.steps) ? tr.steps : [];
+      const groupMap = new Map();
+      const sevCounts = { critical: 0, high: 0, medium: 0, low: 0, other: 0 };
+      const allResources = new Set();
+      steps.forEach((s) => {
+        const resKey = s.targetLabel && s.targetLabel !== "특정 리소스 미지정" ? s.targetLabel : (s.target || "");
+        if (resKey) allResources.add(resKey);
+        const sev = String(s.severityLabel || "").trim();
+        if (sev === "긴급") sevCounts.critical += 1;
+        else if (sev === "높음") sevCounts.high += 1;
+        else if (sev === "보통") sevCounts.medium += 1;
+        else if (sev === "낮음") sevCounts.low += 1;
+        else sevCounts.other += 1;
+
+        const key = s.rawRuleId || s.ruleLabel || s.topic || "operation";
+        const title = s.ruleLabel || s.actionLabel || H.action(s.topic);
+        let rec = groupMap.get(key);
+        if (!rec) {
+          rec = {
+            key,
+            title,
+            rawKey: s.rawRuleId || s.topic || "",
+            severityLabel: sev || "",
+            sevRank: severityOrderRank(sev),
+            tone: sev === "긴급" || sev === "높음" ? "sre" : (sev === "보통" ? "human" : "live"),
+            count: 0,
+            resources: new Set(),
+            sampleReason: "",
+            sampleSteps: []
+          };
+          groupMap.set(key, rec);
+        }
+        rec.count += 1;
+        if (resKey) rec.resources.add(resKey);
+        const rk = severityOrderRank(sev);
+        if (rk < rec.sevRank) {
+          rec.sevRank = rk;
+          rec.severityLabel = sev;
+          rec.tone = sev === "긴급" || sev === "높음" ? "sre" : (sev === "보통" ? "human" : "live");
+        }
+        if (!rec.sampleReason && s.reason) {
+          rec.sampleReason = humanizeReason(s.reason);
+        }
+        if (rec.sampleSteps.length < 3) rec.sampleSteps.push(s);
+      });
+      const groups = [...groupMap.values()].sort((a, b) => (a.sevRank - b.sevRank) || (b.count - a.count));
+      return {
+        groups,
+        sevCounts,
+        uniqueResourceCount: allResources.size,
+        totalSteps: steps.length
+      };
     }
 
     function trajectoryGroupKey(tr) {
@@ -651,12 +750,15 @@
       });
       let handoffs = 0;
       let flagged = 0;
+      let highRisk = 0;
       const tiers = new Set();
       const modes = new Set();
       steps.forEach((s, idx) => {
         if (idx > 0 && steps[idx - 1].agent !== s.agent) handoffs += 1;
         const low = `${s.topic || ""} ${s.result || ""} ${s.outcome || ""} ${s.decision || ""}`.toLowerCase();
-        if (s.tone === "human" || low.includes("abstain") || low.includes("hil") || low.includes("deny") || low.includes("fail") || low.includes("unavailable") || low.includes("대기") || low.includes("유보")) {
+        const isHighSev = s.severityLabel === "긴급" || s.severityLabel === "높음";
+        if (isHighSev) highRisk += 1;
+        if (isHighSev || s.tone === "human" || low.includes("abstain") || low.includes("hil") || low.includes("deny") || low.includes("fail") || low.includes("unavailable") || low.includes("대기") || low.includes("유보")) {
           flagged += 1;
         }
         if (s.tier && /^T[012]$/i.test(String(s.tier).trim())) tiers.add(String(s.tier).trim().toUpperCase());
@@ -669,6 +771,7 @@
         agents: uniqueAgents,
         handoffs,
         flagged,
+        highRisk,
         tiers: [...tiers],
         modes: [...modes]
       };

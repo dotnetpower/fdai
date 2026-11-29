@@ -66,7 +66,8 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "assurance-twin"
         | "forecast-learning"
         | "conversation-assurance"
-        | "context-selection-comparisons" => format!("/labs/{panel_id}"),
+        | "context-selection-comparisons"
+        | "agent-gateway" => format!("/labs/{panel_id}"),
         id if id.starts_with("settings-") => {
             format!("/settings/{}", id.trim_start_matches("settings-"))
         }
@@ -169,7 +170,7 @@ pub fn finalize_v4_html(
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
     let inject = format!(
-        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};</script>\n<script defer src=\"/assets/fdai-console-live.js\"></script>\n<script defer src=\"/assets/fdai-chat-engine.js\"></script>\n<script defer src=\"/assets/fdai-advisor-inline.js\"></script>\n<script defer src=\"/assets/fdai-subscription-shield-inline.js\"></script>\n</body>"
+        "<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}}})();</script>\n<script defer src=\"/assets/fdai-console-live.js\"></script>\n<script defer src=\"/assets/fdai-console-i18n-catalog.js\"></script>\n<script defer src=\"/assets/fdai-console-i18n.js\"></script>\n<script defer src=\"/assets/fdai-chat-engine.js\"></script>\n<script defer src=\"/assets/fdai-advisor-inline.js\"></script>\n<script defer src=\"/assets/fdai-subscription-shield-inline.js\"></script>\n</body>"
     );
 
     if let Some(pos) = rewritten.rfind("</body>") {
@@ -185,6 +186,65 @@ pub fn finalize_v4_html(
     }
 }
 
+/// Normalizes operator-facing Korean UI strings across all Console v4 domains,
+/// replacing internal jargon and em-dashes with plain Korean while preserving
+/// safety/read-only semantics and machine identifiers.
+#[must_use]
+pub fn plain_korean_ui_text(input: &str) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = input.to_string();
+    const REPLACEMENTS: &[(&str, &str)] = &[
+        ("추가 전용 감사 원장", "변경 불가 운영 이력"),
+        ("추가 전용 원장", "변경 불가 운영 이력"),
+        ("감사 원장", "운영 이력"),
+        ("감사원장", "운영 이력"),
+        ("승인 대기함(HIL)", "승인 대기함"),
+        ("사람 승인 대기 (HIL)", "담당자 승인 대기"),
+        ("사람 승인 대기열", "담당자 승인 대기열"),
+        ("사람 승인 대기", "담당자 승인 대기"),
+        ("사람 승인 요청", "담당자 승인 요청"),
+        ("사람 승인", "담당자 승인"),
+        ("(Var HIL)", "(승인 관리)"),
+        (" (HIL)", ""),
+        ("(HIL)", ""),
+        ("조회 전용 실측 투영", "실제 운영 데이터 기준 (읽기 전용)"),
+        ("실시간 운영 데이터베이스 읽기 전용 투영", "실제 운영 데이터 (읽기 전용)"),
+        ("실시간 운영 DB 읽기 전용 투영", "실제 운영 데이터 (읽기 전용)"),
+        ("읽기 전용 투영", "읽기 전용 조회"),
+        ("조회 전용 투영", "읽기 전용 조회"),
+        ("실측 투영", "실제 운영 데이터"),
+        ("관측 사각지대", "아직 수집되지 않은 항목"),
+        ("근거 성격", "데이터 출처 구분"),
+        ("근거 기준 시각", "확인 시각"),
+        ("근거 원천 교차 검증", "관련 화면 바로가기"),
+        ("근거 원천", "관련 데이터 출처"),
+        ("근거 및 영향", "사유 및 영향"),
+        ("근거 부족 보류", "판단 보류 (정보 부족)"),
+        ("부분 근거", "일부 항목 미수집"),
+        ("전체 근거 준비됨", "전체 항목 수집 완료"),
+        ("근거 확정", "원인 확인 완료"),
+        ("웹 수집 아티팩트", "웹 수집 자료"),
+        ("보관 아티팩트", "보관 자료"),
+        ("상태 전이", "상태 변경 이력"),
+        ("결정론적", "규칙 기반"),
+        (" — ", ": "),
+    ];
+    for &(from, to) in REPLACEMENTS {
+        if out.contains(from) {
+            out = out.replace(from, to);
+        }
+    }
+    if out.trim() == "—" {
+        return String::from("-");
+    }
+    if out.contains('—') {
+        out = out.replace('—', ": ");
+    }
+    out
+}
+
 pub fn html_response(body: String) -> Response {
     (
         StatusCode::OK,
@@ -197,4 +257,26 @@ pub fn html_response(body: String) -> Response {
         Html(body),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_korean_ui_text;
+
+    #[test]
+    fn plain_korean_ui_text_normalizes_jargon_and_em_dash_consistently() {
+        assert_eq!(
+            plain_korean_ui_text("추가 전용 감사 원장 — 승인 대기함(HIL)"),
+            "변경 불가 운영 이력: 승인 대기함"
+        );
+        assert_eq!(
+            plain_korean_ui_text("조회 전용 실측 투영 · 관측 사각지대 · 근거 성격"),
+            "실제 운영 데이터 기준 (읽기 전용) · 아직 수집되지 않은 항목 · 데이터 출처 구분"
+        );
+        assert_eq!(plain_korean_ui_text("—"), "-");
+        assert_eq!(
+            plain_korean_ui_text("사람 승인 대기 · 웹 수집 아티팩트 · 상태 전이 · 결정론적"),
+            "담당자 승인 대기 · 웹 수집 자료 · 상태 변경 이력 · 규칙 기반"
+        );
+    }
 }

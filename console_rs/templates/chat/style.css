@@ -988,6 +988,85 @@
       white-space: nowrap;
     }
 
+    .cd-table-tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-shade);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-table-count {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+    }
+
+    .cd-table-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .cd-table-tool-btn,
+    .cd-trace-export-btn {
+      font-size: 12px;
+      line-height: 1.3;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-card);
+      color: var(--cs-text-soft);
+      cursor: pointer;
+    }
+
+    .cd-table-tool-btn:hover,
+    .cd-trace-export-btn:hover {
+      color: var(--cs-text);
+      background: var(--cs-shade);
+    }
+
+    .cd-th-sort-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .cd-th-sort-btn:hover {
+      color: var(--cs-text);
+    }
+
+    .cd-th-sort-icon {
+      font-size: 12px;
+      opacity: 0.65;
+    }
+
+    .cd-refs-safe-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      margin-left: 6px;
+      border-radius: 999px;
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
     .cd-turns-list .chat-agent-id img,
     .cd-welcome-brand img {
       object-fit: contain;

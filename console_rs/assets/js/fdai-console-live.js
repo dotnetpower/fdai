@@ -253,22 +253,31 @@
       const es = new EventSource(url);
       let frameIndex = 0;
       let lastRaw = null;
+      const trackFrameSignal = (ev) => {
+        frameIndex += 1;
+        let parsed = ev.data;
+        try {
+          parsed = JSON.parse(ev.data);
+        } catch (_e) {}
+        const sig = inferDomainSseSignal(parsed, ev.data, frameIndex, lastRaw);
+        lastRaw = ev.data;
+        recordSseSignal({
+          weight: sig.weight,
+          count: sig.count,
+          isPing: sig.isPing,
+          source: String(url || "sse"),
+          kind: sig.kind,
+        });
+        return parsed;
+      };
+      ["snapshot", "tick", "heartbeat"].forEach((evName) => {
+        es.addEventListener(evName, (ev) => {
+          trackFrameSignal(ev);
+        });
+      });
       if (typeof onMessage === "function") {
         es.onmessage = (ev) => {
-          frameIndex += 1;
-          let parsed = ev.data;
-          try {
-            parsed = JSON.parse(ev.data);
-          } catch (_e) {}
-          const sig = inferDomainSseSignal(parsed, ev.data, frameIndex, lastRaw);
-          lastRaw = ev.data;
-          recordSseSignal({
-            weight: sig.weight,
-            count: sig.count,
-            isPing: sig.isPing,
-            source: String(url || "sse"),
-            kind: sig.kind,
-          });
+          const parsed = trackFrameSignal(ev);
           onMessage(parsed, ev);
         };
       }
@@ -987,9 +996,9 @@
   };
 
   const ACTION_KIND_KO = {
-    "hil.requested": "사람 승인 요청 생성",
-    "hil.approved": "사람 승인 완료",
-    "hil.rejected": "사람 승인 반려",
+    "hil.requested": "담당자 승인 요청 생성",
+    "hil.approved": "담당자 승인 완료",
+    "hil.rejected": "담당자 승인 반려",
     "hil.timeout": "승인 요청 기한 만료",
     "hil.expired": "승인 요청 기한 만료",
     "measurement.control_loop.v1": "운영 제어 루프 관측 완료",
@@ -1003,10 +1012,10 @@
     "policy.evaluated": "운영 정책 평가",
     "policy.required": "필수 정책 검증",
     "policy.violation": "운영 정책 위반 감지",
-    "incident.opened": "운영 이상(인시던트) 감지",
-    "incident.detected": "운영 이상(인시던트) 감지",
+    "incident.opened": "운영 이상(장애) 감지",
+    "incident.detected": "운영 이상(장애) 감지",
     "incident.resolved": "운영 이상 해결 완료",
-    "inventory.observed": "리소스 인벤토리 스냅샷 갱신",
+    "inventory.observed": "리소스 인벤토리 목록 갱신",
     "inventory.upsert": "리소스 상태 정보 갱신",
     "security.finding": "보안 취약점·기준선 항목 발견",
     "promotion.approved": "자동화 승격 승인",
@@ -1015,20 +1024,20 @@
   };
 
   const ACTOR_KO = {
-    "fdai.measurement": "관측 수집기 (Heimdall)",
-    "fdai.core.hil_resume": "승인 워크플로 (Var)",
-    "fdai.core.control_loop": "제어 루프 엔진 (Odin)",
-    "fdai.core.rca": "원인 분석 엔진 (Mimir)",
+    "fdai.measurement": "상태 모니터링 (Heimdall)",
+    "fdai.core.hil_resume": "승인 관리 (Var)",
+    "fdai.core.control_loop": "운영 제어 (Odin)",
+    "fdai.core.rca": "원인 분석 (Mimir)",
     "fdai.scope-draft.v1": "관리 범위 초안",
-    "fdai.policy": "정책 심의 엔진 (Forseti)",
-    "fdai.forseti": "정책 심의 엔진 (Forseti)",
-    "fdai.executor": "격리 실행기 (Thor)",
-    "fdai.inventory": "인벤토리 수집기 (Huginn)",
-    "fdai.huginn": "인벤토리 수집기 (Huginn)",
-    "fdai.ontology": "온톨로지 저장소 (Muninn)",
-    "fdai.muninn": "온톨로지 저장소 (Muninn)",
-    "fdai.audit": "감사 원장 (Saga)",
-    "fdai.saga": "감사 원장 (Saga)",
+    "fdai.policy": "정책·보안 점검 (Forseti)",
+    "fdai.forseti": "정책·보안 점검 (Forseti)",
+    "fdai.executor": "작업 실행 (Thor)",
+    "fdai.inventory": "자산 수집 (Huginn)",
+    "fdai.huginn": "자산 수집 (Huginn)",
+    "fdai.ontology": "자산 관계 저장소 (Muninn)",
+    "fdai.muninn": "자산 관계 저장소 (Muninn)",
+    "fdai.audit": "운영 이력 관리 (Saga)",
+    "fdai.saga": "운영 이력 관리 (Saga)",
     "fdai.operator": "운영자 서비스",
   };
 
@@ -1074,17 +1083,17 @@
   }
 
   const TABLE_NAME_KO = {
-    "audit_log": "감사 원장",
-    "ontology_resource": "온톨로지 리소스 원장",
-    "inventory_observation_journal": "인벤토리 관측 기록",
-    "operator_incident_projection": "인시던트 운영 원장",
-    "conversation_outbound_delivery": "알림 전송 이력 원장",
-    "document_knowledge_source": "운영 지식 문서 원장",
+    "audit_log": "운영 이력",
+    "ontology_resource": "연결된 자산 목록",
+    "inventory_observation_journal": "자산 상태 기록",
+    "operator_incident_projection": "장애 대응 이력",
+    "conversation_outbound_delivery": "알림 전송 이력",
+    "document_knowledge_source": "운영 지식 문서",
   };
 
   function humanizeTableName(raw) {
     const s = String(raw || "").trim();
-    if (!s) return "운영 원장";
+    if (!s) return "운영 이력";
     return TABLE_NAME_KO[s.toLowerCase()] || s;
   }
 
@@ -1093,8 +1102,8 @@
     if (!s) return "운영 이벤트 기록";
     const key = s.toLowerCase();
     if (ACTION_KIND_KO[key]) return ACTION_KIND_KO[key];
-    if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "인벤토리 동기화 작업";
-    if (key.startsWith("hil.")) return "사람 승인 절차 이벤트";
+    if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "자산 목록 동기화 작업";
+    if (key.startsWith("hil.")) return "담당자 승인 절차 이벤트";
     if (key.startsWith("measurement.")) return "운영 상태 측정 기록";
     if (key.startsWith("incident.")) return "장애·이상 대응 이벤트";
     if (key.startsWith("security.") || key.startsWith("code_security.")) return "보안 점검 이벤트";
@@ -1110,14 +1119,14 @@
     if (!s) return "FDAI 시스템";
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
-    if (key.includes("hil")) return "승인 워크플로 (Var)";
-    if (key.includes("measurement") || key.includes("heimdall")) return "관측 수집기 (Heimdall)";
-    if (key.includes("huginn") || key.includes("inventory")) return "인벤토리 수집기 (Huginn)";
-    if (key.includes("muninn") || key.includes("ontology")) return "온톨로지 저장소 (Muninn)";
-    if (key.includes("forseti") || key.includes("policy")) return "정책 심의 엔진 (Forseti)";
-    if (key.includes("saga") || key.includes("audit")) return "감사 원장 (Saga)";
-    if (key.includes("mimir")) return "규칙 평가기 (Mimir)";
-    if (key.includes("thor") || key.includes("executor")) return "격리 실행기 (Thor)";
+    if (key.includes("hil")) return "승인 관리 (Var)";
+    if (key.includes("measurement") || key.includes("heimdall")) return "상태 모니터링 (Heimdall)";
+    if (key.includes("huginn") || key.includes("inventory")) return "자산 수집 (Huginn)";
+    if (key.includes("muninn") || key.includes("ontology")) return "자산 관계 저장소 (Muninn)";
+    if (key.includes("forseti") || key.includes("policy")) return "정책·보안 점검 (Forseti)";
+    if (key.includes("saga") || key.includes("audit")) return "운영 이력 관리 (Saga)";
+    if (key.includes("mimir")) return "원인 분석 (Mimir)";
+    if (key.includes("thor") || key.includes("executor")) return "작업 실행 (Thor)";
     return s;
   }
 
@@ -1146,7 +1155,7 @@
     const targetKo = humanizeResourceType(rawTarget);
     const modeKo = rawMode ? humanizeMode(rawMode) : "";
     const title = rawTarget && targetKo !== "관측 대상"
-      ? `${targetKo} — ${actionKo}`
+      ? `${targetKo}: ${actionKo}`
       : actionKo;
     const description = `${actorKo}에서 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다.${modeKo ? ` 현재 실행 모드는 ${modeKo}입니다.` : ""}`;
     const techRows = [];
@@ -1218,35 +1227,52 @@
     return raw ? String(raw) : "미측정";
   }
 
+  function isEnglishLocale() {
+    const p = readBrowserPrefs();
+    if (p.lang === "en" || p.lang === "ko") return p.lang === "en";
+    const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
+    return docLang === "en" || docLang.startsWith("en-");
+  }
+
   function humanizeCron(raw) {
     const s = String(raw || "").trim();
-    if (!s) return "일정 미설정";
+    const en = isEnglishLocale();
+    if (!s) return en ? "Schedule not configured" : "일정 미설정";
     const parts = s.split(/\s+/);
     if (parts.length !== 5) return s;
     const [min, hour, dom, mon, dow] = parts;
-    if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") return "매분 실행";
+    if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      return en ? "Every minute" : "매분 실행";
+    }
     if (/^\*\/(\d+)$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
-      return `매 ${RegExp.$1}분마다`;
+      return en ? `Every ${RegExp.$1} min` : `매 ${RegExp.$1}분마다`;
     }
     if (/^\d+$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") {
+      if (en) return min === "0" ? "Hourly (:00)" : `Hourly (:${String(min).padStart(2, "0")})`;
       return min === "0" ? "매시간 정각" : `매시간 ${min}분`;
     }
     if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
       const hh = String(Number(hour)).padStart(2, "0");
       const mm = String(Number(min)).padStart(2, "0");
-      if (dow === "*") return `매일 ${hh}:${mm} (UTC)`;
-      if (dow === "1-5") return `평일 ${hh}:${mm} (UTC)`;
-      const dowMap = { "0": "일", "1": "월", "2": "화", "3": "수", "4": "목", "5": "금", "6": "토", "7": "일" };
-      if (dowMap[dow]) return `매주 ${dowMap[dow]}요일 ${hh}:${mm} (UTC)`;
+      if (dow === "*") return en ? `Daily ${hh}:${mm} (UTC)` : `매일 ${hh}:${mm} (UTC)`;
+      if (dow === "1-5") return en ? `Weekdays ${hh}:${mm} (UTC)` : `평일 ${hh}:${mm} (UTC)`;
+      if (en) {
+        const dowEn = { "0": "Sun", "1": "Mon", "2": "Tue", "3": "Wed", "4": "Thu", "5": "Fri", "6": "Sat", "7": "Sun" };
+        if (dowEn[dow]) return `Weekly ${dowEn[dow]} ${hh}:${mm} (UTC)`;
+      } else {
+        const dowMap = { "0": "일", "1": "월", "2": "화", "3": "수", "4": "목", "5": "금", "6": "토", "7": "일" };
+        if (dowMap[dow]) return `매주 ${dowMap[dow]}요일 ${hh}:${mm} (UTC)`;
+      }
     }
     return s;
   }
 
   function humanizeShortSubscription(raw) {
     const s = String(raw || "").trim();
-    if (!s) return "구독 미지정";
+    const en = isEnglishLocale();
+    if (!s) return en ? "No subscription" : "구독 미지정";
     const m = s.match(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-    if (m) return `구독 ${m[1]}…`;
+    if (m) return en ? `Sub ${m[1]}…` : `구독 ${m[1]}…`;
     if (s.length > 18) return `${s.slice(0, 12)}…`;
     return s;
   }
@@ -1288,6 +1314,10 @@
     }
     if (typeof p.lang === "string" && (p.lang === "ko" || p.lang === "en")) {
       root.lang = p.lang;
+      root.setAttribute("data-locale", p.lang);
+      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {
+        window.fdaiV4I18n.apply(p.lang);
+      }
     }
   }
   function writeBrowserPrefs(patch) {
@@ -1379,6 +1409,119 @@
     return map[key] || s.replace(/[-_]+/g, " ");
   }
 
+  const PLAIN_KO_RULES = [
+    [/추가\s*전용\s*감사\s*원장/g, "변경 불가 운영 이력"],
+    [/추가\s*전용\s*원장/g, "변경 불가 운영 이력"],
+    [/감사\s*원장/g, "운영 이력"],
+    [/승인\s*대기함\s*\(HIL\)/g, "승인 대기함"],
+    [/사람\s*승인\s*대기\s*\(HIL\)/g, "담당자 승인 대기"],
+    [/사람\s*승인\s*대기열/g, "담당자 승인 대기열"],
+    [/사람\s*승인\s*대기/g, "담당자 승인 대기"],
+    [/사람\s*승인\s*요청/g, "담당자 승인 요청"],
+    [/사람\s*승인/g, "담당자 승인"],
+    [/\(Var\s+HIL\)/g, "(승인 관리)"],
+    [/승인\s*요청\s*\(HIL-(\d+)\)/g, "승인 요청 #$1"],
+    [/\s*\(HIL\)/g, ""],
+    [/조회\s*전용\s*실측\s*투영/g, "실제 운영 데이터 기준 (읽기 전용)"],
+    [/실시간\s*운영\s*(?:데이터베이스|DB)\s*읽기\s*전용\s*투영/g, "실제 운영 데이터 (읽기 전용)"],
+    [/읽기\s*전용\s*투영/g, "읽기 전용 조회"],
+    [/조회\s*전용\s*투영/g, "읽기 전용 조회"],
+    [/실측\s*투영/g, "실제 운영 데이터"],
+    [/관측\s*사각지대/g, "아직 수집되지 않은 항목"],
+    [/근거\s*성격/g, "데이터 출처 구분"],
+    [/근거\s*기준\s*시각/g, "확인 시각"],
+    [/근거\s*원천\s*교차\s*검증/g, "관련 화면 바로가기"],
+    [/근거\s*원천/g, "관련 데이터 출처"],
+    [/근거\s*및\s*영향/g, "사유 및 영향"],
+    [/근거\s*부족\s*보류/g, "판단 보류 (정보 부족)"],
+    [/부분\s*근거/g, "일부 항목 미수집"],
+    [/전체\s*근거\s*준비됨/g, "전체 항목 수집 완료"],
+    [/근거\s*확정/g, "원인 확인 완료"],
+    [/웹\s*수집\s*아티팩트/g, "웹 수집 자료"],
+    [/보관\s*아티팩트/g, "보관 자료"],
+    [/상태\s*전이/g, "상태 변경 이력"],
+    [/결정론적/g, "규칙 기반"],
+    [/\s+—\s+/g, ": "],
+  ];
+
+  function plainKoreanUiText(raw) {
+    if (raw == null) return "";
+    let out = String(raw);
+    if (!out) return out;
+    if (out.trim() === "—") return out.replace("—", "-");
+    for (let i = 0; i < PLAIN_KO_RULES.length; i += 1) {
+      out = out.replace(PLAIN_KO_RULES[i][0], PLAIN_KO_RULES[i][1]);
+    }
+    if (out.includes("—")) {
+      out = out.replace(/—/g, ": ");
+    }
+    return out;
+  }
+
+  const PLAIN_KO_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA", "INPUT", "NOSCRIPT"]);
+  const PLAIN_KO_ATTRS = ["data-ut-title", "data-ut-body", "aria-label", "title", "placeholder"];
+
+  function applyPlainKoreanDom(root) {
+    if (isEnglishLocale()) return;
+    const target = root || document.body;
+    if (!target || typeof document.createTreeWalker !== "function") return;
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (PLAIN_KO_SKIP_TAGS.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let n;
+    while ((n = walker.nextNode())) {
+      const orig = n.nodeValue;
+      if (!orig || !orig.trim()) continue;
+      const next = plainKoreanUiText(orig);
+      if (next !== orig) n.nodeValue = next;
+    }
+    if (target.nodeType === 1) {
+      const els = target.querySelectorAll
+        ? target.querySelectorAll("[data-ut-title],[data-ut-body],[aria-label],[title],[placeholder]")
+        : [];
+      for (let i = 0; i < els.length; i += 1) {
+        const el = els[i];
+        if (el.closest && el.closest("code, pre, .cs-code-block, [data-plain-ko-skip]")) continue;
+        for (let j = 0; j < PLAIN_KO_ATTRS.length; j += 1) {
+          const attr = PLAIN_KO_ATTRS[j];
+          const val = el.getAttribute(attr);
+          if (!val) continue;
+          const next = plainKoreanUiText(val);
+          if (next !== val) el.setAttribute(attr, next);
+        }
+      }
+    }
+    if (document.title && document.title.includes("—")) {
+      document.title = document.title.replace(/\s*—\s*/g, " · ");
+    }
+  }
+
+  let plainKoObserverStarted = false;
+  let plainKoRaf = 0;
+  function bootPlainKoreanDomObserver() {
+    if (plainKoObserverStarted || !document.body) return;
+    plainKoObserverStarted = true;
+    applyPlainKoreanDom(document.body);
+    if (typeof MutationObserver === "function") {
+      const obs = new MutationObserver(() => {
+        if (isEnglishLocale() || plainKoRaf) return;
+        plainKoRaf = window.requestAnimationFrame(() => {
+          plainKoRaf = 0;
+          applyPlainKoreanDom(document.body);
+        });
+      });
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
   window.fdaiV4Humanize = {
     resourceType: humanizeResourceType,
     action: humanizeAction,
@@ -1398,6 +1541,8 @@
     objectType: humanizeObjectType,
     linkType: humanizeLinkType,
     workflowName: humanizeWorkflowName,
+    plainKo: plainKoreanUiText,
+    applyPlainKoDom: applyPlainKoreanDom,
   };
 
   function renderGlobalPulsePill(explicitSec) {
@@ -1491,8 +1636,12 @@
       ? (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE " + wave.recentEvents.toLocaleString() + "건")
       : (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE 0건(연결 핑 정상)");
     const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt + recentSseTxt;
-    if (lbl) lbl.textContent = sr;
-    pill.setAttribute("aria-label", sr);
+    const srOut =
+      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+        ? window.fdaiV4I18n.t(sr)
+        : sr;
+    if (lbl) lbl.textContent = srOut;
+    pill.setAttribute("aria-label", srOut);
     const lat = globalLastPulse.db_latency_ms != null ? (globalLastPulse.db_latency_ms + "ms") : "—";
     const resTotal = globalLastPulse.ontology_resources_total != null ? Number(globalLastPulse.ontology_resources_total).toLocaleString() : "—";
     const hil = globalLastPulse.hil_pending != null ? Number(globalLastPulse.hil_pending).toLocaleString() : "—";
@@ -2309,9 +2458,13 @@
     window.addEventListener("pagehide", stopGlobalLivePulse);
   }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", bootGlobalLiveSubscriptions);
+    document.addEventListener("DOMContentLoaded", () => {
+      bootGlobalLiveSubscriptions();
+      bootPlainKoreanDomObserver();
+    });
   } else {
     bootGlobalLiveSubscriptions();
+    bootPlainKoreanDomObserver();
   }
 
   window.fdaiV4Live = {

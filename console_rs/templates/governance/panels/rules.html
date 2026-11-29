@@ -46,6 +46,32 @@
         <button type="button" class="gov-rail-btn" data-rule-rail="fw-waf">
           <span>권장 모범 사례 (WAF)</span><span class="gov-rail-count" id="govFwCountWaf">54</span>
         </button>
+        <details class="cs-disclosure cs-subpanel" id="govCsaAssessmentsGroup" open style="margin-top:6px">
+          <summary><span>공식 아키텍처 · 성숙도 평가</span><span class="gov-rail-count">7종</span></summary>
+          <div class="disc-body" style="display:grid;gap:4px;padding:6px 4px 4px">
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-casa">
+              <span>보안 성숙도 (CASA)</span><span class="gov-rail-count" id="govFwCountCasa">25</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-alz-review">
+              <span>랜딩 존 (ALZ Review)</span><span class="gov-rail-count" id="govFwCountAlzReview">38</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-golive">
+              <span>프로덕션 전환 (Go-Live)</span><span class="gov-rail-count" id="govFwCountGolive">70</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-mission-critical">
+              <span>미션 크리티컬 (MC)</span><span class="gov-rail-count" id="govFwCountMissionCritical">43</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-waf-maturity">
+              <span>아키텍처 성숙도 (WAF)</span><span class="gov-rail-count" id="govFwCountWafMaturity">26</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-finops">
+              <span>FinOps 비용 역량</span><span class="gov-rail-count" id="govFwCountFinops">27</span>
+            </button>
+            <button type="button" class="gov-rail-btn" data-rule-rail="fw-devops">
+              <span>DevOps 역량 평가</span><span class="gov-rail-count" id="govFwCountDevops">65</span>
+            </button>
+          </div>
+        </details>
       </div>
       <hr style="border:0;border-top:1px solid var(--cs-hairline-soft);margin:2px 0">
       <div class="gov-rail-group">
@@ -176,10 +202,20 @@
         <div class="gov-fw-banner" style="margin-bottom:10px" id="govFwSummaryBar">
           <span id="govFwSummaryText">자동 점검 <strong>3</strong> · 부분 매핑 <strong>1</strong> · 수동 검토 <strong>1</strong> · 미측정(0 대체 금지) <strong>1</strong></span>
           <div class="toolbar-inline">
+            <select class="cs-select" id="govFwTierFilter" aria-label="평가 방식 및 인터뷰 상태 필터" style="height:32px;min-height:32px;font-size:12.5px" hidden>
+              <option value="all">방식/상태: 전체</option>
+              <option value="interview_required">인터뷰 필요 (미식별)</option>
+              <option value="operator_interviewed">인터뷰 응답 완료</option>
+              <option value="automated">자동 관측 가능</option>
+              <option value="semi_automated">반자동 (CI/CD·관측)</option>
+              <option value="manual_evidence">조직·프로세스 (수동 증적)</option>
+              <option value="in_scope">구독 실사용 서비스만</option>
+            </select>
             <select class="cs-select" id="govFwDomainFilter" aria-label="도메인 필터" style="height:32px;min-height:32px;font-size:12.5px">
               <option value="all">도메인: 전체</option>
             </select>
             <input type="search" class="cs-input" id="govFwSearch" placeholder="기준 ID 또는 제목 검색..." aria-label="프레임워크 기준 검색" style="height:32px;min-height:32px;width:200px;font-size:12.5px">
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="govFwAgentInterviewBtn" hidden data-ut-title="미식별 항목 에이전트 인터뷰" data-ut-body="자동 관측으로 확인되지 않은 문항만 추려 AI 채팅에서 에이전트가 단계별로 인터뷰하도록 시작합니다.">에이전트 인터뷰 시작</button>
           </div>
         </div>
         <div id="govFwActiveFilters" class="cs-active-filters" hidden></div>
@@ -377,6 +413,24 @@
             <ul class="gov-timeline-list" id="inspActHistory" style="margin-top:8px"></ul>
           </div>
         </details>
+      </div>
+
+      <div class="insp-card" id="inspAssessmentInterviewCard" hidden>
+        <div class="card-head" style="margin:0 0 8px">
+          <div class="insp-title" style="margin:0">5. 운영자 · 에이전트 인터뷰 수집 (미식별 정보)</div>
+          <span class="cs-badge tone-neutral" id="inspInterviewStatusBadge"><span class="cs-dot"></span>인터뷰 필요</span>
+        </div>
+        <p class="insp-summary" id="inspInterviewGuide" style="margin:0 0 8px">자동 관측만으로 확인되지 않는 항목은 아래 공식 선택지를 체크해 저장하거나 AI 에이전트 인터뷰로 수집할 수 있습니다.</p>
+        <div id="inspInterviewChoices" style="display:grid;gap:6px;margin-bottom:8px"></div>
+        <label style="display:grid;gap:4px;font-size:12.5px;color:var(--cs-text-soft);margin-bottom:8px">
+          <span>운영자 인터뷰 메모 및 근거 문서 (선택)</span>
+          <textarea class="gov-textarea" id="inspInterviewNote" maxlength="1200" placeholder="확인 내용, 정책 문서 링크 또는 후속 조치 메모를 입력하세요..."></textarea>
+        </label>
+        <div class="toolbar-inline" style="justify-content:space-between;gap:6px">
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="inspInterviewSaveBtn">인터뷰 응답 저장</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="inspInterviewAskAgentBtn">이 문항 에이전트에게 질문</button>
+        </div>
+        <div id="inspInterviewFeedback" role="status" aria-live="polite" style="font-size:12px;color:var(--sig-live-text);margin-top:6px" hidden></div>
       </div>
 
       <div class="insp-card">

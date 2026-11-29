@@ -1,0 +1,1495 @@
+{
+  "schema_version": "1.0.0",
+  "assessment_key": "waf-maturity",
+  "short_label": "WAF Maturity",
+  "title_ko": "아키텍처 성숙도 (WAF Maturity)",
+  "title_en": "Azure Well-Architected Framework Maturity Model Assessment",
+  "description_ko": "WAF 5대 기둥별 워크로드 아키텍처 성숙도 26문항 단계별 고도화 평가",
+  "duration_label": "60분",
+  "source_version": "20261112160432.698",
+  "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+  "source_digest": "sha256:23d49466260d0ce7980cfa7faabfad99f22f1a025751f61aeb08c0eaca4528d9",
+  "retrieved_at": "2026-11-28T23:47:56Z",
+  "has_official_ko": false,
+  "category_count": 6,
+  "question_count": 26,
+  "controls": [
+    {
+      "control_id": "WAFM:01",
+      "code": "WAFM-01",
+      "title": "What level of architectural maturity would you like your workload to achieve?",
+      "title_ko": "What level of architectural maturity would you like your workload to achieve?",
+      "area": "Maturity level goal",
+      "area_ko": "Maturity level goal",
+      "question_type": "singleSelect",
+      "automation_tier": "manual_evidence",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 90,
+      "crosswalk": [
+        "WAF:RE:01"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-01-1",
+          "title_ko": "We want to establish a solid foundation on Azure.",
+          "title_en": "We want to establish a solid foundation on Azure."
+        },
+        {
+          "code": "WAFM-01-2",
+          "title_ko": "We want to build workload assets and address technical challenges.",
+          "title_en": "We want to build workload assets and address technical challenges."
+        },
+        {
+          "code": "WAFM-01-3",
+          "title_ko": "We want to be production-ready and involve business stakeholders in decisions.",
+          "title_en": "We want to be production-ready and involve business stakeholders in decisions."
+        },
+        {
+          "code": "WAFM-01-4",
+          "title_ko": "We want to learn from production and maintain stability.",
+          "title_en": "We want to learn from production and maintain stability."
+        },
+        {
+          "code": "WAFM-01-5",
+          "title_ko": "We want to future-proof our solution by implementing agility and innovation.",
+          "title_en": "We want to future-proof our solution by implementing agility and innovation."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-01] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:02",
+      "code": "WAFM-02",
+      "title": "How are you establishing solid groundwork for resiliency in your workload?",
+      "title_ko": "How are you establishing solid groundwork for resiliency in your workload?",
+      "area": "Reliability maturity evaluation",
+      "area_ko": "Reliability maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-02-1",
+          "title_ko": "We evaluate opportunities to offload operational responsibility.",
+          "title_en": "We evaluate opportunities to offload operational responsibility."
+        },
+        {
+          "code": "WAFM-02-2",
+          "title_ko": "We identify critical user flows and system flows.",
+          "title_en": "We identify critical user flows and system flows."
+        },
+        {
+          "code": "WAFM-02-3",
+          "title_ko": "We select the right design models, resources, and features for our architecture.",
+          "title_en": "We select the right design models, resources, and features for our architecture."
+        },
+        {
+          "code": "WAFM-02-4",
+          "title_ko": "We deploy with a basic level of redundancy.",
+          "title_en": "We deploy with a basic level of redundancy."
+        },
+        {
+          "code": "WAFM-02-5",
+          "title_ko": "We enable metrics, logs, and traces to monitor our critical flows.",
+          "title_en": "We enable metrics, logs, and traces to monitor our critical flows."
+        },
+        {
+          "code": "WAFM-02-6",
+          "title_ko": "We build a failure mitigation playbook.",
+          "title_en": "We build a failure mitigation playbook."
+        },
+        {
+          "code": "WAFM-02-7",
+          "title_ko": "We add mechanisms to recover from transient failures by using built-in patterns.",
+          "title_en": "We add mechanisms to recover from transient failures by using built-in patterns."
+        },
+        {
+          "code": "WAFM-02-8",
+          "title_ko": "We run basic reliability tests.",
+          "title_en": "We run basic reliability tests."
+        },
+        {
+          "code": "WAFM-02-9",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-02] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:03",
+      "code": "WAFM-03",
+      "title": "How are you ensuring that your system remains functional through self-preservation capabilities?",
+      "title_ko": "How are you ensuring that your system remains functional through self-preservation capabilities?",
+      "area": "Reliability maturity evaluation",
+      "area_ko": "Reliability maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-03-1",
+          "title_ko": "We evaluate our current state of resiliency.",
+          "title_en": "We evaluate our current state of resiliency."
+        },
+        {
+          "code": "WAFM-03-2",
+          "title_ko": "We add advanced technical capabilities to our monitoring system.",
+          "title_en": "We add advanced technical capabilities to our monitoring system."
+        },
+        {
+          "code": "WAFM-03-3",
+          "title_ko": "We extend our failure mitigation playbook to include workload-specific components.",
+          "title_en": "We extend our failure mitigation playbook to include workload-specific components."
+        },
+        {
+          "code": "WAFM-03-4",
+          "title_ko": "We develop a basic recovery plan.",
+          "title_en": "We develop a basic recovery plan."
+        },
+        {
+          "code": "WAFM-03-5",
+          "title_ko": "We create test plans that simulate outages and validate our mitigation strategies.",
+          "title_en": "We create test plans that simulate outages and validate our mitigation strategies."
+        },
+        {
+          "code": "WAFM-03-6",
+          "title_ko": "We assess the impact of scaling operations on reliability.",
+          "title_en": "We assess the impact of scaling operations on reliability."
+        },
+        {
+          "code": "WAFM-03-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-03] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:04",
+      "code": "WAFM-04",
+      "title": "How are you setting reliability objectives to keep your team accountable for recovery procedures?",
+      "title_ko": "How are you setting reliability objectives to keep your team accountable for recovery procedures?",
+      "area": "Reliability maturity evaluation",
+      "area_ko": "Reliability maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-04-1",
+          "title_ko": "We formalize reliability capabilities as measurable objectives with stakeholder agreement.",
+          "title_en": "We formalize reliability capabilities as measurable objectives with stakeholder agreement."
+        },
+        {
+          "code": "WAFM-04-2",
+          "title_ko": "We monitor proactively by using a comprehensive health model with business context.",
+          "title_en": "We monitor proactively by using a comprehensive health model with business context."
+        },
+        {
+          "code": "WAFM-04-3",
+          "title_ko": "We set actionable alerts that have appropriate severity levels and clear information.",
+          "title_en": "We set actionable alerts that have appropriate severity levels and clear information."
+        },
+        {
+          "code": "WAFM-04-4",
+          "title_ko": "We conduct formal failure mode analysis to identify and plan for potential failures.",
+          "title_en": "We conduct formal failure mode analysis to identify and plan for potential failures."
+        },
+        {
+          "code": "WAFM-04-5",
+          "title_ko": "We prepare comprehensive disaster recovery plans that include detailed procedures.",
+          "title_en": "We prepare comprehensive disaster recovery plans that include detailed procedures."
+        },
+        {
+          "code": "WAFM-04-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-04] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:05",
+      "code": "WAFM-05",
+      "title": "How are you controlling risks from changes while prioritizing incident management?",
+      "title_ko": "How are you controlling risks from changes while prioritizing incident management?",
+      "area": "Reliability maturity evaluation",
+      "area_ko": "Reliability maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-05-1",
+          "title_ko": "We implement reliable change management practices with thorough testing and safe deployments.",
+          "title_en": "We implement reliable change management practices with thorough testing and safe deployments."
+        },
+        {
+          "code": "WAFM-05-2",
+          "title_ko": "We invest in dedicated site reliability engineering (SRE) teams to handle incidents independently.",
+          "title_en": "We invest in dedicated site reliability engineering (SRE) teams to handle incidents independently."
+        },
+        {
+          "code": "WAFM-05-3",
+          "title_ko": "We automate self-healing processes to mitigate common failure patterns.",
+          "title_en": "We automate self-healing processes to mitigate common failure patterns."
+        },
+        {
+          "code": "WAFM-05-4",
+          "title_ko": "We extend resiliency to background tasks by using checkpointing and consistency measures.",
+          "title_en": "We extend resiliency to background tasks by using checkpointing and consistency measures."
+        },
+        {
+          "code": "WAFM-05-5",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-05] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:06",
+      "code": "WAFM-06",
+      "title": "How are you enabling your system to withstand new and unforeseen risks as your architecture evolves?",
+      "title_ko": "How are you enabling your system to withstand new and unforeseen risks as your architecture evolves?",
+      "area": "Reliability maturity evaluation",
+      "area_ko": "Reliability maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-06-1",
+          "title_ko": "We use reliability insights to guide architectural evolution decisions with stakeholders.",
+          "title_en": "We use reliability insights to guide architectural evolution decisions with stakeholders."
+        },
+        {
+          "code": "WAFM-06-2",
+          "title_ko": "We run controlled chaos engineering tests in production for highest resilience guarantees.",
+          "title_en": "We run controlled chaos engineering tests in production for highest resilience guarantees."
+        },
+        {
+          "code": "WAFM-06-3",
+          "title_ko": "We conduct regular disaster recovery drills to validate procedures and coordination.",
+          "title_en": "We conduct regular disaster recovery drills to validate procedures and coordination."
+        },
+        {
+          "code": "WAFM-06-4",
+          "title_ko": "We evaluate our data model and implement segmentation techniques for improved reliability.",
+          "title_en": "We evaluate our data model and implement segmentation techniques for improved reliability."
+        },
+        {
+          "code": "WAFM-06-5",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-06] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:07",
+      "code": "WAFM-07",
+      "title": "How are you establishing a minimum viable security posture as your foundation?",
+      "title_ko": "How are you establishing a minimum viable security posture as your foundation?",
+      "area": "Security maturity evaluation",
+      "area_ko": "Security maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-07-1",
+          "title_ko": "We integrate baseline security into our software development life cycle (SDLC) phases.",
+          "title_en": "We integrate baseline security into our software development life cycle (SDLC) phases."
+        },
+        {
+          "code": "WAFM-07-2",
+          "title_ko": "We externalize identity and access management to an identity provider.",
+          "title_en": "We externalize identity and access management to an identity provider."
+        },
+        {
+          "code": "WAFM-07-3",
+          "title_ko": "We observe access patterns of key identities and apply appropriate security levels.",
+          "title_en": "We observe access patterns of key identities and apply appropriate security levels."
+        },
+        {
+          "code": "WAFM-07-4",
+          "title_ko": "We encrypt data at rest to ensure confidentiality and integrity.",
+          "title_en": "We encrypt data at rest to ensure confidentiality and integrity."
+        },
+        {
+          "code": "WAFM-07-5",
+          "title_ko": "We encrypt data in transit by using modern protocols and secure configurations.",
+          "title_en": "We encrypt data in transit by using modern protocols and secure configurations."
+        },
+        {
+          "code": "WAFM-07-6",
+          "title_ko": "We protect application secrets by using secure management solutions.",
+          "title_en": "We protect application secrets by using secure management solutions."
+        },
+        {
+          "code": "WAFM-07-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-07] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:08",
+      "code": "WAFM-08",
+      "title": "How are you strengthening deployment security and establishing threat prevention measures?",
+      "title_ko": "How are you strengthening deployment security and establishing threat prevention measures?",
+      "area": "Security maturity evaluation",
+      "area_ko": "Security maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-08-1",
+          "title_ko": "We secure the deployment phase of our software development life cycle (SDLC).",
+          "title_en": "We secure the deployment phase of our software development life cycle (SDLC)."
+        },
+        {
+          "code": "WAFM-08-2",
+          "title_ko": "We develop comprehensive maintenance plans for our code and workload components.",
+          "title_en": "We develop comprehensive maintenance plans for our code and workload components."
+        },
+        {
+          "code": "WAFM-08-3",
+          "title_ko": "We classify data based on sensitivity needs and apply appropriate protection levels.",
+          "title_en": "We classify data based on sensitivity needs and apply appropriate protection levels."
+        },
+        {
+          "code": "WAFM-08-4",
+          "title_ko": "We apply comprehensive authorization and authentication controls.",
+          "title_en": "We apply comprehensive authorization and authentication controls."
+        },
+        {
+          "code": "WAFM-08-5",
+          "title_ko": "We secure our network ingress points as our first line of defense.",
+          "title_en": "We secure our network ingress points as our first line of defense."
+        },
+        {
+          "code": "WAFM-08-6",
+          "title_ko": "We harden the attack surface through continuous vulnerability analysis.",
+          "title_en": "We harden the attack surface through continuous vulnerability analysis."
+        },
+        {
+          "code": "WAFM-08-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-08] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:09",
+      "code": "WAFM-09",
+      "title": "How are you proactively identifying and mitigating security threats through assessment and response?",
+      "title_ko": "How are you proactively identifying and mitigating security threats through assessment and response?",
+      "area": "Security maturity evaluation",
+      "area_ko": "Security maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-09-1",
+          "title_ko": "We incorporate threat modeling into our software development life cycle (SDLC).",
+          "title_en": "We incorporate threat modeling into our software development life cycle (SDLC)."
+        },
+        {
+          "code": "WAFM-09-2",
+          "title_ko": "We classify network traffic flows based on intent and security requirements.",
+          "title_en": "We classify network traffic flows based on intent and security requirements."
+        },
+        {
+          "code": "WAFM-09-3",
+          "title_ko": "We use advanced encryption strategies based on compliance requirements.",
+          "title_en": "We use advanced encryption strategies based on compliance requirements."
+        },
+        {
+          "code": "WAFM-09-4",
+          "title_ko": "We implement comprehensive system auditing to maintain integrity.",
+          "title_en": "We implement comprehensive system auditing to maintain integrity."
+        },
+        {
+          "code": "WAFM-09-5",
+          "title_ko": "We build comprehensive incident response plans for rapid detection and response.",
+          "title_en": "We build comprehensive incident response plans for rapid detection and response."
+        },
+        {
+          "code": "WAFM-09-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-09] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:10",
+      "code": "WAFM-10",
+      "title": "How are you refining security controls based on production insights and operational data?",
+      "title_ko": "How are you refining security controls based on production insights and operational data?",
+      "area": "Security maturity evaluation",
+      "area_ko": "Security maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-10-1",
+          "title_ko": "We continuously revisit and refine our security baseline.",
+          "title_en": "We continuously revisit and refine our security baseline."
+        },
+        {
+          "code": "WAFM-10-2",
+          "title_ko": "We refine our security monitoring strategy by using production insights.",
+          "title_en": "We refine our security monitoring strategy by using production insights."
+        },
+        {
+          "code": "WAFM-10-3",
+          "title_ko": "We tighten network security at the edge through microsegmentation and advanced controls.",
+          "title_en": "We tighten network security at the edge through microsegmentation and advanced controls."
+        },
+        {
+          "code": "WAFM-10-4",
+          "title_ko": "We refine identity and access management configurations through access pattern analysis.",
+          "title_en": "We refine identity and access management configurations through access pattern analysis."
+        },
+        {
+          "code": "WAFM-10-5",
+          "title_ko": "We refine our incident response plan based on real-world incident insights.",
+          "title_en": "We refine our incident response plan based on real-world incident insights."
+        },
+        {
+          "code": "WAFM-10-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-10] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:11",
+      "code": "WAFM-11",
+      "title": "How are you strategically investing in enterprise-grade security and advanced threat defense?",
+      "title_ko": "How are you strategically investing in enterprise-grade security and advanced threat defense?",
+      "area": "Security maturity evaluation",
+      "area_ko": "Security maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-11-1",
+          "title_ko": "We invest in specialized threat protection for our threat environment.",
+          "title_en": "We invest in specialized threat protection for our threat environment."
+        },
+        {
+          "code": "WAFM-11-2",
+          "title_ko": "We invest in security information and event management (SIEM) and security orchestration, automation, and response (SOAR) solutions for automated threat management.",
+          "title_en": "We invest in security information and event management (SIEM) and security orchestration, automation, and response (SOAR) solutions for automated threat management."
+        },
+        {
+          "code": "WAFM-11-3",
+          "title_ko": "We invest in advanced security testing including simulated attacks.",
+          "title_en": "We invest in advanced security testing including simulated attacks."
+        },
+        {
+          "code": "WAFM-11-4",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-11] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(4개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:12",
+      "code": "WAFM-12",
+      "title": "How are you establishing team accountability and foundational processes for managing workload costs?",
+      "title_ko": "How are you establishing team accountability and foundational processes for managing workload costs?",
+      "area": "Cost Optimization maturity evaluation",
+      "area_ko": "Cost Optimization maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-12-1",
+          "title_ko": "We share financial goals, budget details, and workload spending with all stakeholders.",
+          "title_en": "We share financial goals, budget details, and workload spending with all stakeholders."
+        },
+        {
+          "code": "WAFM-12-2",
+          "title_ko": "We define processes and tools to share cost-saving ideas and knowledge.",
+          "title_en": "We define processes and tools to share cost-saving ideas and knowledge."
+        },
+        {
+          "code": "WAFM-12-3",
+          "title_ko": "We gather detailed cost data, including invoiced and metered data, from all sources.",
+          "title_en": "We gather detailed cost data, including invoiced and metered data, from all sources."
+        },
+        {
+          "code": "WAFM-12-4",
+          "title_ko": "We determine cost drivers including processes and noncloud factors.",
+          "title_en": "We determine cost drivers including processes and noncloud factors."
+        },
+        {
+          "code": "WAFM-12-5",
+          "title_ko": "We evaluate build versus buy decisions to optimize development costs.",
+          "title_en": "We evaluate build versus buy decisions to optimize development costs."
+        },
+        {
+          "code": "WAFM-12-6",
+          "title_ko": "We invest in our team's cloud cost optimization skills.",
+          "title_en": "We invest in our team's cloud cost optimization skills."
+        },
+        {
+          "code": "WAFM-12-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-12] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:13",
+      "code": "WAFM-13",
+      "title": "How are you creating systematic cost analysis and reporting to understand spending patterns?",
+      "title_ko": "How are you creating systematic cost analysis and reporting to understand spending patterns?",
+      "area": "Cost Optimization maturity evaluation",
+      "area_ko": "Cost Optimization maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-13-1",
+          "title_ko": "We develop a baseline cost model with systematic analysis.",
+          "title_en": "We develop a baseline cost model with systematic analysis."
+        },
+        {
+          "code": "WAFM-13-2",
+          "title_ko": "We build cost reports for financial visibility and pattern analysis.",
+          "title_en": "We build cost reports for financial visibility and pattern analysis."
+        },
+        {
+          "code": "WAFM-13-3",
+          "title_ko": "We evaluate optimization opportunities based on our cost model insights.",
+          "title_en": "We evaluate optimization opportunities based on our cost model insights."
+        },
+        {
+          "code": "WAFM-13-4",
+          "title_ko": "We decide on an initial scaling strategy based on cost considerations.",
+          "title_en": "We decide on an initial scaling strategy based on cost considerations."
+        },
+        {
+          "code": "WAFM-13-5",
+          "title_ko": "We establish basic accountability for cost management.",
+          "title_en": "We establish basic accountability for cost management."
+        },
+        {
+          "code": "WAFM-13-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-13] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:14",
+      "code": "WAFM-14",
+      "title": "How are you incorporating user feedback and operational signals to refine cost optimization strategies?",
+      "title_ko": "How are you incorporating user feedback and operational signals to refine cost optimization strategies?",
+      "area": "Cost Optimization maturity evaluation",
+      "area_ko": "Cost Optimization maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-14-1",
+          "title_ko": "We invest in impactful flows and fine-tune other flows based on priorities.",
+          "title_en": "We invest in impactful flows and fine-tune other flows based on priorities."
+        },
+        {
+          "code": "WAFM-14-2",
+          "title_ko": "We enforce cost guardrails by using alerting and spending thresholds.",
+          "title_en": "We enforce cost guardrails by using alerting and spending thresholds."
+        },
+        {
+          "code": "WAFM-14-3",
+          "title_ko": "We refine autoscaling policies by incorporating user feedback.",
+          "title_en": "We refine autoscaling policies by incorporating user feedback."
+        },
+        {
+          "code": "WAFM-14-4",
+          "title_ko": "We optimize our data estate through classification and life cycle management.",
+          "title_en": "We optimize our data estate through classification and life cycle management."
+        },
+        {
+          "code": "WAFM-14-5",
+          "title_ko": "We optimize code, development practices, and feature strategies.",
+          "title_en": "We optimize code, development practices, and feature strategies."
+        },
+        {
+          "code": "WAFM-14-6",
+          "title_ko": "We develop strategies to optimize our resource usage.",
+          "title_en": "We develop strategies to optimize our resource usage."
+        },
+        {
+          "code": "WAFM-14-7",
+          "title_ko": "We optimize licenses and other static costs strategically.",
+          "title_en": "We optimize licenses and other static costs strategically."
+        },
+        {
+          "code": "WAFM-14-8",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-14] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:15",
+      "code": "WAFM-15",
+      "title": "How are you driving targeted cost optimizations using operational data from production?",
+      "title_ko": "How are you driving targeted cost optimizations using operational data from production?",
+      "area": "Cost Optimization maturity evaluation",
+      "area_ko": "Cost Optimization maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-15-1",
+          "title_ko": "We refine our cost model based on production learnings and insights.",
+          "title_en": "We refine our cost model based on production learnings and insights."
+        },
+        {
+          "code": "WAFM-15-2",
+          "title_ko": "We optimize data usage for costs by using production insights.",
+          "title_en": "We optimize data usage for costs by using production insights."
+        },
+        {
+          "code": "WAFM-15-3",
+          "title_ko": "We increase resource density through strategic consolidation.",
+          "title_en": "We increase resource density through strategic consolidation."
+        },
+        {
+          "code": "WAFM-15-4",
+          "title_ko": "We evaluate and optimize application features based on usage patterns.",
+          "title_en": "We evaluate and optimize application features based on usage patterns."
+        },
+        {
+          "code": "WAFM-15-5",
+          "title_ko": "We minimize scaling costs by regulating demand rather than adding capacity.",
+          "title_en": "We minimize scaling costs by regulating demand rather than adding capacity."
+        },
+        {
+          "code": "WAFM-15-6",
+          "title_ko": "We enforce cost accountability through dedicated ownership.",
+          "title_en": "We enforce cost accountability through dedicated ownership."
+        },
+        {
+          "code": "WAFM-15-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-15] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:16",
+      "code": "WAFM-16",
+      "title": "How are you transforming cost optimization into a competitive advantage through continuous innovation?",
+      "title_ko": "How are you transforming cost optimization into a competitive advantage through continuous innovation?",
+      "area": "Cost Optimization maturity evaluation",
+      "area_ko": "Cost Optimization maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-16-1",
+          "title_ko": "We enforce spending guardrails in our software development processes.",
+          "title_en": "We enforce spending guardrails in our software development processes."
+        },
+        {
+          "code": "WAFM-16-2",
+          "title_ko": "We invest in knowledge building and team empowerment for cost optimization.",
+          "title_en": "We invest in knowledge building and team empowerment for cost optimization."
+        },
+        {
+          "code": "WAFM-16-3",
+          "title_ko": "We optimize high availability and disaster recovery costs.",
+          "title_en": "We optimize high availability and disaster recovery costs."
+        },
+        {
+          "code": "WAFM-16-4",
+          "title_ko": "We refine workload design through strategic refactoring for long-term savings.",
+          "title_en": "We refine workload design through strategic refactoring for long-term savings."
+        },
+        {
+          "code": "WAFM-16-5",
+          "title_ko": "We evolve our team's operations through methodology optimization and task evaluation.",
+          "title_en": "We evolve our team's operations through methodology optimization and task evaluation."
+        },
+        {
+          "code": "WAFM-16-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-16] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:17",
+      "code": "WAFM-17",
+      "title": "How are you emphasizing teamwork and unity to establish a strong operational foundation?",
+      "title_ko": "How are you emphasizing teamwork and unity to establish a strong operational foundation?",
+      "area": "Operational Excellence maturity evaluation",
+      "area_ko": "Operational Excellence maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-17-1",
+          "title_ko": "We encourage collaboration and foster a blameless culture for unified problem-solving.",
+          "title_en": "We encourage collaboration and foster a blameless culture for unified problem-solving."
+        },
+        {
+          "code": "WAFM-17-2",
+          "title_ko": "We adopt standard collaboration methodologies and tools to enhance development efficiency.",
+          "title_en": "We adopt standard collaboration methodologies and tools to enhance development efficiency."
+        },
+        {
+          "code": "WAFM-17-3",
+          "title_ko": "We set up source control processes to manage team coordination effectively.",
+          "title_en": "We set up source control processes to manage team coordination effectively."
+        },
+        {
+          "code": "WAFM-17-4",
+          "title_ko": "We use infrastructure as code (IaC) as our primary deployment approach for consistency.",
+          "title_en": "We use infrastructure as code (IaC) as our primary deployment approach for consistency."
+        },
+        {
+          "code": "WAFM-17-5",
+          "title_ko": "We prioritize security from the start to build comprehensive protection.",
+          "title_en": "We prioritize security from the start to build comprehensive protection."
+        },
+        {
+          "code": "WAFM-17-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-17] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:18",
+      "code": "WAFM-18",
+      "title": "How are you standardizing foundational processes to streamline decision-making and deployment requirements?",
+      "title_ko": "How are you standardizing foundational processes to streamline decision-making and deployment requirements?",
+      "area": "Operational Excellence maturity evaluation",
+      "area_ko": "Operational Excellence maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-18-1",
+          "title_ko": "We define team roles and decision-making responsibilities by using a product mindset.",
+          "title_en": "We define team roles and decision-making responsibilities by using a product mindset."
+        },
+        {
+          "code": "WAFM-18-2",
+          "title_ko": "We strive to make improvements, no matter how small, with a continuous mindset.",
+          "title_en": "We strive to make improvements, no matter how small, with a continuous mindset."
+        },
+        {
+          "code": "WAFM-18-3",
+          "title_ko": "We standardize foundational processes for consistency and reduced operational burden.",
+          "title_en": "We standardize foundational processes for consistency and reduced operational burden."
+        },
+        {
+          "code": "WAFM-18-4",
+          "title_ko": "We buy tools instead of building custom tools to streamline workflows.",
+          "title_en": "We buy tools instead of building custom tools to streamline workflows."
+        },
+        {
+          "code": "WAFM-18-5",
+          "title_ko": "We adopt automation across the workload for efficiency and consistency.",
+          "title_en": "We adopt automation across the workload for efficiency and consistency."
+        },
+        {
+          "code": "WAFM-18-6",
+          "title_ko": "We extend infrastructure-as-code (IaC) practices to configure infrastructure and manage applications.",
+          "title_en": "We extend infrastructure-as-code (IaC) practices to configure infrastructure and manage applications."
+        },
+        {
+          "code": "WAFM-18-7",
+          "title_ko": "We use stakeholder consensus to define our workload's deployment strategy.",
+          "title_en": "We use stakeholder consensus to define our workload's deployment strategy."
+        },
+        {
+          "code": "WAFM-18-8",
+          "title_ko": "We design the workload monitoring stack.",
+          "title_en": "We design the workload monitoring stack."
+        },
+        {
+          "code": "WAFM-18-9",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-18] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(9개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:19",
+      "code": "WAFM-19",
+      "title": "How are you reducing deployment risks and enabling focused problem resolution?",
+      "title_ko": "How are you reducing deployment risks and enabling focused problem resolution?",
+      "area": "Operational Excellence maturity evaluation",
+      "area_ko": "Operational Excellence maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-19-1",
+          "title_ko": "We use separate environments to promote releases through quality gates.",
+          "title_en": "We use separate environments to promote releases through quality gates."
+        },
+        {
+          "code": "WAFM-19-2",
+          "title_ko": "We perform sufficient testing on the critical parts of the system.",
+          "title_en": "We perform sufficient testing on the critical parts of the system."
+        },
+        {
+          "code": "WAFM-19-3",
+          "title_ko": "We automate testing and other quality checks for consistency and quick detection.",
+          "title_en": "We automate testing and other quality checks for consistency and quick detection."
+        },
+        {
+          "code": "WAFM-19-4",
+          "title_ko": "We set up approval processes that mature through different environments.",
+          "title_en": "We set up approval processes that mature through different environments."
+        },
+        {
+          "code": "WAFM-19-5",
+          "title_ko": "We implement automated deployments that have separate cycles for different layers.",
+          "title_en": "We implement automated deployments that have separate cycles for different layers."
+        },
+        {
+          "code": "WAFM-19-6",
+          "title_ko": "We develop a health model that combines business context with monitoring data.",
+          "title_en": "We develop a health model that combines business context with monitoring data."
+        },
+        {
+          "code": "WAFM-19-7",
+          "title_ko": "We set up incident management processes for effective production support.",
+          "title_en": "We set up incident management processes for effective production support."
+        },
+        {
+          "code": "WAFM-19-8",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-19] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:20",
+      "code": "WAFM-20",
+      "title": "How are you ensuring system quality standards and preventing service-level agreement violations?",
+      "title_ko": "How are you ensuring system quality standards and preventing service-level agreement violations?",
+      "area": "Operational Excellence maturity evaluation",
+      "area_ko": "Operational Excellence maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-20-1",
+          "title_ko": "We use safe deployment practices for routine, feature, and emergency updates.",
+          "title_en": "We use safe deployment practices for routine, feature, and emergency updates."
+        },
+        {
+          "code": "WAFM-20-2",
+          "title_ko": "We optimize build operations by further decoupling architectural components.",
+          "title_en": "We optimize build operations by further decoupling architectural components."
+        },
+        {
+          "code": "WAFM-20-3",
+          "title_ko": "We validate incident response processes through testing and communication planning.",
+          "title_en": "We validate incident response processes through testing and communication planning."
+        },
+        {
+          "code": "WAFM-20-4",
+          "title_ko": "We optimize operations by using monitoring data from production for refinement.",
+          "title_en": "We optimize operations by using monitoring data from production for refinement."
+        },
+        {
+          "code": "WAFM-20-5",
+          "title_ko": "We automate maintenance driven by real-world production experience.",
+          "title_en": "We automate maintenance driven by real-world production experience."
+        },
+        {
+          "code": "WAFM-20-6",
+          "title_ko": "We improve efficiency by aligning tools and processes with organizational standards.",
+          "title_en": "We improve efficiency by aligning tools and processes with organizational standards."
+        },
+        {
+          "code": "WAFM-20-7",
+          "title_ko": "We manage technical debt at a regular cadence to prevent system complexity.",
+          "title_en": "We manage technical debt at a regular cadence to prevent system complexity."
+        },
+        {
+          "code": "WAFM-20-8",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-20] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:21",
+      "code": "WAFM-21",
+      "title": "How are you continuously improving and adapting operations at scale while preparing for architectural evolution?",
+      "title_ko": "How are you continuously improving and adapting operations at scale while preparing for architectural evolution?",
+      "area": "Operational Excellence maturity evaluation",
+      "area_ko": "Operational Excellence maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-21-1",
+          "title_ko": "We spot opportunities to rearchitecture based on observed growth and future potential.",
+          "title_en": "We spot opportunities to rearchitecture based on observed growth and future potential."
+        },
+        {
+          "code": "WAFM-21-2",
+          "title_ko": "We use automation to further reduce friction beyond increasing automation.",
+          "title_en": "We use automation to further reduce friction beyond increasing automation."
+        },
+        {
+          "code": "WAFM-21-3",
+          "title_ko": "We create developer environments for each feature or change.",
+          "title_en": "We create developer environments for each feature or change."
+        },
+        {
+          "code": "WAFM-21-4",
+          "title_ko": "We share knowledge and contribute to organizational maturity.",
+          "title_en": "We share knowledge and contribute to organizational maturity."
+        },
+        {
+          "code": "WAFM-21-5",
+          "title_ko": "We enable self-service capabilities for various job functions to enhance agility.",
+          "title_en": "We enable self-service capabilities for various job functions to enhance agility."
+        },
+        {
+          "code": "WAFM-21-6",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-21] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(6개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:22",
+      "code": "WAFM-22",
+      "title": "How are you establishing performance expectations and selecting appropriate components?",
+      "title_ko": "How are you establishing performance expectations and selecting appropriate components?",
+      "area": "Performance Efficiency maturity evaluation",
+      "area_ko": "Performance Efficiency maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-22-1",
+          "title_ko": "We gather comprehensive requirements and define clear performance targets.",
+          "title_en": "We gather comprehensive requirements and define clear performance targets."
+        },
+        {
+          "code": "WAFM-22-2",
+          "title_ko": "We select appropriate networking resources for our performance requirements.",
+          "title_en": "We select appropriate networking resources for our performance requirements."
+        },
+        {
+          "code": "WAFM-22-3",
+          "title_ko": "We select compute resources that align with our workload's performance needs.",
+          "title_en": "We select compute resources that align with our workload's performance needs."
+        },
+        {
+          "code": "WAFM-22-4",
+          "title_ko": "We select data store services optimized for our access patterns and performance needs.",
+          "title_en": "We select data store services optimized for our access patterns and performance needs."
+        },
+        {
+          "code": "WAFM-22-5",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-22] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:23",
+      "code": "WAFM-23",
+      "title": "How are you implementing comprehensive performance monitoring and optimization?",
+      "title_ko": "How are you implementing comprehensive performance monitoring and optimization?",
+      "area": "Performance Efficiency maturity evaluation",
+      "area_ko": "Performance Efficiency maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-23-1",
+          "title_ko": "We identify and prioritize critical flows from a performance perspective.",
+          "title_en": "We identify and prioritize critical flows from a performance perspective."
+        },
+        {
+          "code": "WAFM-23-2",
+          "title_ko": "We establish comprehensive key metrics and performance targets for workload components.",
+          "title_en": "We establish comprehensive key metrics and performance targets for workload components."
+        },
+        {
+          "code": "WAFM-23-3",
+          "title_ko": "We perform systematic capacity planning and resource sizing exercises.",
+          "title_en": "We perform systematic capacity planning and resource sizing exercises."
+        },
+        {
+          "code": "WAFM-23-4",
+          "title_ko": "We investigate and implement design patterns that support performance efficiency.",
+          "title_en": "We investigate and implement design patterns that support performance efficiency."
+        },
+        {
+          "code": "WAFM-23-5",
+          "title_ko": "We implement comprehensive performance data collection and monitoring.",
+          "title_en": "We implement comprehensive performance data collection and monitoring."
+        },
+        {
+          "code": "WAFM-23-6",
+          "title_ko": "We optimize code performance.",
+          "title_en": "We optimize code performance."
+        },
+        {
+          "code": "WAFM-23-7",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-23] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(7개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:24",
+      "code": "WAFM-24",
+      "title": "How are you using real user insights to drive targeted performance improvements?",
+      "title_ko": "How are you using real user insights to drive targeted performance improvements?",
+      "area": "Performance Efficiency maturity evaluation",
+      "area_ko": "Performance Efficiency maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-24-1",
+          "title_ko": "We implement robust performance monitoring and alerting to detect problems.",
+          "title_en": "We implement robust performance monitoring and alerting to detect problems."
+        },
+        {
+          "code": "WAFM-24-2",
+          "title_ko": "We continuously adjust performance targets based on user feedback and business requirements.",
+          "title_en": "We continuously adjust performance targets based on user feedback and business requirements."
+        },
+        {
+          "code": "WAFM-24-3",
+          "title_ko": "We implement intelligent performance analysis and capacity planning.",
+          "title_en": "We implement intelligent performance analysis and capacity planning."
+        },
+        {
+          "code": "WAFM-24-4",
+          "title_ko": "We optimize our scaling strategy based on real usage patterns.",
+          "title_en": "We optimize our scaling strategy based on real usage patterns."
+        },
+        {
+          "code": "WAFM-24-5",
+          "title_ko": "We adopt a business-driven mindset for performance efficiency optimization.",
+          "title_en": "We adopt a business-driven mindset for performance efficiency optimization."
+        },
+        {
+          "code": "WAFM-24-6",
+          "title_ko": "We optimize data management.",
+          "title_en": "We optimize data management."
+        },
+        {
+          "code": "WAFM-24-7",
+          "title_ko": "We conduct performance tests and compare the results against a baseline.",
+          "title_en": "We conduct performance tests and compare the results against a baseline."
+        },
+        {
+          "code": "WAFM-24-8",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-24] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:25",
+      "code": "WAFM-25",
+      "title": "How are you transforming production insights into systematic performance enhancements?",
+      "title_ko": "How are you transforming production insights into systematic performance enhancements?",
+      "area": "Performance Efficiency maturity evaluation",
+      "area_ko": "Performance Efficiency maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-25-1",
+          "title_ko": "We enhance our performance monitoring and testing capabilities by using production insights.",
+          "title_en": "We enhance our performance monitoring and testing capabilities by using production insights."
+        },
+        {
+          "code": "WAFM-25-2",
+          "title_ko": "We implement advanced data management and optimization techniques.",
+          "title_en": "We implement advanced data management and optimization techniques."
+        },
+        {
+          "code": "WAFM-25-3",
+          "title_ko": "We optimize critical flows through isolation and dedicated resources.",
+          "title_en": "We optimize critical flows through isolation and dedicated resources."
+        },
+        {
+          "code": "WAFM-25-4",
+          "title_ko": "We extend code optimizations based on production experience and performance analysis.",
+          "title_en": "We extend code optimizations based on production experience and performance analysis."
+        },
+        {
+          "code": "WAFM-25-5",
+          "title_ko": "We prioritize optimization efforts based on production data and business impact.",
+          "title_en": "We prioritize optimization efforts based on production data and business impact."
+        },
+        {
+          "code": "WAFM-25-6",
+          "title_ko": "We optimize operational tasks.",
+          "title_en": "We optimize operational tasks."
+        },
+        {
+          "code": "WAFM-25-7",
+          "title_ko": "We evaluate new platform features that enhance performance.",
+          "title_en": "We evaluate new platform features that enhance performance."
+        },
+        {
+          "code": "WAFM-25-8",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-25] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(8개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    },
+    {
+      "control_id": "WAFM:26",
+      "code": "WAFM-26",
+      "title": "How are you achieving peak performance through experimentation and cutting-edge optimization?",
+      "title_ko": "How are you achieving peak performance through experimentation and cutting-edge optimization?",
+      "area": "Performance Efficiency maturity evaluation",
+      "area_ko": "Performance Efficiency maturity evaluation",
+      "question_type": "multiSelect",
+      "automation_tier": "semi_automated",
+      "severity": "medium",
+      "owner_slot": "architect-owner",
+      "cadence_days": 60,
+      "crosswalk": [
+        "WAF:RE:04",
+        "WAF:SE:01",
+        "WAF:CO:03"
+      ],
+      "azure_service": "",
+      "azure_service_types": [],
+      "source_url": "https://learn.microsoft.com/en-us/azure/well-architected/what-is-well-architected-framework",
+      "choices": [
+        {
+          "code": "WAFM-26-1",
+          "title_ko": "We implement systematic performance experimentation and hypothesis-driven optimization.",
+          "title_en": "We implement systematic performance experimentation and hypothesis-driven optimization."
+        },
+        {
+          "code": "WAFM-26-2",
+          "title_ko": "We optimize deployment and feature release processes for performance efficiency.",
+          "title_en": "We optimize deployment and feature release processes for performance efficiency."
+        },
+        {
+          "code": "WAFM-26-3",
+          "title_ko": "We optimize monitoring and debugging processes for maximum efficiency.",
+          "title_en": "We optimize monitoring and debugging processes for maximum efficiency."
+        },
+        {
+          "code": "WAFM-26-4",
+          "title_ko": "We expand operations automation to reduce manual effort and improve consistency.",
+          "title_en": "We expand operations automation to reduce manual effort and improve consistency."
+        },
+        {
+          "code": "WAFM-26-5",
+          "title_ko": "Our strategy isn't listed above.",
+          "title_en": "Our strategy isn't listed above."
+        }
+      ],
+      "interview_guide_ko": "[WAF Maturity · WAFM-26] 자동 관측만으로 확정하기 어려운 항목입니다. 담당자(architect-owner)와 함께 공식 선택지(5개) 중 현재 조직/워크로드에 해당하는 항목과 근거 문서를 확인해 기록하세요."
+    }
+  ]
+}

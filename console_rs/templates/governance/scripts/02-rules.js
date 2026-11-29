@@ -825,6 +825,8 @@
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = false;
+      const ivCard = document.getElementById("inspAssessmentInterviewCard");
+      if (ivCard) ivCard.hidden = true;
       set("inspActState", rule.actState);
       set("inspActPolicy", rule.mandatoryActive ? "필수 활성화 (Critical/High — 비활성화 불가)" : "선택 관리 (Medium/Low — 관리자 ON/OFF 전환 가능)");
       set("inspActActors", rule.actActors);
@@ -981,6 +983,135 @@
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = true;
+
+      const ivCard = document.getElementById("inspAssessmentInterviewCard");
+      if (ivCard) {
+        const showInterview = Boolean(ctrl.isCsaAssessment && Array.isArray(ctrl.choices) && ctrl.choices.length);
+        ivCard.hidden = !showInterview;
+        if (showInterview) {
+          const ivBadge = document.getElementById("inspInterviewStatusBadge");
+          const ivGuide = document.getElementById("inspInterviewGuide");
+          const ivChoicesEl = document.getElementById("inspInterviewChoices");
+          const ivNote = document.getElementById("inspInterviewNote");
+          const ivSaveBtn = document.getElementById("inspInterviewSaveBtn");
+          const ivAskBtn = document.getElementById("inspInterviewAskAgentBtn");
+          const ivFb = document.getElementById("inspInterviewFeedback");
+          const savedChoices = new Set(Array.isArray(ctrl.interview?.selected_choices) ? ctrl.interview.selected_choices : []);
+          setBadgeEl(
+            ivBadge,
+            ctrl.interview ? "live" : (ctrl.assessmentState === "auto_violated" ? "sec" : "human"),
+            ctrl.interview ? "인터뷰 응답 저장됨" : "인터뷰 필요 (미식별)",
+            true
+          );
+          if (ivGuide) {
+            ivGuide.textContent = `${dispGuidance || "미식별 항목을 확인해 선택하세요."} (담당: ${ctrl.ownerSlot || "governance-owner"} · 주기 ${ctrl.cadenceDays || 90}일)`;
+          }
+          if (ivChoicesEl) {
+            clearEl(ivChoicesEl);
+            const inputType = ctrl.questionType === "singleSelect" ? "radio" : "checkbox";
+            const groupName = `csa_iv_${ctrl.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+            ctrl.choices.forEach((ch) => {
+              const lbl = mkEl("label", {
+                style: "display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-bg);font-size:12.5px;line-height:1.45;cursor:pointer"
+              });
+              const inp = mkEl("input", {
+                type: inputType,
+                name: groupName,
+                value: String(ch.code || ""),
+                style: "margin-top:3px;flex:0 0 auto"
+              });
+              if (savedChoices.has(String(ch.code || ""))) inp.checked = true;
+              lbl.appendChild(inp);
+              lbl.appendChild(mkEl("span", null, isEn ? (ch.title_en || ch.title_ko || ch.code) : (ch.title_ko || ch.title_en || ch.code)));
+              ivChoicesEl.appendChild(lbl);
+            });
+          }
+          if (ivNote) ivNote.value = String(ctrl.interview?.note || "");
+          if (ivFb) { ivFb.hidden = true; ivFb.textContent = ""; }
+          if (ivSaveBtn) {
+            ivSaveBtn.onclick = async () => {
+              const selected = [];
+              ivChoicesEl?.querySelectorAll("input:checked").forEach((el) => {
+                if (el.value) selected.push(el.value);
+              });
+              const noteVal = (ivNote?.value || "").trim();
+              if (!selected.length && !noteVal) {
+                if (ivFb) {
+                  ivFb.style.color = "var(--sig-sec-text)";
+                  ivFb.textContent = "최소 1개 선택지를 체크하거나 인터뷰 메모를 입력해 주세요.";
+                  ivFb.hidden = false;
+                }
+                return;
+              }
+              ivSaveBtn.disabled = true;
+              try {
+                const idemKey = `gov-iv-${String(ctrl.assessmentKey || fwKey).replace(/[^a-zA-Z0-9_-]/g, "")}-${String(ctrl.id || "").replace(/[^a-zA-Z0-9:_-]/g, "")}-${Date.now()}`;
+                const resp = await fetch("/api/v4/governance/assessments/interviews", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": idemKey
+                  },
+                  body: JSON.stringify({
+                    assessment_key: ctrl.assessmentKey || fwKey.replace(/^fw-/, ""),
+                    control_id: ctrl.id,
+                    selected_choices: selected,
+                    note: noteVal,
+                    responder: "console-operator"
+                  })
+                });
+                const body = await resp.json().catch(() => ({}));
+                if (resp.ok && body.persisted) {
+                  ctrl.interview = body.data?.response || { selected_choices: selected, note: noteVal };
+                  ctrl.assessmentState = "operator_interviewed";
+                  ctrl.status = "인터뷰 응답 완료";
+                  ctrl.tone = "live";
+                  setBadgeEl(ivBadge, "live", "인터뷰 응답 저장됨", true);
+                  if (ivFb) {
+                    ivFb.style.color = "var(--sig-live-text)";
+                    ivFb.textContent = `PostgreSQL 원장에 저장되었습니다 (선택 ${selected.length}건 · 실행 권한 부여 없음).`;
+                    ivFb.hidden = false;
+                  }
+                  if (typeof renderFrameworkMatrix === "function") renderFrameworkMatrix(fwKey);
+                } else {
+                  if (ivFb) {
+                    ivFb.style.color = "var(--sig-sec-text)";
+                    ivFb.textContent = body?.error?.message || "인터뷰 응답을 저장하지 못했습니다.";
+                    ivFb.hidden = false;
+                  }
+                }
+              } catch (_err) {
+                if (ivFb) {
+                  ivFb.style.color = "var(--sig-sec-text)";
+                  ivFb.textContent = "네트워크 오류로 저장하지 못했습니다.";
+                  ivFb.hidden = false;
+                }
+              } finally {
+                ivSaveBtn.disabled = false;
+              }
+            };
+          }
+          if (ivAskBtn) {
+            ivAskBtn.onclick = () => {
+              const optLines = (ctrl.choices || []).map((ch, idx) => `${idx + 1}. [${ch.code}] ${ch.title_ko || ch.title_en}`);
+              const prompt = [
+                `[평가 문항 에이전트 인터뷰 — ${ctrl.id}]`,
+                `평가: ${fwKey.replace(/^fw-/, "").toUpperCase()} / 영역: ${dispDomain}`,
+                `질문: ${dispTitle}`,
+                `현재 FDAI 상태: ${ctrl.status} (${ctrl.cov})`,
+                ``,
+                `공식 선택지 (${optLines.length}개):`,
+                ...optLines,
+                ``,
+                `이 문항에서 FDAI가 Azure 인벤토리·규칙으로 이미 확인한 사실과 아직 미식별된 정보를 구분해 설명하고, 제가 어떤 선택지에 해당하는지 판단할 수 있도록 핵심 질문 2~3개를 먼저 물어봐 주세요.`
+              ].join("\n");
+              if (typeof window.fdaiOpenChatWithPrompt === "function") {
+                window.fdaiOpenChatWithPrompt(prompt);
+              }
+            };
+          }
+        }
+      }
 
       set("inspCiteTitle", "6. 연결된 탐지 규칙 · 기준 평가 결과");
       const citeEl = document.getElementById("inspRuleCitations");

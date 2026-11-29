@@ -95,17 +95,17 @@
           s1.appendChild(drStatGrid([
             ["평가 상태", badgeTxt],
             ["안전 임계치", metas[1] ? metas[1].textContent.replace(/^임계치:\s*/, "") : "엄격 기준 적용"],
-            ["관측 근거", metas[0] ? metas[0].textContent.replace(/^관측값:\s*/, "") : "감사 원장 실측"],
+            ["관측 근거", metas[0] ? metas[0].textContent.replace(/^관측값:\s*/, "") : "운영 이력 실측"],
             ["안전 불변식", "위반 허용치 0 · 즉시 회수 활성"],
           ]));
           rich.appendChild(s1);
           rich.appendChild(drCheckPills("연계 안전장치", [
             { label: "결정론적 가드 상시 평가", color: "var(--sig-live)" },
             { label: "즉시 회수(Recall) 최우선", color: "var(--sig-live)" },
-            { label: "감사 원장 2단계 기록", color: "var(--sig-auto)" },
+            { label: "운영 이력 2단계 기록", color: "var(--sig-auto)" },
           ]));
           rich.appendChild(drActionsSection([
-            { label: "감사 원장에서 가드 평가 근거 확인", href: triggerEl.getAttribute("data-drawer-href") || "/evidence/audit" },
+            { label: "운영 이력에서 가드 평가 근거 확인", href: triggerEl.getAttribute("data-drawer-href") || "/evidence/audit" },
             { label: "자동화 승격 심사 게이트 검토", href: "/governance/promotion-gates" },
             { label: "승인 대기열 및 운영자 개입 확인", href: "/operations/hil-queue" },
           ]));
@@ -540,7 +540,7 @@
             if (pt.correlation_id) {
               acts.push({ label: "같은 추적 흐름(Trace)에서 전후 판단 과정 보기", href: ovBuildItemUrl("trace", pt.correlation_id) });
             }
-            acts.push({ label: "감사 원장에서 기록 원문 및 무결성 확인", href: ovBuildItemUrl("audit", pt.id || itemId) });
+            acts.push({ label: "운영 이력에서 기록 원문 및 무결성 확인", href: ovBuildItemUrl("audit", pt.id || itemId) });
             rich.appendChild(drActionsSection(acts.slice(0, 3)));
             mountRichDrawerSlot(rich, false);
             return;
@@ -595,7 +595,7 @@
           rich.appendChild(drActionsSection([
             { label: `${matchedObs.target || "리소스"} 6축 기록 상태 확인`, href: ovBuildItemUrl("dashboard-v2", matchedObs.target || itemId) },
             { label: "온톨로지 관계도에서 영향 받는 워크로드 보기", href: ovBuildItemUrl("ontology", matchedObs.id || itemId) },
-            { label: "감사 원장에서 분석기 감지 영수증 확인", href: ovBuildItemUrl("audit", matchedObs.id || itemId) },
+            { label: "운영 이력에서 분석기 감지 영수증 확인", href: ovBuildItemUrl("audit", matchedObs.id || itemId) },
           ]));
           mountRichDrawerSlot(rich, false);
         }

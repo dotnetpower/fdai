@@ -1668,6 +1668,19 @@ async fn persist_observed_rows(
         )
         .await?;
 
+    let has_bitemp_table = client
+        .simple_query("SELECT to_regclass('ontology_topology_bitemporal') IS NOT NULL")
+        .await
+        .ok()
+        .and_then(|res| {
+            res.rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(|v| v.as_deref())
+                .map(|s| s == "t")
+        })
+        .unwrap_or(false);
+
     let mut pending_journal_sqls: Vec<String> = Vec::new();
 
     if !to_insert.is_empty() || !to_update.is_empty() || !to_delete.is_empty() {
@@ -1740,29 +1753,31 @@ async fn persist_observed_rows(
                     client.simple_query(&link_sql).await?;
                     links_upserted_count += 1;
 
-                    let sub_scope = link
-                        .from_id
-                        .split('/')
-                        .next()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("default");
-                    if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
-                        &BitemporalTopologyEdgeRecord {
-                            subscription_id: sub_scope.to_string(),
-                            source_ref: link.from_id.clone(),
-                            relation_type: link.link_type.clone(),
-                            target_ref: link.to_id.clone(),
-                            weight: 1.0,
-                            unless_inhibitors_json: String::from("[]"),
-                            graph_generation: 1,
-                            valid_from_iso: now_iso.clone(),
-                        },
-                    ) {
-                        client.simple_query("SAVEPOINT bitemp_edge").await?;
-                        if client.simple_query(&bitemp_sql).await.is_err() {
-                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                    if has_bitemp_table {
+                        let sub_scope = link
+                            .from_id
+                            .split('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("default");
+                        if let Ok(bitemp_sql) = build_insert_bitemporal_topology_edge_sql(
+                            &BitemporalTopologyEdgeRecord {
+                                subscription_id: sub_scope.to_string(),
+                                source_ref: link.from_id.clone(),
+                                relation_type: link.link_type.clone(),
+                                target_ref: link.to_id.clone(),
+                                weight: 1.0,
+                                unless_inhibitors_json: String::from("[]"),
+                                graph_generation: 1,
+                                valid_from_iso: now_iso.clone(),
+                            },
+                        ) {
+                            client.simple_query("SAVEPOINT bitemp_edge").await?;
+                            if client.simple_query(&bitemp_sql).await.is_err() {
+                                client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                            }
+                            client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                         }
-                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                     }
                 }
             }
@@ -1773,14 +1788,16 @@ async fn persist_observed_rows(
                     "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
                 );
                 client.simple_query(&del_sql).await?;
-                if let Ok(close_sql) =
-                    build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
-                {
-                    client.simple_query("SAVEPOINT bitemp_edge").await?;
-                    if client.simple_query(&close_sql).await.is_err() {
-                        client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                if has_bitemp_table {
+                    if let Ok(close_sql) =
+                        build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
+                    {
+                        client.simple_query("SAVEPOINT bitemp_edge").await?;
+                        if client.simple_query(&close_sql).await.is_err() {
+                            client.simple_query("ROLLBACK TO SAVEPOINT bitemp_edge").await?;
+                        }
+                        client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                     }
-                    client.simple_query("RELEASE SAVEPOINT bitemp_edge").await?;
                 }
                 pending_journal_sqls.push(build_journal_delete_sql(
                     del_id,
@@ -1855,6 +1872,30 @@ async fn persist_observed_rows(
     let _ = client
         .simple_query(&format!(
             "INSERT INTO state_kv (key, value, updated_at) VALUES ({kv_key_lit}, {status_lit}::jsonb, NOW()) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+        ))
+        .await;
+
+    let inv_campaign_val = json!({
+        "source_id": "inventory",
+        "domain": "inventory",
+        "status": "healthy",
+        "coverage": "ready",
+        "freshness": "fresh",
+        "owner_agent": "Huginn",
+        "lane": lane.as_str(),
+        "observed_resources_count": projected_by_id.len(),
+        "inserted_count": to_insert.len(),
+        "updated_count": to_update.len(),
+        "deleted_count": to_delete.len(),
+        "reason_codes": [],
+        "observed_at": now_iso,
+    });
+    let inv_campaign_lit = pg_quote_literal(&inv_campaign_val.to_string());
+    let inv_campaign_key_lit = pg_quote_literal("observation-campaign:source:inventory");
+    let _ = client
+        .simple_query(&format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({inv_campaign_key_lit}, {inv_campaign_lit}::jsonb, NOW()) \
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
         ))
         .await;

@@ -86,7 +86,8 @@
               const btn = mkEl("button", {
                 type: "button",
                 className: `tree-node-btn${active ? " is-active" : ""}`,
-                "data-ut-tip": `${name} · ${hResourceType(rtype)} (${sub}${rg ? ` / ${rg}` : ""})`,
+                "data-no-float-open": "1",
+                "data-ut-tip": `${name} · ${hResourceType(rtype)} (${sub}${rg ? ` / ${rg}` : ""}) · 클릭해 이 리소스 중심 관계 탐색`,
                 "data-gnode-id": String(it.id || name),
                 "data-gnode-name": name,
                 "data-gnode-type": rtype,
@@ -133,24 +134,27 @@
           };
           addLinBtn("inventory_observation_journal", "실측 관측 저널", "PostgreSQL 실DB 연결", "Huginn 수집 → ontology_resource", "PostgreSQL inventory_observation_journal 테이블에서 실시간 수집됩니다.", "var(--sig-live)", false);
           addLinBtn("inventory_snapshot", "수집 스냅샷", "활성 스냅샷 검증됨", "ARG/ARM 스냅샷 → 온톨로지 프로젝션", "PostgreSQL inventory_snapshot 기반 스냅샷 정합성이 유지됩니다.", "var(--sig-live)", false);
-          linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "온톨로지 · 감사 원장"));
+          linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "온톨로지 · 운영 이력"));
           addLinBtn(`ontology_resource (${totalRes != null ? Number(totalRes).toLocaleString("ko-KR") : items.length}건)`, "온톨로지 인스턴스", "실측 동기화 완료", `ontology_resource ↔ ontology_link (${linkCnt != null ? Number(linkCnt).toLocaleString("ko-KR") : "—"}건)`, "PostgreSQL ontology_resource 및 ontology_link 실측 그래프입니다.", "var(--sig-live)", true);
-          addLinBtn("audit_log (Saga 원장)", "불변 감사 원장", "2단계 해시 체인 검증", "control_loop → Saga audit_log", "PostgreSQL audit_log 불변 감사 원장과 연결되어 있습니다.", "var(--sig-human)", false);
+          addLinBtn("audit_log (Saga 원장)", "불변 운영 이력", "2단계 해시 체인 검증", "control_loop → Saga audit_log", "PostgreSQL audit_log 불변 운영 이력과 연결되어 있습니다.", "var(--sig-human)", false);
         }
         bindLiveGraphTreeClicks(ontoGrid);
       }
 
       if (items.length > 0) {
         const deepItem = activeGovernancePanelId() === "ontology" ? selGetItem() : "";
-        const initialRoot = deepItem && !deepItem.startsWith("kg:") && !deepItem.startsWith("lin:") && !deepItem.startsWith("schema:")
+        const activeCenterId = window.__onto3ZoneState?.center?.id || "";
+        const initialRoot = (deepItem && !deepItem.startsWith("kg:") && !deepItem.startsWith("lin:") && !deepItem.startsWith("schema:"))
           ? deepItem
-          : "";
+          : activeCenterId;
         loadLiveOntologyExplore(initialRoot);
       } else {
         renderOntology3ZoneSvg(null, [], [], 0, 0);
       }
 
-      renderLineageExplorerList(items, totalRes, linkCnt, false);
+      if (!linGraphState.nodes.length) {
+        renderLineageExplorerList(items, totalRes, linkCnt, false);
+      }
     }
 
     async function probeLiveOntologyStates() {
@@ -165,6 +169,25 @@
       const lt = Number(st.link_type_count ?? liveOntologyGraphData?.link_type_count ?? 0);
       const totRes = Number(st.total_resources ?? st.total_count ?? liveOntologyTotalRes ?? 0);
       const totLnk = Number(st.total_links ?? st.link_count ?? liveOntologyLinkCnt ?? 0);
+      if (totRes > 0) liveOntologyTotalRes = totRes;
+      if (totLnk > 0) liveOntologyLinkCnt = totLnk;
+      if (window.__onto3ZoneState?.center && typeof renderOntology3ZoneSvg === "function") {
+        const s3 = window.__onto3ZoneState;
+        lastOnto3ZoneSig = "";
+        renderOntology3ZoneSvg(s3.center, s3.incoming, s3.outgoing, liveOntologyTotalRes, liveOntologyLinkCnt, {
+          inLimit: s3.inLimit,
+          outLimit: s3.outLimit,
+          truncated: s3.truncated
+        });
+      }
+      if (totRes > 0) liveOntologyTotalRes = totRes;
+      if (totLnk > 0) {
+        liveOntologyLinkCnt = totLnk;
+        const covEl = document.getElementById("ontoInstCoverage");
+        if (covEl && covEl.textContent.includes("—링크")) {
+          covEl.textContent = covEl.textContent.replace("—링크", `${totLnk.toLocaleString("ko-KR")}링크`);
+        }
+      }
       const conn = Number(st.connected_count || 0);
       const iso = Number(st.isolated_count || 0);
       const pct = Number(st.connectivity_pct || 0);
@@ -232,7 +255,7 @@
           band.appendChild(head);
           const pills = mkEl("div", { className: "semantic-pills" });
           arr.forEach((t) => {
-            const pBtn = mkEl("button", { type: "button", className: `cs-badge tone-${tone}`, style: "cursor:pointer;display:inline-flex;align-items:center;gap:5px" });
+            const pBtn = mkEl("button", { type: "button", className: `cs-badge tone-${tone}`, "data-no-float-open": "1", style: "cursor:pointer;display:inline-flex;align-items:center;gap:5px" });
             pBtn.appendChild(mkEl("img", { src: safeAssetPath(iconForSchemaType(t.object_type)), width: "14", height: "14", alt: "" }));
             pBtn.appendChild(document.createTextNode(`${humanizeSchemaTypeKo(t.object_type)} (${Number(t.count || 0).toLocaleString("ko-KR")})`));
             pBtn.addEventListener("click", () => {
@@ -710,11 +733,31 @@
       const [wMaxX, wMaxY] = linScreenToWorld(cssW + 40, cssH + 40, cssW, cssH);
 
       const linCardDims = (n) => {
-        if (n.lod === 1) return { w: 224, h: 54 };
-        if (n.lod === 2) return { w: 184, h: 44 };
-        return { w: 176, h: 42 };
+        if (n.lod === 1) {
+          if (n.stage <= 1) {
+            const w = Math.min(244, Math.max(176, Math.round(cssW * 0.162 * Math.min(1.4, linGraphState.zoom))));
+            return { w, h: 54 };
+          }
+          return { w: 228, h: 54 };
+        }
+        if (n.lod === 2) return { w: 238, h: 46 };
+        return { w: 256, h: 46 };
       };
       const linCardHalfWidth = (n) => Math.round(linCardDims(n).w / 2);
+      const linCardHalfHeight = (n) => Math.round(linCardDims(n).h / 2);
+      const fitCanvasText = (ctx2, text, maxPx) => {
+        const s = String(text || "");
+        if (!s || !ctx2 || maxPx <= 16) return s;
+        if (ctx2.measureText(s).width <= maxPx) return s;
+        let lo = 1;
+        let hi = s.length;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (ctx2.measureText(`${s.slice(0, mid)}…`).width <= maxPx) lo = mid;
+          else hi = mid - 1;
+        }
+        return `${s.slice(0, lo)}…`;
+      };
 
       // Compute deterministic, pan-invariant non-overlapping card set in world space so dragging NEVER shifts or pops cards!
       const getLineageStableCardSet = () => {
@@ -774,15 +817,20 @@
               tryAccept(hiIdx, hiIdx === linGraphState.selectedIdx);
             }
           }
-          const cap = targetLod === 3 ? 220 : 120;
-          for (let i = 0; i < nodes.length && chosen.length < cap; i += 1) {
-            const n = nodes[i];
-            if (hasSel && !hiNodes.has(i)) continue;
-            if (targetLod === 2 && n.lod === 3) continue;
-            if (targetLod === 3 && n.lod === 2 && !hasSel) continue;
-            const a = nodeLodAlpha(n, lodInfo, hasSel);
-            if (a < 0.25) continue;
-            tryAccept(i, false);
+          const cap = targetLod === 3 ? 260 : 140;
+          // Prioritize active LOD cards first (L2 types at LOD 2, L3 instances at LOD 3) so zoomed-in levels never get crowded out by faded L1 hubs.
+          for (let pass = 0; pass < 2 && chosen.length < cap; pass += 1) {
+            for (let i = 0; i < nodes.length && chosen.length < cap; i += 1) {
+              const n = nodes[i];
+              if (hasSel && !hiNodes.has(i)) continue;
+              if (targetLod === 2 && n.lod === 3) continue;
+              if (targetLod === 3 && n.lod === 2 && !hasSel) continue;
+              if (pass === 0 && n.lod !== targetLod) continue;
+              if (pass === 1 && n.lod === targetLod) continue;
+              const a = nodeLodAlpha(n, lodInfo, hasSel);
+              if (a < 0.25) continue;
+              tryAccept(i, false);
+            }
           }
         }
         linGraphState.layoutCacheKey = cacheKey;
@@ -792,7 +840,10 @@
 
       const stableCards = getLineageStableCardSet();
       const cardSet = new Set(stableCards);
-      if (linGraphState.hoveredIdx >= 0) cardSet.add(linGraphState.hoveredIdx);
+      // Never conjure an inactive/culled node into cardSet on hover — clear stale hover if outside active cards.
+      if (linGraphState.hoveredIdx >= 0 && !cardSet.has(linGraphState.hoveredIdx)) {
+        linGraphState.hoveredIdx = -1;
+      }
 
       let visibleNodeCount = 0;
       let visibleEdgeCount = 0;
@@ -818,6 +869,9 @@
           const a = nodes[e[0]];
           const b = nodes[e[1]];
           if (!a || !b) continue;
+          if (eLod === 2 && lodInfo.activeLod === 3 && !isHi) continue;
+          // Bind edges strictly to rendered cards so zoomed-in views never show lines ending in empty space.
+          if (!cardSet.has(a.idx) || !cardSet.has(b.idx)) continue;
           if ((a.x < wMinX && b.x < wMinX) || (a.x > wMaxX && b.x > wMaxX) || (a.y < wMinY && b.y < wMinY) || (a.y > wMaxY && b.y > wMaxY)) {
             continue;
           }
@@ -874,6 +928,9 @@
         const nodeVerts = [];
         for (let i = 0; i < nodes.length; i += 1) {
           const n = nodes[i];
+          if (lodInfo.activeLod === 2 && n.lod === 3) continue;
+          if (lodInfo.activeLod === 3 && n.lod === 2 && !hasSel) continue;
+          if (hasSel && !hiNodes.has(i)) continue;
           const lodA = nodeLodAlpha(n, lodInfo, hasSel);
           if (lodA < 0.04) continue;
           if (n.x < wMinX || n.x > wMaxX || n.y < wMinY || n.y > wMaxY) continue;
@@ -932,6 +989,8 @@
           if (lodA < 0.04) continue;
           const a = nodes[e[0]], b = nodes[e[1]];
           if (!a || !b) continue;
+          if (eLod === 2 && lodInfo.activeLod === 3 && !isHi) continue;
+          if (!cardSet.has(a.idx) || !cardSet.has(b.idx)) continue;
           const [ax, ay] = linWorldToScreen(a.x, a.y, cssW, cssH);
           const [bx, by] = linWorldToScreen(b.x, b.y, cssW, cssH);
           if ((ax < -30 && bx < -30) || (ax > cssW + 30 && bx > cssW + 30) || (ay < -30 && by < -30) || (ay > cssH + 30 && by > cssH + 30)) continue;
@@ -950,6 +1009,9 @@
         }
         for (let i = 0; i < nodes.length; i += 1) {
           const n = nodes[i];
+          if (lodInfo.activeLod === 2 && n.lod === 3) continue;
+          if (lodInfo.activeLod === 3 && n.lod === 2 && !hasSel) continue;
+          if (hasSel && !hiNodes.has(i)) continue;
           const lodA = nodeLodAlpha(n, lodInfo, hasSel);
           if (lodA < 0.04) continue;
           const [sx, sy] = linWorldToScreen(n.x, n.y, cssW, cssH);
@@ -977,53 +1039,170 @@
         lctx.clearRect(0, 0, cssW, cssH);
 
         // Draw crisp directional flow arrows on L1/L2/L3 cubic Bézier paths cleanly meeting card borders!
-        const arrowLimit = lodInfo.activeLod === 3 ? 140 : 95;
+        const arrowLimit = lodInfo.activeLod === 3 ? 220 : 120;
         let arrowDrawn = 0;
         for (let i = 0; i < edges.length && arrowDrawn < arrowLimit; i += 1) {
           const e = edges[i];
           const eLod = Number(e[3] || 1);
           const isHi = hiEdges.has(i);
           if (eLod === 3 && !isHi && lodInfo.activeLod < 3) continue;
+          if (eLod === 2 && lodInfo.activeLod === 3 && !isHi) continue;
           let lodA = eLod === 1 ? (1.0 - 0.55 * lodInfo.l2Alpha) : (eLod === 2 ? lodInfo.l2Alpha : lodInfo.l3Alpha);
           if (isHi) lodA = 1.0;
           if (lodA < 0.20) continue;
           const a = nodes[e[0]], b = nodes[e[1]];
           if (!a || !b) continue;
-          if (eLod === 3 && !isHi && !cardSet.has(a.idx) && !cardSet.has(b.idx)) continue;
+          // Strict endpoint-binding invariant: never draw a curve or arrowhead unless BOTH endpoints are rendered cards!
+          if (!cardSet.has(a.idx) || !cardSet.has(b.idx)) continue;
           const [ax, ay] = linWorldToScreen(a.x, a.y, cssW, cssH);
           const [bx, by] = linWorldToScreen(b.x, b.y, cssW, cssH);
-          if ((ax < -240 && bx < -240) || (ax > cssW + 240 && bx > cssW + 240) || (ay < -120 && by < -120) || (ay > cssH + 120 && by > cssH + 120)) continue;
-          const aOff = cardSet.has(a.idx) ? linCardHalfWidth(a) : 6;
-          const bOff = cardSet.has(b.idx) ? (linCardHalfWidth(b) + 2) : 8;
-          const sx0 = ax + (bx >= ax ? aOff : -aOff);
-          const ex0 = bx + (bx >= ax ? -bOff : bOff);
-          if (Math.abs(ex0 - sx0) < 10) continue;
-          const dx = (ex0 - sx0) * 0.45;
+          if ((ax < -280 && bx < -280) || (ax > cssW + 280 && bx > cssW + 280) || (ay < -140 && by < -140) || (ay > cssH + 140 && by > cssH + 140)) continue;
+          const aOff = linCardHalfWidth(a);
+          const bOff = linCardHalfWidth(b) + 2;
+          const horizClear = Math.abs(bx - ax) >= aOff + bOff + 10;
           const alpha = hasSel ? (isHi ? 0.92 : 0.06) : ((eLod === 1 ? 0.52 : (eLod === 2 ? 0.34 : 0.36)) * lodA);
           const strokeCol = isHi
             ? `rgba(14, 165, 233, ${alpha})`
             : (isDark ? `rgba(148, 163, 184, ${alpha})` : `rgba(71, 85, 105, ${alpha})`);
-          lctx.save();
-          lctx.strokeStyle = strokeCol;
-          lctx.fillStyle = strokeCol;
-          lctx.lineWidth = isHi ? 2.2 : (eLod === 1 ? 1.55 : 1.15);
-          lctx.beginPath();
-          lctx.moveTo(sx0, ay);
-          lctx.bezierCurveTo(sx0 + dx, ay, ex0 - dx, by, ex0, by);
-          lctx.stroke();
-          // Arrowhead at target card border
-          const dir = bx >= ax ? 1 : -1;
-          lctx.beginPath();
-          lctx.moveTo(ex0, by);
-          lctx.lineTo(ex0 - dir * 7, by - 3.6);
-          lctx.lineTo(ex0 - dir * 7, by + 3.6);
-          lctx.closePath();
-          lctx.fill();
-          lctx.restore();
-          arrowDrawn += 1;
+          if (horizClear) {
+            const dir = bx >= ax ? 1 : -1;
+            const sx0 = ax + dir * aOff;
+            const ex0 = bx - dir * bOff;
+            const dx = (ex0 - sx0) * 0.45;
+            lctx.save();
+            lctx.strokeStyle = strokeCol;
+            lctx.fillStyle = strokeCol;
+            lctx.lineWidth = isHi ? 2.2 : (eLod === 1 ? 1.55 : 1.15);
+            lctx.beginPath();
+            lctx.moveTo(sx0, ay);
+            lctx.bezierCurveTo(sx0 + dx, ay, ex0 - dx, by, ex0, by);
+            lctx.stroke();
+            lctx.beginPath();
+            lctx.moveTo(ex0, by);
+            lctx.lineTo(ex0 - dir * 7, by - 3.6);
+            lctx.lineTo(ex0 - dir * 7, by + 3.6);
+            lctx.closePath();
+            lctx.fill();
+            lctx.restore();
+            arrowDrawn += 1;
+          } else {
+            // Avoid piling vertical arrows across stacked same-stage L1 hubs or across distant non-adjacent cards.
+            if (a.lod === 1 && b.lod === 1 && a.stage === b.stage) continue;
+            const aHalfH = linCardHalfHeight(a);
+            const bHalfH = linCardHalfHeight(b) + 2;
+            const vGap = Math.abs(by - ay);
+            if (vGap < aHalfH + bHalfH + 8 || vGap > 140) continue;
+            const vDir = by >= ay ? 1 : -1;
+            const sy0 = ay + vDir * aHalfH;
+            const ey0 = by - vDir * bHalfH;
+            const dy = (ey0 - sy0) * 0.45;
+            lctx.save();
+            lctx.strokeStyle = strokeCol;
+            lctx.fillStyle = strokeCol;
+            lctx.lineWidth = isHi ? 2.2 : (eLod === 1 ? 1.55 : 1.15);
+            lctx.beginPath();
+            lctx.moveTo(ax, sy0);
+            lctx.bezierCurveTo(ax, sy0 + dy, bx, ey0 - dy, bx, ey0);
+            lctx.stroke();
+            lctx.beginPath();
+            lctx.moveTo(bx, ey0);
+            lctx.lineTo(bx - 3.6, ey0 - vDir * 7);
+            lctx.lineTo(bx + 3.6, ey0 - vDir * 7);
+            lctx.closePath();
+            lctx.fill();
+            lctx.restore();
+            arrowDrawn += 1;
+          }
         }
 
         const themePal = getGovCanvasThemePalette();
+        // When zoomed into L2/L3, draw subtle neutral dashed parent-group envelopes behind sibling cards so split lineage stays predictable.
+        if (lodInfo.activeLod >= 2) {
+          const groupBoxes = new Map();
+          for (let k = 0; k < stableCards.length; k += 1) {
+            const cNode = nodes[stableCards[k]];
+            if (!cNode || cNode.lod !== lodInfo.activeLod || cNode.parentIdx < 0) continue;
+            const [csx, csy] = linWorldToScreen(cNode.x, cNode.y, cssW, cssH);
+            const cDim = linCardDims(cNode);
+            const x0 = Math.round(csx - cDim.w / 2);
+            const y0 = Math.round(csy - cDim.h / 2);
+            const x1 = x0 + cDim.w;
+            const y1 = y0 + cDim.h;
+            if (x1 < -12 || x0 > cssW + 12 || y1 < -12 || y0 > cssH + 12) continue;
+            let gb = groupBoxes.get(cNode.parentIdx);
+            if (!gb) {
+              gb = { minX: x0, minY: y0, maxX: x1, maxY: y1, visibleCount: 0 };
+              groupBoxes.set(cNode.parentIdx, gb);
+            }
+            gb.minX = Math.min(gb.minX, x0);
+            gb.minY = Math.min(gb.minY, y0);
+            gb.maxX = Math.max(gb.maxX, x1);
+            gb.maxY = Math.max(gb.maxY, y1);
+            gb.visibleCount += 1;
+          }
+          const drawnEnvelopes = [];
+          for (const [pIdx, gb] of groupBoxes.entries()) {
+            const pNode = nodes[pIdx];
+            if (!pNode || gb.visibleCount < 2) continue;
+            const gx = gb.minX - 12;
+            const gy = gb.minY - 26;
+            const gw = (gb.maxX - gb.minX) + 24;
+            const gh = (gb.maxY - gb.minY) + 36;
+            if (gw > cssW * 0.86 && gh > cssH * 0.86) continue;
+            const overlapsHeavy = drawnEnvelopes.some((o) => {
+              const ix = Math.max(0, Math.min(gx + gw, o.x + o.w) - Math.max(gx, o.x));
+              const iy = Math.max(0, Math.min(gy + gh, o.y + o.h) - Math.max(gy, o.y));
+              return ix * iy > Math.min(gw * gh, o.w * o.h) * 0.35;
+            });
+            if (overlapsHeavy) continue;
+            drawnEnvelopes.push({ x: gx, y: gy, w: gw, h: gh });
+            const totalKids = (linGraphState.childrenByParent.get(pIdx) || []).length;
+            lctx.save();
+            lctx.fillStyle = isDark ? "rgba(148, 163, 184, 0.05)" : "rgba(15, 23, 42, 0.025)";
+            lctx.strokeStyle = isDark ? "rgba(148, 163, 184, 0.28)" : "rgba(100, 116, 139, 0.26)";
+            lctx.lineWidth = 1;
+            lctx.setLineDash([4, 4]);
+            lctx.beginPath();
+            lctx.roundRect ? lctx.roundRect(gx, gy, gw, gh, 9) : lctx.rect(gx, gy, gw, gh);
+            lctx.fill();
+            lctx.stroke();
+            lctx.setLineDash([]);
+            lctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            lctx.fillStyle = themePal.textSoft;
+            lctx.textBaseline = "middle";
+            const envLbl = fitCanvasText(lctx, `${pNode.label} · 분할 ${gb.visibleCount}/${totalKids}`, Math.max(80, gw - 20));
+            const lblW = Math.ceil(lctx.measureText(envLbl).width);
+            let lblX = gx + 10;
+            let lblY = gy + 13;
+            const hitsAnyCard = (rx0, ry0, rx1, ry1) => {
+              if (rx1 > cssW - 345 && ry0 < 58) return true;
+              for (let m = 0; m < stableCards.length; m += 1) {
+                const cn = nodes[stableCards[m]];
+                if (!cn || cn.parentIdx === pIdx) continue;
+                const [msx, msy] = linWorldToScreen(cn.x, cn.y, cssW, cssH);
+                const md = linCardDims(cn);
+                const cx0 = msx - md.w / 2 - 4, cy0 = msy - md.h / 2 - 4;
+                const cx1 = msx + md.w / 2 + 8, cy1 = msy + md.h / 2 + 8;
+                if (rx0 < cx1 && rx1 > cx0 && ry0 < cy1 && ry1 > cy0) return true;
+              }
+              return false;
+            };
+            if (hitsAnyCard(lblX, gy, lblX + lblW, gy + 24)) {
+              const rightX = gx + gw - lblW - 10;
+              if (rightX >= gx + 10 && !hitsAnyCard(rightX, gy, rightX + lblW, gy + 24)) {
+                lblX = rightX;
+              } else if (gx + gw + 10 + lblW < cssW - 12 && !hitsAnyCard(gx + gw + 8, gy + 8, gx + gw + 10 + lblW, gy + 28)) {
+                lblX = gx + gw + 10;
+                lblY = gy + 18;
+              } else {
+                lblY = gy + gh + 12;
+              }
+            }
+            lctx.fillText(envLbl, lblX, lblY);
+            lctx.restore();
+          }
+        }
+
         linGraphState.renderedCards = [];
         const drawOntologyStyleCard = (n, alphaMult) => {
           const [sx, sy] = linWorldToScreen(n.x, n.y, cssW, cssH);
@@ -1039,13 +1218,38 @@
           const isL2 = n.lod === 2;
           const isSel = n.idx === linGraphState.selectedIdx;
           const isHov = n.idx === linGraphState.hoveredIdx;
+          const childKids = linGraphState.childrenByParent.get(n.idx) || [];
+          const childCount = childKids.length;
+          const isExpandableGroup = childCount > 0;
           const baseCol = LIN_STAGE_COLORS[n.stage] || LIN_STAGE_COLORS[3];
           const dotRgb = `rgb(${Math.round(baseCol[0] * 255)},${Math.round(baseCol[1] * 255)},${Math.round(baseCol[2] * 255)})`;
 
           linGraphState.renderedCards.push({ idx: n.idx, x0: bx, y0: by, x1: bx + boxW, y1: by + boxH });
 
           lctx.save();
-          lctx.globalAlpha = Math.max(0.18, Math.min(1, alphaMult));
+          const cardAlpha = Math.max(0.18, Math.min(1, alphaMult));
+
+          // Stacked-deck silhouette on expandable parent cards (L1/L2) so zoom-split behavior is immediately anticipated.
+          if (isExpandableGroup) {
+            const nearSplit = (isL1 && linGraphState.zoom > 1.25) || (isL2 && linGraphState.zoom > 2.35);
+            const step = nearSplit ? 4 : 3;
+            const layers = childCount >= 4 ? 2 : 1;
+            for (let ly = layers; ly >= 1; ly -= 1) {
+              const off = ly * step;
+              lctx.save();
+              lctx.globalAlpha = cardAlpha * (ly === 2 ? 0.55 : 0.78);
+              lctx.fillStyle = themePal.cardBg;
+              lctx.strokeStyle = themePal.hairline;
+              lctx.lineWidth = 1;
+              lctx.beginPath();
+              lctx.roundRect ? lctx.roundRect(bx + off, by + off, boxW, boxH, 7) : lctx.rect(bx + off, by + off, boxW, boxH);
+              lctx.fill();
+              lctx.stroke();
+              lctx.restore();
+            }
+          }
+
+          lctx.globalAlpha = cardAlpha;
           lctx.fillStyle = themePal.cardBg;
           lctx.strokeStyle = (isSel || isHov) ? themePal.accent : themePal.hairline;
           lctx.lineWidth = (isSel || isHov) ? 1.8 : 1;
@@ -1073,20 +1277,49 @@
           }
 
           const tx = bx + 9 + icoSz + 8;
+          const maxTextW = Math.max(60, boxW - (9 + icoSz + 8 + 18));
           lctx.fillStyle = themePal.text;
           lctx.font = isL1
             ? '700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
             : '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           lctx.textBaseline = "middle";
-          lctx.fillText(truncateAsciiEllipsis(n.label, isL1 ? 21 : 15), tx, by + (isL1 ? 18 : 15));
+          lctx.fillText(fitCanvasText(lctx, n.label, maxTextW), tx, by + (isL1 ? 19 : 16));
+
+          // Compact neutral split-preview pill on bottom-right of expandable cards (⊞ N유형 / ⊞ N개)
+          let pillReserve = 0;
+          if (isExpandableGroup) {
+            const unit = isL1 ? (n.stage === 4 ? "항목" : "유형") : "개";
+            const pillTxt = `⊞ ${childCount}${unit}`;
+            lctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            const tw = Math.ceil(lctx.measureText(pillTxt).width);
+            const pw = tw + 12;
+            const ph = 18;
+            const px = bx + boxW - pw - 8;
+            const py = by + (isL1 ? 30 : 23);
+            lctx.save();
+            lctx.fillStyle = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(15, 23, 42, 0.05)";
+            lctx.strokeStyle = themePal.hairline;
+            lctx.lineWidth = 1;
+            lctx.beginPath();
+            lctx.roundRect ? lctx.roundRect(px, py, pw, ph, 9) : lctx.rect(px, py, pw, ph);
+            lctx.fill();
+            lctx.stroke();
+            lctx.fillStyle = themePal.textSoft;
+            lctx.textBaseline = "middle";
+            lctx.fillText(pillTxt, px + 6, py + ph / 2);
+            lctx.restore();
+            pillReserve = pw + 8;
+          }
 
           const typeTxt = linGraphState.types[n.typeIdx] || "";
-          const subTxt = n.count > 1
-            ? `${Number(n.count).toLocaleString("ko-KR")}건 · ${truncateAsciiEllipsis(typeTxt, 14)}`
-            : (n.rg ? `${truncateAsciiEllipsis(typeTxt, 10)} · ${truncateAsciiEllipsis(n.rg, 9)}` : truncateAsciiEllipsis(typeTxt, 17));
+          const subRaw = isExpandableGroup
+            ? `${Number(n.count).toLocaleString("ko-KR")}건`
+            : (n.count > 1
+              ? `${Number(n.count).toLocaleString("ko-KR")}건 · ${typeTxt}`
+              : (n.rg ? `${typeTxt} · ${n.rg}` : typeTxt));
           lctx.fillStyle = themePal.textSoft;
           lctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-          lctx.fillText(subTxt, tx, by + (isL1 ? 38 : 30));
+          lctx.fillText(fitCanvasText(lctx, subRaw, Math.max(44, maxTextW - pillReserve)), tx, by + (isL1 ? 39 : 32));
           lctx.restore();
           return true;
         };
@@ -1121,29 +1354,16 @@
       }
     }
 
-    function pickLineageNodeAt(sx, sy, w, h) {
+    function pickLineageNodeAt(sx, sy, _w, _h) {
+      // Strictly hit-test only active cards rendered in the current frame so hidden/culled/inactive LOD nodes never capture cursor focus.
       const cards = linGraphState.renderedCards || [];
+      const hasSel = linGraphState.selectedIdx >= 0;
+      const hiNodes = linGraphState.highlightNodes;
       for (let i = cards.length - 1; i >= 0; i -= 1) {
         const c = cards[i];
+        if (hasSel && !hiNodes.has(c.idx)) continue;
         if (sx >= c.x0 && sx <= c.x1 && sy >= c.y0 && sy <= c.y1) return c.idx;
       }
-      const nodes = linGraphState.nodes;
-      const lodInfo = currentLineageLodInfo(linGraphState.zoom);
-      const hasSel = linGraphState.selectedIdx >= 0;
-      let best = -1;
-      let bestDistSq = 22 * 22;
-      for (let i = nodes.length - 1; i >= 0; i -= 1) {
-        const n = nodes[i];
-        if (nodeLodAlpha(n, lodInfo, hasSel) < 0.20) continue;
-        const [nx, ny] = linWorldToScreen(n.x, n.y, w, h);
-        const dx = sx - nx;
-        const dy = sy - ny;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestDistSq) {
-          bestDistSq = d2;
-          best = i;
-        }
-      }
-      return best;
+      return -1;
     }
 

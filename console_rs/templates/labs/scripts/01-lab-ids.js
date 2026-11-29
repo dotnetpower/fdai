@@ -7,7 +7,8 @@
       "assurance-twin",
       "forecast-learning",
       "conversation-assurance",
-      "context-selection-comparisons"
+      "context-selection-comparisons",
+      "agent-gateway"
     ]);
 
     const LAB_API_MAP = {
@@ -16,7 +17,8 @@
       "assurance-twin": "/api/v4/labs/assurance-twin",
       "forecast-learning": "/api/v4/labs/forecast-learning",
       "conversation-assurance": "/api/v4/labs/conversation-assurance",
-      "context-selection-comparisons": "/api/v4/labs/context-comparisons"
+      "context-selection-comparisons": "/api/v4/labs/context-comparisons",
+      "agent-gateway": "/api/v4/labs/agent-gateway/summary"
     };
 
     /* Safe DOM helpers — zero innerHTML assignment across all labs interactions */

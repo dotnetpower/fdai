@@ -16,13 +16,16 @@
                 <div class="settings-nav-sep" aria-hidden="true"></div>
                 <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
               </nav>
-              <div class="settings-body" data-sl-form-panel="settings-runtime" data-sl-form-label="운영 정책" data-sl-requires-risk-ack="true">
+              <div class="settings-body" data-sl-form-panel="settings-runtime" data-sl-form-label="운영 정책" data-sl-requires-risk-ack="true" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">운영 정책 · 자율성 및 위험 한도</h3>
-                    <p class="card-desc">헌법 불변식은 잠금 보호되며, 고영향 정책 변경 시 인라인 위험 확인 후에만 저장할 수 있습니다.</p>
+                    <p class="card-desc">헌법 불변식은 잠금 보호되며, 일반 한도는 자동 저장되고 고영향 정책 변경 시 인라인 위험 확인 후 저장됩니다.</p>
                   </div>
-                  <span class="cs-badge tone-human" id="slRuntimeRevBadge"><span class="cs-dot"></span>rev #42 · 정책 우회 0건</span>
+                  <div class="toolbar-inline">
+                    <span class="sl-scope-meta" id="slRuntimeAutoSaveState" data-sl-autosave-status aria-live="polite">일반 항목 자동 저장</span>
+                    <span class="cs-badge tone-human" id="slRuntimeRevBadge"><span class="cs-dot"></span>rev #42 · 정책 우회 0건</span>
+                  </div>
                 </div>
                 <div class="settings-group sl-readonly-group">
                   <div class="insp-title">잠금 보호 핵심 안전 규칙 (해제 불가)</div>

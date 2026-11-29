@@ -1,4 +1,15 @@
+    const chaosConfirmBox = document.getElementById("slChaosConfirmBox");
+    const chaosConfirmTitle = document.getElementById("slChaosConfirmTitle");
+    const chaosConfirmDesc = document.getElementById("slChaosConfirmDesc");
+    const chaosConfirmAccept = document.getElementById("slChaosConfirmAccept");
+    const chaosConfirmCancel = document.getElementById("slChaosConfirmCancel");
+
+    function hideChaosConfirm() {
+      if (chaosConfirmBox) chaosConfirmBox.hidden = true;
+    }
+
     function invalidateChaosVerification(msg) {
+      hideChaosConfirm();
       chaosVerifiedScenario = null;
       stopChaosTimer("대기 (300초 상한)");
       setChaosStepProgress(0);
@@ -15,6 +26,7 @@
         toast("Live는 읽기 전용입니다. Sample 모드에서만 시연 화면을 복구할 수 있습니다.");
         return;
       }
+      hideChaosConfirm();
       stopChaosTimer("롤백 완료 (300초 상한)");
       chaosVerifiedScenario = null;
       setChaosStepProgress(3);
@@ -88,19 +100,14 @@
       }
     });
 
-    step2?.addEventListener("click", () => {
+    function runSampleChaosInjection(scenarioKey) {
       if (isLabLiveMode()) { toast("Live는 읽기 전용입니다. Sample 모드에서만 모의훈련할 수 있습니다."); return; }
       if (chaosStepBusy) { toast("현재 시연 단계를 처리 중입니다."); return; }
-      const scenarioKey = chaosScenarioEl?.value || "oom";
       if (chaosVerifiedScenario !== scenarioKey) {
         invalidateChaosVerification("사전 검증된 시나리오와 일치하지 않습니다. 1단계 [사전 검증]을 먼저 실행하세요.");
         return;
       }
-      const effect = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
-      if (!window.confirm(`Sample 장애 모의훈련: ${effect.label}\n운영 리소스 무영향 · 샌드박스 전용.\n브라우저 화면만 변경하며 300초 후 자동 복구합니다. 시작할까요?`)) {
-        setTxt("slChaosLog", "Sample 모의훈련을 취소했습니다. 화면과 운영 리소스는 변경하지 않았습니다.");
-        return;
-      }
+      hideChaosConfirm();
       startChaosStepFeedback(step2, "Sample 화면 변경 중...");
       try {
         resetSampleAksTopo();
@@ -135,6 +142,32 @@
       } finally {
         finishChaosStepFeedback(step2, "2. 장애 주입", true);
       }
+    }
+
+    step2?.addEventListener("click", () => {
+      if (isLabLiveMode()) { toast("Live는 읽기 전용입니다. Sample 모드에서만 모의훈련할 수 있습니다."); return; }
+      if (chaosStepBusy) { toast("현재 시연 단계를 처리 중입니다."); return; }
+      const scenarioKey = chaosScenarioEl?.value || "oom";
+      if (chaosVerifiedScenario !== scenarioKey) {
+        invalidateChaosVerification("사전 검증된 시나리오와 일치하지 않습니다. 1단계 [사전 검증]을 먼저 실행하세요.");
+        return;
+      }
+      const effect = SAMPLE_CHAOS_EFFECTS[scenarioKey] || SAMPLE_CHAOS_EFFECTS.oom;
+      if (chaosConfirmTitle) chaosConfirmTitle.textContent = `Sample 장애 모의훈련: ${effect.label}`;
+      if (chaosConfirmDesc) chaosConfirmDesc.textContent = "운영 리소스 무영향 · 샌드박스 전용. 브라우저 화면만 변경하며 300초 후 자동 복구합니다. 시작할까요?";
+      if (chaosConfirmBox) {
+        chaosConfirmBox.hidden = false;
+        chaosConfirmAccept?.focus();
+      }
+    });
+
+    chaosConfirmAccept?.addEventListener("click", () => {
+      runSampleChaosInjection(chaosScenarioEl?.value || "oom");
+    });
+
+    chaosConfirmCancel?.addEventListener("click", () => {
+      hideChaosConfirm();
+      setTxt("slChaosLog", "Sample 모의훈련을 취소했습니다. 화면과 운영 리소스는 변경하지 않았습니다.");
     });
 
     step3?.addEventListener("click", () => {

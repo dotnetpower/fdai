@@ -1582,6 +1582,42 @@ async fn api_overview_cost_governance(
     if collector_available == Some(false) {
         missing.push("focus_cost_export");
         if !is_measured(&surface_out) && !is_measured(&finops) {
+            if should_enrich_with_db(&state, &sources) {
+                let db_val =
+                    overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
+                let uncollected: &[&str] = if db_val
+                    .pointer("/data/collector_available")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    &[]
+                } else {
+                    &[
+                        "observed_spend",
+                        "forecast_spend",
+                        "savings_candidates",
+                        "verified_savings",
+                    ]
+                };
+                return build_enriched_envelope(
+                    &state,
+                    "cost-governance",
+                    "/api/v4/overview/cost-governance",
+                    &sources,
+                    json!({
+                        "filters": { "surface": ui_surface, "budget": &budget },
+                        "collector_available": false,
+                        "availability": availability.payload.clone().unwrap_or(Value::Null),
+                        "uncollected_policy": {
+                            "zero_substitution_forbidden": true,
+                            "recovery_route": "/settings/integrations",
+                        },
+                    }),
+                    db_val,
+                    uncollected,
+                    &missing,
+                );
+            }
             return build_envelope(
                 &state,
                 "cost-governance",
@@ -1596,7 +1632,7 @@ async fn api_overview_cost_governance(
     let payload = json!({
         "filters": {
             "surface": ui_surface,
-            "budget": budget,
+            "budget": &budget,
         },
         "collector_available": collector_available,
         "availability": availability.payload.clone().unwrap_or(Value::Null),
@@ -1607,6 +1643,35 @@ async fn api_overview_cost_governance(
             "recovery_route": "/settings/integrations",
         },
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_cost_governance(&state.db, ui_surface, &budget).await;
+        let uncollected: &[&str] = if collector_available == Some(true)
+            || db_val
+                .pointer("/data/collector_available")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            &[]
+        } else {
+            &[
+                "observed_spend",
+                "forecast_spend",
+                "savings_candidates",
+                "verified_savings",
+            ]
+        };
+        return build_enriched_envelope(
+            &state,
+            "cost-governance",
+            "/api/v4/overview/cost-governance",
+            &sources,
+            payload,
+            db_val,
+            uncollected,
+            &missing,
+        );
+    }
 
     build_envelope(
         &state,
@@ -1680,6 +1745,20 @@ async fn api_overview_llm_cost(
         "csv_formula_injection_guarded": true,
         "metering": llm_out.payload.clone().unwrap_or(Value::Null),
     });
+
+    if should_enrich_with_db(&state, &sources) {
+        let db_val = overview_repo::fetch_llm_cost(&state.db, range).await;
+        return build_enriched_envelope(
+            &state,
+            "llm-cost",
+            "/api/v4/overview/llm-cost",
+            &sources,
+            payload,
+            db_val,
+            &["prompt_cache_hit_rate"],
+            &[],
+        );
+    }
 
     build_envelope(
         &state,

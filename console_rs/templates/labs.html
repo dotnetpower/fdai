@@ -60,7 +60,7 @@
           <div class="sl-scope-bar">
             <div class="seg-group" role="tablist" aria-label="설정 및 실험실 영역 전환">
               <a class="seg-btn" href="/settings" role="tab" aria-selected="false">운영 설정 (8)</a>
-              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-lab-tab="labs">개발 전용 실험실 (6)</button>
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-lab-tab="labs">개발 전용 실험실 (7)</button>
             </div>
             <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">읽기 전용 실측 원장 · 운영 리소스 무변경</span>
           </div>
@@ -72,6 +72,7 @@
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="forecast-learning">예측 모델 학습</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="conversation-assurance">대화 품질 점검</button>
             <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="context-selection-comparisons">참조 정보 비교</button>
+            <button type="button" role="tab" tabindex="-1" class="sl-lab-tab" aria-selected="false" data-lab-tab="agent-gateway">MCP · A2A 에이전트 연동</button>
           </nav>
 
           <!-- 1. labs (Default active panel on /labs) -->
@@ -92,9 +93,12 @@
           <!-- 6. context-selection-comparisons -->
 <!-- @include: labs/panels/context-selection-comparisons.html -->
 
+          <!-- 7. agent-gateway (MCP + A2A Lab) -->
+<!-- @include: labs/panels/agent-gateway.html -->
+
           <div class="principle-bar" role="note">
             <span>측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 격리 범위: lab-sandbox · 운영 변이 0건</span>
-            <span>도메인: 개발 전용 실험실 (6개 격리 검증 도구)</span>
+            <span>도메인: 개발 전용 실험실 (7개 격리 검증 도구)</span>
           </div>
         </div>
       </main>
@@ -103,14 +107,16 @@
   </div>
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head">
-        <div>
-          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
-          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
+      <div class="drawer-head adv-drawer-head">
+        <div class="adv-drawer-head-top">
+          <div id="fdaiDrawerMeta" class="drawer-meta adv-drawer-badges"></div>
+          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 드로어 닫기">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-        </button>
+        <div class="adv-drawer-title-block">
+          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
+        </div>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
@@ -128,6 +134,7 @@
 /* @include: labs/scripts/02-get-active-panel-id.js */
 /* @include: labs/scripts/03-invalidate-chaos-verificatio.js */
 /* @include: labs/scripts/04-filter-ab-rows.js */
+/* @include: labs/scripts/06-agent-gateway.js */
 /* @include: labs/scripts/05-map-live-twin-review.js */
   </script>
 </body>

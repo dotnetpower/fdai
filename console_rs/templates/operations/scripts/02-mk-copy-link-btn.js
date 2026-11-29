@@ -55,7 +55,7 @@
           domEl(
             "div",
             { className: "toolbar-inline" },
-            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), text: "감사 원장에서 찾기 →" }),
+            domEl("a", { className: "cs-btn cs-btn-sm cs-btn-accent", href: buildPanelItemUrl("audit", missingId), text: "운영 이력에서 찾기 →" }),
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
@@ -210,7 +210,7 @@
       if (itemId) reflectSelectedItemUrl(itemId);
       const footerLinks = Array.isArray(opts.footerLinks) && opts.footerLinks.length
         ? opts.footerLinks
-        : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", itemId || undefined) }];
+        : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", itemId || undefined) }];
 
       if (typeof window.fdaiOpenFloatingDrawer === "function") {
         window.fdaiOpenFloatingDrawer({
@@ -657,7 +657,7 @@
     let liveFilter = "all";
     let currentSub = "all";
     let liveTilesExpanded = false;
-    const LIVE_TILE_INITIAL_LIMIT = 6;
+    const LIVE_TILE_INITIAL_LIMIT = 9;
     function renderLiveTiles() {
       const wall = document.getElementById("liveTileWall");
       if (!wall) return;
@@ -772,7 +772,7 @@
             ? [{ label: "승인 요청에서 보기 →", href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
             : t.kind === "control"
               ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }]
-              : [{ label: "감사 원장에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
+              : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
           openDetailDrawer(
             tileTitle,
             `담당 ${hActor(t.agent)} · ${hCleanParens(t.mode)}`,
@@ -784,7 +784,7 @@
               ["단계 진행", `${t.stage} / 5`],
               ["구독 범위", hSub(t.sub || "—")],
             ],
-            `${t.reason} — 조회 전용 화면이며 모든 운영 변경은 승인 요청과 7대 안전장치를 거쳐 격리 실행됩니다.`,
+            `${t.reason}: 조회 전용 화면이며 모든 운영 변경은 승인 요청과 7대 안전장치를 거쳐 격리 실행됩니다.`,
             {
               itemId: t.id,
               badgeText: t.status,

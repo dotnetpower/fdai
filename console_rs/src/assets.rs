@@ -14,6 +14,8 @@ use crate::AppState;
 pub const SHARED_CSS: &str = include_str!("../assets/css/fdai-console-shared.css");
 pub const SHARED_SHELL_JS: &str = include_str!("../assets/js/fdai-console-shell.js");
 pub const LIVE_CLIENT_JS: &str = include_str!("../assets/js/fdai-console-live.js");
+pub const I18N_CATALOG_JS: &str = include_str!("../assets/js/fdai-console-i18n-catalog.js");
+pub const I18N_JS: &str = include_str!("../assets/js/fdai-console-i18n.js");
 pub const CHAT_ENGINE_JS: &str = include_str!("../assets/js/fdai-chat-engine.js");
 pub const ADVISOR_INLINE_JS: &str = include_str!("../assets/js/fdai-advisor-inline.js");
 pub const SUBSCRIPTION_SHIELD_INLINE_JS: &str =
@@ -27,6 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/fdai-console-shell.js", get(serve_shared_shell_js))
         .route("/assets/fdai-console-live.js", get(serve_live_client_js))
         .route("/fdai-console-live.js", get(serve_live_client_js))
+        .route("/assets/fdai-console-i18n-catalog.js", get(serve_i18n_catalog_js))
+        .route("/fdai-console-i18n-catalog.js", get(serve_i18n_catalog_js))
+        .route("/assets/fdai-console-i18n.js", get(serve_i18n_js))
+        .route("/fdai-console-i18n.js", get(serve_i18n_js))
         .route("/assets/fdai-chat-engine.js", get(serve_chat_engine_js))
         .route("/fdai-chat-engine.js", get(serve_chat_engine_js))
         .route("/assets/fdai-advisor-inline.js", get(serve_advisor_inline_js))
@@ -72,6 +78,33 @@ async fn serve_shared_shell_js() -> Response {
 
 async fn serve_live_client_js() -> Response {
     let body = crate::template_loader::asset_text("js/fdai-console-live.js", LIVE_CLIENT_JS);
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body.into_owned(),
+    )
+        .into_response()
+}
+
+async fn serve_i18n_catalog_js() -> Response {
+    let body =
+        crate::template_loader::asset_text("js/fdai-console-i18n-catalog.js", I18N_CATALOG_JS);
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body.into_owned(),
+    )
+        .into_response()
+}
+
+async fn serve_i18n_js() -> Response {
+    let body = crate::template_loader::asset_text("js/fdai-console-i18n.js", I18N_JS);
     (
         StatusCode::OK,
         [

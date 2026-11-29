@@ -625,9 +625,13 @@
     const s = data.summary || {};
     const foots = govCard.querySelectorAll(".kpi-foot span");
     if (foots[1]) {
-      const nextText = data.measured
+      const rawNextText = data.measured
         ? `포스처 ${data.overall_score_pct}% · 은퇴 ${s.active_retirements ?? 0}건`
         : "포스처 미측정";
+      const nextText =
+        window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+          ? window.fdaiV4I18n.t(rawNextText)
+          : rawNextText;
       if (foots[1].textContent !== nextText) {
         foots[1].textContent = nextText;
       }
@@ -734,6 +738,11 @@
       }
     });
     obs.observe(govCard, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-drawer-facts"] });
+    window.addEventListener("fdai:locale-change", () => {
+      if (st.overview && document.contains(govCard)) {
+        syncGovCardFooterAndDrawer(govCard, st.overview);
+      }
+    });
 
     // Delegate click across dashboard triggers so #fdaiDrawer always matches the clicked card
     if (!document.body.dataset.advDrawerClickWired) {

@@ -157,7 +157,7 @@
         setTxt(
           "slForecastCalTitle",
           benchTotal !== null
-            ? `예측 보정 & 벤치마크 검증 곡선 (PostgreSQL · ${benchTotal}건 실측)`
+            ? `예측 정확도 & 벤치마크 검증 곡선 (실측 원장 · ${benchTotal}건)`
             : "예측 정확도 검증 곡선 (실측)"
         );
         const calBadge = document.getElementById("slForecastCalBadge");

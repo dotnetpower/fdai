@@ -263,7 +263,7 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
         "mcp_revision": mcp.rows.first().and_then(|r| cell_i64(r, 0)),
         "mcp_updated_at": mcp.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default(),
         "primary_observed_actor": actor.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
-        "db_writes_allowed": db.mutations_allowed()
+        "db_writes_allowed": db.settings_mutations_allowed()
     }))
 }
 

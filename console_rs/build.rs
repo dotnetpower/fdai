@@ -19,7 +19,7 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 
 const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"];
 
-const ALL_PANELS: [&str; 65] = [
+const ALL_PANELS: [&str; 66] = [
     // Overview (7)
     "dashboard",
     "dashboard-v2",
@@ -77,13 +77,14 @@ const ALL_PANELS: [&str; 65] = [
     "reports",
     // Chat (1)
     "command-deck-chat",
-    // Labs (6)
+    // Labs (7)
     "labs",
     "aks-commerce",
     "assurance-twin",
     "forecast-learning",
     "conversation-assurance",
     "context-selection-comparisons",
+    "agent-gateway",
     // Settings (8)
     "settings-general",
     "settings-environment",

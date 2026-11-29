@@ -53,12 +53,25 @@
       }
 
       const nowMs = Date.now();
-      if (Number(detail.delta_watermark || 0) > 0 && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 15000) {
+      const deltaWm = Number(detail.delta_watermark || 0);
+      if (pid === "ontology") {
+        // Non-destructive live-pulse refresh on Ontology Studio: NEVER reset camera zoom/pan, selected node, or open explorer every 15s!
+        const prevOntoWm = Number(window.__govLastOntoPulseWm || 0);
+        if (deltaWm > prevOntoWm && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 60000) {
+          window.__govLastOntoPulseWm = deltaWm;
+          livePulseRefreshing = true;
+          lastPulseGraphRefreshMs = nowMs;
+          Promise.resolve(typeof probeLiveOntologyStates === "function" ? probeLiveOntologyStates() : null)
+            .then(() => (isGovernanceLiveMode() && typeof probeLiveLineageSummary === "function" ? probeLiveLineageSummary() : null))
+            .finally(() => { livePulseRefreshing = false; });
+        }
+        return;
+      }
+      if (deltaWm > 0 && !livePulseRefreshing && (nowMs - lastPulseGraphRefreshMs) >= 15000) {
         livePulseRefreshing = true;
         lastPulseGraphRefreshMs = nowMs;
-        ["ontology", "architecture", "blast-radius", "scope", "trust-routing", "rules"].forEach((k) => panelStates.delete(k));
+        ["architecture", "blast-radius", "scope", "trust-routing", "rules"].forEach((k) => panelStates.delete(k));
         Promise.resolve(probeGovernanceApi(pid, true))
-          .then(() => (pid === "ontology" && isGovernanceLiveMode() ? probeLiveLineageSummary() : null))
           .finally(() => { livePulseRefreshing = false; });
       }
     }
@@ -480,9 +493,14 @@
           const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || "rules-all");
           const button = document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {
-            if (advisorLink) activateRulesRail("adv-waf");
-            else if (activeRail !== rail) activateRulesRail(rail);
-            else if (rail.startsWith("rules-")) renderRulesTable();
+            if (advisorLink) {
+              const advHidden = Boolean(document.getElementById("govAdvisorWafPane")?.hidden);
+              if (activeRail !== "adv-waf" || advHidden) activateRulesRail("adv-waf");
+            } else if (activeRail !== rail) {
+              activateRulesRail(rail);
+            } else if (rail.startsWith("rules-")) {
+              renderRulesTable();
+            }
           } else {
             setGovPanelInlineNotice("rules", "degraded", "Unsupported governance framework", "Select a registered framework from the rules rail.");
           }
@@ -494,9 +512,9 @@
       return restoreSelection ? applyDeepLinkSelection(pid, targetItem) : Promise.resolve();
     }
 
-    /* Immediately neutralize all 13 panels in default Live mode synchronously before first paint */
+    /* Immediately neutralize active panel only in default Live mode before first paint; remaining panels neutralize lazily on visit */
     if (isGovernanceLiveMode()) {
-      applyAllLiveNeutralStates();
+      applyActiveLiveNeutralState();
     }
 
     window.addEventListener("DOMContentLoaded", () => {
@@ -512,6 +530,7 @@
       window.addEventListener("fdai:panelchange", (ev) => {
         const nextPid = ev?.detail?.panelId || activeGovernancePanelId();
         if (!nextPid) return;
+        if (isGovernanceLiveMode()) ensurePanelLiveNeutralized(nextPid);
         const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
           if (isGovernanceLiveMode()) {
@@ -558,7 +577,7 @@
           }
         });
       });
-      window.setTimeout(async () => {
+      Promise.resolve().then(async () => {
         if (!isGovernanceLiveMode()) {
           restoreAllSampleStates();
           await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
@@ -578,7 +597,16 @@
           if (inp) inp.value = initParams.q;
         }
         await applyUrlStateToActivePanel(initParams, false);
-        await probeGovernanceApi(pid, false);
-      }, 80);
+        const probeTask = probeGovernanceApi(pid, false);
+        if (pid === "rules") {
+          if (!loadedLiveFrameworks.size && typeof loadLiveFramework === "function") {
+            loadLiveFramework("fw-mcsb", true);
+          }
+          if (!secPostureCache && typeof loadLiveSecurityPosture === "function") {
+            loadLiveSecurityPosture();
+          }
+        }
+        await probeTask;
+      });
     });
   })();

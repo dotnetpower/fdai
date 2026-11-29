@@ -363,10 +363,203 @@
               sec: parseCssColor(get("--sig-sec", "#a63446"), "#a63446"),
               human: parseCssColor(get("--sig-human", "#6d28d9"), "#6d28d9"),
             },
+            kindStr: {
+              live_pulse: isDark ? "#78a9a4" : "#77a8a2",
+              rg_upsert: isDark ? "#38bdf8" : "#0284c7",
+              res_compute: isDark ? "#34d399" : "#10b981",
+              res_network: isDark ? "#2dd4bf" : "#0d9488",
+              res_identity: isDark ? "#818cf8" : "#4f46e5",
+              res_other: isDark ? "#4eb8ad" : "#149184",
+              res_delete: isDark ? "#fb7185" : "#dc5a47",
+              sre_forecast: isDark ? "#f5b841" : "#d98816",
+              sre_anomaly: isDark ? "#f08c2e" : "#c85a11",
+              sec_block: isDark ? "#f43f5e" : "#b91c3a",
+              sec_observe: isDark ? "#e26d80" : "#a63446",
+              human_pending: isDark ? "#a78bfa" : "#6d28d9",
+              human_expired: isDark ? "#9ca3c9" : "#7c6fa6",
+            },
+            kindRgba: {
+              live_pulse: parseCssColor(isDark ? "#78a9a4" : "#77a8a2", "#77a8a2"),
+              rg_upsert: parseCssColor(isDark ? "#38bdf8" : "#0284c7", "#0284c7"),
+              res_compute: parseCssColor(isDark ? "#34d399" : "#10b981", "#10b981"),
+              res_network: parseCssColor(isDark ? "#2dd4bf" : "#0d9488", "#0d9488"),
+              res_identity: parseCssColor(isDark ? "#818cf8" : "#4f46e5", "#4f46e5"),
+              res_other: parseCssColor(isDark ? "#4eb8ad" : "#149184", "#149184"),
+              res_delete: parseCssColor(isDark ? "#fb7185" : "#dc5a47", "#dc5a47"),
+              sre_forecast: parseCssColor(isDark ? "#f5b841" : "#d98816", "#d98816"),
+              sre_anomaly: parseCssColor(isDark ? "#f08c2e" : "#c85a11", "#c85a11"),
+              sec_block: parseCssColor(isDark ? "#f43f5e" : "#b91c3a", "#b91c3a"),
+              sec_observe: parseCssColor(isDark ? "#e26d80" : "#a63446", "#a63446"),
+              human_pending: parseCssColor(isDark ? "#a78bfa" : "#6d28d9", "#6d28d9"),
+              human_expired: parseCssColor(isDark ? "#9ca3c9" : "#7c6fa6", "#7c6fa6"),
+            },
             rimRgba: parseCssColor(get("--cs-card", isDark ? "#131922" : "#ffffff"), "#ffffff"),
             focusRgba: parseCssColor(get("--cs-text", isDark ? "#e6edf5" : "#111827"), "#111827"),
           };
           st.gridDirty = true;
+        }
+
+        function resolvePointVisual(pt, pal) {
+          const raw = (pt && pt.raw) || {};
+          const sKey = (pt && pt.sKey) || "auto";
+          const kind = String(raw.action_kind || "").toLowerCase();
+          const rtype = String(raw.resource_type || "").toLowerCase();
+          const srcTbl = String(raw.source_table || "").toLowerCase();
+          const refPath = String(raw.resource_ref || raw.deep_link_item || "").toLowerCase();
+
+          // 1. Real-time SSE heartbeat pulse (quiet small dot so actual resource/risk notes stand out)
+          if (pt.isLivePulse || srcTbl === "live_sse_pulse" || kind === "sse.live_pulse") {
+            return {
+              shape: 0,
+              r: 4.5,
+              rgba: pal.kindRgba.live_pulse,
+              cssStr: pal.kindStr.live_pulse,
+              tiltScale: 0,
+              kindLabel: "실시간 관제 핑 (●)",
+            };
+          }
+
+          // 2. Azure inventory deletions (coral horizontal capsule post-it)
+          if (kind === "inventory.delete") {
+            return {
+              shape: 5,
+              r: 7.0,
+              rgba: pal.kindRgba.res_delete,
+              cssStr: pal.kindStr.res_delete,
+              tiltScale: 0.75,
+              kindLabel: "Azure 리소스 삭제 감지 (▬)",
+            };
+          }
+
+          // 3. Azure inventory upserts/observations differentiated by resource domain & shape
+          if (srcTbl === "inventory_observation_journal" || kind.startsWith("inventory.")) {
+            const isRg = rtype === "resource-group"
+              || rtype === "subscription"
+              || rtype.includes("resourcegroups")
+              || (refPath.includes("/resource-group/") && !refPath.includes("/providers/"));
+            if (isRg) {
+              return {
+                shape: 6,
+                r: 7.3,
+                rgba: pal.kindRgba.rg_upsert,
+                cssStr: pal.kindStr.rg_upsert,
+                tiltScale: 1.0,
+                kindLabel: "Azure 리소스 그룹 관측 (❏)",
+              };
+            }
+            if (
+              rtype.startsWith("compute.")
+              || rtype.startsWith("kubernetes")
+              || rtype.includes("container")
+              || rtype.includes("virtualmachine")
+              || rtype.startsWith("microsoft.compute/")
+              || rtype.startsWith("microsoft.app/")
+              || rtype.startsWith("microsoft.web/")
+            ) {
+              return {
+                shape: 4,
+                r: 6.9,
+                rgba: pal.kindRgba.res_compute,
+                cssStr: pal.kindStr.res_compute,
+                tiltScale: 0.85,
+                kindLabel: "컴퓨트 · 컨테이너 관측 (⬡)",
+              };
+            }
+            if (
+              rtype.startsWith("network.")
+              || rtype.startsWith("microsoft.network/")
+              || rtype === "disk"
+              || rtype.includes("storage")
+              || rtype.includes("sql")
+              || rtype.includes("postgres")
+              || rtype.includes("dbfor")
+            ) {
+              return {
+                shape: 4,
+                r: 6.7,
+                rgba: pal.kindRgba.res_network,
+                cssStr: pal.kindStr.res_network,
+                tiltScale: 0.85,
+                kindLabel: "네트워크 · 스토리지 관측 (⬡)",
+              };
+            }
+            if (
+              rtype.startsWith("authorization.")
+              || rtype.startsWith("governance.")
+              || rtype.startsWith("microsoft.authorization/")
+              || rtype.includes("identity")
+              || rtype.includes("secret")
+              || rtype.includes("vault")
+            ) {
+              return {
+                shape: 4,
+                r: 6.7,
+                rgba: pal.kindRgba.res_identity,
+                cssStr: pal.kindStr.res_identity,
+                tiltScale: 0.85,
+                kindLabel: "권한 · 보안 · 거버넌스 관측 (⬡)",
+              };
+            }
+            return {
+              shape: 4,
+              r: 6.7,
+              rgba: pal.kindRgba.res_other,
+              cssStr: pal.kindStr.res_other,
+              tiltScale: 0.85,
+              kindLabel: rtype.startsWith("observability.")
+                ? "관측 · 메트릭 · 로그 갱신 (⬡)"
+                : "Azure 리소스 상태 갱신 (⬡)",
+            };
+          }
+
+          // 4. SRE anomaly vs forecast/RCA (triangle with warm-gold vs deep-amber tint)
+          if (sKey === "sre") {
+            const isForecast = kind.includes("rca") || kind.includes("forecast") || kind.includes("predict");
+            return {
+              shape: 1,
+              r: 7.5,
+              rgba: isForecast ? pal.kindRgba.sre_forecast : pal.kindRgba.sre_anomaly,
+              cssStr: isForecast ? pal.kindStr.sre_forecast : pal.kindStr.sre_anomaly,
+              tiltScale: 1.0,
+              kindLabel: isForecast ? "SRE 원인 분석 · 예측 (▲)" : "SRE 이상 감지 (▲)",
+            };
+          }
+
+          // 5. Security finding vs hard policy block/escape (diamond with crimson vs rose tint)
+          if (sKey === "sec") {
+            const isBlock = kind.includes("escape") || kind.includes("policy_violation") || kind.includes("deny") || kind.includes("block");
+            return {
+              shape: 2,
+              r: 7.7,
+              rgba: isBlock ? pal.kindRgba.sec_block : pal.kindRgba.sec_observe,
+              cssStr: isBlock ? pal.kindStr.sec_block : pal.kindStr.sec_observe,
+              tiltScale: 1.0,
+              kindLabel: isBlock ? "보안 정책 차단 · 위반 (◆)" : "잠재 보안 취약점 (◆)",
+            };
+          }
+
+          // 6. Human approval pending vs timeout/expired (rounded square post-it)
+          if (sKey === "human") {
+            const isExpired = kind.includes("timeout") || String(raw.approval_status || "").toLowerCase() === "expired";
+            return {
+              shape: 3,
+              r: 7.8,
+              rgba: isExpired ? pal.kindRgba.human_expired : pal.kindRgba.human_pending,
+              cssStr: isExpired ? pal.kindStr.human_expired : pal.kindStr.human_pending,
+              tiltScale: 1.0,
+              kindLabel: isExpired ? "사람 승인 만료 (■)" : "사람 승인 · 확인 필요 (■)",
+            };
+          }
+
+          // 7. Default automated control-loop audit event (circle)
+          return {
+            shape: 0,
+            r: SIZE_MAP.auto,
+            rgba: pal.seriesRgba.auto,
+            cssStr: pal.seriesStr.auto,
+            tiltScale: 0,
+            kindLabel: "자율 제어 · 자동 처리 (●)",
+          };
         }
 
         function initWebGL(canvas) {
@@ -437,11 +630,36 @@
               return -length(q) * sign(q.y) - r * 0.12;
             }
 
+            // Rounded hexagon post-it (Azure resource upsert/update; zero trig)
+            float sdHexagon(vec2 p, float r) {
+              const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
+              float hr = r * 0.80;
+              vec2 q = abs(p);
+              q -= 2.0 * min(dot(k.xy, q), 0.0) * k.xy;
+              q -= vec2(clamp(q.x, -k.z * hr, k.z * hr), hr);
+              return length(q) * sign(q.y) - r * 0.13;
+            }
+
+            // Horizontal rounded capsule post-it (Azure resource deletion; zero trig)
+            float sdPill(vec2 p, float r) {
+              return sdBox(p, vec2(r * 1.04, r * 0.62), r * 0.44);
+            }
+
+            // Chamfered top-right sticky-note folder card (Azure resource group; zero trig)
+            float sdStickyNote(vec2 p, float r) {
+              float box = sdBox(p, vec2(r * 0.92, r * 0.80), r * 0.16);
+              float cut = (p.x - p.y - r * 1.18) * 0.70710678;
+              return max(box, cut);
+            }
+
             float evalShape(vec2 p, float shapeId, float r) {
               if (shapeId < 0.5) return sdCircle(p, r);
               if (shapeId < 1.5) return sdTriangle(p, r);
               if (shapeId < 2.5) return sdDiamond(p, r);
-              return sdBox(p, vec2(r * 0.86), r * 0.22);
+              if (shapeId < 3.5) return sdBox(p, vec2(r * 0.86), r * 0.22);
+              if (shapeId < 4.5) return sdHexagon(p, r);
+              if (shapeId < 5.5) return sdPill(p, r);
+              return sdStickyNote(p, r);
             }
 
             void main() {
@@ -849,6 +1067,8 @@
 
         function computeScreenPoints() {
           const g = getPlotGeom();
+          if (!st.palette) refreshPalette();
+          const pal = st.palette;
           const spanMs = Math.max(500, st.viewEndMs - st.viewStartMs);
           ensurePointStagger(spanMs);
           const enabledSeries = activeSeriesSet();
@@ -860,8 +1080,9 @@
             if (!enabledSeries.has(pt.sKey)) continue;
             const ratio = (pt.epochMs - st.viewStartMs) / spanMs;
             if (ratio < -0.04 || ratio > 1.04) continue;
+            const vis = resolvePointVisual(pt, pal);
             const cx = g.xLeft + ratio * plotW + (pt.offX || 0);
-            const r = SIZE_MAP[pt.sKey] || 6.8;
+            const r = vis.r;
             const padMargin = r * 2.5;
             if (cx < g.xLeft - padMargin || cx > g.xDiv + padMargin) continue;
             const cy = Math.max(g.yTop + 10, Math.min(g.yBot - 8, g.bandY[pt.band] + (pt.offY || 0)));
@@ -870,7 +1091,7 @@
             const alpha = leftFade * rightFade;
             if (alpha <= 0.01) continue;
             const seed = Number(pt.seq || idx + 1);
-            const tilt = pt.sKey === "auto" ? 0 : (((seed % 7) - 3) * 0.032); // ±5.5 deg sticky-note tilt
+            const tilt = vis.tiltScale > 0 ? (((seed % 7) - 3) * 0.032 * vis.tiltScale) : 0;
             out.push({
               pt,
               idx,
@@ -878,7 +1099,10 @@
               cy,
               r,
               alpha,
-              shape: SHAPE_MAP[pt.sKey] ?? 0,
+              shape: vis.shape,
+              rgba: vis.rgba,
+              cssStr: vis.cssStr,
+              kindLabel: vis.kindLabel,
               tilt,
             });
           }
@@ -930,7 +1154,7 @@
 
           const pushQuad = (sp, state) => {
             if (vertCount >= MAX_GL_POINTS * 6) return;
-            const col = pal.seriesRgba[sp.pt.sKey] || pal.seriesRgba.auto;
+            const col = sp.rgba || pal.seriesRgba[sp.pt.sKey] || pal.seriesRgba.auto;
             const half = (sp.r * (state >= 0.6 ? 2.55 : 2.30)) * dpr;
             const cx = sp.cx * dpr;
             const cy = sp.cy * dpr;
@@ -1023,7 +1247,7 @@
             ctx.shadowBlur = elevated ? 9 : 5;
             ctx.shadowOffsetX = elevated ? 3.2 : 2.0;
             ctx.shadowOffsetY = elevated ? 4.4 : 2.8;
-            ctx.fillStyle = pal.seriesStr[sp.pt.sKey] || pal.seriesStr.auto;
+            ctx.fillStyle = sp.cssStr || pal.seriesStr[sp.pt.sKey] || pal.seriesStr.auto;
             ctx.beginPath();
             if (sp.shape === 0) ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
             else if (sp.shape === 1) {
@@ -1037,8 +1261,28 @@
               ctx.lineTo(0, r);
               ctx.lineTo(-r, 0);
               ctx.closePath();
+            } else if (sp.shape === 3) {
+              ctx.roundRect ? ctx.roundRect(-r * 0.82, -r * 0.82, r * 1.64, r * 1.64, r * 0.22) : ctx.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6);
+            } else if (sp.shape === 4) {
+              const hr = r * 0.92;
+              for (let k = 0; k < 6; k += 1) {
+                const ang = (Math.PI / 3) * k - Math.PI / 6;
+                const hx = Math.cos(ang) * hr;
+                const hy = Math.sin(ang) * hr;
+                if (k === 0) ctx.moveTo(hx, hy);
+                else ctx.lineTo(hx, hy);
+              }
+              ctx.closePath();
+            } else if (sp.shape === 5) {
+              ctx.roundRect ? ctx.roundRect(-r * 1.0, -r * 0.56, r * 2.0, r * 1.12, r * 0.56) : ctx.rect(-r * 1.0, -r * 0.55, r * 2.0, r * 1.1);
             } else {
-              ctx.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6);
+              const w = r * 0.9, h = r * 0.78, cut = r * 0.42;
+              ctx.moveTo(-w, -h);
+              ctx.lineTo(w - cut, -h);
+              ctx.lineTo(w, -h + cut);
+              ctx.lineTo(w, h);
+              ctx.lineTo(-w, h);
+              ctx.closePath();
             }
             ctx.fill();
             ctx.restore();

@@ -255,6 +255,20 @@
       }
     }
 
+    function formatRelativeAgeKo(tsInput) {
+      const ms = typeof tsInput === "number" ? tsInput : parseEventEpochMs(tsInput);
+      if (ms == null || ms <= 0) return "";
+      const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+      if (diffSec < 60) return "방금 전";
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `${diffMin}분 전`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr}시간 전`;
+      const diffDay = Math.floor(diffHr / 24);
+      if (diffDay === 1) return "어제";
+      return `${diffDay}일 전`;
+    }
+
     function buildRichAgentBlocks(a, opts) {
       const options = opts || {};
       const liveMode = isLiveModeNow();
@@ -267,7 +281,7 @@
       const stewardPrimary = liveMode && !a.stewardMeasured ? "미측정" : a.primary;
       const stewardBackup = liveMode && !a.stewardMeasured
         ? "미측정"
-        : (a.backup || (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외 (HIL)" : "미지정"));
+        : (a.backup || (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외 (승인 필요)" : "미지정"));
 
       const blocks = [];
 
@@ -275,7 +289,7 @@
       const sharePhrase = sharePct != null && evCount > 0
         ? `전체 판테온 활동의 ${sharePct}% (${evCount.toLocaleString()} / ${totalAll.toLocaleString()}건)를 처리 중입니다. `
         : (liveMode && (a.status === "idle" || a.status === "unobserved")
-            ? "현재 대기 또는 미확인 상태입니다 — 작업 이력에서 과거 기록을 보거나 담당자·인수인계에서 백업 체계를 점검하세요. "
+            ? "현재 대기 또는 미확인 상태입니다: 작업 이력에서 과거 기록을 보거나 담당자·인수인계에서 백업 체계를 점검하세요. "
             : "");
       blocks.push(createSummaryCallout(`${sharePhrase}${a.work} · ${a.separation}`));
 
@@ -291,7 +305,7 @@
           "data-ut-title": `${a.name} 활동 비중`,
           "data-ut-val": isMeterUnmeasured ? "미측정" : `${gaugeFillPct}%`,
           "data-ut-body": isMeterUnmeasured
-            ? "감사 원장 활동량이 아직 수집되지 않아 0%로 대체하지 않습니다."
+            ? "운영 이력 활동량이 아직 수집되지 않아 0%로 대체하지 않습니다."
             : `전체 판테온 활동 대비 ${a.name} 처리 비중 (${eventValText})`,
           "data-ut-tone": isMeterUnmeasured ? "neutral" : safeTone(a.tone)
         }
@@ -312,11 +326,12 @@
         )
       ));
 
-      // Block 3: Top Recent Observed Events (with one-click deep links to /agents/agent-activity)
+      // Block 3: Top Recent Observed Events (deduplicated consecutive repeats + relative age + deep links)
       let recentRows = [];
       if (liveMode) {
         if (Array.isArray(a.liveRecentItems)) {
-          recentRows = a.liveRecentItems.slice(0, 3).map((r) => {
+          const grouped = [];
+          a.liveRecentItems.slice(0, 20).forEach((r) => {
             const copy = H.composeIncidentCopy({
               agent: a.name,
               actor: r.actor || a.name,
@@ -328,26 +343,48 @@
               severity: r.severity || "",
               mode: r.mode || ""
             });
+            const rawSummary = r.summary && String(r.summary).trim() ? String(r.summary).trim() : "";
+            const isKoreanRichSummary = rawSummary && /[가-힣]/.test(rawSummary);
+            const explicitTitle = isKoreanRichSummary ? rawSummary : copy.headline;
             const cid = (r.correlation_id && String(r.correlation_id).trim()) ? String(r.correlation_id).trim() : `audit-seq-${r.seq || 0}`;
-            return {
-              title: copy.headline,
-              sub: `${H.timestamp(r.created_at_ms || r.created_at)} · ${copy.modeShort}`,
-              badge: copy.sevKo || H.stage(r.stage || r.mode || "recorded"),
+            const badge = copy.sevKo || H.stage(r.stage || r.mode || "recorded");
+            const tsVal = r.created_at_ms || r.created_at;
+            const rel = formatRelativeAgeKo(tsVal);
+            const tsLabel = H.timestamp(tsVal);
+            const dedupKey = `${explicitTitle}|${badge}`;
+            const existing = grouped.find((g) => g.dedupKey === dedupKey);
+            if (existing) {
+              existing.repeatCount += 1;
+              return;
+            }
+            grouped.push({
+              dedupKey,
+              repeatCount: 1,
+              title: explicitTitle,
+              sub: `${rel ? `${rel} · ` : ""}${tsLabel} · ${copy.modeShort}`,
+              badge,
               tone: copy.sevKo === "긴급" || copy.sevKo === "높음" ? "sre" : "live",
               href: Sel.buildUrl("agent-activity", `${cid}::seq-${r.seq || 0}`)
-            };
+            });
           });
+          recentRows = grouped.slice(0, 4).map((g) => ({
+            title: g.repeatCount > 1 ? `${g.title} (×${g.repeatCount})` : g.title,
+            sub: g.sub,
+            badge: g.badge,
+            tone: g.tone,
+            href: g.href
+          }));
         } else if (!options.skipFetch) {
           fetchAgentRecentEvents(a.name);
         }
       } else {
         recentRows = TRAJECTORIES.flatMap((tr) => tr.steps.filter((s) => s.agent === a.name).map((s) => ({
-          title: `${s.target} — ${s.result}`,
+          title: `${s.target}: ${s.result}`,
           sub: `${s.time} · ${s.topic}`,
           badge: s.tier,
           tone: s.tone,
           href: Sel.buildUrl("agent-activity", `${tr.id}::${s.id}`)
-        }))).slice(0, 3);
+        }))).slice(0, 4);
       }
 
       const evList = createEl("div", { className: "ag-dr-event-list" });
@@ -393,11 +430,15 @@
         if (!peer) return;
         const activePid = activePanelId();
         if (activePid === "pantheon") {
+          if (window.fdaiTip && typeof window.fdaiTip.hide === "function") window.fdaiTip.hide();
           orgState.selected = peer.name;
+          orgState.userPicked = true;
           Sel.syncIfActive("pantheon", peer.id);
           highlightOrgNode(peer.name);
           renderOrgInspector(peer.name);
-          if (isLiveModeNow()) fetchAgentRecentEvents(peer.name);
+          if (isLiveModeNow() && typeof fetchPantheonAgentLive === "function") {
+            fetchPantheonAgentLive(peer.name);
+          }
         } else {
           agState.selected = peer.name;
           Sel.syncIfActive("agents", peer.id);
@@ -685,6 +726,7 @@
       layer: "all",
       q: "",
       selected: "Odin",
+      userPicked: false,
       sort: readSessionPref("fdai:agents:sort", "org"),
       showFlow: true,
       idleCardsCollapsed: readSessionPref("fdai:agents:idleCollapsed", "1") !== "0"
@@ -840,7 +882,7 @@
       const btnAudit = createEl("a", {
         className: "insp-action-item",
         href: Sel.buildUrl("audit", a.id)
-      }, createEl("span", { text: "감사 원장 증적 보기" }), createEl("span", { text: "→" }));
+      }, createEl("span", { text: "운영 이력 증적 보기" }), createEl("span", { text: "→" }));
 
       const btnCross = ["Var", "Thor", "Forseti"].includes(a.name)
         ? createEl("a", {
@@ -934,6 +976,57 @@
         if (orgDot) {
           orgDot.setAttribute("fill", statusDotColor(a.status));
         }
+        const orgNode = document.querySelector(`#agOrgSvg [data-org-node="${CSS.escape(a.name)}"]`);
+        if (orgNode) {
+          const orgRect = orgNode.querySelector(".ag-node-box");
+          if (orgRect) {
+            if (!a.observed || a.status === "unobserved") {
+              orgRect.setAttribute("stroke-dasharray", "4 3");
+            } else if (a.name !== "Loki") {
+              orgRect.removeAttribute("stroke-dasharray");
+            }
+          }
+          orgNode.classList.toggle("is-idle-node", a.status === "idle" || a.status === "unobserved");
+          let orgCntText = orgNode.querySelector("text[data-org-count]");
+          const showOrgCnt = typeof a.liveEventCount === "number" && a.liveEventCount > 0;
+          if (showOrgCnt && orgRect) {
+            if (!orgCntText) {
+              orgCntText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+              orgCntText.setAttribute("data-org-count", a.name);
+              orgCntText.setAttribute("font-size", "12");
+              orgCntText.setAttribute("font-weight", "600");
+              orgCntText.setAttribute("text-anchor", "end");
+              orgCntText.setAttribute("fill", "var(--cs-text-soft)");
+              orgCntText.setAttribute("pointer-events", "none");
+              const ox = Number(orgRect.getAttribute("x") || 0) + Number(orgRect.getAttribute("width") || 124) - 8;
+              const oy = Number(orgRect.getAttribute("y") || 0) + Number(orgRect.getAttribute("height") || 48) - 8;
+              orgCntText.setAttribute("x", String(ox));
+              orgCntText.setAttribute("y", String(oy));
+              orgNode.appendChild(orgCntText);
+            }
+            const ov = Number(a.liveEventCount);
+            orgCntText.textContent = ov >= 1000 ? `${(ov / 1000).toFixed(1)}k` : String(ov);
+          } else if (orgCntText) {
+            orgCntText.remove();
+          }
+          const isOrgLive = liveMode && (liveRecentActiveAgents.has(a.name) || Boolean(a.justPulsed));
+          let orgRing = orgNode.querySelector("rect.fdai-svg-live-ring");
+          if (isOrgLive && orgRect) {
+            if (!orgRing) {
+              orgRing = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+              orgRing.setAttribute("class", "fdai-svg-live-ring");
+              orgRing.setAttribute("x", String(Number(orgRect.getAttribute("x") || 0) - 3));
+              orgRing.setAttribute("y", String(Number(orgRect.getAttribute("y") || 0) - 3));
+              orgRing.setAttribute("width", String(Number(orgRect.getAttribute("width") || 124) + 6));
+              orgRing.setAttribute("height", String(Number(orgRect.getAttribute("height") || 48) + 6));
+              orgRing.setAttribute("rx", "9");
+              orgRing.setAttribute("pointer-events", "none");
+              orgNode.insertBefore(orgRing, orgRect);
+            }
+          } else if (orgRing) {
+            orgRing.remove();
+          }
+        }
         const node = document.querySelector(`#agConstellationSvg [data-ag-node="${CSS.escape(a.name)}"]`);
         if (node) {
           const rect = node.querySelector(".ag-node-box");
@@ -971,7 +1064,7 @@
             cntText.remove();
           }
 
-          const isStreamingActive = liveMode && (liveRecentActiveAgents.has(a.name) || a.status === "working");
+          const isStreamingActive = liveMode && (liveRecentActiveAgents.has(a.name) || Boolean(a.justPulsed));
           let ring = node.querySelector("rect.fdai-svg-live-ring");
           if (isStreamingActive && rect) {
             if (!ring) {
@@ -991,14 +1084,17 @@
         }
       });
 
-      // Highlight real active control-loop paths when both endpoints have observed activity
+      // Highlight active control-loop paths only when both endpoints are observed and at least one is genuinely active recently
       document.querySelectorAll("#agConstellationEdges .ag-edge-line:not(.is-collab)").forEach((edge) => {
         const pair = (edge.getAttribute("data-edge") || "").split(",");
         const a1 = AGENT_MAP[pair[0]];
         const a2 = AGENT_MAP[pair[1]];
+        const a1Live = Boolean(a1 && (liveRecentActiveAgents.has(a1.name) || a1.status === "working" || a1.justPulsed));
+        const a2Live = Boolean(a2 && (liveRecentActiveAgents.has(a2.name) || a2.status === "working" || a2.justPulsed));
         const bothActive = Boolean(
           agState.showFlow && liveMode && a1 && a2
           && ((a1.liveEventCount || 0) > 0 && (a2.liveEventCount || 0) > 0)
+          && (a1Live || a2Live)
         );
         edge.classList.toggle("is-active-flow", bothActive);
       });

@@ -16,7 +16,7 @@
                 <div class="settings-nav-sep" aria-hidden="true"></div>
                 <button type="button" class="settings-nav-btn" data-sl-nav="labs"><span>개발 전용 실험실 →</span></button>
               </nav>
-              <div class="settings-body" data-sl-form-panel="settings-general" data-sl-form-label="일반 설정">
+              <div class="settings-body" data-sl-form-panel="settings-general" data-sl-form-label="일반 설정" data-sl-autosave="true">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">일반 설정</h3>
@@ -73,7 +73,7 @@
                         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slGeneralDefaultsYesBtn">기본값 적용 확인</button>
                         <button type="button" class="cs-btn cs-btn-sm" id="slGeneralDefaultsNoBtn">취소</button>
                       </span>
-                      <span class="sl-scope-meta" data-ut-title="계정 범위 저장" data-ut-body="계정 설정 저장소와 동기화되어 다른 기기에서도 동일한 답변 환경을 유지합니다." data-ut-tone="neutral">계정 동기화 · 저장 필요</span>
+                      <span class="sl-scope-meta" id="slGeneralAutoSaveState" data-sl-autosave-status aria-live="polite" data-ut-title="계정 범위 자동 저장" data-ut-body="값을 변경하면 저장 버튼 없이 계정 설정 저장소에 자동으로 저장됩니다." data-ut-tone="neutral">계정 동기화 · 자동 저장</span>
                     </div>
                   </div>
                   <div class="settings-row sl-selectable" data-sl-item-id="general:answer-detail" tabindex="0">

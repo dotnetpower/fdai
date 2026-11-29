@@ -14,6 +14,138 @@ use axum::{
     Json, Router,
 };
 use serde_json::{json, Value};
+use std::sync::{OnceLock, RwLock};
+use std::time::Instant;
+
+struct RulesListCacheEntry {
+    fetched_at: Instant,
+    is_postgres: bool,
+    endpoint: String,
+    payload: Value,
+}
+
+const RULES_LIST_CACHE_TTL_SECS: u64 = 20;
+const RULES_LIST_CACHE_MAX_ENTRIES: usize = 32;
+
+static RULES_LIST_CACHE: OnceLock<RwLock<HashMap<String, RulesListCacheEntry>>> = OnceLock::new();
+
+fn rules_list_cache() -> &'static RwLock<HashMap<String, RulesListCacheEntry>> {
+    RULES_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn rules_cache_key(path: &str, auth: Option<&str>) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x9e3779b97f4a7c15;
+    let tag: u8 = match auth {
+        None => 0,
+        Some(_) => 1,
+    };
+    let len = auth.map_or(0usize, str::len);
+    h1 ^= u64::from(tag);
+    h1 = h1.wrapping_mul(0x100000001b3);
+    h2 ^= len as u64;
+    h2 = h2.wrapping_mul(0x94d049bb133111eb);
+    if let Some(a) = auth {
+        for b in a.as_bytes() {
+            h1 ^= u64::from(*b);
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.rotate_left(7) ^ u64::from(*b);
+            h2 = h2.wrapping_mul(0x94d049bb133111eb);
+        }
+    }
+    format!("{path}\u{0}{tag}:{len}:{h1:016x}{h2:016x}")
+}
+
+fn evict_stale_rules_list_cache(guard: &mut HashMap<String, RulesListCacheEntry>) {
+    guard.retain(|_, entry| entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS);
+    while guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        } else {
+            break;
+        }
+    }
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let low = origin.trim().to_ascii_lowercase();
+    low.starts_with("http://127.0.0.1")
+        || low.starts_with("http://localhost")
+        || low.starts_with("http://[::1]")
+        || low.starts_with("https://127.0.0.1")
+        || low.starts_with("https://localhost")
+}
+
+/// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
+fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
+    if let Some(sfs) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
+        if sfs == "cross-site" {
+            return Err("cross-site mutation requests are forbidden");
+        }
+    }
+    if let Some(origin) = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if origin.eq_ignore_ascii_case("null") {
+            return Err("null origin mutation requests are forbidden");
+        }
+        let host_match = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .is_some_and(|host| {
+                let low = origin.to_ascii_lowercase();
+                let h_low = host.to_ascii_lowercase();
+                low == format!("http://{h_low}") || low == format!("https://{h_low}")
+            });
+        if !host_match && !is_loopback_origin(origin) {
+            return Err("cross-origin mutation requests are forbidden");
+        }
+    }
+    Ok(())
+}
+
+fn sanitize_interview_responder(headers: &HeaderMap, raw: Option<&str>) -> String {
+    let header_actor = headers
+        .get("x-fdai-actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let candidate = header_actor.or_else(|| raw.map(str::trim).filter(|s| !s.is_empty()));
+    let Some(val) = candidate else {
+        return "console-operator".to_string();
+    };
+    let cleaned: String = val
+        .chars()
+        .filter(|c| !c.is_control() && (c.is_alphanumeric() || matches!(*c, '-' | '_' | '.' | '@' | ':' | ' ')))
+        .take(96)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "console-operator".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn invalidate_rules_list_cache() {
+    if let Ok(mut guard) = rules_list_cache().write() {
+        guard.clear();
+    }
+    gov_repo::invalidate_rule_enrichment_cache();
+}
 
 const MAX_AUTH_HEADER_BYTES: usize = 4096;
 const MAX_RAW_QUERY_BYTES: usize = 2048;
@@ -142,7 +274,7 @@ fn validate_security_cves_query(raw_query: Option<&str>) -> Result<(), &'static 
         if raw.len() > MAX_RAW_QUERY_BYTES {
             return Err("query string exceeds maximum allowed length");
         }
-        if has_forbidden_query_sequence(raw) {
+        if has_forbidden_query_sequence(raw, false) {
             return Err("query string contains forbidden control or path traversal sequence");
         }
     }
@@ -366,15 +498,28 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v4/governance/rules/{rule_id}/activation",
-            patch(api_governance_rule_activation_toggle),
+            patch(
+                api_governance_rule_activation_toggle
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/rules/enforce-mandatory",
-            post(api_governance_rules_enforce_mandatory),
+            post(
+                api_governance_rules_enforce_mandatory
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/rules/findings-summary",
             get(api_governance_rules_findings_summary),
+        )
+        .route(
+            "/api/v4/governance/assessments/interviews",
+            get(api_governance_assessment_interviews_list).post(
+                api_governance_assessment_interviews_save
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
         )
         .route(
             "/api/v4/governance/exemptions",
@@ -502,7 +647,7 @@ fn extract_auth(headers: &HeaderMap) -> Option<&str> {
     Some(raw)
 }
 
-fn has_forbidden_query_sequence(value: &str) -> bool {
+fn has_forbidden_query_sequence(value: &str, allow_encoded_slash: bool) -> bool {
     if value
         .chars()
         .any(|c| c.is_control() || c == ' ' || c == '#' || c == '\\')
@@ -512,7 +657,12 @@ fn has_forbidden_query_sequence(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     if lower.contains("..")
         || lower.contains("%2e%2e")
-        || lower.contains("%2f")
+        || lower.contains("%2e.")
+        || lower.contains(".%2e")
+        || lower.contains("%252e")
+        || lower.contains("%252f")
+        || lower.contains("%255c")
+        || (!allow_encoded_slash && lower.contains("%2f"))
         || lower.contains("%5c")
         || lower.contains("%7f")
     {
@@ -546,7 +696,7 @@ fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&str]) -> Stri
         if kept.len() >= MAX_QUERY_PAIRS {
             break;
         }
-        if pair.is_empty() || pair.len() > 256 {
+        if pair.is_empty() {
             continue;
         }
         let (key, val) = match pair.split_once('=') {
@@ -556,8 +706,13 @@ fn sanitize_query_string(raw_query: Option<&str>, allowed_keys: &[&str]) -> Stri
         if !allowed_keys.contains(&key) {
             continue;
         }
+        let is_resource_id_key = matches!(key, "root" | "resource_id" | "target" | "scope");
+        let max_pair_len = if is_resource_id_key { 640 } else { 256 };
+        if pair.len() > max_pair_len {
+            continue;
+        }
         let is_safe_value = val
-            .map(|v| !has_forbidden_query_sequence(v))
+            .map(|v| !has_forbidden_query_sequence(v, is_resource_id_key))
             .unwrap_or(true);
         if !is_safe_value {
             continue;
@@ -672,6 +827,168 @@ fn not_measured_response(
     json_no_store_response(base)
 }
 
+fn is_gov_db_meta_key(key: &str) -> bool {
+    matches!(
+        key,
+        "measurement_status"
+            | "measurement_state"
+            | "source"
+            | "domain"
+            | "panel"
+            | "endpoint"
+            | "reason"
+    )
+}
+
+fn is_gov_enrichable_count_key(key: &str) -> bool {
+    matches!(
+        key,
+        "count"
+            | "total"
+            | "total_count"
+            | "source_count"
+            | "catalog_documents"
+            | "framework_projection_count"
+            | "knowledge_chunks"
+            | "link_count"
+            | "object_type_count"
+            | "total_resources"
+            | "total_links"
+    )
+}
+
+fn merge_gov_db_object(
+    target: &mut serde_json::Map<String, Value>,
+    db_obj: &serde_json::Map<String, Value>,
+    skip_meta: bool,
+) {
+    for (k, db_v) in db_obj {
+        if skip_meta && is_gov_db_meta_key(k) {
+            continue;
+        }
+        if let Some(existing) = target.get_mut(k) {
+            match (existing, db_v) {
+                (slot @ Value::Null, _) => {
+                    *slot = db_v.clone();
+                }
+                (Value::Array(up_arr), Value::Array(db_arr)) => {
+                    if up_arr.is_empty() && !db_arr.is_empty() {
+                        *up_arr = db_arr.clone();
+                    }
+                }
+                (Value::Object(up_map), Value::Object(db_map)) => {
+                    merge_gov_db_object(up_map, db_map, false);
+                }
+                (Value::Number(up_num), Value::Number(db_num)) => {
+                    if is_gov_enrichable_count_key(k)
+                        && up_num.as_i64() == Some(0)
+                        && db_num.as_i64().is_some_and(|n| n > 0)
+                    {
+                        *up_num = db_num.clone();
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            target.insert(k.clone(), db_v.clone());
+        }
+    }
+}
+
+fn enrich_gov_payload_with_db(payload: &mut Value, db_payload: &Value) {
+    if !is_repo_measured(db_payload) {
+        return;
+    }
+    if let (Some(target), Some(db_obj)) = (payload.as_object_mut(), db_payload.as_object()) {
+        merge_gov_db_object(target, db_obj, true);
+    }
+}
+
+fn normalize_ontology_graph_payload(payload: &mut Value) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(nodes) = obj.get_mut("nodes").and_then(Value::as_array_mut) {
+        for n in nodes.iter_mut() {
+            if let Some(nobj) = n.as_object_mut() {
+                if !nobj.contains_key("id") {
+                    if let Some(name) = nobj.get("name").and_then(Value::as_str).map(ToOwned::to_owned) {
+                        nobj.insert("id".to_string(), Value::String(name));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(edges) = obj.get_mut("edges").and_then(Value::as_array_mut) {
+        for e in edges.iter_mut() {
+            if let Some(eobj) = e.as_object_mut() {
+                if !eobj.contains_key("source") {
+                    if let Some(src) = eobj
+                        .get("from_type")
+                        .or_else(|| eobj.get("from_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("source".to_string(), Value::String(src));
+                    }
+                }
+                if !eobj.contains_key("target") {
+                    if let Some(dst) = eobj
+                        .get("to_type")
+                        .or_else(|| eobj.get("to_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("target".to_string(), Value::String(dst));
+                    }
+                }
+                if !eobj.contains_key("link_type") {
+                    if let Some(rel) = eobj
+                        .get("name")
+                        .or_else(|| eobj.get("kind"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("link_type".to_string(), Value::String(rel));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn normalize_ontology_explore_payload(payload: &mut Value) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(edges) = obj.get_mut("edges").and_then(Value::as_array_mut) {
+        for e in edges.iter_mut() {
+            if let Some(eobj) = e.as_object_mut() {
+                if !eobj.contains_key("source") {
+                    if let Some(src) = eobj
+                        .get("from_id")
+                        .or_else(|| eobj.get("from_type"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("source".to_string(), Value::String(src));
+                    }
+                }
+                if !eobj.contains_key("target") {
+                    if let Some(dst) = eobj
+                        .get("to_id")
+                        .or_else(|| eobj.get("to_type"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                    {
+                        eobj.insert("target".to_string(), Value::String(dst));
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn proxy_governance_get_or_db<F, Fut>(
     state: &AppState,
     headers: &HeaderMap,
@@ -687,7 +1004,11 @@ where
     let auth = extract_auth(headers);
     let outcome = state.upstream.get_json(upstream_path, auth).await;
     if outcome.reachable && outcome.status == 200 {
-        if let Some(payload) = outcome.payload {
+        if let Some(mut payload) = outcome.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(upstream_path, payload, contract);
         }
     }
@@ -716,13 +1037,21 @@ where
     let auth = extract_auth(headers);
     let primary = state.upstream.get_json(primary_path, auth).await;
     if primary.reachable && primary.status == 200 {
-        if let Some(payload) = primary.payload {
+        if let Some(mut payload) = primary.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(primary_path, payload, contract);
         }
     }
     let fallback = state.upstream.get_json(fallback_path, auth).await;
     if fallback.reachable && fallback.status == 200 {
-        if let Some(payload) = fallback.payload {
+        if let Some(mut payload) = fallback.payload {
+            if state.db.is_configured() {
+                let db_payload = db_fetch().await;
+                enrich_gov_payload_with_db(&mut payload, &db_payload);
+            }
             return measured_envelope(fallback_path, payload, contract);
         }
     }
@@ -884,11 +1213,6 @@ async fn api_governance_rules(
     );
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
-    let live_outcomes = if should_fetch_live_shield_outcomes(&params, None) {
-        fetch_live_shield_outcomes(&state, &headers).await
-    } else {
-        None
-    };
     let contract = json!({
         "panel": "rules",
         "admin_toggle_supported": true,
@@ -897,10 +1221,96 @@ async fn api_governance_rules(
         "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices", "Subscription Shield"]
     });
     let auth = extract_auth(&headers);
+    let summary_only = params
+        .get("view")
+        .map(|v| v.eq_ignore_ascii_case("summary"))
+        .unwrap_or(false);
+    let cache_key = if state.db.is_configured() {
+        let key = rules_cache_key(&path, auth);
+        if let Ok(guard) = rules_list_cache().read() {
+            if let Some(entry) = guard.get(&key) {
+                if entry.fetched_at.elapsed().as_secs() < RULES_LIST_CACHE_TTL_SECS {
+                    return if entry.is_postgres {
+                        postgres_measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    } else {
+                        measured_envelope(&entry.endpoint, entry.payload.clone(), contract)
+                    };
+                }
+            }
+        }
+        Some(key)
+    } else {
+        None
+    };
+    let fw_param = params
+        .get("framework")
+        .or_else(|| params.get("source"))
+        .map(String::as_str);
+    let act_param = params.get("activation_state").map(String::as_str);
+    let is_sub_shield_query = fw_param.is_some_and(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        low == "subscription-shield" || low == "subscription shield"
+    }) || act_param.is_some_and(|v| v.eq_ignore_ascii_case("locked_constitutional_floor"));
+    if is_sub_shield_query && state.db.is_configured() {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let sev = params.get("severity").map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let live_outcomes = fetch_live_shield_outcomes(&state, &headers).await;
+        let db_payload = gov_repo::fetch_subscription_shield_rules_fast(
+            &db,
+            act_param,
+            search,
+            sev,
+            lim,
+            off,
+            summary_only,
+            live_outcomes.as_ref(),
+        )
+        .await;
+        if is_repo_measured(&db_payload) {
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: true,
+                            endpoint: "/api/v4/governance/rules".to_string(),
+                            payload: db_payload.clone(),
+                        },
+                    );
+                }
+            }
+            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+        }
+    }
     let outcome = state.upstream.get_json(&path, auth).await;
     if outcome.reachable && outcome.status == 200 {
         if let Some(mut payload) = outcome.payload {
-            gov_repo::enrich_upstream_rules_payload(&state.db, &mut payload).await;
+            gov_repo::enrich_upstream_rules_payload(&state.db, &mut payload, summary_only).await;
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: false,
+                            endpoint: path.clone(),
+                            payload: payload.clone(),
+                        },
+                    );
+                }
+            }
             return measured_envelope(&path, payload, contract);
         }
     }
@@ -919,10 +1329,11 @@ async fn api_governance_rules(
             .map(String::as_str);
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
-        let summary_only = params
-            .get("view")
-            .map(|v| v.eq_ignore_ascii_case("summary"))
-            .unwrap_or(false);
+        let live_outcomes = if should_fetch_live_shield_outcomes(&params, None) {
+            fetch_live_shield_outcomes(&state, &headers).await
+        } else {
+            None
+        };
         let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
             &db,
             act_state,
@@ -938,6 +1349,22 @@ async fn api_governance_rules(
         )
         .await;
         if is_repo_measured(&db_payload) {
+            if let Some(key) = cache_key {
+                if let Ok(mut guard) = rules_list_cache().write() {
+                    if guard.len() >= RULES_LIST_CACHE_MAX_ENTRIES {
+                        evict_stale_rules_list_cache(&mut guard);
+                    }
+                    guard.insert(
+                        key,
+                        RulesListCacheEntry {
+                            fetched_at: Instant::now(),
+                            is_postgres: true,
+                            endpoint: "/api/v4/governance/rules".to_string(),
+                            payload: db_payload.clone(),
+                        },
+                    );
+                }
+            }
             return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
         }
     }
@@ -1295,14 +1722,17 @@ async fn api_governance_rule_candidates_promote(
     }
     let idem = mutation_idempotency_key(&headers, &format!("gov-cand-prom-{trimmed}"));
     match gov_repo::promote_candidate_rule(&state.db, trimmed, &req, &actor, &idem).await {
-        Ok(val) => json_no_store_status(
-            StatusCode::OK,
-            json!({
-                "domain": "governance",
-                "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
-                "data": val
-            }),
-        ),
+        Ok(val) => {
+            invalidate_rules_list_cache();
+            json_no_store_status(
+                StatusCode::OK,
+                json!({
+                    "domain": "governance",
+                    "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                    "data": val
+                }),
+            )
+        }
         Err((code, err_val)) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
             json_no_store_status(
@@ -1323,6 +1753,15 @@ async fn api_governance_rule_activation_toggle(
     AxumPath(rule_id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({ "domain": "governance", "error": governance_error_payload("cross_origin_forbidden", msg) }),
+        );
+    }
     let trimmed_id = rule_id.trim();
     if !is_safe_rule_id(trimmed_id) {
         return json_no_store_status(
@@ -1426,6 +1865,7 @@ async fn api_governance_rule_activation_toggle(
 
     if outcome.reachable && outcome.status == 200 {
         if let Some(payload) = outcome.payload {
+            invalidate_rules_list_cache();
             return json_no_store_status(
                 StatusCode::OK,
                 json!({
@@ -1474,6 +1914,7 @@ async fn api_governance_rule_activation_toggle(
             .await
             {
                 Ok(val) => {
+                    invalidate_rules_list_cache();
                     return json_no_store_status(
                         StatusCode::OK,
                         json!({
@@ -1584,6 +2025,15 @@ async fn api_governance_rules_enforce_mandatory(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({ "domain": "governance", "error": governance_error_payload("cross_origin_forbidden", msg) }),
+        );
+    }
     let auth = extract_auth(&headers);
     let upstream_path = "/rules/activation/enforce-mandatory";
     let outcome = state
@@ -1592,6 +2042,7 @@ async fn api_governance_rules_enforce_mandatory(
         .await;
     if outcome.reachable && outcome.status == 200 {
         if let Some(payload) = outcome.payload {
+            invalidate_rules_list_cache();
             return json_no_store_status(
                 StatusCode::OK,
                 json!({
@@ -1612,6 +2063,7 @@ async fn api_governance_rules_enforce_mandatory(
         let actor = "console-v4-operator";
         if state.db.mutations_allowed() {
             if let Ok(val) = gov_repo::enforce_mandatory_rules(&state.db, actor, &idem).await {
+                invalidate_rules_list_cache();
                 return json_no_store_status(
                     StatusCode::OK,
                     json!({
@@ -1764,9 +2216,10 @@ async fn api_governance_ontology_graph(
     let auth = extract_auth(&headers);
     let outcome = state.upstream.get_json("/ontology/graph", auth).await;
     if outcome.reachable && outcome.status == 200 {
-        if let Some(ref payload) = outcome.payload {
-            if !state.db.is_configured() || ontology_graph_payload_has_nodes(payload) {
-                return measured_envelope("/ontology/graph", payload.clone(), contract);
+        if let Some(mut payload) = outcome.payload.clone() {
+            if !state.db.is_configured() || ontology_graph_payload_has_nodes(&payload) {
+                normalize_ontology_graph_payload(&mut payload);
+                return measured_envelope("/ontology/graph", payload, contract);
             }
         }
     }
@@ -1798,9 +2251,28 @@ async fn api_governance_ontology_instances(
     let auth = extract_auth(&headers);
     let primary_out = state.upstream.get_json(&primary, auth).await;
     if primary_out.reachable && primary_out.status == 200 {
-        if let Some(ref payload) = primary_out.payload {
-            if !state.db.is_configured() || ontology_instances_payload_has_data(payload, has_filter) {
-                return measured_envelope(&primary, payload.clone(), contract);
+        if let Some(mut payload) = primary_out.payload.clone() {
+            if !state.db.is_configured() || ontology_instances_payload_has_data(&payload, has_filter) {
+                if state.db.is_configured()
+                    && (payload.get("link_count").is_none() || payload.get("object_type_count").is_none())
+                {
+                    let db_states = gov_repo::fetch_ontology_instances_states(&state.db).await;
+                    if is_repo_measured(&db_states) {
+                        if let Some(map) = payload.as_object_mut() {
+                            if !map.contains_key("link_count") {
+                                if let Some(v) = db_states.get("total_links").or_else(|| db_states.get("link_count")) {
+                                    map.insert("link_count".to_string(), v.clone());
+                                }
+                            }
+                            if !map.contains_key("object_type_count") {
+                                if let Some(v) = db_states.get("object_type_count") {
+                                    map.insert("object_type_count".to_string(), v.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                return measured_envelope(&primary, payload, contract);
             }
         }
     }
@@ -1879,9 +2351,22 @@ async fn api_governance_ontology_instances_explore(
     let auth = extract_auth(&headers);
     let primary_out = state.upstream.get_json(&primary, auth).await;
     if primary_out.reachable && primary_out.status == 200 {
-        if let Some(ref payload) = primary_out.payload {
-            if !state.db.is_configured() || ontology_explore_payload_has_data(payload) {
-                return measured_envelope(&primary, payload.clone(), contract);
+        if let Some(mut payload) = primary_out.payload.clone() {
+            if !state.db.is_configured() || ontology_explore_payload_has_data(&payload) {
+                normalize_ontology_explore_payload(&mut payload);
+                if state.db.is_configured()
+                    && payload
+                        .get("edges")
+                        .and_then(Value::as_array)
+                        .map_or(true, Vec::is_empty)
+                {
+                    let root = params.get("root").map(String::as_str);
+                    let depth = query_usize(&params, "depth");
+                    let lim = query_usize(&params, "limit");
+                    let db_payload = gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
+                    enrich_gov_payload_with_db(&mut payload, &db_payload);
+                }
+                return measured_envelope(&primary, payload, contract);
             }
         }
     }
@@ -2187,6 +2672,20 @@ async fn handle_governance_knowledge(
         "partial"
     };
 
+    let mut data_val = json!({
+        "cloud_knowledge": cloud_data,
+        "github_sources": github_data,
+        "provider_states": {
+            "github": if github_data.is_some() { "measured" } else { "not-measured" },
+            "gitlab": "not-connected",
+            "azure_devops": "not-connected"
+        }
+    });
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+        enrich_gov_payload_with_db(&mut data_val, &db_payload);
+    }
+
     json_no_store_response(json!({
         "source": "operator-service",
         "domain": "governance",
@@ -2197,15 +2696,7 @@ async fn handle_governance_knowledge(
         "auth_mode_supported": ["bearer", "local-session"],
         "no_store": true,
         "contract": contract,
-        "data": {
-            "cloud_knowledge": cloud_data,
-            "github_sources": github_data,
-            "provider_states": {
-                "github": if github_data.is_some() { "measured" } else { "not-measured" },
-                "gitlab": "not-connected",
-                "azure_devops": "not-connected"
-            }
-        }
+        "data": data_val
     }))
 }
 
@@ -2300,10 +2791,47 @@ async fn api_governance_frameworks(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
     let allowed = ["framework", "search", "q", "limit", "offset"];
     let path = build_upstream_path("/frameworks", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
+    if let Some(csa_key) = params
+        .get("framework")
+        .and_then(|f| gov_repo::is_csa_assessment_key(f))
+    {
+        let search = params
+            .get("search")
+            .or_else(|| params.get("q"))
+            .map(String::as_str);
+        let lim = query_usize(&params, "limit");
+        let off = query_usize(&params, "offset");
+        let payload = gov_repo::fetch_csa_assessment(&db, csa_key, search, lim, off).await;
+        let contract = json!({
+            "panel": "rules",
+            "assessment": csa_key,
+            "is_csa_assessment": true,
+            "not_measured_never_zero": true,
+            "execution_authority": false
+        });
+        if state.db.is_configured() {
+            return postgres_measured_envelope("/api/v4/governance/frameworks", payload, contract);
+        }
+        return json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "official-catalog-offline",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/frameworks",
+                "measurement_state": "not-measured",
+                "measurement_status": "not-measured",
+                "contract": contract,
+                "data": payload
+            }),
+        );
+    }
     proxy_governance_get_or_db(
         &state,
         &headers,
@@ -2311,7 +2839,7 @@ async fn api_governance_frameworks(
         "/api/v4/governance/frameworks",
         json!({
             "panel": "rules",
-            "frameworks": ["mcsb", "caf", "wara", "waf", "msrc"],
+            "frameworks": ["mcsb", "caf", "wara", "waf", "msrc", "casa", "alz-review", "golive", "mission-critical", "waf-maturity", "finops", "devops"],
             "real_postgres_projections": true,
             "not_measured_never_zero": true
         }),
@@ -2327,6 +2855,114 @@ async fn api_governance_frameworks(
         },
     )
     .await
+}
+
+async fn api_governance_assessment_interviews_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    let responses = gov_repo::load_assessment_interviews(&state.db).await;
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "source": if state.db.is_configured() { "postgres-direct" } else { "offline" },
+            "domain": "governance",
+            "endpoint": "/api/v4/governance/assessments/interviews",
+            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
+            "execution_authority": false,
+            "data": {
+                "response_count": responses.len(),
+                "responses": responses
+            }
+        }),
+    )
+}
+
+async fn api_governance_assessment_interviews_save(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({ "error": msg }));
+    }
+    if let Err(msg) = validate_same_origin_mutation(&headers) {
+        return json_no_store_status(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "persisted": false,
+                "error": governance_error_payload("cross_origin_forbidden", msg)
+            }),
+        );
+    }
+    let assessment_key = body
+        .get("assessment_key")
+        .or_else(|| body.get("framework"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let control_id = body
+        .get("control_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let selected_choices: Vec<String> = body
+        .get("selected_choices")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let note = body.get("note").and_then(Value::as_str).unwrap_or("");
+    let evidence_ref = body
+        .get("evidence_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let responder = sanitize_interview_responder(&headers, body.get("responder").and_then(Value::as_str));
+    let idem = mutation_idempotency_key(&headers, &format!("csa-iv-{assessment_key}-{control_id}"));
+    match gov_repo::save_assessment_interview(
+        &state.db,
+        assessment_key,
+        control_id,
+        &selected_choices,
+        note,
+        evidence_ref,
+        &responder,
+        &idem,
+    )
+    .await
+    {
+        Ok(val) => json_no_store_status(
+            StatusCode::OK,
+            json!({
+                "source": "postgres-direct",
+                "domain": "governance",
+                "endpoint": "/api/v4/governance/assessments/interviews",
+                "measurement_state": "measured",
+                "execution_authority": false,
+                "persisted": true,
+                "data": val
+            }),
+        ),
+        Err((code, err_val)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST);
+            json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v4/governance/assessments/interviews",
+                    "persisted": false,
+                    "error": err_val
+                }),
+            )
+        }
+    }
 }
 
 async fn api_governance_security_posture(
@@ -2547,6 +3183,94 @@ mod tests {
             &["search", "origin", "limit"],
         );
         assert_eq!(blocked, "/rules?limit=50");
+
+        let ontology_root = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=scope-ddcc51d93c16973d%2Fresource-group%2Frg-fdai-dev-wus3&depth=1&limit=150"),
+            &["root", "depth", "limit"],
+        );
+        assert_eq!(
+            ontology_root,
+            "/ontology/instances/explore?root=scope-ddcc51d93c16973d%2Fresource-group%2Frg-fdai-dev-wus3&depth=1&limit=150"
+        );
+
+        let traversal_blocked = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=..%2Fetc%2Fpasswd&origin=foo%2Fbar&depth=1"),
+            &["root", "origin", "depth"],
+        );
+        assert_eq!(traversal_blocked, "/ontology/instances/explore?depth=1");
+
+        // RT-GOV-03: mixed & double-encoded traversal MUST be blocked even on resource-ID keys.
+        let mixed_blocked = build_upstream_path(
+            "/ontology/instances/explore",
+            Some("root=%2e.%2fetc&resource_id=.%2e%2fetc&target=%252e%252e%252fetc&depth=1"),
+            &["root", "resource_id", "target", "depth"],
+        );
+        assert_eq!(mixed_blocked, "/ontology/instances/explore?depth=1");
+    }
+
+    #[tokio::test]
+    async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() -> Result<(), String> {
+        // RT-GOV-08: None vs Some("") MUST produce distinct cache keys.
+        assert_ne!(
+            rules_cache_key("/rules", None),
+            rules_cache_key("/rules", Some(""))
+        );
+        // RT-GOV-11: responder sanitizer strips control chars.
+        let empty_headers = HeaderMap::new();
+        assert_eq!(
+            sanitize_interview_responder(&empty_headers, Some("ops\r\nadmin")),
+            "opsadmin"
+        );
+
+        let app = build_router(offline_state());
+
+        // RT-GOV-01: cross-site Origin MUST be blocked with 403 FORBIDDEN on interviews & activation.
+        let csrf_iv_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/assessments/interviews")
+            .header("content-type", "application/json")
+            .header("origin", "https://evil.example")
+            .body(Body::from(r#"{"assessment_key":"casa","control_id":"CASA-01","note":"x"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(csrf_iv_resp) = app.clone().oneshot(csrf_iv_req).await;
+        assert_eq!(csrf_iv_resp.status(), StatusCode::FORBIDDEN);
+
+        let csrf_act_req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v4/governance/rules/RULE-COST-011/activation")
+            .header("content-type", "application/json")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::from(r#"{"enabled":false,"severity":"medium"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(csrf_act_resp) = app.clone().oneshot(csrf_act_req).await;
+        assert_eq!(csrf_act_resp.status(), StatusCode::FORBIDDEN);
+
+        // RT-GOV-06: spoofed/unknown control_id MUST be rejected with 400 BAD_REQUEST.
+        let bad_cid_req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/governance/assessments/interviews")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:5290")
+            .body(Body::from(r#"{"assessment_key":"casa","control_id":"SPOOFED-BLOAT-9999","note":"x"}"#))
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(bad_cid_resp) = app.clone().oneshot(bad_cid_req).await;
+        assert_eq!(bad_cid_resp.status(), StatusCode::BAD_REQUEST);
+
+        // RT-GOV-10: offline official assessment MUST NOT claim postgres-direct / measured.
+        let offline_fw_req = Request::builder()
+            .uri("/api/v4/governance/frameworks?framework=casa")
+            .body(Body::empty())
+            .map_err(|e| format!("req build error: {e}"))?;
+        let Ok(offline_fw_resp) = app.oneshot(offline_fw_req).await;
+        assert_eq!(offline_fw_resp.status(), StatusCode::OK);
+        let offline_fw_body = read_body_string(offline_fw_resp).await?;
+        let offline_fw_json: Value = serde_json::from_str(&offline_fw_body)
+            .map_err(|e| format!("json parse error: {e}"))?;
+        assert_eq!(offline_fw_json["source"], "official-catalog-offline");
+        assert_eq!(offline_fw_json["measurement_state"], "not-measured");
+        Ok(())
     }
 
     #[tokio::test]
@@ -3396,7 +4120,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let html = read_body_string(resp).await?;
 
-        assert!(html.contains("<title>FDAI 운영 콘솔 — 거버넌스</title>"));
+        assert!(html.contains("<title>FDAI 운영 콘솔 · 거버넌스</title>"));
         assert!(!html.contains("href=\"#\""));
         assert!(!html.contains("Shared Design System"));
         assert!(!html.contains("소속 리소스 그룹"));

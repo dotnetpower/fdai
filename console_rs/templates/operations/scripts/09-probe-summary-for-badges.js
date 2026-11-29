@@ -82,9 +82,12 @@
     function syncOpsFilterControls(panelId) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel) return;
+      const filters = opsQueryFilters.get(panelId) || {};
+      const activeExtraCount = ["severity", "status", "scope"].filter((k) => Boolean((filters[k] || "").trim())).length;
+      const isInboxWorkbench = panelId === "incidents" || panelId === "hil-queue";
       let bar = panel.querySelector("[data-ops-query-filters]");
       if (!bar) {
-        bar = domEl("div", { className: "ops-inline-bar", style: "flex-wrap:wrap;font-size:12px",
+        bar = domEl("div", { className: isInboxWorkbench ? "cs-inbox-filter-body" : "ops-inline-bar", style: isInboxWorkbench ? "font-size:12px" : "flex-wrap:wrap;font-size:12px",
           attrs: { "data-ops-query-filters": "", role: "group", "aria-label": "목록 URL 필터" } });
         const nativeSearchId = { incidents: "incSearchInput", "hil-queue": "hilSearchInput",
           "code-security": "csSearchInput", "vulnerability-risk": "vrSearchInput" }[panelId];
@@ -96,7 +99,7 @@
           input.setAttribute("data-ops-query-key", key);
           input.addEventListener("input", () => writeOpsQueryFilters(panelId, { [key]: input.value.trim() }));
           if (!(key === "q" && nativeSearchId)) {
-            bar.appendChild(domEl("label", { style: "flex:1 1 120px;min-width:0" }, document.createTextNode(label), input));
+            bar.appendChild(domEl("label", { style: "flex:1 1 120px;min-width:0;display:grid;gap:3px;color:var(--cs-text-soft)" }, document.createTextNode(label), input));
           }
         }
         bar.appendChild(domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: "URL 필터 초기화",
@@ -107,9 +110,42 @@
         if (resetId) document.getElementById(resetId)?.addEventListener("click", () => writeOpsQueryFilters(panelId, { severity: "", status: "", scope: "", q: "" }));
         bar.appendChild(domEl("span", { attrs: { "data-ops-filter-notice": "", role: "status" } }));
         const host = panel.querySelector(".wb-list-head") || panel;
-        host.prepend(bar);
+        if (isInboxWorkbench) {
+          bar.hidden = activeExtraCount === 0;
+          const toggleLabel = domEl("span", { attrs: { "data-ops-filter-fold-label": "" }, text: activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)" });
+          const toggleChevron = domEl("span", { attrs: { "data-ops-filter-fold-caret": "", "aria-hidden": "true" }, text: activeExtraCount > 0 ? "▴" : "▾" });
+          const toggleBtn = domEl("button", {
+            type: "button",
+            className: "cs-inbox-filter-toggle",
+            attrs: { "aria-expanded": String(activeExtraCount > 0), "data-ops-filter-fold-btn": "", "data-no-float-open": "true" },
+            on: {
+              click: () => {
+                bar.hidden = !bar.hidden;
+                const open = !bar.hidden;
+                toggleBtn.setAttribute("aria-expanded", String(open));
+                toggleChevron.textContent = open ? "▴" : "▾";
+              },
+            },
+          }, toggleLabel, toggleChevron);
+          const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
+          host.appendChild(foldWrap);
+        } else {
+          host.prepend(bar);
+        }
       }
-      const filters = opsQueryFilters.get(panelId) || {};
+      if (isInboxWorkbench) {
+        const foldLabel = panel.querySelector("[data-ops-filter-fold-label]");
+        const foldBtn = panel.querySelector("[data-ops-filter-fold-btn]");
+        const foldCaret = panel.querySelector("[data-ops-filter-fold-caret]");
+        if (foldLabel) {
+          foldLabel.textContent = activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)";
+        }
+        if (activeExtraCount > 0 && bar.hidden) {
+          bar.hidden = false;
+          if (foldBtn) foldBtn.setAttribute("aria-expanded", "true");
+          if (foldCaret) foldCaret.textContent = "▴";
+        }
+      }
       panel.querySelectorAll("[data-ops-query-key]").forEach((input) => {
         input.value = filters[input.getAttribute("data-ops-query-key")] || "";
       });
@@ -760,6 +796,10 @@
           const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
           const nowMs = payload.server_now_utc ? Date.parse(payload.server_now_utc) : Date.now();
           const curSlotMs = Math.floor((Number.isFinite(nowMs) ? nowMs : Date.now()) / stepMs) * stepMs;
+          const rtHead = Array.isArray(payload.realtime_resources) && payload.realtime_resources[0]
+            ? `${payload.realtime_resources[0].resource_id || ""}:${payload.realtime_resources[0].observed_at || ""}`
+            : "";
+          const recent5mSum = recent5m.reduce((acc, b) => acc + (Number(b?.total) || 0), 0);
           const frameSig = [
             payload.latest_audit_seq ?? "",
             payload.latest_event_at ?? "",
@@ -769,7 +809,9 @@
             incidentCountSig,
             c?.observed_resources ?? "",
             c?.realtime_resources ?? "",
+            rtHead,
             recent5m.length,
+            recent5mSum,
             srcHash,
           ].join("|");
           const hasDataDelta = frameSig !== lastLiveSseFrameSig;
@@ -777,6 +819,11 @@
 
           if (!hasDataDelta && !slotRolled) {
             tickLiveRelativeAges();
+            const syncNoticeEl = document.getElementById("liveTileSyncNotice");
+            const syncMono = syncNoticeEl?.querySelector(".ops-mono");
+            if (syncMono && /SSE/.test(syncMono.textContent || "")) {
+              syncMono.textContent = `SSE 연결 정상 (#${liveSseTickCount})`;
+            }
             return;
           }
           lastLiveSseFrameSig = frameSig;
@@ -1134,8 +1181,9 @@
         }
         const hilCountEl = document.getElementById("hilListCount");
         if (hilCountEl && activePanelId() === "hil-queue") {
-          const shown = filteredHil().length;
-          hilCountEl.textContent = `표시 ${shown} / 전체 ${payload.hil_pending.toLocaleString()}건 · PostgreSQL 실측`;
+          const shownRows = filteredHil();
+          const pendingShown = shownRows.filter((it) => it.pending && !hilDecisions[it.id]).length;
+          hilCountEl.textContent = `표시 ${shownRows.length}건 · 대기 ${pendingShown}건`;
         }
       }
 

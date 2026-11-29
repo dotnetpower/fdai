@@ -17,8 +17,8 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const MANDATORY_SEVERITIES_SQL: &str =
     "('critical', 'high', 'sev1', 'sev2', 'p0', 'p1', '긴급', '높음')";
@@ -1373,7 +1373,49 @@ fn rule_title_needs_korean_enrichment(title: &str, rule_id: &str) -> bool {
     !has_ko
 }
 
-pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
+#[derive(Clone, Default)]
+struct DbRuleMeta {
+    title_ko: String,
+    title_en: String,
+    description_ko: String,
+    resource_type: String,
+    category: String,
+    severity: String,
+    remediation_action: String,
+    remediation_template_ref: String,
+    check_ref: String,
+    evaluated_properties: String,
+    trigger_signals: String,
+    source_url: String,
+    params: Value,
+}
+
+struct RuleEnrichCacheEntry {
+    fetched_at: Instant,
+    meta: Option<DbRuleMeta>,
+}
+
+const RULE_ENRICH_CACHE_TTL_SECS: u64 = 60;
+const RULE_ENRICH_CACHE_MAX_ENTRIES: usize = 4096;
+
+static RULE_ENRICH_META_CACHE: OnceLock<RwLock<HashMap<String, RuleEnrichCacheEntry>>> =
+    OnceLock::new();
+
+fn rule_enrich_cache() -> &'static RwLock<HashMap<String, RuleEnrichCacheEntry>> {
+    RULE_ENRICH_META_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub fn invalidate_rule_enrichment_cache() {
+    if let Ok(mut guard) = rule_enrich_cache().write() {
+        guard.clear();
+    }
+}
+
+pub async fn enrich_upstream_rules_payload(
+    db: &DbHandle,
+    payload: &mut Value,
+    summary_only: bool,
+) {
     let Some(list_key) = (if payload.get("rules").and_then(Value::as_array).is_some() {
         Some("rules")
     } else if payload.get("items").and_then(Value::as_array).is_some() {
@@ -1405,57 +1447,60 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
         return;
     }
 
-    #[derive(Default)]
-    struct DbRuleMeta {
-        title_ko: String,
-        title_en: String,
-        description_ko: String,
-        resource_type: String,
-        category: String,
-        severity: String,
-        remediation_action: String,
-        remediation_template_ref: String,
-        check_ref: String,
-        evaluated_properties: String,
-        trigger_signals: String,
-        source_url: String,
-        params: Value,
-    }
-
     let mut db_meta: HashMap<String, DbRuleMeta> = HashMap::new();
     if db.is_configured() {
-        let mut unique_ids: Vec<String> = Vec::new();
-        for rid in &rule_ids {
-            if !unique_ids.iter().any(|x| x == rid) && unique_ids.len() < 200 {
-                unique_ids.push(rid.clone());
+        let now = Instant::now();
+        let mut missing_ids: Vec<String> = Vec::new();
+        {
+            if let Ok(guard) = rule_enrich_cache().read() {
+                for rid in &rule_ids {
+                    if db_meta.contains_key(rid) || missing_ids.iter().any(|x| x == rid) {
+                        continue;
+                    }
+                    if find_subscription_shield_rule(rid).is_some() {
+                        continue;
+                    }
+                    if let Some(entry) = guard.get(rid) {
+                        if now.duration_since(entry.fetched_at).as_secs() < RULE_ENRICH_CACHE_TTL_SECS {
+                            if let Some(m) = &entry.meta {
+                                db_meta.insert(rid.clone(), m.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    if missing_ids.len() < 200 {
+                        missing_ids.push(rid.clone());
+                    }
+                }
             }
         }
-        if !unique_ids.is_empty() {
-            let in_list = unique_ids
+        if !missing_ids.is_empty() {
+            let arr_elems = missing_ids
                 .iter()
                 .map(|id| pg_quote_literal(id))
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!(
                 "SELECT \
-                    COALESCE(d.val->>'id', d.val->>'rule_id', d.k), \
-                    COALESCE(d.val->'explanation'->'details'->>'title_ko', ''), \
-                    COALESCE(d.val->'explanation'->>'title', ''), \
-                    COALESCE(d.val->'explanation'->'details'->>'description_ko', ''), \
-                    COALESCE(NULLIF(d.val->>'resource_type', ''), d.val->'applies_to'->'resource_types'->>0, ''), \
-                    COALESCE(d.val->>'category', ''), \
-                    COALESCE(d.val->>'severity', ''), \
-                    COALESCE(NULLIF(d.val->'explanation'->'details'->>'remediation_action', ''), d.val->>'remediates', ''), \
-                    COALESCE(d.val->'remediation'->>'template_ref', ''), \
-                    COALESCE(d.val->'check_logic'->>'reference', ''), \
-                    COALESCE(d.val->'explanation'->'details'->>'evaluated_properties', ''), \
-                    COALESCE(d.val->'explanation'->'details'->>'trigger_signals', ''), \
-                    COALESCE(d.val->'provenance'->>'source_url', ''), \
-                    COALESCE(d.val->'parameters'::text, '{{}}') \
-                 FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) \
+                    req_k, \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'title_ko', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->>'title', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'description_ko', ''), \
+                    COALESCE(NULLIF((sk.value->'details'->req_k)->>'resource_type', ''), (sk.value->'details'->req_k)->'applies_to'->'resource_types'->>0, ''), \
+                    COALESCE((sk.value->'details'->req_k)->>'category', ''), \
+                    COALESCE((sk.value->'details'->req_k)->>'severity', ''), \
+                    COALESCE(NULLIF((sk.value->'details'->req_k)->'explanation'->'details'->>'remediation_action', ''), (sk.value->'details'->req_k)->>'remediates', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'remediation'->>'template_ref', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'check_logic'->>'reference', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'evaluated_properties', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'trigger_signals', ''), \
+                    COALESCE((sk.value->'details'->req_k)->'provenance'->>'source_url', ''), \
+                    COALESCE(((sk.value->'details'->req_k)->'parameters')::text, '{{}}') \
+                 FROM state_kv sk, unnest(ARRAY[{arr_elems}]) AS req_k \
                  WHERE sk.key = 'operator-projection:governance:rules' \
-                   AND (d.k IN ({in_list}) OR COALESCE(d.val->>'id', d.val->>'rule_id', '') IN ({in_list}))"
+                   AND (sk.value->'details' ? req_k)"
             );
+            let mut fetched_map: HashMap<String, DbRuleMeta> = HashMap::new();
             if let Ok(q) = db.query_single_readonly(&sql).await {
                 for row in &q.rows {
                     let rid = cell_str(row, 0);
@@ -1464,7 +1509,7 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
                     }
                     let params: Value =
                         serde_json::from_str(&cell_str(row, 13)).unwrap_or_else(|_| json!({}));
-                    db_meta.insert(
+                    fetched_map.insert(
                         rid,
                         DbRuleMeta {
                             title_ko: cell_str(row, 1),
@@ -1482,6 +1527,25 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
                             params,
                         },
                     );
+                }
+                if let Ok(mut guard) = rule_enrich_cache().write() {
+                    if guard.len() > RULE_ENRICH_CACHE_MAX_ENTRIES {
+                        guard.clear();
+                    }
+                    let stamp = Instant::now();
+                    for rid in &missing_ids {
+                        let found = fetched_map.get(rid).cloned();
+                        if let Some(m) = &found {
+                            db_meta.insert(rid.clone(), m.clone());
+                        }
+                        guard.insert(
+                            rid.clone(),
+                            RuleEnrichCacheEntry {
+                                fetched_at: stamp,
+                                meta: found,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -1666,6 +1730,25 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
             String::new()
         };
 
+        if summary_only {
+            let short_summary = if !effective_desc_ko.is_empty() {
+                utf8_truncate(&effective_desc_ko, 180)
+            } else if !cur_summary.is_empty()
+                && cur_summary.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+            {
+                utf8_truncate(&cur_summary, 180)
+            } else {
+                format!(
+                    "{} 대상 {} 결정론 탐지 규칙입니다.",
+                    humanize_doc_resource_ko(&resource_type),
+                    category
+                )
+            };
+            obj.insert("summary".to_string(), Value::String(short_summary));
+            obj.insert("detail_loaded".to_string(), Value::Bool(false));
+            continue;
+        }
+
         let need_guidance = effective_desc_ko.is_empty()
             || obj.get("current_state_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
             || obj.get("recommended_config_ko").and_then(Value::as_str).unwrap_or("").trim().is_empty()
@@ -1736,6 +1819,101 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value) {
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_subscription_shield_rules_fast(
+    db: &DbHandle,
+    activation_state: Option<&str>,
+    search: Option<&str>,
+    severity_filter: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    summary_only: bool,
+    injected_shield_outcomes: Option<
+        &std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome>,
+    >,
+) -> Value {
+    let lim = clamp_limit(limit, 20, 200);
+    let off = offset.unwrap_or(0);
+    let sub_shield_all = load_subscription_security_operational_rules();
+    let sub_shield_total = sub_shield_all.len() as u64;
+    let locked_mandatory_count = sub_shield_all
+        .iter()
+        .filter(|r| r.locked_mandatory)
+        .count() as u64;
+
+    let search_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
+    let sev_low = clean_opt(severity_filter).map(|s| s.to_ascii_lowercase());
+    let locked_only = clean_opt(activation_state)
+        .is_some_and(|s| s.eq_ignore_ascii_case("locked_constitutional_floor"));
+
+    let matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
+        .iter()
+        .filter(|r| {
+            if locked_only && !r.locked_mandatory {
+                return false;
+            }
+            if let Some(sv) = &sev_low {
+                if !r.severity.eq_ignore_ascii_case(sv) {
+                    return false;
+                }
+            }
+            if let Some(q) = &search_low {
+                let hay = format!(
+                    "{} {} {} {} {} {}",
+                    r.id, r.signature_id, r.title_ko, r.title_en, r.family, r.resource_type
+                )
+                .to_ascii_lowercase();
+                if !hay.contains(q.as_str()) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let fallback_outcomes;
+    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
+        m
+    } else {
+        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
+        &fallback_outcomes
+    };
+
+    let filtered_total = matched.len() as u64;
+    let rules: Vec<Value> = matched
+        .iter()
+        .skip(off)
+        .take(lim)
+        .map(|r| {
+            render_subscription_shield_rule_json(
+                r,
+                summary_only,
+                shield_outcomes.get(&r.signature_id),
+            )
+        })
+        .collect();
+    let has_more = ((off + rules.len()) as u64) < filtered_total;
+
+    json!({
+        "measurement_status": "measured",
+        "source": "subscription-security-catalog",
+        "total": filtered_total,
+        "filtered_total": filtered_total,
+        "offset": off,
+        "limit": lim,
+        "has_more": has_more,
+        "rules": rules,
+        "summary": {
+            "total": filtered_total,
+            "mandatory_count": filtered_total,
+            "enabled_count": filtered_total,
+            "disabled_count": 0,
+            "subscription_shield_total": sub_shield_total,
+            "locked_mandatory_count": locked_mandatory_count
+        }
+    })
 }
 
 pub(crate) fn humanize_governance_doc_title_ko(raw_title: &str, rule_id: &str, resource_type: &str) -> String {
@@ -5635,6 +5813,497 @@ fn framework_domain_label_ko(raw: &str) -> String {
     }
 }
 
+const EMBEDDED_CSA_CASA_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/casa.json");
+const EMBEDDED_CSA_ALZ_REVIEW_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/alz-review.json");
+const EMBEDDED_CSA_GOLIVE_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/golive.json");
+const EMBEDDED_CSA_MISSION_CRITICAL_JSON: &str = include_str!(
+    "../../../rule-catalog/framework-assessments/csa-assessments/mission-critical.json"
+);
+const EMBEDDED_CSA_WAF_MATURITY_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/waf-maturity.json");
+const EMBEDDED_CSA_FINOPS_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/finops.json");
+const EMBEDDED_CSA_DEVOPS_JSON: &str =
+    include_str!("../../../rule-catalog/framework-assessments/csa-assessments/devops.json");
+
+const ASSESSMENT_INTERVIEWS_KV_KEY: &str = "operator-state:governance:assessment-interviews";
+
+static CSA_ASSESSMENT_CATALOGS: OnceLock<HashMap<&'static str, Value>> = OnceLock::new();
+
+fn csa_assessment_catalogs() -> &'static HashMap<&'static str, Value> {
+    CSA_ASSESSMENT_CATALOGS.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (key, raw) in [
+            ("casa", EMBEDDED_CSA_CASA_JSON),
+            ("alz-review", EMBEDDED_CSA_ALZ_REVIEW_JSON),
+            ("golive", EMBEDDED_CSA_GOLIVE_JSON),
+            ("mission-critical", EMBEDDED_CSA_MISSION_CRITICAL_JSON),
+            ("waf-maturity", EMBEDDED_CSA_WAF_MATURITY_JSON),
+            ("finops", EMBEDDED_CSA_FINOPS_JSON),
+            ("devops", EMBEDDED_CSA_DEVOPS_JSON),
+        ] {
+            if let Ok(val) = serde_json::from_str::<Value>(raw) {
+                map.insert(key, val);
+            }
+        }
+        map
+    })
+}
+
+pub fn is_csa_assessment_key(raw: &str) -> Option<&'static str> {
+    let norm = raw.trim().to_ascii_lowercase();
+    let stripped = norm.strip_prefix("fw-").unwrap_or(&norm);
+    match stripped {
+        "casa" | "azure-casa" => Some("casa"),
+        "alz-review" | "alz" | "azure-alz-review" => Some("alz-review"),
+        "golive" | "go-live" | "azure-waf-golive" => Some("golive"),
+        "mission-critical" | "mission_critical" | "mc" => Some("mission-critical"),
+        "waf-maturity" | "waf_maturity" | "maturity" => Some("waf-maturity"),
+        "finops" | "finops-review" => Some("finops"),
+        "devops" | "devops-capability" => Some("devops"),
+        _ => None,
+    }
+}
+
+pub fn csa_assessment_counts() -> Map<String, Value> {
+    let cats = csa_assessment_catalogs();
+    let mut out = Map::new();
+    for (k, json_key) in [
+        ("casa", "casa"),
+        ("alz-review", "alz_review"),
+        ("golive", "golive"),
+        ("mission-critical", "mission_critical"),
+        ("waf-maturity", "waf_maturity"),
+        ("finops", "finops"),
+        ("devops", "devops"),
+    ] {
+        let cnt = cats
+            .get(k)
+            .and_then(|d| d.get("question_count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        out.insert(json_key.to_string(), Value::from(cnt));
+    }
+    out
+}
+
+pub async fn load_assessment_interviews(db: &DbHandle) -> Map<String, Value> {
+    if !db.is_configured() {
+        return Map::new();
+    }
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(ASSESSMENT_INTERVIEWS_KV_KEY)
+    );
+    let Ok(qr) = db.query_single_readonly(&sql).await else {
+        return Map::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .map(|row| cell_str(row, 0))
+        .filter(|s| !s.is_empty())
+    else {
+        return Map::new();
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("responses").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+static ASSESSMENT_INTERVIEWS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn assessment_interviews_write_lock() -> &'static tokio::sync::Mutex<()> {
+    ASSESSMENT_INTERVIEWS_WRITE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn is_valid_assessment_control_id(cid: &str) -> bool {
+    !cid.is_empty()
+        && cid.len() <= 64
+        && cid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+}
+
+fn catalog_contains_control_id(canon_key: &str, cid_norm: &str) -> bool {
+    csa_assessment_catalogs()
+        .get(canon_key)
+        .and_then(|doc| doc.get("controls"))
+        .and_then(Value::as_array)
+        .is_some_and(|ctrls| {
+            ctrls.iter().any(|c| {
+                c.get("control_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.trim().eq_ignore_ascii_case(cid_norm))
+            })
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn save_assessment_interview(
+    db: &DbHandle,
+    assessment_key: &str,
+    control_id: &str,
+    selected_choices: &[String],
+    note: &str,
+    evidence_ref: &str,
+    responder: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let Some(canon_key) = is_csa_assessment_key(assessment_key) else {
+        return Err((
+            400,
+            json!({ "code": "invalid_assessment", "message": "지원하지 않는 평가 프레임워크입니다." }),
+        ));
+    };
+    let cid = control_id.trim();
+    if !is_valid_assessment_control_id(cid) {
+        return Err((
+            400,
+            json!({ "code": "invalid_control_id", "message": "유효한 문항 코드 형식이 필요합니다." }),
+        ));
+    }
+    let cid_norm = cid.to_ascii_uppercase();
+    if !catalog_contains_control_id(canon_key, &cid_norm) {
+        return Err((
+            400,
+            json!({ "code": "unknown_control_id", "message": "선택한 공식 평가 카탈로그에 존재하지 않는 문항 코드입니다." }),
+        ));
+    }
+    if !db.is_configured() {
+        return Err((
+            503,
+            json!({ "code": "postgres_unconfigured", "message": "PostgreSQL 원장이 구성되지 않았습니다." }),
+        ));
+    }
+    if !db.mutations_allowed() {
+        return Err((
+            403,
+            json!({ "code": "db_writes_disabled", "message": "읽기 전용 모드에서는 인터뷰 응답을 저장할 수 없습니다." }),
+        ));
+    }
+    let _write_guard = assessment_interviews_write_lock().lock().await;
+    let mut responses = load_assessment_interviews(db).await;
+    let now_iso = format_utc_now_iso();
+    let clean_choices: Vec<String> = selected_choices
+        .iter()
+        .map(|s| utf8_truncate(s.trim(), 96))
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .take(24)
+        .collect();
+    let entry_key = format!("{canon_key}:{cid_norm}");
+    let record = json!({
+        "assessment_key": canon_key,
+        "control_id": cid_norm,
+        "selected_choices": clean_choices,
+        "note": utf8_truncate(note.trim(), 1200),
+        "evidence_ref": utf8_truncate(evidence_ref.trim(), 300),
+        "responder": utf8_truncate(responder.trim(), 96),
+        "source": "operator-interview",
+        "execution_authority": false,
+        "updated_at": now_iso
+    });
+    responses.insert(entry_key.clone(), record.clone());
+    let total_count = responses.len();
+    let doc = json!({
+        "schema_version": "1.0.0",
+        "updated_at": now_iso,
+        "response_count": total_count,
+        "responses": responses
+    });
+    db.execute_audited_kv_mutation(
+        ASSESSMENT_INTERVIEWS_KV_KEY,
+        &doc.to_string(),
+        responder,
+        "governance.assessment.interview.save",
+        idempotency_key,
+    )
+    .await
+    .map_err(|_err| {
+        (
+            500,
+            json!({ "code": "interview_persist_failed", "message": "인터뷰 응답을 원장에 저장하는 중 오류가 발생했습니다. 잠시 후 다시 시도하세요." }),
+        )
+    })?;
+    Ok(json!({
+        "persisted": true,
+        "entry_key": entry_key,
+        "actor": utf8_truncate(responder.trim(), 96),
+        "response": record,
+        "total_responses": total_count,
+        "total_response_count": total_count
+    }))
+}
+
+fn format_utc_now_iso() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix:{secs}")
+}
+
+pub async fn fetch_csa_assessment(
+    db: &DbHandle,
+    fw_key: &str,
+    search: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Value {
+    let Some(canon_key) = is_csa_assessment_key(fw_key) else {
+        return json!({
+            "measurement_status": "not-measured",
+            "reason": "unsupported_csa_assessment"
+        });
+    };
+    let Some(cat_doc) = csa_assessment_catalogs().get(canon_key) else {
+        return json!({
+            "measurement_status": "not-measured",
+            "reason": "csa_catalog_unavailable"
+        });
+    };
+
+    let lim = clamp_limit(limit, 120, 500);
+    let off = offset.unwrap_or(0).min(10_000);
+    let q_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
+
+    let (interviews, observed_types, baseline_outcomes, shield_outcomes) = if db.is_configured() {
+        let obs_sql = "SELECT DISTINCT lower(COALESCE(NULLIF(resource_type,''), object_type, '')) FROM ontology_resource LIMIT 400";
+        let (iv, obs_res, bo, so) = tokio::join!(
+            load_assessment_interviews(db),
+            db.query_single_readonly(obs_sql),
+            load_baseline_outcomes(db),
+            load_subscription_shield_live_outcomes(db),
+        );
+        let types: HashSet<String> = obs_res
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .map(|row| cell_str(row, 0).trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        (iv, types, bo, so)
+    } else {
+        (Map::new(), HashSet::new(), HashMap::new(), HashMap::new())
+    };
+
+    let raw_controls = cat_doc
+        .get("controls")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut automated_cnt = 0usize;
+    let mut semi_cnt = 0usize;
+    let mut manual_cnt = 0usize;
+    let mut interviewed_cnt = 0usize;
+    let mut auto_verified_cnt = 0usize;
+    let mut interview_req_cnt = 0usize;
+    let mut in_scope_cnt = 0usize;
+    let mut not_in_scope_cnt = 0usize;
+
+    let mut enriched = Vec::with_capacity(raw_controls.len());
+    for ctrl in &raw_controls {
+        let control_id = ctrl.get("control_id").and_then(Value::as_str).unwrap_or("");
+        let code = ctrl.get("code").and_then(Value::as_str).unwrap_or(control_id);
+        let title_en = ctrl.get("title").and_then(Value::as_str).unwrap_or("");
+        let title_ko = ctrl.get("title_ko").and_then(Value::as_str).unwrap_or(title_en);
+        let area_en = ctrl.get("area").and_then(Value::as_str).unwrap_or("General");
+        let area_ko = ctrl.get("area_ko").and_then(Value::as_str).unwrap_or(area_en);
+        let tier = ctrl
+            .get("automation_tier")
+            .and_then(Value::as_str)
+            .unwrap_or("manual_evidence");
+        let severity = ctrl.get("severity").and_then(Value::as_str).unwrap_or("medium");
+        let owner_slot = ctrl
+            .get("owner_slot")
+            .and_then(Value::as_str)
+            .unwrap_or("governance-owner");
+        let cadence_days = ctrl.get("cadence_days").and_then(Value::as_u64).unwrap_or(90);
+        let q_type = ctrl
+            .get("question_type")
+            .and_then(Value::as_str)
+            .unwrap_or("multiSelect");
+        let source_url = ctrl.get("source_url").and_then(Value::as_str).unwrap_or("");
+        let interview_guide_ko = ctrl
+            .get("interview_guide_ko")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let azure_service = ctrl.get("azure_service").and_then(Value::as_str).unwrap_or("");
+        let choices = ctrl.get("choices").cloned().unwrap_or_else(|| json!([]));
+        let crosswalk: Vec<String> = ctrl
+            .get("crosswalk")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        match tier {
+            "automated" => automated_cnt += 1,
+            "semi_automated" => semi_cnt += 1,
+            _ => manual_cnt += 1,
+        }
+
+        // Go-Live service scoping against live ontology_resource
+        let svc_types: Vec<String> = ctrl
+            .get("azure_service_types")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let in_scope: Option<bool> = if !svc_types.is_empty() && !observed_types.is_empty() {
+            let matched = svc_types.iter().any(|st| {
+                observed_types
+                    .iter()
+                    .any(|ot| ot == st || ot.contains(st.as_str()) || st.contains(ot.as_str()))
+            });
+            Some(matched)
+        } else {
+            None
+        };
+        if in_scope == Some(false) {
+            not_in_scope_cnt += 1;
+        } else {
+            in_scope_cnt += 1;
+        }
+
+        // Aggregate live auto-prefill outcomes from crosswalked shield/baseline rules
+        let mut auto_violated = 0i64;
+        let mut auto_compliant = 0i64;
+        let mut auto_evaluated = false;
+        for cw in &crosswalk {
+            if let Some(o) = baseline_outcomes.get(cw) {
+                auto_evaluated = true;
+                auto_violated += o.violated;
+                auto_compliant += o.compliant;
+            }
+            if let Some(sr) = find_subscription_shield_rule(cw) {
+                if let Some(so) = shield_outcomes.get(&sr.signature_id) {
+                    if so.evaluated {
+                        auto_evaluated = true;
+                        auto_violated += i64::try_from(so.violated).unwrap_or(0);
+                        auto_compliant += i64::try_from(so.compliant).unwrap_or(0);
+                    }
+                }
+            }
+        }
+
+        let iv_key = format!("{canon_key}:{control_id}");
+        let interview = interviews.get(&iv_key).cloned();
+
+        let (assessment_state, satisfaction) = if in_scope == Some(false) {
+            ("not_in_scope", "not_applicable")
+        } else if interview.is_some() {
+            interviewed_cnt += 1;
+            ("operator_interviewed", "satisfied")
+        } else if auto_evaluated && auto_violated > 0 {
+            auto_verified_cnt += 1;
+            ("auto_violated", "violated")
+        } else if auto_evaluated && auto_compliant > 0 {
+            auto_verified_cnt += 1;
+            ("auto_compliant", "satisfied")
+        } else if tier == "manual_evidence" {
+            interview_req_cnt += 1;
+            ("interview_required", "unknown")
+        } else {
+            interview_req_cnt += 1;
+            ("awaiting_evidence", "unknown")
+        };
+
+        if let Some(q) = &q_low {
+            let hay = format!("{control_id} {code} {title_ko} {title_en} {area_ko} {area_en} {azure_service}")
+                .to_ascii_lowercase();
+            if !hay.contains(q.as_str()) {
+                continue;
+            }
+        }
+
+        enriched.push(json!({
+            "control_id": control_id,
+            "id": control_id,
+            "code": code,
+            "framework": canon_key,
+            "title": title_en,
+            "title_ko": title_ko,
+            "area": area_en,
+            "area_ko": area_ko,
+            "severity": severity,
+            "question_type": q_type,
+            "automation_tier": tier,
+            "assessment_state": assessment_state,
+            "satisfaction": satisfaction,
+            "owner_slot": owner_slot,
+            "cadence_days": cadence_days,
+            "azure_service": azure_service,
+            "in_scope": in_scope,
+            "rationale": title_en,
+            "rationale_ko": interview_guide_ko,
+            "source_url": source_url,
+            "crosswalk": crosswalk,
+            "rule_ids": crosswalk,
+            "choices": choices,
+            "interview": interview,
+            "auto_prefill": {
+                "evaluated": auto_evaluated,
+                "violated": auto_violated,
+                "compliant": auto_compliant
+            },
+            "enablement": { "mode": if tier == "automated" { "enforce" } else { "shadow" } }
+        }));
+    }
+
+    let filtered_total = enriched.len();
+    let page: Vec<Value> = enriched.into_iter().skip(off).take(lim).collect();
+    let mut counts = csa_assessment_counts();
+    counts.insert("total_csa".to_string(), Value::from(raw_controls.len()));
+
+    json!({
+        "measurement_status": "measured",
+        "source": if db.is_configured() { "postgres-direct+official-catalog" } else { "official-catalog" },
+        "framework": canon_key,
+        "active_framework": canon_key,
+        "is_csa_assessment": true,
+        "title_ko": cat_doc.get("title_ko").cloned().unwrap_or_else(|| json!(canon_key)),
+        "title_en": cat_doc.get("title_en").cloned().unwrap_or_else(|| json!(canon_key)),
+        "description_ko": cat_doc.get("description_ko").cloned().unwrap_or_else(|| json!("")),
+        "duration_label": cat_doc.get("duration_label").cloned().unwrap_or_else(|| json!("")),
+        "framework_version": cat_doc.get("source_version").cloned().unwrap_or_else(|| json!("")),
+        "source_digest": cat_doc.get("source_digest").cloned().unwrap_or_else(|| json!("")),
+        "evaluation_source": "official-ms-assessments+live-prefill",
+        "counts": counts,
+        "csa_summary": {
+            "total": raw_controls.len(),
+            "filtered_total": filtered_total,
+            "automated": automated_cnt,
+            "semi_automated": semi_cnt,
+            "manual_evidence": manual_cnt,
+            "interviewed": interviewed_cnt,
+            "auto_verified": auto_verified_cnt,
+            "interview_required": interview_req_cnt,
+            "in_scope_count": in_scope_cnt,
+            "not_in_scope_count": not_in_scope_cnt,
+            "observed_ontology_types": observed_types.len()
+        },
+        "total_frameworks_controls": raw_controls.len(),
+        "controls": page
+    })
+}
+
 pub async fn fetch_frameworks(
     db: &DbHandle,
     framework: Option<&str>,
@@ -6007,7 +6676,14 @@ pub async fn fetch_frameworks(
             "caf": caf_cnt,
             "wara": wara_cnt,
             "waf": waf_cnt,
-            "msrc": msrc_cnt
+            "msrc": msrc_cnt,
+            "casa": csa_assessment_counts().get("casa").and_then(Value::as_u64).unwrap_or(25),
+            "alz_review": csa_assessment_counts().get("alz_review").and_then(Value::as_u64).unwrap_or(38),
+            "golive": csa_assessment_counts().get("golive").and_then(Value::as_u64).unwrap_or(70),
+            "mission_critical": csa_assessment_counts().get("mission_critical").and_then(Value::as_u64).unwrap_or(43),
+            "waf_maturity": csa_assessment_counts().get("waf_maturity").and_then(Value::as_u64).unwrap_or(26),
+            "finops": csa_assessment_counts().get("finops").and_then(Value::as_u64).unwrap_or(27),
+            "devops": csa_assessment_counts().get("devops").and_then(Value::as_u64).unwrap_or(65)
         },
         "msrc_summary": {
             "total_cves": msrc_catalog.cves.len(),
@@ -6095,8 +6771,8 @@ fn active_rule_guidance_ko(
         )),
         "llm-endpoint.t2-proposer-unavailable" => Some((
             "구성된 모든 T2 추론 제안자 모델 엔드포인트에서 최종 호출 실패(`t2_proposer_unavailable`)가 관측됩니다.",
-            "인간 승인(HIL) 검토를 거쳐 `ops.switch-t2-proposer-route` 조치로 검증된 대체 모델 경로로 안전하게 전환합니다.",
-            "T2 프론티어 모델 경로가 모두 실패했을 때 임의 동작 대신 인간 개입(HIL) 검토 및 경로 전환 절차로 안전하게 폴백합니다.",
+            "인간 승인 검토를 거쳐 `ops.switch-t2-proposer-route` 조치로 검증된 대체 모델 경로로 안전하게 전환합니다.",
+            "T2 프론티어 모델 경로가 모두 실패했을 때 임의 동작 대신 인간 개입 검토 및 경로 전환 절차로 안전하게 폴백합니다.",
             "`llm-endpoint` 상태 프로브 복구와 T2 교차 검증 가용성을 확인한 뒤 추론 경로를 재개합니다.",
         )),
         "managed-identity.role-assignment.no-privileged-subscription-scope" => Some((
@@ -6210,7 +6886,7 @@ fn active_rule_guidance_ko(
         "ops.change-summary" => Some((
             "운영자 또는 예약 작업이 `request_kind == 'change-summary'` 마커가 포함된 리소스 그룹 이벤트를 발행합니다.",
             "`ops.publish-change-summary` ActionType을 실행하여 감사 로그 기반 변경 요약 보고서를 생성·게시합니다.",
-            "운영자 요청이나 예약 주기에 따라 감사 원장 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
+            "운영자 요청이나 예약 주기에 따라 운영 이력 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
             "생성된 `ChangeSummary` 산출물과 대상 리소스 그룹의 Saga 감사 증적을 확인합니다.",
         )),
         "postgresql-server.diagnostic-settings-required" => Some((
@@ -6218,6 +6894,12 @@ fn active_rule_guidance_ko(
             "`remediate.enable-diagnostic-settings` 조치를 통해 PostgreSQL 진단 로그 전송 설정을 활성화합니다.",
             "데이터베이스 연결·쿼리·오류 로그를 중앙 수집하여 장애 분석과 보안 감사를 위한 가시성을 확보합니다.",
             "인벤토리에서 `property.postgresql-server.diagnostic_settings` 설정이 유효한지 검증합니다.",
+        )),
+        "postgresql-server.direct-query-tool-access" => Some((
+            "허용된 서비스 계정이 아닌 사용자가 psql, DBeaver, DataGrip, pgAdmin 등 쿼리 도구로 PostgreSQL에 직접 접속한 것이 감지되었습니다.",
+            "심각(Critical) 보안 경보를 즉시 발송하고 운영 이력에 기록합니다. 세션 차단이나 방화벽 제한은 승인 대기함(`/operations/hil-queue`)에서 담당자 승인 후에만 실행합니다.",
+            "비인가 직접 DB 조회·변경으로 인한 데이터 유출 및 장애 위험을 즉시 차단하고, 사전 승인된 긴급 점검(Break-glass)만 예외적으로 추적합니다.",
+            "Azure Log Analytics(`PostgreSQLLogs`) 및 `pg_stat_activity`에서 비허용 계정·출발지 IP·쿼리 도구 시그니처 3중 신호를 교차 검증합니다.",
         )),
         "postgresql-server.encryption-at-rest" => Some((
             "PostgreSQL 서버의 저장 데이터 암호화(`encryption_at_rest_enabled`)가 `false`로 관측됩니다.",
@@ -8332,9 +9014,9 @@ fn lineage_audit_action_label_ko(action: &str) -> &'static str {
         "control_loop.t1_evaluate" => "T1 정책·온톨로지 평가",
         "control_loop.compliant" => "정책 준수 판정",
         "control_loop.abstain" => "근거 부족 보류 (Abstain)",
-        "hil.requested" => "사람 승인(HIL) 요청",
-        "hil.approved" => "사람 승인 완료",
-        "hil.rejected" => "사람 승인 거절",
+        "hil.requested" => "담당자 승인 요청",
+        "hil.approved" => "담당자 승인 완료",
+        "hil.rejected" => "담당자 승인 거절",
         "hil.timeout" => "승인 대기 만료",
         "hil.request.dispatch_unavailable" => "승인 채널 미연결 보류",
         "risk_gate.unified" => "통합 위험 게이트 판정",
@@ -8343,12 +9025,12 @@ fn lineage_audit_action_label_ko(action: &str) -> &'static str {
         "observation-campaign.source-transition" => "관측 수집 원천 전환",
         "observer.deployment.refreshed" => "관측기 배포 상태 갱신",
         "runtime.operational-state-recorded" => "런타임 운영 상태 기록",
-        "audit.record" => "감사 원장 레코드 기록",
+        "audit.record" => "운영 이력 레코드 기록",
         "startup_readiness.audit_probe" => "기동 준비도 감사 점검",
         "handover.readiness.observed" => "에이전트 인수인계 점검",
         "governance.rule.activation.updated" => "운영 규칙 활성화 변경",
         "governance.rule.enforce_mandatory" => "필수 규칙 일괄 동기화",
-        _ => "감사 원장 이벤트",
+        _ => "운영 이력 이벤트",
     }
 }
 
@@ -8357,13 +9039,13 @@ fn lineage_audit_concept_group(action: &str) -> (&'static str, &'static str) {
     if a.starts_with("control_loop.") || a.starts_with("measurement.") {
         ("audit-control", "자율 제어 · 정책 판정")
     } else if a.starts_with("hil.") || a.starts_with("risk_gate.") {
-        ("audit-hil", "사람 승인(HIL) · 위험 게이트")
+        ("audit-hil", "담당자 승인 · 위험 게이트")
     } else if a.starts_with("rca.") || a.starts_with("semantic.") {
         ("audit-rca", "원인 분석(RCA) · 근거 갱신")
     } else if a.starts_with("observation-") || a.starts_with("observer.") || a.starts_with("runtime.") {
         ("audit-observe", "관측 · 런타임 상태 동기화")
     } else {
-        ("audit-ledger", "감사 원장 · 운영 준비도")
+        ("audit-ledger", "운영 이력 · 운영 준비도")
     }
 }
 
