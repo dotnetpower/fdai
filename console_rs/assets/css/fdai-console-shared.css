@@ -4,22 +4,32 @@
    transparent agent reply, custom SVG select chevron (38px right padding), WCAG AA/AAA contrast. */
 
 :root {
-  --cs-bg: #fafafa;
+  --cs-bg: #f4f5f7;
+  --cs-canvas-grad: linear-gradient(180deg, #f8f9fb 0%, #f4f5f7 100%);
   --cs-card: #ffffff;
-  --cs-shade: #f4f2f0;
-  --cs-hairline: #e4e7ec;
-  --cs-hairline-soft: #eef0f3;
+  --cs-shade: #f1f3f5;
+  --cs-hairline: #e3e6eb;
+  --cs-hairline-soft: #eceef2;
+  --cs-edge: rgba(17, 24, 39, 0.085);
+  --cs-hover-tint: rgba(17, 24, 39, 0.032);
+  --cs-spec: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --cs-card-lift: var(--cs-spec), 0 1px 1px rgba(16, 24, 40, 0.03), 0 2px 4px -1px rgba(16, 24, 40, 0.04), 0 10px 22px -14px rgba(16, 24, 40, 0.11);
+  --cs-ctl-shadow: 0 1px 1px rgba(16, 24, 40, 0.04);
   --cs-text: #111827;
   --cs-text-soft: #4b5563;
   --sig-live: #0f766e;
   --sig-live-text: #0f5f59;
+  --sig-live-soft: rgba(15, 118, 110, 0.11);
   --sig-auto: #5a9a92;
   --sig-sre: #c86d18;
   --sig-sre-text: #9a4f0a;
+  --sig-sre-soft: rgba(200, 109, 24, 0.12);
   --sig-sec: #a63446;
   --sig-sec-text: #882233;
+  --sig-sec-soft: rgba(166, 52, 70, 0.12);
   --sig-human: #4a2574;
   --sig-human-text: #4a2574;
+  --sig-human-soft: rgba(74, 37, 116, 0.11);
   --chat-trigger-active-fg: #ffffff;
   --cs-focus-ring: rgba(15, 118, 110, 0.22);
   --cs-radius: 4px;
@@ -42,22 +52,32 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --cs-bg: #111418;
-  --cs-card: #181c22;
-  --cs-shade: #232830;
-  --cs-hairline: #2d343f;
-  --cs-hairline-soft: #252b34;
+  --cs-bg: #0c1015;
+  --cs-canvas-grad: linear-gradient(180deg, #131922 0%, #0d1218 52%, #0b0f14 100%);
+  --cs-card: #171d26;
+  --cs-shade: #1f2732;
+  --cs-hairline: #283240;
+  --cs-hairline-soft: #202935;
+  --cs-edge: rgba(255, 255, 255, 0.075);
+  --cs-hover-tint: rgba(255, 255, 255, 0.042);
+  --cs-spec: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --cs-card-lift: var(--cs-spec), 0 1px 2px rgba(0, 0, 0, 0.32), 0 4px 10px -2px rgba(0, 0, 0, 0.26), 0 14px 28px -16px rgba(0, 0, 0, 0.48);
+  --cs-ctl-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   --cs-text: #f1f3f5;
   --cs-text-soft: #a1aab6;
   --sig-live: #2dd4bf;
   --sig-live-text: #5eead4;
+  --sig-live-soft: rgba(45, 212, 191, 0.16);
   --sig-auto: #6cb8ae;
   --sig-sre: #e69545;
   --sig-sre-text: #f4b272;
+  --sig-sre-soft: rgba(230, 149, 69, 0.16);
   --sig-sec: #d96275;
   --sig-sec-text: #f08e9d;
+  --sig-sec-soft: rgba(217, 98, 117, 0.17);
   --sig-human: #a78bfa;
   --sig-human-text: #cbbef9;
+  --sig-human-soft: rgba(167, 139, 250, 0.18);
   --chat-trigger-active-fg: #0b1617;
   --cs-focus-ring: rgba(45, 212, 191, 0.28);
   --cs-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
@@ -12408,4 +12428,224 @@ details.ed-rr-stepd[open] > .ed-rr-panel { animation: edFold 340ms var(--ed-out)
     flex-wrap: wrap;
     padding: 6px 10px;
   }
+}
+
+/* ============================================================================
+   Control Plane v3 Element-Level Refinement Layer (Stages 1–4)
+   Preserves existing 1-view dense layout, WebGL scatter chart, and crisp 4px/3px
+   near-square geometry while elevating surface depth, instrument KPI typography,
+   6px halo signal dots, hairline observation/Quick-Win ledgers, and quiet chrome.
+   Zero colored left/top accent bars; >= 12px floor preserved.
+   ============================================================================ */
+
+/* Stage 1 · Top-lit porcelain/obsidian canvas & specular crisp cards (4px/3px) */
+.main-canvas {
+  background: var(--cs-canvas-grad);
+}
+.surface-card,
+.kpi-grid,
+.adv-inline-disclosure,
+.panel-view[data-panel-id="dashboard"] #ovDashboardAuditDisclosure {
+  border-color: var(--cs-edge);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift);
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .surface-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cs-btn {
+  border-radius: var(--cs-radius-sm);
+  box-shadow: var(--cs-ctl-shadow);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.cs-btn:hover {
+  background: var(--cs-hover-tint);
+  border-color: var(--cs-hairline);
+}
+
+/* Stage 2 · KPI instrument typography & 6px halo signal dots (reduced box noise) */
+.kpi-card {
+  transition: background-color 140ms ease;
+}
+.kpi-card:hover {
+  background: var(--cs-hover-tint);
+}
+.kpi-arrow-svg {
+  opacity: 0.72;
+  transition: transform 160ms ease, color 160ms ease, opacity 160ms ease;
+}
+.kpi-card:hover .kpi-arrow-svg {
+  color: var(--cs-text);
+  opacity: 1;
+  transform: translateX(2px);
+}
+.kpi-label {
+  font-weight: 500;
+  letter-spacing: 0.005em;
+}
+.kpi-val {
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.cs-badge.tone-live .cs-dot {
+  box-shadow: 0 0 0 3px var(--sig-live-soft);
+}
+.cs-badge.tone-sre .cs-dot {
+  box-shadow: 0 0 0 3px var(--sig-sre-soft);
+}
+.cs-badge.tone-sec .cs-dot {
+  box-shadow: 0 0 0 3px var(--sig-sec-soft);
+}
+.cs-badge.tone-human .cs-dot {
+  box-shadow: 0 0 0 3px var(--sig-human-soft);
+}
+.kpi-main .cs-badge,
+.title-with-badge .cs-badge[data-stream-badge] {
+  border-color: transparent;
+  background: transparent;
+  padding: 1px 2px;
+}
+
+/* Stage 3 · Right-rail observations table & Well-Architected hairline polish */
+.ov-dash-right-col > #ovDashboardAuditDisclosure > summary,
+.panel-view[data-panel-id="dashboard"] #advDashInlineMount > summary {
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure > summary:hover,
+.panel-view[data-panel-id="dashboard"] #advDashInlineMount > summary:hover {
+  background: var(--cs-hover-tint);
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table th {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--cs-text-soft);
+  border-bottom-color: var(--cs-hairline);
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody tr {
+  transition: background-color 140ms ease;
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody tr:hover {
+  background: var(--cs-hover-tint);
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody td .cs-btn-sm {
+  height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--cs-text-soft);
+  font-weight: 600;
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody tr:hover td .cs-btn-sm,
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody td .cs-btn-sm:hover {
+  color: var(--cs-text);
+  background: var(--cs-hover-tint);
+}
+.ov-dash-right-col > #ovDashboardAuditDisclosure .cs-table tbody td .cs-badge {
+  border-color: transparent;
+  background: transparent;
+  padding: 1px 0;
+}
+.adv-ring-item:hover,
+.adv-ring-item:focus-visible {
+  background: var(--cs-hover-tint);
+  border-color: transparent;
+}
+.adv-ring-val {
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.adv-rail-qw-list {
+  gap: 0;
+  border-top: 1px solid var(--cs-hairline-soft);
+}
+.adv-rail-qw-item {
+  position: relative;
+  padding: 7px 22px 7px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--cs-hairline-soft);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.adv-rail-qw-item::after {
+  content: "\2192";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--cs-text-soft);
+  opacity: 0;
+  transform: translate(-3px, -50%);
+  transition: opacity 150ms ease, transform 180ms ease;
+}
+.adv-rail-qw-item:hover,
+.adv-rail-qw-item:focus-visible {
+  border-color: var(--cs-hairline-soft);
+  background: var(--cs-hover-tint);
+}
+.adv-rail-qw-item:hover::after,
+.adv-rail-qw-item:focus-visible::after {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.adv-rail-qw-item .adv-score-delta-pill {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--cs-font-mono);
+  color: var(--sig-live-text);
+}
+.adv-score-delta-pill,
+.adv-dday-pill,
+.adv-carbon-pill {
+  border-radius: var(--cs-radius-badge);
+}
+
+/* Stage 4 · Quiet chart-surrounding controls (WebGL scatter/stacked/domain untouched) */
+.seg-group {
+  padding: 2px;
+  border-color: var(--cs-edge);
+  border-radius: var(--cs-radius);
+  background: var(--cs-shade);
+}
+.seg-btn {
+  border-radius: 2px;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.seg-btn.is-active {
+  border-color: var(--cs-edge);
+  box-shadow: var(--cs-ctl-shadow);
+}
+.panel-view[data-panel-id="dashboard"] .chart-panel .legend-chip {
+  border-color: transparent;
+  background: transparent;
+  padding: 2px 7px;
+  border-radius: var(--cs-radius-sm);
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+.panel-view[data-panel-id="dashboard"] .chart-panel .legend-chip:hover {
+  background: var(--cs-hover-tint);
+}
+.panel-view[data-panel-id="dashboard"] .chart-panel .signal-chip {
+  border-color: var(--cs-hairline-soft);
+  background: transparent;
+  border-radius: var(--cs-radius-sm);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.panel-view[data-panel-id="dashboard"] .chart-panel .signal-chip:hover {
+  border-color: var(--cs-hairline);
+  background: var(--cs-hover-tint);
+}
+.panel-view[data-panel-id="dashboard"] .chart-panel .decision-ticker {
+  border-color: var(--cs-hairline-soft);
+  background: var(--cs-hover-tint);
+  border-radius: var(--cs-radius-sm);
 }

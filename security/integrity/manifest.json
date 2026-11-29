@@ -43,8 +43,8 @@
     "console_rs/assets/brand/fdai-favicon.svg": "0a447c149226f222a09c941c3b37ab7d565e3195f91c686e2375f4a33d39e0ed",
     "console_rs/assets/brand/fdai-logo.png": "de15361a71c19c408009dfeea006191c28e46d629632372c57986648cbba2ad6",
     "console_rs/assets/brand/logo-lab.html": "d78c7b59923b9e1fe9d62168382015db5856ce30c5437156948090415661c845",
-    "console_rs/assets/css/fdai-console-shared.css": "983779b72242c9ce6968d7c09ca744ebf55f019faace741c5703e091494a9d13",
-    "console_rs/assets/js/fdai-advisor-inline.js": "09fd4d4b8e6a84fdd9c1e96b3a922933b283d71f735d98a10407d48a9c09b68f",
+    "console_rs/assets/css/fdai-console-shared.css": "29117f8028e85c5863c9014c641aae29b0e2bb4e819ed1b9cee0f5b1ed588178",
+    "console_rs/assets/js/fdai-advisor-inline.js": "fde6f9cb5def3dd6dab88767b66efa6ff4854f479827f6b33761fe89cbe5aa7d",
     "console_rs/assets/js/fdai-chat-engine.js": "b846cc5f76046b62c8009696e531d777ca225e5747db9b6543abec4a058b937e",
     "console_rs/assets/js/fdai-console-i18n-catalog.js": "6dfa67c6c7a08980a3f549a8cab61b2f9a1260c1092084d3859740027569f9ef",
     "console_rs/assets/js/fdai-console-i18n.js": "109ddafbda099c48100ecf382c6676572c162b76bea7d69486feb29e9710aebd",
@@ -4501,7 +4501,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-29T12:29:15Z",
+  "generated_at": "2026-11-29T14:05:46Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
