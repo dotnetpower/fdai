@@ -1784,10 +1784,31 @@ async fn persist_observed_rows(
 
             for (del_id, del_type, del_scope) in &to_delete {
                 let id_lit = pg_quote_literal(del_id);
+                // Clean up dependent ontology_finding rows before deleting the retired
+                // ontology_resource so ontology_finding_resource_ref_fkey does not abort
+                // the observer sync transaction. Isolate per-resource delete with a SAVEPOINT.
+                client.simple_query("SAVEPOINT del_res").await?;
+                let del_findings_sql = format!(
+                    "DELETE FROM ontology_finding WHERE resource_ref = {id_lit}"
+                );
                 let del_sql = format!(
                     "DELETE FROM ontology_resource WHERE id = {id_lit} AND object_type = 'Resource'"
                 );
-                client.simple_query(&del_sql).await?;
+                let del_ok = match client.simple_query(&del_findings_sql).await {
+                    Ok(_) => client.simple_query(&del_sql).await.is_ok(),
+                    Err(_) => false,
+                };
+                if !del_ok {
+                    client
+                        .simple_query("ROLLBACK TO SAVEPOINT del_res")
+                        .await?;
+                    client.simple_query("RELEASE SAVEPOINT del_res").await?;
+                    eprintln!(
+                        "[azure-inventory-observer] skipped delete for still-referenced resource {del_id}"
+                    );
+                    continue;
+                }
+                client.simple_query("RELEASE SAVEPOINT del_res").await?;
                 if has_bitemp_table {
                     if let Ok(close_sql) =
                         build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)

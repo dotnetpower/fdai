@@ -10,10 +10,14 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::RwLock;
 
 const UPSTREAM_CONNECT_TIMEOUT_MS: u64 = 150;
 const UPSTREAM_REQUEST_TIMEOUT_MS: u64 = 2500;
 const UPSTREAM_UNREACHABLE_BACKOFF_MS: u64 = 5_000;
+const LOCAL_CLI_PROBE_TIMEOUT_MS: u64 = 1_500;
+const LOCAL_CLI_PROBE_BACKOFF_MS: u64 = 5_000;
+const LOCAL_SESSION_HEADER: &str = "x-fdai-local-session";
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -22,11 +26,28 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Returns true strictly for loopback HTTP origins (`127.0.0.1`, `localhost`, `::1`).
+/// Non-loopback/remote upstreams MUST never request or reuse local Azure CLI sessions.
+pub(crate) fn is_loopback_base_url(base_url: &str) -> bool {
+    let Ok(uri) = base_url.trim().parse::<Uri>() else {
+        return false;
+    };
+    if uri.scheme_str() != Some("http") {
+        return false;
+    }
+    matches!(
+        uri.host().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("127.0.0.1") | Some("localhost") | Some("[::1]") | Some("::1")
+    )
+}
+
 #[derive(Clone)]
 pub struct UpstreamClient {
     base_url: String,
     http: Client<HttpConnector, Full<Bytes>>,
     unreachable_until_ms: Arc<AtomicU64>,
+    local_cli_session: Arc<RwLock<Option<String>>>,
+    local_cli_probe_backoff_until_ms: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,11 +67,92 @@ impl UpstreamClient {
             base_url: trimmed,
             http,
             unreachable_until_ms: Arc::new(AtomicU64::new(0)),
+            local_cli_session: Arc::new(RwLock::new(None)),
+            local_cli_probe_backoff_until_ms: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    async fn fetch_local_cli_session(&self, force_refresh: bool) -> Option<String> {
+        if !is_loopback_base_url(&self.base_url) {
+            return None;
+        }
+        if !force_refresh {
+            if let Some(cached) = self.local_cli_session.read().await.clone() {
+                return Some(cached);
+            }
+            if self.local_cli_probe_backoff_until_ms.load(Ordering::Relaxed) > now_epoch_ms() {
+                return None;
+            }
+        } else {
+            *self.local_cli_session.write().await = None;
+        }
+
+        let probe_url = format!("{}/local-auth/me", self.base_url);
+        let Ok(uri) = probe_url.parse::<Uri>() else {
+            return None;
+        };
+        let Ok(req) = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header("accept", "application/json")
+            .body(Full::new(Bytes::new()))
+        else {
+            return None;
+        };
+
+        let resp = match tokio::time::timeout(
+            Duration::from_millis(LOCAL_CLI_PROBE_TIMEOUT_MS),
+            self.http.request(req),
+        )
+        .await
+        {
+            Ok(Ok(r)) => r,
+            _ => {
+                self.local_cli_probe_backoff_until_ms.store(
+                    now_epoch_ms().saturating_add(LOCAL_CLI_PROBE_BACKOFF_MS),
+                    Ordering::Relaxed,
+                );
+                return None;
+            }
+        };
+
+        if resp.status().as_u16() == 200 {
+            if let Some(tok) = resp
+                .headers()
+                .get(LOCAL_SESSION_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let owned = tok.to_string();
+                *self.local_cli_session.write().await = Some(owned.clone());
+                self.local_cli_probe_backoff_until_ms
+                    .store(0, Ordering::Relaxed);
+                return Some(owned);
+            }
+        }
+
+        self.local_cli_probe_backoff_until_ms.store(
+            now_epoch_ms().saturating_add(LOCAL_CLI_PROBE_BACKOFF_MS),
+            Ordering::Relaxed,
+        );
+        None
+    }
+
+    /// Resolves the effective `Authorization` header for an upstream call.
+    /// Explicit caller credentials always win; only loopback dev upstreams with
+    /// `LocalAzureCli` enabled (`/local-auth/me`) auto-bind the local CLI session.
+    pub async fn resolve_effective_auth(&self, auth_header: Option<&str>) -> Option<String> {
+        if let Some(explicit) = auth_header.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(explicit.to_string());
+        }
+        self.fetch_local_cli_session(false)
+            .await
+            .map(|tok| format!("Bearer {tok}"))
     }
 
     pub async fn get_json(&self, path_and_query: &str, auth_header: Option<&str>) -> UpstreamOutcome {
@@ -142,6 +244,50 @@ impl UpstreamClient {
             None => Bytes::new(),
         };
 
+        let explicit_auth = auth_header
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let used_auto_local_cli = explicit_auth.is_none();
+        let effective_auth = match explicit_auth {
+            Some(a) => Some(a),
+            None => self
+                .fetch_local_cli_session(false)
+                .await
+                .map(|tok| format!("Bearer {tok}")),
+        };
+
+        let first = self
+            .send_once(
+                method.clone(),
+                uri.clone(),
+                bytes.clone(),
+                effective_auth.as_deref(),
+                extra_headers,
+            )
+            .await;
+
+        if first.reachable && first.status == 401 && used_auto_local_cli {
+            if let Some(refreshed) = self.fetch_local_cli_session(true).await {
+                let refreshed_hdr = format!("Bearer {refreshed}");
+                if effective_auth.as_deref() != Some(refreshed_hdr.as_str()) {
+                    return self
+                        .send_once(method, uri, bytes, Some(&refreshed_hdr), extra_headers)
+                        .await;
+                }
+            }
+        }
+        first
+    }
+
+    async fn send_once(
+        &self,
+        method: Method,
+        uri: Uri,
+        bytes: Bytes,
+        auth_header: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> UpstreamOutcome {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
@@ -223,5 +369,96 @@ impl UpstreamClient {
             "reason": reason,
             "data": Value::Null
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use axum::Router;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn loopback_base_url_allows_only_local_http_hosts() {
+        assert!(is_loopback_base_url("http://127.0.0.1:8010"));
+        assert!(is_loopback_base_url("http://localhost:8010"));
+        assert!(is_loopback_base_url("http://[::1]:8010"));
+        assert!(!is_loopback_base_url("https://127.0.0.1:8010"));
+        assert!(!is_loopback_base_url("http://localhost.evil.example:8010"));
+        assert!(!is_loopback_base_url("http://10.0.0.5:8010"));
+        assert!(!is_loopback_base_url("https://operator.fdai.internal"));
+    }
+
+    #[tokio::test]
+    async fn loopback_upstream_auto_binds_and_refreshes_local_azure_cli_session() {
+        let token = Arc::new(RwLock::new(String::from("az-cli-session-token-v1")));
+        let me_calls = Arc::new(AtomicUsize::new(0));
+        let token_me = Arc::clone(&token);
+        let me_calls_h = Arc::clone(&me_calls);
+        let token_kpi = Arc::clone(&token);
+
+        let app = Router::new()
+            .route(
+                "/local-auth/me",
+                get(move || {
+                    let token_me = Arc::clone(&token_me);
+                    let me_calls_h = Arc::clone(&me_calls_h);
+                    async move {
+                        me_calls_h.fetch_add(1, Ordering::SeqCst);
+                        let tok = token_me.read().await.clone();
+                        (
+                            StatusCode::OK,
+                            [(LOCAL_SESSION_HEADER, tok)],
+                            axum::Json(json!({"username": "dev@example.com", "source": "azure-cli"})),
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/kpi",
+                get(move |headers: HeaderMap| {
+                    let token_kpi = Arc::clone(&token_kpi);
+                    async move {
+                        let expected = format!("Bearer {}", token_kpi.read().await);
+                        let got = headers
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        if got == expected {
+                            (StatusCode::OK, axum::Json(json!({"status": "ok"}))).into_response()
+                        } else {
+                            (StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauth"})))
+                                .into_response()
+                        }
+                    }
+                }),
+            )
+            .with_state(());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = UpstreamClient::new(format!("http://{addr}"));
+        let r1 = client.get_json("/kpi", None).await;
+        assert!(r1.reachable);
+        assert_eq!(r1.status, 200);
+        assert_eq!(me_calls.load(Ordering::SeqCst), 1);
+
+        // Cached token reused without extra /local-auth/me round-trip
+        let r2 = client.get_json("/kpi", None).await;
+        assert_eq!(r2.status, 200);
+        assert_eq!(me_calls.load(Ordering::SeqCst), 1);
+
+        // Simulate operator-service restart rotating the CSPRNG session token -> auto-refresh on 401
+        *token.write().await = String::from("az-cli-session-token-v2");
+        let r3 = client.get_json("/kpi", None).await;
+        assert_eq!(r3.status, 200);
+        assert_eq!(me_calls.load(Ordering::SeqCst), 2);
     }
 }

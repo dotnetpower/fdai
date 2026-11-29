@@ -841,7 +841,7 @@ async fn api_chat_stream(
             "attachments": req.attachments,
             "read_only": true
         });
-        relay_upstream_chat_stream(state.upstream.base_url(), &upstream_payload, &auth).await
+        relay_upstream_chat_stream(&state.upstream, &upstream_payload, &auth).await
     };
 
     let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
@@ -984,7 +984,7 @@ async fn api_chat_messages(
             "attachments": req.attachments,
             "read_only": true
         });
-        relay_upstream_chat_stream(state.upstream.base_url(), &upstream_payload, &auth).await
+        relay_upstream_chat_stream(&state.upstream, &upstream_payload, &auth).await
     };
 
     let bundle = build_chat_turn_bundle(&req, &upstream_res, db_evidence.as_ref(), history_turns);
@@ -1261,10 +1261,11 @@ fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
 }
 
 async fn relay_upstream_chat_stream(
-    base_url: &str,
+    upstream: &crate::upstream::UpstreamClient,
     payload: &Value,
     auth: &SafeAuthHeaders,
 ) -> UpstreamStreamResult {
+    let base_url = upstream.base_url();
     let full_url = format!("{}/chat/stream", base_url.trim_end_matches('/'));
     let Ok(uri) = full_url.parse::<Uri>() else {
         return UpstreamStreamResult {
@@ -1279,12 +1280,16 @@ async fn relay_upstream_chat_stream(
 
     let http = shared_http_client();
     let body_bytes = Bytes::from(payload.to_string());
+    let resolved_auth = match &auth.authorization {
+        Some(a) => Some(a.clone()),
+        None => upstream.resolve_effective_auth(None).await,
+    };
     let mut builder = Request::builder()
         .method(Method::POST)
         .uri(uri)
         .header(header::ACCEPT, "text/event-stream, application/json")
         .header(header::CONTENT_TYPE, "application/json");
-    if let Some(auth_val) = &auth.authorization {
+    if let Some(auth_val) = &resolved_auth {
         builder = builder.header(header::AUTHORIZATION, auth_val.as_str());
     }
     if let Some(session_val) = &auth.local_session {
