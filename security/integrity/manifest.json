@@ -47,8 +47,8 @@
     "console_rs/assets/js/fdai-advisor-inline.js": "fde6f9cb5def3dd6dab88767b66efa6ff4854f479827f6b33761fe89cbe5aa7d",
     "console_rs/assets/js/fdai-chat-engine.js": "b846cc5f76046b62c8009696e531d777ca225e5747db9b6543abec4a058b937e",
     "console_rs/assets/js/fdai-console-i18n-catalog.js": "6dfa67c6c7a08980a3f549a8cab61b2f9a1260c1092084d3859740027569f9ef",
-    "console_rs/assets/js/fdai-console-i18n.js": "109ddafbda099c48100ecf382c6676572c162b76bea7d69486feb29e9710aebd",
-    "console_rs/assets/js/fdai-console-live.js": "a5cfff7033d5028da87b45aa0357c0d119c5dc130400848cd7a06f3081a52dea",
+    "console_rs/assets/js/fdai-console-i18n.js": "f0bab4356a3831876be961ccc45fc73979ba2151e20e4b23c0521b2b2cea6b18",
+    "console_rs/assets/js/fdai-console-live.js": "f8fa3acb9053b31278b1cdda86fc3ef64d2f0f81939fb4ae0fe17844f3cd43cf",
     "console_rs/assets/js/fdai-console-shell.js": "fc2662ffc9c893756cdceb4cbfc99c6ad737de59f7ffa05860fb545786f569b4",
     "console_rs/assets/js/fdai-subscription-shield-inline.js": "6edb8eb0c3ce8d7e3acefccd2c97f058e360724c1bc2a2b76665b2c15c81d12f",
     "console_rs/build.rs": "6b6271a4c7a1234f7e86f1073bbf0e31ffedb33d05186aee37ffc0fa066916be",
@@ -4501,7 +4501,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-29T14:38:15Z",
+  "generated_at": "2026-11-29T15:40:15Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

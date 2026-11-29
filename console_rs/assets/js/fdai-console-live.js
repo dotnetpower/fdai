@@ -1015,6 +1015,16 @@
     "hil.expired": "승인 요청 기한 만료",
     "measurement.control_loop.v1": "운영 제어 루프 관측 완료",
     "measurement.control_loop": "운영 제어 루프 관측 완료",
+    "control_loop.t0_evaluate": "T0 OPA 정책 규칙 평가",
+    "control_loop.t1_evaluate": "과거 유사 사례 비교 평가",
+    "control_loop.abstain": "근거 부족으로 조치 보류",
+    "control_loop.compliant": "정책 준수 확인 완료",
+    "analyzer.finding.detected": "정책·이상 항목 탐지",
+    "inventory.observer.sync": "인벤토리 동기화",
+    "observation_campaign.run": "정기 관측 캠페인",
+    "observation_campaign.completed": "정기 관측 캠페인",
+    "risk_gate.unified": "통합 위험 게이트 평가",
+    "rca.hypothesis": "원인 분석 가설 도출",
     "action.executed": "자동 조치 실행 완료",
     "action.denied": "정책에 의해 조치 차단",
     "action.blocked": "정책에 의해 조치 차단",
@@ -1051,6 +1061,26 @@
     "fdai.audit": "운영 이력 관리 (Saga)",
     "fdai.saga": "운영 이력 관리 (Saga)",
     "fdai.operator": "운영자 서비스",
+    "fdai.pantheon.odin": "운영 제어 (Odin)",
+    "fdai.pantheon.thor": "작업 실행 (Thor)",
+    "fdai.pantheon.forseti": "정책·보안 점검 (Forseti)",
+    "fdai.pantheon.huginn": "자산 수집 (Huginn)",
+    "fdai.pantheon.heimdall": "상태 모니터링 (Heimdall)",
+    "fdai.pantheon.var": "승인 관리 (Var)",
+    "fdai.pantheon.vidar": "독립 효과 검증 (Vidar)",
+    "fdai.pantheon.bragi": "알림·대화 안내 (Bragi)",
+    "fdai.pantheon.saga": "운영 이력 관리 (Saga)",
+    "fdai.pantheon.mimir": "원인 분석 (Mimir)",
+    "fdai.pantheon.norns": "학습·예측 분석 (Norns)",
+    "fdai.pantheon.muninn": "자산 관계 저장소 (Muninn)",
+    "fdai.pantheon.njord": "비용 거버넌스 (Njord)",
+    "fdai.pantheon.freyr": "용량·예측 관리 (Freyr)",
+    "fdai.pantheon.loki": "카오스 복원력 검증 (Loki)",
+    "fdai.delivery.azure_inventory_observer": "자산 수집 (Huginn)",
+    "fdai.delivery.azure_log_observer": "상태 모니터링 (Heimdall)",
+    "fdai.delivery.rule_evaluator": "원인 분석 (Mimir)",
+    "fdai.delivery.ontology_projection": "자산 관계 저장소 (Muninn)",
+    "fdai.delivery.observation_campaign": "상태 모니터링 (Heimdall)",
   };
 
   const MODE_STATE_KO = {
@@ -1083,6 +1113,7 @@
     const s = String(raw || "").trim();
     if (!s) return "관측 대상";
     const key = s.toLowerCase();
+    if (key === "policies/**/*.rego" || key.endsWith(".rego")) return "전체 정책 규칙 (OPA Rego)";
     if (RESOURCE_TYPE_KO[key]) return RESOURCE_TYPE_KO[key];
     for (const [k, label] of Object.entries(RESOURCE_TYPE_KO)) {
       if (key.endsWith("." + k) || key.includes(k)) return label;
@@ -1115,6 +1146,11 @@
     const key = s.toLowerCase();
     if (ACTION_KIND_KO[key]) return ACTION_KIND_KO[key];
     if (/^inventory\.[0-9a-f]{8,}$/i.test(key)) return "자산 목록 동기화 작업";
+    if (key.startsWith("observation_campaign.") || key.startsWith("observation_campaign:")) return "정기 관측 캠페인";
+    if (key.startsWith("control_loop.")) return "운영 제어 루프 평가";
+    if (key.startsWith("analyzer.finding")) return "정책·이상 항목 탐지";
+    if (key.startsWith("risk_gate.")) return "통합 위험 게이트 평가";
+    if (key.startsWith("rca.")) return "원인 분석 가설 도출";
     if (key.startsWith("hil.")) return "담당자 승인 절차 이벤트";
     if (key.startsWith("measurement.")) return "운영 상태 측정 기록";
     if (key.startsWith("incident.")) return "장애·이상 대응 이벤트";
@@ -1131,14 +1167,37 @@
     if (!s) return "FDAI 시스템";
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
-    if (key.includes("hil")) return "승인 관리 (Var)";
-    if (key.includes("measurement") || key.includes("heimdall")) return "상태 모니터링 (Heimdall)";
-    if (key.includes("huginn") || key.includes("inventory")) return "자산 수집 (Huginn)";
-    if (key.includes("muninn") || key.includes("ontology")) return "자산 관계 저장소 (Muninn)";
-    if (key.includes("forseti") || key.includes("policy")) return "정책·보안 점검 (Forseti)";
-    if (key.includes("saga") || key.includes("audit")) return "운영 이력 관리 (Saga)";
-    if (key.includes("mimir")) return "원인 분석 (Mimir)";
-    if (key.includes("thor") || key.includes("executor")) return "작업 실행 (Thor)";
+    const tokens = key.split(/[^a-z0-9]+/).filter(Boolean);
+    const hasTok = (tok) => tokens.includes(tok);
+    if (hasTok("odin") || key.includes("control_loop")) return "운영 제어 (Odin)";
+    if (hasTok("thor") || hasTok("executor")) return "작업 실행 (Thor)";
+    if (hasTok("forseti") || hasTok("policy")) return "정책·보안 점검 (Forseti)";
+    if (
+      hasTok("huginn")
+      || key.includes("azure_inventory_observer")
+      || key.includes("inventory_observer")
+      || key.includes("inventory_delta")
+      || key.includes("event_collector")
+      || hasTok("inventory")
+    ) return "자산 수집 (Huginn)";
+    if (
+      hasTok("heimdall")
+      || key.includes("observation_campaign")
+      || key.includes("azure_log_observer")
+      || hasTok("measurement")
+      || hasTok("observation")
+    ) return "상태 모니터링 (Heimdall)";
+    if (hasTok("var") || hasTok("hil") || key.includes("hil_resume") || key.includes("risk_gate")) return "승인 관리 (Var)";
+    if (hasTok("vidar") || key.includes("effect_verif")) return "독립 효과 검증 (Vidar)";
+    if (hasTok("bragi") || hasTok("narrator") || hasTok("handover")) return "알림·대화 안내 (Bragi)";
+    if (hasTok("saga") || hasTok("audit") || hasTok("auditor")) return "운영 이력 관리 (Saga)";
+    if (hasTok("mimir") || hasTok("rca") || key.includes("rule_evaluator")) return "원인 분석 (Mimir)";
+    if (hasTok("norns") || hasTok("learner")) return "학습·예측 분석 (Norns)";
+    if (hasTok("muninn") || hasTok("ontology") || key.includes("ontology_projection")) return "자산 관계 저장소 (Muninn)";
+    if (hasTok("njord") || hasTok("finops")) return "비용 거버넌스 (Njord)";
+    if (hasTok("freyr") || hasTok("capacity") || hasTok("forecast")) return "용량·예측 관리 (Freyr)";
+    if (hasTok("loki") || hasTok("chaos")) return "카오스 복원력 검증 (Loki)";
+    if (key.includes("console-operator") || key.includes("console-v4-operator")) return "운영자 (Console)";
     return s;
   }
 
@@ -1185,6 +1244,8 @@
     "disk.snapshot-policy.required": "디스크 스냅샷 정책 필수 기준",
     "network.nsg.open-ssh": "NSG 공용 SSH 포트 차단 기준",
     "security.key-vault.public-access": "Key Vault 공용 접근 차단 기준",
+    "kubernetes.cluster.private-cluster": "AKS 비공개 클러스터 구성 기준",
+    "object-storage.private-endpoint.required": "스토리지 프라이빗 엔드포인트 필수 기준",
   };
 
   const REMEDIATION_ACTION_KO = {
@@ -1201,6 +1262,8 @@
     if (!s) return "";
     const key = s.toLowerCase();
     if (RULE_ID_KO[key]) return RULE_ID_KO[key];
+    if (key.includes("private-cluster")) return "AKS 비공개 클러스터 구성 기준";
+    if (key.includes("private-endpoint")) return "프라이빗 엔드포인트 필수 기준";
     if (key.includes("environment-tag")) return "필수 environment 태그 기준";
     if (key.includes("snapshot")) return "디스크 스냅샷 정책 기준";
     if (key.includes("zone-redundancy")) return "가용성 영역 이중화 기준";
