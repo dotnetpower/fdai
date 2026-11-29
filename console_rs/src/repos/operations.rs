@@ -130,9 +130,20 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
-    let rt_sql = "SELECT resource_id, change_kind, resource_type, COALESCE(provider_ref, ''), \
+    let rt_sql = "SELECT resource_id, change_kind, resource_type, provider_ref, \
                   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 40";
+                  FROM ( \
+                    (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
+                            subject_type AS resource_type, COALESCE(provider_ref, '') AS provider_ref, \
+                            recorded_at AS observed_at \
+                     FROM inventory_observation_journal \
+                     ORDER BY recorded_at DESC LIMIT 30) \
+                    UNION ALL \
+                    (SELECT resource_id, change_kind, resource_type, COALESCE(provider_ref, ''), observed_at \
+                     FROM inventory_realtime_resource \
+                     ORDER BY observed_at DESC LIMIT 20) \
+                  ) combined \
+                  ORDER BY observed_at DESC LIMIT 40";
     let dlv_sql = "SELECT delivery_id, channel_kind, state, attempt_count, \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 30";
@@ -523,7 +534,17 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let started = std::time::Instant::now();
     let rt_sql = "SELECT resource_id, change_kind, resource_type, \
                   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 10";
+                  FROM ( \
+                    (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
+                            subject_type AS resource_type, recorded_at AS observed_at \
+                     FROM inventory_observation_journal \
+                     ORDER BY recorded_at DESC LIMIT 10) \
+                    UNION ALL \
+                    (SELECT resource_id, change_kind, resource_type, observed_at \
+                     FROM inventory_realtime_resource \
+                     ORDER BY observed_at DESC LIMIT 10) \
+                  ) combined \
+                  ORDER BY observed_at DESC LIMIT 10";
     let inc_sql = "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id) \
                    FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
@@ -1017,6 +1038,42 @@ pub async fn fetch_incidents_filtered(
                     "interventions": []
                 }));
             }
+        }
+    }
+
+    // Merge live critical alerts for active direct PostgreSQL query-tool sessions (Track B).
+    let pg_live = fetch_pg_direct_access_live(db).await;
+    if let Some(pg_alerts) = pg_live.get("alerts").and_then(Value::as_array) {
+        for alert in pg_alerts.iter().rev() {
+            let id = str_field(alert, &["id"]);
+            if id.is_empty() {
+                continue;
+            }
+            items.insert(
+                0,
+                json!({
+                    "correlation_id": id,
+                    "last_seq": 0,
+                    "state": "open",
+                    "vertical": "security",
+                    "severity": "critical",
+                    "history_count": 1,
+                    "canonical_incident_id": id,
+                    "canonical_incident_number": id,
+                    "opened_at": str_field(alert, &["opened_at"]),
+                    "title": str_field(alert, &["title"]),
+                    "summary": str_field(alert, &["summary"]),
+                    "resource": str_field(alert, &["database"]),
+                    "rule_id": "postgresql-server.direct-query-tool-access",
+                    "notification_route": "database_direct_access_critical_alert",
+                    "origin": "pg-direct-access-guard",
+                    "lead_agent": "Heimdall",
+                    "execution_authority": false,
+                    "hil_queue_path": "/operations/hil-queue",
+                    "history": [],
+                    "interventions": []
+                }),
+            );
         }
     }
 
@@ -1908,6 +1965,170 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     })
 }
 
+const PG_QUERY_TOOL_SIGNATURES: &[(&str, &str)] = &[
+    ("psql", "psql"),
+    ("dbeaver", "DBeaver"),
+    ("datagrip", "DataGrip"),
+    ("pgadmin", "pgAdmin"),
+    ("azuredatastudio", "Azure Data Studio"),
+    ("azure data studio", "Azure Data Studio"),
+    ("tableplus", "TablePlus"),
+    ("heidisql", "HeidiSQL"),
+    ("navicat", "Navicat"),
+    ("sqltools", "VS Code SQLTools"),
+    ("vscode", "VS Code"),
+    ("postico", "Postico"),
+    ("pgcli", "pgcli"),
+    ("sqlectron", "Sqlectron"),
+    ("jetbrains", "JetBrains IDE"),
+];
+
+pub(crate) fn detect_pg_query_tool_name(app_name: &str) -> Option<&'static str> {
+    let low = app_name.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    for &(needle, display) in PG_QUERY_TOOL_SIGNATURES {
+        if low.contains(needle) {
+            return Some(display);
+        }
+    }
+    None
+}
+
+/// Live read-only Track-B (`pg_stat_activity` + `pg_settings`) PostgreSQL direct
+/// query-tool access detector. Never selects raw SQL text (`query` column omitted)
+/// and never executes session termination (`execution_authority = false`).
+pub async fn fetch_pg_direct_access_live(db: &DbHandle) -> Value {
+    let sess_sql = "SELECT pid::bigint, COALESCE(usename, ''), COALESCE(datname, ''), \
+                    COALESCE(host(client_addr), ''), COALESCE(application_name, ''), \
+                    COALESCE(state, ''), \
+                    COALESCE(to_char(backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                    FROM pg_stat_activity \
+                    WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() \
+                    ORDER BY backend_start DESC LIMIT 50";
+    let cfg_sql = "SELECT name, COALESCE(setting, '') FROM pg_settings \
+                   WHERE name IN ('log_connections', 'log_line_prefix', 'shared_preload_libraries')";
+    let (sess_res, cfg_res) = tokio::join!(
+        db.query_single_readonly(sess_sql),
+        db.query_single_readonly(cfg_sql),
+    );
+    let Ok(sr) = sess_res else {
+        return json!({
+            "rule_id": "postgresql-server.direct-query-tool-access",
+            "measurement_state": "not-measured",
+            "reason": "pg_stat_activity_unavailable",
+            "active_direct_sessions": Value::Null,
+            "alerts": []
+        });
+    };
+
+    let mut log_connections_enabled: Option<bool> = None;
+    let mut log_line_prefix_valid: Option<bool> = None;
+    let mut pgaudit_enabled: Option<bool> = None;
+    if let Ok(cr) = cfg_res {
+        for r in &cr.rows {
+            let name = cell_str(r, 0);
+            let val = cell_str(r, 1);
+            if name == "log_connections" {
+                log_connections_enabled = Some(val.eq_ignore_ascii_case("on"));
+            } else if name == "log_line_prefix" {
+                log_line_prefix_valid = Some(val.contains("%a") && val.contains("%u") && val.contains("%h"));
+            } else if name == "shared_preload_libraries" {
+                pgaudit_enabled = Some(val.to_ascii_lowercase().contains("pgaudit"));
+            }
+        }
+    }
+
+    let explicit_allowed_principals: Vec<String> = std::env::var("FDAI_PG_ALLOWED_PRINCIPALS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut alerts: Vec<Value> = Vec::new();
+    for r in &sr.rows {
+        let pid = cell_i64(r, 0).unwrap_or(0);
+        let principal = cell_str(r, 1);
+        let database = cell_str(r, 2);
+        let client_ip = cell_str(r, 3);
+        let app_name = cell_str(r, 4);
+        let state = cell_str(r, 5);
+        let started_at = cell_str(r, 6);
+
+        let detected_tool = detect_pg_query_tool_name(&app_name);
+        let unallowlisted_principal = !explicit_allowed_principals.is_empty()
+            && !principal.is_empty()
+            && !explicit_allowed_principals
+                .iter()
+                .any(|p| p == &principal.to_ascii_lowercase());
+
+        let mut matched_signals: Vec<&'static str> = Vec::new();
+        if detected_tool.is_some() {
+            matched_signals.push("query_tool_signature");
+        }
+        if unallowlisted_principal {
+            matched_signals.push("unallowlisted_principal");
+        }
+        if matched_signals.is_empty() {
+            continue;
+        }
+        let tool_label = detected_tool.unwrap_or(if app_name.is_empty() {
+            "미식별 클라이언트"
+        } else {
+            app_name.as_str()
+        });
+        let ip_label = if client_ip.is_empty() {
+            "로컬 소켓"
+        } else {
+            client_ip.as_str()
+        };
+        alerts.push(json!({
+            "id": format!("PG-DIRECT-{pid}"),
+            "pid": pid,
+            "rule_id": "postgresql-server.direct-query-tool-access",
+            "severity": "critical",
+            "notification_route": "database_direct_access_critical_alert",
+            "principal": principal,
+            "database": database,
+            "client_ip": client_ip,
+            "application_name": app_name,
+            "detected_tool": tool_label,
+            "session_state": state,
+            "opened_at": started_at,
+            "matched_signals": matched_signals,
+            "execution_authority": false,
+            "hil_queue_path": "/operations/hil-queue",
+            "title": format!("PostgreSQL 직접 쿼리 도구 접속 감지 ({tool_label} · {database})"),
+            "summary": format!(
+                "계정 '{}'가 {}에서 '{}' 도구로 '{}' DB에 직접 접속 중입니다. 자동 세션 종료는 수행하지 않으며 승인 대기함에서 접근 제한을 검토하세요.",
+                principal, ip_label, tool_label, database
+            )
+        }));
+    }
+
+    json!({
+        "rule_id": "postgresql-server.direct-query-tool-access",
+        "measurement_state": "measured",
+        "source_track": "pg_stat_activity",
+        "notification_route": "database_direct_access_critical_alert",
+        "execution_authority": false,
+        "prerequisites": {
+            "log_connections_enabled": log_connections_enabled,
+            "log_line_prefix_has_app_user_host": log_line_prefix_valid,
+            "pgaudit_enabled": pgaudit_enabled,
+            "pg_stat_activity_enabled": true
+        },
+        "active_direct_sessions": alerts.len(),
+        "critical_alerts": alerts.len(),
+        "alerts": alerts
+    })
+}
+
 pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
     let cov_sql = "SELECT state_type, source_identity, count(*)::bigint, \
                    SUM(CASE WHEN complete THEN 1 ELSE 0 END)::bigint, \
@@ -1922,11 +2143,13 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
     let camp_sql = "SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM state_kv WHERE key LIKE 'observation-campaign:source:%' ORDER BY key LIMIT 20";
-    let (Ok(cov), Ok(kube), Ok(camp)) = tokio::join!(
+    let (cov_res, kube_res, camp_res, pg_guard) = tokio::join!(
         db.query_single_readonly(cov_sql),
         db.query_single_readonly(kube_sql),
         db.query_single_readonly(camp_sql),
-    ) else {
+        fetch_pg_direct_access_live(db),
+    );
+    let (Ok(cov), Ok(kube), Ok(camp)) = (cov_res, kube_res, camp_res) else {
         return db.not_measured(
             "operations",
             "/api/v4/operations/detection-readiness",
@@ -1965,7 +2188,7 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
         })
         .collect();
 
-    let observation_sources: Vec<Value> = camp
+    let mut observation_sources: Vec<Value> = camp
         .rows
         .iter()
         .map(|r| {
@@ -1984,12 +2207,43 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
         })
         .collect();
 
+    let pg_log_conn = pg_guard
+        .pointer("/prerequisites/log_connections_enabled")
+        .and_then(Value::as_bool);
+    let mut pg_reasons: Vec<&'static str> = Vec::new();
+    if pg_log_conn == Some(false) {
+        pg_reasons.push("pg_log_connections_disabled");
+    }
+    if pg_guard
+        .pointer("/prerequisites/pgaudit_enabled")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        pg_reasons.push("pgaudit_not_loaded");
+    }
+    observation_sources.push(json!({
+        "source_id": "pg-direct-access",
+        "domain": "logs",
+        "status": if pg_guard.get("measurement_state").and_then(Value::as_str) == Some("measured") {
+            if pg_reasons.is_empty() { "healthy" } else { "degraded" }
+        } else {
+            "unavailable"
+        },
+        "coverage": if pg_log_conn == Some(true) { "complete" } else { "partial_session_only" },
+        "freshness": "live",
+        "owner_agent": "Heimdall",
+        "duration_ms": 0,
+        "reason_codes": pg_reasons,
+        "updated_at": ""
+    }));
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "coverage_groups": coverage_groups,
         "kubernetes_cursors": kubernetes_cursors,
-        "observation_sources": observation_sources
+        "observation_sources": observation_sources,
+        "pg_direct_access_guard": pg_guard
     })
 }
 
@@ -2494,5 +2748,28 @@ pub async fn fetch_onboarding(db: &DbHandle) -> Value {
         "stewardship": stewardship,
         "startup_readiness": readiness
     })
+}
+
+#[cfg(test)]
+mod pg_direct_access_tests {
+    use super::detect_pg_query_tool_name;
+
+    #[test]
+    fn detects_interactive_query_tools_without_matching_service_clients() {
+        assert_eq!(detect_pg_query_tool_name("psql"), Some("psql"));
+        assert_eq!(
+            detect_pg_query_tool_name("DBeaver 24.2.0 - Main"),
+            Some("DBeaver")
+        );
+        assert_eq!(detect_pg_query_tool_name("DataGrip 2026.1"), Some("DataGrip"));
+        assert_eq!(detect_pg_query_tool_name("pgAdmin 4"), Some("pgAdmin"));
+        assert_eq!(
+            detect_pg_query_tool_name("Azure Data Studio"),
+            Some("Azure Data Studio")
+        );
+        assert_eq!(detect_pg_query_tool_name("fdai-core-control-plane"), None);
+        assert_eq!(detect_pg_query_tool_name("fdai-operator-service"), None);
+        assert_eq!(detect_pg_query_tool_name(""), None);
+    }
 }
 

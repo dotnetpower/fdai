@@ -1,7 +1,10 @@
 pub mod aks_outbound_connector;
 pub mod ai_mcp_and_rule_evolution;
 pub mod azure_inventory_observer;
+pub mod azure_log_observer;
 pub mod ontology_catalog_sync;
+pub mod pg_direct_access_guard;
+pub mod rule_evaluator_loop;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_series_collector;
@@ -35,8 +38,31 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
 pub fn build_service_axum_routes_with_observer(
     observer_state: azure_inventory_observer::AzureInventoryObserverState,
 ) -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_observers(
+        observer_state,
+        azure_log_observer::AzureLogObserverState::from_env(),
+    )
+}
+
+pub fn build_service_axum_routes_with_observers(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+    log_observer_state: azure_log_observer::AzureLogObserverState,
+) -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_runtime_loops(
+        observer_state,
+        log_observer_state,
+        rule_evaluator_loop::RuleEvaluatorState::from_env(),
+    )
+}
+
+pub fn build_service_axum_routes_with_runtime_loops(
+    observer_state: azure_inventory_observer::AzureInventoryObserverState,
+    log_observer_state: azure_log_observer::AzureLogObserverState,
+    rule_evaluator_state: rule_evaluator_loop::RuleEvaluatorState,
+) -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
     let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
+    let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     fdai_http_runtime::axum::Router::new()
         .route(
             "/migrated/routes",
@@ -61,6 +87,15 @@ pub fn build_service_axum_routes_with_observer(
         ))
         .merge(azure_inventory_observer::build_inventory_observer_routes(
             observer_state,
+        ))
+        .merge(azure_log_observer::build_log_observer_routes(
+            log_observer_state,
+        ))
+        .merge(pg_direct_access_guard::build_pg_direct_access_routes(
+            pg_guard_state,
+        ))
+        .merge(rule_evaluator_loop::build_rule_evaluator_routes(
+            rule_evaluator_state,
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(telemetry_series_collector::build_telemetry_and_storage_routes())

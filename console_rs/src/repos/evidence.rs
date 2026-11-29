@@ -244,6 +244,8 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
     let low = trimmed.to_ascii_lowercase();
     if low == "compute.vm.environment-tag.required" {
         String::from("가상 머신 필수 environment 태그 기준")
+    } else if low == "postgresql-server.direct-query-tool-access" {
+        String::from("PostgreSQL 직접 쿼리 도구 접속 금지 기준")
     } else if low.contains("outbound-connector") || low.contains("private-cluster-observer") || low.contains("private_cluster_observer") {
         String::from("AKS 아웃바운드 커넥터 비공개 클러스터 관측기")
     } else if low.contains("managed-identity") {
