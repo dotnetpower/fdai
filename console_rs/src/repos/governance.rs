@@ -17,11 +17,389 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-const MANDATORY_SEVERITIES_SQL: &str =
-    "('critical', 'high', 'sev1', 'sev2', 'p0', 'p1', '긴급', '높음')";
+const RULE_LIST_KV_KEY: &str = "operator-projection:workflow:rule.list";
+
+#[derive(Clone, Debug)]
+struct CachedRuleDetail {
+    rule_id: String,
+    title_ko: String,
+    title_en: String,
+    description_ko: String,
+    description_en: String,
+    category: String,
+    severity: String,
+    severity_lower: String,
+    origin: String,
+    source: String,
+    resource_type_raw: String,
+    remediation_action: String,
+    remediation_template_ref: String,
+    check_logic_kind: String,
+    check_ref: String,
+    check_logic_body: String,
+    source_url: String,
+    evaluated_properties: String,
+    trigger_signals: String,
+    params_val: Value,
+    search_blob_lower: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RuleCatalogSnapshot {
+    version_key: String,
+    details: Vec<CachedRuleDetail>,
+    severity_by_detail_key: HashMap<String, String>,
+    details_total: u64,
+    details_mandatory: u64,
+    details_non_mandatory_active: u64,
+    details_origin_active: u64,
+    details_origin_collected: u64,
+    details_critical: u64,
+    details_high: u64,
+    details_medium: u64,
+    details_low: u64,
+    details_msrc_cnt: i64,
+    details_security_cnt: i64,
+    details_active_security_cnt: i64,
+    details_kube_bench_cnt: i64,
+    details_azure_policy_cnt: i64,
+    details_mcsb_cnt: i64,
+    rules_total: i64,
+    rules_mandatory: i64,
+    rules_active: i64,
+    rules_mandatory_not_active: u64,
+}
+
+static RULE_CATALOG_SNAPSHOT_CACHE: OnceLock<RwLock<Option<Arc<RuleCatalogSnapshot>>>> =
+    OnceLock::new();
+
+fn rule_detail_sort_rank(severity_lower: &str, origin: &str) -> u8 {
+    if severity_lower == "critical" {
+        0
+    } else if severity_lower == "high" && origin == "active" {
+        1
+    } else if severity_lower == "high" {
+        2
+    } else if origin == "active" {
+        3
+    } else {
+        4
+    }
+}
+
+fn parse_rule_catalog_snapshot(version_key: String, raw_value_json: &str) -> RuleCatalogSnapshot {
+    let mut snap = RuleCatalogSnapshot {
+        version_key,
+        ..Default::default()
+    };
+    let Ok(root) = serde_json::from_str::<Value>(raw_value_json) else {
+        return snap;
+    };
+
+    if let Some(rules_arr) = root.get("rules").and_then(Value::as_array) {
+        snap.rules_total = rules_arr.len() as i64;
+        for elem in rules_arr {
+            let sev = elem.get("severity").and_then(Value::as_str).unwrap_or("");
+            let origin = elem.get("origin").and_then(Value::as_str).unwrap_or("");
+            let mandatory = is_mandatory_rule_severity(sev);
+            if mandatory {
+                snap.rules_mandatory += 1;
+                if origin != "active" {
+                    snap.rules_mandatory_not_active += 1;
+                }
+            }
+            if origin == "active" {
+                snap.rules_active += 1;
+            }
+        }
+    }
+
+    if let Some(details_map) = root.get("details").and_then(Value::as_object) {
+        snap.details.reserve(details_map.len());
+        snap.severity_by_detail_key.reserve(details_map.len());
+        for (detail_key, val) in details_map {
+            let sev_raw = val.get("severity").and_then(Value::as_str).unwrap_or("");
+            if !sev_raw.is_empty() {
+                snap.severity_by_detail_key
+                    .insert(detail_key.clone(), sev_raw.to_string());
+            }
+            let sev_low = sev_raw.to_ascii_lowercase();
+            let origin_raw = val.get("origin").and_then(Value::as_str).unwrap_or("");
+            let mandatory = is_mandatory_rule_severity(&sev_low);
+
+            snap.details_total += 1;
+            if mandatory {
+                snap.details_mandatory += 1;
+            }
+            if origin_raw == "active" {
+                snap.details_origin_active += 1;
+                if !mandatory {
+                    snap.details_non_mandatory_active += 1;
+                }
+            } else {
+                snap.details_origin_collected += 1;
+            }
+            match sev_low.as_str() {
+                "critical" => snap.details_critical += 1,
+                "high" => snap.details_high += 1,
+                "medium" => snap.details_medium += 1,
+                "low" => snap.details_low += 1,
+                _ => {}
+            }
+
+            let cat_raw = val.get("category").and_then(Value::as_str).unwrap_or("");
+            let cat_low = cat_raw.to_ascii_lowercase();
+            let src_raw = val.get("source").and_then(Value::as_str).unwrap_or("");
+            let src_low = src_raw.to_ascii_lowercase();
+            let origin_low = origin_raw.to_ascii_lowercase();
+
+            if matches!(
+                src_low.as_str(),
+                "msrc" | "msrc_csaf" | "csaf" | "security_advisory"
+            ) {
+                snap.details_msrc_cnt += 1;
+            }
+            if cat_low == "security" {
+                snap.details_security_cnt += 1;
+                if origin_low == "active" {
+                    snap.details_active_security_cnt += 1;
+                }
+            }
+            if src_low.contains("kube") {
+                snap.details_kube_bench_cnt += 1;
+            }
+            if src_low.contains("azure") || src_low.contains("policy") {
+                snap.details_azure_policy_cnt += 1;
+            }
+            if src_low.contains("mcsb") {
+                snap.details_mcsb_cnt += 1;
+            }
+
+            let rule_id = val
+                .get("id")
+                .or_else(|| val.get("rule_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let title_ko = val
+                .pointer("/explanation/details/title_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let title_en = val
+                .pointer("/explanation/title")
+                .or_else(|| val.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let description_ko = val
+                .pointer("/explanation/details/description_ko")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let description_en = val
+                .pointer("/explanation/description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let category = val
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("general")
+                .to_string();
+            let severity = val
+                .get("severity")
+                .and_then(Value::as_str)
+                .unwrap_or("medium")
+                .to_string();
+            let origin = val
+                .get("origin")
+                .and_then(Value::as_str)
+                .unwrap_or("collected")
+                .to_string();
+            let source = val
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("catalog")
+                .to_string();
+            let resource_type_raw = val
+                .get("resource_type")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| val.pointer("/applies_to/resource_types/0").and_then(Value::as_str))
+                .unwrap_or("azure.resource")
+                .to_string();
+            let remediation_action = val
+                .pointer("/explanation/details/remediation_action")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| val.get("remediates").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
+            let remediation_template_ref = val
+                .pointer("/remediation/template_ref")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let check_logic_kind = val
+                .pointer("/check_logic/kind")
+                .and_then(Value::as_str)
+                .unwrap_or("rego")
+                .to_string();
+            let check_ref = val
+                .pointer("/check_logic/reference")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let check_logic_body: String = val
+                .get("check_logic_body")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(1800)
+                .collect();
+            let source_url = val
+                .pointer("/provenance/source_url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let evaluated_properties = val
+                .pointer("/explanation/details/evaluated_properties")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let trigger_signals = val
+                .pointer("/explanation/details/trigger_signals")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let params_val = val
+                .get("parameters")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+
+            let search_blob_lower = format!(
+                "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                rule_id.to_lowercase(),
+                title_ko.to_lowercase(),
+                description_ko.to_lowercase(),
+                val.pointer("/explanation/title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase(),
+                val.get("resource_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase(),
+                cat_low,
+                src_low,
+            );
+
+            snap.details.push(CachedRuleDetail {
+                rule_id,
+                title_ko,
+                title_en,
+                description_ko,
+                description_en,
+                category,
+                severity,
+                severity_lower: sev_low,
+                origin,
+                source,
+                resource_type_raw,
+                remediation_action,
+                remediation_template_ref,
+                check_logic_kind,
+                check_ref,
+                check_logic_body,
+                source_url,
+                evaluated_properties,
+                trigger_signals,
+                params_val,
+                search_blob_lower,
+            });
+        }
+
+        snap.details.sort_by(|a, b| {
+            rule_detail_sort_rank(&a.severity_lower, &a.origin)
+                .cmp(&rule_detail_sort_rank(&b.severity_lower, &b.origin))
+                .then_with(|| a.rule_id.cmp(&b.rule_id))
+        });
+    }
+
+    snap
+}
+
+async fn load_rule_catalog_snapshot(db: &DbHandle) -> Result<Arc<RuleCatalogSnapshot>, String> {
+    // Heap-only tuple version probe (no TOAST read, zero PostgreSQL temp spill).
+    // Fails closed with Err whenever PostgreSQL is unreachable.
+    let version_sql = format!(
+        "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text \
+         FROM state_kv \
+         WHERE key = {} \
+         LIMIT 1",
+        pg_quote_literal(RULE_LIST_KV_KEY)
+    );
+    let vres = db.query_single_readonly(&version_sql).await?;
+    let Some(vrow) = vres.rows.first() else {
+        return Ok(Arc::new(RuleCatalogSnapshot {
+            version_key: String::from("<missing>"),
+            ..Default::default()
+        }));
+    };
+    let version_key = format!(
+        "{}|{}|{}",
+        cell_str(vrow, 0),
+        cell_str(vrow, 1),
+        cell_str(vrow, 2)
+    );
+
+    let cache = RULE_CATALOG_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some(ref cached) = *guard {
+            if cached.version_key == version_key {
+                return Ok(Arc::clone(cached));
+            }
+        }
+    }
+
+    // Fetch the row once and parse in Rust, eliminating PostgreSQL jsonb_each /
+    // jsonb_array_elements SRF tuplestore temp-file spills.
+    let fetch_sql = format!(
+        "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, value::text \
+         FROM state_kv \
+         WHERE key = {} \
+         LIMIT 1",
+        pg_quote_literal(RULE_LIST_KV_KEY)
+    );
+    let fres = db.query_single_readonly(&fetch_sql).await?;
+    let Some(frow) = fres.rows.first() else {
+        return Ok(Arc::new(RuleCatalogSnapshot {
+            version_key: String::from("<missing>"),
+            ..Default::default()
+        }));
+    };
+    let loaded_ver = format!(
+        "{}|{}|{}",
+        cell_str(frow, 0),
+        cell_str(frow, 1),
+        cell_str(frow, 2)
+    );
+    let raw_json = cell_str(frow, 3);
+    let parsed = tokio::task::spawn_blocking(move || {
+        Arc::new(parse_rule_catalog_snapshot(loaded_ver, &raw_json))
+    })
+    .await
+    .map_err(|e| format!("rule_catalog_parse_join_error:{e}"))?;
+
+    if let Ok(mut guard) = cache.write() {
+        *guard = Some(Arc::clone(&parsed));
+    }
+    Ok(parsed)
+}
 
 #[must_use]
 pub fn is_mandatory_rule_severity(severity: &str) -> bool {
@@ -432,22 +810,14 @@ async fn load_rule_overrides(db: &DbHandle) -> Map<String, Value> {
 }
 
 pub async fn fetch_rule_severity(db: &DbHandle, rule_id: &str) -> Option<String> {
-    let q_active = pg_quote_literal(&format!("active:{rule_id}"));
-    let q_collected = pg_quote_literal(&format!("collected:{rule_id}"));
-    let sql = format!(
-        "SELECT COALESCE(value->'details'->{q_active}->>'severity', value->'details'->{q_collected}->>'severity', '') \
-         FROM state_kv \
-         WHERE key = 'operator-projection:workflow:rule.list' \
-         LIMIT 1"
-    );
-    let res = db.query_single_readonly(&sql).await.ok()?;
-    let row = res.rows.first()?;
-    let sev = cell_str(row, 0);
-    if sev.is_empty() {
-        None
-    } else {
-        Some(sev)
-    }
+    let snap = load_rule_catalog_snapshot(db).await.ok()?;
+    let active_key = format!("active:{rule_id}");
+    let collected_key = format!("collected:{rule_id}");
+    snap.severity_by_detail_key
+        .get(&active_key)
+        .or_else(|| snap.severity_by_detail_key.get(&collected_key))
+        .filter(|s| !s.is_empty())
+        .cloned()
 }
 
 pub async fn fetch_ontology_summary(db: &DbHandle) -> Value {
@@ -2859,130 +3229,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     let lim = clamp_limit(limit, if summary_only { 30 } else { 100 }, 200);
     let off = offset.unwrap_or(0).min(100_000);
 
-    let summary_sql = format!(
-        "SELECT count(*), \
-         count(*) FILTER (WHERE lower(COALESCE(d.val->>'severity','')) IN {MANDATORY_SEVERITIES_SQL}), \
-         count(*) FILTER (WHERE d.val->>'origin' = 'active' AND lower(COALESCE(d.val->>'severity','')) NOT IN {MANDATORY_SEVERITIES_SQL}), \
-         count(*) FILTER (WHERE d.val->>'origin' = 'active'), \
-         count(*) FILTER (WHERE d.val->>'origin' <> 'active'), \
-         count(*) FILTER (WHERE lower(COALESCE(d.val->>'severity','')) = 'critical'), \
-         count(*) FILTER (WHERE lower(COALESCE(d.val->>'severity','')) = 'high'), \
-         count(*) FILTER (WHERE lower(COALESCE(d.val->>'severity','')) = 'medium'), \
-         count(*) FILTER (WHERE lower(COALESCE(d.val->>'severity','')) = 'low') \
-         FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) \
-         WHERE sk.key = 'operator-projection:workflow:rule.list'"
-    );
-
-    let mut clauses: Vec<String> =
-        vec!["sk.key = 'operator-projection:workflow:rule.list'".to_string()];
-    if let Some(q) = clean_opt(search) {
-        let pat = quote_like_contains(q);
-        clauses.push(format!(
-            "(COALESCE(d.val->>'id', d.val->>'rule_id', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->'explanation'->'details'->>'title_ko', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->'explanation'->'details'->>'description_ko', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->'explanation'->>'title', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->>'resource_type', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->>'category', '') ILIKE {pat} ESCAPE '\\' \
-              OR COALESCE(d.val->>'source', '') ILIKE {pat} ESCAPE '\\')"
-        ));
-    }
-    if let Some(sev) = clean_opt(severity_filter) {
-        let low = sev.to_ascii_lowercase();
-        let mapped = match low.as_str() {
-            "긴급" => "critical",
-            "높음" => "high",
-            "보통" => "medium",
-            "낮음" => "low",
-            other => other,
-        };
-        clauses.push(format!(
-            "lower(COALESCE(d.val->>'severity','')) = {}",
-            pg_quote_literal(mapped)
-        ));
-    }
-    if let Some(cat) = clean_opt(category_filter) {
-        let pat = quote_like_contains(cat);
-        clauses.push(format!(
-            "COALESCE(d.val->>'category','') ILIKE {pat} ESCAPE '\\'"
-        ));
-    }
-    if let Some(orig) = clean_opt(origin_filter) {
-        clauses.push(format!(
-            "COALESCE(d.val->>'origin','') = {}",
-            pg_quote_literal(orig)
-        ));
-    }
-    if let Some(fw) = clean_opt(framework_filter) {
-        let pat = quote_like_contains(fw);
-        clauses.push(format!(
-            "COALESCE(d.val->>'source','') ILIKE {pat} ESCAPE '\\'"
-        ));
-    }
-    if let Some(st) = clean_opt(activation_state) {
-        match st.to_ascii_lowercase().as_str() {
-            "mandatory" => {
-                clauses.push(format!(
-                    "lower(COALESCE(d.val->>'severity','')) IN {MANDATORY_SEVERITIES_SQL}"
-                ));
-            }
-            "enabled" => {
-                clauses.push(format!(
-                    "(lower(COALESCE(d.val->>'severity','')) IN {MANDATORY_SEVERITIES_SQL} OR d.val->>'origin' = 'active')"
-                ));
-            }
-            "disabled" => {
-                clauses.push(format!(
-                    "(lower(COALESCE(d.val->>'severity','')) NOT IN {MANDATORY_SEVERITIES_SQL} AND COALESCE(d.val->>'origin','') <> 'active')"
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    let where_sql = clauses.join(" AND ");
-    let filtered_cnt_sql = format!(
-        "SELECT count(*) FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) WHERE {where_sql}"
-    );
-    let page_sql = format!(
-        "SELECT \
-            COALESCE(d.val->>'id', d.val->>'rule_id', ''), \
-            COALESCE(d.val->'explanation'->'details'->>'title_ko', ''), \
-            COALESCE(d.val->'explanation'->>'title', d.val->>'id', ''), \
-            COALESCE(d.val->'explanation'->'details'->>'description_ko', ''), \
-            COALESCE(d.val->'explanation'->>'description', ''), \
-            COALESCE(d.val->>'category', 'general'), \
-            COALESCE(d.val->>'severity', 'medium'), \
-            COALESCE(d.val->>'origin', 'collected'), \
-            COALESCE(d.val->>'source', 'catalog'), \
-            COALESCE(NULLIF(d.val->>'resource_type', ''), d.val->'applies_to'->'resource_types'->>0, 'azure.resource'), \
-            COALESCE(NULLIF(d.val->'explanation'->'details'->>'remediation_action', ''), d.val->>'remediates', ''), \
-            COALESCE(d.val->'remediation'->>'template_ref', ''), \
-            COALESCE(d.val->'check_logic'->>'kind', 'rego'), \
-            COALESCE(d.val->'check_logic'->>'reference', ''), \
-            left(COALESCE(d.val->>'check_logic_body', ''), 1800), \
-            COALESCE(d.val->'provenance'->>'source_url', ''), \
-            COALESCE(d.val->'explanation'->'details'->>'evaluated_properties', ''), \
-            COALESCE(d.val->'explanation'->'details'->>'trigger_signals', ''), \
-            COALESCE(d.val->'parameters'::text, '{{}}') \
-         FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) \
-         WHERE {where_sql} \
-         ORDER BY \
-            CASE \
-              WHEN lower(COALESCE(d.val->>'severity','')) = 'critical' THEN 0 \
-              WHEN lower(COALESCE(d.val->>'severity','')) = 'high' AND d.val->>'origin' = 'active' THEN 1 \
-              WHEN lower(COALESCE(d.val->>'severity','')) = 'high' THEN 2 \
-              WHEN d.val->>'origin' = 'active' THEN 3 \
-              ELSE 4 \
-            END, \
-            COALESCE(d.val->>'id', d.val->>'rule_id', '') ASC \
-         LIMIT {lim} OFFSET {off}"
-    );
-
-    let (sum_res, fcnt_res, page_res, overrides_map, outcomes_map) = tokio::join!(
-        db.query_single_readonly(&summary_sql),
-        db.query_single_readonly(&filtered_cnt_sql),
-        db.query_single_readonly(&page_sql),
+    let (snap_res, overrides_map, outcomes_map) = tokio::join!(
+        load_rule_catalog_snapshot(db),
         load_rule_overrides(db),
         load_baseline_outcomes(db),
     );
@@ -3025,7 +3273,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         &fallback_outcomes
     };
 
-    let (Ok(sum_q), Ok(page_q)) = (sum_res, page_res) else {
+    let Ok(snap) = snap_res else {
         // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
         // when explicitly queried by framework/source, locked state, or `sub-shield.` search.
         let explicit_shield_query = clean_opt(framework_filter)
@@ -3086,28 +3334,77 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         );
     };
 
-    let sum_row = sum_q.rows.first();
-    let total_all = sum_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as u64 + sub_shield_total;
-    let mandatory_total =
-        sum_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as u64 + sub_shield_total;
-    let non_mandatory_active = sum_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as u64;
-    let origin_active_raw =
-        sum_row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0) as u64 + sub_shield_total;
-    let origin_collected_raw = sum_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0).max(0) as u64;
-    let critical_count =
-        sum_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0) as u64 + sub_shield_critical;
-    let high_count =
-        sum_row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0) as u64 + sub_shield_high;
-    let medium_count = sum_row.and_then(|r| cell_i64(r, 7)).unwrap_or(0).max(0) as u64;
-    let low_count = sum_row.and_then(|r| cell_i64(r, 8)).unwrap_or(0).max(0) as u64;
+    let total_all = snap.details_total + sub_shield_total;
+    let mandatory_total = snap.details_mandatory + sub_shield_total;
+    let non_mandatory_active = snap.details_non_mandatory_active;
+    let origin_active_raw = snap.details_origin_active + sub_shield_total;
+    let origin_collected_raw = snap.details_origin_collected;
+    let critical_count = snap.details_critical + sub_shield_critical;
+    let high_count = snap.details_high + sub_shield_high;
+    let medium_count = snap.details_medium;
+    let low_count = snap.details_low;
 
     let enabled_total = (mandatory_total + non_mandatory_active).min(total_all);
     let disabled_total = total_all.saturating_sub(enabled_total);
-    let db_filtered_total = fcnt_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
-        .unwrap_or(page_q.rows.len() as i64)
-        .max(0) as u64;
+
+    let search_low = clean_opt(search).map(|q| q.to_lowercase());
+    let sev_mapped = clean_opt(severity_filter).map(|sev| {
+        let low = sev.to_ascii_lowercase();
+        match low.as_str() {
+            "긴급" => String::from("critical"),
+            "높음" => String::from("high"),
+            "보통" => String::from("medium"),
+            "낮음" => String::from("low"),
+            _ => low,
+        }
+    });
+    let cat_low = clean_opt(category_filter).map(|c| c.to_lowercase());
+    let orig_exact = clean_opt(origin_filter);
+    let fw_low = clean_opt(framework_filter).map(|f| f.to_lowercase());
+    let act_state_low = clean_opt(activation_state).map(|s| s.to_ascii_lowercase());
+
+    let matched_details: Vec<&CachedRuleDetail> = snap
+        .details
+        .iter()
+        .filter(|entry| {
+            if let Some(ref q) = search_low {
+                if !entry.search_blob_lower.contains(q.as_str()) {
+                    return false;
+                }
+            }
+            if let Some(ref sev) = sev_mapped {
+                if entry.severity_lower != *sev {
+                    return false;
+                }
+            }
+            if let Some(ref cat) = cat_low {
+                if !entry.category.to_lowercase().contains(cat.as_str()) {
+                    return false;
+                }
+            }
+            if let Some(orig) = orig_exact {
+                if entry.origin != orig {
+                    return false;
+                }
+            }
+            if let Some(ref fw) = fw_low {
+                if !entry.source.to_lowercase().contains(fw.as_str()) {
+                    return false;
+                }
+            }
+            if let Some(ref st) = act_state_low {
+                let mandatory = is_mandatory_rule_severity(&entry.severity_lower);
+                match st.as_str() {
+                    "mandatory" if !mandatory => return false,
+                    "enabled" if !mandatory && entry.origin != "active" => return false,
+                    "disabled" if mandatory || entry.origin == "active" => return false,
+                    _ => {}
+                }
+            }
+            true
+        })
+        .collect();
+    let db_filtered_total = matched_details.len() as u64;
     let cand_list: Vec<Value> =
         if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate")) {
             let cand_doc = list_candidate_rules(db).await;
@@ -3144,38 +3441,37 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         }
     }
     let remaining_slots = lim.saturating_sub(rules.len());
-    for row in page_q.rows.iter().take(remaining_slots) {
-        let rule_id = cell_str(row, 0);
+    for entry in matched_details.into_iter().skip(off).take(remaining_slots) {
+        let rule_id = entry.rule_id.clone();
         if rule_id.is_empty() {
             continue;
         }
-        let raw_title_ko = cell_str(row, 1);
-        let title_en = cell_str(row, 2);
-        let description_ko = cell_str(row, 3);
-        let description_en = cell_str(row, 4);
-        let category = cell_str(row, 5);
-        let severity = cell_str(row, 6);
-        let origin = cell_str(row, 7);
-        let source = cell_str(row, 8);
-        let resource_type = format_rule_resource_type(&cell_str(row, 9));
-        let remediation_action = cell_str(row, 10);
-        let remediation_template_ref = cell_str(row, 11);
-        let check_logic_kind = cell_str(row, 12);
-        let check_ref = cell_str(row, 13);
-        let check_logic_body = cell_str(row, 14);
-        let source_url = cell_str(row, 15);
-        let evaluated_properties = cell_str(row, 16);
-        let trigger_signals = cell_str(row, 17);
-        let params_val: Value =
-            serde_json::from_str(&cell_str(row, 18)).unwrap_or_else(|_| json!({}));
+        let raw_title_ko = entry.title_ko.as_str();
+        let title_en = entry.title_en.as_str();
+        let description_ko = entry.description_ko.as_str();
+        let description_en = entry.description_en.as_str();
+        let category = entry.category.as_str();
+        let severity = entry.severity.as_str();
+        let origin = entry.origin.as_str();
+        let source = entry.source.as_str();
+        let resource_type = format_rule_resource_type(&entry.resource_type_raw);
+        let remediation_action = entry.remediation_action.as_str();
+        let remediation_template_ref = entry.remediation_template_ref.as_str();
+        let check_logic_kind = entry.check_logic_kind.as_str();
+        let check_ref = entry.check_ref.as_str();
+        let check_logic_body = entry.check_logic_body.as_str();
+        let source_url = entry.source_url.as_str();
+        let evaluated_properties = entry.evaluated_properties.as_str();
+        let trigger_signals = entry.trigger_signals.as_str();
+        let params_val = entry.params_val.clone();
 
         let title_ko = if !raw_title_ko.trim().is_empty() {
             raw_title_ko.trim().to_string()
         } else {
-            humanize_rule_title_ko(&title_en, &rule_id, &resource_type)
+            humanize_rule_title_ko(title_en, &rule_id, &resource_type)
         };
 
-        let mandatory_active = is_mandatory_rule_severity(&severity);
+        let mandatory_active = is_mandatory_rule_severity(severity);
         let ov = overrides_map.get(&rule_id);
         let override_enabled = ov.and_then(|o| o.get("enabled")).and_then(Value::as_bool);
         let enabled = if mandatory_active {
@@ -3199,14 +3495,14 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             build_rule_guidance_ko(&RuleGuidanceInput {
                 rule_id: &rule_id,
                 title_ko: &title_ko,
-                description_ko: &description_ko,
+                description_ko,
                 resource_type: &resource_type,
-                category: &category,
-                severity: &severity,
-                evaluated_properties: &evaluated_properties,
-                remediation_action: &remediation_action,
-                remediation_template_ref: &remediation_template_ref,
-                check_logic_ref: &check_ref,
+                category,
+                severity,
+                evaluated_properties,
+                remediation_action,
+                remediation_template_ref,
+                check_logic_ref: check_ref,
                 params: &params_val,
                 outcome,
             });
@@ -3254,7 +3550,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         };
 
         let condition_display = if !check_logic_body.trim().is_empty() {
-            check_logic_body.clone()
+            check_logic_body.to_string()
         } else if !check_ref.is_empty() {
             format!(
                 "kind: {check_logic_kind}\nreference: {check_ref}\nresource_type: {resource_type}\nseverity: {severity}\nmandatory_active: {mandatory_active}"
@@ -3275,7 +3571,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "summary": utf8_truncate(&summary_ko, 180),
                 "category": category,
                 "severity": severity,
-                "origin": if enabled { "active" } else { origin.as_str() },
+                "origin": if enabled { "active" } else { origin },
                 "source": source,
                 "resource_type": resource_type,
                 "remediation_action": remediation_action,
@@ -3298,7 +3594,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "summary": summary_ko,
                 "category": category,
                 "severity": severity,
-                "origin": if enabled { "active" } else { origin.as_str() },
+                "origin": if enabled { "active" } else { origin },
                 "raw_origin": origin,
                 "source": source,
                 "resource_type": resource_type,
@@ -3452,19 +3748,12 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         count(*) FILTER (WHERE action_kind = 'measurement.control_loop.v1'), \
         count(*) FILTER (WHERE action_kind = 'mimir.rule-source.observed') \
         FROM audit_log";
-    let rule_cnt_sql = format!(
-        "SELECT count(*), \
-         count(*) FILTER (WHERE lower(COALESCE(elem->>'severity','')) IN {MANDATORY_SEVERITIES_SQL}), \
-         count(*) FILTER (WHERE elem->>'origin' = 'active') \
-         FROM state_kv, jsonb_array_elements(value->'rules') elem \
-         WHERE key = 'operator-projection:workflow:rule.list'"
-    );
     let (f_res, a_res, r_res) = tokio::join!(
         db.query_single_readonly(finding_sql),
         db.query_single_readonly(audit_sql),
-        db.query_single_readonly(&rule_cnt_sql),
+        load_rule_catalog_snapshot(db),
     );
-    let (Ok(fq), Ok(aq), Ok(rq)) = (f_res, a_res, r_res) else {
+    let (Ok(fq), Ok(aq), Ok(rsnap)) = (f_res, a_res, r_res) else {
         return db.not_measured(
             "governance",
             "/api/v4/governance/rules/findings-summary",
@@ -3492,9 +3781,9 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
         .first()
         .and_then(|r| cell_i64(r, 3))
         .unwrap_or(0);
-    let total_rules = rq.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
-    let mandatory_rules = rq.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
-    let active_rules = rq.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
+    let total_rules = rsnap.rules_total;
+    let mandatory_rules = rsnap.rules_mandatory;
+    let active_rules = rsnap.rules_active;
 
     json!({
         "measurement_status": "measured",
@@ -3615,17 +3904,9 @@ pub async fn update_rule_activation(
 }
 
 pub async fn fetch_mandatory_rule_counts(db: &DbHandle) -> Option<(u64, u64)> {
-    let sql = format!(
-        "SELECT \
-            count(*) FILTER (WHERE lower(COALESCE(elem->>'severity','')) IN {MANDATORY_SEVERITIES_SQL}), \
-            count(*) FILTER (WHERE lower(COALESCE(elem->>'severity','')) IN {MANDATORY_SEVERITIES_SQL} AND COALESCE(elem->>'origin','') <> 'active') \
-         FROM state_kv, jsonb_array_elements(value->'rules') elem \
-         WHERE key = 'operator-projection:workflow:rule.list'"
-    );
-    let res = db.query_single_readonly(&sql).await.ok()?;
-    let row = res.rows.first()?;
-    let total = cell_i64(row, 0).unwrap_or(0).max(0) as u64;
-    let newly_enforced = cell_i64(row, 1).unwrap_or(0).max(0) as u64;
+    let snap = load_rule_catalog_snapshot(db).await.ok()?;
+    let total = snap.rules_mandatory.max(0) as u64;
+    let newly_enforced = snap.rules_mandatory_not_active;
     Some((total, newly_enforced))
 }
 
@@ -6333,12 +6614,6 @@ pub async fn fetch_frameworks(
             'operator-projection:workflow:wara.list', \
             'operator-projection:workflow:best-practice.list' \
         )";
-    let msrc_cnt_sql = "SELECT \
-        count(*) FILTER (WHERE lower(COALESCE(d.val->>'source','')) IN ('msrc', 'msrc_csaf', 'csaf', 'security_advisory')), \
-        count(*) FILTER (WHERE lower(COALESCE(d.val->>'category','')) = 'security') \
-        FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) \
-        WHERE sk.key = 'operator-projection:workflow:rule.list'";
-
     let target_fw = if selected == "all" { "mcsb" } else { selected };
     let target_key = match target_fw {
         "mcsb" => Some("operator-projection:workflow:mcsb-assessment.list"),
@@ -6348,7 +6623,7 @@ pub async fn fetch_frameworks(
         _ => None,
     };
 
-    let (counts_res, msrc_res, controls_res) = if let Some(kv_key) = target_key {
+    let (counts_res, rule_snap_res, controls_res) = if let Some(kv_key) = target_key {
         let search_clause = match clean_opt(search) {
             Some(q) => {
                 let pat = quote_like_contains(q);
@@ -6382,14 +6657,14 @@ pub async fn fetch_frameworks(
         );
         let (a, b, c) = tokio::join!(
             db.query_single_readonly(counts_sql),
-            db.query_single_readonly(msrc_cnt_sql),
+            load_rule_catalog_snapshot(db),
             db.query_single_readonly(&list_sql),
         );
         (a, b, Some(c))
     } else {
         let (a, b) = tokio::join!(
             db.query_single_readonly(counts_sql),
-            db.query_single_readonly(msrc_cnt_sql),
+            load_rule_catalog_snapshot(db),
         );
         (a, b, None)
     };
@@ -6437,15 +6712,9 @@ pub async fn fetch_frameworks(
         eval_sources.insert(fw_name.to_string(), Value::String(esrc));
     }
 
-    let (rule_list_msrc_cnt, security_rule_cnt) = msrc_res
+    let (rule_list_msrc_cnt, security_rule_cnt) = rule_snap_res
         .ok()
-        .and_then(|r| r.rows.first().cloned())
-        .map(|row| {
-            (
-                cell_i64(&row, 0).unwrap_or(0),
-                cell_i64(&row, 1).unwrap_or(0),
-            )
-        })
+        .map(|s| (s.details_msrc_cnt, s.details_security_cnt))
         .unwrap_or((0, 0));
 
     let msrc_catalog = load_msrc_csaf_catalog_async().await;
@@ -8880,18 +9149,8 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
         load_code_security_governance_async(),
     );
 
-    let sec_rules_sql = "SELECT \
-            count(*), \
-            count(*) FILTER (WHERE lower(COALESCE(d.val->>'category','')) = 'security'), \
-            count(*) FILTER (WHERE lower(COALESCE(d.val->>'category','')) = 'security' AND lower(COALESCE(d.val->>'origin','')) = 'active'), \
-            count(*) FILTER (WHERE lower(COALESCE(d.val->>'source','')) LIKE '%kube%'), \
-            count(*) FILTER (WHERE lower(COALESCE(d.val->>'source','')) LIKE '%azure%' OR lower(COALESCE(d.val->>'source','')) LIKE '%policy%'), \
-            count(*) FILTER (WHERE lower(COALESCE(d.val->>'source','')) LIKE '%mcsb%') \
-        FROM state_kv sk, jsonb_each(sk.value->'details') AS d(k, val) \
-        WHERE sk.key = 'operator-projection:workflow:rule.list'";
-
     let (rules_res, proj_rt, unknown_val) = tokio::join!(
-        db.query_single_readonly(sec_rules_sql),
+        load_rule_catalog_snapshot(db),
         fetch_msrc_projection_and_runtime_cves(db),
         fetch_security_unknown_vulns(db),
     );
@@ -8900,15 +9159,14 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
     let (total_rules, sec_rules, active_sec_rules, kube_bench_cnt, azure_policy_cnt, mcsb_rules_cnt) =
         rules_res
             .ok()
-            .and_then(|q| q.rows.first().cloned())
-            .map(|r| {
+            .map(|s| {
                 (
-                    cell_i64(&r, 0).unwrap_or(0),
-                    cell_i64(&r, 1).unwrap_or(0),
-                    cell_i64(&r, 2).unwrap_or(0),
-                    cell_i64(&r, 3).unwrap_or(0),
-                    cell_i64(&r, 4).unwrap_or(0),
-                    cell_i64(&r, 5).unwrap_or(0),
+                    s.details_total as i64,
+                    s.details_security_cnt,
+                    s.details_active_security_cnt,
+                    s.details_kube_bench_cnt,
+                    s.details_azure_policy_cnt,
+                    s.details_mcsb_cnt,
                 )
             })
             .unwrap_or((0, 0, 0, 0, 0, 0));
@@ -12190,5 +12448,66 @@ pub async fn infer_document_causal_ontology(
         }
     }))
 }
+
+#[cfg(test)]
+mod rule_catalog_cache_tests {
+    use super::*;
+
+    #[test]
+    fn parse_rule_catalog_snapshot_computes_counts_and_deterministic_sort() {
+        let raw = r#"{
+            "rules": [
+                {"id":"r-crit","severity":"critical","origin":"collected"},
+                {"id":"r-high-act","severity":"high","origin":"active"},
+                {"id":"r-med-act","severity":"medium","origin":"active"},
+                {"id":"r-low","severity":"low","origin":"collected"}
+            ],
+            "details": {
+                "collected:r-low": {
+                    "id":"r-low","severity":"low","origin":"collected","category":"cost","source":"wara",
+                    "resource_type":"azure.storage","explanation":{"title":"Low Rule","details":{"title_ko":"낮음 규칙"}}
+                },
+                "active:r-high-act": {
+                    "id":"r-high-act","severity":"high","origin":"active","category":"security","source":"mcsb",
+                    "resource_type":"azure.aks","explanation":{"title":"High Active","details":{"title_ko":"높음 활성"}}
+                },
+                "collected:r-crit": {
+                    "id":"r-crit","severity":"critical","origin":"collected","category":"security","source":"msrc_csaf",
+                    "resource_type":"azure.vm","explanation":{"title":"Crit Rule","details":{"title_ko":"긴급 규칙"}}
+                },
+                "active:r-med-act": {
+                    "id":"r-med-act","severity":"medium","origin":"active","category":"reliability","source":"azure_policy",
+                    "resource_type":"azure.sql","explanation":{"title":"Med Active","details":{"title_ko":"보통 활성"}}
+                }
+            }
+        }"#;
+        let snap = parse_rule_catalog_snapshot("fdai|2026-11-29|42".to_string(), raw);
+        assert_eq!(snap.rules_total, 4);
+        assert_eq!(snap.rules_mandatory, 2);
+        assert_eq!(snap.rules_active, 2);
+        assert_eq!(snap.rules_mandatory_not_active, 1);
+
+        assert_eq!(snap.details_total, 4);
+        assert_eq!(snap.details_mandatory, 2);
+        assert_eq!(snap.details_non_mandatory_active, 1);
+        assert_eq!(snap.details_critical, 1);
+        assert_eq!(snap.details_high, 1);
+        assert_eq!(snap.details_medium, 1);
+        assert_eq!(snap.details_low, 1);
+        assert_eq!(snap.details_msrc_cnt, 1);
+        assert_eq!(snap.details_security_cnt, 2);
+        assert_eq!(snap.details_active_security_cnt, 1);
+        assert_eq!(snap.details_mcsb_cnt, 1);
+        assert_eq!(snap.details_azure_policy_cnt, 1);
+        assert_eq!(
+            snap.severity_by_detail_key.get("collected:r-crit").map(String::as_str),
+            Some("critical")
+        );
+
+        let ordered_ids: Vec<&str> = snap.details.iter().map(|d| d.rule_id.as_str()).collect();
+        assert_eq!(ordered_ids, vec!["r-crit", "r-high-act", "r-med-act", "r-low"]);
+    }
+}
+
 
 

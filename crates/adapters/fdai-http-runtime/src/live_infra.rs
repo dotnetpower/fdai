@@ -9,9 +9,9 @@ use fdai_adapter_postgres::temporal_causal_pg::{
 };
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::RwLock;
 
 use crate::auth::OperatorRole;
@@ -44,7 +44,6 @@ pub fn access_scope_for_rank(rank: u8) -> &'static str {
     }
 }
 
-const RULES_SUMMARY_CACHE_TTL: Duration = Duration::from_secs(30);
 const MAX_ONTOLOGY_FILTER_LEN: usize = 128;
 
 fn quote_like_contains(raw: &str) -> String {
@@ -69,13 +68,174 @@ const KAFKA_MAX_FETCH_BYTES: i32 = 262_144;
 
 #[derive(Clone, Debug)]
 struct RulesSummaryCache {
-    fetched_at: Instant,
     total: u64,
     resource_type_count: u64,
     by_origin: BTreeMap<String, u64>,
     by_category: BTreeMap<String, u64>,
     by_severity: BTreeMap<String, u64>,
     by_source: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug)]
+struct RulesCatalogSnapshot {
+    version_key: String,
+    summary: RulesSummaryCache,
+    rules: Vec<Value>,
+    severity_by_id: BTreeMap<String, String>,
+}
+
+fn top_n_counts(counts: BTreeMap<String, u64>, max_entries: usize) -> BTreeMap<String, u64> {
+    if counts.len() <= max_entries {
+        return counts;
+    }
+    let mut ranked: Vec<(String, u64)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ranked.truncate(max_entries);
+    ranked.into_iter().collect()
+}
+
+fn build_rules_catalog_snapshot(
+    version_key: String,
+    raw_rules_json: &str,
+) -> RulesCatalogSnapshot {
+    let rules = serde_json::from_str::<Value>(raw_rules_json)
+        .ok()
+        .and_then(|v| match v {
+            Value::Array(arr) => Some(arr),
+            _ => None,
+        })
+        .unwrap_or_default();
+
+    let total = rules.len() as u64;
+    let mut resource_types: HashSet<String> = HashSet::new();
+    let mut active = 0_u64;
+    let mut collected = 0_u64;
+    let mut by_category_all: BTreeMap<String, u64> = BTreeMap::new();
+    let mut by_severity_all: BTreeMap<String, u64> = BTreeMap::new();
+    let mut by_source_all: BTreeMap<String, u64> = BTreeMap::new();
+    let mut severity_by_id: BTreeMap<String, String> = BTreeMap::new();
+
+    for r in &rules {
+        if let Some(rt) = r
+            .get("resource_type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            resource_types.insert(rt.to_string());
+        }
+        let origin = r.get("origin").and_then(Value::as_str).unwrap_or("collected");
+        if origin == "active" {
+            active = active.saturating_add(1);
+        } else {
+            collected = collected.saturating_add(1);
+        }
+        let cat = r
+            .get("category")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("general");
+        *by_category_all.entry(cat.to_string()).or_insert(0) += 1;
+
+        let sev = r
+            .get("severity")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("medium");
+        *by_severity_all.entry(sev.to_string()).or_insert(0) += 1;
+
+        let src = r
+            .get("source")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("catalog");
+        *by_source_all.entry(src.to_string()).or_insert(0) += 1;
+
+        if let Some(id) = r
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            severity_by_id
+                .entry(id.to_string())
+                .or_insert_with(|| sev.trim().to_string());
+        }
+    }
+
+    let mut by_origin = BTreeMap::new();
+    by_origin.insert(String::from("active"), active);
+    by_origin.insert(String::from("collected"), collected);
+
+    let summary = RulesSummaryCache {
+        total,
+        resource_type_count: resource_types.len() as u64,
+        by_origin,
+        by_category: top_n_counts(by_category_all, 40),
+        by_severity: top_n_counts(by_severity_all, 20),
+        by_source: top_n_counts(by_source_all, 40),
+    };
+
+    RulesCatalogSnapshot {
+        version_key,
+        summary,
+        rules,
+        severity_by_id,
+    }
+}
+
+fn rule_matches_query_filters(
+    r: &Value,
+    origin_filter: Option<&str>,
+    category_filter: Option<&str>,
+    severity_filter: Option<&str>,
+    source_filter: Option<&str>,
+    mandatory_only: bool,
+    search_lower: Option<&str>,
+) -> bool {
+    let origin = r.get("origin").and_then(Value::as_str).unwrap_or("");
+    let severity = r.get("severity").and_then(Value::as_str).unwrap_or("");
+
+    if let Some(v) = origin_filter {
+        if v == "active" {
+            if origin != "active" && !is_mandatory_rule_severity(severity) {
+                return false;
+            }
+        } else if origin != v {
+            return false;
+        }
+    }
+    if let Some(v) = category_filter {
+        let cat = r.get("category").and_then(Value::as_str).unwrap_or("");
+        if cat != v {
+            return false;
+        }
+    }
+    if let Some(v) = severity_filter {
+        if !severity.eq_ignore_ascii_case(v) {
+            return false;
+        }
+    }
+    if let Some(v) = source_filter {
+        let src = r.get("source").and_then(Value::as_str).unwrap_or("");
+        if src != v {
+            return false;
+        }
+    }
+    if mandatory_only && !is_mandatory_rule_severity(severity) {
+        return false;
+    }
+    if let Some(q) = search_lower {
+        let id = r.get("id").and_then(Value::as_str).unwrap_or("");
+        let rt = r.get("resource_type").and_then(Value::as_str).unwrap_or("");
+        let title = r.get("title").and_then(Value::as_str).unwrap_or("");
+        if !id.to_ascii_lowercase().contains(q)
+            && !rt.to_ascii_lowercase().contains(q)
+            && !title.to_ascii_lowercase().contains(q)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Default)]
@@ -85,7 +245,7 @@ struct InfraStatusState {
     kafka_reachable: Option<bool>,
     kafka_last_observed_at: Option<String>,
     kafka_events_relayed: u64,
-    rules_cache: Option<RulesSummaryCache>,
+    rules_catalog: Option<Arc<RulesCatalogSnapshot>>,
 }
 
 #[derive(Clone)]
@@ -1429,80 +1589,63 @@ impl LiveInfraHandle {
         serde_json::from_str::<Value>(raw).ok().filter(Value::is_object)
     }
 
-    async fn load_or_refresh_rules_summary(&self, now_iso: &str) -> Option<RulesSummaryCache> {
+    async fn load_or_refresh_rules_catalog(
+        &self,
+        now_iso: &str,
+    ) -> Option<Arc<RulesCatalogSnapshot>> {
+        // Check heap-only tuple metadata (database + updated_at + xmin) without touching TOAST.
+        // Fails closed (returns None) whenever PostgreSQL is unreachable.
+        let version_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text \
+                           FROM state_kv \
+                           WHERE key = 'operator-projection:workflow:rule.list' \
+                           LIMIT 1";
+        let vres = self.pg_query(version_sql, now_iso).await?;
+        let Some(vrow) = vres.rows.first() else {
+            let empty = Arc::new(build_rules_catalog_snapshot(String::from("<missing>"), "[]"));
+            let mut st = self.status.write().await;
+            st.rules_catalog = Some(Arc::clone(&empty));
+            return Some(empty);
+        };
+        let version_key = format!(
+            "{}|{}|{}",
+            cell_str(vrow, 0),
+            cell_str(vrow, 1),
+            cell_str(vrow, 2)
+        );
         {
             let st = self.status.read().await;
-            if let Some(ref cached) = st.rules_cache {
-                if cached.fetched_at.elapsed() < RULES_SUMMARY_CACHE_TTL {
-                    return Some(cached.clone());
+            if let Some(ref cached) = st.rules_catalog {
+                if cached.version_key == version_key {
+                    return Some(Arc::clone(cached));
                 }
             }
         }
-        let totals_sql = "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT count(*), count(DISTINCT NULLIF(r->>'resource_type', '')), count(*) FILTER (WHERE COALESCE(r->>'origin','collected') = 'active'), count(*) FILTER (WHERE COALESCE(r->>'origin','collected') <> 'active') FROM elems";
-        let tres = self.pg_query(totals_sql, now_iso).await?;
-        let trow = tres.rows.first()?;
-        let total = cell_u64(trow, 0);
-        let resource_type_count = cell_u64(trow, 1);
-        let active = cell_u64(trow, 2);
-        let collected = cell_u64(trow, 3);
-        let mut by_origin = BTreeMap::new();
-        by_origin.insert(String::from("active"), active);
-        by_origin.insert(String::from("collected"), collected);
 
-        let mut by_category = BTreeMap::new();
-        if let Some(cr) = self
-            .pg_query(
-                "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT COALESCE(NULLIF(r->>'category',''), 'general'), count(*) FROM elems GROUP BY 1 ORDER BY 2 DESC LIMIT 40",
-                now_iso,
-            )
-            .await
-        {
-            for r in &cr.rows {
-                by_category.insert(cell_str(r, 0).to_string(), cell_u64(r, 1));
-            }
-        }
-
-        let mut by_severity = BTreeMap::new();
-        if let Some(sr) = self
-            .pg_query(
-                "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT COALESCE(NULLIF(r->>'severity',''), 'medium'), count(*) FROM elems GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
-                now_iso,
-            )
-            .await
-        {
-            for r in &sr.rows {
-                by_severity.insert(cell_str(r, 0).to_string(), cell_u64(r, 1));
-            }
-        }
-
-        let mut by_source = BTreeMap::new();
-        if let Some(src_r) = self
-            .pg_query(
-                "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT COALESCE(NULLIF(r->>'source',''), 'catalog'), count(*) FROM elems GROUP BY 1 ORDER BY 2 DESC LIMIT 40",
-                now_iso,
-            )
-            .await
-        {
-            for r in &src_r.rows {
-                by_source.insert(cell_str(r, 0).to_string(), cell_u64(r, 1));
-            }
-        }
-
-        let summary = RulesSummaryCache {
-            fetched_at: Instant::now(),
-            total,
-            resource_type_count,
-            by_origin,
-            by_category,
-            by_severity,
-            by_source,
+        // Single-row fetch avoids PostgreSQL SRF tuplestore temp spills from jsonb_array_elements.
+        let fetch_sql = "SELECT current_database()::text, COALESCE(updated_at::text, ''), xmin::text, \
+                         COALESCE((value->'rules')::text, '[]') \
+                         FROM state_kv \
+                         WHERE key = 'operator-projection:workflow:rule.list' \
+                         LIMIT 1";
+        let fres = self.pg_query(fetch_sql, now_iso).await?;
+        let snapshot = if let Some(frow) = fres.rows.first() {
+            let loaded_ver = format!(
+                "{}|{}|{}",
+                cell_str(frow, 0),
+                cell_str(frow, 1),
+                cell_str(frow, 2)
+            );
+            Arc::new(build_rules_catalog_snapshot(loaded_ver, cell_str(frow, 3)))
+        } else {
+            Arc::new(build_rules_catalog_snapshot(String::from("<missing>"), "[]"))
         };
-        self.status.write().await.rules_cache = Some(summary.clone());
-        Some(summary)
+        let mut st = self.status.write().await;
+        st.rules_catalog = Some(Arc::clone(&snapshot));
+        Some(snapshot)
     }
 
     pub async fn invalidate_rules_cache(&self) {
-        self.status.write().await.rules_cache = None;
+        self.status.write().await.rules_catalog = None;
     }
 
     pub async fn load_pg_rule_activations(
@@ -1561,31 +1704,32 @@ impl LiveInfraHandle {
     }
 
     pub async fn lookup_rule_severity(&self, rule_id: &str, now_iso: &str) -> Option<String> {
-        let sql = format!(
-            "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT COALESCE(NULLIF(r->>'severity',''), 'medium') FROM elems WHERE r->>'id' = {} LIMIT 1",
-            pg_quote_literal(rule_id)
-        );
-        let res = self.pg_query(&sql, now_iso).await?;
-        let row = res.rows.first()?;
-        let sev = cell_str(row, 0).trim();
-        if sev.is_empty() {
-            None
-        } else {
-            Some(sev.to_string())
-        }
+        let snapshot = self.load_or_refresh_rules_catalog(now_iso).await?;
+        snapshot
+            .severity_by_id
+            .get(rule_id.trim())
+            .filter(|s| !s.is_empty())
+            .cloned()
     }
 
     pub async fn list_mandatory_severity_rules(&self, now_iso: &str) -> Vec<(String, String)> {
-        let sql = "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT r->>'id', COALESCE(NULLIF(r->>'severity',''), 'medium') FROM elems WHERE LOWER(COALESCE(r->>'severity','')) IN ('critical', 'high', 'sev1', 'sev2', 'p0', 'p1', '긴급', '높음') LIMIT 5000";
-        let Some(res) = self.pg_query(sql, now_iso).await else {
+        let Some(snapshot) = self.load_or_refresh_rules_catalog(now_iso).await else {
             return Vec::new();
         };
-        let mut out = Vec::with_capacity(res.rows.len());
-        for r in &res.rows {
-            let id = cell_str(r, 0).trim();
-            let sev = cell_str(r, 1).trim();
-            if !id.is_empty() {
+        let mut out = Vec::new();
+        for r in &snapshot.rules {
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            let sev = r
+                .get("severity")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("medium");
+            if !id.is_empty() && is_mandatory_rule_severity(sev) {
                 out.push((id.to_string(), sev.to_string()));
+                if out.len() >= 5000 {
+                    break;
+                }
             }
         }
         out
@@ -1597,7 +1741,8 @@ impl LiveInfraHandle {
         store_overrides: &BTreeMap<String, StoredRuleActivation>,
         now_iso: &str,
     ) -> Option<Value> {
-        let summary = self.load_or_refresh_rules_summary(now_iso).await?;
+        let snapshot = self.load_or_refresh_rules_catalog(now_iso).await?;
+        let summary = &snapshot.summary;
         let mut merged_overrides = self.load_pg_rule_activations(now_iso).await;
         for (k, v) in store_overrides {
             merged_overrides.insert(k.clone(), v.clone());
@@ -1618,130 +1763,123 @@ impl LiveInfraHandle {
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty() && s != "all");
 
-        let mut conds: Vec<String> = Vec::new();
-        if let Some(v) = params.get("origin").filter(|s| !s.is_empty()) {
-            if v == "active" {
-                // Critical/High rules are always treated as active under the mandatory policy.
-                conds.push("(COALESCE(r->>'origin','') = 'active' OR LOWER(COALESCE(r->>'severity','')) IN ('critical','high','sev1','sev2','p0','p1','긴급','높음'))".to_string());
-            } else {
-                conds.push(format!("COALESCE(r->>'origin','') = {}", pg_quote_literal(v)));
-            }
-        }
-        if let Some(v) = params.get("category").filter(|s| !s.is_empty()) {
-            conds.push(format!("COALESCE(r->>'category','') = {}", pg_quote_literal(v)));
-        }
-        if let Some(v) = params.get("severity").filter(|s| !s.is_empty()) {
-            conds.push(format!("LOWER(COALESCE(r->>'severity','')) = LOWER({})", pg_quote_literal(v)));
-        }
-        if let Some(v) = params.get("source").filter(|s| !s.is_empty()) {
-            conds.push(format!("COALESCE(r->>'source','') = {}", pg_quote_literal(v)));
-        }
-        if let Some(ref af) = activation_filter {
-            if af == "mandatory" {
-                conds.push("LOWER(COALESCE(r->>'severity','')) IN ('critical','high','sev1','sev2','p0','p1','긴급','높음')".to_string());
-            }
-        }
-        if let Some(q) = params.get("q").or_else(|| params.get("search")).filter(|s| !s.is_empty()) {
-            let pat = pg_quote_literal(&format!("%{q}%"));
-            conds.push(format!(
-                "(COALESCE(r->>'id','') ILIKE {pat} OR COALESCE(r->>'resource_type','') ILIKE {pat} OR COALESCE(r->>'title','') ILIKE {pat})"
-            ));
-        }
-        let where_sql = if conds.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conds.join(" AND "))
-        };
-        let filtered_total = if where_sql.is_empty() {
-            summary.total
-        } else {
-            let csql = format!(
-                "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT count(*) FROM elems {where_sql}"
-            );
-            match self.pg_query(&csql, now_iso).await {
-                Some(cr) => cr.rows.first().map(|r| cell_u64(r, 0)).unwrap_or(0),
-                None => 0,
-            }
-        };
+        let origin_filter = params.get("origin").map(String::as_str).filter(|s| !s.is_empty());
+        let category_filter = params
+            .get("category")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty());
+        let severity_filter = params
+            .get("severity")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty());
+        let source_filter = params.get("source").map(String::as_str).filter(|s| !s.is_empty());
+        let mandatory_only = activation_filter.as_deref() == Some("mandatory");
+        let search_lower = params
+            .get("q")
+            .or_else(|| params.get("search"))
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|s| !s.is_empty());
 
-        let page_sql = format!(
-            "WITH elems AS (SELECT r FROM state_kv, jsonb_array_elements(value->'rules') AS r WHERE key = 'operator-projection:workflow:rule.list') SELECT r::text FROM elems {where_sql} OFFSET {offset} LIMIT {limit}"
-        );
+        let has_filters = origin_filter.is_some()
+            || category_filter.is_some()
+            || severity_filter.is_some()
+            || source_filter.is_some()
+            || mandatory_only
+            || search_lower.is_some();
+
+        let filtered_refs: Vec<&Value> = if has_filters {
+            snapshot
+                .rules
+                .iter()
+                .filter(|r| {
+                    rule_matches_query_filters(
+                        r,
+                        origin_filter,
+                        category_filter,
+                        severity_filter,
+                        source_filter,
+                        mandatory_only,
+                        search_lower.as_deref(),
+                    )
+                })
+                .collect()
+        } else {
+            snapshot.rules.iter().collect()
+        };
+        let filtered_total = filtered_refs.len() as u64;
+
         let mut rules: Vec<Value> = Vec::with_capacity(limit);
         let mut page_mandatory_count = 0_u64;
         let mut page_enabled_count = 0_u64;
         let mut page_disabled_count = 0_u64;
-        if let Some(pr) = self.pg_query(&page_sql, now_iso).await {
-            for r in &pr.rows {
-                if let Ok(mut v) = serde_json::from_str::<Value>(cell_str(r, 0)) {
-                    if let Some(obj) = v.as_object_mut() {
-                        let rule_id = obj
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let severity = obj
-                            .get("severity")
-                            .and_then(Value::as_str)
-                            .unwrap_or("medium")
-                            .to_string();
-                        let catalog_origin = obj
-                            .get("origin")
-                            .and_then(Value::as_str)
-                            .unwrap_or("collected")
-                            .to_string();
-                        let mandatory = is_mandatory_rule_severity(&severity);
-                        let override_rec = merged_overrides.get(&rule_id);
-                        let enabled = if mandatory {
-                            true
-                        } else if let Some(ov) = override_rec {
-                            ov.enabled
-                        } else {
-                            catalog_origin == "active"
-                        };
-                        if let Some(ref af) = activation_filter {
-                            if (af == "enabled" && !enabled)
-                                || (af == "disabled" && enabled)
-                                || (af == "mandatory" && !mandatory)
-                            {
-                                continue;
-                            }
-                        }
-                        if mandatory {
-                            page_mandatory_count = page_mandatory_count.saturating_add(1);
-                        }
-                        if enabled {
-                            page_enabled_count = page_enabled_count.saturating_add(1);
-                        } else {
-                            page_disabled_count = page_disabled_count.saturating_add(1);
-                        }
-                        let activation_source = if mandatory {
-                            "mandatory_severity"
-                        } else if override_rec.is_some() {
-                            "admin_override"
-                        } else {
-                            "catalog_default"
-                        };
-                        obj.insert("catalog_origin".to_string(), json!(catalog_origin));
-                        obj.insert(
-                            "origin".to_string(),
-                            json!(if enabled { "active" } else { "collected" }),
-                        );
-                        obj.insert("enabled".to_string(), json!(enabled));
-                        obj.insert("mandatory_active".to_string(), json!(mandatory));
-                        obj.insert("can_deactivate".to_string(), json!(!mandatory));
-                        obj.insert("activation_source".to_string(), json!(activation_source));
-                        if let Some(ov) = override_rec {
-                            obj.insert("mode".to_string(), json!(ov.mode));
-                            obj.insert("activation_updated_at".to_string(), json!(ov.updated_at));
-                            obj.insert("activation_updated_by".to_string(), json!(ov.updated_by));
-                            obj.insert("activation_reason".to_string(), json!(ov.reason));
-                        } else if mandatory && obj.get("mode").and_then(Value::as_str).unwrap_or("").is_empty() {
-                            obj.insert("mode".to_string(), json!("Enforce"));
-                        }
-                        rules.push(v);
+        for item in filtered_refs.into_iter().skip(offset).take(limit) {
+            let mut v = item.clone();
+            if let Some(obj) = v.as_object_mut() {
+                let rule_id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let severity = obj
+                    .get("severity")
+                    .and_then(Value::as_str)
+                    .unwrap_or("medium")
+                    .to_string();
+                let catalog_origin = obj
+                    .get("origin")
+                    .and_then(Value::as_str)
+                    .unwrap_or("collected")
+                    .to_string();
+                let mandatory = is_mandatory_rule_severity(&severity);
+                let override_rec = merged_overrides.get(&rule_id);
+                let enabled = if mandatory {
+                    true
+                } else if let Some(ov) = override_rec {
+                    ov.enabled
+                } else {
+                    catalog_origin == "active"
+                };
+                if let Some(ref af) = activation_filter {
+                    if (af == "enabled" && !enabled)
+                        || (af == "disabled" && enabled)
+                        || (af == "mandatory" && !mandatory)
+                    {
+                        continue;
                     }
                 }
+                if mandatory {
+                    page_mandatory_count = page_mandatory_count.saturating_add(1);
+                }
+                if enabled {
+                    page_enabled_count = page_enabled_count.saturating_add(1);
+                } else {
+                    page_disabled_count = page_disabled_count.saturating_add(1);
+                }
+                let activation_source = if mandatory {
+                    "mandatory_severity"
+                } else if override_rec.is_some() {
+                    "admin_override"
+                } else {
+                    "catalog_default"
+                };
+                obj.insert("catalog_origin".to_string(), json!(catalog_origin));
+                obj.insert(
+                    "origin".to_string(),
+                    json!(if enabled { "active" } else { "collected" }),
+                );
+                obj.insert("enabled".to_string(), json!(enabled));
+                obj.insert("mandatory_active".to_string(), json!(mandatory));
+                obj.insert("can_deactivate".to_string(), json!(!mandatory));
+                obj.insert("activation_source".to_string(), json!(activation_source));
+                if let Some(ov) = override_rec {
+                    obj.insert("mode".to_string(), json!(ov.mode));
+                    obj.insert("activation_updated_at".to_string(), json!(ov.updated_at));
+                    obj.insert("activation_updated_by".to_string(), json!(ov.updated_by));
+                    obj.insert("activation_reason".to_string(), json!(ov.reason));
+                } else if mandatory && obj.get("mode").and_then(Value::as_str).unwrap_or("").is_empty() {
+                    obj.insert("mode".to_string(), json!("Enforce"));
+                }
+                rules.push(v);
             }
         }
 
@@ -2208,5 +2346,37 @@ mod tests {
         assert_eq!(p.get("limit").map(String::as_str), Some("25"));
         assert_eq!(p.get("q").map(String::as_str), Some("managed identity"));
         assert_eq!(p.get("cursor").map(String::as_str), Some("86200"));
+    }
+
+    #[test]
+    fn builds_rules_catalog_snapshot_summary_and_filters() {
+        let raw = r#"[
+            {"id":"r-1","resource_type":"azure.storage","severity":"critical","category":"security","source":"mcsb","origin":"collected","title":"Storage TLS"},
+            {"id":"r-2","resource_type":"azure.aks","severity":"medium","category":"reliability","source":"wara","origin":"active","title":"AKS Availability"},
+            {"id":"r-3","resource_type":"azure.storage","severity":"low","category":"cost","source":"wara","origin":"collected","title":"Idle Blob"}
+        ]"#;
+        let snap = build_rules_catalog_snapshot("fdai|2026-11-29|100".to_string(), raw);
+        assert_eq!(snap.summary.total, 3);
+        assert_eq!(snap.summary.resource_type_count, 2);
+        assert_eq!(snap.summary.by_origin.get("active").copied(), Some(1));
+        assert_eq!(snap.summary.by_origin.get("collected").copied(), Some(2));
+        assert_eq!(snap.severity_by_id.get("r-1").map(String::as_str), Some("critical"));
+
+        // origin=active includes critical/high mandatory rules even when raw origin is collected
+        let active_matches: Vec<&str> = snap
+            .rules
+            .iter()
+            .filter(|r| rule_matches_query_filters(r, Some("active"), None, None, None, false, None))
+            .filter_map(|r| r.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(active_matches, vec!["r-1", "r-2"]);
+
+        let search_matches: Vec<&str> = snap
+            .rules
+            .iter()
+            .filter(|r| rule_matches_query_filters(r, None, None, None, None, false, Some("storage")))
+            .filter_map(|r| r.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(search_matches, vec!["r-1", "r-3"]);
     }
 }
