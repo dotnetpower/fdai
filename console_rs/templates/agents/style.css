@@ -20,12 +20,12 @@
       place-items: center;
       width: 30px;
       height: 30px;
-      border-radius: 7px;
+      border-radius: var(--cs-radius-sm);
       border: 1px solid var(--cs-hairline);
       background: var(--cs-shade);
       flex: 0 0 auto;
     }
-    .ag-avatar-lg { width: 40px; height: 40px; border-radius: 9px; }
+    .ag-avatar-lg { width: 40px; height: 40px; border-radius: var(--cs-radius-sm); }
 
     .ag-toolbar-wrap {
       display: flex;
@@ -310,7 +310,7 @@
       place-items: center;
       width: 18px;
       height: 18px;
-      border-radius: 999px;
+      border-radius: var(--cs-radius-badge);
       border: 1px solid var(--cs-hairline);
       background: var(--cs-bg);
       color: var(--cs-text-soft);
@@ -514,7 +514,7 @@
     .ag-sort-seg {
       display: inline-flex;
       border: 1px solid var(--cs-hairline);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       overflow: hidden;
       background: var(--cs-card);
     }
@@ -556,14 +556,14 @@
     }
     .ag-roster-bar {
       height: 3px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-hairline-soft);
       overflow: hidden;
     }
     .ag-roster-bar-fill {
       display: block;
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--sig-live);
       transition: width 220ms ease;
     }
@@ -656,7 +656,7 @@
       align-items: center;
       gap: 4px;
       padding: 1px 6px;
-      border-radius: 5px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -686,14 +686,14 @@
       display: flex;
       gap: 2px;
       height: 8px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-shade);
       overflow: hidden;
     }
     .ag-dr-bar > span {
       display: block;
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       min-width: 2px;
     }
     .ag-dr-bar-legend {
@@ -739,7 +739,7 @@
       gap: 4px;
       padding: 3px 8px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-badge);
       background: var(--cs-bg);
       color: var(--cs-text);
       font-family: var(--cs-font);
@@ -839,7 +839,7 @@
       display: inline-block;
       width: 8px;
       height: 8px;
-      border-radius: 999px;
+      border-radius: 50%;
       background: var(--sig-live);
       flex: 0 0 auto;
     }
@@ -881,7 +881,7 @@
       gap: 5px;
       padding: 2px 7px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 5px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
       color: var(--cs-text);
       font-family: var(--cs-font-mono);
@@ -893,7 +893,7 @@
       gap: 6px;
       padding: 3px 8px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
       color: var(--cs-text);
       font-size: 12px;
@@ -914,7 +914,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) 336px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 10px;
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
       overflow: hidden;
       box-shadow: var(--cs-shadow);
@@ -1000,7 +1000,7 @@
       display: inline-block;
       width: 7px;
       height: 7px;
-      border-radius: 999px;
+      border-radius: 50%;
       border: 1px solid var(--cs-hairline);
       background: var(--cs-shade);
     }
@@ -1024,7 +1024,7 @@
       gap: 5px;
       padding: 2px 8px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
       color: var(--cs-text);
       text-decoration: none;
@@ -1158,7 +1158,7 @@
     }
     .ag-progress-track {
       height: 8px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-shade);
       border: 1px solid var(--cs-hairline);
       overflow: hidden;
@@ -1280,7 +1280,7 @@
       max-width: none;
       margin: 0;
       border: 1px solid var(--cs-hairline);
-      border-radius: 10px;
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
       box-shadow: var(--cs-shadow);
       display: flex;
@@ -1299,7 +1299,7 @@
     .ag-act-shell > .ag-unified-bar {
       border: 0;
       border-bottom: 1px solid var(--cs-hairline);
-      border-radius: 10px 10px 0 0;
+      border-radius: var(--cs-radius) var(--cs-radius) 0 0;
       flex-shrink: 0;
     }
     .main-canvas[data-layout-tier="fullbleed"] .ag-act-shell > .ag-unified-bar {
@@ -1333,7 +1333,7 @@
       display: grid;
       grid-template-columns: clamp(310px, 23vw, 380px) minmax(0, 1fr);
       border: 0;
-      border-radius: 0 0 10px 10px;
+      border-radius: 0 0 var(--cs-radius) var(--cs-radius);
       background: var(--cs-card);
       overflow: visible;
       box-shadow: none;
@@ -1364,7 +1364,7 @@
       min-height: 480px;
       max-height: calc(100vh - 102px);
       max-height: calc(100dvh - 102px);
-      border-radius: 0 0 0 10px;
+      border-radius: 0 0 0 var(--cs-radius);
       overflow: hidden;
     }
     .main-canvas[data-layout-tier="fullbleed"] .ag-act-3pane .wb-col-list {
@@ -1424,7 +1424,7 @@
       gap: 10px 14px;
       padding: 10px 12px;
       border: 1px solid var(--cs-hairline-soft);
-      border-radius: 8px;
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
       color: var(--cs-text);
       font-family: var(--cs-font);
@@ -1475,13 +1475,13 @@
     .ag-batch-bar-track {
       width: 100%;
       height: 5px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-shade);
       overflow: hidden;
     }
     .ag-batch-bar-fill {
       height: 100%;
-      border-radius: 999px;
+      border-radius: 2px;
       background: var(--cs-text-soft);
     }
     .ag-batch-bar-fill.tone-sre { background: var(--sig-sre); }
@@ -1517,7 +1517,7 @@
       gap: 6px;
       padding: 11px 12px;
       border: 1px solid transparent;
-      border-radius: 8px;
+      border-radius: var(--cs-radius);
       background: transparent;
       color: var(--cs-text);
       font-family: var(--cs-font);
@@ -1561,7 +1561,7 @@
       align-items: center;
       padding: 1px 7px;
       border: 1px solid var(--cs-hairline-soft);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-badge);
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -1583,7 +1583,7 @@
       place-items: center;
       width: 22px;
       height: 22px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       border: 1px solid var(--cs-hairline-soft);
       background: var(--cs-shade);
       flex: 0 0 auto;
@@ -1593,7 +1593,7 @@
       margin-left: auto;
       padding: 1px 7px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-badge);
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       font-size: 12px;
@@ -1676,7 +1676,7 @@
       gap: 8px 10px;
       padding: 8px 12px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 8px;
+      border-radius: var(--cs-radius);
       background: var(--cs-bg);
       font-size: 12px;
       color: var(--cs-text-soft);
@@ -1688,7 +1688,7 @@
       min-height: 26px;
       padding: 2px 9px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
       color: var(--cs-text-soft);
       font-family: var(--cs-font);
@@ -1740,7 +1740,7 @@
       gap: 9px;
       padding: 7px 13px 7px 8px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 9px;
+      border-radius: var(--cs-radius);
       background: var(--cs-bg);
       color: var(--cs-text);
       font-family: var(--cs-font);
@@ -1862,7 +1862,7 @@
     .ag-tj-map-box {
       padding: 16px 18px 14px;
       border: 1px solid var(--cs-hairline-soft);
-      border-radius: 9px;
+      border-radius: var(--cs-radius);
       background: color-mix(in srgb, var(--cs-shade) 62%, var(--cs-card));
       display: grid;
       gap: 12px;
@@ -1921,7 +1921,7 @@
     .ag-swim-track {
       position: relative;
       height: 32px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
       border: 1px solid var(--cs-hairline-soft);
       overflow: hidden;
@@ -1932,7 +1932,7 @@
       min-width: 56px;
       max-width: calc(100% - 4px);
       padding: 0 9px;
-      border-radius: 6px;
+      border-radius: var(--cs-radius-sm);
       border: 1px solid var(--cs-hairline);
       background: var(--cs-card);
       color: var(--cs-text);
@@ -2003,7 +2003,7 @@
       gap: 6px;
       padding: 3px 10px;
       border: 1px dashed var(--cs-hairline);
-      border-radius: 999px;
+      border-radius: var(--cs-radius-badge);
       background: var(--cs-bg);
       font-size: 12px;
       color: var(--cs-text-soft);
@@ -2044,7 +2044,7 @@
       gap: 4px;
       min-width: 0;
       padding: 8px 12px;
-      border-radius: 8px;
+      border-radius: var(--cs-radius);
       transition: background-color 120ms ease;
     }
     .ag-tj-step-li.is-selected .ag-tj-step-main {
@@ -2107,7 +2107,7 @@
       margin: 0 0 16px 44px;
       padding: 16px 18px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 8px;
+      border-radius: var(--cs-radius);
       background: color-mix(in srgb, var(--cs-shade) 52%, var(--cs-card));
       font-size: 12.5px;
     }
@@ -2170,7 +2170,7 @@
       display: grid;
       grid-template-columns: 230px minmax(0, 1fr) 370px;
       border: 1px solid var(--cs-hairline);
-      border-radius: 10px;
+      border-radius: var(--cs-radius);
       background: var(--cs-card);
       overflow: hidden;
       box-shadow: var(--cs-shadow);
@@ -2420,6 +2420,147 @@
       .ag-phase-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ag-inline-edit-fields { grid-template-columns: minmax(0, 1fr); }
     }
+
+    /* =========================================================================
+       Control Plane v3 Element-by-Element Design Refinement (agents 6 panels)
+       - Outer cards/toolbars/inspectors: --cs-edge + --cs-radius (4px) + --cs-card-lift
+       - Nested boxes flattened to hairline dividers + --cs-hover-tint
+       - Angular geometry (4px/3px/2px), quiet table/card badges & ghost controls
+       - Zero colored left/top accent rails, min font >= 12px, Light & Dark tokens
+       ========================================================================= */
+    .panel-view .surface-card,
+    .panel-view .graph-wb,
+    .panel-view .ag-org-split,
+    .panel-view .ag-act-shell,
+    .panel-view .ag-catalog-wb,
+    .panel-view .ag-roster-tile,
+    .panel-view .ag-notice-bar,
+    .panel-view .ag-ho-diff-bar,
+    .panel-view .ag-inline-edit-box,
+    .panel-view .ag-live-popover,
+    .panel-view .cs-guide-strip {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view .wb-col-inspector,
+    .panel-view .drawer-tech-details,
+    .panel-view .cs-filter-collapse > summary {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+    }
+    .panel-view .ag-pill-btn,
+    .panel-view .ag-status-chip,
+    .panel-view .ag-live-chip,
+    .panel-view .ag-sort-seg,
+    .panel-view .ag-agent-chip,
+    .panel-view .ag-agent-chip-btn,
+    .panel-view .ag-tj-occ-btn,
+    .panel-view .ag-tj-route-btn,
+    .panel-view .cs-quick-chip {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    .panel-view .ag-pill-btn:hover,
+    .panel-view .ag-status-chip:hover,
+    .panel-view .ag-live-chip:hover,
+    .panel-view .ag-agent-chip-btn:hover,
+    .panel-view .ag-tj-occ-btn:hover,
+    .panel-view .ag-tj-route-btn:hover,
+    .panel-view .cs-quick-chip:hover {
+      background: var(--cs-hover-tint);
+    }
+
+    /* Flatten nested double boxes into hairline dividers + subtle hover tint */
+    .panel-view .wb-col-inspector .insp-card,
+    .panel-view .wb-col-inspector .ag-dr-section,
+    #fdaiDrawerPanel .ag-dr-section,
+    .panel-view .ag-tj-occurrences,
+    .panel-view .ag-tj-map-box {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .panel-view .wb-col-inspector .insp-card:last-child,
+    .panel-view .wb-col-inspector .ag-dr-section:last-child,
+    #fdaiDrawerPanel .ag-dr-section:last-child {
+      border-bottom: 0;
+    }
+    .panel-view .ag-batch-row,
+    .panel-view .ag-tj-item,
+    .panel-view .ag-tj-step-main,
+    .panel-view .ag-tj-step-body,
+    .panel-view .ag-cat-row,
+    .panel-view .ag-state-row,
+    .panel-view .ag-check-item,
+    .panel-view .ag-list-btn {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .panel-view .ag-batch-row:hover,
+    .panel-view .ag-tj-item:hover,
+    .panel-view .ag-tj-step-main:hover,
+    .panel-view .ag-cat-row:hover,
+    .panel-view .ag-state-row:hover,
+    .panel-view .ag-check-item:hover,
+    .panel-view .ag-list-btn:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view .ag-tj-item.is-active,
+    .panel-view .ag-cat-row.is-active,
+    .panel-view .ag-list-btn.is-active {
+      background: var(--cs-hover-tint);
+      border-bottom-color: var(--cs-edge);
+      box-shadow: none;
+    }
+
+    /* Table & card noise reduction: row hover tint, transparent cell badges, quiet ghost controls, tabular nums */
+    .panel-view .ag-roster-table tbody tr:hover,
+    .panel-view .ag-ho-table tbody tr:hover,
+    .panel-view .ag-log-table tbody tr:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view .ag-roster-table td .cs-badge,
+    .panel-view .ag-ho-table td .cs-badge,
+    .panel-view .ag-log-table td .cs-badge,
+    .panel-view .ag-roster-tile .cs-badge {
+      background: transparent;
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius-badge);
+    }
+    .panel-view .ag-roster-table td .cs-btn-sm:not(.cs-btn-accent),
+    .panel-view .ag-ho-table td .cs-btn-sm:not(.cs-btn-accent),
+    .panel-view .ag-log-table td .cs-btn-sm:not(.cs-btn-accent),
+    .panel-view .ag-roster-tile .cs-btn-sm:not(.cs-btn-accent) {
+      background: transparent;
+      border-color: transparent;
+      color: var(--cs-text-soft);
+      box-shadow: none;
+      border-radius: var(--cs-radius-sm);
+    }
+    .panel-view .ag-roster-table td .cs-btn-sm:not(.cs-btn-accent):hover,
+    .panel-view .ag-ho-table td .cs-btn-sm:not(.cs-btn-accent):hover,
+    .panel-view .ag-log-table td .cs-btn-sm:not(.cs-btn-accent):hover,
+    .panel-view .ag-roster-tile .cs-btn-sm:not(.cs-btn-accent):hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
+      color: var(--cs-text);
+    }
+    .panel-view .stat-pill-v,
+    .panel-view .tab-count,
+    .panel-view .ag-list-cnt,
+    .panel-view .ag-tj-metrics dd,
+    .panel-view .ag-roster-table td,
+    .panel-view .ag-log-table td {
+      font-variant-numeric: tabular-nums;
+    }
+
     @media print {
       .topbar, .icon-rail, .nav-explorer, .hub-tabs, .subtab-bar, .chat-sidebar,
       .drawer-backdrop, .principle-bar, .page-head-actions, .ag-unified-bar,
