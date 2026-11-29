@@ -964,6 +964,11 @@
             { label: "담당자 승인 대기", value: 1, tone: "human", unit: "건" },
             { label: "원인 분석 보류", value: 1, tone: "sre", unit: "건" },
             { label: "정책 위반 · 우회", value: 0, tone: "live", unit: "건" }
+          ],
+          coverage_rings: [
+            { label: "결과 검증 통과율", completed: 42, total: 42, unit: "건", tone: "live", note: "42 / 42건 통과" },
+            { label: "규칙 기반 자동 처리", completed: 99, total: 100, unit: "%", tone: "auto", note: "99.1% 규칙 처리" },
+            { label: "운영 이력 무결성", completed: 1, total: 1, unit: "", tone: "live", status_label: "정상 검증됨", note: "누락 0건" }
           ]
         },
         blindSpots: [

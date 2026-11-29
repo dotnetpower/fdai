@@ -1178,35 +1178,125 @@
       .ev-excluded-grid { grid-template-columns: minmax(0, 1fr); }
       .ev-lifecycle-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    /* Executive Report Briefing UI (zero colored left/top rails, neutral hairlines) */
+    /* Executive Report Briefing UI — Premium Editorial Typography & Rich Visuals (zero colored left/top rails) */
+    #evReportsWb.is-focus-reading {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #evReportsWb.is-focus-reading .wb-col-list {
+      display: none;
+    }
+    #evReportsWb .ev-rep-masthead {
+      padding: 22px 26px 18px;
+      gap: 14px;
+      background: var(--cs-card);
+      border-bottom: 1px solid var(--cs-hairline);
+    }
+    .ev-rep-masthead-copy {
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+    }
+    .ev-rep-masthead-kicker {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #evReportsWb .ev-rep-hero-title {
+      font-size: 24px;
+      font-weight: 800;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      color: var(--cs-text);
+      margin: 0;
+    }
+    #evReportsWb .ev-rep-hero-sub {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--cs-text-soft);
+      margin: 0;
+    }
+    #evReportsWb .ev-rep-doc-body {
+      padding: 22px 26px 28px;
+      gap: 24px;
+      max-width: 1120px;
+    }
+    #evReportsWb .ev-rep-section {
+      display: grid;
+      gap: 14px;
+      padding: 20px 0 4px;
+    }
+    #evReportsWb .ev-rep-section:first-child {
+      padding-top: 2px;
+    }
+    .ev-rep-sec-head {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .ev-rep-sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--cs-hairline);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      font-family: var(--cs-font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    #evReportsWb .ev-rep-sec-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--cs-text);
+      letter-spacing: -0.01em;
+      text-transform: none;
+    }
+    .ev-rep-sec-hint {
+      margin-left: auto;
+      font-size: 12.5px;
+      color: var(--cs-text-soft);
+    }
     .ev-exec-list {
       margin: 0;
       padding: 0;
       list-style: none;
       display: grid;
-      gap: 8px;
+      gap: 10px;
     }
     .ev-exec-list li {
       display: grid;
-      grid-template-columns: 24px minmax(0, 1fr);
-      gap: 10px;
+      grid-template-columns: 30px minmax(0, 1fr);
+      gap: 12px;
       align-items: start;
-      padding: 10px 12px;
+      padding: 14px 16px;
       border: 1px solid var(--cs-hairline-soft);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
-      font-size: 13px;
-      line-height: 1.55;
+      font-size: 15px;
+      line-height: 1.7;
       color: var(--cs-text);
     }
+    .ev-exec-em {
+      font-weight: 700;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+    }
     .ev-exec-num {
-      width: 22px;
-      height: 22px;
+      width: 28px;
+      height: 28px;
       border-radius: 999px;
       border: 1px solid var(--cs-hairline);
       background: var(--cs-card);
-      color: var(--cs-text-soft);
-      font-size: 12px;
+      color: var(--cs-text);
+      font-size: 13px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
@@ -1216,15 +1306,15 @@
     .ev-exec-scorecards {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 14px;
     }
     .ev-scorecard {
       border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
+      border-radius: var(--cs-radius-md, 8px);
       background: var(--cs-bg);
-      padding: 12px 14px;
+      padding: 18px 20px;
       display: grid;
-      gap: 6px;
+      gap: 10px;
       min-width: 0;
     }
     .ev-scorecard-head {
@@ -1232,76 +1322,308 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 12px;
+      font-size: 13.5px;
       color: var(--cs-text-soft);
       font-weight: 600;
     }
-    .ev-scorecard-val {
-      font-size: 18px;
+    .ev-scorecard-area-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--cs-text);
       font-weight: 700;
+    }
+    .ev-scorecard-scope {
+      font-size: 12.5px;
+      color: var(--cs-text-soft);
+      font-weight: 500;
+    }
+    .ev-scorecard-val {
+      font-size: 26px;
+      font-weight: 800;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
       color: var(--cs-text);
       font-variant-numeric: tabular-nums;
     }
     .ev-scorecard-desc {
-      font-size: 12.5px;
+      font-size: 13.5px;
       color: var(--cs-text-soft);
-      line-height: 1.45;
+      line-height: 1.55;
     }
     .ev-exec-charts {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+      gap: 16px;
       align-items: stretch;
     }
     .ev-chart-box {
       border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
+      border-radius: var(--cs-radius-md, 8px);
       background: var(--cs-bg);
-      padding: 12px 14px;
+      padding: 18px 20px;
       display: grid;
       align-content: start;
-      gap: 8px;
+      gap: 14px;
       min-width: 0;
       height: 100%;
     }
     .ev-chart-title {
-      font-size: 12.5px;
+      font-size: 15px;
       font-weight: 700;
       color: var(--cs-text);
       display: flex;
       justify-content: space-between;
+      align-items: baseline;
       gap: 8px;
       flex-wrap: wrap;
     }
     .ev-chart-sub {
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 500;
       color: var(--cs-text-soft);
     }
+    /* High-legibility HTML/CSS Horizontal Bars (never shrink below 13.5px) */
+    .ev-hbar-list {
+      display: grid;
+      gap: 12px;
+    }
+    .ev-hbar-row {
+      display: grid;
+      gap: 6px;
+      padding: 6px 8px;
+      margin: 0 -8px;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      width: calc(100% + 16px);
+      transition: background 120ms ease;
+    }
+    .ev-hbar-row:hover,
+    .ev-hbar-row:focus-visible {
+      background: var(--cs-card);
+      outline: 1px solid var(--cs-hairline);
+    }
+    .ev-hbar-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+    .ev-hbar-label {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ev-hbar-val {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ev-hbar-pct {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+      margin-left: 5px;
+    }
+    .ev-hbar-track {
+      width: 100%;
+      height: 12px;
+      border-radius: 6px;
+      background: var(--cs-hairline-soft);
+      overflow: hidden;
+    }
+    .ev-hbar-fill {
+      height: 100%;
+      border-radius: 6px;
+      transition: width 260ms ease;
+    }
+    /* Donut Ring Chart Layout */
+    .ev-donut-layout {
+      display: grid;
+      grid-template-columns: 148px minmax(0, 1fr);
+      gap: 18px;
+      align-items: center;
+    }
+    .ev-donut-wrap {
+      width: 148px;
+      height: 148px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ev-donut-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      pointer-events: none;
+    }
+    .ev-donut-center strong {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+    .ev-donut-center span {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      margin-top: 2px;
+    }
+    .ev-donut-legend {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+    .ev-donut-leg-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: 6px;
+      background: var(--cs-card);
+      font-size: 13.5px;
+    }
+    .ev-donut-leg-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--cs-text);
+      font-weight: 600;
+      min-width: 0;
+    }
+    .ev-donut-leg-val {
+      font-weight: 700;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    /* Coverage & Integrity Progress Rings Grid */
+    .ev-rings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+      gap: 14px;
+      align-items: start;
+    }
+    .ev-ring-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+      padding: 10px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: 8px;
+      background: var(--cs-card);
+    }
+    .ev-ring-svg-wrap {
+      width: 92px;
+      height: 92px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ev-ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .ev-ring-center strong {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+    }
+    .ev-ring-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--cs-text);
+      line-height: 1.35;
+    }
+    .ev-ring-note {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.4;
+    }
+    /* Report Tables — readable 14px body & roomy cells */
+    #evReportsWb .ev-rep-table th {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 11px 14px;
+    }
+    #evReportsWb .ev-rep-table td {
+      font-size: 14px;
+      line-height: 1.55;
+      padding: 12px 14px;
+    }
     .ev-blindspots {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
     }
     .ev-blindspot-card {
       border: 1px dashed var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
+      border-radius: var(--cs-radius-md, 8px);
       background: var(--cs-bg);
-      padding: 11px 13px;
+      padding: 16px 18px;
       display: grid;
-      gap: 5px;
-      font-size: 12.5px;
+      align-content: start;
+      gap: 8px;
+      font-size: 13.5px;
       min-width: 0;
     }
-    .ev-blindspot-card strong { color: var(--cs-text); font-size: 13px; }
-    .ev-blindspot-card p { margin: 0; color: var(--cs-text-soft); line-height: 1.45; }
+    .ev-blindspot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ev-blindspot-card strong { color: var(--cs-text); font-size: 14.5px; line-height: 1.4; }
+    .ev-blindspot-card p { margin: 0; color: var(--cs-text-soft); line-height: 1.6; font-size: 13.5px; }
+    .ev-blindspot-outcome {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--sig-live-text, #0f766e);
+      padding-top: 4px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
     .ev-scope-qualifier {
       margin: 0;
-      font-size: 12px;
+      font-size: 13px;
       color: var(--cs-text-soft);
     }
     .ev-print-banner {
       display: none;
+    }
+    @media (max-width: 1080px) {
+      .ev-donut-layout { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+      .ev-donut-legend { width: 100%; }
     }
     @media (max-width: 960px) {
       .ev-exec-scorecards,

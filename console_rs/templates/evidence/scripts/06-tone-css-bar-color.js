@@ -61,67 +61,63 @@
           "data-ut-val": "0건",
           "data-ut-body": "수집된 분포 항목이 없어 빈 트랙으로 표시합니다."
         }));
-        box.appendChild(mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "수집된 분포 항목이 없습니다 (0건)." }));
+        box.appendChild(mk("span", { className: "cell-muted", style: { fontSize: "13px" }, text: "수집된 분포 항목이 없습니다 (0건)." }));
         return box;
       }
       var maxVal = 1;
+      var sumVal = 0;
       list.forEach(function (it) {
-        if (typeof it.value === "number" && it.value > maxVal) maxVal = it.value;
+        if (typeof it.value === "number" && it.value > 0) {
+          if (it.value > maxVal) maxVal = it.value;
+          sumVal += it.value;
+        }
       });
-      var rowH = 38;
-      var svgH = Math.max(48, list.length * rowH + 6);
-      var svg = mkSvg("svg", { "class": "ev-chart-svg", viewBox: "0 0 420 " + svgH, style: "width:100%;height:auto;display:block", role: "img", "aria-label": title });
-      svg.appendChild(mkSvg("defs", null, [
-        mkSvg("pattern", { id: "evUnmeasuredHatch", width: "8", height: "8", patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, [
-          mkSvg("line", { x1: "0", y1: "0", x2: "0", y2: "8", stroke: "var(--cs-hairline)", "stroke-width": "2" })
-        ])
-      ]));
-      list.forEach(function (it, idx) {
-        var y = idx * rowH + 4;
+      var listEl = mk("div", { className: "ev-hbar-list", role: "list", "aria-label": title });
+      list.forEach(function (it) {
         var isNull = it.value === null || it.value === undefined;
         var v = isNull ? 0 : Number(it.value || 0);
-        var pct = isNull || v <= 0 ? 0 : Math.max(4, Math.round((v / maxVal) * 230));
-        var rawLabel = String(it.label || "—");
-        var labelTxt = rawLabel.length > 18 ? (rawLabel.slice(0, 17) + "…") : rawLabel;
-        var valTxt = isNull ? "미측정" : (fmtNum(v) + (it.unit || ""));
+        var rawLabel = String(it.label || "-");
+        var valTxt = isNull ? "미수집" : (fmtNum(v) + (it.unit || ""));
+        var sharePct = (!isNull && sumVal > 0) ? Math.round((v / sumVal) * 100) : null;
+        var barPct = (!isNull && v > 0) ? Math.max(4, Math.round((v / maxVal) * 100)) : 0;
         var barTone = safeTone(it.tone || defaultTone || "auto");
-        var rowGroupChildren = [
-          mkSvg("rect", { "class": "ev-chart-track-bg", x: "0", y: String(y), width: "420", height: String(rowH - 4), rx: "4", fill: "transparent" }),
-          mkSvg("text", { x: "0", y: String(y + 14), "font-size": "12", "font-weight": "600", fill: "var(--cs-text)", text: labelTxt }),
-          mkSvg("text", { x: "418", y: String(y + 14), "text-anchor": "end", "font-size": "12", "font-weight": "700", fill: isNull ? "var(--cs-text-soft)" : "var(--cs-text)", text: valTxt }),
-          mkSvg("rect", {
-            x: "0", y: String(y + 22), width: "418", height: "8", rx: "4",
-            fill: isNull ? "url(#evUnmeasuredHatch)" : "var(--cs-hairline-soft)",
-            stroke: isNull ? "var(--cs-hairline)" : null,
-            "stroke-dasharray": isNull ? "3 2" : null
-          })
-        ];
-        if (pct > 0) {
-          var barW = Math.round((v / maxVal) * 418);
-          rowGroupChildren.push(mkSvg("rect", { x: "0", y: String(y + 22), width: String(Math.max(8, barW)), height: "8", rx: "4", fill: toneCssBarColor(barTone) }));
+        var valChildren = [valTxt];
+        if (isScopeBar && sharePct !== null) {
+          valChildren.push(mk("span", { className: "ev-hbar-pct", text: "(" + sharePct + "%)" }));
+        } else if (it.note && !isNull) {
+          valChildren.push(mk("span", { className: "ev-hbar-pct", text: "· " + it.note }));
         }
-        svg.appendChild(mkSvg("g", {
-          "class": "ev-chart-bar-hit",
-          tabindex: "0",
-          role: "button",
+        var trackEl = isNull
+          ? mk("div", { className: "ev-hbar-track cs-track-unmeasured" })
+          : mk("div", { className: "ev-hbar-track" }, barPct > 0 ? [
+              mk("div", { className: "ev-hbar-fill", style: { width: barPct + "%", background: toneCssBarColor(barTone) } })
+            ] : []);
+        var rowBtn = mk("button", {
+          type: "button",
+          className: "ev-hbar-row",
+          role: "listitem",
           "aria-label": rawLabel + " " + valTxt,
           "data-ut-title": rawLabel,
           "data-ut-val": valTxt,
-          "data-ut-body": isNull ? (title + ": 원천 미측정 (0으로 대체하지 않음)") : (title + " · " + subtitle),
-          "data-ut-meta": isScopeBar ? "클릭하여 해당 리소스 그룹으로 보고서 범위 필터링" : "클릭하여 하단 세부 근거 항목 강조",
+          "data-ut-body": isNull ? (title + ": 데이터 미수집 (0으로 표시하지 않음)") : (title + " · " + subtitle),
+          "data-ut-meta": isScopeBar ? "클릭하여 해당 리소스 그룹으로 보고서 범위 필터링" : "클릭하여 하단 세부 점검 항목 강조",
           "data-ut-tone": isNull ? "neutral" : barTone,
-          onClick: function () { handleReportChartBarActivate(rawLabel, !!isScopeBar); },
-          onKeydown: function (ev) {
-            if (ev.key === "Enter" || ev.key === " ") {
-              ev.preventDefault();
-              handleReportChartBarActivate(rawLabel, !!isScopeBar);
-            }
-          }
-        }, rowGroupChildren));
+          onClick: function () { handleReportChartBarActivate(rawLabel, !!isScopeBar); }
+        }, [
+          mk("div", { className: "ev-hbar-head" }, [
+            mk("span", { className: "ev-hbar-label" }, [
+              mk("span", { className: "cs-dot", style: { background: isNull ? "var(--cs-hairline)" : toneCssBarColor(barTone), flexShrink: "0" } }),
+              rawLabel
+            ]),
+            mk("span", { className: "ev-hbar-val" }, valChildren)
+          ]),
+          trackEl
+        ]);
+        listEl.appendChild(rowBtn);
       });
-      box.appendChild(svg);
+      box.appendChild(listEl);
       if (!hasMeasuredPos) {
-        box.appendChild(mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "모든 실측 항목이 0건 또는 미측정 상태입니다." }));
+        box.appendChild(mk("span", { className: "cell-muted", style: { fontSize: "13px" }, text: "모든 수집 항목이 0건 또는 미수집 상태입니다." }));
       }
       return box;
     }
@@ -129,60 +125,157 @@
     function buildStackedBarChartCard(title, subtitle, items) {
       var list = Array.isArray(items) ? items : [];
       var total = list.reduce(function (acc, it) { return acc + Number(it.value || 0); }, 0);
-      var box = mk("div", { className: "ev-chart-box", style: { gridColumn: "1 / -1" } }, [
+      var box = mk("div", { className: "ev-chart-box" }, [
         mk("div", { className: "ev-chart-title" }, [
           mk("span", { text: title }),
           mk("span", { className: "ev-chart-sub", text: subtitle + " · 총 " + fmtNum(total) + "건" })
         ])
       ]);
-      if (total <= 0) {
-        box.appendChild(mk("div", {
-          className: "ev-scorecard-track cs-track-unmeasured",
-          style: { height: "18px", borderRadius: "5px" },
-          "data-ut-title": title,
-          "data-ut-val": "0건",
-          "data-ut-body": "선택 기간에 집계된 자율 통제 기록이 없습니다."
-        }));
-      } else {
-        var svg = mkSvg("svg", { "class": "ev-chart-svg", viewBox: "0 0 800 26", style: "width:100%;height:26px;display:block", role: "img", "aria-label": title });
-        svg.appendChild(mkSvg("rect", { x: "0", y: "4", width: "800", height: "16", rx: "5", fill: "var(--cs-hairline-soft)" }));
-        var curX = 0;
+      var r = 56;
+      var cx = 74;
+      var cy = 74;
+      var circ = 2 * Math.PI * r;
+      var svg = mkSvg("svg", { "class": "ev-chart-svg", viewBox: "0 0 148 148", width: "148", height: "148", role: "img", "aria-label": title });
+      svg.appendChild(mkSvg("defs", null, [
+        mkSvg("pattern", { id: "evUnmeasuredHatch", width: "8", height: "8", patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, [
+          mkSvg("line", { x1: "0", y1: "0", x2: "0", y2: "8", stroke: "var(--cs-hairline)", "stroke-width": "2" })
+        ])
+      ]));
+      svg.appendChild(mkSvg("circle", {
+        cx: String(cx), cy: String(cy), r: String(r),
+        fill: "none",
+        stroke: total > 0 ? "var(--cs-hairline-soft)" : "url(#evUnmeasuredHatch)",
+        "stroke-width": "18"
+      }));
+      var offset = 0;
+      if (total > 0) {
         list.forEach(function (seg) {
           var v = Number(seg.value || 0);
           if (v <= 0) return;
-          var w = Math.max(8, Math.round((v / total) * 800));
-          if (curX + w > 800) w = 800 - curX;
-          var pctStr = Math.round((v / total) * 100) + "%";
-          svg.appendChild(mkSvg("rect", {
-            x: String(curX), y: "4", width: String(w), height: "16",
-            fill: toneCssBarColor(seg.tone),
+          var frac = v / total;
+          var len = Math.max(4, frac * circ);
+          var pctStr = Math.round(frac * 100) + "%";
+          svg.appendChild(mkSvg("circle", {
+            cx: String(cx), cy: String(cy), r: String(r),
+            fill: "none",
+            stroke: toneCssBarColor(seg.tone),
+            "stroke-width": "18",
+            "stroke-dasharray": len.toFixed(2) + " " + Math.max(0, circ - len).toFixed(2),
+            "stroke-dashoffset": String((-offset).toFixed(2)),
+            transform: "rotate(-90 " + cx + " " + cy + ")",
             "data-ut-title": seg.label || title,
             "data-ut-val": fmtNum(v) + (seg.unit || "건") + " (" + pctStr + ")",
             "data-ut-body": title + " · 전체 " + fmtNum(total) + "건 중 차지 비중",
             "data-ut-tone": safeTone(seg.tone || "auto")
           }));
-          curX += w;
+          offset += len;
         });
-        box.appendChild(svg);
       }
-      var legend = mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "12px", fontSize: "12px", color: "var(--cs-text-soft)" } });
-      var segSyms = ["●", "▲", "✓"];
-      list.forEach(function (seg, idx) {
-        var pct = total > 0 ? Math.round((Number(seg.value || 0) / total) * 100) + "%" : "0%";
-        legend.appendChild(mk("span", {
-          style: { display: "inline-flex", alignItems: "center", gap: "6px" },
+      var topSeg = list.slice().sort(function (a, b) { return Number(b.value || 0) - Number(a.value || 0); })[0];
+      var centerMain = total > 0 ? (Math.round((Number((topSeg && topSeg.value) || 0) / total) * 100) + "%") : "0건";
+      var centerSub = total > 0 ? ((topSeg && topSeg.label) || "전체 합계") : "기록 없음";
+      var donutWrap = mk("div", { className: "ev-donut-wrap" }, [
+        svg,
+        mk("div", { className: "ev-donut-center" }, [
+          mk("strong", { text: centerMain }),
+          mk("span", { text: centerSub })
+        ])
+      ]);
+      var legend = mk("div", { className: "ev-donut-legend" });
+      list.forEach(function (seg) {
+        var v = Number(seg.value || 0);
+        var pct = total > 0 ? Math.round((v / total) * 100) + "%" : "0%";
+        legend.appendChild(mk("div", {
+          className: "ev-donut-leg-item",
           "data-ut-title": seg.label,
-          "data-ut-val": fmtNum(seg.value || 0) + (seg.unit || "건") + " (" + pct + ")",
-          "data-ut-body": title + " 구성 항목입니다.",
+          "data-ut-val": fmtNum(v) + (seg.unit || "건") + " (" + pct + ")",
+          "data-ut-body": title + " 구성 비중입니다.",
           "data-ut-tone": safeTone(seg.tone || "auto")
         }, [
-          mk("span", { style: { width: "10px", height: "10px", borderRadius: "2px", background: toneCssBarColor(seg.tone), display: "inline-block" } }),
-          mk("strong", { style: { color: "var(--cs-text)" }, text: (segSyms[idx] || "●") + " " + seg.label }),
-          " " + fmtNum(seg.value || 0) + (seg.unit || "건") + " (" + pct + ")"
+          mk("span", { className: "ev-donut-leg-left" }, [
+            mk("span", { className: "cs-dot", style: { background: toneCssBarColor(seg.tone), flexShrink: "0" } }),
+            seg.label || "-"
+          ]),
+          mk("span", { className: "ev-donut-leg-val", text: fmtNum(v) + (seg.unit || "건") + " (" + pct + ")" })
         ]));
       });
-      box.appendChild(legend);
+      box.appendChild(mk("div", { className: "ev-donut-layout" }, [donutWrap, legend]));
       return box;
+    }
+
+    function buildCoverageRingsCard(title, subtitle, rings) {
+      var list = Array.isArray(rings) ? rings : [];
+      var box = mk("div", { className: "ev-chart-box" }, [
+        mk("div", { className: "ev-chart-title" }, [
+          mk("span", { text: title }),
+          mk("span", { className: "ev-chart-sub", text: subtitle })
+        ])
+      ]);
+      var grid = mk("div", { className: "ev-rings-grid" });
+      var r = 36;
+      var circ = 2 * Math.PI * r;
+      list.forEach(function (item) {
+        var isNull = item.completed === null || item.completed === undefined || item.total === null || item.total === undefined;
+        var comp = isNull ? 0 : Number(item.completed || 0);
+        var tot = isNull ? 0 : Number(item.total || 0);
+        var hasRatio = !isNull && tot > 0;
+        var ratio = hasRatio ? Math.max(0, Math.min(1, comp / tot)) : 0;
+        var pctTxt = isNull ? "미수집" : (hasRatio ? (Math.round(ratio * 100) + "%") : "0%");
+        var tone = safeTone(item.tone || "auto");
+        var svg = mkSvg("svg", { "class": "ev-chart-svg", viewBox: "0 0 92 92", width: "92", height: "92", role: "img", "aria-label": (item.label || "") + " " + pctTxt });
+        svg.appendChild(mkSvg("circle", {
+          cx: "46", cy: "46", r: String(r),
+          fill: "none",
+          stroke: "var(--cs-hairline-soft)",
+          "stroke-width": "10",
+          "stroke-dasharray": isNull ? "4 3" : null
+        }));
+        if (hasRatio && ratio > 0) {
+          var dash = Math.max(3, ratio * circ);
+          svg.appendChild(mkSvg("circle", {
+            cx: "46", cy: "46", r: String(r),
+            fill: "none",
+            stroke: toneCssBarColor(tone),
+            "stroke-width": "10",
+            "stroke-linecap": "round",
+            "stroke-dasharray": dash.toFixed(2) + " " + Math.max(0, circ - dash).toFixed(2),
+            transform: "rotate(-90 46 46)"
+          }));
+        }
+        grid.appendChild(mk("div", {
+          className: "ev-ring-card",
+          "data-ut-title": item.label || title,
+          "data-ut-val": item.status_label || pctTxt,
+          "data-ut-body": item.note || (title + " 기준 실측 비율입니다."),
+          "data-ut-tone": isNull ? "neutral" : tone
+        }, [
+          mk("div", { className: "ev-ring-svg-wrap" }, [
+            svg,
+            mk("div", { className: "ev-ring-center" }, [
+              mk("strong", { text: pctTxt })
+            ])
+          ]),
+          mk("div", { className: "ev-ring-label", text: item.label || "-" }),
+          mk("div", { className: "ev-ring-note", text: item.note || item.status_label || "" })
+        ]));
+      });
+      box.appendChild(grid);
+      return box;
+    }
+
+    function buildHighlightedHighlightNodes(txt) {
+      var s = String(txt || "");
+      var re = /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
+      var out = [];
+      var last = 0;
+      var m;
+      while ((m = re.exec(s)) !== null) {
+        if (m.index > last) out.push(document.createTextNode(s.slice(last, m.index)));
+        out.push(mk("strong", { className: "ev-exec-em", text: m[0] }));
+        last = re.lastIndex;
+      }
+      if (last < s.length) out.push(document.createTextNode(s.slice(last)));
+      return out.length ? out : [document.createTextNode(s)];
     }
 
     function clearReportPreview(titleText, subText, badgeText) {
@@ -354,6 +447,8 @@
       var genTimeStr = rep.generatedAt ? hzTimestamp(rep.generatedAt) : "미측정";
       var winKoLabel = windowLabelKo(repState.win);
       var scopeKoLabel = hzShortSub(repState.scope);
+      var catBadge = document.getElementById("evRepCatBadge");
+      if (catBadge) catBadge.textContent = rep.category || "종합 운영 요약";
       document.getElementById("evRepTitle").textContent = hzClean(rep.title);
       document.getElementById("evRepSub").textContent = winKoLabel + " · " + scopeKoLabel + " · 기준 " + genTimeStr;
       var printMeta = document.getElementById("evRepPrintBannerMeta");
@@ -379,7 +474,7 @@
             hl.map(function (txt, idx) {
               return mk("li", null, [
                 mk("span", { className: "ev-exec-num", text: String(idx + 1) }),
-                mk("span", { text: txt })
+                mk("span", null, buildHighlightedHighlightNodes(txt))
               ]);
             })
           );
@@ -439,11 +534,11 @@
               }
               return mk("div", { className: "ev-scorecard" }, [
                 mk("div", { className: "ev-scorecard-head" }, [
-                  mk("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } }, [
+                  mk("span", { className: "ev-scorecard-area-wrap" }, [
                     mk("span", { className: "cs-dot", style: { background: toneCssBarColor(sc.tone) } }),
                     sc.area || ""
                   ]),
-                  mk("span", { text: sc.scopeLabel || sc.scope_label || "" })
+                  mk("span", { className: "ev-scorecard-scope", text: sc.scopeLabel || sc.scope_label || "" })
                 ]),
                 mk("div", { className: "ev-scorecard-val", text: hlTxt }),
                 meterEl,
@@ -479,28 +574,32 @@
         }
       }
 
-      /* 4) Vector SVG Charts */
+      /* 4) Rich 2x2 Visual Analytics Grid (Donut + Risk Bars + Asset Distribution + Coverage Rings) */
       var charts = rep.charts || {};
       var scopeDist = Array.isArray(charts.scope_distribution) ? charts.scope_distribution : [];
       var autoDist = Array.isArray(charts.autonomy_breakdown) ? charts.autonomy_breakdown : [];
       var riskDist = Array.isArray(charts.risk_breakdown) ? charts.risk_breakdown : [];
+      var covRings = Array.isArray(charts.coverage_rings) ? charts.coverage_rings : [];
       var chartsCard = document.getElementById("evRepChartsCard");
-      var hasCharts = scopeDist.length > 0 || autoDist.length > 0 || riskDist.length > 0;
+      var hasCharts = scopeDist.length > 0 || autoDist.length > 0 || riskDist.length > 0 || covRings.length > 0;
       if (chartsCard) chartsCard.hidden = !hasCharts;
       if (hasCharts) {
-        var repChartsSig = rep.id + "|" + repState.win + "|" + repState.scope + "|" + (rep.generatedAt || "") + "|" + scopeDist.length + "|" + riskDist.length + "|" + autoDist.length;
+        var repChartsSig = rep.id + "|" + repState.win + "|" + repState.scope + "|" + (rep.generatedAt || "") + "|" + scopeDist.length + "|" + riskDist.length + "|" + autoDist.length + "|" + covRings.length;
         var chartHost = document.getElementById("evRepCharts");
         if (chartHost && (repChartsSig !== lastReportChartsSig || chartHost.childElementCount === 0)) {
           lastReportChartsSig = repChartsSig;
           var chartFrag = document.createDocumentFragment();
-          if (scopeDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (상위 6개)", "단위: 개 · 기준 " + genTimeStr + " (KST)", scopeDist, "auto", true));
+          if (autoDist.length > 0) {
+            chartFrag.appendChild(buildStackedBarChartCard("자동화 통제 모드 비중 (" + windowLabelKo(repState.win) + ")", "실제 운영 이력", autoDist));
           }
           if (riskDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("보안 · 승인 · 장애 리스크 현황", "단위: 건 · 미수집 항목 0 표시 금지", riskDist, "sec", false));
+            chartFrag.appendChild(buildHorizontalBarChartCard("보안 · 승인 · 장애 리스크 현황", "단위: 건 · 미수집 0 표시 금지", riskDist, "sec", false));
           }
-          if (autoDist.length > 0) {
-            chartFrag.appendChild(buildStackedBarChartCard("자동화 통제 모드 구성 (" + windowLabelKo(repState.win) + ")", "실제 운영 이력 기준", autoDist));
+          if (scopeDist.length > 0) {
+            chartFrag.appendChild(buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (상위 6개)", "단위: 개 · 기준 " + genTimeStr, scopeDist, "auto", true));
+          }
+          if (covRings.length > 0) {
+            chartFrag.appendChild(buildCoverageRingsCard("점검 완료율 · 보관 · 무결성 현황", "실측 비율", covRings));
           }
           chartHost.replaceChildren(chartFrag);
         }
@@ -560,12 +659,20 @@
           bsHost.replaceChildren.apply(
             bsHost,
             bsList.map(function (bs) {
-              return mk("div", { className: "ev-blindspot-card" }, [
-                mk("strong", { text: bs.area || "—" }),
-                makeStatusInlineEl("neutral", bs.status || "미측정"),
+              var cardChildren = [
+                mk("div", { className: "ev-blindspot-head" }, [
+                  mk("strong", { text: bs.area || "-" }),
+                  bs.priority ? mk("span", { className: "cs-badge tone-neutral", text: bs.priority }) : null
+                ]),
+                makeStatusInlineEl("neutral", bs.status || "미수집"),
                 mk("p", { text: bs.reason || "" }),
-                mk("p", { style: { color: "var(--cs-text)", fontWeight: "500" }, text: "권고: " + (bs.recommendation || "") })
-              ]);
+                mk("p", { style: { color: "var(--cs-text)", fontWeight: "600" }, text: "보완 권고: " + (bs.recommendation || "") })
+              ];
+              var expOutcome = bs.expected_outcome || bs.expectedOutcome || "";
+              if (expOutcome) {
+                cardChildren.push(mk("div", { className: "ev-blindspot-outcome", text: "기대 효과: " + expOutcome }));
+              }
+              return mk("div", { className: "ev-blindspot-card" }, cardChildren);
             })
           );
         }
@@ -611,6 +718,16 @@
     }
 
     var setRepExportMenuOpen = bindActionMenu("evRepExportMenu", "evRepExportMenuBtn", "evRepExportMenuPop");
+    var repFocusToggleBtn = document.getElementById("evRepFocusToggle");
+    if (repFocusToggleBtn) {
+      repFocusToggleBtn.addEventListener("click", function () {
+        var wb = document.getElementById("evReportsWb");
+        if (!wb) return;
+        var isFocus = wb.classList.toggle("is-focus-reading");
+        repFocusToggleBtn.setAttribute("aria-pressed", String(isFocus));
+        repFocusToggleBtn.textContent = isFocus ? "목록 펼치기" : "목록 접기";
+      });
+    }
 
     (function bindReportTableSort() {
       var repThead = document.querySelector("#evRepTableEl thead");

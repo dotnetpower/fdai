@@ -20,23 +20,28 @@
         <strong>FDAI 클라우드 운영 현황 보고서</strong>
         <span id="evRepPrintBannerMeta">실제 운영 데이터 기준 (읽기 전용)</span>
       </div>
-      <div class="wb-center-head" id="evRepCenterHead">
-        <div>
-          <h3 class="wb-center-title" id="evRepTitle"></h3>
-          <p class="wb-center-sub" id="evRepSub"></p>
+      <div class="wb-center-head ev-rep-masthead" id="evRepCenterHead">
+        <div class="ev-rep-masthead-copy">
+          <div class="ev-rep-masthead-kicker">
+            <span class="cs-badge tone-neutral" id="evRepCatBadge">종합 운영 요약</span>
+            <span class="cs-badge tone-neutral" id="evRepAvailBadge"><span class="cs-dot"></span>데이터 불러오는 중</span>
+          </div>
+          <h3 class="wb-center-title ev-rep-hero-title" id="evRepTitle"></h3>
+          <p class="wb-center-sub ev-rep-hero-sub" id="evRepSub"></p>
         </div>
         <div class="ev-rep-head-toolbar">
           <div class="ev-rep-head-controls">
-            <select class="cs-select" id="evRepWindow" aria-label="보고서 기간 선택" style="height:32px;font-size:12.5px">
+            <select class="cs-select" id="evRepWindow" aria-label="보고서 기간 선택" style="height:34px;font-size:13px">
               <option value="7d">기간: 최근 7일 (실측)</option>
               <option value="30d">기간: 최근 30일 (실측)</option>
               <option value="90d">기간: 최근 90일 (실측)</option>
             </select>
-            <select class="cs-select" id="evRepScope" aria-label="보고서 구독 범위 선택" style="height:32px;font-size:12.5px">
+            <select class="cs-select" id="evRepScope" aria-label="보고서 구독 범위 선택" style="height:34px;font-size:13px">
               <option value="all">범위: 전체 연결 범위 (불러오는 중...)</option>
             </select>
           </div>
           <div class="ev-rep-head-actions">
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepFocusToggle" aria-pressed="false" data-ut-title="집중 읽기 모드 전환" data-ut-body="좌측 보고서 목록을 접어 보고서 본문과 차트를 넓게 표시합니다." data-ut-tone="neutral">목록 접기</button>
             <button type="button" class="cs-btn cs-btn-sm" id="evRepPrintPdf" aria-label="보고서 인쇄 및 PDF 저장" data-ut-title="인쇄 · PDF 저장" data-ut-body="문서 위변조 확인 코드(SHA-256)를 계산한 뒤 브라우저 인쇄 대화상자를 열어 텍스트 검색 가능한 PDF로 저장합니다. (읽기 전용)" data-ut-tone="neutral">인쇄 · PDF 저장</button>
             <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdf" aria-label="보고서 PDF 파일 즉시 다운로드" data-ut-title="운영 보고서 PDF 즉시 다운로드" data-ut-body="표지·핵심 요약·차트·무결성 확인 코드가 포함된 운영 보고서 PDF를 로컬에 즉시 저장합니다. (기존 기록 미변경)" data-ut-tone="auto">PDF 빠른 다운로드</button>
             <div class="cs-action-menu" id="evRepExportMenu">
@@ -52,25 +57,43 @@
         </div>
       </div>
 
-      <div class="wb-center-body">
-        <div class="cs-subpanel" id="evRepExecBriefCard" hidden>
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-            <span class="insp-title">핵심 분석 요약 (실측 사실 기반)</span>
-            <span class="cs-badge tone-neutral" id="evRepAvailBadge"><span class="cs-dot"></span>실측 조회 중</span>
+      <div class="wb-center-body ev-rep-doc-body">
+        <div class="cs-subpanel ev-rep-section" id="evRepExecBriefCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">01</span>
+            <span class="insp-title ev-rep-sec-title">핵심 분석 요약</span>
+            <span class="ev-rep-sec-hint">실제 수집 데이터 기준</span>
           </div>
           <p class="ev-scope-qualifier" id="evRepScopeNote"></p>
           <ol class="ev-exec-list" id="evRepExecList"></ol>
         </div>
 
-        <div class="cs-subpanel" id="evRepScorecardsCard" hidden>
-          <div class="insp-title">4대 운영 영역 실측 현황</div>
+        <div class="cs-subpanel ev-rep-section" id="evRepScorecardsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">02</span>
+            <span class="insp-title ev-rep-sec-title">4대 운영 영역 현황</span>
+            <span class="ev-rep-sec-hint">안정성 · 변경 안전 · 보안 · 자산</span>
+          </div>
           <div class="ev-exec-scorecards" id="evRepScorecards"></div>
         </div>
 
-        <div class="cs-subpanel" id="evRepDecisionsCard" hidden>
-          <div class="insp-title">주요 승인 대기 · 검토 요청 사항</div>
+        <div class="cs-subpanel ev-rep-section" id="evRepChartsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">03</span>
+            <span class="insp-title ev-rep-sec-title">시각화 분석</span>
+            <span class="ev-rep-sec-hint">통제 비중 · 자산 분포 · 리스크 · 점검 완료율</span>
+          </div>
+          <div class="ev-exec-charts" id="evRepCharts"></div>
+        </div>
+
+        <div class="cs-subpanel ev-rep-section" id="evRepDecisionsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">04</span>
+            <span class="insp-title ev-rep-sec-title">주요 승인 대기 · 검토 요청 사항</span>
+            <span class="ev-rep-sec-hint">우선순위 순</span>
+          </div>
           <div class="table-wrap" style="border:0">
-            <table class="cs-table" aria-label="주요 승인 대기 및 검토 요청 표">
+            <table class="cs-table ev-rep-table" aria-label="주요 승인 대기 및 검토 요청 표">
               <colgroup>
                 <col style="width:14%">
                 <col style="width:30%">
@@ -85,23 +108,23 @@
           </div>
         </div>
 
-        <div class="cs-subpanel" id="evRepChartsCard" hidden>
-          <div class="insp-title">시각화 분석 (자산 분포 · 자율 통제 · 리스크 현황)</div>
-          <div class="ev-exec-charts" id="evRepCharts"></div>
-        </div>
-
-        <div class="cs-subpanel" id="evRepMetricsCard">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-            <span class="insp-title">핵심 실측 지표</span>
-            <span class="cs-badge tone-neutral" id="evRepAvailBadgeFallback" hidden><span class="cs-dot"></span>실측 조회 중</span>
+        <div class="cs-subpanel ev-rep-section" id="evRepMetricsCard">
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">02</span>
+            <span class="insp-title ev-rep-sec-title">핵심 수집 지표</span>
+            <span class="cs-badge tone-neutral" id="evRepAvailBadgeFallback" hidden><span class="cs-dot"></span>데이터 불러오는 중</span>
           </div>
           <div class="ev-report-metrics" id="evRepMetrics"></div>
         </div>
 
-        <div class="cs-subpanel">
-          <div class="insp-title">영역별 상세 점검 결과</div>
+        <div class="cs-subpanel ev-rep-section">
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">05</span>
+            <span class="insp-title ev-rep-sec-title">영역별 상세 점검 결과</span>
+            <span class="ev-rep-sec-hint">컬럼 클릭 정렬 지원</span>
+          </div>
           <div class="table-wrap" style="border:0">
-            <table class="cs-table" id="evRepTableEl" data-sortable="true" aria-label="보고서 점검 항목 표">
+            <table class="cs-table ev-rep-table" id="evRepTableEl" data-sortable="true" aria-label="보고서 점검 항목 표">
               <colgroup>
                 <col style="width:28%">
                 <col style="width:18%">
@@ -121,8 +144,12 @@
           </div>
         </div>
 
-        <div class="cs-subpanel" id="evRepBlindSpotsCard" hidden>
-          <div class="insp-title">아직 수집되지 않은 항목 및 보완 안내</div>
+        <div class="cs-subpanel ev-rep-section" id="evRepBlindSpotsCard" hidden>
+          <div class="ev-rep-sec-head">
+            <span class="ev-rep-sec-num">06</span>
+            <span class="insp-title ev-rep-sec-title">아직 수집되지 않은 항목 및 보완 안내</span>
+            <span class="ev-rep-sec-hint">미수집 값은 0으로 표시하지 않음</span>
+          </div>
           <div class="ev-blindspots" id="evRepBlindSpots"></div>
         </div>
 

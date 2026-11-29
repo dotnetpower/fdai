@@ -3394,6 +3394,34 @@ pub async fn fetch_reports(
         json!({ "label": "자동 조치", "value": auto_in_window, "tone": "live", "unit": "건" }),
     ];
 
+    let coverage_rings = vec![
+        json!({
+            "label": "모니터링 점검 완료율",
+            "completed": cov_complete,
+            "total": cov_total,
+            "unit": "건",
+            "tone": "auto",
+            "note": format!("완료 {} / 전체 {}건", fmt_ko_num(cov_complete), fmt_ko_num(cov_total))
+        }),
+        json!({
+            "label": "자동 삭제 방지 보관",
+            "completed": retain_count,
+            "total": retention_policies.len(),
+            "unit": "건",
+            "tone": "live",
+            "note": format!("안전 보관 {} / 전체 {}건", retain_count, retention_policies.len())
+        }),
+        json!({
+            "label": "운영 이력 무결성",
+            "completed": if integrity_verified { json!(1) } else if integrity_status == "not-measured" { Value::Null } else { json!(0) },
+            "total": 1,
+            "unit": "",
+            "tone": if integrity_alert { "sec" } else if integrity_verified { "live" } else { "neutral" },
+            "status_label": integrity_summary_ko,
+            "note": format!("누적 {}건 검증", fmt_ko_num(audit_total))
+        }),
+    ];
+
     let risk_bars = vec![
         json!({ "label": "코드 보안 중요·높음", "value": if cs_measured { json!(cs_crit_high) } else { Value::Null }, "tone": "sec", "unit": "건", "note": if cs_measured { format!("전체 {cs_total}건 중") } else { String::from("미측정") } }),
         json!({ "label": "담당자 승인 대기", "value": hil_pending_total, "tone": "human", "unit": "건", "note": "명시적 승인 필요" }),
@@ -3488,7 +3516,8 @@ pub async fn fetch_reports(
             "charts": {
                 "scope_distribution": scope_bars,
                 "autonomy_breakdown": autonomy_bars,
-                "risk_breakdown": risk_bars
+                "risk_breakdown": risk_bars,
+                "coverage_rings": coverage_rings
             },
             "blind_spots": blind_spots,
             "metrics": [
@@ -3532,7 +3561,8 @@ pub async fn fetch_reports(
             "charts": {
                 "scope_distribution": scope_bars,
                 "autonomy_breakdown": autonomy_bars,
-                "risk_breakdown": []
+                "risk_breakdown": [],
+                "coverage_rings": coverage_rings
             },
             "blind_spots": [blind_spots[1].clone(), blind_spots[2].clone()],
             "metrics": [
