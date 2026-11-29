@@ -222,7 +222,7 @@
     "console_rs/templates/overview/scripts/07-apply-live-control-assurance.js": "5e782652120ba88c00eb3bc1871d24750c3cd4a0ff3c85d335c774a3fcef45b2",
     "console_rs/templates/overview/scripts/08-ov-not-measured-field-ko.js": "ec989e229b0c68ebb73f1512a884a0c50b8202e3c6ecb3465aa8f70806f6f581",
     "console_rs/templates/overview/scripts/09-enhance-dashboard-drawer.js": "9d745bc1c7d89b31dd95388dbd372db5bef08044e5e8c25641521f417cad2c8c",
-    "console_rs/templates/overview/style.css": "1b2838bcedc2e84ee09175ca6c1064f7c95e055ae2f6094d9a9077359ed3d491",
+    "console_rs/templates/overview/style.css": "296cb2bd26ed7a9f503a1210e7c597f49317bae0ab9217a6fae512ef8b3b72a2",
     "console_rs/templates/settings.html": "edb1aef0f656efec4dc47b6c017e02ca1bc768aeadb4b7a60c2f14472340ca50",
     "console_rs/templates/settings/panels/settings-diagnostics.html": "8bd64b5139f9d6ed8afe4de3a5cb415d50015434c7db42113a2cb25c5624cdca",
     "console_rs/templates/settings/panels/settings-environment.html": "5f3472e21577fa82d3062e62523514e87dcdfe92539139f0b65fe4b498d38924",
@@ -4501,7 +4501,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-29T14:13:04Z",
+  "generated_at": "2026-11-29T14:19:48Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

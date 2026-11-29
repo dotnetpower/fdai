@@ -1606,3 +1606,196 @@
         page-break-inside: avoid;
       }
     }
+
+    /* =====================================================================
+       Operating Outcomes (/overview/operating-outcomes) — Editorial Refinement
+       Scoped strictly to .panel-view[data-panel-id="operating-outcomes"].
+       Reuses dashboard shared tokens (--cs-edge, --cs-card-lift, --cs-hover-tint,
+       --cs-radius, --cs-radius-sm, --sig-sre-soft). Zero colored left/top rails,
+       type floor >= 12px, light/dark token safe.
+       ===================================================================== */
+    /* 1. Top control bar & filter reset chip */
+    .panel-view[data-panel-id="operating-outcomes"] .ov-evidence-bar {
+      border-color: var(--cs-edge);
+      border-radius: var(--cs-radius);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-active-filter-chip {
+      border-radius: var(--cs-radius-sm);
+      border-color: var(--cs-edge);
+      background: var(--cs-hover-tint);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-active-filter-chip:hover {
+      border-color: var(--cs-hairline);
+      color: var(--cs-text);
+    }
+
+    /* 2. KPI strip: quiet borderless status badge with 6px halo dot */
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      gap: 6px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sig-sre);
+      box-shadow: 0 0 0 3px var(--sig-sre-soft);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .kpi-head .cs-badge .cs-dot {
+      display: none;
+    }
+
+    /* 3. Left rule outcomes table: calm header, hairline hover, borderless badges, ghost detail button */
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable thead th {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--cs-text-soft);
+      border-bottom: 1px solid var(--cs-edge);
+      background: transparent;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr {
+      transition: background-color 0.14s ease;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm {
+      border-color: transparent;
+      background: transparent;
+      color: var(--cs-text-soft);
+      box-shadow: none;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody tr:hover td .cs-btn-sm,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm:hover,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeRuleTable tbody td .cs-btn-sm:focus-visible {
+      border-color: var(--cs-edge);
+      background: var(--cs-card);
+      color: var(--cs-text);
+    }
+
+    /* 4. Right inspector cards (3 cards): 4px radius, halo-dot mono count, hairline alert rows, tabular KV */
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card {
+      border-radius: 4px;
+      border-color: var(--cs-edge);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 1px 0;
+      gap: 6px;
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--sig-sre);
+      box-shadow: 0 0 0 3px var(--sig-sre-soft);
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .card-head .cs-badge .cs-dot {
+      display: none;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts {
+      display: grid;
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item,
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-action-item {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 9px 4px;
+      box-shadow: none;
+      transition: background-color 0.14s ease;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item:hover,
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-action-item:hover {
+      background: var(--cs-hover-tint);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeTopAlerts .insp-action-item .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-kv {
+      padding: 7px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] .ov-inspector-card .insp-kv:last-child {
+      border-bottom: 0;
+    }
+
+    /* 5. Bottom collapsible stage 2 (#ovOutcomeAutoTier): 4px lift, flat subpanel, hairline compare rows */
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier {
+      border-radius: 4px;
+      border-color: var(--cs-edge);
+      box-shadow: var(--cs-card-lift);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .cs-subpanel {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-list {
+      gap: 0;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-item {
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 12px 4px;
+      box-shadow: none;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-item.is-unmeasured {
+      margin-top: 8px;
+      border: 1px dashed var(--cs-hairline);
+      border-radius: 3px;
+      padding: 12px 14px;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-compare-head .cs-badge {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+      color: var(--sig-live-text, var(--sig-live));
+      font-family: var(--mono, ui-monospace, monospace);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-bar-rail,
+    .panel-view[data-panel-id="operating-outcomes"] #ovOutcomeAutoTier .ov-bar-fill {
+      border-radius: 2px;
+      height: 8px;
+    }
