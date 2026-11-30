@@ -9,6 +9,11 @@ COPY extensions_rs ./extensions_rs
 COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
+COPY tools/architecture-diagrams/assets/azure ./tools/architecture-diagrams/assets/azure
+COPY rule-catalog ./rule-catalog
+COPY config ./config
+COPY policies ./policies
+COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
 RUN cargo build --release --workspace --locked
 
@@ -19,7 +24,13 @@ COPY --from=builder /src/target/release/fdai-document-ingestion-api /app/fdai-do
 COPY --from=builder /src/target/release/fdai-core-control-plane /app/fdai-core-control-plane
 COPY --from=builder /src/target/release/fdai-console-v4 /app/fdai-console-v4
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
+COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY --from=builder /src/rule-catalog /app/rule-catalog
+COPY --from=builder /src/config /app/config
+COPY --from=builder /src/policies /app/policies
+COPY --from=builder /src/docs/roadmap /app/docs/roadmap
 COPY --from=builder /src/migrations /app/migrations
+ENV FDAI_REPO_ROOT=/app
 USER nonroot:nonroot
-EXPOSE 8010 8011 8012 5290
+EXPOSE 8010 8011 8012 8014 5290
 ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]

@@ -5,15 +5,33 @@ use fdai_ports::TransactionalOutboxPort;
 use base64::Engine as _;
 use ring::{digest, hmac, pbkdf2, rand::SecureRandom as _};
 use rustls::pki_types::ServerName;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Mutex as TokioMutex;
 use tokio_rustls::TlsConnector;
 
 const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
+const PG_POOL_MAX_IDLE_PER_DSN: usize = 12;
+const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
+const PG_MAX_FRAME_BYTES: i32 = 64 * 1024 * 1024;
+
+struct PooledPgConn {
+    client: PgWireClient,
+    returned_at: Instant,
+}
+
+fn pg_idle_pool() -> &'static TokioMutex<HashMap<String, Vec<PooledPgConn>>> {
+    static POOL: OnceLock<TokioMutex<HashMap<String, Vec<PooledPgConn>>>> = OnceLock::new();
+    POOL.get_or_init(|| TokioMutex::new(HashMap::new()))
+}
+
+fn pg_pool_key(cfg: &PgConnectionConfig) -> String {
+    format!("{}:{}:{}:{}:{:?}", cfg.host, cfg.port, cfg.user, cfg.database, cfg.ssl_mode)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PgSslMode { Disable, Prefer, Require }
@@ -161,6 +179,7 @@ impl PgStream {
 
 pub struct PgWireClient {
     stream: PgStream,
+    tx_status: u8,
 }
 
 fn build_tls_connector() -> TlsConnector {
@@ -273,7 +292,7 @@ impl PgWireClient {
             PgStream::Plain(tcp)
         };
         stream.write_all(&encode_startup_message(&cfg.user, &cfg.database)).await?;
-        let mut client = Self { stream };
+        let mut client = Self { stream, tx_status: b'I' };
         client.complete_handshake(cfg).await?;
         Ok(client)
     }
@@ -287,7 +306,7 @@ impl PgWireClient {
         let mut len_buf = [0_u8; 4];
         self.stream.read_exact(&mut len_buf).await?;
         let len = i32::from_be_bytes(len_buf);
-        if !(4..=32 * 1024 * 1024).contains(&len) {
+        if !(4..=PG_MAX_FRAME_BYTES).contains(&len) {
             return Err(format!("invalid PGv3 frame length: {len}"));
         }
         let mut body = vec![0_u8; (len - 4) as usize];
@@ -391,18 +410,84 @@ impl PgWireClient {
                     res.rows.push(row);
                 }
                 b'C' => res.command_tag = String::from_utf8_lossy(&body).trim_end_matches('\0').to_string(),
-                b'Z' => return Ok(res),
-                b'E' => return Err(format!("postgres query error: {}", String::from_utf8_lossy(&body))),
+                b'Z' => {
+                    self.tx_status = body.first().copied().unwrap_or(b'E');
+                    return Ok(res);
+                }
+                b'E' => {
+                    // Drain until ReadyForQuery so connection state is known (or drop if broken).
+                    let err_msg = format!("postgres query error: {}", String::from_utf8_lossy(&body));
+                    while let Ok((t2, b2)) = self.read_frame().await {
+                        if t2 == b'Z' {
+                            self.tx_status = b2.first().copied().unwrap_or(b'E');
+                            break;
+                        }
+                    }
+                    return Err(err_msg);
+                }
                 _ => {}
             }
         }
     }
 
+    async fn pop_pooled(key: &str) -> Option<Self> {
+        let mut guard = pg_idle_pool().lock().await;
+        let list = guard.get_mut(key)?;
+        while let Some(entry) = list.pop() {
+            if entry.returned_at.elapsed() < PG_POOL_IDLE_TTL {
+                return Some(entry.client);
+            }
+        }
+        None
+    }
+
+    async fn return_pooled(key: String, client: Self) {
+        if client.tx_status != b'I' {
+            let _ = client.terminate().await;
+            return;
+        }
+        let mut guard = pg_idle_pool().lock().await;
+        let list = guard.entry(key).or_default();
+        list.retain(|e| e.returned_at.elapsed() < PG_POOL_IDLE_TTL);
+        if list.len() < PG_POOL_MAX_IDLE_PER_DSN {
+            list.push(PooledPgConn { client, returned_at: Instant::now() });
+        } else {
+            drop(guard);
+            let _ = client.terminate().await;
+        }
+    }
+
     pub async fn query_once(cfg: &PgConnectionConfig, sql: &str) -> Result<PgQueryResult, String> {
+        let key = pg_pool_key(cfg);
+        if let Some(mut pooled) = Self::pop_pooled(&key).await {
+            match pooled.simple_query(sql).await {
+                Ok(res) => {
+                    Self::return_pooled(key, pooled).await;
+                    return Ok(res);
+                }
+                Err(err) if err.starts_with("postgres query error:") => {
+                    // SQL-level error (not transport error): return clean idle conn if still idle and propagate error.
+                    Self::return_pooled(key, pooled).await;
+                    return Err(err);
+                }
+                Err(_) => {
+                    // Stale pooled TCP/TLS socket: fall through to fresh connect below.
+                }
+            }
+        }
         let mut client = Self::connect(cfg).await?;
-        let res = client.simple_query(sql).await;
-        let _ = client.terminate().await;
-        res
+        match client.simple_query(sql).await {
+            Ok(res) => {
+                Self::return_pooled(key, client).await;
+                Ok(res)
+            }
+            Err(err) => {
+                if err.starts_with("postgres query error:") {
+                    Self::return_pooled(key, client).await;
+                }
+                Err(err)
+            }
+        }
     }
 }
 

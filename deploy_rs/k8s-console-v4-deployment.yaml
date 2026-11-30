@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-console-v4
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: fdai-console-v4
+  template:
+    metadata:
+      labels:
+        app: fdai-console-v4
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: console-v4
+          image: fdai-console-v4:distroless
+          ports:
+            - containerPort: 5290
+          env:
+            - name: FDAI_REPO_ROOT
+              value: "/app"
+            - name: FDAI_CONSOLE_V4_HOST
+              value: "0.0.0.0"
+            - name: FDAI_CONSOLE_V4_PORT
+              value: "5290"
+            - name: FDAI_OPERATOR_URL
+              value: "http://fdai-operator-service:8010"
+            - name: FDAI_CORE_URL
+              value: "http://fdai-core-control-plane:8014"
+            - name: FDAI_STENCIL_ENFORCE_INACTIVE_MENUS
+              value: "1"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5290
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 5290
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

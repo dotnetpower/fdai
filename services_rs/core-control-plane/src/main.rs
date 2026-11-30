@@ -48,6 +48,20 @@ async fn main() {
             }
         }
     }
+    if args.iter().any(|a| a == "--materialize-catalogs") {
+        match fdai_core_control_plane::catalog_materializer::materialize_from_env().await {
+            Ok(receipt) => {
+                if let Ok(json_str) = fdai_http_runtime::serde_json::to_string_pretty(&receipt) {
+                    println!("{json_str}");
+                }
+                return;
+            }
+            Err(err) => {
+                eprintln!("authoritative catalog materialization failed: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--compact-ontology-storage") {
         match fdai_core_control_plane::telemetry_series_collector::compact_ontology_storage_from_env().await {
             Ok(receipt) => {
@@ -88,6 +102,7 @@ async fn main() {
         false,
         &args,
     );
+    fdai_core_control_plane::catalog_materializer::spawn_startup_catalog_bootstrap();
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
     observer_state.spawn_background_loop();

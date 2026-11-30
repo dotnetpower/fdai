@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-core-control-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fdai-core-control-plane
+  template:
+    metadata:
+      labels:
+        app: fdai-core-control-plane
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8014"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core-control-plane
+          image: fdai-core-control-plane:distroless
+          ports:
+            - containerPort: 8014
+          env:
+            - name: FDAI_REPO_ROOT
+              value: "/app"
+            - name: FDAI_CORE_CONTROL_PLANE_HOST
+              value: "0.0.0.0"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: FDAI_CORE_CONTROL_PLANE_PORT
+              value: "8014"
+            - name: FDAI_AZURE_INVENTORY_OBSERVER_ENABLED
+              value: "1"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8014
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8014
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1536Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
