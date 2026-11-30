@@ -222,9 +222,9 @@ suspected issue was disproved by source and focused evidence, not ignored.
 
 ### Exact validation evidence
 
-- `uv run pytest -q --no-cov services/core-control-plane/tests/core/operational_planning ...`:
+- `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/operational_planning ...`:
   120 passed for the F06.1 boundary.
-- `uv run pytest -q --no-cov services/core-control-plane/tests/core/rule_activation ...`:
+- `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/rule_activation ...`:
   78 passed for F06.2 drift, review, configuration, and activation.
 - Focused ORR publisher/runtime tests: 11 passed; task-scoped Ruff and strict mypy passed.
 - Focused ARB readiness/projection/checker tests: 32 passed; the final receipt-selection recheck
@@ -232,7 +232,7 @@ suspected issue was disproved by source and focused evidence, not ignored.
 - Focused ARB observation, persistence, Forseti, runtime, layout, and composition-split tests:
   194 passed; task-scoped Ruff and strict mypy passed.
 - `uv run python scripts/automation/with-local-test-database.py uv run pytest -q --no-cov
-  services/core-control-plane/tests/delivery/persistence/test_state_store_architecture_review.py`:
+  services_rs/core-control-plane/tests/delivery/persistence/test_state_store_architecture_review.py`:
   4 passed against the isolated loopback database.
 - Translation quality, translation SHA parity, punctuation, roadmap tracking, ARB structure,
   derived-source, framework-integrity, and commit contract checks passed for their task-owned

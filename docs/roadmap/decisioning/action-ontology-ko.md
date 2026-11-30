@@ -1,8 +1,8 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: 26c96ac2ab6bb2132dee52e1b80b67e2b8c8a35f
-translation_revised: 2026-10-31
+translation_source_sha: 86e050650352426d6bccd93cd31d79aeafc3795f
+translation_revised: 2026-11-30
 ---
 
 # 액션 온톨로지
@@ -336,7 +336,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 
 리소스 프로비저닝은 운영자 요청 ActionType이 아닙니다. FDAI는 코드형 인프라가 리소스 생성을 소유하는 환경을 대상으로 하므로 모델 배포나 클라우드 리소스 생성을 요청하는 대화는 지원되지 않으며 아무것도 제출하지 않습니다. 같은 대화 화면에서 권한이 있는 인벤토리를 조회하여 이미 존재하는 리소스를 확인할 수 있습니다.
 
-**버티컬 매핑:** [버티컬](../../../services/core-control-plane/src/fdai/core/verticals)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
+**버티컬 매핑:** [버티컬](../../../crates/core/fdai-domain-core/src/migrated/verticals/)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
 `ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout`은 복원력, `ops.scale-in` / `ops.scale-out`은 비용 거버넌스, `ops.drain-connection` / `ops.rotate-cert`는 변경 안전성에 속합니다.
 `ops.flush-cache` / `ops.publish-change-summary`는 여러 버티컬에 걸친 운영자 작업입니다. Azure VM/네트워크 게이트웨이 연결은 소유권을 바꾸지 않습니다.
 
@@ -376,7 +376,7 @@ catalog-as-code 산출물입니다.
 - `governance.override-ceiling` - 특정 리소스 / tag 스코프에 대한 계층
   상한 의 operator-측 재정의 (포크 확장).
   **디스패처 shipped**:
-  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/override_writer.py).
+  [`services/core-control-plane/src/fdai/core/risk_gate/override_writer.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/override_writer.rs).
 - `governance.override-promote-action-type` - 하나의 attributed operator
   override 승격을 런타임 모드 레지스트리에 적용합니다. `governance.promote-action-type`과
   같은 Thor 소유 direct promotion adapter 계열을 사용하지만 요청은 별도이므로 레지스트리는
@@ -396,7 +396,7 @@ catalog-as-code 산출물입니다.
 
 기반 를 mutate 하지 않고 등록된 함수 (도구) 를 invoke. LLM 이 도구 을
 호출하는 방식의 온톨로지-네이티브 대응물: 실행기 가
-[`ToolExecutor`](../../../services/core-control-plane/src/fdai/shared/providers/tool.py) 프로토콜
+[`ToolExecutor`](../../../crates/ports/fdai-ports/src/migrated/providers/tool.rs) 프로토콜
 (`ToolCallShadowExecutor`) 을 통해, **아티팩트** 또는 side 효과 (문서,
 메시지, 티켓) 를 생산하는 등록된 함수로 전달. Shipped 예시:
 
@@ -487,7 +487,7 @@ ActionType 은 `trigger_kind=operator_request` 이고 도구 은 `approve` 또�
 온톨로지 **속성 읽기** 는 두 독립 차원 - `access_scope` (역할 순위)
 AND `purpose_binding` (purpose-set 교집합) - 으로 게이트 됨. 읽기 는 아니면
 single-gate 연산이고 data-minimization 이 두 번째 축을 필요로 하기 때문
-([`shared/ontology/acl.py`](../../../services/core-control-plane/src/fdai/shared/ontology/acl.py)).
+([`shared/ontology/acl.py`](../../../services_rs/core-control-plane/src/)).
 
 ActionType **실행** 은 의도적으로 `purpose_binding` 을 carry 하지 않음; 그 인가는 `ceiling_by_tier.min_role` 에 더해 full 6-축 RiskGate 상한 (risk 표, 계층 상한, static
 영향, 실제 운영 영향, 역할, env), 정족수, HIL 게이트, shadow-first 승격. 따라서 실행 은 읽기 보다 더 적은 게 아니라 더 많은 차원으로 게이트 됨 - 비대칭은 누락된 게이트 가 아니라 의도된 것. Purpose-scoped
@@ -689,7 +689,7 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 
 ## 8. 로더 + 검증
 
-- 로더 ([`rule_catalog/schema/action_type.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py))
+- 로더 ([`rule_catalog/schema/action_type.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs))
   는 시작 시 업스트림 + overrides + Rego 참조 를 부하.
 - 교차 검증 (기존 shipping):
   - 모든 룰의 `remediates:` 는 로딩된 ActionType 을 pointing.

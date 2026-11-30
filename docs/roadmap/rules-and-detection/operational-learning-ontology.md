@@ -229,7 +229,7 @@ prediction proves consumption, not better recovery.
 reviewed generalization, because no code performs the review that a second layer would require. The
 spec, the topic, and every table now use `Pattern`.
 
-- [`OperatingPatternCompiler.compile()`](../../../services/core-control-plane/src/fdai/core/operational_learning/patterns.py)
+- [`OperatingPatternCompiler.compile()`](../../../crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)
   applies mechanical predicates only: one shared failure fingerprint, resource type, and action
   type, at least one reusable and one negative sealed case, no repeated immutable case reference,
   and bounded evidence. Nothing reviews or generalizes its `OperatingPatternCandidate` output.
@@ -268,7 +268,7 @@ entry or threshold; promotion remains the authority of the independently reviewe
 Both types were banded on the console before the catalog declared them, so the availability filter
 dropped them without a signal. Both are declared now because each already has a fixed-pantheon
 owner and a producing mechanism: Heimdall produces `Forecast` in
-[`forecast.py`](../../../services/core-control-plane/src/fdai/core/detection/forecast.py), and Norns
+[`forecast.py`](../../../crates/core/fdai-domain-core/src/migrated/detection/forecast.rs), and Norns
 produces `Pattern` in `OperatingPatternCompiler`. Deleting them from the bands would have hidden
 implemented behavior instead of correcting an overclaim. Neither declaration adds a link type,
 projection, instance path, or authority, and `predicts_breach_of` and `learned_as` stay undeclared
@@ -406,7 +406,7 @@ Generated Rule IDs retain the `learned.operational.` namespace with a 24-hex suf
 The O0 through O2 code batches implemented these foundations:
 
 1. `OperationalCaseProjection` and `FailureFingerprint` are pure immutable models under
-   `services/core-control-plane/src/fdai/core/case_history/`;
+   `crates/core/fdai-domain-core/src/case_history/`;
 2. canonical identifiers, sorted and deduplicated graph descriptors, and schema version form the
   only fingerprint input;
 3. sealed case revision identity and evidence references form the immutable learning projection;

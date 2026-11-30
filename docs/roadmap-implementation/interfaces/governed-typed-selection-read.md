@@ -131,6 +131,7 @@ failed, no earlier Sol pin is reused, and no full G03 or production-ready claim 
 | 14 | A returned empty result satisfies a required negative hold. | Repaired: the evaluator emits `negative-case-not-held`; numeric thresholds are unchanged. |
 | 15 | Schema/context adapter failures count as provider outages. | Repaired: content-free adapter fields distinguish proposal contract, context, provider and unknown adapter failures. |
 | 16 | Membership or Function deadlines are mislabeled model timeouts. | Separate proposal, membership, Function and whole-stage timeout codes; all stop the attempt. |
+| 2026-11-30 | in-progress | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | Complete the open verification or operational items below under the Pure-Rust workspace. |
 
 This is a bounded diagnostic/evaluation review, not a whole-product Low-only certification.
 

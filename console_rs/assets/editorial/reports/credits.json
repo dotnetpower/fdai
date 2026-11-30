@@ -1,0 +1,26 @@
+[
+  {
+    "slot": "horizon",
+    "file": "editorial/ch01-horizon.jpg",
+    "photographer": "Valentin (@omikron)",
+    "title": "Calm ocean water under a cloudy sky",
+    "url": "https://unsplash.com/photos/calm-ocean-water-under-a-cloudy-sky-8za2wcEwq-8",
+    "license": "Unsplash License"
+  },
+  {
+    "slot": "architecture",
+    "file": "editorial/ch02-architecture.jpg",
+    "photographer": "Eliézer Fernandes (@lii_raw)",
+    "title": "Modern building with glass facade against blue sky",
+    "url": "https://unsplash.com/photos/modern-building-with-glass-facade-against-blue-sky-wtErbK5IBMs",
+    "license": "Unsplash License"
+  },
+  {
+    "slot": "governance",
+    "file": "editorial/ch04-governance.jpg",
+    "photographer": "Nguyễn Hiệp (@hieptltb97)",
+    "title": "Arches and shadows in a black and white architectural setting",
+    "url": "https://unsplash.com/photos/arches-and-shadows-in-a-black-and-white-architectural-setting-YRIONYJYgfg",
+    "license": "Unsplash License"
+  }
+]

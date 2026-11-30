@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: 5d7f970db51095520db87334241753789372f9d1
-translation_revised: 2026-11-09
+translation_source_sha: e2239e98ce999b377f703025bb0e84e55c2bba00
+translation_revised: 2026-11-30
 ---
 # Hub 관리형 수명 주기
 
@@ -383,7 +383,7 @@ Agent는 명시적으로 선택한 경우에만 AKS의 투영된 워크로드 ID
 기존 fsync 기반 재전송 하한, 미전달 보고서, 롤백 저널은 현재 상태와 함께 Agent 네임스페이스의
 영구 볼륨에 보관합니다. 워크로드 Role은 이 영역을 변경할 수 없습니다. 권한은 워크로드
 네임스페이스의 Deployment, Service, Job 작업에만 한정합니다.
-[Agent 준비 안내](../../../lifecycle/agent/README.md#remote-development-preparation)를 참조하세요.
+[Agent 준비 안내](../../../lifecycle_rs/agent/src/)를 참조하세요.
 
 연결된 설치본에서는 Agent가 `--artifact-source hub`를 선택할 수 있습니다. Agent는 서명된
 Plan을 받은 뒤 설치본에 결속된 `Agent.Access` 신원으로 해당 Plan이 지정한 정확한 Release와
@@ -1173,7 +1173,7 @@ Plan은 기존 혼합 범위 파이프라인으로 7개를 인수하고 9개를 
 이미지 스키마 확인 Job을 만듭니다. DB 마이그레이션은 미리 완료되어 있어야 하며, 모든 스키마
 전환을 차단합니다. 기존 공통 스키마와 서비스별 마이그레이션 버전이 일치하기 전에는 워크로드를
 전환하지 않습니다. Foundation 객체를 만들거나 기존 객체의 소유권을 인수하지 않습니다.
-[에이전트 참고 문서](../../../lifecycle/agent/README.md#same-schema-operator-profile)에
+[에이전트 참고 문서](../../../lifecycle_rs/agent/src/)에
 사전 조건과 실패 복구 방법이 있습니다. 이는 스키마 확장 구현이나 실제 서비스 설치 근거가
 아닙니다. 남은 검증은 [구현 원장](../../roadmap-implementation/deployment/hub-managed-lifecycle.md)에서
 별도로 추적합니다.

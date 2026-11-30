@@ -1,8 +1,8 @@
 ---
 title: 매뉴얼 증류(Manual Distillation)
 translation_of: manual-distillation.md
-translation_source_sha: 1e104f083b40bf37609ed572b3506ddac1e707ec
-translation_revised: 2026-09-16
+translation_source_sha: 6b171d354b40118b305985ce75c233b45afc445d
+translation_revised: 2026-11-30
 ---
 
 # 매뉴얼 증류(수동 정제)
@@ -306,7 +306,7 @@ abstaining 기본값을 갖는 포크 경계이다.
 | 온톨로지 점유 인벤토리 | `inventory_claims`, `reconcile_claims` | `rule_catalog/pipeline/distill/ontology_claims.py` |
 | 묶음 출처 이력 및 format 동등성 | `manual_document_from_envelope`, 정규화된 점유/제안/그래프 다이제스트 | `rule_catalog/pipeline/distill/ontology_ingestion.py`, `ontology_evaluation.py` |
 | 온톨로지 제안 + 검증기 | strict 컴파일러, 권한/신원/근거 게이트, 검토 패키지 | `rule_catalog/pipeline/distill/ontology_*.py` |
-| 비공개 인수인계 패키지 수명 주기 | Norns의 불변 컴파일, Mimir의 독립 검토, 사용 종료 및 조건부 내용 제거 | [보존 정책](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/handover_retention.py), [비공개 SQL 패키지](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_handover_semantics.py) |
+| 비공개 인수인계 패키지 수명 주기 | Norns의 불변 컴파일, Mimir의 독립 검토, 사용 종료 및 조건부 내용 제거 | [보존 정책](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs), [비공개 SQL 패키지](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs) |
 | 오케스트레이터 + CLI | `build_distillation_plan`, `distill_cli` | `rule_catalog/pipeline/distill/orchestrator.py`, `distill_cli.py` |
 | 출처 파서 id | `manual-distill` 출처 매니페스트 파서 | `rule_catalog/schema/source_manifest.schema.json` |
 | Container 배선 | `distiller`, 기본값 `AbstainingDistiller` | `composition/` |

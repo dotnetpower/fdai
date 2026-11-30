@@ -30,10 +30,10 @@ process health probe alone is not a fence at the write boundary.
 
 [ADR-0003 A20](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)
 requires two slots but does not supply a working handoff controller.
-[The lifecycle agent](../../../lifecycle/agent/src/fdai_lifecycle_agent/agent.py) already retains
+[The lifecycle agent](../../../lifecycle_rs/agent/src/migrated/agent.rs) already retains
 prepared/applying/recovery state; its workload rollback is not component self-replacement.
-[Hub migrations](../../../lifecycle/hub/src/fdai_lifecycle_hub/migrations.py) enforce schema
-compatibility, while [the Hub store](../../../lifecycle/hub/src/fdai_lifecycle_hub/store.py)
+[Hub migrations](../../../lifecycle_rs/hub/src/migrated/migrations.rs) enforce schema
+compatibility, while [the Hub store](../../../lifecycle_rs/hub/src/migrated/store.rs)
 retains Plan and configuration trust. These are inputs to the future controller, not proof of it.
 
 No infrastructure-agent or Target-Hub self-upgrade result is inferred from workload-apply tests.

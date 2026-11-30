@@ -1,15 +1,23 @@
 ---
 translation_of: package-assurance.md
-translation_source_sha: aaaeaf358258703c1db91efff33ba7e26f7fb618
-translation_revised: 2026-10-02
+translation_source_sha: 152b937a243cfd94278d4236b2e1c63a338b1118
+translation_revised: 2026-11-30
 ---
 
 # 패키지 보증
 
 > **배포 방식:** [헌법](fdai-constitution.md#article-1-purpose-and-scope)은 단일 명령 소스 배포, 서명된 오프라인 패키지, [Hub 관리형 수명 주기](../deployment/hub-managed-lifecycle-ko.md)라는 세 가지 설치 방식을 정의합니다. Hub 관리형 수명 주기는 설계만 되어 있고 아직 구현되지 않았습니다. 이 문서의 설치 관문 중 헌법에 없는 것은 대체되었으며 더 이상 적용되지 않습니다.
 
-이 문서는 FDAI Python 패키지의 최소 배포 계약을 정의합니다. 오프라인 패키지는 일반 로컬 pip
-wheelhouse처럼 설치할 수 있으며, 설치 전에 private key로 만든 detached signature 하나만
+> **Pure-Rust 전환 안내:** [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라
+> 활성 FDAI 런타임 서비스, `fdai-deployment-cli`(`tools_rs/fdai-deployment-cli/`), 콘솔 v4
+> (`console_rs/`), 수명 주기 허브(`lifecycle_rs/`)는 `Cargo.toml`, `Cargo.lock`, `deny.toml`로
+> 고정된 Pure-Rust 크레이트로 빌드되며 Distroless OCI 이미지(`deploy_rs/Dockerfile.distroless`)로
+> 패키징됩니다. 서명된 오프라인 패키지 체크섬 계약(`SHA256SUMS` + 분리된 Ed25519
+> `SHA256SUMS.sig`)은 오프라인 배포 키트에 계속 적용되며, 아래의 기존 Python wheelhouse 절차는
+> 보관된 휠 번들(`_archive/python/`)을 위한 이력/호환성 참조로 유지합니다.
+
+이 문서는 서명된 FDAI 오프라인 패키지의 최소 배포 계약을 정의합니다. 오프라인 패키지는 최소한의
+로컬 도구로 설치할 수 있으며, 설치 전에 private key로 만든 detached Ed25519 signature 하나만
 추가로 검증합니다.
 
 > **범위:** 이 계약은 Python 패키지와 오프라인 배포 패키지를 다룹니다. Azure 신원, 데이터베이스
@@ -117,7 +125,7 @@ mirror, kubectl과 kubelogin, 서비스 및 사이드카 이미지, Console, 마
 wheelhouse를 게시하는 Python 배포판만 나열합니다. 전체 작업 영역 목록이 아니며 내부 패키지는
 항목이 필요하지 않습니다.
 
-검사기는 Ed25519 서명 형식 선택과 각 배포판 경로의 `pyproject.toml` 이름 일치만 확인합니다.
+검사기는 Ed25519 서명 형식 선택과 각 배포판 경로의 `Cargo.toml` 이름 일치만 확인합니다.
 그 밖의 항목은 pip와 패키지 관리자가 담당합니다.
 
 ## 관련 문서

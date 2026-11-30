@@ -569,47 +569,183 @@
       // Remove stale "not-measured" status box and previous live-hydrated body
       card.querySelectorAll(':scope > .fdai-choke-point-card[role="status"], :scope > [data-gov-shield-live-body]').forEach((el) => el.remove());
 
-      const bodyWrap = mkEl("div", { "data-gov-shield-live-body": "1", style: "display:grid;gap:10px" });
-      const summaryRow = mkEl("div", { className: "fdai-shield-row", style: "padding:8px 2px 2px;border-top:1px solid var(--cs-hairline-soft);font-size:12.5px;color:var(--cs-text-soft)" });
-      summaryRow.appendChild(mkEl("span", {}, tr(
-        `PostgreSQL 실측 스냅샷 평가 완료 · 구독 ${subs.length}개 · 리소스 ${totalRes.toLocaleString("ko-KR")}개 · 연결 ${totalLinks.toLocaleString("ko-KR")}개`,
-        `Evaluated from live PostgreSQL snapshot · ${subs.length} subscriptions · ${totalRes.toLocaleString("en-US")} resources · ${totalLinks.toLocaleString("en-US")} links`
-      )));
-      summaryRow.appendChild(mkEl("span", { className: "cell-mono", style: "font-size:12px" }, tr(
-        `차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
-        `${cps.length} choke points · ${alerts.length} alerts`
-      )));
-      bodyWrap.appendChild(summaryRow);
+      const bodyWrap = mkEl("div", { "data-gov-shield-live-body": "1", style: "display:grid;gap:12px" });
+      const totalSevered = cps.reduce((acc, entry) => {
+        const cp = entry.choke_point || entry;
+        return acc + Number(cp.paths_severed || 0);
+      }, 0);
+      const gradeDotColor = gradeMeta.tone === "tone-sec"
+        ? "var(--sig-sec)"
+        : (gradeMeta.tone === "tone-human" ? "var(--sig-human)" : "var(--sig-live)");
+
+      // Sync always-visible above-the-fold top command strip pill (#govTopShieldPill) & blast-radius summary
+      const topDot = document.getElementById("govTopShieldDot");
+      const topTxt = document.getElementById("govTopShieldText");
+      const scoreLabel = minScore != null ? `${minScore}/100` : "—";
+      if (topDot) topDot.style.background = gradeDotColor;
+      if (topTxt) {
+        topTxt.textContent = tr(
+          `구독 보안 가드 · ${gradeMeta.lbl} (${scoreLabel}) · 차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
+          `Subscription Guard · ${gradeMeta.lbl} (${scoreLabel}) · ${cps.length} choke pts · ${alerts.length} alerts`
+        );
+      }
+      const blastDot = document.getElementById("blastShieldSummaryDot");
+      const blastTxt = document.getElementById("blastShieldSummaryBadge");
+      if (blastDot) blastDot.style.background = gradeDotColor;
+      if (blastTxt) {
+        blastTxt.textContent = tr(
+          `${gradeMeta.lbl} (${scoreLabel}) · 리소스 ${totalRes.toLocaleString("ko-KR")}개 · 차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
+          `${gradeMeta.lbl} (${scoreLabel}) · ${totalRes.toLocaleString("en-US")} resources · ${cps.length} choke pts · ${alerts.length} alerts`
+        );
+      }
+
+      // 4-Column Quantitative KPI Strip (Calm Slate, neutral 1px border, localized semantic dot only)
+      const kpiGrid = mkEl("div", { className: "gov-shield-kpi-grid" });
+      const addKpi = (lbl, val, sub, dotCol) => {
+        const k = mkEl("div", { className: "gov-shield-kpi" });
+        const head = mkEl("span", { className: "gov-shield-kpi-lbl" });
+        if (dotCol) head.appendChild(mkEl("span", { className: "cs-dot", style: `background:${dotCol}` }));
+        head.appendChild(document.createTextNode(lbl));
+        k.appendChild(head);
+        k.appendChild(mkEl("strong", { className: "gov-shield-kpi-val" }, val));
+        k.appendChild(mkEl("span", { className: "gov-shield-kpi-sub" }, sub));
+        kpiGrid.appendChild(k);
+      };
+      addKpi(
+        tr("구독 방어 점수", "Subscription Defense Score"),
+        minScore != null ? `${minScore} / 100` : "—",
+        gradeMeta.lbl,
+        gradeDotColor
+      );
+      addKpi(
+        tr("실측 그래프 범위", "Observed Graph Scope"),
+        tr(`${totalRes.toLocaleString("ko-KR")}개 리소스`, `${totalRes.toLocaleString("en-US")} resources`),
+        tr(`구독 ${subs.length}개 · 연결 ${totalLinks.toLocaleString("ko-KR")}개`, `${subs.length} subs · ${totalLinks.toLocaleString("en-US")} links`),
+        "var(--sig-live)"
+      );
+      addKpi(
+        tr("핵심 차단점 (Choke Points)", "Key Choke Points"),
+        tr(`${cps.length}건`, `${cps.length}`),
+        cps.length > 0
+          ? tr(`차단 가능 공격 경로 ${totalSevered}건 · 경보 ${alerts.length}건`, `Severs ${totalSevered} paths · ${alerts.length} alerts`)
+          : tr("공격 경로 0건 · 경보 0건 확인", "0 attack paths · 0 alerts"),
+        cps.length > 0 ? "var(--sig-sec)" : "var(--sig-live)"
+      );
+      addKpi(
+        tr("구독 보안 가드 규칙", "Subscription Guard Rules"),
+        tr("35건 적용", "35 Rules"),
+        tr("절대 잠금 16종 · 기한부 예외 19종", "16 locked floor · 19 time-bound"),
+        "var(--sig-sre)"
+      );
+      bodyWrap.appendChild(kpiGrid);
+
+      // 5-Family One-Click Filter Bar (inside Rules Hero Dock only)
+      if (card.id === "govSubShieldHost") {
+        const famBar = mkEl("div", { className: "gov-shield-family-bar", role: "group", "aria-label": tr("구독 보안 가드 5대 영역 필터", "Subscription Guard 5-Family Filter") });
+        const curFam = String(window.__govShieldFamilyFilter || "all");
+        const families = [
+          ["all", tr("전체 (35)", "All (35)")],
+          ["attack_path", tr("공격 경로 (14)", "Attack Paths (14)")],
+          ["entra_user_defense", tr("Entra ID (6)", "Entra ID (6)")],
+          ["unknown_vuln_invariant", tr("미지 취약점 (6)", "Unknown Vuln (6)")],
+          ["supply_chain", tr("공급망 (5)", "Supply Chain (5)")],
+          ["ai_mcp_defense", tr("AI · MCP (4)", "AI · MCP (4)")]
+        ];
+        families.forEach(([fk, fl]) => {
+          const on = curFam === fk;
+          const b = mkEl("button", {
+            type: "button",
+            className: on ? "cs-btn cs-btn-sm cs-btn-accent" : "gov-chip-btn",
+            "aria-pressed": String(on)
+          }, fl);
+          b.addEventListener("click", () => {
+            window.__govShieldFamilyFilter = fk;
+            famBar.querySelectorAll("button").forEach((btn, idx) => {
+              const active = families[idx][0] === fk;
+              btn.className = active ? "cs-btn cs-btn-sm cs-btn-accent" : "gov-chip-btn";
+              btn.setAttribute("aria-pressed", String(active));
+            });
+            if (typeof renderRulesTable === "function") renderRulesTable();
+          });
+          famBar.appendChild(b);
+        });
+        bodyWrap.appendChild(famBar);
+      }
 
       if (cps.length > 0) {
-        const grid = mkEl("div", { className: "fdai-shield-grid" });
-        cps.slice(0, 4).forEach((entry) => {
-          const cp = entry.choke_point || entry;
-          const tone = Number(cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
-          const art = mkEl("article", { className: "fdai-choke-point-card" });
-          const r1 = mkEl("div", { className: "fdai-shield-row" });
-          r1.appendChild(mkEl("strong", {}, String(cp.resource_name || cp.node_id || "—")));
-          const b1 = mkEl("span", { className: `cs-badge ${tone}` });
-          b1.appendChild(mkEl("span", { className: "cs-dot" }));
-          b1.appendChild(document.createTextNode(tr(`경로 ${cp.paths_severed || 0}건 차단`, `Severs ${cp.paths_severed || 0} paths`)));
-          r1.appendChild(b1);
-          art.appendChild(r1);
-          art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (cp.rationale_en || cp.rationale_ko || "") : (cp.rationale_ko || cp.rationale_en || ""))));
-          const r2 = mkEl("div", { className: "fdai-shield-row" });
-          const rawAct = String(cp.recommended_action_type || "");
-          const actHuman = rawAct ? hAction(rawAct) : "—";
-          const actLabel = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
-            ? window.fdaiV4I18n.translate(actHuman)
-            : actHuman;
-          r2.appendChild(mkEl("span", { className: "fdai-shield-code", "data-ut-tip": rawAct }, actLabel));
-          const b2 = mkEl("span", { className: "cs-badge tone-human" });
-          b2.appendChild(mkEl("span", { className: "cs-dot" }));
-          b2.appendChild(document.createTextNode(tr("승인 필요", "Approval Required")));
-          r2.appendChild(b2);
-          art.appendChild(r2);
-          grid.appendChild(art);
-        });
-        bodyWrap.appendChild(grid);
+        const cpWrap = mkEl("div", { style: "display:grid;gap:8px" });
+        let cpExpanded = false;
+        const renderCpCards = () => {
+          clearEl(cpWrap);
+          const grid = mkEl("div", { className: "fdai-shield-grid" });
+          const visibleCps = cpExpanded || cps.length <= 4 ? cps : cps.slice(0, 4);
+          visibleCps.forEach((entry) => {
+            const cp = entry.choke_point || entry;
+            const tone = Number(cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
+            const art = mkEl("article", { className: "fdai-choke-point-card" });
+            const r1 = mkEl("div", { className: "fdai-shield-row" });
+            const resName = String(cp.resource_name || cp.node_id || "—");
+            r1.appendChild(mkEl("strong", { style: "overflow-wrap:anywhere" }, resName));
+            const b1 = mkEl("span", { className: `cs-badge ${tone}` });
+            b1.appendChild(mkEl("span", { className: "cs-dot" }));
+            b1.appendChild(document.createTextNode(tr(`경로 ${cp.paths_severed || 0}건 차단`, `Severs ${cp.paths_severed || 0} paths`)));
+            r1.appendChild(b1);
+            art.appendChild(r1);
+            art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (cp.rationale_en || cp.rationale_ko || "") : (cp.rationale_ko || cp.rationale_en || ""))));
+            const r2 = mkEl("div", { className: "fdai-shield-row", style: "flex-wrap:wrap;gap:6px" });
+            const rawAct = String(cp.recommended_action_type || "");
+            const actHuman = rawAct ? hAction(rawAct) : "—";
+            const actLabel = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
+              ? window.fdaiV4I18n.translate(actHuman)
+              : actHuman;
+            r2.appendChild(mkEl("span", { className: "fdai-shield-code", "data-ut-tip": rawAct }, actLabel));
+            const actsGrp = mkEl("div", { className: "toolbar-inline", style: "gap:6px" });
+            if (cp.node_id) {
+              const ontoBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, tr("온톨로지 탐색 →", "Explore in Ontology →"));
+              ontoBtn.addEventListener("click", () => {
+                if (typeof window.fdaiOpenGovernancePanel === "function") {
+                  window.fdaiOpenGovernancePanel("ontology");
+                } else {
+                  window.location.href = `/governance/ontology?item=${encodeURIComponent(String(cp.node_id))}`;
+                  return;
+                }
+                if (typeof loadLiveOntologyExplore === "function") {
+                  window.setTimeout(() => loadLiveOntologyExplore(String(cp.node_id)), 120);
+                }
+              });
+              actsGrp.appendChild(ontoBtn);
+            }
+            if (card.id === "govSubShieldHost") {
+              const filterBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, tr("관련 규칙 필터", "Filter Related Rules"));
+              filterBtn.addEventListener("click", () => {
+                const searchEl = document.getElementById("govRuleSearch");
+                if (searchEl) {
+                  searchEl.value = String(cp.resource_name || rawAct || "");
+                  if (typeof renderRulesTable === "function") renderRulesTable();
+                }
+              });
+              actsGrp.appendChild(filterBtn);
+            }
+            r2.appendChild(actsGrp);
+            art.appendChild(r2);
+            grid.appendChild(art);
+          });
+          cpWrap.appendChild(grid);
+          if (cps.length > 4) {
+            const moreCpBtn = mkEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              style: "justify-self:start"
+            }, cpExpanded ? tr("차단점 접기", "Collapse choke points") : tr(`핵심 차단점 +${cps.length - 4}건 더보기 (전체 ${cps.length}건)`, `Show +${cps.length - 4} more choke points (${cps.length} total)`));
+            moreCpBtn.addEventListener("click", () => {
+              cpExpanded = !cpExpanded;
+              renderCpCards();
+            });
+            cpWrap.appendChild(moreCpBtn);
+          }
+        };
+        renderCpCards();
+        bodyWrap.appendChild(cpWrap);
       } else {
         const cleanBox = mkEl("div", { className: "fdai-choke-point-card", style: "border:0;border-top:1px solid var(--cs-hairline-soft);border-radius:0;background:transparent;padding:8px 2px 2px" });
         const row = mkEl("div", { className: "fdai-shield-row" });
@@ -623,29 +759,74 @@
       }
 
       if (alerts.length > 0) {
-        const list = mkEl("div", { className: "fdai-shield-list" });
-        alerts.slice(0, 5).forEach((entry) => {
-          const a = entry.alert || entry;
-          const art = mkEl("article", { className: "fdai-choke-point-card" });
-          const row = mkEl("div", { className: "fdai-shield-row" });
-          row.appendChild(mkEl("strong", {}, String(isEn ? (a.title_en || a.title_ko || "") : (a.title_ko || a.title_en || ""))));
-          const sev = String(a.severity || "medium").toLowerCase();
-          const sevTone = sev === "critical" || sev === "high" ? "tone-sec" : (sev === "medium" ? "tone-human" : "tone-live");
-          const sevBadge = mkEl("span", { className: `cs-badge ${sevTone}` });
-          sevBadge.appendChild(mkEl("span", { className: "cs-dot" }));
-          sevBadge.appendChild(document.createTextNode(hSeverity(sev)));
-          row.appendChild(sevBadge);
-          art.appendChild(row);
-          art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (a.body_en || a.body_ko || "") : (a.body_ko || a.body_en || ""))));
-          list.appendChild(art);
-        });
-        bodyWrap.appendChild(list);
+        const alertWrap = mkEl("div", { style: "display:grid;gap:6px" });
+        let alertExpanded = false;
+        const renderAlerts = () => {
+          clearEl(alertWrap);
+          const list = mkEl("div", { className: "fdai-shield-list" });
+          const visibleAlerts = alertExpanded || alerts.length <= 5 ? alerts : alerts.slice(0, 5);
+          visibleAlerts.forEach((entry) => {
+            const a = entry.alert || entry;
+            const art = mkEl("article", { className: "fdai-choke-point-card" });
+            const row = mkEl("div", { className: "fdai-shield-row" });
+            row.appendChild(mkEl("strong", {}, String(isEn ? (a.title_en || a.title_ko || "") : (a.title_ko || a.title_en || ""))));
+            const sev = String(a.severity || "medium").toLowerCase();
+            const sevTone = sev === "critical" || sev === "high" ? "tone-sec" : (sev === "medium" ? "tone-human" : "tone-live");
+            const sevBadge = mkEl("span", { className: `cs-badge ${sevTone}` });
+            sevBadge.appendChild(mkEl("span", { className: "cs-dot" }));
+            sevBadge.appendChild(document.createTextNode(hSeverity(sev)));
+            row.appendChild(sevBadge);
+            art.appendChild(row);
+            art.appendChild(mkEl("p", { className: "fdai-shield-sub" }, String(isEn ? (a.body_en || a.body_ko || "") : (a.body_ko || a.body_en || ""))));
+            list.appendChild(art);
+          });
+          alertWrap.appendChild(list);
+          if (alerts.length > 5) {
+            const moreAlBtn = mkEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-sm",
+              style: "justify-self:start"
+            }, alertExpanded ? tr("경보 접기", "Collapse alerts") : tr(`경보 +${alerts.length - 5}건 더보기 (전체 ${alerts.length}건)`, `Show +${alerts.length - 5} more alerts (${alerts.length} total)`));
+            moreAlBtn.addEventListener("click", () => {
+              alertExpanded = !alertExpanded;
+              renderAlerts();
+            });
+            alertWrap.appendChild(moreAlBtn);
+          }
+        };
+        renderAlerts();
+        bodyWrap.appendChild(alertWrap);
       }
 
       const catalogEl = card.querySelector(":scope > .fdai-shield-catalog");
       if (catalogEl) card.insertBefore(bodyWrap, catalogEl);
       else card.appendChild(bodyWrap);
     }
+
+    function syncGovSubShieldHostVisibility(railKey) {
+      const isShieldRail = railKey === "rules-subscription-shield";
+      const host = document.getElementById("govSubShieldHost");
+      const guideStrip = document.getElementById("govRulesGuideStrip");
+      const topPill = document.getElementById("govTopShieldPill");
+      if (host) {
+        host.hidden = !isShieldRail;
+        if (isShieldRail) {
+          polishGovernanceShieldCards();
+          if (isGovernanceLiveMode() && !govShieldLiveCache) {
+            hydrateGovernanceShieldFromDb(false);
+          }
+        }
+      }
+      if (guideStrip) guideStrip.hidden = isShieldRail;
+      if (topPill) {
+        topPill.classList.toggle("is-active", isShieldRail);
+        topPill.setAttribute("aria-pressed", String(isShieldRail));
+      }
+      if (!isShieldRail) {
+        window.__govShieldFamilyFilter = "all";
+      }
+    }
+    window.__syncGovSubShieldHostVisibility = syncGovSubShieldHostVisibility;
 
     async function hydrateGovernanceShieldFromDb(force) {
       if (!isGovernanceLiveMode()) return;
@@ -775,6 +956,23 @@
         if (el) obs.observe(el, { childList: true, subtree: true });
       });
       polishGovernanceShieldCards();
+      const topPill = document.getElementById("govTopShieldPill");
+      if (topPill && !topPill.dataset.govShieldPillWired) {
+        topPill.dataset.govShieldPillWired = "1";
+        topPill.addEventListener("click", () => {
+          const host = document.getElementById("govSubShieldHost");
+          const alreadyOn = host && !host.hidden;
+          if (typeof window.fdaiActivateGovernanceRulesRail === "function") {
+            window.fdaiActivateGovernanceRulesRail(alreadyOn ? "rules-all" : "rules-subscription-shield");
+          }
+          if (!alreadyOn && host && typeof host.scrollIntoView === "function") {
+            window.requestAnimationFrame(() => host.scrollIntoView({ behavior: "smooth", block: "start" }));
+          }
+        });
+      }
+      if (isGovernanceLiveMode()) {
+        hydrateGovernanceShieldFromDb(false);
+      }
     }
 
     window.addEventListener("DOMContentLoaded", () => {
@@ -849,6 +1047,9 @@
       });
       Promise.resolve().then(async () => {
         if (!isGovernanceLiveMode()) {
+          window.__ontoExploreLatest = null;
+          const hubSel = document.getElementById("ontoInstHubSelect");
+          if (hubSel) { clearEl(hubSel); hubSel.hidden = true; }
           restoreAllSampleStates();
           await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {});
           return;

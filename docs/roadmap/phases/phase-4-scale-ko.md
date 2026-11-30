@@ -1,8 +1,8 @@
 ---
 title: Phase 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
 translation_of: phase-4-scale.md
-translation_source_sha: d5b4eb3821de62d048c15326e55b28d1fc615cfe
-translation_revised: 2026-09-09
+translation_source_sha: 8fa2dd49eb4b9dcb86069cb2378335dc4099fa8b
+translation_revised: 2026-11-30
 ---
 
 # 단계 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
@@ -31,25 +31,25 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 
 - 자동 회귀 강등 있는 Azure 베이스라인의 지속 측정/개선 루프.
   모듈:
-  [core/measurement/regression.py](../../../services/core-control-plane/src/fdai/core/measurement/regression.py).
+  [core/measurement/regression.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - 오버피팅 방지 가드 있는 패턴-라이브러리(T1) 성장.
   모듈:
-  [core/measurement/pattern_growth.py](../../../services/core-control-plane/src/fdai/core/measurement/pattern_growth.py).
+  [core/measurement/pattern_growth.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - 측정-주도 스왑 있는 모델 비용/quality 추적.
   모듈:
-  [core/measurement/model_tracking.py](../../../services/core-control-plane/src/fdai/core/measurement/model_tracking.py).
+  [core/measurement/model_tracking.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Azure에서 확장성/성능 검증(티어별 지연 예산, 이벤트-기반 scale-to-zero 보존).
   모듈:
-  [core/measurement/latency_budget.py](../../../services/core-control-plane/src/fdai/core/measurement/latency_budget.py).
+  [core/measurement/latency_budget.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - 두 라이브러리 전용 측정 컴포넌트를 Container Apps Jobs로 연결하는 선택적 스케줄 러너 -
   automated-baseline 회귀 러너(P0 시나리오 세트를 매일 리플레이, 회귀 시 자동 강등)와
   pattern-growth 인테이크 러너(감사 스트림 드레인, 허용된 패턴을 shadow 로만 인제스트,
   자동 승격 금지). 선택적 세 번째 `operational-promotion` 러너는 검토된 정확한 증적을 저장하지만
   승격 상태를 변경하지 않습니다.
   모듈:
-  [core/measurement/runners.py](../../../services/core-control-plane/src/fdai/core/measurement/runners.py).
+  [core/measurement/runners.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
   선택적 승격 모듈:
-  [core/measurement/operational_promotion_runner.py](../../../services/core-control-plane/src/fdai/core/measurement/operational_promotion_runner.py).
+  [core/measurement/operational_promotion_runner.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   세 작업은 모두 기본적으로 비활성화되며 이미지 가져오기, 상태 저장소 비밀 읽기, 선택적 모델
@@ -58,7 +58,7 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
   작업 은 library-only 코어 모듈 이 아니라 `fdai.delivery.measurement_runner_cli`을
   호출합니다. 기준선 모드 는 배포된 enriched 고정된 시나리오 를 재생 하고 회귀
   demotion 을 shared `StateStore`에 저장 하며 모든 실행 을 감사 합니다. 런타임 이미지와
-  CLI는 동일한 서비스 소유 `services/core-control-plane/tests/scenarios/` 경로에서 이 자산을
+  CLI는 동일한 서비스 소유 `services_rs/core-control-plane/tests/scenarios/` 경로에서 이 자산을
   해석합니다. 카탈로그 또는 시나리오 자산이 없으면 빈 실행을 만들지 않고 시작을 차단합니다.
   Growth 모드 는
   강제 적용 실행, 결정론적 검증, 롤백 상태, 임베딩 변환 결과, exact

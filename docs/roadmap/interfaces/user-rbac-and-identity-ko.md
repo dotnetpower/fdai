@@ -1,8 +1,8 @@
 ---
 title: 사용자 RBAC와 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: 617dba16a723b9abfa704f55268a86466d7fec26
-translation_revised: 2026-11-27
+translation_source_sha: b371f44ba5b40ee7400543533d2029017a3fe4d7
+translation_revised: 2026-11-30
 ---
 
 # 사용자 RBAC와 Entra 아이덴티티
@@ -44,11 +44,11 @@ Console, ChatOps 및 catalog-as-code 저장소에서 인증, 인가 및 감사�
 | 알림 통합 구성 및 진단 | 구현됨 | `teams_workflow_binding.py`; `teams_workflow_diagnostics.py`; `families/iam/{capabilities,settings,manifest}.py`; 집중 바인딩, 진단 및 IAM 기능군 테스트 | Owner는 Teams 엔드포인트를 저장하고 테스트할 수 있습니다. Contributor, Approver 및 Owner는 `no-store` 응답으로 시크릿이 없는 바인딩 버전과 시각 메타데이터만 받으며 엔드포인트 값은 브라우저로 반환되지 않습니다. 바인딩 저장소를 배포하지 않았으면 일반 메타데이터 조회는 HTTP 실패 대신 `visible: true`, `configured: false`, `storage_available: false`를 반환합니다. 시크릿 표시와 쓰기 경로는 계속 사용할 수 없습니다. Reader와 BreakGlass에는 `visible: false`만 반환합니다. Slack은 일회성 테스트로 유지합니다. 모든 Teams 저장, 테스트 및 메타데이터 조회 감사 기록에는 URL을 넣지 않습니다. |
 | 사용자별 비용 거버넌스 접근 | 구현됨 | `CostAccessGrant`, `CostDisclosureCeiling`, 비용 거버넌스 Operator 경로 및 집중 테스트 | Reader는 시간 검사와 배포 공개 상한을 적용하기 전에 principal, 목적, scope가 일치하는 최신 grant를 선택합니다. 서버는 직렬화 전에 `hidden`, `aggregate`, `masked` 또는 `detailed` 공개 정책을 적용하며, 권한은 패키지를 활성화하거나 액션을 승격할 수 없습니다. |
 | IAM 관리 진단 및 요청 변환 결과 | implemented | `entra_directory.py`; `families/iam/iam_routes.py`; `postgres_iam.py`; `console/src/routes/settings-iam*`; `console/tests/e2e/settings-{iam,overlay,production-controls}.spec.ts`; 집중 Operator, Console 및 Browser 테스트 | Console은 FDAI Owner와 테넌트 관리자를 구분하고, Owner 전용 Graph 조회가 끝나기 전에 검증된 기본 변환 결과를 표시하며, 승인이 멤버십을 변경했다고 주장하지 않고 영속 요청 및 검토 제안을 표시합니다. 성공한 명단 조회는 인증된 API 클라이언트 안에서만 하나로 병합해 30초 동안 캐시하며 역할, 기능, 실패 응답 또는 공유 HTTP 저장소는 캐시하지 않습니다. |
-| 독립적으로 검토한 회수 의도 | implemented | [회수 의도](../../../services/core-control-plane/src/fdai/core/human_assignment/revocation_intent.py); [기록된 실행 체크포인트](../../internals/handover-lifecycle-hardening-20260914.md#execution-source-critique-checkpoint) | 요청/결과 `1.1.0`이 원래 사례와 대체 사례의 리비전을 고정합니다. 새 제거 검토, 원래 사례의 CAS 보류, 독립 IAM 회수, 검토 전용 이전 임무 PR은 별도 결과입니다. Core에는 변경 대체 경로가 없으며 격리 경로에도 현재 승인, 안전장치, 독립 승격이 필요합니다. |
-| Core와 Operator 인수인계 권한과 예산 | implemented | [수락](../../../services/operator-service/src/fdai_operator_service/families/iam/handover_acceptance.py); [세션 예산](../../../services/operator-service/src/fdai_operator_service/families/iam/handover_session_budget.py); [Core 연결](../../../services/core-control-plane/src/fdai/runtime/core_handover.py); [기록된 Core 근거](../../internals/handover-lifecycle-hardening-20260914.md#core-source-and-retrieval-critique-checkpoint) | 영역 6개, 독립 검토, 개인 전체의 영속 제한, 현재 Core 목표/검토자/원본 허용/검색 연결을 구현했습니다. Reader 백업은 현재 관찰한 역할 그룹 소속과 정확한 문서 ACL이 일치해야 합니다. 비공개 메타데이터, 임무 이름, App Role만으로 부족한 그룹 근거를 채우지 않습니다. |
-| 범위별 담당 검토와 H10 UI | implemented | [범위별 런타임](../../../services/core-control-plane/src/fdai/runtime/scoped_duties.py); [Console 작업 영역](../../../console/src/routes/scoped-duty-workspace.tsx); [기록된 H10 UI 근거](../../internals/handover-lifecycle-hardening-20260914.md#h10-console-implementation-and-focused-critique-evidence): 단위 테스트 95개, Playwright 시나리오 6개 | Owner 전용 사용자/그룹/일정 임무, 정확한 범위, UTC 구간, 고정 대체 담당자, 검토, 병합 관측, 사례 대체를 연결했습니다. HTTP 202는 Core 처리 대기입니다. 데스크톱/모바일, 계정 초기화, 대비 근거는 실제 경로의 합성 근거이며 전체 WCAG/평가 기준이나 실제 운영 인증이 아닙니다. |
-| 격리된 사용자 접근 전달과 역방향 작업 | implemented | [런타임 연결](../../../services/core-control-plane/src/fdai/runtime/human_access_runtime.py); [격리 실행기](../../../services/isolated-executor/src/fdai_executor_service/human_access.py); [기록된 실행 근거](../../internals/handover-lifecycle-hardening-20260914.md#execution-source-critique-checkpoint): 담당 검사 132개와 일부가 겹치는 별도 실제 SQL/고정 에이전트 검사 21개 | 원래 Action/자료/HIL, 변경하지 않은 승인 리비전, 정확한 준비, 현재 승인 정책/비상 정지/상태, 전용 신원, 7개 안전장치, 연산과 무관한 멤버십 잠금으로 Thor를 제한합니다. 독립 Heimdall 근거와 공유 종결이 효과보다 먼저입니다. Vidar의 새 승인 역방향 작업은 원래 변경 소유권, 현재 수요, 대상 세대를 보존하며 이전 승인이나 역할 권한을 복사하지 않습니다. |
-| 제한된 원본 관찰과 준비도 조회 | implemented | [Core 원본 허용 확인기](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_handover_admission.py); [준비도 모델](../../../services/core-control-plane/src/fdai/core/human_assignment/readiness.py); 위에 기록된 실제 SQL 및 집중 근거 | 제한된 원본/ACL/검색 함수는 원시 문서 테이블 `SELECT` 권한을 주지 않습니다. 준비도의 `source_gaps`는 이제 비어 있지만 외부 차단 요인, 10분 만료, `shadow`, `operationally_ready=false`는 유지합니다. 실제 배포, 변경 권한, 전체 작업 검증을 뜻하지 않습니다. |
+| 독립적으로 검토한 회수 의도 | implemented | [회수 의도](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/revocation_intent.rs); [기록된 실행 체크포인트](../../internals/handover-lifecycle-hardening-20260914.md#execution-source-critique-checkpoint) | 요청/결과 `1.1.0`이 원래 사례와 대체 사례의 리비전을 고정합니다. 새 제거 검토, 원래 사례의 CAS 보류, 독립 IAM 회수, 검토 전용 이전 임무 PR은 별도 결과입니다. Core에는 변경 대체 경로가 없으며 격리 경로에도 현재 승인, 안전장치, 독립 승격이 필요합니다. |
+| Core와 Operator 인수인계 권한과 예산 | implemented | [수락](../../../services_rs/operator-service/src/migrated/families/iam/handover_acceptance.rs); [세션 예산](../../../services_rs/operator-service/src/migrated/families/iam/handover_session_budget.rs); [Core 연결](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/core_handover.rs); [기록된 Core 근거](../../internals/handover-lifecycle-hardening-20260914.md#core-source-and-retrieval-critique-checkpoint) | 영역 6개, 독립 검토, 개인 전체의 영속 제한, 현재 Core 목표/검토자/원본 허용/검색 연결을 구현했습니다. Reader 백업은 현재 관찰한 역할 그룹 소속과 정확한 문서 ACL이 일치해야 합니다. 비공개 메타데이터, 임무 이름, App Role만으로 부족한 그룹 근거를 채우지 않습니다. |
+| 범위별 담당 검토와 H10 UI | implemented | [범위별 런타임](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/scoped_duties.rs); [Console 작업 영역](../../../console/src/routes/scoped-duty-workspace.tsx); [기록된 H10 UI 근거](../../internals/handover-lifecycle-hardening-20260914.md#h10-console-implementation-and-focused-critique-evidence): 단위 테스트 95개, Playwright 시나리오 6개 | Owner 전용 사용자/그룹/일정 임무, 정확한 범위, UTC 구간, 고정 대체 담당자, 검토, 병합 관측, 사례 대체를 연결했습니다. HTTP 202는 Core 처리 대기입니다. 데스크톱/모바일, 계정 초기화, 대비 근거는 실제 경로의 합성 근거이며 전체 WCAG/평가 기준이나 실제 운영 인증이 아닙니다. |
+| 격리된 사용자 접근 전달과 역방향 작업 | implemented | [런타임 연결](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs); [격리 실행기](../../../services_rs/isolated-executor/src/migrated/human_access.rs); [기록된 실행 근거](../../internals/handover-lifecycle-hardening-20260914.md#execution-source-critique-checkpoint): 담당 검사 132개와 일부가 겹치는 별도 실제 SQL/고정 에이전트 검사 21개 | 원래 Action/자료/HIL, 변경하지 않은 승인 리비전, 정확한 준비, 현재 승인 정책/비상 정지/상태, 전용 신원, 7개 안전장치, 연산과 무관한 멤버십 잠금으로 Thor를 제한합니다. 독립 Heimdall 근거와 공유 종결이 효과보다 먼저입니다. Vidar의 새 승인 역방향 작업은 원래 변경 소유권, 현재 수요, 대상 세대를 보존하며 이전 승인이나 역할 권한을 복사하지 않습니다. |
+| 제한된 원본 관찰과 준비도 조회 | implemented | [Core 원본 허용 확인기](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_admission.rs); [준비도 모델](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/readiness.rs); 위에 기록된 실제 SQL 및 집중 근거 | 제한된 원본/ACL/검색 함수는 원시 문서 테이블 `SELECT` 권한을 주지 않습니다. 준비도의 `source_gaps`는 이제 비어 있지만 외부 차단 요인, 10분 만료, `shadow`, `operationally_ready=false`는 유지합니다. 실제 배포, 변경 권한, 전체 작업 검증을 뜻하지 않습니다. |
 
 ### 구현 이력
 
@@ -480,9 +480,9 @@ API는 다음처럼 모든 요청 검증(거부 by 기본값):
   자기승인 없음은 `oid` 사용.
 
 1-4단계는 제네릭
-[`EntraJwtVerifier`](../../../services/operator-service/src/fdai_operator_service/auth.py) (PyJWT +
+[`EntraJwtVerifier`](../../../services_rs/operator-service/src/migrated/auth.rs) (PyJWT +
 `PyJWKClient`)가 upstream에서 구현; 5-6단계는
-[`RoleResolver`](../../../services/core-control-plane/src/fdai/core/rbac/resolver.py)가 구현. 이 검증기는
+[`RoleResolver`](../../../crates/core/fdai-domain-core/src/migrated/rbac/resolver.rs)가 구현. 이 검증기는
 customer-agnostic - 포크는 값만 env로 공급:
 
 | Env var | 필수 | 기본값 | 용도 |

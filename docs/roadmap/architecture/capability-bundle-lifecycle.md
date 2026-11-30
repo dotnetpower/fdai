@@ -33,7 +33,7 @@ installed runtime, then combines runtime providers with explicit
 `AzureWireOverrides.tool_providers`. Duplicate tool or provider ids are configuration errors
 rather than implicit overrides. `ActionType` and `Workflow` bindings are references only: mutating
 requests still re-enter the trust router, risk gate, executor, and audit path. See the
-[Core package root](../../../services/core-control-plane/src/fdai/) for a copy-ready read-only
+[Core package root](../../../services_rs/core-control-plane/src/) for a copy-ready read-only
 provider and bundle.
 
 ## Extension lifecycle

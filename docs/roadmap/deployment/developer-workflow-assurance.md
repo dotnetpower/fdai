@@ -25,10 +25,11 @@ operational audit retention nor activity projections.
 
 ## Design at a glance
 
-You can explicitly run the Lifecycle Hub and Release Hub example-server tasks on loopback ports
-8090 and 8091 after preparing their private local state. Each task permits one instance and
-reports readiness from its own Uvicorn loopback URL. Neither task runs on folder open, starts
-the Console stack, initializes signing keys, or changes diagnostic or execution authority.
+You can explicitly run the Pure-Rust Lifecycle Hub (`fdai-hub`, `make lifecycle-hub-up`) and
+Release Hub (`fdai-release-hub`, `make release-hub-up`) server tasks on loopback ports 8021 and
+8022 (or alternate loopback ports) after preparing their private local state. Each task permits one
+instance and reports readiness from its own Axum loopback URL. Neither task runs on folder open,
+starts the Console stack, initializes signing keys, or changes diagnostic or execution authority.
 
 Workspace-open hook installation uses a process task with explicit Git arguments and the workspace
 working directory. It preserves Git's success or failure exit status without changing executable
@@ -51,10 +52,10 @@ queue behavior, local diagnostic shortcut, or local execution authority.
 Dependency updates that remediate image-scan findings remain package maintenance: they refresh manifests and locks without making local validation, queue diagnostics, or developer tooling authoritative. A fixed-version floor in both owning manifests plus the root lock regression prevents a known-vulnerable telemetry release from returning before container scanning.
 Semantic result-handle storage and replay use the ordinary Operator/Core semantic request path.
 They add no developer workflow socket, validation queue behavior, or local execution authority.
-The governed Chaos provider workspace package is likewise an install artifact for the protected
-scenario-lab runner. Adding it to `uv sync --all-packages` makes its entry point discoverable only
-when the runner explicitly requests the package set; it does not add a local diagnostic socket,
-validation queue behavior, or developer workflow authority.
+The governed Chaos provider workspace crate (`extensions_rs/governed-chaos-provider`) is likewise
+an install artifact for the protected scenario-lab runner. Including it in the workspace `Cargo.toml`
+makes its crate buildable only when the runner explicitly invokes it; it does not add a local
+diagnostic socket, validation queue behavior, or developer workflow authority.
 
 
 FDAI uses one read-only developer workflow diagnostic surface across local scripts. The surface
@@ -376,7 +377,7 @@ A developer can check a working tree for security issues before committing with
 feedback only: its snapshot revision has no commit, so it can't certify a commit or serve as the
 base of a remediation pack. Local and deployed Operator data-source registries declare the same
 code-security review, repository, and scan-request projections.
-Core quantity/accounting checks use the root development extra's locked Kubernetes utility without contacting a cluster. Its untyped import exception is limited to `kubernetes.utils.quantity`; the adapter validates returned Decimal values. Model-aware conversation token accounting follows the same dependency rule: the root development extra and both owning service manifests declare `tiktoken`, and the shared `uv.lock` fixes one version for Core and Operator validation. Dependency changes retain focused ownership and Core-wheel checks and do not enable the diagnostic channel or live collection.
+Core quantity/accounting checks use the root development extra's locked Kubernetes utility without contacting a cluster. Its untyped import exception is limited to `kubernetes.utils.quantity`; the adapter validates returned Decimal values. Model-aware conversation token accounting follows the same dependency rule: the root development extra and both owning service manifests declare `tiktoken`, and the shared `Cargo.lock` fixes one version for Core and Operator validation. Dependency changes retain focused ownership and Core-wheel checks and do not enable the diagnostic channel or live collection.
 When root CI collects service sources, its `dev` extra mirrors every third-party package imported by
 those sources. Service manifests remain authoritative for runtime images and package ownership.
 Root CI also collects the standalone `lifecycle/` distributions: the root pytest, ruff, and mypy

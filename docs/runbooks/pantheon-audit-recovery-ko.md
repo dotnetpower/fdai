@@ -1,10 +1,12 @@
 ---
 title: 이전 형식의 Pantheon 감사 체크포인트 복구
 translation_of: pantheon-audit-recovery.md
-translation_source_sha: 5fda577ea54acebd63c9c5e68c0081f54917ed42
-translation_revised: 2026-10-21
+translation_source_sha: c181bfa8e1bf866ebb1e82c293c1601d1bffa9df
+translation_revised: 2026-11-30
 ---
 # 이전 형식의 Pantheon 감사 체크포인트 복구
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 업그레이드 후 Saga에서 `AuditChainError`가 반복되고 저장된 체크포인트가 아직 `1.0.0`
 스키마를 사용한다면 이 절차로 복구하세요. 기존 이력을 검증하며, 레코드 삭제, 체인 초기화,

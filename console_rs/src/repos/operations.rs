@@ -51,16 +51,21 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let snap_sql = "SELECT id, status, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
                     COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
+    let live_onto_sql = "SELECT \
+                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+                         (SELECT count(*) FROM ontology_link), \
+                         COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')";
     let cs_sql = "SELECT value::text FROM state_kv \
                   WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
                   ORDER BY updated_at DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(inc), Ok(hil), Ok(find), Ok(cov), Ok(snap), cs_res, scope_res) = tokio::join!(
+    let (Ok(inc), Ok(hil), Ok(find), Ok(cov), Ok(snap), live_onto_res, cs_res, scope_res) = tokio::join!(
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(find_sql),
         db.query_single_readonly(cov_sql),
         db.query_single_readonly(snap_sql),
+        db.query_single_readonly(live_onto_sql),
         db.query_single_readonly(cs_sql),
         db.query_single_readonly(scope_sql),
     ) else {
@@ -93,15 +98,37 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
         .ok()
         .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
         .unwrap_or(Value::Null);
-    let active_snap = snap.rows.first().map(|r| {
-        json!({
-            "snapshot_id": cell_str(r, 0),
-            "status": cell_str(r, 1),
-            "resource_count": cell_i64(r, 2).unwrap_or(0),
-            "link_count": cell_i64(r, 3).unwrap_or(0),
-            "completed_at": cell_str(r, 4)
+    let (live_res_cnt, live_link_cnt, live_updated_at) = live_onto_res
+        .ok()
+        .and_then(|r| {
+            r.rows.first().map(|row| {
+                (
+                    cell_i64(row, 0).unwrap_or(0),
+                    cell_i64(row, 1).unwrap_or(0),
+                    cell_str(row, 2),
+                )
+            })
         })
-    });
+        .unwrap_or((0, 0, String::new()));
+    let active_snap = if live_res_cnt > 0 {
+        Some(json!({
+            "snapshot_id": snap.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()).unwrap_or_else(|| String::from("ontology-live")),
+            "status": "active",
+            "resource_count": live_res_cnt,
+            "link_count": live_link_cnt,
+            "completed_at": live_updated_at
+        }))
+    } else {
+        snap.rows.first().map(|r| {
+            json!({
+                "snapshot_id": cell_str(r, 0),
+                "status": cell_str(r, 1),
+                "resource_count": cell_i64(r, 2).unwrap_or(0),
+                "link_count": cell_i64(r, 3).unwrap_or(0),
+                "completed_at": cell_str(r, 4)
+            })
+        })
+    };
 
     json!({
         "measurement_status": "measured",
@@ -249,7 +276,11 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                      COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'rca_cause', entry->>'event_type', '') \
                      FROM audit_log ORDER BY seq DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let onto_sql = "SELECT count(*) FROM ontology_resource";
+    let onto_sql = "SELECT \
+                    (SELECT count(*) FROM ontology_resource), \
+                    (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+                    (SELECT count(*) FROM ontology_link), \
+                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')";
 
     let (
         Ok(rt),
@@ -289,10 +320,20 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         .ok()
         .and_then(|r| r.rows.first().map(|row| parse_json_cell(row, 0)))
         .unwrap_or(Value::Null);
-    let ontology_resource_count = onto_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
-        .unwrap_or(0);
+    let (ontology_resource_count, live_azure_resource_count, live_link_count, live_onto_updated_at) =
+        onto_res
+            .ok()
+            .and_then(|r| {
+                r.rows.first().map(|row| {
+                    (
+                        cell_i64(row, 0).unwrap_or(0),
+                        cell_i64(row, 1).unwrap_or(0),
+                        cell_i64(row, 2).unwrap_or(0),
+                        cell_str(row, 3),
+                    )
+                })
+            })
+            .unwrap_or((0, 0, 0, String::new()));
 
     let hil_total = hil_cnt
         .rows
@@ -300,16 +341,27 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         .and_then(|r| cell_i64(r, 0))
         .unwrap_or(0);
 
-    let active_snapshot = snap.rows.first().map(|r| {
-        json!({
-            "snapshot_id": cell_str(r, 0),
-            "status": cell_str(r, 1),
-            "source": cell_str(r, 2),
-            "resource_count": cell_i64(r, 3).unwrap_or(0),
-            "link_count": cell_i64(r, 4).unwrap_or(0),
-            "completed_at": cell_str(r, 5)
+    let active_snapshot = if live_azure_resource_count > 0 {
+        Some(json!({
+            "snapshot_id": snap.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()).unwrap_or_else(|| String::from("ontology-live")),
+            "status": "active",
+            "source": "ontology_resource",
+            "resource_count": live_azure_resource_count,
+            "link_count": live_link_count,
+            "completed_at": live_onto_updated_at
+        }))
+    } else {
+        snap.rows.first().map(|r| {
+            json!({
+                "snapshot_id": cell_str(r, 0),
+                "status": cell_str(r, 1),
+                "source": cell_str(r, 2),
+                "resource_count": cell_i64(r, 3).unwrap_or(0),
+                "link_count": cell_i64(r, 4).unwrap_or(0),
+                "completed_at": cell_str(r, 5)
+            })
         })
-    });
+    };
 
     let source_health: Vec<Value> = src
         .rows
@@ -562,8 +614,10 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let hil_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 16";
-    let snap_sql = "SELECT COALESCE(resource_count, 0), COALESCE(link_count, 0), status \
-                    FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
+    let snap_sql = "SELECT \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+                    'active'";
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
                      COALESCE(mode, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -833,23 +887,142 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     })
 }
 
+pub(crate) fn is_synthetic_gpu_observation(key: &str, parsed: &Value, detail: &Value) -> bool {
+    let key_low = key.trim().to_ascii_lowercase();
+    if key_low.starts_with("runtime:gpu-observation:gpu-h100-0:") {
+        return true;
+    }
+    let corr = str_field(parsed, &["correlation_id"]).to_ascii_lowercase();
+    let ev_id = str_field(parsed, &["event_id"]).to_ascii_lowercase();
+    let src = str_field(detail, &["source"]).to_ascii_lowercase();
+    let origin = str_field(detail, &["evidence_origin"]).to_ascii_lowercase();
+    corr == "gpu-live-observation"
+        || ev_id.starts_with("gpu-live-")
+        || src == "synthetic"
+        || origin == "synthetic"
+}
+
+pub(crate) fn is_vm_power_state_stopped(power_state: &str) -> bool {
+    let low = power_state.trim().to_ascii_lowercase();
+    low.contains("deallocated") || low.contains("stopped") || low == "off"
+}
+
+pub(crate) fn infer_azure_gpu_model(vm_size: &str) -> Option<String> {
+    let trimmed = vm_size.trim();
+    let up = trimmed.to_ascii_uppercase();
+    let is_n_series = up.starts_with("STANDARD_NC")
+        || up.starts_with("STANDARD_ND")
+        || up.starts_with("STANDARD_NV")
+        || up.starts_with("STANDARD_NG");
+    if !is_n_series {
+        return None;
+    }
+    let family = if up.contains("H200") {
+        "NVIDIA H200"
+    } else if up.contains("H100") {
+        "NVIDIA H100"
+    } else if up.contains("A100") {
+        "NVIDIA A100"
+    } else if up.contains("A10G") {
+        "NVIDIA A10G"
+    } else if up.contains("A10") {
+        "NVIDIA A10"
+    } else if up.contains("L40S") {
+        "NVIDIA L40S"
+    } else if up.contains("T4") {
+        "NVIDIA T4"
+    } else if up.contains("V100") || up.contains("NC6S_V3") || up.contains("NC12S_V3") || up.contains("NC24S_V3") {
+        "NVIDIA V100"
+    } else if up.contains("MI300") {
+        "AMD Instinct MI300X"
+    } else if up.contains("V710") {
+        "AMD Radeon PRO V710"
+    } else if up.contains("V620") {
+        "AMD Radeon PRO V620"
+    } else {
+        "Azure GPU Accelerator"
+    };
+    Some(format!("{family} ({trimmed})"))
+}
+
+fn extract_gpu_vm_sku(doc: &Value) -> String {
+    for path in [
+        &["properties", "properties", "hardwareProfile", "vmSize"][..],
+        &["properties", "hardwareProfile", "vmSize"][..],
+        &["hardwareProfile", "vmSize"][..],
+        &["properties", "sku", "name"][..],
+        &["sku", "name"][..],
+        &["properties", "vm_size"][..],
+        &["vm_size"][..],
+    ] {
+        let v = str_field(doc, path);
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    String::new()
+}
+
+fn extract_vm_power_state(doc: &Value) -> String {
+    for path in [
+        &["properties", "properties", "extended", "instanceView", "powerState", "code"][..],
+        &["properties", "extended", "instanceView", "powerState", "code"][..],
+        &["properties", "status"][..],
+        &["status"][..],
+    ] {
+        let v = str_field(doc, path);
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    String::new()
+}
+
 pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
-    let sql = "SELECT key, value::text, \
-               to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-               FROM state_kv WHERE key LIKE 'runtime:gpu-observation:%' \
-               ORDER BY updated_at DESC, key DESC LIMIT 50";
-    let Ok(res) = db.query_single_readonly(sql).await else {
+    let obs_sql = "SELECT key, value::text, \
+                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                   EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint \
+                   FROM state_kv WHERE key LIKE 'runtime:gpu-observation:%' \
+                   ORDER BY updated_at DESC, key DESC LIMIT 50";
+    let onto_gpu_sql = "SELECT id, properties::text, \
+                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM ontology_resource \
+                        WHERE object_type = 'Resource' \
+                          AND properties::text ~* 'Standard_N[CDVG]' \
+                        ORDER BY updated_at DESC LIMIT 30";
+    let snap_gpu_sql = "SELECT r.resource_id, r.props::text, \
+                        to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                        FROM inventory_snapshot_resource r \
+                        JOIN inventory_snapshot s ON r.snapshot_id = s.id \
+                        WHERE s.status = 'active' \
+                          AND r.props::text ~* 'Standard_N[CDVG]' \
+                        ORDER BY r.last_seen DESC LIMIT 30";
+    let (obs_res, onto_res, snap_res) = tokio::join!(
+        db.query_single_readonly(obs_sql),
+        db.query_single_readonly(onto_gpu_sql),
+        db.query_single_readonly(snap_gpu_sql),
+    );
+    let Ok(res) = obs_res else {
         return db.not_measured("operations", "/api/v4/operations/gpu", "postgres_unreachable");
     };
 
+    const STALE_OBS_SECS: i64 = 24 * 3600;
     let mut latest_by_gpu: BTreeMap<String, Value> = BTreeMap::new();
+    let mut observed_resource_refs: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
     let mut samples: Vec<Value> = Vec::new();
+    let mut synthetic_filtered: usize = 0;
 
     for row in &res.rows {
         let key = cell_str(row, 0);
         let parsed = parse_json_cell(row, 1);
         let updated_at = cell_str(row, 2);
+        let age_secs = cell_i64(row, 3).unwrap_or(0);
         let detail = parsed.get("detail").unwrap_or(&parsed);
+        if is_synthetic_gpu_observation(&key, &parsed, detail) {
+            synthetic_filtered += 1;
+            continue;
+        }
         let gpu_id = {
             let id = str_field(detail, &["gpu_id"]);
             if id.is_empty() {
@@ -858,6 +1031,7 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                 id
             }
         };
+        let is_stale = age_secs > STALE_OBS_SECS;
         let mem_used = num_field(detail, &["memory_used_mib"]);
         let mem_total = num_field(detail, &["memory_total_mib"]);
         let vram_pct = match (mem_used, mem_total) {
@@ -872,23 +1046,37 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                 ts
             }
         };
+        let raw_collector = str_field(detail, &["collector_status"]);
+        let collector_status = if is_stale {
+            String::from("stale")
+        } else if raw_collector.is_empty() {
+            String::from("ready")
+        } else {
+            raw_collector
+        };
+        let resource_ref = str_field(detail, &["resource_ref"]);
+        if !resource_ref.is_empty() {
+            observed_resource_refs.insert(resource_ref.to_ascii_lowercase());
+        }
         let entry = json!({
             "key": key,
             "gpu_id": gpu_id,
             "model": str_field(detail, &["model"]),
             "source": str_field(detail, &["source"]),
-            "resource_ref": str_field(detail, &["resource_ref"]),
-            "collector_status": str_field(detail, &["collector_status"]),
+            "resource_ref": resource_ref,
+            "collector_status": collector_status,
+            "stale": is_stale,
+            "age_seconds": age_secs,
             "evidence_origin": str_field(detail, &["evidence_origin"]),
-            "utilization_pct": num_field(detail, &["utilization_pct"]),
-            "temperature_c": num_field(detail, &["temperature_c"]),
-            "power_w": num_field(detail, &["power_w"]),
+            "utilization_pct": if is_stale { Value::Null } else { json!(num_field(detail, &["utilization_pct"])) },
+            "temperature_c": if is_stale { Value::Null } else { json!(num_field(detail, &["temperature_c"])) },
+            "power_w": if is_stale { Value::Null } else { json!(num_field(detail, &["power_w"])) },
             "power_limit_w": num_field(detail, &["power_limit_w"]).or_else(|| num_field(detail, &["max_power_w"])),
-            "queue_depth": num_field(detail, &["queue_depth"]).or_else(|| num_field(detail, &["inference_queue"])),
+            "queue_depth": if is_stale { Value::Null } else { json!(num_field(detail, &["queue_depth"]).or_else(|| num_field(detail, &["inference_queue"]))) },
             "xid_code": num_field(detail, &["xid_code"]),
-            "memory_used_mib": mem_used,
+            "memory_used_mib": if is_stale { Value::Null } else { json!(mem_used) },
             "memory_total_mib": mem_total,
-            "vram_pct": vram_pct,
+            "vram_pct": if is_stale { Value::Null } else { json!(vram_pct) },
             "finding": detail.get("finding").cloned().unwrap_or(Value::Null),
             "action": detail.get("action").cloned().unwrap_or(Value::Null),
             "agent_path": detail.get("agent_path").cloned().unwrap_or_else(|| json!([])),
@@ -899,13 +1087,110 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
         samples.push(entry);
     }
 
-    let nodes: Vec<Value> = latest_by_gpu.into_values().collect();
+    let mut azure_gpu_nodes: Vec<Value> = Vec::new();
+    let mut seen_azure_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for query_res in [onto_res, snap_res] {
+        let Ok(qr) = query_res else {
+            continue;
+        };
+        for row in &qr.rows {
+            let res_id = cell_str(row, 0);
+            let res_id_low = res_id.to_ascii_lowercase();
+            if res_id.is_empty()
+                || seen_azure_ids.contains(&res_id_low)
+                || observed_resource_refs.contains(&res_id_low)
+            {
+                continue;
+            }
+            let doc = parse_json_cell(row, 1);
+            let updated_at = cell_str(row, 2);
+            let vm_size = extract_gpu_vm_sku(&doc);
+            let Some(model) = infer_azure_gpu_model(&vm_size) else {
+                continue;
+            };
+            seen_azure_ids.insert(res_id_low);
+            let vm_name = {
+                let n = str_field(&doc, &["name"]);
+                if !n.is_empty() {
+                    n
+                } else {
+                    res_id.rsplit('/').next().unwrap_or(&res_id).to_string()
+                }
+            };
+            let power_state = extract_vm_power_state(&doc);
+            let stopped = is_vm_power_state_stopped(&power_state);
+            let location = {
+                let l = str_field(&doc, &["location"]);
+                if !l.is_empty() {
+                    l
+                } else {
+                    str_field(&doc, &["properties", "location"])
+                }
+            };
+            let resource_group = {
+                let rg = str_field(&doc, &["properties", "resourceGroup"]);
+                if !rg.is_empty() {
+                    rg
+                } else {
+                    str_field(&doc, &["resourceGroup"])
+                }
+            };
+            let collector_status = if stopped { "stopped" } else { "not-measured" };
+            azure_gpu_nodes.push(json!({
+                "key": format!("inventory:gpu-vm:{vm_name}"),
+                "gpu_id": vm_name,
+                "model": model,
+                "vm_size": vm_size,
+                "power_state": power_state,
+                "location": location,
+                "resource_group": resource_group,
+                "source": "azure_inventory",
+                "resource_ref": res_id,
+                "collector_status": collector_status,
+                "evidence_origin": "azure_inventory_projection",
+                "utilization_pct": Value::Null,
+                "temperature_c": Value::Null,
+                "power_w": Value::Null,
+                "power_limit_w": Value::Null,
+                "queue_depth": Value::Null,
+                "xid_code": Value::Null,
+                "memory_used_mib": Value::Null,
+                "memory_total_mib": Value::Null,
+                "vram_pct": Value::Null,
+                "finding": Value::Null,
+                "action": Value::Null,
+                "agent_path": ["Huginn"],
+                "observed_at": updated_at,
+                "updated_at": updated_at
+            }));
+        }
+    }
+
+    let mut nodes: Vec<Value> = azure_gpu_nodes;
+    nodes.extend(latest_by_gpu.into_values());
+
+    let any_live_connected = nodes.iter().any(|n| {
+        n.get("collector_status").and_then(Value::as_str) == Some("ready")
+            && n.get("stale").and_then(Value::as_bool) != Some(true)
+    });
+    let any_stopped = nodes
+        .iter()
+        .any(|n| n.get("collector_status").and_then(Value::as_str) == Some("stopped"));
+    let collector_status = if any_live_connected {
+        "connected"
+    } else if any_stopped {
+        "stopped"
+    } else {
+        "not-measured"
+    };
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
-        "collector_status": if nodes.is_empty() { "not-measured" } else { "connected" },
+        "collector_status": collector_status,
         "count": nodes.len(),
         "sample_count": samples.len(),
+        "synthetic_filtered": synthetic_filtered,
         "nodes": nodes,
         "samples": samples
     })
@@ -1430,7 +1715,46 @@ fn sanitize_code_context(raw: Option<&Value>, rule_id: &str) -> Value {
     })
 }
 
+fn sort_code_issues_by_enterprise_risk(code_issues: &mut [Value]) {
+    let prio_rank = |p: &str| -> u8 {
+        match p {
+            "P0" => 0,
+            "P1" => 1,
+            "P2" => 2,
+            "P3" => 3,
+            _ => 4,
+        }
+    };
+    code_issues.sort_by(|a, b| {
+        let pa = a
+            .get("enterprise_priority")
+            .or_else(|| a.get("priority"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let pb = b
+            .get("enterprise_priority")
+            .or_else(|| b.get("priority"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let ra = a.get("risk_score_100").and_then(Value::as_u64).unwrap_or(0);
+        let rb = b.get("risk_score_100").and_then(Value::as_u64).unwrap_or(0);
+        let sa = security_severity_rank(a.get("severity").and_then(Value::as_str).unwrap_or(""));
+        let sb = security_severity_rank(b.get("severity").and_then(Value::as_str).unwrap_or(""));
+        let ia = a.get("issue_id").and_then(Value::as_str).unwrap_or("");
+        let ib = b.get("issue_id").and_then(Value::as_str).unwrap_or("");
+        prio_rank(pa)
+            .cmp(&prio_rank(pb))
+            .then_with(|| rb.cmp(&ra))
+            .then_with(|| sa.cmp(&sb))
+            .then_with(|| ia.cmp(ib))
+    });
+}
+
 pub async fn fetch_security(db: &DbHandle) -> Value {
+    fetch_security_with_root(db, std::path::Path::new(".")).await
+}
+
+pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
     let cs_sql = "SELECT key, value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
@@ -1700,21 +2024,6 @@ pub async fn fetch_security(db: &DbHandle) -> Value {
             .then_with(|| ia.cmp(ib))
     });
 
-    let mut sev_critical: usize = 0;
-    let mut sev_high: usize = 0;
-    let mut sev_medium: usize = 0;
-    let mut sev_low: usize = 0;
-    let mut sev_undetermined: usize = 0;
-    for item in &code_issues {
-        match item.get("severity").and_then(Value::as_str).unwrap_or("") {
-            "critical" => sev_critical += 1,
-            "high" => sev_high += 1,
-            "medium" => sev_medium += 1,
-            "low" | "info" => sev_low += 1,
-            _ => sev_undetermined += 1,
-        }
-    }
-
     let analyzer_findings: Vec<Value> = find
         .rows
         .iter()
@@ -1747,6 +2056,31 @@ pub async fn fetch_security(db: &DbHandle) -> Value {
         .map(|r| cell_str(r, 2))
         .unwrap_or_default();
 
+    let enterprise = crate::repos::code_security_enterprise::enrich_and_build_enterprise_posture(
+        db,
+        workspace_root,
+        &mut code_issues,
+    )
+    .await;
+
+    sort_code_issues_by_enterprise_risk(&mut code_issues);
+
+    // Recompute severity counts after merging live Pure-Rust scan runs.
+    let mut sev_critical: usize = 0;
+    let mut sev_high: usize = 0;
+    let mut sev_medium: usize = 0;
+    let mut sev_low: usize = 0;
+    let mut sev_undetermined: usize = 0;
+    for item in &code_issues {
+        match item.get("severity").and_then(Value::as_str).unwrap_or("") {
+            "critical" => sev_critical += 1,
+            "high" => sev_high += 1,
+            "medium" => sev_medium += 1,
+            "low" | "info" => sev_low += 1,
+            _ => sev_undetermined += 1,
+        }
+    }
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -1761,6 +2095,7 @@ pub async fn fetch_security(db: &DbHandle) -> Value {
             "total": code_issues.len()
         },
         "code_security_issues": code_issues,
+        "enterprise": enterprise,
         "analyzer_findings_count": analyzer_findings.len(),
         "analyzer_findings": analyzer_findings,
         "baseline_coverage": baseline_summary
@@ -1780,9 +2115,11 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
                      FROM state_kv WHERE key LIKE 'hil_park:%' \
                      AND value->>'category' = 'config_drift' \
                      ORDER BY updated_at DESC LIMIT 60";
-    let snap_sql = "SELECT id, status, source, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
-                    COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                    FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1";
+    let snap_sql = "SELECT COALESCE((SELECT id FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 'ontology-live'), \
+                    'active', 'ontology_resource', \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
+                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), ''))";
     let (Ok(latest), Ok(outcomes), drift_res, snap_res) = tokio::join!(
         db.query_single_readonly(latest_sql),
         db.query_single_readonly(outcomes_sql),
@@ -2605,9 +2942,17 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
     let lic_sql = "SELECT notice, \
                    to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
-    let snap_sql = "SELECT id, status, source, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
-                    COALESCE(to_char(promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                    FROM inventory_snapshot ORDER BY started_at DESC LIMIT 5";
+    let snap_sql = "SELECT * FROM ( \
+                    SELECT 'ontology-live'::text AS id, 'active'::text AS status, 'ontology_resource'::text AS source, \
+                           (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource') AS resource_count, \
+                           (SELECT count(*) FROM ontology_link) AS link_count, \
+                           COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '') AS ts \
+                    WHERE (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource') > 0 \
+                    UNION ALL \
+                    SELECT id, status, source, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
+                           COALESCE(to_char(promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                    FROM (SELECT id, status, source, resource_count, link_count, promoted_at FROM inventory_snapshot ORDER BY started_at DESC LIMIT 5) hist \
+                    ) combined LIMIT 5";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let prog_sql = "SELECT run_id, MAX(sequence)::bigint, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1], \
@@ -2780,6 +3125,47 @@ mod pg_direct_access_tests {
         assert_eq!(detect_pg_query_tool_name("fdai-core-control-plane"), None);
         assert_eq!(detect_pg_query_tool_name("fdai-operator-service"), None);
         assert_eq!(detect_pg_query_tool_name(""), None);
+    }
+
+    #[test]
+    fn gpu_inventory_filters_synthetic_seed_and_maps_azure_gpu_skus() {
+        use super::{
+            infer_azure_gpu_model, is_synthetic_gpu_observation, is_vm_power_state_stopped,
+        };
+        use serde_json::json;
+
+        let synth = json!({
+            "event_id": "gpu-live-1",
+            "correlation_id": "gpu-live-observation",
+            "detail": { "gpu_id": "gpu-h100-0", "source": "azure_monitor" }
+        });
+        assert!(is_synthetic_gpu_observation(
+            "runtime:gpu-observation:gpu-h100-0:1",
+            &synth,
+            synth.get("detail").unwrap_or(&synth)
+        ));
+
+        let real_local = json!({
+            "detail": { "gpu_id": "GPU-5bfc", "source": "nvidia_smi", "evidence_origin": "authenticated_live_observation" }
+        });
+        assert!(!is_synthetic_gpu_observation(
+            "runtime:gpu-observation:nvidia-smi:abc",
+            &real_local,
+            real_local.get("detail").unwrap_or(&real_local)
+        ));
+
+        assert_eq!(
+            infer_azure_gpu_model("Standard_NV6ads_A10_v5").as_deref(),
+            Some("NVIDIA A10 (Standard_NV6ads_A10_v5)")
+        );
+        assert_eq!(
+            infer_azure_gpu_model("Standard_NC24ads_A100_v4").as_deref(),
+            Some("NVIDIA A100 (Standard_NC24ads_A100_v4)")
+        );
+        assert_eq!(infer_azure_gpu_model("Standard_D4ds_v4"), None);
+        assert!(is_vm_power_state_stopped("PowerState/deallocated"));
+        assert!(is_vm_power_state_stopped("VM stopped"));
+        assert!(!is_vm_power_state_stopped("PowerState/running"));
     }
 }
 

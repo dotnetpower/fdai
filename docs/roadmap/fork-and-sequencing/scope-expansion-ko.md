@@ -1,8 +1,8 @@
 ---
 title: 스코프 개선 및 구조적 갭
 translation_of: scope-expansion.md
-translation_source_sha: c5138f61b127c9c461c11863f898a76ed55c9540
-translation_revised: 2026-10-15
+translation_source_sha: 94e5a2cb35d6178cd13da48a7ff0e3e5ed20e96f
+translation_revised: 2026-11-30
 ---
 # 스코프 개선 및 구조적 갭
 
@@ -343,9 +343,9 @@ T1 reuse는 **shadow-only**입니다. T2는 후보를 액션/risk 경로까지 �
   `ABSTAIN` 은 절대 auto-execute 되지 않음. 실행 충족 여부 는
   결정론적 게이트 가 부여하며, 모델 은 절대 부여하지 않음.
 
-**시나리오 재생.** [services/core-control-plane/tests/scenarios/v2026.07/](../../../services/core-control-plane/tests/scenarios/v2026.07)
+**시나리오 재생.** [services/core-control-plane/tests/scenarios/v2026.07/](../../../_archive/python/services/core-control-plane/tests/scenarios/v2026.07)
 의 고정된 시나리오는 shipped 룰이 매핑되는 곳마다
-[services/core-control-plane/tests/scenarios/enrichment/v2026.07/](../../../services/core-control-plane/tests/scenarios/enrichment/v2026.07)
+[services/core-control-plane/tests/scenarios/enrichment/v2026.07/](../../../_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
 오버레이 로 T0 에서 enrich 됨 - 예:
 `finops.stop-idle-dev-vm-off-hours.003` 은 `compute.vm.idle-detected` 발화,
 `dr.replica-lag-degraded.001` 은 `postgresql-server.high-availability` 발화

@@ -303,7 +303,7 @@ or completion evidence as healthy to fit this demo, or imply an unverified detec
 | Public application | [AKS Store Demo](https://github.com/Azure-Samples/aks-store-demo) |
 | Owning business scenario | [AKS Commerce Business Scenario](../roadmap/operations/aks-commerce-business-scenario.md) |
 | Registered action support | [config/action-type-runtime-support.json](../../config/action-type-runtime-support.json) |
-| Existing commerce package | [extensions/aks-commerce/README.md](../../extensions/aks-commerce/README.md) |
+| Existing commerce package | [extensions/aks-commerce/README.md](../../extensions_rs/aks-commerce/src/) |
 | Evidence presentation | [Console Evidence and Resilience](../roadmap/interfaces/console-evidence-and-resilience.md) |
 | Operational authority | [Console Operations](../roadmap/interfaces/console-operations.md) |
 | UI and UX review | [UI/UX quality rubric](../reference/ui-ux-quality-rubric.md) |

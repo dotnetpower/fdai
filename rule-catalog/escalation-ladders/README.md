@@ -5,7 +5,7 @@ walks through, how long each of them gets to answer, and how a closing forecast
 compresses those windows.
 
 Loaded by
-[`escalation_ladder.py`](../../services/core-control-plane/src/fdai/rule_catalog/schema/escalation_ladder.py).
+[`escalation_ladder.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/escalation_ladder.rs).
 The design of record is
 [escalation-and-standing-authority.md](../../docs/roadmap/decisioning/escalation-and-standing-authority.md).
 

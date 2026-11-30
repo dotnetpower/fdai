@@ -289,9 +289,9 @@ P0 and P1 should use existing catalog and ontology contracts rather than creatin
 P2 and P3 should extend the existing semantic generation and typed function paths rather than add a
 second search service. P4 promotes only reviewed artifacts and never promotes from embeddings.
 Focused tests should live under the existing Core test ownership: schema and migration tests under
-`services/core-control-plane/tests/rule_catalog/`, projection tests under
-`services/core-control-plane/tests/core/ontology_platform/`, and generation adapter tests under
-`services/core-control-plane/tests/delivery/catalog_search/`. Each phase records its exact focused
+`services_rs/core-control-plane/tests/rule_catalog/`, projection tests under
+`services_rs/core-control-plane/tests/core/ontology_platform/`, and generation adapter tests under
+`services_rs/core-control-plane/tests/delivery/catalog_search/`. Each phase records its exact focused
 command and result in this ledger when it changes state.
 
 ## Migration and compatibility

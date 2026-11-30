@@ -1,8 +1,8 @@
 ---
 title: 운영 학습 온톨로지
 translation_of: operational-learning-ontology.md
-translation_source_sha: 8cd1b8cb07421ef0545df8b789b434c0b61f5f5f
-translation_revised: 2026-11-04
+translation_source_sha: cbb592e5e0adbf2a635a6665d9011f565786e21b
+translation_revised: 2026-11-30
 ---
 # 운영 학습 온톨로지
 
@@ -228,7 +228,7 @@ Wilson 신뢰 구간을 분리해 보고합니다. 실행하지 않은 후보에
 일반화라는 서로 다른 층위가 아닙니다. 두 번째 층위가 필요로 할 검토를 수행하는 코드가 없기 때문입니다.
 스펙, 토픽, 모든 표는 이제 `Pattern`을 사용합니다.
 
-- [`OperatingPatternCompiler.compile()`](../../../services/core-control-plane/src/fdai/core/operational_learning/patterns.py)은
+- [`OperatingPatternCompiler.compile()`](../../../crates/core/fdai-domain-core/src/migrated/operational_learning/patterns.rs)은
   기계적 조건만 적용합니다. 실패 fingerprint, 리소스 타입, 액션 타입이 하나로 같고, reusable과
   negative sealed 사례가 각각 최소 하나씩 있으며, 변경할 수 없는 사례 참조가 중복되지 않고, 근거
   범위가 제한되어야 합니다. 그 `OperatingPatternCandidate` 출력을 검토하거나 일반화하는 것은 없습니다.
@@ -266,7 +266,7 @@ sealed 사례를 `case-history:<case_id>:<revision>:<manifest_digest>`로 인용
 두 타입은 카탈로그가 선언하기 전부터 콘솔 band에 있었기 때문에, 가용성 필터가 아무 신호 없이 둘을
 제외했습니다. 지금 둘을 선언하는 이유는 각각 고정 판테온 소유자와 생산 방식을 이미 갖추었기
 때문입니다. Heimdall은
-[`forecast.py`](../../../services/core-control-plane/src/fdai/core/detection/forecast.py)에서
+[`forecast.py`](../../../crates/core/fdai-domain-core/src/migrated/detection/forecast.rs)에서
 `Forecast`를 생산하고, Norns는 `OperatingPatternCompiler`에서 `Pattern`을 생산합니다. Band에서 두
 이름을 지웠다면 과잉 주장을 바로잡는 대신 구현된 동작을 가렸을 것입니다. 두 선언은 링크 타입,
 투영, 인스턴스 경로, 권한을 추가하지 않으며, 생산 가능한 엔드포인트 쌍이 없으므로
@@ -403,7 +403,7 @@ O0부터 O4까지는 cloud-provider-neutral입니다. O5와 O6는 learned patter
 O0부터 O2 코드 배치는 다음 기반을 구현했습니다.
 
 1. `OperationalCaseProjection`과 `FailureFingerprint`는
-   `services/core-control-plane/src/fdai/core/case_history/` 아래의 pure 변경할 수 없는 모델입니다.
+   `crates/core/fdai-domain-core/src/case_history/` 아래의 pure 변경할 수 없는 모델입니다.
 2. 정본 식별자, 정렬 및 중복 제거된 그래프 서술자, 스키마 버전만 지문
    입력을 구성합니다.
 3. Sealed 사례 개정 번호 신원과 근거 참조가 변경할 수 없는 learning 변환 결과를

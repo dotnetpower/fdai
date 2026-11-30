@@ -519,7 +519,7 @@
             title: r.name || "영향받는 리소스",
             badge: r.sev || "미측정",
             tone: r.cls || "tone-neutral",
-            meta: "사전 검증 시뮬레이션 · lab-sandbox",
+            meta: "변경 영향 시뮬레이션 · lab-sandbox",
             summary: r.sub || "변경 영향 분석 대상 리소스입니다.",
             primaryFacts: [
               ["대상 리소스", r.name || "—"],

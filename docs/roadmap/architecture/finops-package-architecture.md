@@ -62,7 +62,7 @@ This document defines the independently built `fdai-cost-governance` distributio
 > workflow text cannot execute ahead of the provenance gate. The verifier also rejects a
 > publication workflow dispatch outside protected `main`.
 > Build-input pull requests retain a separate read-only image build and vulnerability scan.
-> A transitive finding is fixed in the shared `uv.lock`; every affected service manifest raises its minimum to the fixed patch before lock regeneration.
+> A transitive finding is fixed in the shared `Cargo.lock`; every affected service manifest raises its minimum to the fixed patch before lock regeneration.
 > No image retains an older compatible range, and `.trivyignore.yaml` stays empty unless a reviewed, time-bound exception records why
 > the affected code is unreachable. The same rule covers Mako and multidict findings in the Cost Governance image.
 > Known service source, test, and documentation paths are excluded at the PR trigger, while
@@ -117,7 +117,7 @@ irreversible effects, unresolved ambiguity, or risk outside standing authorizati
 | Area | Current evidence | Packaging implication |
 |------|------------------|-----------------------|
 | FinOps guardrails | `core/verticals/cost_governance/finops.py` and 11 focused tests | Pure domain logic can move without importing the control loop or agents. |
-| Shared image inputs | Root `uv.lock`, service-owned and benchmark Dockerfiles, and focused service-image and OPA pin parity checks | A generic evidence asset copied by both Core image profiles, including the reviewed provider-schema catalog, selects both profiles for PR packaging checks without adding a dependency, activation path, or ownership to `fdai-cost-governance`. Shared lock changes select all affected images; candidate publication builds only explicitly selected images. The parity check keeps reviewed OPA transitive-module overrides aligned across image profiles. The reviewed `golang.org/x/crypto` override is `v0.57.0`, and each Docker build asserts that exact module version before publication. Core bootstrap import validation runs only after the runtime image contains its required config and rule-catalog assets. Both supported Core image profiles pin and check the Git client and reviewed bootstrap catalog required by the provider-schema evidence Job. Those runtime prerequisites remain Core-owned and do not become Cost Governance package inputs. |
+| Shared image inputs | Root `Cargo.lock`, service-owned and benchmark Dockerfiles, and focused service-image and OPA pin parity checks | A generic evidence asset copied by both Core image profiles, including the reviewed provider-schema catalog, selects both profiles for PR packaging checks without adding a dependency, activation path, or ownership to `fdai-cost-governance`. Shared lock changes select all affected images; candidate publication builds only explicitly selected images. The parity check keeps reviewed OPA transitive-module overrides aligned across image profiles. The reviewed `golang.org/x/crypto` override is `v0.57.0`, and each Docker build asserts that exact module version before publication. Core bootstrap import validation runs only after the runtime image contains its required config and rule-catalog assets. Both supported Core image profiles pin and check the Git client and reviewed bootstrap catalog required by the provider-schema evidence Job. Those runtime prerequisites remain Core-owned and do not become Cost Governance package inputs. |
 | Cost estimation | `shared/providers/cost_estimator.py` and the control-loop `_resolve_cost_override` path | The Protocol stays in Core; a package can provide a concrete estimator. |
 | Operator Cost Governance projection | `fdai_operator_service/postgres_cost_governance.py` reads the service-owned JSON scope map with a direct psycopg connection | The Operator host normalizes SQLAlchemy-style psycopg DSNs at the driver boundary and evaluates exact scope membership without moving access authority into the optional package. |
 | Cost anomaly advice | `agents/njord.py` ingests cost samples, detects rolling-baseline anomalies, and publishes `object.cost-anomaly` | Njord owns only `CostAnomaly`, not `Budget`. Its fixed role stays in Core, while replaceable detection logic moves behind a typed binding. |
@@ -151,7 +151,7 @@ cutoff. Missing service mapping, stale topology, conflicting objectives, incompl
 an unverified link can only lower autonomy. The graph never becomes a coordination store, policy
 engine, approval record, or execution surface.
 
-For a reviewed ontology release change, use the [release-derived pin generator](../../../scripts/catalog/refresh-release-derived-pins.py) under the [check-by-default, review-gated write workflow](../rules-and-detection/rule-semantic-retrieval.md#source-only-release-refresh).
+For a reviewed ontology release change, use the [release-derived pin generator](../../../_archive/python/scripts/catalog/refresh-release-derived-pins.py) under the [check-by-default, review-gated write workflow](../rules-and-detection/rule-semantic-retrieval.md#source-only-release-refresh).
 Preserve the reviewed declaration set while rebinding every semantic-profile declaration to its exact active ref. Refresh the exact release and canonical profile digest, packaged profile-byte SHA-256, asset manifest reference, and W6 source inventory's `package_manifest_sha256` together with all 16 F1-F8 fixture references. Re-evaluate the unchanged expected outcomes for eight positive and eight negative cases; retain the deliberately foreign release in the F6 mixed-release negative case.
 This source-only refresh does not qualify W7 live evidence or change enablement, data access, mode, or promotion. Earlier live receipts remain bound to their original release. Adding alert ActionTypes or `governance.promote-typed-selection-read`, or moving alert actions to provider-neutral version `1.1.0`, follows this same source-only refresh and cannot activate Cost Governance. A `routes_to@2.0.0` LinkType cardinality change follows it too and grants no package authority. So does a reviewed LinkType semantic trait, such as the `evidence` trait on `sizing_recommendation_targets_resource`, or a new readable ObjectType property, such as `Resource.location`: each changes the active release digest but neither the package's declaration set nor any expected F1-F8 outcome.
 
@@ -171,7 +171,7 @@ cannot resolve the case or when policy requires approval.
 ### Use an independent image-delivered distribution
 
 The target distribution is `fdai-cost-governance`, with import namespace
-`fdai_cost_governance` and workspace path `extensions/cost-governance/`. It is built as its own
+`fdai_cost_governance` and workspace path `extensions_rs/cost-governance/`. It is built as its own
 wheel and source distribution, like `fdai-code-assurance`.
 Its image target retains `service="core-control-plane"`: this adds a distribution profile, not an
 independent runtime service, regardless of which other service candidates are registered.
@@ -239,7 +239,7 @@ an absent durable row renders `shadow` and does not change package availability 
 
 | Path | Responsibility |
 |------|----------------|
-| `extensions/cost-governance/pyproject.toml` | Independent `fdai-cost-governance` distribution and Core dependency. |
+| `extensions_rs/cost-governance/pyproject.toml` | Independent `fdai-cost-governance` distribution and Core dependency. |
 | `src/fdai_cost_governance/` | Bundle builder, candidates, guards, anomaly logic, semantic profile, and provider adapters. |
 | `src/fdai_cost_governance/resources/` | Digest-bound manifest, query profiles, rules, ActionTypes, workflows, and policies. |
 | `tests/` | Asset, bundle, ontology compatibility, guard, candidate, and estimator contracts. |

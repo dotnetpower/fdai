@@ -93,7 +93,7 @@
       var modeBadgeKo = meta.export_mode === "live" ? "실제 운영 기준 · LIVE" : "시연용 예시 · SAMPLE";
       var secNo = 0;
       var figNo = 0;
-      var bookmarks = [{ title: "표지 · " + cleanTitle, pageIndex: 0 }];
+      var bookmarks = [{ title: pdfT("표지 · " + cleanTitle), pageIndex: 0 }];
 
       /* Low-Saturation Gartner Editorial Palette (85% Ink/Slate · 10% Deep Steel Blue · 5% Muted Semantic) */
       var BRAND = {
@@ -136,11 +136,11 @@
         var rawFillText = c.fillText.bind(c);
         var rawMeasureText = c.measureText.bind(c);
         c.fillText = function (txt, px, py, maxW) {
-          var tr = evTr(txt);
+          var tr = pdfT(txt);
           return maxW !== undefined ? rawFillText(tr, px, py, maxW) : rawFillText(tr, px, py);
         };
         c.measureText = function (txt) {
-          return rawMeasureText(evTr(txt));
+          return rawMeasureText(pdfT(txt));
         };
         return { cv: cv, c: c };
       }
@@ -169,7 +169,7 @@
       }
 
       function drawTrackedText(c, text, x, py, spacing) {
-        var s = String(text || "");
+        var s = pdfT(String(text || ""));
         var sp = Number(spacing || 0);
         if (!sp || s.length <= 1) {
           c.fillText(s, x, py);
@@ -185,7 +185,7 @@
       }
 
       function measureTrackedText(c, text, spacing) {
-        var s = String(text || "");
+        var s = pdfT(String(text || ""));
         var sp = Number(spacing || 0);
         if (!sp || s.length <= 1) return c.measureText(s).width;
         var w = 0;
@@ -197,8 +197,11 @@
 
       function drawRichBodyLines(c, text, x, startY, maxW, lineH, baseFont, boldFont, baseColor, boldColor) {
         c.font = baseFont;
-        var lines = wrapCanvasLines(c, text, maxW);
-        var numRe = /(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*\/\s*\d{1,3}(?:,\d{3})*)?(?:%|건|개|회|시간|분|초))/g;
+        var fullTranslated = pdfT(String(text || ""));
+        var lines = wrapCanvasLines(c, fullTranslated, maxW);
+        var numRe = isPdfEn()
+          ? /(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*\/\s*\d{1,3}(?:,\d{3})*)?(?:%|d\b|h\b|m\b|s\b|x\b)?)/g
+          : /(\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*\/\s*\d{1,3}(?:,\d{3})*)?(?:%|건|개|회|시간|분|초))/g;
         lines.forEach(function (ln, li) {
           var ly = startY + li * lineH;
           var curX = x;
@@ -310,7 +313,7 @@
         secNo += 1;
         var leadH = leadInsight ? 30 : 0;
         ensureSpace(70 + leadH + (minBodyH || 90));
-        bookmarks.push({ title: String(secNo).padStart(2, "0") + ". " + title, pageIndex: canvases.length - 1 });
+        bookmarks.push({ title: String(secNo).padStart(2, "0") + ". " + pdfT(title), pageIndex: canvases.length - 1 });
 
         ctx.fillStyle = BRAND.steelBlue;
         ctx.font = "700 12px " + FONT_SANS;

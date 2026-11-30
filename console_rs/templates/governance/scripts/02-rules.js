@@ -1278,6 +1278,22 @@
           if (activeRail === "rules-collected" && r.enabled) return false;
         }
         if (activeRail === "rules-subscription-shield" && r.source !== "Subscription Shield" && !String(r.id || "").startsWith("sub-shield.")) return false;
+        const shieldFam = activeRail === "rules-subscription-shield" ? String(window.__govShieldFamilyFilter || "all") : "all";
+        if (shieldFam !== "all") {
+          const ridLow = String(r.id || "").toLowerCase();
+          const famPrefixMap = {
+            attack_path: ["sub-shield.ap-", "sub-shield.attack-path", "sub-shield.edge-", "sub-shield.lateral-"],
+            entra_user_defense: ["sub-shield.entra-", "sub-shield.id-", "sub-shield.iam-"],
+            unknown_vuln_invariant: ["sub-shield.uv-", "sub-shield.0day-", "sub-shield.inv-"],
+            supply_chain: ["sub-shield.sc-", "sub-shield.supply-"],
+            ai_mcp_defense: ["sub-shield.ai-", "sub-shield.mcp-"]
+          };
+          const prefixes = famPrefixMap[shieldFam] || [];
+          const famField = String(r.family || r.subFamily || r.ruleFamily || "").toLowerCase();
+          if (famField !== shieldFam && !prefixes.some((p) => ridLow.startsWith(p)) && !ridLow.includes(shieldFam.replace(/_/g, "-"))) {
+            return false;
+          }
+        }
         if (cat !== "all" && r.category !== cat) return false;
         if (sev !== "all" && r.severity !== sev) return false;
         if (src !== "all" && r.source !== src) return false;

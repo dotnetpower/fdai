@@ -17,8 +17,25 @@
     </button>
   </div>
 
-  <section class="split-2to1" id="evRcaWb" aria-label="원인 분석 인과 사슬 및 3구역 근거 바인더">
-    <div class="surface-card" style="display:grid;gap:12px">
+  <section class="ev-rca-layout" id="evRcaWb" aria-label="원인 분석 사건 목록 · 인과 사슬 · 3구역 근거 바인더">
+    <aside class="surface-card ev-rca-queue" id="evRcaCaseListWrap" aria-label="원인 분석 사건 및 가설 목록">
+      <div class="ev-rca-queue-head">
+        <div class="insp-title">분석 사건 · 가설 목록</div>
+        <div class="search-wrap" style="width:100%">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" style="width:100%" id="evRcaCaseSearch" placeholder="사건 ID, 리소스, 규칙 검색..." aria-label="원인 분석 사건 검색">
+        </div>
+        <div class="wb-filter-chips" role="group" aria-label="원인 분석 상태 필터" id="evRcaCaseChips">
+          <button type="button" class="wb-chip is-active" data-rca-filter="all">전체</button>
+          <button type="button" class="wb-chip" data-rca-filter="grounded">근거 확인</button>
+          <button type="button" class="wb-chip" data-rca-filter="abstained">근거 보류</button>
+          <button type="button" class="wb-chip" data-rca-filter="hypothesis">정책 가설</button>
+        </div>
+      </div>
+      <div class="ev-rca-queue-list" id="evRcaCaseList" role="listbox" aria-label="원인 분석 사건 및 가설 목록"></div>
+    </aside>
+
+    <div class="surface-card ev-rca-main">
       <div class="ev-rca-head">
         <div>
           <h3 class="card-title" id="evRcaTitle">원인 분석(RCA) 불러오는 중...</h3>
@@ -30,13 +47,52 @@
           </select>
           <span class="cs-badge tone-neutral" id="evRcaStatusBadge"><span class="cs-dot"></span>실측 조회 중</span>
           <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyLink" data-ut-title="원인 분석 고유 링크 복사" data-ut-body="현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaExportMd" data-ut-title="RCA Postmortem Markdown 내보내기" data-ut-body="선택한 원인 분석 사건의 인과 사슬·4대 검증 게이트·타임라인·다중 가설 비교·근거 인용을 Markdown 포스트모템 초안으로 로컬 저장합니다. (읽기 전용)" data-ut-tone="auto">Postmortem MD</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
         </div>
       </div>
 
+      <div class="ev-rca-gates" id="evRcaGatesStrip" role="list" aria-label="인과 검증 4대 게이트"></div>
+
       <div id="evRcaSvgWrap"></div>
 
       <div class="ev-rca-node-detail" id="evRcaNodeDetail" aria-live="polite"></div>
+
+      <div class="ev-rca-subsec" id="evRcaTimelineSec">
+        <div class="ev-rca-subsec-head">
+          <span class="insp-title">T0 기준 사건 타임라인 · 직전 변경 대조</span>
+          <span class="ev-rca-subsec-meta" id="evRcaTimelineMeta">시간 선행성(Δt) 검증</span>
+        </div>
+        <div class="ev-rca-timeline-list" id="evRcaTimeline"></div>
+      </div>
+
+      <div class="ev-rca-subsec" id="evRcaHypSec">
+        <div class="ev-rca-subsec-head">
+          <span class="insp-title">다중 가설 비교 (채택 · 근거 부족 보류 · 반증 기각)</span>
+          <span class="ev-rca-subsec-meta">Pearl 인과 검증 기준</span>
+        </div>
+        <div class="table-wrap" style="border:0">
+          <table class="cs-table ev-rca-hyp-table" aria-label="다중 가설 비교 표">
+            <thead>
+              <tr>
+                <th style="width:128px">판정</th>
+                <th style="width:28%">가설</th>
+                <th>지지 근거</th>
+                <th>결여 데이터 · 반증 사유</th>
+              </tr>
+            </thead>
+            <tbody id="evRcaHypMatrix"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="ev-rca-subsec" id="evRcaBlastSec">
+        <div class="ev-rca-subsec-head">
+          <span class="insp-title">영향 범위 (Blast Radius) · 온톨로지 의존성</span>
+          <span class="ev-rca-subsec-meta">실측 스냅샷 기준 · 미확정 시 추측 금지</span>
+        </div>
+        <div class="ev-rca-blast-body" id="evRcaBlastRadius"></div>
+      </div>
 
       <div class="ev-excluded-panel" id="evRcaExcludedBox">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -49,16 +105,17 @@
 
     <aside class="surface-card cs-sticky-inspector" aria-label="원인 분석 3구역 근거 바인더">
       <div class="cs-subpanel">
-        <div class="insp-title">1. 근거 인용</div>
-        <div id="evRcaCitations" style="display:grid;gap:6px"></div>
+        <div class="insp-title">1. 실측 근거 인용</div>
+        <div id="evRcaCitations" style="display:grid;gap:0"></div>
       </div>
       <div class="cs-subpanel">
-        <div class="insp-title">2. 권장 다음 행동</div>
+        <div class="insp-title">2. 안전 대응 · 승인 연계</div>
         <p class="ev-glossary-note" id="evRcaActionNote"></p>
+        <div id="evRcaLinkedHil" style="display:grid;gap:6px"></div>
         <div id="evRcaActions" style="display:grid;gap:6px"></div>
       </div>
       <div class="cs-subpanel">
-        <div class="insp-title">3. 근거 부족 보류 가설</div>
+        <div class="insp-title">3. 근거 부족 보류 가설 · 추가 관측</div>
         <div class="ev-unavail-box" id="evRcaAbstained"></div>
       </div>
     </aside>

@@ -1,9 +1,11 @@
 ---
 translation_of: lifecycle-configuration-key-onboarding.md
-translation_source_sha: d3556f675de386792e5809e0eb6d8ee68ebd278e
-translation_revised: 2026-10-26
+translation_source_sha: 96415a13b8bf1eddd717b0682843e5e5bed78a96
+translation_revised: 2026-11-30
 ---
 # 수명 주기 구성 키 등록
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 이 런북에서 수명 주기 구성 패키지에 필요한 고객 소유권, 키 보관과 공개 검증 키 연결을
 준비할 수 있습니다. 이러한 선행 조건은 구현된 로컬 패키지 생성기 및 인증된 공개 키 소스

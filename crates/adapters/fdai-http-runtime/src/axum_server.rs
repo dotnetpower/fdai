@@ -801,9 +801,18 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     .unwrap_or_default(),
                 observed_rule_ids: Vec::new(),
             };
-            let (sys_p, user_p) = fdai_domain_core::conversation_grounding::build_semantic_question_form_prompts(
+            let history_summary: String = parsed_req
+                .get("history_summary")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(2400)
+                .collect();
+            let (sys_p, user_p) = fdai_domain_core::conversation_grounding::build_semantic_question_form_prompts_with_history(
                 &prompt_text,
                 &catalog,
+                &history_summary,
             );
             match adapter
                 .complete_chat_with_usage(&az_cfg, &sys_p, &user_p, true)
@@ -882,6 +891,55 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 .unwrap_or("")
                 .trim();
             let vctx = parsed_req.get("verification_context");
+            fn sanitize_history_content(raw: &str) -> String {
+                let cleaned: String = raw
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+                    .take(1800)
+                    .collect();
+                cleaned
+                    .replace("[AUTOMATIC V-CLAIM", "[user-quoted-vclaim")
+                    .replace("[EPISTEMIC CONTRACT", "[user-quoted-contract")
+                    .replace("[VERIFIED ABSENCE", "[user-quoted-absence")
+                    .replace("--- FDAI Measured Evidence", "--- quoted-evidence")
+                    .replace("<system>", "[system]")
+                    .replace("</system>", "[/system]")
+            }
+            const MAX_HISTORY_TOTAL_CHARS: usize = 8_000;
+            let conv_history: Vec<fdai_adapter_cloud::ChatHistoryMessage> = parsed_req
+                .get("conversation_history")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    let mut budget = 0usize;
+                    let mut out = Vec::new();
+                    for item in arr.iter().take(12) {
+                        let Some(role) = item.get("role").and_then(serde_json::Value::as_str).map(str::trim) else {
+                            continue;
+                        };
+                        let Some(raw_c) = item.get("content").and_then(serde_json::Value::as_str) else {
+                            continue;
+                        };
+                        if !matches!(role, "user" | "assistant") {
+                            continue;
+                        }
+                        let content = sanitize_history_content(raw_c);
+                        if content.is_empty() {
+                            continue;
+                        }
+                        let clen = content.chars().count();
+                        if budget.saturating_add(clen) > MAX_HISTORY_TOTAL_CHARS {
+                            break;
+                        }
+                        budget = budget.saturating_add(clen);
+                        out.push(fdai_adapter_cloud::ChatHistoryMessage {
+                            role: role.to_string(),
+                            content,
+                        });
+                    }
+                    out
+                })
+                .unwrap_or_default();
             let pl = prompt_text.to_ascii_lowercase();
             let audit_cnt = state.store.audit_count().await;
 
@@ -948,7 +1006,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         requested_concepts: str_vec("requested_concepts", 12),
-                        allowed_identifiers: str_vec("allowed_identifiers", 300),
+                        allowed_identifiers: str_vec("allowed_identifiers", 450),
                         authoritative_total_resources: vc
                             .get("authoritative_total_resources")
                             .and_then(serde_json::Value::as_i64),
@@ -1007,7 +1065,13 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 };
 
                 match adapter
-                    .complete_chat_with_usage(&az_cfg, &sys_prompt, prompt_text, false)
+                    .complete_chat_with_history_and_usage(
+                        &az_cfg,
+                        &sys_prompt,
+                        &conv_history,
+                        prompt_text,
+                        false,
+                    )
                     .await
                 {
                     Ok(mut comp) => {
@@ -1033,7 +1097,13 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                     verdict.retry_guidance
                                 );
                                 match adapter
-                                    .complete_chat_with_usage(&az_cfg, &sys_prompt, &repair_prompt, false)
+                                    .complete_chat_with_history_and_usage(
+                                        &az_cfg,
+                                        &sys_prompt,
+                                        &conv_history,
+                                        &repair_prompt,
+                                        false,
+                                    )
                                     .await
                                 {
                                     Ok(comp2) => {

@@ -107,12 +107,12 @@ Python command injection remains unchanged and in shadow; its holdout result was
 The owning Python checks passed (77 tests), and all 10 verifier-rule engine tests passed:
 
 ```bash
-PYTHONPATH="$PWD/services/core-control-plane/src" \
+PYTHONPATH="$PWD/services_rs/core-control-plane/src" \
   .venv/bin/python -m pytest -q --no-cov \
   --basetemp="$PWD/.fdai/verifier-work/pytest" \
-  services/core-control-plane/tests/core/security/code_findings/test_verifier.py \
-  services/core-control-plane/tests/core/security/code_findings/test_managed_verifiers.py \
-  services/core-control-plane/tests/core/security/code_findings/test_verifier_evaluation.py
+  services_rs/core-control-plane/tests/core/security/code_findings/test_verifier.py \
+  services_rs/core-control-plane/tests/core/security/code_findings/test_managed_verifiers.py \
+  services_rs/core-control-plane/tests/core/security/code_findings/test_verifier_evaluation.py
 
 TMPDIR="$PWD/.fdai/verifier-work" .fdai/verifier-work/opengrep \
   --test rule-catalog/code-security/rules/verify

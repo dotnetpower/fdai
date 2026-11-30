@@ -1,7 +1,7 @@
 ---
 translation_of: rule-semantic-retrieval.md
-translation_source_sha: 9ec0bcc122070e98ed398f03aee1ef9761c0e3f0
-translation_revised: 2026-09-29
+translation_source_sha: d0a298fc96b3c8c4eb7681e5a37ef93f50615f1a
+translation_revised: 2026-11-30
 ---
 # Rule 의미 검색
 
@@ -200,7 +200,7 @@ source revision
 ### 소스 전용 release 갱신
 
 검토된 온톨로지 변경으로 소스의 고정 참조가 맞지 않으면
-[release 참조 생성기](../../../scripts/catalog/refresh-release-derived-pins.py)를 사용합니다.
+[release 참조 생성기](../../../_archive/python/scripts/catalog/refresh-release-derived-pins.py)를 사용합니다.
 기본 동작은 검사이며, `--write`는 실제 메모리 내 어휘 검색과 정본 `evaluate_semantic_surface`로
 기존 평가 전용 사례 7개를 다시 평가하고 현재 정책에서 `ELIGIBLE_FOR_REVIEW`를 받은 뒤에만
 허용됩니다. 지표를 복사하지 않고 다시 계산합니다. 기존 profile 선언 집합을 정확한 active

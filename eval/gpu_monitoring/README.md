@@ -26,26 +26,26 @@ certification of any GPU model.
 
 | Location | Responsibility relevant to this test |
 |----------|-------------------------------------|
-| `services/core-control-plane/src/fdai/` | Governed control loop, detection, trust routing, safety check (`risk-gate`), agents and delivery adapters |
-| `services/operator-service/` | Authenticated operator API; not executor authority |
-| `services/isolated-executor/` | Separated privileged execution service |
-| `services/document-ingestion-api/`, `services/document-processing-worker/` | Document evidence processing |
-| `services/system-knowledge-service/` | Independently packaged knowledge-service candidate |
-| `packages/service-contracts/` | Shared cross-service contracts |
+| `services_rs/core-control-plane/src/` | Governed control loop, detection, trust routing, safety check (`risk-gate`), agents and delivery adapters |
+| `services_rs/operator-service/` | Authenticated operator API; not executor authority |
+| `services_rs/isolated-executor/` | Separated privileged execution service |
+| `services_rs/document-ingestion-api/`, `services_rs/document-processing-worker/` | Document evidence processing |
+| `services_rs/system-knowledge-service/` | Independently packaged knowledge-service candidate |
+| `crates/contracts/fdai-contracts/` | Shared cross-service contracts |
 | `rule-catalog/`, `policies/` | Governed rules, workflows, ActionTypes and policy |
 | `console/`, `cli/` | Operator interfaces |
 | `infra/` | Local and Azure deployment infrastructure |
 | `eval/gpu_monitoring/` | This offline evaluation only; no production composition binding |
 
 Existing GPU signal vocabulary lives in
-[signals.py](../../services/core-control-plane/src/fdai/core/detection/signals.py).
+[signals.py](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
 GPU chaos scenario files already exist under
 [the collected GPU scenarios](../../rule-catalog/chaos-scenarios/collected/gpu/);
 their existence does not prove a live detector or GPU monitoring integration.
 
 The Azure push boundary already provides
-[common-alert and diagnostic normalization](../../services/core-control-plane/src/fdai/delivery/azure/monitor_events.py)
-and [the diagnostic stream bridge](../../services/core-control-plane/src/fdai/delivery/azure/diagnostic_event_ingest.py).
+[common-alert and diagnostic normalization](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs)
+and [the diagnostic stream bridge](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs).
 GPU guest metrics are not automatically available from VM platform `AllMetrics`.
 An exporter or GPU-capable agent must collect them.
 
@@ -128,12 +128,12 @@ meaningful causal investigation. GPU telemetry alone yields hypotheses, not root
 
 | File | Responsibility |
 |------|----------------|
-| [models.py](models.py) | Strict sample validation, neutral logical identity and bounded policy |
-| [providers.py](providers.py) | Already aligned metric snapshots; percent, MiB and Celsius units |
-| [pipeline.py](pipeline.py) | Window detection, evidence/policy digests and replay-stable FDAI Events |
-| [reporting.py](reporting.py) | Alert-shaped advisory report and later-observation comparison |
-| [demo.py](demo.py) | 54 synthetic scenarios and JSON evidence output |
-| [tests/test_pipeline.py](tests/test_pipeline.py) | Threshold, input, replay, publication and follow-up checks |
+| [models.py](../../_archive/python/eval/gpu_monitoring/models.py) | Strict sample validation, neutral logical identity and bounded policy |
+| [providers.py](../../_archive/python/eval/gpu_monitoring/providers.py) | Already aligned metric snapshots; percent, MiB and Celsius units |
+| [pipeline.py](../../_archive/python/eval/gpu_monitoring/pipeline.py) | Window detection, evidence/policy digests and replay-stable FDAI Events |
+| [reporting.py](../../_archive/python/eval/gpu_monitoring/reporting.py) | Alert-shaped advisory report and later-observation comparison |
+| [demo.py](../../_archive/python/eval/gpu_monitoring/demo.py) | 54 synthetic scenarios and JSON evidence output |
+| [tests/test_pipeline.py](../../_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | Threshold, input, replay, publication and follow-up checks |
 
 The normalizer is not a raw Prometheus query-response parser or a Datadog webhook parser.
 It accepts points already aligned by time, GPU and logical resource, with confirmed units.

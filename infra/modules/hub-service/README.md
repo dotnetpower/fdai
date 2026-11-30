@@ -81,7 +81,7 @@ For each locally loaded product image, set only its matching test variable
 ```bash
 uv run --frozen --project lifecycle/release-hub --with pytest --with pytest-cov \
   python -m pytest -q --no-cov -p no:cacheprovider -c /dev/null \
-  lifecycle/hub/tests/test_hub_images.py
+  lifecycle_rs/hub/tests/test_hub_images.py
 ```
 
 For an explicitly emulated AMD64 run on an ARM host, set `FDAI_TEST_HUB_EMULATION=1`.
@@ -569,8 +569,8 @@ Run local regression tests only through the isolated validation PostgreSQL wrapp
 python3 scripts/automation/with-local-test-database.py \
   uv run --frozen --project lifecycle/release-hub --with pytest --with pytest-cov \
   python -m pytest -q --no-cov -p no:cacheprovider -c /dev/null \
-  lifecycle/hub/tests/test_database_inspection.py \
-  lifecycle/hub/tests/test_standalone_remote.py
+  lifecycle_rs/hub/tests/test_database_inspection.py \
+  lifecycle_rs/hub/tests/test_standalone_remote.py
 ```
 
 ## Existing state

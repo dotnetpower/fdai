@@ -1,8 +1,8 @@
 ---
 title: 운영 진단 대화
 translation_of: operational-diagnostic-conversations.md
-translation_source_sha: 768318d11bd5cd9986ade367cb939108b1e2c46c
-translation_revised: 2026-09-07
+translation_source_sha: f90974965aaab539917aa124057f7380329ee03f
+translation_revised: 2026-11-30
 ---
 
 # 운영 진단 대화
@@ -159,6 +159,6 @@ F1-F4를 포함하는 검토된 세 가지 계획 형식에서는 compact prefli
 | 기존의 형식이 지정된 대화 계획 | [계층형 대화 계획](hierarchical-conversation-planning-ko.md) |
 | 권한이 적용된 쿼리 및 공급자 경계 | [온톨로지 쿼리 범위](ontology-query-coverage-implementation-plan-ko.md) |
 | 인벤토리 문서 표시 | [프로덕션 A3 채널 런타임](production-a3-channel-runtime-ko.md) |
-| 쿼리 및 메트릭 구현 | [온톨로지 플랫폼 소스](../../../services/core-control-plane/src/fdai/core/ontology_platform/) |
-| 공급자 고유 어댑터 | [Azure 전달 소스](../../../services/core-control-plane/src/fdai/delivery/azure/) |
-| 문서 생성 및 전달 | [Operator 대화 소스](../../../services/operator-service/src/fdai_operator_service/families/conversation/) |
+| 쿼리 및 메트릭 구현 | [온톨로지 플랫폼 소스](../../../crates/core/fdai-domain-core/src/migrated/ontology_platform/) |
+| 공급자 고유 어댑터 | [Azure 전달 소스](../../../crates/adapters/fdai-adapter-cloud/src/) |
+| 문서 생성 및 전달 | [Operator 대화 소스](../../../services_rs/operator-service/src/migrated/families/conversation/) |

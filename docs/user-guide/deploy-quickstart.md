@@ -79,12 +79,14 @@ GitHub Actions tests the repository. It is not the tenant deployment transport.
 
 Before you start, confirm the following requirements:
 
-- A Linux x86-64 workstation with Bash, `git`, Azure CLI, and `uv`. Windows users can use WSL2
+- A Linux x86-64 workstation with Bash, `git`, Azure CLI, and the Rust stable toolchain (`rustup` /
+  `cargo`) for building `tools_rs/fdai-deployment-cli` (`fdaictl`). Windows users can use WSL2
   with these tools installed inside Linux.
-- Python 3.13, or permission for `uv` to download it. Initial installation needs access to the
-  configured Python package index and, if needed, the Python distribution host. This procedure is
-  for connected environments; use the signed offline package on an Azure VM without internet access.
-- Node.js and npm, only when you select the Console add-on.
+- Network access to the configured crate registry on first `--locked` build (or a warm Cargo cache
+  with `--offline`). This procedure is for connected environments; use the signed offline package
+  on an Azure VM without internet access.
+- Node.js and npm, only when modifying legacy SPA sources under `console/` (`console_rs/` requires
+  no Node.js runtime).
 - No local Terraform installation. The command uses `terraform` on `PATH` only when it is the
   pinned release; otherwise it downloads that release once and verifies its committed digests.
 - An Azure identity that can create the Foundation resources and assign the documented deployment

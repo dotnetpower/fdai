@@ -150,9 +150,9 @@ provenance:
 Run these in order - each catches a different class of drift:
 
 ```bash
-uv run pytest services/core-control-plane/tests/rule_catalog -q      # schema + cross-reference load
-uv run pytest services/core-control-plane/tests/pipeline -q          # end-to-end control loop with OPA
-uv run pytest services/core-control-plane/tests/core/tiers -q        # T0 evaluator round-trip
+uv run pytest services_rs/core-control-plane/tests/rule_catalog -q      # schema + cross-reference load
+uv run pytest services_rs/core-control-plane/tests/pipeline -q          # end-to-end control loop with OPA
+uv run pytest services_rs/core-control-plane/tests/core/tiers -q        # T0 evaluator round-trip
 scripts/quality/localization/check-translations.sh            # docs pair invariant (if you touched user docs)
 ```
 
@@ -355,7 +355,7 @@ Guidance for an LLM proposing new rules from a fresh source:
 The initial 50-rule seed was produced by a one-shot manifest + generator:
 
 - Manifest: [`tools/seed_p1_manifest.yaml`](../tools/seed_p1_manifest.yaml)
-- Generator: [`tools/seed_p1_rules.py`](../tools/seed_p1_rules.py)
+- Generator: [`tools/seed_p1_rules.py`](../_archive/python/tools/seed_p1_rules.py)
 
 The generator is not part of the runtime pipeline; it's kept as a
 worked example of the artifact shape and as a repeatable regeneration

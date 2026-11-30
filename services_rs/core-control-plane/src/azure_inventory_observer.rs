@@ -666,11 +666,83 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
         .with_state(state)
 }
 
+/// Compute Higher-Order Thought (HOT) coverage, freshness, and lineage health for the
+/// Azure Inventory Observer (`Heimdall`, `execution_authority = false`).
+#[must_use]
+pub fn compute_inventory_observer_hot_health(
+    snap: &InventoryObserverSnapshot,
+    now_epoch_ms: i64,
+) -> fdai_domain_core::higher_order_monitor::HotObserverHealthContract {
+    let active_poll_raw = if snap.fast_interval_secs > 0 && snap.interval_secs > 0 {
+        snap.fast_interval_secs.min(snap.interval_secs)
+    } else if snap.fast_interval_secs > 0 {
+        snap.fast_interval_secs
+    } else {
+        snap.interval_secs
+    };
+    let poll_secs = active_poll_raw.max(30) as f64;
+    let future_skew = snap
+        .last_completed_epoch_ms
+        .is_some_and(|ms| ms > now_epoch_ms.saturating_add(5_000));
+    let last_age_secs = snap
+        .last_completed_epoch_ms
+        .map(|ms| ((now_epoch_ms - ms) as f64) / 1000.0);
+    let elapsed_secs = if snap.cycle_seq == 0 {
+        0.0
+    } else {
+        (snap.cycle_seq as f64) * poll_secs
+    };
+    let failed_cycles = snap
+        .recent_cycles
+        .iter()
+        .filter(|c| !c.status.eq_ignore_ascii_case("ok") && !c.status.eq_ignore_ascii_case("healthy"))
+        .count() as f64;
+    let total_recent = snap.recent_cycles.len() as f64;
+    let covered_secs = if elapsed_secs <= 0.0 {
+        0.0
+    } else if total_recent > 0.0 {
+        let ok_ratio = ((total_recent - failed_cycles) / total_recent).clamp(0.0, 1.0);
+        elapsed_secs * ok_ratio
+    } else if snap.last_error.is_none() && snap.cycle_seq > 0 {
+        elapsed_secs
+    } else {
+        0.0
+    };
+    let lineage_valid = !future_skew
+        && snap
+            .last_completed_epoch_ms
+            .is_none_or(|c| snap.last_started_epoch_ms.is_none_or(|s| c >= s));
+    fdai_domain_core::higher_order_monitor::evaluate_observer_hot_health(
+        "azure-inventory-observer",
+        elapsed_secs,
+        covered_secs,
+        last_age_secs,
+        poll_secs,
+        snap.last_error.is_some(),
+        snap.observed_resources_count as u64,
+        1,
+        lineage_valid,
+        !snap.enabled,
+    )
+}
+
 async fn handle_observer_status(
     State(state): State<AzureInventoryObserverState>,
 ) -> impl IntoResponse {
     let snap = state.snapshot.read().await.clone();
-    (StatusCode::OK, Json(snap))
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let hot_health = compute_inventory_observer_hot_health(&snap, now_ms);
+    let mut payload = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            String::from("hot_health"),
+            serde_json::to_value(&hot_health).unwrap_or_else(|_| json!({})),
+        );
+    }
+    (StatusCode::OK, Json(payload))
 }
 
 async fn handle_observer_sync(

@@ -220,6 +220,13 @@
           });
         }
         applyDeepLinkSelection("control-assurance", { fromHydration: true });
+        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
+          if (typeof window.fdaiV4I18n.applyLocale === "function") {
+            window.fdaiV4I18n.applyLocale("en", sec);
+          } else if (typeof window.fdaiV4I18n.apply === "function") {
+            window.fdaiV4I18n.apply("en", sec);
+          }
+        }
       }
 
       function buildMiniRatioSpark(svgEl, pct, colorVar, label) {

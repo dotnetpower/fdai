@@ -1,8 +1,8 @@
 ---
 title: 판테온 대화형 숙의
 translation_of: conversational-deliberation.md
-translation_source_sha: 651ac4df79411ee012f026937d7f478bd8cf1ce9
-translation_revised: 2026-10-28
+translation_source_sha: dc917da1192dd3f13422ec475956cca2b6239ee3
+translation_revised: 2026-11-30
 ---
 # 판테온 대화형 숙의
 
@@ -170,7 +170,7 @@ full-charter 다이제스트, 도구 id, 소유자 귀속, 근거 참조 및 조
 역할 directive는 그 뒤의 근거만큼만 유효합니다. 에이전트가 노출하지 않는 mechanic을 거론하는
 directive는 allowed 도구로 충족할 수 없으므로 grounding 계층과 충돌하고, 답변은 그럴듯한
 abstention으로 퇴화합니다. 모든 charter는 네 가지 규칙을 지키며, 각각은
-`services/core-control-plane/tests/agents/test_charter_robustness.py`가 고정합니다.
+`services_rs/core-control-plane/tests/agents/test_charter_robustness.py`가 고정합니다.
 
 | 규칙 | 막아주는 것 |
 |------|-------------|
@@ -599,17 +599,17 @@ charter가 같은 participant에 귀속되도록 유지합니다.
 제안은 진단을 위해 정확한 모델 신원을 유지할 수 있지만 결정론적 대체 답변을 해당 모델에 귀속하지 않습니다.
 ## 검증
 
-`services/core-control-plane/tests/agents/test_prompt_deliberation.py`는 에이전트마다 33개 기준을 적용해 기준선 judgment
+`services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py`는 에이전트마다 33개 기준을 적용해 기준선 judgment
 495개를 검증합니다. T1-required 라우팅, two 범위가 제한된 단계, 선택적 T2 종합,
 presentation-only 권한, exact 역할 계약, 예산 denial 및 action-intent 거절도 검증합니다.
 또한 기본 소유자, 서로 다른 점유 소유자 또는 participant 프롬프트 정렬이 일치하지 않는 cross-field
 T2 요청을 차단합니다.
 
-`services/core-control-plane/tests/agents/test_prompt_contract_audit.py`는 15개 에이전트 모두에 structural 비평 40개를 적용해
+`services_rs/core-control-plane/tests/agents/test_prompt_contract_audit.py`는 15개 에이전트 모두에 structural 비평 40개를 적용해
 all-agent judgment 600개를 검증합니다. 이어서 global single-writer/도구 소유권, strict 명단,
 mandatory 역할 directive 및 완전한 unique 기준선 매니페스트를 별도로 검증합니다.
 
-`services/core-control-plane/tests/agents/test_conversation_prompt_composition.py`는 15개 에이전트 각각의 situation 순열
+`services_rs/core-control-plane/tests/agents/test_conversation_prompt_composition.py`는 15개 에이전트 각각의 situation 순열
 1,152개에 33개 기준을 다시 적용해 결정론적 judgment 570,240개를 검증합니다. 기준선은
 항상 조립된 프롬프트의 접두사이며 위조된 턴 맥락은 프롬프트에 자기 텍스트를 넣을 수 없습니다.
 
@@ -617,10 +617,10 @@ mandatory 역할 directive 및 완전한 unique 기준선 매니페스트를 별
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/agents/test_prompt_deliberation.py::test_each_agent_prompt_passes_every_check_across_twelve_rounds \
-  services/core-control-plane/tests/agents/test_prompt_deliberation.py::test_t1_deliberation_collects_position_and_peer_critique \
-  services/core-control-plane/tests/agents/test_conversation_prompt_composition.py::test_every_situation_only_adds_to_the_baseline \
-  services/core-control-plane/tests/agents/test_prompt_contract_audit.py::test_at_least_twenty_five_independent_critiques_cover_every_prompt \
+  services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py::test_each_agent_prompt_passes_every_check_across_twelve_rounds \
+  services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py::test_t1_deliberation_collects_position_and_peer_critique \
+  services_rs/core-control-plane/tests/agents/test_conversation_prompt_composition.py::test_every_situation_only_adds_to_the_baseline \
+  services_rs/core-control-plane/tests/agents/test_prompt_contract_audit.py::test_at_least_twenty_five_independent_critiques_cover_every_prompt \
   tests/integration/test_composition_llm.py::test_a_conversational_synthesizer_without_metering_is_a_wiring_error \
   tests/integration/test_composition_llm.py::test_a_fully_metered_conversational_synthesizer_binds
 ```

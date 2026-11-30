@@ -1136,6 +1136,9 @@
       if (!isLiveModeNow()) { showLocalToast("Sample 모드에서는 표본 이력을 표시 중입니다."); return; }
       lastAgentsSseSig = "";
       probeActivityWithFilters({ shimmerDelta: true });
+      if (actState.view === "deliberations" && typeof fetchDeliberationsOverview === "function") {
+        fetchDeliberationsOverview(true);
+      }
       if (!agentsSse && !agentsSseManualPaused) openAgentsSse();
       flashButtonFeedback(btn, "갱신됨 ✓", 1500);
     });
@@ -1170,6 +1173,7 @@
       hydrateAgentNodeTooltips();
       renderLivePopoverList();
       if (typeof renderObserverTelemetryStrip === "function") renderObserverTelemetryStrip(false);
+      if (typeof renderDeliberationsPane === "function") renderDeliberationsPane({ force: true });
       syncAllFilterResetChips();
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (bd && !bd.hidden) {

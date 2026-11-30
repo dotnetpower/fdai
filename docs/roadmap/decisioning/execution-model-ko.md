@@ -1,8 +1,8 @@
 ---
 title: Execution 모델
 translation_of: execution-model.md
-translation_source_sha: 0f8b7e3b9f3c359a00e072a0744c75920910d9e2
-translation_revised: 2026-10-29
+translation_source_sha: c51666fc9a9cfb813de42a7e97fc974c298ed3fb
+translation_revised: 2026-11-30
 ---
 
 # 실행 모델
@@ -184,7 +184,7 @@ resolved 역할 ([user-rbac-and-identity.md](../interfaces/user-rbac-and-identit
 
 룰-발화 액션의 경우 "principal" 은 실행기 신원 (시스템 MI); 그
 역할 은 조립 시간 에 fixed
-([composition.py](../../../services/core-control-plane/src/fdai/composition/__init__.py)).
+([composition.py](../../../services_rs/core-control-plane/src/)).
 
 ### 2.6 축 G - 환경 (prod downgrade)
 
@@ -209,7 +209,7 @@ ActionType 은 risk-classification env 신호 (축 A) 를 inherit 하므로,
 로 상한 하므로, 실패한 의존성 가 enforce-mode 변경 을 절대 driving
 할 수 없음 (시스템 범위의 "fail toward 안전성",
 [csp-neutrality.md](../architecture/csp-neutrality.md) 참고). 이 축 는
-[`DegradationController.autonomy_permitted()`](../../../services/core-control-plane/src/fdai/shared/resilience/degradation.py)
+[`DegradationController.autonomy_permitted()`](../../../services_rs/core-control-plane/src/)
 가 `evaluate_execution_authority` 의 `system_degraded` 입력을 통해 공급함;
 시스템이 healthy 하면 축 는 생략되고 결정은 byte-identical 한 six-axis
 결과와 동일함.
@@ -221,7 +221,7 @@ engage 했을 때만** 존재함 - 모든 auto-execution 을 즉시 halt 하는 
 비상 조치 (RBAC `TRIGGER_KILL_SWITCH`). `system_health` 처럼 자율성 를
 `shadow_only` 로 상한 하므로 halt 중에는 어떤 액션 도 mutate 하지 않음
 (HIL 로 human 경로 는 유지). 이 축 는
-[`KillSwitch.is_engaged()`](../../../services/core-control-plane/src/fdai/shared/resilience/kill_switch.py)
+[`KillSwitch.is_engaged()`](../../../services_rs/core-control-plane/src/)
 가 `evaluate_execution_authority` 의 `kill_switch_engaged` 입력을 통해
 공급함; 비상 정지 는 실행기 신원 없이 operable 함 (포크 가 그 상태를
 상태 저장소 에 backing) -
@@ -246,34 +246,34 @@ disengage 상태면 축 는 생략됨 (byte-identical 결과).
 비용 추정을 가진 `ops.scale-out` 은 절대 `auto` 아님; 이는 `direct_api`
 fast 경로 를 통해 우회될 수 있는 런타임 ops 에 대해 비용 거버넌스
 버티컬 을 권위적으로 유지. 비용 거버넌스 버티컬
-([verticals](../../../services/core-control-plane/src/fdai/core/verticals)) 이 추정 함수를 소유;
+([verticals](../../../crates/core/fdai-domain-core/src/migrated/verticals/)) 이 추정 함수를 소유;
 ActionType 은 그것을 참조만 함.
 
 ## 3. 통합 RiskGate
 
 RiskGate 는
-[`services/core-control-plane/src/fdai/core/risk_gate/`](../../../services/core-control-plane/src/fdai/core/risk_gate)
+[`services/core-control-plane/src/fdai/core/risk_gate/`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/)
 에 살고 **두** 트리거 표면 (룰-발화와 오퍼레이터-요청; see
 [action-ontology.md § 4](action-ontology-ko.md#4-트리거-surface))
 의 단일 결정 지점.
 
 > 구현 상태: 순수 combinator 는
-> [`ceiling.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/ceiling.py) (6축),
-> [`risk_table.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/risk_table.py)
+> [`ceiling.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs) (6축),
+> [`risk_table.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/risk_table.rs)
 > (축 A first-match 표 + `rule-catalog/risk-classification.yaml`),
-> [`feature.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/feature.py)
+> [`feature.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/feature.rs)
 > (`FeatureVector` 추출기) 로 ship 되고,
-> [`authority.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/authority.py)
+> [`authority.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/authority.rs)
 > `evaluate_execution_authority()` 가 종단 간 로 통합. 이 함수가 단일
 > 파이프라인 `feature -> table (Axis A) -> 6축 min() -> ExecutionAuthorityDecision`.
-> [`ControlLoop`](../../../services/core-control-plane/src/fdai/core/control_loop/orchestrator.py) 이 두 모드로
+> [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) 이 두 모드로
 > 호출한다. risk 표 만 배선된 경우 실행 액션당 `risk_gate.shadow_authority`
 > 감사 엔트리 1개를 기록 (권한 전용, 판정자+로그, 실행기 경로 무변경).
 > risk 표 과 기존
-> [`gate.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/gate.py) `RiskGate` 가
+> [`gate.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) `RiskGate` 가
 > 모두 배선된 경우, 게이트 (런타임 액션 안전: exemption / precondition /
 > 승격) 와 권한 (정책 상한) 를
-> [`evaluator.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/evaluator.py)
+> [`evaluator.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
 > `combine()` 이 단일 `UnifiedRiskDecision` 으로 결합하고 (canonical-level
 > `min()`, 두 평가기 무변경), 루프가 그 위에서 **라우팅**한다: `deny` 나
 > `hil` 결정은 실행기 를 건너뛰고 (전체 결과 `DENIED` / `HIL`, PR 미발행),
@@ -316,7 +316,7 @@ class RiskDecision:
   결정론성 (§7) 을 보존하고, `evaluate` 를
   [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md#safety)
   의 비동기 경계 목록 밖에 두며, 기존 동기
-  [`RiskGate.evaluate`](../../../services/core-control-plane/src/fdai/core/risk_gate/gate.py) 와 일치.
+  [`RiskGate.evaluate`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) 와 일치.
   탐색 사전-fetch 는 이미 비동기 인 ControlLoop / 조정기 에서 수행.
 - **호환성 경계.** 런타임 안전성 게이트는 타입이 지정된
   `RiskDecision(outcome: RiskDecisionOutcome, ...)`를 유지하고 권한 평가기는
@@ -324,7 +324,7 @@ class RiskDecision:
   `UnifiedRiskDecision`으로 결합하며 호출자는 원본 데이터 클래스의 staged 필드 이행이
   아니라 이 combined 계약을 사용합니다.
 - `promotion_state` 는 기존
-  [`ActionPromotionRegistry`](../../../services/core-control-plane/src/fdai/core/risk_gate/gate.py)
+  [`ActionPromotionRegistry`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs)
   로부터 읽기 - shadow-mode ActionType 은 축 가 permit 하는 것과 관계
   없이 `mode` 를 `shadow` 로 clamp.
 - `execution_path` 는 ActionType 기본이나 축 (전형적으로 역할 또는
@@ -433,7 +433,7 @@ RiskGate 는 `pr_manual` 로 downgrade MAY (업그레이드 절대 안 함). 네
 
 ### 5.1 PR-native (`pr_native`)
 
-- 실행기 가 [`GitOpsPrAdapter`](../../../services/core-control-plane/src/fdai/delivery/gitops_pr/adapter.py) 로 PR 빌드.
+- 실행기 가 [`GitOpsPrAdapter`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs) 로 PR 빌드.
 - `auto` 결정 시, PR 은 `hil` 라벨 을 carry 안 함 → 가지 의 auto-merge 정책이 수용.
 - `hil` 결정 시, PR 은 `hil` 라벨 을 carry → 승인자 가 콘솔로 병합.
 - 감사 + 롤백 은 git 에 lean: revert 커밋 이 롤백 경로.
@@ -446,7 +446,7 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
 
 ### 5.2 Direct API (`direct_api`)
 
-- 실행기 가 기반 API 를 직접 호출 (Azure ARM, kubectl, `services/core-control-plane/src/fdai/delivery/` 아래 해당 전달 어댑터 를 통한 Redis).
+- 실행기 가 기반 API 를 직접 호출 (Azure ARM, kubectl, `services_rs/core-control-plane/src/delivery/` 아래 해당 전달 어댑터 를 통한 Redis).
 - `auto` 결정 시, 호출 이 HIL 없이 진행되고 ActionType 의 `stop_conditions` 와 `preconditions` 가 호출 전후로 실행기 에 의해 강제 적용.
   어댑터는 모든 임계값, 구간, seconds, 개수 매개변수를 포함한 완전한 ordered stop-condition 튜플을 받으며 singular 문자열은 호환성 shorthand로만 유지.
 - `hil` 결정 시, 실행기 가 HIL 항목 을 큐에 추가 (PR-manual 큐와 동일
@@ -588,7 +588,7 @@ operational-alert 도 발행 한다 - outbound-only, 정보성이며 승인 버�
 ### 5.6 도구 호출 (`tool_call`)
 
 - 실행기 가 **등록된 함수** - PDF 리포트 생성, 알림 발송, 티켓 오픈 -
-  를 [`ToolExecutor`](../../../services/core-control-plane/src/fdai/shared/providers/tool.py) 프로토콜
+  를 [`ToolExecutor`](../../../crates/ports/fdai-ports/src/migrated/providers/tool.rs) 프로토콜
   (`core/executor/tool_call.py` 의 `ToolCallShadowExecutor`) 로 invoke.
   클라우드 기반 를 mutate 하지 않고 **아티팩트** 또는 side 효과 를
   생산한다. LLM 이 도구 을 호출하는 방식의 온톨로지-네이티브 대응물이다:

@@ -90,9 +90,9 @@ approval step is introduced, and no completion of these outcomes is claimed.
 Focused checks for this increment:
 
 ```bash
-npm --prefix lifecycle/release-hub/ui test
-npm --prefix lifecycle/release-hub/ui run typecheck
-npm --prefix lifecycle/release-hub/ui run build
+npm --prefix lifecycle_rs/release-hub/ui test
+npm --prefix lifecycle_rs/release-hub/ui run typecheck
+npm --prefix lifecycle_rs/release-hub/ui run build
 ```
 
 The actual Release Hub route is checked with synthetic catalog responses, not a live vendor

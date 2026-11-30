@@ -624,7 +624,7 @@ The implementation must prove:
 Use the same source revision on the connected machine. First run the focused local regressions:
 
 ```bash
-.venv/bin/python -m pytest -q --no-cov services/core-control-plane/tests/core/conversation/test_semantic_test_context.py services/core-control-plane/tests/agents/test_operational_context_verdict.py services/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services/operator-service/tests/test_test_context_commands.py
+.venv/bin/python -m pytest -q --no-cov services_rs/core-control-plane/tests/core/conversation/test_semantic_test_context.py services_rs/core-control-plane/tests/agents/test_operational_context_verdict.py services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services_rs/operator-service/tests/test_test_context_commands.py
 ```
 
 The storage test requires process-local `FDAI_DATABASE_URL` for a loopback PostgreSQL database with

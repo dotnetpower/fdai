@@ -1,17 +1,17 @@
 ---
 title: 심층 DB-DR 복원 훈련 런북
 translation_of: db-dr-drill.md
-translation_source_sha: 898b3abd4ff105b4b81caf931f39f959d9180202
-translation_revised: 2026-10-22
+translation_source_sha: ea5a3f1e27cea52082d96b30b1b7663fcf9c268e
+translation_revised: 2026-11-30
 ---
 
 # 심층 DB-DR 복원 훈련 런북
 
 이 운영자 런북을 사용해 단계 3의 심층 데이터베이스 재해 복구(DB-DR) 훈련을 수행합니다.
 이 저장소에서 제공하는
-[`DbDrVerifier`](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)와
+[`DbDrVerifier`](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)와
 전달 계층 소유
-[`AzurePostgresRestoreAdapter`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)를
+[`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)를
 사용해 반복 가능한 운영 절차를 수행합니다. 훈련은 프로덕션 PostgreSQL Flexible Server를
 원본으로 사용하지만 프로덕션 데이터를 변경하지 않습니다. 복원 결과는 Terraform이 관리하는
 **격리된 리소스 그룹**에 배치되고 훈련이 끝나면 임시 서버를 삭제합니다.
@@ -22,7 +22,7 @@ translation_revised: 2026-10-22
 - **스키마 마이그레이션 이후**: 사용자 노출 테이블을 변경한 마이그레이션은 7일
   이내 재실행합니다.
 - **복원 어댑터 변경 시**:
-  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
   경로에 변경을 반영하는 모든 커밋 이후에 다시 실행합니다.
 - **필요 시**: 인시던트 대응에서 최신 RPO/RTO 수치가 필요할 때 실행합니다.
 
@@ -78,7 +78,7 @@ translation_revised: 2026-10-22
 
 4. **서버가 `Ready` 상태가 될 때까지 조회합니다.** 소규모 개발 데이터베이스는 보통
    15-40분 안에 복원이 끝납니다.
-   [`AzurePostgresRestoreAdapter`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)는
+   [`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)는
   기본 45분 예산 안에서 정확한 서버 리소스를 폴링합니다. 잘못된 형식, 실패, 취소 또는
   불완전한 응답은 안전을 위해 실패로 처리하고, 부분적으로 생성된 대상의 정리를 시작합니다.
   운영자가 같은 작업을 수행하는 명령은
@@ -97,8 +97,8 @@ translation_revised: 2026-10-22
    실패로 처리됩니다.
 
    업스트림의
-   [`DbDrVerifier`](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)는
-   [`IntegrityChecker`](../../services/core-control-plane/src/fdai/shared/providers/db_dr.py)
+   [`DbDrVerifier`](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)는
+   [`IntegrityChecker`](../../crates/ports/fdai-ports/src/migrated/providers/db_dr.rs)
    프로토콜을 구현한 의존성을 주입받아 사용합니다. 운영자가 같은 검사를 수행하는 명령은 다음과 같습니다.
 
    ```bash
@@ -207,4 +207,4 @@ PITR은 개인정보 또는 보존 삭제 이전의 데이터베이스 상태를
 
 - [phase-3-integrated-loop-ko.md § Deep DB-DR (stateful - 전용 설계)](../roadmap/phases/phase-3-integrated-loop-ko.md)
 - [security-and-identity-ko.md](../roadmap/architecture/security-and-identity-ko.md)
-- [DbDrVerifier 모듈 설명](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)
+- [DbDrVerifier 모듈 설명](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)

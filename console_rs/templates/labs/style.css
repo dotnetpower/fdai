@@ -1351,3 +1351,75 @@
       .ag-pg-controls-row,
       .ag-pg-meta-inputs { grid-template-columns: minmax(0, 1fr); }
     }
+    /* What-If Multi-Branch Simulator (Control Plane v3: 4px/3px, hairlines, >=12px, 0 colored rails) */
+    .sl-sim-controls {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px 12px;
+      align-items: end;
+      padding: 10px 0 12px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .sl-sim-field {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+    .sl-sim-field > span {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--cs-text-soft);
+    }
+    .sl-sim-field > .cs-select {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    .sl-sim-run-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .sl-sim-blast-wrap {
+      display: grid;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline-soft);
+    }
+    .sl-sim-blast-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .sl-sim-blast-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border: 1px solid var(--cs-edge);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-family: var(--cs-font);
+      font-size: 12px;
+      cursor: pointer;
+      box-shadow: var(--cs-ctl-shadow);
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+    .sl-sim-blast-chip:hover {
+      border-color: var(--cs-text-soft);
+      background: var(--cs-hover-tint);
+    }
+    .sl-sim-blast-chip:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--cs-focus-ring);
+    }
+    @media (max-width: 1040px) {
+      .sl-sim-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .sl-sim-controls { grid-template-columns: minmax(0, 1fr); }
+    }

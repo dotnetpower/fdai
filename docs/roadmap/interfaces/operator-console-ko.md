@@ -1,8 +1,8 @@
 ---
 title: FDAI Console 대화
 translation_of: operator-console.md
-translation_source_sha: 6f75ba7611a6a434c05d9d1cbdccf6e735d1313a
-translation_revised: 2026-11-25
+translation_source_sha: 266713d6eb7f4a8f86d47a5db6d0866aa79a2d9f
+translation_revised: 2026-11-30
 ---
 # FDAI Console 대화
 
@@ -701,11 +701,11 @@ focused 소유자 문서로 분리했습니다:
 ## 14. MCP 전달 및 managed 카탈로그
 
 FDAI가 현재 제공하는 유일한 MCP 통합은 전송 방식이 하나로 고정된 읽기 전용 Azure MCP 클라이언트
-(`services/core-control-plane/src/fdai/delivery/azure/mcp_read_investigation.py`)이며,
+(`crates/adapters/fdai-adapter-cloud/src/mcp_read_investigation.py`)이며,
 선택적 읽기 조사에 사용됩니다. 전송 계층을 사용할 수 없을 때는 타입이 지정된 공급자 대체 경로를
 사용합니다. 이는 아웃바운드 카탈로그가 아닙니다. 외부 호스팅 MCP 서버별 설치/활성화 수명 주기,
 `tools/list` 탐색, 상태 모니터, 관리자 감사 기록은 현재 없습니다.
-`services/core-control-plane/src/fdai/delivery/mcp/` 아래의 managed 아웃바운드 카탈로그 -
+`services_rs/core-control-plane/src/delivery/mcp/` 아래의 managed 아웃바운드 카탈로그 -
 기본적으로 비활성화된 설치, 도구를 호출하지 않는 탐색, 허용 목록 검증, 영속 revision-CAS 스냅샷,
 상태 모니터링, 엔드포인트 검증 - 는 여전히 설계 목표이며 제공되는 기능이 아닙니다.
 FDAI 자체를 MCP 서버로 게시하는 기능도 아직 제공하지 않습니다. 인바운드 MCP 서버 프로세스,

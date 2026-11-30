@@ -63,6 +63,7 @@ evidence for document-derived human report lines and their use in selected appro
 | 20 | High | Added structural precheck and a durable conflict exit for graph activation failures. | `071b41ed9`; deterministic conflict test |
 | 21 | Medium | Compacted expired and superseded aggregate entries while retaining immutable case and audit evidence. | `418c84efd`; expiry and supersession tests |
 | 22 | High | Retracted the exact graph edge when a competing terminal case state won the ACTIVE CAS. | `fd7200d3c`; deterministic compensation race test |
+| 2026-11-30 | in-progress | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | Complete the open verification or operational items below under the Pure-Rust workspace. |
 
 ### Remaining work
 

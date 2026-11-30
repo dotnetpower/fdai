@@ -518,7 +518,7 @@ modules consumes the proposal, changes Process state, approves, or executes.
 
 ## Core and delivery map
 
-- [`services/core-control-plane/src/fdai/core/conversation/`](../../../services/core-control-plane/src/fdai/core/conversation)
+- [`services/core-control-plane/src/fdai/core/conversation/`](../../../crates/core/fdai-domain-core/src/migrated/conversation/)
   - `coordinator.py` owns the Layer 2 `ConversationCoordinator` orchestration.
   - `tool_arguments.py` owns pure canonical-verb argument parsing and grants no tool authority.
   - `read_plan.py` owns bounded-plan validation, serial read execution, result aggregation, and
@@ -534,10 +534,10 @@ modules consumes the proposal, changes Process state, approves, or executes.
 - [`cli/`](../../../cli): see the [CLI guide](../../../cli/README.md) for presentation and authentication contracts. `src/operator-api-session.ts` owns loopback bootstrap and memory-only opaque bearers; it neither resolves Azure identity nor accepts caller-supplied tokens.
   - `src/repl.ts` owns IME-safe `POST /chat`; `src/cockpit.ts` publishes self-describing live SSE screen snapshots to the same coordinator. `src/cockpit-state.ts` reduces structured `StageFrame` tiers and audit outcomes for display only, without reading operator questions, selecting intent, or granting authority. Its exact semantic-scan baseline entry covers that reviewed machine-record responsibility; unreviewed natural-language judgment paths remain blocked.
   - `src/terminal-capabilities.ts` checks TTY geometry, color, and reduced motion; noninteractive, dumb, or undersized terminals use deterministic plain text.
-- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../services/core-control-plane/src/fdai/core/conversation/channel_gateway.py)
+- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)
   authenticates senders, claims message idempotency keys, calls the coordinator, and persists the
   complete response before provider send when durable delivery is configured.
-- [`services/operator-service/src/fdai_operator_service//`](../../../services/operator-service/src/fdai_operator_service/)
+- [`services/operator-service/src/fdai_operator_service//`](../../../services_rs/operator-service/src/)
   - `teams.py` normalizes Bot Framework activities after bearer-token verification and uses an
     injected reply publisher. It never trusts a payload-supplied reply URL.
   - `slack.py` verifies timestamped signatures, rejects replayed or bot-authored events, normalizes
@@ -545,7 +545,7 @@ modules consumes the proposal, changes Process state, approves, or executes.
   - Slack, Teams, and web attachment contracts converge through
     [conversation attachments](conversation-attachments.md). A dedicated WebSocket adapter remains
     optional.
-- [`current_time.py`](../../../services/operator-service/src/fdai_operator_service/)
+- [`current_time.py`](../../../services_rs/operator-service/src/)
   resolves current-time questions from an injected aware clock and principal IANA timezone.
 
 ## Operator API route ownership
@@ -635,7 +635,7 @@ Scheduler Runs, Automation Blueprints, Scheduled Continuations,
 enable, submit, retry, cancel, cleanup, execute, or approval controls. They omit credentials and
 Thor's identity and keep commands outside the SPA.
 
-[`tools/chat.py`](../../../tools/chat.py) is the headless JSONL development harness for the core
+[`tools/chat.py`](../../../_archive/python/tools/chat.py) is the headless JSONL development harness for the core
 coordinator, not a second policy implementation.
 
 ## Settings, components, and account identity presentation boundary

@@ -263,7 +263,7 @@ not another recovery attempt.
 
 The existing HTTP RBAC template does not grant CronJob access. Scheduled bundles need a separately
 reviewed namespace Role for `batch/cronjobs`, available in the
-[optional template](../../lifecycle/agent/deploy/scheduled-runtime-rbac.yaml).
+[optional template](../../lifecycle_rs/agent/src/).
 It grants no Secret reads, identity writes or cluster-wide permissions. Applying it is a separate
 permission change, not a step this document silently performs.
 

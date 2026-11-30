@@ -213,8 +213,101 @@
       "Click any node to inspect its verified causal evidence below.",
     "원인 분석 사건 불러오는 중...": "Loading RCA cases...",
     "1. 근거 인용": "1. Evidence Citations",
+    "1. 실측 근거 인용": "1. Live Evidence Citations",
     "2. 권장 다음 행동": "2. Recommended Next Actions",
+    "2. 안전 대응 · 승인 연계": "2. Safe Response & Approval Links",
     "3. 근거 부족 보류 가설": "3. Held Hypotheses (Insufficient Evidence)",
+    "직접 연결된 선행 상태 전이 미확인": "No directly linked preceding state transition",
+    "직접 인과 토폴로지 경로 미확정": "Direct causal topology path unconfirmed",
+    "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체 금지)":
+      "No state transition or deployment change directly linked to correlation_id (never substitute 0)",
+    "사건 추적 번호 및 의존 경로 불일치로 원인에서 배제":
+      "Excluded because correlation ID and dependency path do not match",
+    "단계별 실행 흐름 보기": "View Execution Trace",
+    "감지 → 정책 → 승인 → 실행 → 검증 워터폴": "Detect → Policy → Approve → Execute → Verify waterfall",
+    "Detection → Policy → Approval → Executed → 검증 워터폴": "Detect → Policy → Approve → Execute → Verify waterfall",
+    "대상 리소스의 상태 전이 수집 파이프라인 및 의존성 스냅샷 최신화 확인":
+      "Verify state-transition ingestion pipeline and latest dependency snapshot for target resource",
+    "OPA Rego 결정론 규칙 평가로 검증됨 (감시 전용)": "Verified by OPA Rego deterministic rule evaluation (Shadow-only)",
+    "정책 위반 규칙 매칭 대상 (감시 전용 · 자동 변경 없음)": "Matched policy-violation rule target (Shadow-only · No auto-change)",
+    "연관 실행 흐름 보기": "View Correlated Execution Flow",
+    "감사 봉인 · 감시 전용": "Ledger Sealed · Shadow",
+    "감사 봉인 · Observe only": "Ledger Sealed · Shadow",
+    "다중 가설 비교 (채택 · Decision deferred (Insufficient data) · 반증 기각)":
+      "Competing Hypotheses (Adopted · Held · Refuted)",
+    "3. 근거 부족 보류 가설 · 추가 관측": "3. Held Hypotheses & Additional Checks",
+    "3. 판단 보류 (정보 부족) 가설 · 추가 관측": "3. Held Hypotheses & Additional Checks",
+    "원인 분석 사건 목록 · 인과 사슬 · 3구역 근거 바인더": "RCA Case Queue · Causal Chain · 3-Zone Evidence Binder",
+    "원인 분석 사건 및 가설 목록": "RCA cases and hypotheses queue",
+    "분석 사건 · 가설 목록": "Cases & Hypotheses",
+    "사건 ID, 리소스, 규칙 검색...": "Search case ID, resource, rule...",
+    "원인 분석 사건 검색": "Search RCA cases",
+    "원인 분석 상태 필터": "RCA status filter",
+    "정책 가설": "Policy Hypothesis",
+    "인시던트": "Incident",
+    "조건과 일치하는 사건·가설이 없습니다.": "No matching cases or hypotheses.",
+    "필터 조건에 맞는 사건이 없습니다": "No Cases Match Filters",
+    "검색어 또는 상태 필터를 초기화해 전체 원인 분석 사건을 확인하세요.": "Reset search or status filters to view all RCA cases.",
+    "조건과 일치하는 원인 분석 사건이 없습니다": "No Matching RCA Cases",
+    "현재 검색어 또는 상태 필터 조건과 일치하는 사건·가설이 없습니다.": "No cases or hypotheses match the active search or status filter.",
+    "정책 규칙 유형 매칭 · 개별 영향 인스턴스 수 미측정": "Matched policy rule type · Individual affected instance count unmeasured",
+    "인시던트·가설 원장": "Incident & Hypothesis Ledger",
+    "RCA Postmortem Markdown 내보내기": "Export RCA Postmortem Markdown",
+    "선택한 원인 분석 사건의 인과 사슬·4대 검증 게이트·타임라인·다중 가설 비교·근거 인용을 Markdown 포스트모템 초안으로 로컬 저장합니다. (읽기 전용)":
+      "Saves a Markdown postmortem draft containing the causal chain, 4 verification gates, timeline, hypothesis comparison, and citations. (Read-only)",
+    "인과 검증 4대 게이트": "4 Causal Verification Gates",
+    "시간 선행성 (Δt)": "Temporal Precedence (Δt)",
+    "온톨로지 의존 경로": "Ontology Dependency Path",
+    "독립 관측 근거": "Independent Evidence",
+    "비인과 이벤트 배제": "Non-Causal Exclusion",
+    "충족": "Met",
+    "미충족": "Unmet",
+    "T0 기준 사건 타임라인 · 직전 변경 대조": "T0 Incident Timeline & Recent Changes",
+    "시간 선행성(Δt) 검증": "Temporal precedence (Δt) check",
+    "다중 가설 비교 (채택 · 근거 부족 보류 · 반증 기각)": "Competing Hypotheses (Adopted · Held · Refuted)",
+    "Pearl 인과 검증 기준": "Pearl Causal Verification Standard",
+    "다중 가설 비교 표": "Competing hypotheses comparison table",
+    "판정": "Verdict",
+    "가설": "Hypothesis",
+    "지지 근거": "Supporting Evidence",
+    "결여 데이터 · 반증 사유": "Missing Data / Refutation Reason",
+    "반증 기각 (비인과)": "Refuted (Non-Causal)",
+    "정책 근거 확인": "Policy Evidence Confirmed",
+    "영향 범위 (Blast Radius) · 온톨로지 의존성": "Blast Radius · Ontology Dependencies",
+    "실측 스냅샷 기준 · 미확정 시 추측 금지": "Live snapshot basis · Never guess if unconfirmed",
+    "핵심 대상 리소스": "Primary Target Resource",
+    "직접 영향 범위": "Direct Impact Scope",
+    "온톨로지 대조 모수": "Ontology Snapshot Scope",
+    "미측정 (인과 경로 미확정)": "Not Measured (Causal path unconfirmed)",
+    "스냅샷 미연동": "Snapshot not linked",
+    "직접 인과 경로 미확정으로 영향 반경 추측 보류 (미측정)": "Blast radius held without guessing (causal path unconfirmed)",
+    "전파 경로 (미확인)": "Propagation (Unconfirmed)",
+    "직접 상태 전이 없음": "No Direct State Transition",
+    "연관 전이 0건 · 추측 금지": "0 correlated transitions · No guessing",
+    "직접 상태 전이": "Direct State Transition",
+    "정책 위반 평가": "Policy Violation Eval",
+    "정책 위반 가설": "Policy Violation Hypothesis",
+    "정책 가설 기록": "Policy Hypothesis Recorded",
+    "결정론 규칙 평가": "Deterministic Rule Eval",
+    "OPA Rego 기준 대조": "OPA Rego Standard Check",
+    "규칙 일치": "Rule Matched",
+    "해결됨 (원인 미확정)": "Resolved (Cause Unconfirmed)",
+    "AI 채팅으로 추가 원인 조사 질의": "Ask AI Chat for Follow-up Investigation",
+    "운영 규칙 카탈로그 확인": "Open Rules Catalog",
+    "AI 채팅으로 교정 방안 질의": "Ask AI Chat for Remediation Plan",
+    "내보낼 원인 분석 사건이 없습니다.": "No RCA case to export.",
+    "연결된 시간축 이벤트가 기록되지 않았습니다.": "No correlated timeline events recorded.",
+    "비교할 후보 가설이 기록되지 않았습니다.": "No competing hypotheses recorded.",
+    "영향 범위 정보 미측정 (0 대체 금지)": "Blast radius not measured (never substitute 0)",
+    "T0 (감지)": "T0 (Detected)",
+    "연관 전이": "Correlated Transition",
+    "핵심 결론: 관측 이력과 직접 근거가 확인되었습니다.": "Key Conclusion: Observation history and direct evidence confirmed.",
+    "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 아래 추가 관측 항목을 먼저 확인하세요.":
+      "No autonomous action or rollback is proposed while held for insufficient evidence. Review the additional checks below first.",
+    "정책 위반 원인 가설이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.":
+      "Policy violation hypothesis sealed in the immutable ledger. Remediation requires steward approval.",
+    "규칙 기반 위반 원인은 확인되었으며, 관련 없는 동시 상태 전이는 원인에서 분리했습니다.":
+      "Rule-based violation cause confirmed; unrelated concurrent state transitions are isolated as excluded.",
 
     /* ===== browser-evidence.html ===== */
     "격리 브라우저 수집 보관소": "Isolated Browser Evidence Vault",
@@ -1143,6 +1236,8 @@
     "실시간 DB": "Live DB",
     "운영 보고서 (실시간)": "Operational Reports (Live)",
     "실제 운영 데이터 수집 완료": "Live operational data collected",
+    "실제 운영 데이터 (읽기 전용 · 전체 연결 범위)": "Live operational data (Read-only · All connected scopes)",
+    "보고서 위변조 확인 정보 (JSON)": "Report Integrity Verification Metadata (JSON)",
     "안내 배너 닫기": "Dismiss notice banner",
 
     /* JS 08 Deep links, Live Bridge, Chat Context */
@@ -1412,7 +1507,190 @@
     "정책 허용 리다이렉트 (HTTPS 유지)": "Policy-Allowed Redirect (HTTPS preserved)",
     "리다이렉트 없음 (직접 응답)": "No Redirect (Direct response)",
     "자동 삭제 중지 (법적 보류 활성)": "Auto-Delete Suspended (Legal Hold Active)",
-    "만료 임박 (3일 후 자동 파기 예정)": "Expiring Soon (Auto-purge in 3 days)"
+    "만료 임박 (3일 후 자동 파기 예정)": "Expiring Soon (Auto-purge in 3 days)",
+    /* ===== Report PDF (Executive + Detailed · Live & Sample) ===== */
+    "FDAI DETAILED OPERATIONAL REPORT  ·  상세 운영 · 거버넌스 보고서": "FDAI DETAILED OPERATIONAL REPORT  ·  DETAILED OPERATIONAL & GOVERNANCE REPORT",
+    "FDAI EXECUTIVE SUMMARY  ·  운영 현황 요약 보고서": "FDAI EXECUTIVE SUMMARY  ·  OPERATIONAL SUMMARY REPORT",
+    "상세 운영 · 거버넌스 보고서": "DETAILED OPERATIONAL & GOVERNANCE REPORT",
+    "운영 현황 요약 보고서": "OPERATIONAL SUMMARY REPORT",
+    "KEY TAKEAWAY  ·  핵심 판단 요약": "KEY TAKEAWAY  ·  EXECUTIVE KEY VERDICT",
+    "KEY TAKEAWAY · 핵심 해석": "KEY TAKEAWAY · KEY INTERPRETATION",
+    "핵심 판단 요약": "EXECUTIVE KEY VERDICT",
+    "IN THIS REPORT  ·  보고서 구성 안내": "IN THIS REPORT  ·  TABLE OF CONTENTS",
+    "보고서 구성 안내": "TABLE OF CONTENTS",
+    "구성 안내": "TABLE OF CONTENTS",
+    "표지": "Cover",
+    "요약": "Summary",
+    "상세": "Detailed",
+    "(요약)": "(Summary)",
+    "(상세)": "(Detailed)",
+    "(미지정)": "(Unassigned)",
+    "(미측정)": "(Not measured)",
+    "기준 미측정": "Not measured",
+    "As of 미측정": "As of Not measured",
+    "자산 · 통제": "Assets & Controls",
+    "즉시 주목 리스크": "Immediate Risks",
+    "관리": "Governance",
+    "승인 경계 활성": "Approval Gate Active",
+    "강제 적용": "Enforced",
+    "준수 (실측)": "Compliant (Live)",
+    "준수 (Sample)": "Compliant (Sample)",
+    "내부 운영 검토용": "Internal Operations Review",
+    "읽기 전용 · 내부 운영 검토용": "Read-only · Internal Operations Review",
+    "Read-only · 내부 운영 검토용": "Read-only · Internal Operations Review",
+    "운영 제어": "Operations Control",
+    "승인 관리": "Approval Governance",
+    "보안 점검": "Security Check",
+    "소통": "Communications",
+    "소통 관리": "Communications",
+    "상태 모니터링": "State Monitoring",
+    "운영 제어 / 승인 관리": "Operations Control / Approval Governance",
+    "상태 모니터링 / Root Cause Analysis": "State Monitoring / Root Cause Analysis",
+    "Policy / 보안 점검 / 승인 관리": "Policy / Security Check / Approval Governance",
+    "Records Management / Alerts / 소통": "Records Management / Alerts / Communications",
+    "취약한 의존성 패키지": "Vulnerable dependency package",
+    "보안 설정 오류": "Security misconfiguration",
+    "민감 정보 노출": "Sensitive data exposure",
+    "장애 번호": "Incident ID",
+    "저장소 · 대상": "Repository · Target",
+    "규칙 · 분류": "Rule · Class",
+    "취약점 요약": "Vulnerability Summary",
+    "경로": "Path",
+    "정책 기준": "Policy Rule",
+    "제안 조치": "Proposed Action",
+    "대상 리소스": "Target Resource",
+    "만료 시각": "Expires At",
+    "규칙 · 식별자": "Rule · Identifier",
+    "탐지 요약": "Finding Summary",
+    "리소스 유형": "Resource Type",
+    "원본 유형 키": "Raw Type Key",
+    "자산 수 · 비중": "Assets · Share",
+    "리소스 그룹": "Resource Group",
+    "모니터링 자산 수": "Monitored Assets",
+    "리소스명": "Resource Name",
+    "유형": "Type",
+    "위치 · 상태": "Location · State",
+    "에이전트": "Agent",
+    "담당 역할": "Role",
+    "처리 건수": "Records",
+    "주요 실행 모드": "Primary Mode",
+    "원칙": "Principle",
+    "FDAI 운영 사상": "FDAI Operational Principle",
+    "실측 상태": "Observed Status",
+    "실측 근거 요약": "Measured Evidence Summary",
+    "정책 ID": "Policy ID",
+    "데이터군": "Fact Family",
+    "목적": "Purpose",
+    "보관 등급": "Archive Class",
+    "삭제 방식": "Deletion Method",
+    "상태 유형": "State Type",
+    "전체 건수": "Total",
+    "완료 건수": "Completed",
+    "완전성": "Completeness",
+    "식별된 문제 리소스 및 위험 항목 상세": "Identified Problem Resources & Risk Details",
+    "모니터링 대상 Azure 자산 및 관측 범위": "Monitored Azure Assets & Observation Scope",
+    "관측 커버리지 · 15-에이전트 판테온 활동": "Observability Coverage · 15-Agent Pantheon Activity",
+    "FDAI 운영 사상 · 7대 안전장치 · 데이터 보관 정책 증명": "FDAI Principles · 7 Safeguards · Retention Policies",
+    "헌법 핵심 원칙 기반 실측 검증": "Measured verification against core constitutional principles",
+    "FDAI 헌법 핵심 원칙별 실측 근거와 플랫폼 전체에 적용된 변경 불가 데이터 보관 정책을 증명합니다.": "Evidence of adherence to FDAI core principles and immutable retention policies across the platform.",
+    "온톨로지 인벤토리 스냅샷 기준 리소스 유형별 비중, 리소스 그룹 분포 및 최근 관측 자산 목록입니다.": "Resource type distribution, resource group breakdown, and recently observed assets from the ontology inventory snapshot.",
+    "진행 중 장애, 보안 취약점, 승인 대기(HIL), 이상 탐지 항목의 개별 리소스 상세 목록입니다.": "Itemized problem resources across active incidents, code security findings, pending human approvals (HIL), and analyzer findings.",
+    "운영 상태 전이 관측 완전성과 최근 기간 15-에이전트 판테온별 처리 활동 분포입니다.": "Operational state transition completeness and 15-agent Pantheon activity breakdown for the selected window.",
+    "1) 진행 중 · 최근 운영 장애": "1) Active & Recent Operational Incidents",
+    "2) 코드 보안 · 취약점 식별 리소스": "2) Code Security & Vulnerable Resources",
+    "3) 담당자 승인 대기 (HIL) 전체 목록": "3) Pending Human Approvals (HIL)",
+    "4) 활성 이상 탐지 항목": "4) Active Anomaly Findings",
+    "1) 리소스 유형별 자산 분포 (상위 15개)": "1) Asset Distribution by Resource Type (Top 15)",
+    "2) 리소스 그룹별 분포 (상위 12개)": "2) Asset Distribution by Resource Group (Top 12)",
+    "3) 최근 관측 모니터링 리소스 목록 (상위 24개)": "3) Recently Observed Monitored Resources (Top 24)",
+    "1) 상태 전이 관측 커버리지 (유형별)": "1) State Transition Coverage by Type",
+    "2) 15-에이전트 판테온 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
+    "1) FDAI 헌법 핵심 원칙별 실측 준수 현황": "1) FDAI Core Principle Measured Compliance",
+    "2) 데이터 보관 정책 (operational_retention_policy)": "2) Data Retention Policies (operational_retention_policy)",
+    "식별된 운영 장애 없음 (실측 확인)": "No operational incidents identified (measured)",
+    "식별된 코드 보안 취약점 없음 (실측 확인)": "No code security findings identified (measured)",
+    "현재 승인 대기 항목 없음 (실측 확인)": "No pending approval items (measured)",
+    "식별된 활성 이상 탐지 항목 없음 (실측 확인)": "No active anomaly findings identified (measured)",
+    "수집된 리소스 유형 없음 (실측 확인)": "No resource types collected (measured)",
+    "수집된 리소스 그룹 없음 (실측 확인)": "No resource groups collected (measured)",
+    "수집된 모니터링 리소스 없음 (실측 확인)": "No monitored resources collected (measured)",
+    "수집된 상태 전이 커버리지 없음 (실측 확인)": "No state transition coverage collected (measured)",
+    "해당 기간 기록된 에이전트 활동 없음 (실측 확인)": "No agent activity recorded in window (measured)",
+    "원칙 준수 데이터 미수집": "Principle compliance data not measured",
+    "등록된 데이터 보관 정책 없음 (실측 확인)": "No data retention policies registered (measured)",
+    "자산 상세 미수집": "Asset details not measured",
+    "의도·온톨로지 기반 관측": "Intent & Ontology-Grounded Observation",
+    "결정론 우선 (T0/T1) · 비혼합": "Deterministic-First (T0/T1) · Non-Mixed",
+    "안전 자율성 · 7대 안전장치 · 승인/실행 분리": "Safe Autonomy · 7 Safeguards · Approver/Executor Split",
+    "독립 효과 검증 · 변경 불가 감사 체인": "Independent Effect Verification · Immutable Audit Chain",
+    "미측정 0 대체 금지 · 읽기 전용 경계": "Zero-Substitution & Read-Only Boundary",
+    "변경 불가 운영 이력 보존": "Immutable operational audit log retention",
+    /* ===== Sample Report PDF Full Phrases ===== */
+    "주간 자율 운영 현황 보고서 (예시)": "Weekly Autonomous Operations Report (Sample)",
+    "시연용 예시 데이터 (미수집 1건 분리 표기)": "Sample Preview Data (1 uncollected item separated)",
+    "시연용 예시 · 3개 가상 구독 범위 기준": "Sample Preview · Across 3 simulated subscriptions",
+    "일부 항목 미수집 · 클라우드 청구서 데이터 연동 전": "Partially uncollected · Before cloud billing integration",
+    "규칙 기반 자동 처리율 99.1%를 유지하며 42건의 조치에 대해 결과 검증을 100% 통과했습니다.": "Maintained 99.1% deterministic rule-based handling and passed 100% independent effect verification across 42 actions.",
+    "담당자 승인 요청 1건(승인 요청 #8841 · 고위험 노드풀 증설)이 대기 중이며, 파괴적 변경 정책 위반·우회는 0건입니다.": "1 pending steward approval request (HIL #8841 · high-risk node pool scale-out), with 0 destructive policy violations or bypasses.",
+    "외부 청구서 데이터는 아직 연동 전이므로 비용 절감 수치를 0원으로 표시하지 않고 미수집 항목으로 분리했습니다.": "External billing data is not yet connected; cost savings are separated as uncollected rather than substituted with 0.",
+    "결과 검증 42 / 42 통과": "Effect verification 42 / 42 passed",
+    "원인 분석 확인 13건 · 판단 보류 1건": "13 RCA verified · 1 abstained",
+    "규칙 기반 처리 99.1% · 운영 이력 누락 0건": "99.1% rule-based · 0 ledger gaps",
+    "승인 대기 1건 (고위험)": "1 Pending Approval (High Risk)",
+    "prod-aks-02 노드풀 증설 승인 요청 #8841": "prod-aks-02 node pool scale-out approval request #8841",
+    "청구서 데이터 미수집": "Billing Data Uncollected",
+    "클라우드 청구서 연동 대기 (0 표시 금지)": "Awaiting cloud billing connection (never substitute 0)",
+    "prod-aks-02 노드풀 증설(3→5) 최종 승인 (요청 #8841)": "Final approval for prod-aks-02 node pool scale-out (3→5) (Request #8841)",
+    "고위험 변경 · 승인자와 실행자 분리 필수": "High-risk change · Approver and executor must remain separate",
+    "고위험 변경": "High-risk change",
+    "승인자와 실행자 분리 필수": "Approver and executor must remain separate",
+    "prod-core-kr 주문 워크로드": "prod-core-kr order workload",
+    "운영 승인자 (김운영)": "Operations Approver (Kim)",
+    "외부 청구서 데이터 연동 일정 확정": "Confirm external billing data integration schedule",
+    "비용 관리 지표 미수집 상태 해소": "Resolve uncollected cost governance metrics",
+    "전체 3개 구독 비용 가시성": "Cost visibility across all 3 subscriptions",
+    "비용 관리 지표 미수집 상태 해소 · 전체 3개 구독 비용 가시성": "Resolve uncollected cost governance metrics · Cost visibility across all 3 subscriptions",
+    "비용 가시성": "Cost visibility",
+    "담당자 미배정 (비용 담당)": "Unassigned (Cost Steward)",
+    "차주 정기 점검 전": "Before next weekly review",
+    "클라우드 청구서 데이터 집계": "Cloud Billing Data Aggregation",
+    "미수집 (연동 대기)": "Uncollected (Awaiting integration)",
+    "외부 청구서 데이터 미연동으로 0원으로 표시하지 않았습니다.": "Not shown as $0 because external billing data is not yet connected.",
+    "Azure 비용 내보내기 저장소 연동을 완료하세요.": "Complete Azure Cost Export storage integration.",
+    "Status: 외부 청구서 데이터 미연동으로 0원으로 표시하지 않았습니다.": "Status: Not shown as $0 because external billing data is not yet connected.",
+    "Action: Azure 비용 내보내기 저장소 연동을 완료하세요.": "Action: Complete Azure Cost Export storage integration.",
+    "86,641건 · 누락 0건": "86,641 records · 0 gaps",
+    "86,641 · 누락 0건": "86,641 · 0 gaps",
+    "42 / 42 통과": "42 / 42 passed",
+    "42 / 42건 통과": "42 / 42 passed",
+    "99.1% 규칙 처리": "99.1% rule-based",
+    "누락 0건": "0 gaps",
+    "checkout-api 503 급증 및 pg-orders-kr 커넥션 풀 포화": "checkout-api 503 surge and pg-orders-kr connection pool saturation",
+    "kv-prod-kr 만료 방화벽 예외 잔존 경보": "kv-prod-kr expired firewall exception residual alert",
+    "비동기 예외 경로 DB 커넥션 해제 누락": "Missing DB connection release on async exception path",
+    "AKS 노드풀 탄력 확장 정책": "AKS Node Pool Elastic Scaling Policy",
+    "노드풀 증설 (3→5)": "Node Pool Scale-Out (3→5)",
+    "NSG 인바운드 SSH 제한 기준": "NSG Inbound SSH Restriction Baseline",
+    "TCP 22 임시 허용 규칙 감지 (감시 전용)": "Detected temporary TCP 22 allow rule (Shadow-only)",
+    "PostgreSQL 서버": "PostgreSQL Server",
+    "AKS 클러스터": "AKS Cluster",
+    "연결 자산 148개 · 온톨로지 관계 312건 · 커버리지 42/42건 (100%)": "148 connected assets · 312 ontology links · 42/42 coverage (100%)",
+    "규칙 기반 자동 처리율 99.1% · 활성 에이전트 4개 계층 기록": "99.1% deterministic rule handling · 4 active agent tiers recorded",
+    "독립 효과 검증 42/42 통과 · 감사 원장 누락 0건": "42/42 independent effect verifications passed · 0 audit ledger gaps",
+    "외부 과금 원천 미수집 분리 표기 (0 대체 금지) · read_only=true": "External billing source separated as uncollected (no 0 substitution) · read_only=true",
+    "사전 정의 규칙 기준": "Predefined rule baseline",
+    "안전 기준 100% 유지": "100% safety baseline maintained",
+    "0원으로 표시하지 않음": "Never substituted with 0",
+    "최근 30일 누적 기준": "Rolling 30-day cumulative",
+    "분기 누적 기준": "Quarterly cumulative",
+    "연결 대기 중": "Awaiting connection",
+    "연결 대기": "Awaiting connection",
+    "미기록": "Not recorded",
+    "자동 실행": "Autonomous",
+    "운영 규칙 카탈로그 · 평가": "Operational Rules Catalog & Evaluation",
+    "정책·규칙 심의 (Forseti)": "Policy & Rules (Forseti)",
+    "운영 규칙 카탈로그": "Operational Rules Catalog",
+    "운영 규칙 카탈로그 미측정": "Operational rules catalog not measured"
   };
 
   var EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1449,8 +1727,26 @@
     [/^(.+): 정책 준수 검증 완료$/, function (_m, subj) { return subTr(subj) + ": Policy Compliance Verified"; }],
     [/^(.+): T0 OPA 정책 규칙 평가$/, function (_m, subj) { return subTr(subj) + ": T0 OPA Policy Rule Evaluation"; }],
     [/^(.+): 운영 제어 루프 관측 완료$/, function (_m, subj) { return subTr(subj) + ": Control-Loop Observation Completed"; }],
-    [/^(.+) T0 OPA 결정론 정책 규칙을 평가했습니다\. \((.+)\)$/, function (_m, pre, why) {
-      return "Evaluated T0 OPA deterministic policy rules (" + subTr(pre) + "). (" + subTr(why) + ")";
+    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.\s*\((.+)\)$/, function (_m, target, why) {
+      return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ". (" + subTr(why) + ")";
+    }],
+    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.\s*\((.+?)(?:…|\.{3})$/, function (_m, target, why) {
+      return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ". (" + subTr(why) + "…)";
+    }],
+    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.$/, function (_m, target) {
+      return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ".";
+    }],
+    [/^(.+) T0 OPA 결정론 정책 규칙을 평가했습니다\.(?:\s*\((.+?)(?:\)|…|\.{3}))?$/, function (_m, pre, why) {
+      return "Evaluated T0 OPA deterministic policy rules (" + subTr(pre) + ")." + (why ? (" (" + subTr(why) + ")") : "");
+    }],
+    [/^담당자 승인 대기 (\d[\d,]*)건\((?:침묵≠승인|승인 전 변경 미실행)\) · 승인 후 조치 (\d[\d,]*)건 · 자동 조치 (\d[\d,]*)건 · 실제 변경 실행 (\d[\d,]*)건$/, function (_m, a, b, c, d) {
+      return a + " pending steward approval (no mutation before approval) · " + b + " approved actions · " + c + " auto actions · " + d + " executed mutations";
+    }],
+    [/^승인 대기 (\d[\d,]*)건 \(([^·]+) · (?:침묵≠승인|승인 전 변경 미실행)\) · 승인자\/실행자 100% 분리$/, function (_m, n, id) {
+      return n + " pending approval (" + id.trim() + " · no mutation before approval) · 100% approver/executor separation";
+    }],
+    [/^직접 인과 경로 미확정으로 영향 반경 추측 보류 \(미측정\)$/, function () {
+      return "Blast radius withheld without a confirmed direct causal path (unmeasured)";
     }],
     [/^(.+): 과거 사례 대조 결과 (.+)$/, function (_m, subj, why) { return subTr(subj) + ": Historical Comparison — " + subTr(why); }],
     [/^(.+) 대상 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, function (_m, target, act) {
@@ -1876,6 +2172,51 @@
     [/^신뢰도 ([0-9.]+)$/, function (_m, n) { return "Confidence " + n; }],
     [/^일치 대화 ([0-9,]+)건$/, function (_m, n) { return n + " matching conversations"; }],
     [/^Sample 표본 \(색인 ([0-9,]+)턴\)$/, function (_m, n) { return "Sample (" + n + " indexed turns)"; }],
+    [/^시각 (.+) 관측$/, function (_m, ts) { return "Observed at " + subTr(ts); }],
+    [/^사건 추적 번호 (.+) 기준 운영 이력 조회$/, function (_m, cid) { return "Query operational ledger for correlation ID " + cid; }],
+    [/^사건 추적 번호\((.+)\) 기준 배포·설정 변경 감사 기록 확인$/, function (_m, cid) { return "Check deployment & config change audit records for correlation ID (" + cid + ")"; }],
+    [/^사건 추적 번호 (.+)$/, function (_m, cid) { return "Correlation ID " + cid; }],
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 감사 원장\(#(\d+)\)에 봉인되었습니다\. \(반복 (\d[\d,]*)건 · 감시 전용\)$/, function (_m, n, r) {
+      return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (" + r + " occurrences · Shadow-only).";
+    }],
+    [/^단일 정책 평가 기록\(#(\d+)\) · 선행 전이 Δt 미측정$/, function (_m, n) {
+      return "Single policy evaluation record (#" + n + ") · Preceding transition Δt unmeasured";
+    }],
+    [/^(?:규칙|Rule) (.+) 유형 매칭 · 개별 인스턴스 경로 미측정$/, function (_m, r) {
+      return "Matched rule type " + r + " · Per-instance topology path unmeasured";
+    }],
+    [/^audit_log #(\d+) \(rca\.hypothesis\) 불변 봉인 · 반복 (\d[\d,]*)건$/, function (_m, n, r) {
+      return "Sealed in audit_log #" + n + " (rca.hypothesis) · " + r + " occurrences";
+    }],
+    [/^반복 (\d[\d,]*)건 · 감시 전용$/, function (_m, r) { return r + " occurrences · Shadow"; }],
+    [/^정책 가설 · (\d[\d,]*)회$/, function (_m, r) { return "Policy Hypothesis · " + r + "x"; }],
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 감사 원장\(#(\d+)\)에 봉인되었습니다\. \(감시 전용\)$/, function (_m, n) {
+      return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (Shadow-only).";
+    }],
+    [/^(.+)에 동시 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다\.$/, function (_m, ts) {
+      return "State transition concurrently observed at " + subTr(ts) + ", excluded because no direct causal path to this policy hypothesis exists.";
+    }],
+    [/^(.+) 위반 원인 가설 도출$/, function (_m, r) { return subTr(r) + " Violation Hypothesis Derived"; }],
+    [/^(?:규칙|Rule) (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
+    [/^규칙 ([^\s]+)$/, function (_m, r) { return "Rule " + r; }],
+    [/^(.+) \(담당 관측: (.+)\)$/, function (_m, msg, act) { return subTr(msg) + " (Observed by: " + subTr(act) + ")"; }],
+    [/^(.+) \((관측 수집기 \(Heimdall\)|정책 심의 엔진 \(Forseti\)|원인 분석 엔진 \(Mimir\)|운영 이력 \(Saga\)|제어 루프 엔진 \(Odin\))\)$/, function (_m, msg, act) {
+      return subTr(msg) + " (" + subTr(act) + ")";
+    }],
+    [/^([A-Z]+-\d+) · (.+) \((보류|근거 확인|정책 가설)\)$/, function (_m, id, t, st) {
+      return id + " · " + subTr(t) + " (" + subTr(st) + ")";
+    }],
+    [/^RCA Postmortem\((.+)\)을 내보냈습니다\.$/, function (_m, f) { return "Exported RCA Postmortem (" + f + ")."; }],
+    [/^감사 #(\d+)$/, function (_m, n) { return "Audit #" + n; }],
+    [/^감사 원장 #(\d+) 시점 정책 평가에서 도출$/, function (_m, n) { return "Derived from policy evaluation at Ledger #" + n; }],
+    [/^규칙 (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
+    [/^audit_log #(\d+) \(rca\.hypothesis\) 불변 봉인$/, function (_m, n) { return "Sealed in audit_log #" + n + " (rca.hypothesis)"; }],
+    [/^무관한 동시 관측 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return "Excluded " + n + " unrelated concurrent transitions"; }],
+    [/^무관한 동시 상태 전이 (\d[\d,]*)건 분리$/, function (_m, n) { return "Excluded " + n + " unrelated concurrent transitions"; }],
+    [/^연관 전이 (\d[\d,]*)건 · 가설 (\d[\d,]*)건 대조$/, function (_m, a, b) { return "Cross-checked " + a + " transitions · " + b + " hypotheses"; }],
+    [/^(\d[\d,]*)개 리소스$/, function (_m, n) { return n + " resources"; }],
+    [/^(.+) 위반 원인 가설$/, function (_m, r) { return subTr(r) + " Violation Hypothesis"; }],
+    [/^감사 기록 #(\d+) 상세 보기$/, function (_m, n) { return "Inspect Audit Record #" + n; }],
     /* Offline / Not-measured dynamic reason notices */
     [/^현재 백엔드 또는 데이터베이스 응답을 확인할 수 없어 값을 0으로 대체하지 않고 미측정 상태로 유지합니다\.\s*\(([^)]+)\)$/, function (_m, r) {
       return "Unable to reach the backend or database; kept as not measured without substituting 0. (" + subTr(r) + ")";
@@ -1958,7 +2299,104 @@
     }],
     [/^운영 보고서 '(.+)'\((.+)\)의 핵심 리스크와 우선 조치 3가지를 요약해 줘\.$/, function (_m, t, meta) {
       return "Summarize the key risks and top 3 priority actions in operational report '" + subTr(t) + "' (" + subTr(meta) + ").";
-    }]
+    }],
+    /* ===== Report PDF Dynamic Parameterized Rules (Executive + Detailed · Live & Sample) ===== */
+    [/^(.+) 벡터 PDF 파일\((.+)\)을 다운로드했습니다\.$/, function (_m, lbl, f) {
+      return "Downloaded " + subTr(lbl) + " Vector PDF (" + f + ").";
+    }],
+    [/^(.+) PDF 파일\((.+)\)을 다운로드했습니다\.$/, function (_m, lbl, f) {
+      return "Downloaded " + subTr(lbl) + " PDF (" + f + ").";
+    }],
+    [/^표지\s*·\s*(.+)$/, function (_m, t) { return "Cover · " + subTr(t); }],
+    [/^실제 운영 데이터 \(읽기 전용 · (.+)\)$/, function (_m, sc) { return "Live operational data (Read-only · " + subTr(sc) + ")"; }],
+    [/^활성 (\d[\d,]*) \/ 전체 (\d[\d,]*)개 \(필수 잠금 (\d[\d,]*)개\) · 평가 (\d[\d,]*)건 · 준수 (\d[\d,]*)건 · 보류 (\d[\d,]*)건$/, function (_m, a, b, c, d, e, f) {
+      return "Active " + a + " / " + b + " rules (" + c + " mandatory locked) · " + d + " eval · " + e + " compliant · " + f + " abstained";
+    }],
+    [/^수집 완료 · 활성 (\d[\d,]*) \/ (\d[\d,]*)개$/, function (_m, a, b) {
+      return "Collected · Active " + a + " / " + b + " rules";
+    }],
+    [/^실제 운영 기준\s*·\s*LIVE\s*·\s*(.+)$/, function (_m, id) { return "Live Operations · LIVE · " + id; }],
+    [/^시연용 예시\s*·\s*SAMPLE\s*·\s*(.+)$/, function (_m, id) { return "Sample Preview · SAMPLE · " + id; }],
+    [/^(.+?)\s*·\s*기준\s+(.+)$/, function (_m, w, ts) { return subTr(w) + " · As of " + subTr(ts); }],
+    [/^(.+?)\s*·\s*예시$/, function (_m, w) { return subTr(w) + " · Sample"; }],
+    [/^(\d[\d,]*)개 구독\s*·\s*(?:예시|Sample)$/, function (_m, n) { return n + " subscriptions · Sample"; }],
+    [/^(\d[\d,]*)개 구독$/, function (_m, n) { return n + " subscriptions"; }],
+    [/^기준 시각\s+(.+)$/, function (_m, ts) { return "As of " + subTr(ts); }],
+    [/^진행 중 장애 (\d[\d,]*)건\(전체 (\d[\d,]*)건\), 담당자 승인 대기 (\d[\d,]*)건, 코드 보안 중요·높음 (\d[\d,]*)건\(전체 (\d[\d,]*)건\)이 식별되어 담당자 검토 및 승인이 필요합니다\.$/, function (_m, a, b, c, d, e) {
+      return "Detected " + a + " active incident(s) (of " + b + " total), " + c + " pending human approvals, and " + d + " critical/high code security findings (of " + e + " total) requiring operator review and approval.";
+    }],
+    [/^(\d[\d,]*)개 연결 자산\(연결 관계 (\d[\d,]*)건\)을 모니터링 중이며, 최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 감시 전용 비중은 ([0-9.]+%)입니다\.\s*\((.+)\)$/, function (_m, a, b, win, d, pct, tail) {
+      return "Monitoring " + a + " connected assets (" + b + " ontology links); across " + d + " operational records in the last " + subTr(win) + ", shadow-only mode accounts for " + pct + ". (" + subTr(tail) + ")";
+    }],
+    [/^최근 (\d[\d,]*)건 부분 검사\s*·\s*결손 (\d[\d,]*)건$/, function (_m, a, b) {
+      return "Partial check of last " + a + " · " + b + " gaps";
+    }],
+    [/^전체 (\d[\d,]*)건 검사\s*·\s*결손 (\d[\d,]*)건$/, function (_m, a, b) {
+      return "Full check of " + a + " · " + b + " gaps";
+    }],
+    [/^외부 과금·청구서 데이터는 연동 전이며, 모니터링 점검 완료는 (\d[\d,]*) \/ (\d[\d,]*)건, 웹 수집 자료는 (\d[\d,]*)건입니다\.$/, function (_m, a, b, c) {
+      return "External billing data is not yet connected; monitoring coverage is " + a + " / " + b + " completed, and browser evidence artifacts total " + c + ".";
+    }],
+    [/^(감시 전용|모니터링 전용|승인 후 실행|승인 후 조치|자동 조치|자동 실행)\s+([0-9.]+%)\s*\(([^)]+)\)$/, function (_m, mode, pct, cnt) {
+      return subTr(mode) + " " + pct + " (" + subTr(cnt) + ")";
+    }],
+    [/^담당자 승인 대기열에 (\d[\d,]*)건 대기 중\s*·\s*(\d[\d,]*)\s*(?:target|대상.*)$/, function (_m, a, b) {
+      return a + " pending in approval queue · " + b + " target" + (b === "1" ? "" : "s");
+    }],
+    [/^기한 초과 \(\+(\d[\d,]*)일\)$/, function (_m, n) { return "Overdue (+" + n + "d)"; }],
+    [/^상위 (\d[\d,]*)개 그룹이 전체 (\d[\d,]*)개 자산 중 (\d[\d,]*)개\(([0-9.]+%)\) 차지(?:\s*·\s*기타 (\d[\d,]*)개)?$/, function (_m, g, t, s, p, o) {
+      return "Top " + g + " groups hold " + s + " (" + p + ") of " + t + " total assets" + (o ? (" · Others " + o) : "");
+    }],
+    [/^(.+?)\s*·\s*기타 (\d[\d,]*)개$/, function (_m, head, n) { return subTr(head) + " · Others " + n; }],
+    [/^(?:출처|Source):\s*FDAI 온톨로지 인벤토리 \((.+)\)$/, function (_m, ts) { return "Source: FDAI Ontology Inventory (" + subTr(ts) + ")"; }],
+    [/^(?:출처|Source):\s*FDAI 보안·승인·장애 투영 \((.+)\)$/, function (_m, ts) { return "Source: FDAI Security, Approval & Incident Projections (" + subTr(ts) + ")"; }],
+    [/^(?:출처|Source):\s*FDAI 변경 불가 운영 이력 \(기준:\s*(.+)\)$/, function (_m, ts) { return "Source: FDAI Immutable Operational Ledger (As of " + subTr(ts) + ")"; }],
+    [/^가장 높은 비중은 '([^']+)' \((\d[\d,]*)건\)이며, 1~2건 소수 항목도 진행 중 장애 여부를 우선 확인해야 합니다\.$/, function (_m, lbl, n) {
+      return "Largest category is '" + subTr(lbl) + "' (" + n + "); even 1–2 low-count items should be checked first for active incidents.";
+    }],
+    [/^(취약한 의존성 패키지|보안 설정 오류|민감 정보 노출)\s*\(([^·]+)\s*·\s*기한\s*(\d+)일\)$/, function (_m, cls, prio, d) {
+      return subTr(cls) + " (" + prio.trim() + " · due in " + d + "d)";
+    }],
+    [/^선택 범위 (\d[\d,]*)개 \/ 전체 (\d[\d,]*)개$/, function (_m, a, b) { return "Scoped " + a + " / Total " + b; }],
+    [/^활성 스냅샷 상태:\s*([^\s·]+)\s*·\s*자산 (\d[\d,]*)개\s*·\s*온톨로지 관계 (\d[\d,]*)건\s*·\s*수집 완료\s*(.+)$/, function (_m, st, a, b, ts) {
+      return "Active snapshot: " + st + " · " + a + " assets · " + b + " ontology links · Completed " + subTr(ts);
+    }],
+    [/^(\d[\d,]*)개 유형$/, function (_m, n) { return n + " types"; }],
+    [/^(\d[\d,]*)개 그룹$/, function (_m, n) { return n + " groups"; }],
+    [/^(\d[\d,]*)개 주체 활성$/, function (_m, n) { return n + " active actors"; }],
+    [/^(\d[\d,]*)개 원칙$/, function (_m, n) { return n + " principles"; }],
+    [/^최근 (\d+)일 실측 기준$/, function (_m, n) { return "Last " + n + "d live measured"; }],
+    [/^(\d[\d,]*) \/ (\d[\d,]*)건 완료$/, function (_m, a, b) { return a + " / " + b + " completed"; }],
+    [/^(\d[\d,]*)개 \(([0-9.]+%)\)$/, function (_m, a, p) { return a + " (" + p + ")"; }],
+    [/^(\d[\d,]*)건 \(([0-9.]+%)\)$/, function (_m, a, p) { return a + " (" + p + ")"; }],
+    [/^(\d[\d,]*)건\s*·\s*누락 (\d[\d,]*)건$/, function (_m, a, b) { return a + " records · " + b + " gaps"; }],
+    [/^(\d[\d,]*)\s*·\s*누락 (\d[\d,]*)건$/, function (_m, a, b) { return a + " · " + b + " gaps"; }],
+    [/^연결 자산 (\d[\d,]*)개\(전체 (\d[\d,]*)개\) · 온톨로지 관계 (\d[\d,]*)건 · 상태 전이 커버리지 (\d[\d,]*) \/ (\d[\d,]*)건 \(([0-9.]+%)\)$/, function (_m, a, b, c, d, e, p) {
+      return "Connected assets " + a + " (of " + b + " total) · " + c + " ontology links · State transition coverage " + d + " / " + e + " (" + p + ")";
+    }],
+    [/^최근 ([0-9]+[dhwmy]|[^\s]+) 운영 이력 (\d[\d,]*)건 중 감시 전용 ([0-9.]+%) · 활성 에이전트 (\d[\d,]*)개 계층 기록$/, function (_m, win, a, p, b) {
+      return "Shadow-only " + p + " across " + a + " ledger records in last " + subTr(win) + " · " + b + " active agent tiers recorded";
+    }],
+    [/^누적 변경 불가 원장 (\d[\d,]*)건 · (.+) · 데이터 보관 정책 (\d[\d,]*)건 적용$/, function (_m, a, mid, b) {
+      return "Cumulative immutable ledger " + a + " · " + subTr(mid) + " · " + b + " retention policies active";
+    }],
+    [/^미수집 원천\(외부 과금 등\)은 0으로 대체하지 않고 분리 표기 · 보고서 API 실행 권한 없음\(read_only=true\) · 활성 탐지 (\d[\d,]*)건$/, function (_m, a) {
+      return "Uncollected sources (external billing, etc.) separated without 0 substitution · read_only=true · " + a + " active findings";
+    }],
+    [/^발행:\s*(.+?)\s*·\s*내보내기:\s*(.+?)\s*·\s*읽기 전용\s*·\s*내부 운영 검토용$/, function (_m, t, e) {
+      return "Published: " + subTr(t) + "   ·   Exported: " + subTr(e) + "   ·   Read-only · Internal Operations Review";
+    }],
+    [/^(.+?)\s*\((상세|요약)\)\s*·\s*(?:읽기 전용|Read-only)\s*·\s*내부 운영 검토용$/, function (_m, t, v) {
+      return subTr(t) + " (" + (v === "상세" ? "Detailed" : "Summary") + ")   ·   Read-only · Internal Operations Review";
+    }],
+    [/^(.+?)\s*·\s*Read-only\s*·\s*내부 운영 검토용$/, function (_m, t) {
+      return subTr(t) + "   ·   Read-only · Internal Operations Review";
+    }],
+    [/^현황\s+(.+)$/, function (_m, r) { return "Status: " + subTr(r); }],
+    [/^권고\s+(.+)$/, function (_m, r) { return "Action: " + subTr(r); }],
+    [/^기대 효과\s+(.+)$/, function (_m, r) { return "Expected Outcome: " + subTr(r); }],
+    [/^Status:\s*(.+)$/, function (_m, r) { return "Status: " + subTr(r); }],
+    [/^Action:\s*(.+)$/, function (_m, r) { return "Action: " + subTr(r); }]
   ];
 
   if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {

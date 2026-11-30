@@ -1,8 +1,8 @@
 ---
 title: 모델 기능 수명 주기
 translation_of: model-capability-lifecycle.md
-translation_source_sha: 2f9ddb8e79018ecb7e0732caf1d475981c764dde
-translation_revised: 2026-10-04
+translation_source_sha: 2c6b1a081e542502bc342e6f678439a315cb42cc
+translation_revised: 2026-11-30
 ---
 # 모델 기능 수명 주기
 
@@ -225,7 +225,7 @@ Core 애플리케이션 상태 검사를 건너뜁니다.
 대체 경로 하고 모든 T2 케이스가 HIL로 라우팅되며, reasoning 계층이 사실상 꺼졌다는
 신호가 배포 시점에 없다.
 
-[`assess_provisioning`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/provisioning_assessment.py)
+[`assess_provisioning`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
 이 그 공백을 닫는다. 권위 `llm-registry.yaml`(의도)과 `resolved-models.json`(실제)
 을 비교해 결정론적 `ProvisioningReport`를 반환한다:
 
@@ -295,9 +295,9 @@ return quorum_result(cand_a, cand_b)
 ### 에스컬레이션 단계 구조 정책
 
 위의 `if not agree(...): escalated = ...` 스텝은 하드코딩된 분기가 아니라
-**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](../../../services/core-control-plane/src/fdai/core/quality_gate/escalation_ladder.py)
+**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
 (`decide_escalation`)에 순수·결정론 함수로 구현되며, 형제
-[`debate_router`](../../../services/core-control-plane/src/fdai/core/quality_gate/debate_router.py)를 그대로
+[`debate_router`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs)를 그대로
 미러링한다: 고정된 `EscalationLadderConfig` + "더 강한 모델로 올라갈까,
 멈추고 HIL로 라우팅할까?"에 답하는 stateless 함수. 정책을 먼저 단독으로 -
 라이브 배선 전에 테스트·감사 가능하게 - 출하하는 것은 debate-router

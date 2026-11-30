@@ -12,7 +12,7 @@ advance the Process it displays.
 - Routes, regions, and column spans are presentation metadata only. A view has no mutation,
   approval, judgment, or execution authority.
 
-The loader in [`catalog.py`](../../services/core-control-plane/src/fdai/core/views/catalog.py)
+The loader in [`catalog.py`](../../crates/core/fdai-domain-core/src/migrated/views/catalog.rs)
 validates schema, duplicate ids, workflow references, report references, and layout bounds.
 WorkflowApp discovery manifests under [`../operator-console/`](../operator-console/) reference
 these view ids.

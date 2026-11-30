@@ -19,7 +19,7 @@ implements every MSCP level or satisfies full MSCP conformance.
 ## Design at a glance
 
 The profile supplies deterministic, I/O-free policy primitives under
-`services/core-control-plane/src/fdai/core/mscp_profile/`. Callers provide already collected observations, limits, and
+`crates/core/fdai-domain-core/src/mscp_profile/`. Callers provide already collected observations, limits, and
 component digests. Pure policy returns typed verification or hold decisions without calling a
 provider, changing a resource, promoting a capability, or editing a rule. Separate state-store
 recorders persist shadow evidence and audit it without receiving execution authority.
@@ -202,7 +202,7 @@ profile. In particular:
 
 ## Verification
 
-Focused tests under `services/core-control-plane/tests/core/mscp_profile/` cover:
+Focused tests under `services_rs/core-control-plane/tests/core/mscp_profile/` cover:
 
 - level-neutral profile identity and the mandatory non-conformance declaration;
 - stable, source-pinned audit provenance;

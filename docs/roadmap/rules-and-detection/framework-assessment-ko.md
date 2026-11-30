@@ -1,8 +1,8 @@
 ---
 title: WAF 및 CAF 근거 기반 평가
 translation_of: framework-assessment.md
-translation_source_sha: a6a7ce4fb9d93d59a8daa90d21bbcbf2e5bb1afd
-translation_revised: 2026-11-01
+translation_source_sha: 9363eee5d06c2bf482c306cca87e6b758ae783a9
+translation_revised: 2026-11-30
 ---
 # WAF 및 CAF 근거 기반 평가
 
@@ -179,7 +179,7 @@ v1 안내를 물려받지 않습니다. 상세 버전은 안내 digest와 실행
 표시하는 데 사용한 권위 있는 Rule 변환 결과를 함께 반영합니다.
 
 안내를 수정할 때는 패키지에 포함된 JSON이 아니라
-[`framework_guidance_build.py`](../../../scripts/catalog/framework_guidance_build.py) 옆의
+[`framework_guidance_build.py`](../../../_archive/python/scripts/catalog/framework_guidance_build.py) 옆의
 컨트롤별 원본 모듈을 편집합니다. 검토된 평가를 변경한 뒤에는 평가 카탈로그를 먼저 다시
 생성하고 `uv run python scripts/catalog/framework_guidance_build.py`를 실행합니다. 같은 명령에
 `--check`를 붙이면 정확한 항목 수, 원본 핀, 생성 파일의 일치 여부를 검증할 수 있습니다.

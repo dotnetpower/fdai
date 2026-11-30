@@ -1,7 +1,7 @@
 ---
 translation_of: ontology-reasoning-compiler.md
-translation_source_sha: 1ba610d6b8a204d9a969c31f1fbce1745fd58d73
-translation_revised: 2026-10-28
+translation_source_sha: 133510af690d1e466f66e8522cbc0c96d6359145
+translation_revised: 2026-11-30
 ---
 # 온톨로지 추론 컴파일러
 
@@ -41,8 +41,8 @@ translation_revised: 2026-10-28
 
 ## 검증된 기준선
 
-검토에서는 [`semantic_planning.py`](../../../services/core-control-plane/src/fdai/core/conversation/semantic_planning.py)의
-`SemanticPlanningService.plan`부터 [`semantic_turn_processor.py`](../../../services/core-control-plane/src/fdai_core_service/semantic_turn_processor.py)의
+검토에서는 [`semantic_planning.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/semantic_planning.rs)의
+`SemanticPlanningService.plan`부터 [`semantic_turn_processor.py`](../../../services_rs/core-control-plane/src/migrated/fdai_core_service/semantic_turn_processor.rs)의
 렌더링까지 한 턴을 추적했습니다.
 
 | 단계 | 현재 추론이 일어나는 곳 | 미비점 |
@@ -414,7 +414,7 @@ principal, 목적, `QueryManifest.manifest_digest`, 시간대가 있는 만료 �
   인과 조건을 충족하고 이름이 붙은 대안을 유지해야 합니다. 그렇지 않으면 목표는 시간 거리로만
   제한되고 원인을 주장할 수 없습니다.
 
-각 목표는 [`epistemic_coverage.py`](../../../services/core-control-plane/src/fdai/core/conversation/epistemic_coverage.py)의
+각 목표는 [`epistemic_coverage.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/epistemic_coverage.rs)의
 `EpistemicStatus` 어휘로 런타임 상태를 받습니다. `VERIFIED_EMPTY`에는 닫힌 모집단 증명, 즉 완전한
 원본, 잘림 없음, 컴파일된 LinkType에 대한 완전한 관계 커버리지가 필요합니다. 그 밖의 빈 결과는
 `UNKNOWN_INCOMPLETE`이며 검증된 범위 안에 일치 항목이 없다고만 말합니다. 워크로드 매핑이 없으면

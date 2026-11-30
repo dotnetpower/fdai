@@ -3,6 +3,8 @@ title: Onboard the System Knowledge Teams Bot
 ---
 # Onboard the System Knowledge Teams Bot
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Use this runbook to prepare and deploy the independent FDAI System Knowledge Service in one
 approved standard Teams channel. You can use a Bot Framework application or a team-scoped Teams
 Outgoing Webhook named `FDAI-bot`. The Outgoing Webhook path needs no Entra application

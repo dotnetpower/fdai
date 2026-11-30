@@ -1,3 +1,4 @@
+pub mod higher_order_monitor;
 pub mod aks_outbound_connector;
 pub mod change_management;
 pub mod azure_iam_groups;

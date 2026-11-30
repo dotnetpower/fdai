@@ -33,7 +33,7 @@ one manifest, ontology release, asset inventory, and stable identifier set.
 
 | Area | Evidence today | Delivery gap |
 |------|----------------|--------------|
-| FinOps package | `extensions/cost-governance/`; package build, resource, image, lifecycle tests, and issue #902 live dev receipts | Base-only profiles omit package assets, while fresh independent plans proved retained N-1 rollback and exact casefold restore. The qualifying campaign and reviews remain W7 work. |
+| FinOps package | `extensions_rs/cost-governance/`; package build, resource, image, lifecycle tests, and issue #902 live dev receipts | Base-only profiles omit package assets, while fresh independent plans proved retained N-1 rollback and exact casefold restore. The qualifying campaign and reviews remain W7 work. |
 | Cost advice | Injected Njord advisory provider, activation-gated collection, separate signed effect estimates, and restored collector execution `caj-fdai-dev-cost-collect-kbom2sn` | One live-authoritative complete collection is retained. It is not the 30-day and 100-sample settled cohort. |
 | Ontology | Exact semantic profile, additive declarations, F1-F8 positive and negative fixtures, and complete Identifiable interface coverage | The profile pins the active ontology release; live evidence still must bind the same release. |
 | Agent runtime | Fixed pantheon, owned topics, all-responsibility replay, recovery, settlement, and learning tests | Source and synthetic evidence do not prove operational autonomy. |
@@ -101,12 +101,12 @@ Exit gate:
 
 ## W2 - Independent package foundation
 
-Create `extensions/cost-governance/` as the `fdai-cost-governance` distribution with namespace
+Create `extensions_rs/cost-governance/` as the `fdai-cost-governance` distribution with namespace
 `fdai_cost_governance`. Move no runtime behavior until build and resource parity are proven.
 
 Deliverables:
 
-- `pyproject.toml`, package version, typed public facade, `py.typed`, README, and focused tests;
+- `Cargo.toml`, package version, typed public facade, `py.typed`, README, and focused tests;
 - package-resource manifest and loaders for query profiles and package-owned catalog assets;
 - immutable `VerticalPackageManifest` and `VerticalPackageBundle` contracts in Core;
 - disabled-first trust, digest, host, ontology, provider, duplicate-id, and cross-reference checks;

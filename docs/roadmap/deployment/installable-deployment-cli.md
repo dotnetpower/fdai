@@ -137,7 +137,7 @@ grant approval or apply any resources.
 Source and kit Foundation inputs use distinct types and saved-plan schemas. A retained source plan must match the current snapshot and source-input digests.
 Source execution copies verified infrastructure into a private state-preserving directory, uses `terraform` on `PATH` only when it matches the pinned binary digest or otherwise downloads the pinned release and verifies both committed digests, and acquires only lockfile-selected providers for a local mirror.
 Before each source effect, the Foundation, runner-enrollment, and state-handoff steps check only that the clean checkout is the exact deployed commit. They never query a CI result or require the GitHub CLI, Azure Developer CLI, or a workstation Terraform. Runner enrollment reads that mode from the saved review that the Foundation apply receipt binds.
-Source application continuation transfers one digest-bound runtime support archive beside the snapshot: hashed requirements exported from the committed `uv.lock` and the snapshot's workspace wheels built on the workstation. The managed host verifies its digest, installs both by hash without building anything, and downloads the kit's pinned `kubectl` and `kubelogin` with digest checks. Every Terraform root, migration, and workspace package build runs from a private working copy of the verified snapshot tree, so generated backend, lock, and bytecode files never change the snapshot that later stages verify, and every initialization recreates a missing backend file.
+Source application continuation transfers one digest-bound runtime support archive beside the snapshot: hashed requirements exported from the committed `Cargo.lock` and the snapshot's workspace wheels built on the workstation. The managed host verifies its digest, installs both by hash without building anything, and downloads the kit's pinned `kubectl` and `kubelogin` with digest checks. Every Terraform root, migration, and workspace package build runs from a private working copy of the verified snapshot tree, so generated backend, lock, and bytecode files never change the snapshot that later stages verify, and every initialization recreates a missing backend file.
 The immutable snapshot does not receive Terraform state or generated data. Existing exact-plan approval, pre-effect claim, verification-only recovery, and independent readback remain authoritative.
 Private state transfer includes the Foundation root, sibling bootstrap/shared modules, and the exact five `genesis-runner-image` support files referenced by Terraform.
 For a retained claim created before that archive closure, recovery preserves the original claim and backend migration while restoring the exact support bytes from the reviewed recovery configuration.
@@ -751,7 +751,7 @@ reject a package that holds a literal secret value instead of a Key Vault refere
 No packager calls them yet, and they grant no deployment or apply authority.
 
 The CLI also carries the pure Lifecycle Plan checks that the Hub and the
-[lifecycle agent](../../../lifecycle/agent/README.md) share. `canonical_plan_payload` produces the
+[lifecycle agent](../../../lifecycle_rs/agent/src/) share. `canonical_plan_payload` produces the
 exact bytes that the Hub key signs, and `decode_canonical_plan_payload` parses those bytes back into a
 Plan. The decoder rejects unknown, missing, or mistyped fields and an expiry without a time zone. It
 doesn't verify the signature, so an agent trusts a decoded Plan only after `evaluate_plan_admission`

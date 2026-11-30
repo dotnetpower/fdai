@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: cbcbb32dba57aca7510cb59e70819a0caa37fcf7
-translation_revised: 2026-11-01
+translation_source_sha: 7aad9ee06b113952f69fe786200c0f60a7ec6374
+translation_revised: 2026-11-30
 ---
 
 # Operator Console - 데이터 and Wire Contracts
@@ -337,7 +337,7 @@ trajectory를 전용 renderer에 위임하며, 프롬프트가 `DEFAULT_SECURITY
 ### 13.7 Python VM 작업 workbench
 
 작업 흐름 빌더 는
-Operator [워크플로 경로 계열](../../../services/operator-service/src/fdai_operator_service/families/workflow/manifest.py) 의 여섯
+Operator [워크플로 경로 계열](../../../services_rs/operator-service/src/migrated/families/workflow/manifest.rs) 의 여섯
 변경 경로 와 읽기 전용 `GET /python-tasks/capabilities` 경로 를 사용하는
 multi-file Python 작업 workbench 를 포함합니다.
 Operator 는 출처 파일 을 편집하고 entrypoint 를 선택하며 모듈 및 호스트
@@ -350,7 +350,7 @@ shadow 계획 을 수행할 수 있습니다.
 컨트롤 처럼 표시되지 않습니다.
 
 Operator 조립 구성은
-[`python_task_capability.py`](../../../services/operator-service/src/fdai_operator_service/python_task_capability.py)에서
+[`python_task_capability.py`](../../../services_rs/operator-service/src/migrated/python_task_capability.rs)에서
 이 응답을 소유합니다. 정적 검증기와 VM 작업 실행기가 연결된 경우에만 workbench를 사용할 수
 있습니다. 그렇지 않으면 경로는 `available: false`, 모든 작업의 비활성화 상태, 그리고 누락된 담당
 구성 요소를 나타내는 `unavailable_reasons`(`python_task_validator_not_bound` 또는

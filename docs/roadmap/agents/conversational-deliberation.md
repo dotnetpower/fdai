@@ -171,7 +171,7 @@ full-charter digest, tool ids, owner attribution, evidence refs, and the compose
 A role directive is only as good as the evidence behind it. A directive that names a mechanic the
 agent never exposes cannot be satisfied through the allowed tools, so it collides with the
 grounding layer and the answer degrades to a plausible-sounding abstention. Every charter is held
-to four rules, each pinned by `services/core-control-plane/tests/agents/test_charter_robustness.py`:
+to four rules, each pinned by `services_rs/core-control-plane/tests/agents/test_charter_robustness.py`:
 
 | Rule | What it prevents |
 |------|------------------|
@@ -617,17 +617,17 @@ terminal text is assembled from deterministic agent projections, its generation 
 model identity for diagnosis without attributing the deterministic fallback answer to that model.
 ## Verification
 
-`services/core-control-plane/tests/agents/test_prompt_deliberation.py` applies 33 criteria to every agent, for 495 baseline
+`services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py` applies 33 criteria to every agent, for 495 baseline
 judgments. It also verifies T1-required routing, two bounded phases, optional T2 synthesis,
 presentation-only authority, exact role contracts, budget denial, and action-intent refusal.
 It also rejects cross-field T2 requests whose primary owner, distinct claim owners, or participant
 prompt ordering disagree.
 
-`services/core-control-plane/tests/agents/test_prompt_contract_audit.py` applies the 40 structural critiques to all 15 agents,
+`services_rs/core-control-plane/tests/agents/test_prompt_contract_audit.py` applies the 40 structural critiques to all 15 agents,
 for 600 all-agent judgments, then separately verifies global single-writer/tool ownership, strict
 roster handling, mandatory role directives, and the complete unique baseline manifest.
 
-`services/core-control-plane/tests/agents/test_conversation_prompt_composition.py` re-applies the 33 criteria to 1,152 situation
+`services_rs/core-control-plane/tests/agents/test_conversation_prompt_composition.py` re-applies the 33 criteria to 1,152 situation
 permutations for each of 15 agents, for 570,240 deterministic judgments. It pins that the baseline
 is always a prefix and that forged turn context can never place its own text in a prompt.
 
@@ -635,10 +635,10 @@ The implementation-ledger adoption used this focused check:
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/agents/test_prompt_deliberation.py::test_each_agent_prompt_passes_every_check_across_twelve_rounds \
-  services/core-control-plane/tests/agents/test_prompt_deliberation.py::test_t1_deliberation_collects_position_and_peer_critique \
-  services/core-control-plane/tests/agents/test_conversation_prompt_composition.py::test_every_situation_only_adds_to_the_baseline \
-  services/core-control-plane/tests/agents/test_prompt_contract_audit.py::test_at_least_twenty_five_independent_critiques_cover_every_prompt \
+  services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py::test_each_agent_prompt_passes_every_check_across_twelve_rounds \
+  services_rs/core-control-plane/tests/agents/test_prompt_deliberation.py::test_t1_deliberation_collects_position_and_peer_critique \
+  services_rs/core-control-plane/tests/agents/test_conversation_prompt_composition.py::test_every_situation_only_adds_to_the_baseline \
+  services_rs/core-control-plane/tests/agents/test_prompt_contract_audit.py::test_at_least_twenty_five_independent_critiques_cover_every_prompt \
   tests/integration/test_composition_llm.py::test_a_conversational_synthesizer_without_metering_is_a_wiring_error \
   tests/integration/test_composition_llm.py::test_a_fully_metered_conversational_synthesizer_binds
 ```

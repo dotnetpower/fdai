@@ -329,7 +329,7 @@ source manifest ─► fetch ─► verify ─► parse ─► map to schema ─
 
 Authored Rego lives in the **top-level** `policies/` (consumed by T0 and the verifier) and is
 referenced by `check_logic.reference`; source manifests live under `rule-catalog/sources/`, runtime
-loaders/schemas under `services/core-control-plane/src/fdai/rule_catalog/schema/` and `services/core-control-plane/src/fdai/shared/contracts/`, and normalized output under `rule-catalog/catalog/`. This aligns
+loaders/schemas under `services_rs/core-control-plane/src/rule_catalog/schema/` and `crates/contracts/fdai-contracts/src/`, and normalized output under `rule-catalog/catalog/`. This aligns
 with [project-structure.md](../architecture/project-structure.md).
 
 ## YAML Normalization
@@ -354,8 +354,8 @@ contradictory:
 
 - `source` equals a registered manifest `source_id` (the phase-1 `source` enum).
 - The normalized `Rule` requires `schema_version` and has no `kind` discriminator. Its strict
-  schema is `services/core-control-plane/src/fdai/shared/contracts/rule/schema.json`. `BestPractice` uses the
-  `best-practice` discriminator and the strict schema under `services/core-control-plane/src/fdai/rule_catalog/schema/`.
+  schema is `crates/contracts/fdai-contracts/src/rule/schema.json`. `BestPractice` uses the
+  `best-practice` discriminator and the strict schema under `services_rs/core-control-plane/src/rule_catalog/schema/`.
   Config-baseline and measurement-baseline use the `config-baseline` and `measurement-baseline`
   discriminators and their own strict schemas in the same directory.
 - Enums: `severity` ∈ `critical | high | medium | low` (matching phase-1 precedence),
@@ -449,7 +449,7 @@ provenance:
 
 > `remediates` is validated at load time against
 > [`rule-catalog/action-types/`](../../../rule-catalog/action-types) by
-> [`rule_catalog.schema.rule`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule.py) - an
+> [`rule_catalog.schema.rule`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs) - an
 > unknown ActionType id fails the load, so a rule can never quote a mutation category
 > that has no `rollback_contract` / `promotion_gate` declared. Optional `alternatives`
 > follows the same rule; the shipped
@@ -517,7 +517,7 @@ provenance:
   mapped_by: catalog-team
 ```
 
-The shipped, reviewed example is [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml), composed from four Rule ids already in `rule-catalog/catalog/`. `controls` names Rule ids, not inline check logic, so this artifact is **not** the runtime resource-attribute drift snapshot (`FrozenConfigurationBaseline`, see [Storage Layout](#storage-layout)). Its deterministic T0 consumer is [`evaluate_configuration_baseline_control_set`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/baseline_catalog.py), which resolves every `controls` entry against the loaded Rule catalog; the `baseline_deep` step in [`validate-catalog-full.py`](../../../scripts/catalog/validate-catalog-full.py) runs it over every shipped baseline.
+The shipped, reviewed example is [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml), composed from four Rule ids already in `rule-catalog/catalog/`. `controls` names Rule ids, not inline check logic, so this artifact is **not** the runtime resource-attribute drift snapshot (`FrozenConfigurationBaseline`, see [Storage Layout](#storage-layout)). Its deterministic T0 consumer is [`evaluate_configuration_baseline_control_set`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs), which resolves every `controls` entry against the loaded Rule catalog; the `baseline_deep` step in [`validate-catalog-full.py`](../../../_archive/python/scripts/catalog/validate-catalog-full.py) runs it over every shipped baseline.
 
 ### Measurement Baseline (performance reference - separate store)
 
@@ -561,25 +561,25 @@ fdai/
     ├── catalog/           # normalized, version-pinned YAML output (catalog-as-code)
     └── exemptions/        # time-boxed, audited exemption artifacts
 
-  services/core-control-plane/src/fdai/rule_catalog/
+  services_rs/core-control-plane/src/rule_catalog/
   ├── schema/                # source-manifest and catalog runtime loaders/schemas
   └── pipeline/              # watch → collect → parse → shadow-eval → promote/rollback
 ```
 
 Authored Rego is **not** nested under `rule-catalog/`; it lives in the top-level `policies/`
 consumed by T0 and the verifier, exactly as in
-[project-structure.md](../architecture/project-structure.md). `services/core-control-plane/src/fdai/rule_catalog/pipeline/` is the continuous updater.
+[project-structure.md](../architecture/project-structure.md). `services_rs/core-control-plane/src/rule_catalog/pipeline/` is the continuous updater.
 
-A verified watcher run also durably mirrors each source's snapshot tree to a private, content-addressed Blob store when configured ([`snapshot_mirror.py`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/snapshot_mirror.py), [`delivery/azure/rule_catalog_snapshot_store.py`](../../../services/core-control-plane/src/fdai/delivery/azure/rule_catalog_snapshot_store.py)), and, when a GitHub token is configured, opens one **review-only, draft** pull request per source describing that mirrored evidence - never `rule-catalog/catalog` or `rule-catalog/baselines` content - ([`rule_catalog/pipeline/review.py`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/review.py), [`delivery/gitops_pr/collection_review.py`](../../../services/core-control-plane/src/fdai/delivery/gitops_pr/collection_review.py)), reusing the existing `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps seam. Landing new catalog content still requires a separate, human-reviewed catalog-as-code change.
+A verified watcher run also durably mirrors each source's snapshot tree to a private, content-addressed Blob store when configured ([`snapshot_mirror.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/snapshot_mirror.rs), [`delivery/azure/rule_catalog_snapshot_store.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/rule_catalog_snapshot_store.rs)), and, when a GitHub token is configured, opens one **review-only, draft** pull request per source describing that mirrored evidence - never `rule-catalog/catalog` or `rule-catalog/baselines` content - ([`rule_catalog/pipeline/review.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/review.rs), [`delivery/gitops_pr/collection_review.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/collection_review.rs)), reusing the existing `RemediationPrPublisher` / `GitOpsPrAdapter` GitOps seam. Landing new catalog content still requires a separate, human-reviewed catalog-as-code change.
 
 - `vocabulary/resource-types.yaml` - the enumerated CSP-neutral `resource_type` identifier
   set every rule quotes from. Rename → catalog-wide migration; add → governance PR. Loader:
-  `services/core-control-plane/src/fdai/rule_catalog/schema/resource_type.py`, JSON Schema:
-  `services/core-control-plane/src/fdai/rule_catalog/schema/resource_types.schema.json`.
+  `services_rs/core-control-plane/src/rule_catalog/schema/resource_type.py`, JSON Schema:
+  `services_rs/core-control-plane/src/rule_catalog/schema/resource_types.schema.json`.
 - `action-types/*.yaml` - one file per ontology `ActionType` instance. `default_mode`
   MUST be `shadow` in upstream and `promotion_gate` MUST be present. Loader:
-  `services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py`; JSON Schema is the shared ontology
-  schema at `services/core-control-plane/src/fdai/shared/contracts/ontology/action-type.json`.
+  `services_rs/core-control-plane/src/rule_catalog/schema/action_type.py`; JSON Schema is the shared ontology
+  schema at `crates/contracts/fdai-contracts/src/ontology/action-type.json`.
 
 ### Semantic axes
 

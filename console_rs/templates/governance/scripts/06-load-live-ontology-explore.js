@@ -1,3 +1,91 @@
+    function isPassiveOntologyContainer(rtRaw) {
+      const low = String(rtRaw || "").toLowerCase();
+      return low.includes("resourcegroup")
+        || low.includes("resource-group")
+        || low === "subscription"
+        || low.includes("/subscriptions")
+        || low.includes("roleassignment")
+        || low.includes("role-assignment");
+    }
+
+    function workloadHubPriority(rtRaw) {
+      const low = String(rtRaw || "").toLowerCase();
+      if (isPassiveOntologyContainer(low)) return 3;
+      if (/(managedclusters|kubernetes|containerapps|postgresql|sql|cosmos|applicationgateways|apimanagement|frontdoor|loadbalancer|keyvault|secret-store|virtualmachines|vm-scale-set|cache\/redis|redis|storageaccounts|object-storage)/.test(low)) return 0;
+      if (/(virtualnetworks|vnet|networksecuritygroups|nsg|privateendpoint|firewall|containerregistry|managedidentity)/.test(low)) return 1;
+      return 2;
+    }
+
+    function syncOntoInstHubSelector(suggestedHubs, currentCenter) {
+      const sel = document.getElementById("ontoInstHubSelect");
+      if (!sel) return;
+      const isEn = isGovEnglishLocale();
+      let hubs = Array.isArray(suggestedHubs) && suggestedHubs.length ? suggestedHubs.slice() : [];
+      if (!hubs.length && Array.isArray(liveOntologyItems) && liveOntologyItems.length) {
+        const sorted = liveOntologyItems
+          .filter((it) => it && it.id && !String(it.resource_type || "").toLowerCase().includes("roleassignment"))
+          .slice()
+          .sort((a, b) => workloadHubPriority(a.resource_type || a.object_type) - workloadHubPriority(b.resource_type || b.object_type));
+        hubs = sorted.slice(0, 18).map((it) => {
+          const rt = String(it.resource_type || it.object_type || "Resource");
+          return {
+            id: String(it.id),
+            name: String(it.display_name || it.name || shortRefName(it.id)),
+            resource_type: rt,
+            resource_type_ko: hResourceType(rt),
+            resource_group: String(it.resource_group || ""),
+            link_count: null,
+            is_container: isPassiveOntologyContainer(rt)
+          };
+        });
+      }
+      if (!hubs.length) {
+        sel.hidden = true;
+        return;
+      }
+      const workloads = hubs.filter((h) => !h.is_container).slice(0, 10);
+      const containers = hubs.filter((h) => h.is_container).slice(0, 8);
+      clearEl(sel);
+      if (currentCenter && currentCenter.id && !hubs.some((h) => h.id === currentCenter.id)) {
+        const curName = String(currentCenter.display_name || currentCenter.name || shortRefName(currentCenter.id));
+        const curRt = hResourceType(currentCenter.resource_type || currentCenter.object_type || "");
+        const opt = mkEl("option", { value: String(currentCenter.id) }, `${curName} (${curRt})`);
+        opt.selected = true;
+        sel.appendChild(opt);
+      }
+      if (workloads.length) {
+        const grp = mkEl("optgroup", { label: isEn ? "Core Workload Hubs" : "핵심 워크로드 허브" });
+        workloads.forEach((h) => {
+          const lk = typeof h.link_count === "number" ? ` · ${h.link_count}` : "";
+          const opt = mkEl("option", { value: String(h.id) }, `${h.name || shortRefName(h.id)} (${h.resource_type_ko || hResourceType(h.resource_type)}${lk})`);
+          if (currentCenter && currentCenter.id === h.id) opt.selected = true;
+          grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+      }
+      if (containers.length) {
+        const grp = mkEl("optgroup", { label: isEn ? "Resource Group Scopes" : "리소스 그룹 경계" });
+        containers.forEach((h) => {
+          const lk = typeof h.link_count === "number" ? ` · ${h.link_count}` : "";
+          const opt = mkEl("option", { value: String(h.id) }, `${h.name || shortRefName(h.id)} (${isEn ? "RG" : "리소스 그룹"}${lk})`);
+          if (currentCenter && currentCenter.id === h.id) opt.selected = true;
+          grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+      }
+      sel.hidden = false;
+      if (!sel.dataset.ontoHubWired) {
+        sel.dataset.ontoHubWired = "1";
+        sel.addEventListener("change", () => {
+          const nextId = sel.value;
+          if (!nextId) return;
+          if (activeGovernancePanelId() === "ontology") selSetItem(nextId);
+          loadLiveOntologyExplore(nextId);
+        });
+      }
+    }
+
+    const ontoAutoRecenterTried = new Set();
     async function loadLiveOntologyExplore(rootId) {
       if (!isGovernanceLiveMode()) return;
       const seq = ++ontoExploreSeq;
@@ -10,6 +98,12 @@
         const res = await govFetchAbortable("onto:explore", url);
         if (seq !== ontoExploreSeq || res?.aborted || !isGovernanceLiveMode()) return;
         if (!res || !res.ok || !res.data || !res.data.data) {
+          const errMsg = `온톨로지 중심 노드 탐색 응답 오류 (HTTP ${res?.status || "연결 오류"})`;
+          const svgEl = instPane?.querySelector("svg.graph-canvas-svg");
+          if (svgEl && svgEl.children.length <= 1) {
+            clearEl(svgEl);
+            svgEl.appendChild(mkSvgEl("text", { x: "580", y: "235", "text-anchor": "middle", "font-size": "13", fill: "var(--sig-sec-text)" }, errMsg));
+          }
           setGovPanelInlineNotice(
             "ontology",
             "error",
@@ -35,6 +129,26 @@
         if (!rawCenter) return;
         const knownCenter = liveOntologyItems.find((x) => x && x.id === rawCenter.id);
         const center = knownCenter ? Object.assign({}, knownCenter, rawCenter) : rawCenter;
+        // If initial auto-selection (no explicit rootId) landed on a passive container (e.g. ResourceGroup),
+        // prefer the highest-priority core workload hub automatically so operators see live workload topology first.
+        if (!rootId && isPassiveOntologyContainer(center.resource_type || center.object_type) && !ontoAutoRecenterTried.has(center.id)) {
+          const suggestedWorkload = Array.isArray(d.suggested_hubs)
+            ? d.suggested_hubs.find((h) => h && h.id && !h.is_container)
+            : null;
+          const fallbackWorkload = suggestedWorkload || (Array.isArray(liveOntologyItems)
+            ? liveOntologyItems
+                .filter((it) => it && it.id && !isPassiveOntologyContainer(it.resource_type || it.object_type))
+                .slice()
+                .sort((a, b) => workloadHubPriority(a.resource_type || a.object_type) - workloadHubPriority(b.resource_type || b.object_type))[0]
+            : null);
+          if (fallbackWorkload && fallbackWorkload.id && fallbackWorkload.id !== center.id && !ontoAutoRecenterTried.has(fallbackWorkload.id)) {
+            ontoAutoRecenterTried.add(center.id);
+            ontoAutoRecenterTried.add(fallbackWorkload.id);
+            loadLiveOntologyExplore(fallbackWorkload.id);
+            return;
+          }
+        }
+        syncOntoInstHubSelector(d.suggested_hubs, center);
         const incoming = [];
         const outgoing = [];
         const inMap = new Map();
@@ -72,9 +186,23 @@
           }
         });
         const isTruncated = d.complete === false || Boolean(d.truncation_reason);
+        window.__ontoExploreLatest = {
+          root: d.root || center,
+          key_properties: Array.isArray(d.key_properties) ? d.key_properties : [],
+          recorded_state: d.recorded_state || null,
+          governance_context: d.governance_context || null,
+          applicable_actions: Array.isArray(d.applicable_actions) ? d.applicable_actions : [],
+          recent_activity: Array.isArray(d.recent_activity) ? d.recent_activity : []
+        };
         renderOntology3ZoneSvg(center, incoming, outgoing, liveOntologyTotalRes, liveOntologyLinkCnt, {
           truncated: isTruncated,
-          resetLimits: true
+          resetLimits: true,
+          exploreData: window.__ontoExploreLatest
+        });
+        updateOntologyInspectorForNode(center, {
+          roleLabel: "중심 리소스",
+          isCenter: true,
+          exploreData: window.__ontoExploreLatest
         });
         shimmerBg(document.getElementById("ontoInstCoverage"), 900);
       } finally {
@@ -197,13 +325,45 @@
 
     function iconForSchemaType(rawName) {
       const low = String(rawName || "").toLowerCase();
-      if (low.includes("vuln") || low.includes("sec") || low.includes("access") || low.includes("policy") || low.includes("auth") || low.includes("key")) return "/azure-icons/key-vault.svg";
-      if (low.includes("network") || low.includes("gateway") || low.includes("route") || low.includes("endpoint")) return "/azure-icons/virtual-network.svg";
-      if (low.includes("alert") || low.includes("signal") || low.includes("metric") || low.includes("diag") || low.includes("monitor") || low.includes("log") || low.includes("observ")) return "/azure-icons/monitor.svg";
-      if (low.includes("action") || low.includes("workflow") || low.includes("remediat") || low.includes("deploy") || low.includes("task")) return "/azure-icons/container-apps.svg";
-      if (low.includes("rule") || low.includes("control") || low.includes("framework") || low.includes("gate") || low.includes("audit") || low.includes("approval") || low.includes("review")) return "/azure-icons/managed-identity.svg";
-      if (low.includes("cost") || low.includes("budget")) return "/azure-icons/storage-account.svg";
-      return "/azure-icons/kubernetes-services.svg";
+      // 1. Kubernetes / Compute / Infrastructure specific icons
+      if (low.includes("kubernetes") || low.includes("aks") || low.includes("nodepool") || low.includes("node_pool") || low.includes("pod") || low.includes("cluster")) return "/azure-icons/kubernetes-services.svg";
+      if (low.includes("vmss") || low.includes("scaleset") || low.includes("scale_set")) return "/azure-icons/vm-scale-sets.svg";
+      if (low.includes("virtualmachine") || low.includes("virtual_machine") || low.includes("vm_job") || low.includes("vmjob") || low.includes("compute")) return "/azure-icons/virtual-machine.svg";
+      if (low.includes("container") || low.includes("workload")) return "/azure-icons/container-apps.svg";
+      if (low.includes("postgres")) return "/azure-icons/postgresql.svg";
+      if (low.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
+      if (low.includes("mysql")) return "/azure-icons/mysql-server.svg";
+      if (low.includes("sql") || low.includes("database") || low.includes("db")) return "/azure-icons/sql-database.svg";
+      if (low.includes("redis") || low.includes("cache")) return "/azure-icons/cache-redis.svg";
+      if (low.includes("snapshot")) return "/azure-icons/disk-snapshots.svg";
+      if (low.includes("storage") || low.includes("blob") || low.includes("disk")) return "/azure-icons/storage-account.svg";
+      // 2. Network & Security & Identity
+      if (low.includes("waf") || low.includes("shield") || low.includes("guard") || low.includes("defense")) return "/azure-icons/waf-policy.svg";
+      if (low.includes("firewall")) return "/azure-icons/firewall.svg";
+      if (low.includes("privateendpoint") || low.includes("private_endpoint")) return "/azure-icons/private-endpoint.svg";
+      if (low.includes("nsg") || low.includes("securitygroup")) return "/azure-icons/network-security-group.svg";
+      if (low.includes("network") || low.includes("vnet") || low.includes("subnet") || low.includes("gateway") || low.includes("route") || low.includes("endpoint") || low.includes("dns")) return "/azure-icons/virtual-network.svg";
+      if (low.includes("vuln") || low.includes("cve") || low.includes("secret") || low.includes("vault") || low.includes("key") || low.includes("encrypt")) return "/azure-icons/key-vault.svg";
+      if (low.includes("identity") || low.includes("auth") || low.includes("rbac") || low.includes("role") || low.includes("permission") || low.includes("principal") || low.includes("access") || low.includes("sec")) return "/azure-icons/managed-identity.svg";
+      if (low.includes("user") || low.includes("steward") || low.includes("operator") || low.includes("owner") || low.includes("preference") || low.includes("memory") || low.includes("team")) return "/azure-icons/users.svg";
+      // 3. Cost, Capacity, Forecast, Sizing
+      if (low.includes("cost") || low.includes("budget") || low.includes("spend") || low.includes("billing") || low.includes("finops") || low.includes("capacity") || low.includes("forecast") || low.includes("sizing")) return "/azure-icons/managed-grafana.svg";
+      // 4. Incidents, Alerts, Drift, Findings, Issues
+      if (low.includes("alert") || low.includes("incident") || low.includes("anomaly") || low.includes("drift") || low.includes("finding") || low.includes("issue") || low.includes("failure") || low.includes("outage") || low.includes("conflict") || low.includes("escalation")) return "/azure-icons/alerts.svg";
+      // 5. Observation, Telemetry, Metrics, Audit, Evidence
+      if (low.includes("observ") || low.includes("signal") || low.includes("metric") || low.includes("diag") || low.includes("monitor") || low.includes("log") || low.includes("telemetry") || low.includes("slo") || low.includes("benchmark") || low.includes("audit") || low.includes("evidence") || low.includes("receipt")) return "/azure-icons/monitor.svg";
+      // 6. AI, Agents, Reasoning, RCA, Briefing, Experiments
+      if (low.includes("agent") || low.includes("pantheon")) return "/azure-icons/azure-openai.svg";
+      if (low.includes("rca") || low.includes("hypothes") || low.includes("causal") || low.includes("experiment") || low.includes("briefing") || low.includes("turn") || low.includes("conversation") || low.includes("semantic")) return "/azure-icons/ai-foundry.svg";
+      // 7. Workflows, Actions, Changes, Plans, Recovery, Execution
+      if (low.includes("action") || low.includes("workflow") || low.includes("remediat") || low.includes("deploy") || low.includes("task") || low.includes("change") || low.includes("recovery") || low.includes("rollback") || low.includes("plan") || low.includes("execution") || low.includes("binding") || low.includes("run") || low.includes("window")) return "/azure-icons/logic-apps.svg";
+      // 8. Governance, Rules, Policies, Controls, Frameworks, Decisions, Approvals
+      if (low.includes("rule") || low.includes("policy") || low.includes("control") || low.includes("framework") || low.includes("gate") || low.includes("approval") || low.includes("review") || low.includes("decision") || low.includes("baseline") || low.includes("constraint") || low.includes("exemption") || low.includes("handoff") || low.includes("compliance") || low.includes("capability")) return "/azure-icons/data-collection-rules.svg";
+      // 9. Subscriptions, Environments, Scopes, Ontology Resources/Graph
+      if (low.includes("subscription") || low.includes("tenant") || low.includes("environment") || low.includes("scope")) return "/azure-icons/subscriptions.svg";
+      if (low.includes("resource") || low.includes("topology") || low.includes("graph") || low.includes("lineage") || low.includes("relation") || low.includes("property") || low.includes("classif") || low.includes("pattern") || low.includes("equivalence") || low.includes("prospective")) return "/azure-icons/resource-graph.svg";
+      if (low.includes("event") || low.includes("queue") || low.includes("bus") || low.includes("topic")) return "/azure-icons/event-grid-topics.svg";
+      return "/azure-icons/resource-groups.svg";
     }
 
     function classifySchemaCluster(rawName) {
@@ -1166,14 +1326,16 @@
       const countEl = document.getElementById("ontoInstSearchCount");
       if (inp && listbox) {
         let searchTimer = 0;
-        const renderResults = (list) => {
+        const renderResults = (list, showAll) => {
           clearEl(listbox);
           if (!list.length) {
             listbox.hidden = true;
             inp.setAttribute("aria-expanded", "false");
             return;
           }
-          list.slice(0, 16).forEach((it) => {
+          const pageSize = 16;
+          const visibleList = showAll || list.length <= pageSize ? list : list.slice(0, pageSize);
+          visibleList.forEach((it) => {
             const nm = String(it.display_name || it.name || shortRefName(it.id));
             const rt = String(it.resource_type || it.object_type || "Resource");
             const sub = String(it.subscription || "");
@@ -1199,6 +1361,15 @@
             });
             listbox.appendChild(opt);
           });
+          if (!showAll && list.length > pageSize) {
+            const moreBtn = mkEl("button", {
+              type: "button",
+              className: "cs-res-option",
+              style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
+            }, `+${list.length - pageSize}건 더보기 (전체 ${list.length}건)`);
+            moreBtn.addEventListener("click", () => renderResults(list, true));
+            listbox.appendChild(moreBtn);
+          }
           listbox.hidden = false;
           inp.setAttribute("aria-expanded", "true");
         };
@@ -1302,6 +1473,35 @@
         liveKgZoom = 1;
         renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
       });
+      // Semantic Map unified zoom HUD (- / 맞춤 / +) & full-canvas Ctrl+Scroll zoom hint
+      const semStage = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"]');
+      const semTarget = document.getElementById("ontoSemanticZoomTarget");
+      if (semStage && semTarget && !semStage.dataset.semZoomWired) {
+        semStage.dataset.semZoomWired = "1";
+        let semZoom = 1;
+        const applySemZoom = (z) => {
+          semZoom = Math.max(0.7, Math.min(1.6, +z.toFixed(2)));
+          semTarget.style.transformOrigin = "0 0";
+          semTarget.style.transform = Math.abs(semZoom - 1) < 0.01 ? "" : `scale(${semZoom})`;
+          semTarget.style.width = Math.abs(semZoom - 1) < 0.01 ? "" : `${(100 / semZoom).toFixed(2)}%`;
+        };
+        document.getElementById("ontoSemanticZoomIn")?.addEventListener("click", () => applySemZoom(semZoom + 0.12));
+        document.getElementById("ontoSemanticZoomOut")?.addEventListener("click", () => applySemZoom(semZoom - 0.12));
+        document.getElementById("ontoSemanticZoomFit")?.addEventListener("click", () => applySemZoom(1));
+        semStage.addEventListener("wheel", (e) => {
+          if (!(e.ctrlKey || e.metaKey)) {
+            if (typeof window.fdaiShowCanvasZoomHint === "function") {
+              window.fdaiShowCanvasZoomHint(semStage);
+            }
+            return;
+          }
+          e.preventDefault();
+          if (typeof window.fdaiHideCanvasZoomHint === "function") {
+            window.fdaiHideCanvasZoomHint(semStage);
+          }
+          applySemZoom(semZoom + (e.deltaY < 0 ? 0.1 : -0.1));
+        }, { passive: false });
+      }
       document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-kg-edge-filter]').forEach((cb) => {
         cb.addEventListener("change", () => {
           if (isGovernanceLiveMode() && liveOntologyGraphData) {

@@ -134,10 +134,42 @@
       return clean.startsWith("session:") ? clean.slice("session:".length).trim() : clean;
     }
 
+    function sanitizeSessionPathId(raw) {
+      const clean = decodeSessionDeepId(raw);
+      if (!clean || clean.length > 80 || clean.includes("..")) return "";
+      return /^[A-Za-z0-9_.:-]+$/.test(clean) ? clean : "";
+    }
+
     function inboundSessionId() {
+      const m = String(window.location.pathname || "").match(/^\/chat\/sessions\/([^/?#]+)\/?$/);
+      if (m && m[1]) {
+        try {
+          return sanitizeSessionPathId(decodeURIComponent(m[1]));
+        } catch (_e) {
+          return sanitizeSessionPathId(m[1]);
+        }
+      }
       const params = new URLSearchParams(window.location.search);
       const selected = window.fdaiV4Selection?.getSelectedItem?.() || "";
-      return decodeSessionDeepId(params.get("item") || params.get("session") || selected);
+      return sanitizeSessionPathId(params.get("item") || params.get("session") || selected);
+    }
+
+    function syncChatSessionPath(sessionId, opts) {
+      const clean = sanitizeSessionPathId(sessionId);
+      const usePush = Boolean(opts && opts.push);
+      try {
+        const u = new URL(window.location.href);
+        u.pathname = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
+        u.searchParams.delete("item");
+        u.searchParams.delete("session");
+        const nextUrl = u.pathname + u.search + u.hash;
+        const curUrl = window.location.pathname + window.location.search + window.location.hash;
+        if (nextUrl === curUrl) return;
+        if (usePush) history.pushState({ sessionId: clean || null }, "", nextUrl);
+        else history.replaceState({ sessionId: clean || null }, "", nextUrl);
+      } catch (_e) {
+        // ignore URL sync error
+      }
     }
 
     function buildCrossUrl(panelId, itemId, fallbackHref) {

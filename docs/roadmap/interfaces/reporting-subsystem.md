@@ -84,10 +84,10 @@ isolated**: one broken source or bogus builder renders that widget with
 
 Code map (see [project-structure.md](../architecture/project-structure.md)):
 
-- `services/core-control-plane/src/fdai/core/reporting/` - the whole engine (framework-neutral).
-- `services/core-control-plane/src/fdai/core/reporting/composition.py` - `default_reporting_engine`
+- `crates/core/fdai-domain-core/src/reporting/` - the whole engine (framework-neutral).
+- `crates/core/fdai-domain-core/src/reporting/composition.py` - `default_reporting_engine`
   factory for fork composition roots.
-- `services/operator-service/src/fdai_operator_service/` - the eight `GET` routes.
+- `services_rs/operator-service/src/` - the eight `GET` routes.
 - `rule-catalog/reports/` - the YAML catalog + JSON Schema.
 
 ### Console SPA implementation status
@@ -278,7 +278,7 @@ as JSON and CSV. Core default formats remain unchanged. Oversized Excel cells fa
 of being shortened. Independent Operator targets register their own supported HTTP formats.
 
 The reviewed target adapter lives at
-`services/operator-service/src/fdai_operator_service/reporting/pdf_format.py`, outside
+`services_rs/operator-service/src/reporting/pdf_format.py`, outside
 `core/` and without importing another service implementation. The Operator route reads the same
 materialized report envelope used by JSON presentation, then the adapter only arranges those
 recorded values. It escapes every value, binds the canonical source-envelope digest, preserves
@@ -402,7 +402,7 @@ widgets:
         projection: count_by_mode
 ```
 
-Loader ([`core.reporting.catalog.load_report_catalog`](../../../services/core-control-plane/src/fdai/core/reporting/catalog.py)):
+Loader ([`core.reporting.catalog.load_report_catalog`](../../../crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
 
 - validates every file against the JSON Schema
   (`additionalProperties: false` at every level - a typo fails at
@@ -425,7 +425,7 @@ Six reports ship in the current catalog:
 ## Operator API routes
 
 Eight GETs, mounted under a configurable prefix (default `/reports`) by
-[`build_reporting_routes`](../../../services/operator-service/src/fdai_operator_service/):
+[`build_reporting_routes`](../../../services_rs/operator-service/src/):
 
 | Route | Purpose |
 |-------|---------|
@@ -547,13 +547,13 @@ route.
   (guarded by [`scripts/quality/architecture/check-core-imports.sh`](../../../scripts/quality/architecture/check-core-imports.sh)).
 - **ASCII-only markdown / audit surfaces**. The markdown encoder ships
   no smart quotes / em-dash / NBSP; enforced by
-  [`scripts/quality/repository/check-punctuation.sh`](../../../scripts/quality/repository/check-punctuation.sh).
+  [`scripts/quality/repository/check-punctuation.sh`](../../../_archive/python/scripts/quality/repository/check-punctuation.sh).
 
 ### Hardening (batch-5 critique-driven pass)
 
 Ten safeguards were added after a systematic OWASP + `app-shape`
 critique of the shipped subsystem. Each is covered by a dedicated test
-in [`services/core-control-plane/tests/core/reporting/`](../../../services/core-control-plane/tests/core/reporting/):
+in [`services/core-control-plane/tests/core/reporting/`](../../../_archive/python/services/core-control-plane/tests/core/reporting):
 
 1. **CSV formula injection** - cells starting with `=` / `+` / `-` /
    `@` / TAB / CR are prefixed with `'` (OWASP CSV injection).
@@ -587,7 +587,7 @@ in [`services/core-control-plane/tests/core/reporting/`](../../../services/core-
 A second critique targeted the expanded widget-builder catalog: builders
 transform untrusted datasource values, so a hostile or buggy value must
 never crash serialization or misorder a chart. Each item is covered in
-[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../services/core-control-plane/tests/core/reporting/test_widgets_hardening.py):
+[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py):
 
 1. **JSON non-finite safety** - `JsonFormatEncoder` recursively rewrites
    `NaN` / `+-Inf` to `null` and sets `allow_nan=False`, so a datasource

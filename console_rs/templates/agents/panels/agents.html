@@ -27,7 +27,7 @@
         </select>
         <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
-          <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
+          <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
             <span class="ag-pulse-dot is-live" id="agLivePulseDot" aria-hidden="true"></span>
             <span class="ag-live-chip-text" id="agLivePulseText">실시간 동기화 확인 중</span>
             <span class="ag-live-chip-meta" id="agLivePulseMeta"></span>
@@ -68,148 +68,148 @@
       <aside class="ag-const-list" id="agRosterList" aria-label="고정 15개 에이전트 전체 목록"></aside>
       <div class="graph-canvas-wrap">
         <div class="ag-canvas-head-bar">
-          <div class="ag-lead-summary" id="agLeadSummary" title="15개 판테온 실시간 활동 요약">15개 판테온 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.</div>
+          <div class="ag-lead-summary" id="agLeadSummary" data-ut-title="15개 판테온 실시간 활동 요약">15개 판테온 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.</div>
           <div class="ag-filter-row">
             <button type="button" class="ag-pill-btn is-active" id="agFlowToggleBtn" aria-pressed="true" style="min-height:26px;padding:2px 9px;font-size:12px;white-space:nowrap">활성 흐름 강조</button>
             <span id="agVisibleCount" style="font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums">15 / 15 표시</span>
           </div>
         </div>
         <div class="graph-canvas-stage">
-          <svg class="ag-svg-stage" id="agConstellationSvg" viewBox="0 0 820 430" role="img" aria-label="공식 에이전트 아이콘 15종 개별 별자리 그래프">
+          <svg class="ag-svg-stage" id="agConstellationSvg" viewBox="0 0 1080 480" role="img" aria-label="공식 에이전트 아이콘 15종 개별 별자리 그래프">
             <defs>
               <marker id="agArrowActive" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M1 1.5 L7 4 L1 6.5 z" fill="var(--sig-live)"/>
               </marker>
             </defs>
-            <circle class="ag-const-ring" cx="410" cy="215" r="185" fill="none" stroke="var(--cs-hairline-soft)" opacity="0.55"/>
-            <circle class="ag-const-ring" cx="410" cy="215" r="110" fill="none" stroke="var(--cs-hairline-soft)" opacity="0.45"/>
+            <circle class="ag-const-ring" cx="540" cy="240" r="206" fill="none" stroke="var(--cs-hairline-soft)" opacity="0.55"/>
+            <circle class="ag-const-ring" cx="540" cy="240" r="122" fill="none" stroke="var(--cs-hairline-soft)" opacity="0.45"/>
             <g id="agConstellationEdges">
-              <line class="ag-edge-line" data-edge="Odin,Heimdall" x1="410" y1="215" x2="283" y2="144"/>
-              <line class="ag-edge-line" data-edge="Odin,Forseti" x1="410" y1="215" x2="283" y2="286"/>
-              <line class="ag-edge-line" data-edge="Odin,Var" x1="410" y1="215" x2="537" y2="144"/>
-              <line class="ag-edge-line" data-edge="Odin,Thor" x1="410" y1="215" x2="537" y2="286"/>
-              <line class="ag-edge-line" data-edge="Odin,Bragi" x1="410" y1="215" x2="410" y2="48"/>
-              <line class="ag-edge-line is-staff" data-edge="Odin,Saga" x1="410" y1="215" x2="410" y2="382"/>
-              <line class="ag-edge-line" data-edge="Heimdall,Huginn" x1="283" y1="144" x2="108" y2="80"/>
-              <line class="ag-edge-line" data-edge="Heimdall,Freyr" x1="283" y1="144" x2="86" y2="178"/>
-              <line class="ag-edge-line" data-edge="Forseti,Njord" x1="283" y1="286" x2="90" y2="274"/>
-              <line class="ag-edge-line" data-edge="Forseti,Loki" x1="283" y1="286" x2="166" y2="368"/>
-              <line class="ag-edge-line" data-edge="Thor,Vidar" x1="537" y1="286" x2="712" y2="80"/>
-              <path class="ag-edge-line is-staff" data-edge="Odin,Mimir" d="M476 205 C 555 188, 622 182, 666 178" fill="none"/>
-              <path class="ag-edge-line is-staff" data-edge="Odin,Muninn" d="M476 225 C 558 228, 622 246, 662 274" fill="none"/>
-              <path class="ag-edge-line is-staff" data-edge="Odin,Norns" d="M452 243 C 498 318, 548 352, 586 368" fill="none"/>
+              <line class="ag-edge-line" data-edge="Odin,Heimdall" x1="540" y1="240" x2="328" y2="144"/>
+              <line class="ag-edge-line" data-edge="Odin,Forseti" x1="540" y1="240" x2="328" y2="324"/>
+              <line class="ag-edge-line" data-edge="Odin,Var" x1="540" y1="240" x2="752" y2="144"/>
+              <line class="ag-edge-line" data-edge="Odin,Thor" x1="540" y1="240" x2="752" y2="324"/>
+              <line class="ag-edge-line" data-edge="Odin,Bragi" x1="540" y1="240" x2="540" y2="48"/>
+              <line class="ag-edge-line is-staff" data-edge="Odin,Saga" x1="540" y1="240" x2="540" y2="432"/>
+              <line class="ag-edge-line" data-edge="Heimdall,Huginn" x1="328" y1="144" x2="120" y2="72"/>
+              <line class="ag-edge-line" data-edge="Heimdall,Freyr" x1="328" y1="144" x2="112" y2="184"/>
+              <line class="ag-edge-line" data-edge="Forseti,Njord" x1="328" y1="324" x2="112" y2="296"/>
+              <line class="ag-edge-line" data-edge="Forseti,Loki" x1="328" y1="324" x2="184" y2="412"/>
+              <line class="ag-edge-line" data-edge="Thor,Vidar" x1="752" y1="324" x2="960" y2="72"/>
+              <path class="ag-edge-line is-staff" data-edge="Odin,Mimir" d="M636 226 C 728 206, 804 194, 872 184" fill="none"/>
+              <path class="ag-edge-line is-staff" data-edge="Odin,Muninn" d="M636 254 C 730 264, 804 280, 872 296" fill="none"/>
+              <path class="ag-edge-line is-staff" data-edge="Odin,Norns" d="M604 268 C 674 342, 744 392, 800 412" fill="none"/>
               <!-- Sample-only Incident Collaboration Overlay (hidden in Live mode) -->
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Huginn,Heimdall" x1="108" y1="80" x2="283" y2="144" style="display:none"/>
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Heimdall,Forseti" x1="283" y1="144" x2="283" y2="286" style="display:none"/>
-              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Forseti,Var" x1="283" y1="286" x2="537" y2="144" style="display:none"/>
+              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Huginn,Heimdall" x1="120" y1="72" x2="328" y2="144" style="display:none"/>
+              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Heimdall,Forseti" x1="328" y1="144" x2="328" y2="324" style="display:none"/>
+              <line class="ag-edge-line is-collab" data-sample-only-edge="true" data-edge="Forseti,Var" x1="328" y1="324" x2="752" y2="144" style="display:none"/>
             </g>
             <!-- Center: Odin -->
             <g class="ag-cnode is-selected" tabindex="0" role="button" aria-label="Odin 총괄 조정자" data-ag-node="Odin">
-              <rect class="ag-node-box" x="344" y="185" width="132" height="58" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Odin" cx="465" cy="197" r="3.2" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/odin.svg" x="354" y="201" width="24" height="24"/>
-              <text x="384" y="211" font-size="13" font-weight="700" fill="var(--cs-text)">Odin</text>
-              <text x="384" y="229" font-size="12" fill="var(--cs-text-soft)">총괄 조정</text>
+              <rect class="ag-node-box" x="444" y="212" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Odin" cx="625" cy="232" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/odin.svg" x="454" y="229" width="22" height="22"/>
+              <text x="482" y="236" font-size="13" font-weight="700" fill="var(--cs-text)">Odin</text>
+              <text x="482" y="255" font-size="12" fill="var(--cs-text-soft)">총괄 조정</text>
             </g>
             <!-- Inner Ring (6 Core Control-Loop Agents) -->
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Heimdall 관측 이상 감지" data-ag-node="Heimdall">
-              <rect class="ag-node-box" x="212" y="118" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Heimdall" cx="343" cy="130" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/heimdall.svg" x="222" y="133" width="22" height="22"/>
-              <text x="250" y="141" font-size="12.5" font-weight="700" fill="var(--cs-text)">Heimdall</text>
-              <text x="250" y="159" font-size="12" fill="var(--cs-text-soft)">이상 감지</text>
+              <rect class="ag-node-box" x="232" y="116" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Heimdall" cx="413" cy="136" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/heimdall.svg" x="242" y="133" width="22" height="22"/>
+              <text x="270" y="140" font-size="12.5" font-weight="700" fill="var(--cs-text)">Heimdall</text>
+              <text x="270" y="159" font-size="12" fill="var(--cs-text-soft)">이상 감지</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Forseti 정책 위험 판정" data-ag-node="Forseti">
-              <rect class="ag-node-box" x="212" y="260" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Forseti" cx="343" cy="272" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/forseti.svg" x="222" y="275" width="22" height="22"/>
-              <text x="250" y="283" font-size="12.5" font-weight="700" fill="var(--cs-text)">Forseti</text>
-              <text x="250" y="301" font-size="12" fill="var(--cs-text-soft)">정책 판정</text>
+              <rect class="ag-node-box" x="232" y="296" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Forseti" cx="413" cy="316" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/forseti.svg" x="242" y="313" width="22" height="22"/>
+              <text x="270" y="320" font-size="12.5" font-weight="700" fill="var(--cs-text)">Forseti</text>
+              <text x="270" y="339" font-size="12" fill="var(--cs-text-soft)">정책 판정</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Var 승인 요청 중재" data-ag-node="Var">
-              <rect class="ag-node-box" x="466" y="118" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Var" cx="597" cy="130" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/var.svg" x="476" y="133" width="22" height="22"/>
-              <text x="504" y="141" font-size="12.5" font-weight="700" fill="var(--cs-text)">Var</text>
-              <text x="504" y="159" font-size="12" fill="var(--cs-text-soft)">승인 중재</text>
+              <rect class="ag-node-box" x="656" y="116" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Var" cx="837" cy="136" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/var.svg" x="666" y="133" width="22" height="22"/>
+              <text x="694" y="140" font-size="12.5" font-weight="700" fill="var(--cs-text)">Var</text>
+              <text x="694" y="159" font-size="12" fill="var(--cs-text-soft)">승인 중재</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Thor 격리 실행기" data-ag-node="Thor">
-              <rect class="ag-node-box" x="466" y="260" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Thor" cx="597" cy="272" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/thor.svg" x="476" y="275" width="22" height="22"/>
-              <text x="504" y="283" font-size="12.5" font-weight="700" fill="var(--cs-text)">Thor</text>
-              <text x="504" y="301" font-size="12" fill="var(--cs-text-soft)">격리 실행</text>
+              <rect class="ag-node-box" x="656" y="296" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Thor" cx="837" cy="316" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/thor.svg" x="666" y="313" width="22" height="22"/>
+              <text x="694" y="320" font-size="12.5" font-weight="700" fill="var(--cs-text)">Thor</text>
+              <text x="694" y="339" font-size="12" fill="var(--cs-text-soft)">격리 실행</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Bragi 운영자 대화 서술" data-ag-node="Bragi">
-              <rect class="ag-node-box" x="339" y="22" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Bragi" cx="470" cy="34" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/bragi.svg" x="349" y="37" width="22" height="22"/>
-              <text x="377" y="45" font-size="12.5" font-weight="700" fill="var(--cs-text)">Bragi</text>
-              <text x="377" y="63" font-size="12" fill="var(--cs-text-soft)">대화 서술</text>
+              <rect class="ag-node-box" x="444" y="20" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Bragi" cx="625" cy="40" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/bragi.svg" x="454" y="37" width="22" height="22"/>
+              <text x="482" y="44" font-size="12.5" font-weight="700" fill="var(--cs-text)">Bragi</text>
+              <text x="482" y="63" font-size="12" fill="var(--cs-text-soft)">대화 서술</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Saga 2단계 운영 이력" data-ag-node="Saga">
-              <rect class="ag-node-box" x="339" y="356" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Saga" cx="470" cy="368" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/saga.svg" x="349" y="371" width="22" height="22"/>
-              <text x="377" y="379" font-size="12.5" font-weight="700" fill="var(--cs-text)">Saga</text>
-              <text x="377" y="397" font-size="12" fill="var(--cs-text-soft)">운영 이력</text>
+              <rect class="ag-node-box" x="444" y="404" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Saga" cx="625" cy="424" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/saga.svg" x="454" y="421" width="22" height="22"/>
+              <text x="482" y="428" font-size="12.5" font-weight="700" fill="var(--cs-text)">Saga</text>
+              <text x="482" y="447" font-size="12" fill="var(--cs-text-soft)">운영 이력</text>
             </g>
             <!-- Outer Ring (8 Individual Specialized & Governance Agents) -->
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Huginn 원천 이벤트 수집기" data-ag-node="Huginn">
-              <rect class="ag-node-box" x="38" y="54" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Huginn" cx="167" cy="66" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/huginn.svg" x="48" y="69" width="22" height="22"/>
-              <text x="76" y="77" font-size="12.5" font-weight="700" fill="var(--cs-text)">Huginn</text>
-              <text x="76" y="95" font-size="12" fill="var(--cs-text-soft)">원천 수집</text>
+              <rect class="ag-node-box" x="24" y="44" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Huginn" cx="205" cy="64" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/huginn.svg" x="34" y="61" width="22" height="22"/>
+              <text x="62" y="68" font-size="12.5" font-weight="700" fill="var(--cs-text)">Huginn</text>
+              <text x="62" y="87" font-size="12" fill="var(--cs-text-soft)">원천 수집</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Freyr 사전 용량 예측" data-ag-node="Freyr">
-              <rect class="ag-node-box" x="16" y="152" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Freyr" cx="145" cy="164" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/freyr.svg" x="26" y="167" width="22" height="22"/>
-              <text x="54" y="175" font-size="12.5" font-weight="700" fill="var(--cs-text)">Freyr</text>
-              <text x="54" y="193" font-size="12" fill="var(--cs-text-soft)">용량 예측</text>
+              <rect class="ag-node-box" x="16" y="156" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Freyr" cx="197" cy="176" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/freyr.svg" x="26" y="173" width="22" height="22"/>
+              <text x="54" y="180" font-size="12.5" font-weight="700" fill="var(--cs-text)">Freyr</text>
+              <text x="54" y="199" font-size="12" fill="var(--cs-text-soft)">용량 예측</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Njord 비용 거버넌스" data-ag-node="Njord">
-              <rect class="ag-node-box" x="20" y="248" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Njord" cx="149" cy="260" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/njord.svg" x="30" y="263" width="22" height="22"/>
-              <text x="58" y="271" font-size="12.5" font-weight="700" fill="var(--cs-text)">Njord</text>
-              <text x="58" y="289" font-size="12" fill="var(--cs-text-soft)">비용 자문</text>
+              <rect class="ag-node-box" x="16" y="268" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Njord" cx="197" cy="288" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/njord.svg" x="26" y="285" width="22" height="22"/>
+              <text x="54" y="292" font-size="12.5" font-weight="700" fill="var(--cs-text)">Njord</text>
+              <text x="54" y="311" font-size="12" fill="var(--cs-text-soft)">비용 자문</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Loki 카오스 복원력 검증" data-ag-node="Loki">
-              <rect class="ag-node-box" x="96" y="342" width="140" height="52" rx="6" fill="var(--cs-card)" stroke-dasharray="4 3"/>
-              <circle data-ag-status-dot="Loki" cx="225" cy="354" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/loki.svg" x="106" y="357" width="22" height="22"/>
-              <text x="134" y="365" font-size="12.5" font-weight="700" fill="var(--cs-text)">Loki</text>
-              <text x="134" y="383" font-size="12" fill="var(--cs-text-soft)">카오스 검증</text>
+              <rect class="ag-node-box" x="88" y="384" width="192" height="56" rx="4" fill="var(--cs-card)" stroke-dasharray="4 3"/>
+              <circle data-ag-status-dot="Loki" cx="269" cy="404" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/loki.svg" x="98" y="401" width="22" height="22"/>
+              <text x="126" y="408" font-size="12.5" font-weight="700" fill="var(--cs-text)">Loki</text>
+              <text x="126" y="427" font-size="12" fill="var(--cs-text-soft)">카오스 검증</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Vidar 복구 롤백 검증" data-ag-node="Vidar">
-              <rect class="ag-node-box" x="642" y="54" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Vidar" cx="771" cy="66" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/vidar.svg" x="652" y="69" width="22" height="22"/>
-              <text x="680" y="77" font-size="12.5" font-weight="700" fill="var(--cs-text)">Vidar</text>
-              <text x="680" y="95" font-size="12" fill="var(--cs-text-soft)">복구 검증</text>
+              <rect class="ag-node-box" x="864" y="44" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Vidar" cx="1045" cy="64" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/vidar.svg" x="874" y="61" width="22" height="22"/>
+              <text x="902" y="68" font-size="12.5" font-weight="700" fill="var(--cs-text)">Vidar</text>
+              <text x="902" y="87" font-size="12" fill="var(--cs-text-soft)">복구 검증</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Mimir 규칙 정책 관리자" data-ag-node="Mimir">
-              <rect class="ag-node-box" x="664" y="152" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Mimir" cx="793" cy="164" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/mimir.svg" x="674" y="167" width="22" height="22"/>
-              <text x="702" y="175" font-size="12.5" font-weight="700" fill="var(--cs-text)">Mimir</text>
-              <text x="702" y="193" font-size="12" fill="var(--cs-text-soft)">규칙 관리</text>
+              <rect class="ag-node-box" x="872" y="156" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Mimir" cx="1053" cy="176" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/mimir.svg" x="882" y="173" width="22" height="22"/>
+              <text x="910" y="180" font-size="12.5" font-weight="700" fill="var(--cs-text)">Mimir</text>
+              <text x="910" y="199" font-size="12" fill="var(--cs-text-soft)">규칙 관리</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Muninn 기억 컨텍스트 저장" data-ag-node="Muninn">
-              <rect class="ag-node-box" x="660" y="248" width="142" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Muninn" cx="791" cy="260" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/muninn.svg" x="670" y="263" width="22" height="22"/>
-              <text x="698" y="271" font-size="12.5" font-weight="700" fill="var(--cs-text)">Muninn</text>
-              <text x="698" y="289" font-size="12" fill="var(--cs-text-soft)">기억 저장</text>
+              <rect class="ag-node-box" x="872" y="268" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Muninn" cx="1053" cy="288" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/muninn.svg" x="882" y="285" width="22" height="22"/>
+              <text x="910" y="292" font-size="12.5" font-weight="700" fill="var(--cs-text)">Muninn</text>
+              <text x="910" y="311" font-size="12" fill="var(--cs-text-soft)">기억 저장</text>
             </g>
             <g class="ag-cnode" tabindex="0" role="button" aria-label="Norns 이력 회고 학습" data-ag-node="Norns">
-              <rect class="ag-node-box" x="584" y="342" width="140" height="52" rx="6" fill="var(--cs-card)"/>
-              <circle data-ag-status-dot="Norns" cx="713" cy="354" r="3" fill="var(--cs-text-soft)"/>
-              <image class="ag-icon" href="/agent-icons/norns.svg" x="594" y="357" width="22" height="22"/>
-              <text x="622" y="365" font-size="12.5" font-weight="700" fill="var(--cs-text)">Norns</text>
-              <text x="622" y="383" font-size="12" fill="var(--cs-text-soft)">회고 학습</text>
+              <rect class="ag-node-box" x="800" y="384" width="192" height="56" rx="4" fill="var(--cs-card)"/>
+              <circle data-ag-status-dot="Norns" cx="981" cy="404" r="3.2" fill="var(--cs-text-soft)"/>
+              <image class="ag-icon" href="/agent-icons/norns.svg" x="810" y="401" width="22" height="22"/>
+              <text x="838" y="408" font-size="12.5" font-weight="700" fill="var(--cs-text)">Norns</text>
+              <text x="838" y="427" font-size="12" fill="var(--cs-text-soft)">회고 학습</text>
             </g>
           </svg>
         </div>

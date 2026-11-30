@@ -21,7 +21,7 @@ uv run python -m tools.console          # from the repo root
 
 The launcher reuses an already-running API only when a protected or open read probe
 succeeds. A Browser Entra service on port 8010 remains unchanged; the launcher uses
-another loopback port for its CLI profile. See [../tools/console.py](../tools/console.py).
+another loopback port for its CLI profile. See [../tools/console.py](../_archive/python/tools/console.py).
 
 ## The one idea: one content, many renderers
 

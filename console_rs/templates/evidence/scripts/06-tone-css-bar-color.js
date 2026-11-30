@@ -688,6 +688,11 @@
       computeReportContentHash(rep).then(function (digest) {
         if (myHashGen === reportHashGen) {
           if (hashEl) hashEl.textContent = digest;
+          var provKindOut = rep.provKind
+            ? (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
+              ? window.fdaiV4I18n.t(rep.provKind, evTr(rep.provKind))
+              : rep.provKind)
+            : null;
           renderHighlightedCodeInto(
             document.getElementById("evRepJsonBlock"),
             JSON.stringify({
@@ -695,13 +700,13 @@
               window: repState.win,
               scope: repState.scope,
               generated_at: rep.generatedAt || null,
-              provenance_kind: rep.provKind || null,
+              provenance_kind: provKindOut,
               execution_authority: false,
               content_sha256: digest,
               sources_count: Array.isArray(rep.sources) ? rep.sources.length : 0
             }, null, 2),
             "json",
-            { title: "보고서 위변조 확인 정보 (JSON)", maxHeight: "180px" }
+            { title: evTr("보고서 위변조 확인 정보 (JSON)"), maxHeight: "180px" }
           );
         }
       });
@@ -1002,42 +1007,78 @@
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
       btn.textContent = evTr(variant === "detailed" ? "상세 PDF 생성 중..." : "PDF 생성 중...");
 
-      var detailedPromise = (variant === "detailed")
-        ? (isEvidenceLiveMode()
-          ? liveFetchJson(
-              "/api/v4/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
-              "&scope=" + encodeURIComponent(repState.scope) +
-              "&report_id=" + encodeURIComponent(rep.id || ""),
-              "reports-detailed"
-            ).then(function (res) {
-              return (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data)
-                ? res.data.data
-                : null;
-            })
-          : Promise.resolve(buildSampleDetailedReportData(rep)))
-        : Promise.resolve(null);
+      var pdfLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+      var pdfMode = isEvidenceLiveMode() ? "live" : "sample";
+      var filename = buildReportPdfFilename(rep, variant, repState.win);
+      var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
+      var vectorUrl = "/api/v4/evidence/reports/export.pdf?variant=" + encodeURIComponent(variant) +
+        "&lang=" + encodeURIComponent(pdfLang) +
+        "&window=" + encodeURIComponent(repState.win) +
+        "&scope=" + encodeURIComponent(repState.scope) +
+        "&mode=" + encodeURIComponent(pdfMode) +
+        "&report_id=" + encodeURIComponent(rep.id || "");
 
-      Promise.all([computeReportContentHash(rep), loadFdaiBrandLogoImage(), detailedPromise]).then(function (triple) {
-        var digest = triple[0];
-        var logoImg = triple[1];
-        var detailed = triple[2];
-        try {
-          var pdfBlob = buildReportPdfBlob(rep, digest, logoImg, {
-            variant: variant,
-            detailedData: detailed
+      fetch(vectorUrl, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { "Accept": "application/pdf" }
+      }).then(function (resp) {
+        var ct = (resp && resp.headers && resp.headers.get("content-type")) || "";
+        if (resp && resp.ok && ct.toLowerCase().indexOf("application/pdf") !== -1) {
+          return resp.blob().then(function (blob) {
+            if (blob && blob.size > 1024) {
+              downloadBlob(filename, blob, variantLabel + " 벡터 PDF 파일(" + filename + ")을 다운로드했습니다.");
+              flashButtonFeedback(btn, "저장됨 ✓", 1800);
+              return true;
+            }
+            return false;
           });
-          var filename = buildReportPdfFilename(rep, variant, repState.win);
-          var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
-          downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 다운로드했습니다.");
-          flashButtonFeedback(btn, "저장됨 ✓", 1800);
-        } catch (err) {
-          btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
-          showToast("PDF 생성 중 오류가 발생했습니다: " + (err && err.message ? err.message : "다시 시도해 주세요."));
-        } finally {
+        }
+        return false;
+      }).catch(function () {
+        return false;
+      }).then(function (servedVector) {
+        if (servedVector) {
           repPdfBusy = false;
           btn.disabled = false;
           btn.removeAttribute("aria-busy");
+          return;
         }
+        var detailedPromise = (variant === "detailed")
+          ? (isEvidenceLiveMode()
+            ? liveFetchJson(
+                "/api/v4/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
+                "&scope=" + encodeURIComponent(repState.scope) +
+                "&report_id=" + encodeURIComponent(rep.id || ""),
+                "reports-detailed"
+              ).then(function (res) {
+                return (res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data)
+                  ? res.data.data
+                  : null;
+              })
+            : Promise.resolve(buildSampleDetailedReportData(rep)))
+          : Promise.resolve(null);
+
+        return Promise.all([computeReportContentHash(rep), loadFdaiBrandLogoImage(), detailedPromise]).then(function (triple) {
+          var digest = triple[0];
+          var logoImg = triple[1];
+          var detailed = triple[2];
+          try {
+            var pdfBlob = buildReportPdfBlob(rep, digest, logoImg, {
+              variant: variant,
+              detailedData: detailed
+            });
+            downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 다운로드했습니다.");
+            flashButtonFeedback(btn, "저장됨 ✓", 1800);
+          } catch (err) {
+            btn.textContent = btn.dataset.origLabel || evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
+            showToast("PDF 생성 중 오류가 발생했습니다: " + (err && err.message ? err.message : "다시 시도해 주세요."));
+          } finally {
+            repPdfBusy = false;
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+          }
+        });
       }).catch(function () {
         repPdfBusy = false;
         btn.disabled = false;
@@ -1293,7 +1334,11 @@
       traceState.id = "";
       traceState.spanIdx = 0;
       rcaState.nodeId = "";
-      rcaState.hideExcluded = false;
+      rcaState.showExcluded = true;
+      rcaState.q = "";
+      rcaState.filter = "all";
+      var rcaSearchResetEl = document.getElementById("evRcaCaseSearch");
+      if (rcaSearchResetEl) rcaSearchResetEl.value = "";
       liveBridgeState.integrity = "not-measured";
       liveBridgeState.integrityAlert = false;
       lastAppliedDeepLinkKey = "";

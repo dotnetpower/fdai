@@ -1,8 +1,8 @@
 ---
 title: 관리형 Trajectory 데이터셋
 translation_of: governed-trajectory-datasets.md
-translation_source_sha: 23de818be6b5681e558219d4611a4723da9b629a
-translation_revised: 2026-11-01
+translation_source_sha: 5528a380cda22bf74097a43c4c374cb197cc6cb0
+translation_revised: 2026-11-30
 ---
 
 # 관리형 Trajectory 데이터셋
@@ -166,14 +166,14 @@ Norns-to-Mimir quality gate를 사용합니다.
 
 | 책임 | 위치 |
 |------|------|
-| 묶음, 변환 결과, review, 검증 | `services/core-control-plane/src/fdai/core/trajectory/` |
-| 출처 및 데이터셋 프로바이더 계약 | `services/core-control-plane/src/fdai/shared/providers/trajectory.py` |
-| JSONL 내보내기 도구 및 scanner 격리 구역 | `services/core-control-plane/src/fdai/delivery/trajectory/` |
-| PostgreSQL 메타데이터 어댑터 | `services/core-control-plane/src/fdai/delivery/persistence/postgres_trajectory.py` |
-| 읽기 전용 admin 경로 | `services/operator-service/src/fdai_operator_service/` |
-| 오프라인 CLI | `packages/deployment-cli/src/fdai_deployment_cli/trajectory_cli.py`, `packages/deployment-cli/tests/test_trajectory_cli.py` |
-| 이행 | `alembic/versions/20260720_0048_trajectory_dataset.py`, `alembic/versions/20260814_0084_trajectory_deletion_claim.py` |
-| Focused 테스트 | `services/core-control-plane/tests/core/trajectory/`, `services/core-control-plane/tests/persistence/test_postgres_trajectory.py`, `services/core-control-plane/tests/composition/test_trajectory.py`, `services/core-control-plane/tests/agents/test_norns_trajectory.py` |
+| 묶음, 변환 결과, review, 검증 | `crates/core/fdai-domain-core/src/trajectory/` |
+| 출처 및 데이터셋 프로바이더 계약 | `crates/ports/fdai-ports/src/trajectory.py` |
+| JSONL 내보내기 도구 및 scanner 격리 구역 | `services_rs/core-control-plane/src/delivery/trajectory/` |
+| PostgreSQL 메타데이터 어댑터 | `crates/adapters/fdai-adapter-postgres/src/postgres_trajectory.py` |
+| 읽기 전용 admin 경로 | `services_rs/operator-service/src/` |
+| 오프라인 CLI | `tools_rs/fdai-deployment-cli/src/trajectory_cli.py`, `tools_rs/fdai-deployment-cli/tests/test_trajectory_cli.py` |
+| 이행 | `migrations/alembic/20260720_0048_trajectory_dataset.py`, `migrations/alembic/20260814_0084_trajectory_deletion_claim.py` |
+| Focused 테스트 | `services_rs/core-control-plane/tests/core/trajectory/`, `services_rs/core-control-plane/tests/persistence/test_postgres_trajectory.py`, `services_rs/core-control-plane/tests/composition/test_trajectory.py`, `services_rs/core-control-plane/tests/agents/test_norns_trajectory.py` |
 ## 관련 문서
 
 | 알아볼 내용 | 문서 |

@@ -1,8 +1,8 @@
 ---
 title: 수명 주기 자체 업그레이드 실패 분석
 translation_of: hub-managed-lifecycle-self-upgrade.md
-translation_source_sha: 7f95c9984513362605dbf028b23e77646812ca3c
-translation_revised: 2026-10-21
+translation_source_sha: 1eda758dac1ac5ff87e4713cbae674d5cb8410ac
+translation_revised: 2026-11-30
 ---
 # 수명 주기 자체 업그레이드 실패 분석
 
@@ -33,10 +33,10 @@ translation_revised: 2026-10-21
 
 [ADR-0003 A20](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)은
 두 슬롯을 요구하지만 동작하는 인계 제어기를 제공하지는 않습니다.
-[수명 주기 에이전트](../../../lifecycle/agent/src/fdai_lifecycle_agent/agent.py)는 준비/적용/복구
+[수명 주기 에이전트](../../../lifecycle_rs/agent/src/migrated/agent.rs)는 준비/적용/복구
 상태를 이미 보존하지만, 워크로드 롤백은 구성 요소 자체 교체와 다릅니다.
-[Hub 마이그레이션](../../../lifecycle/hub/src/fdai_lifecycle_hub/migrations.py)은 스키마 호환성을
-검사하며 [Hub 저장소](../../../lifecycle/hub/src/fdai_lifecycle_hub/store.py)는 Plan과 구성 신뢰를
+[Hub 마이그레이션](../../../lifecycle_rs/hub/src/migrated/migrations.rs)은 스키마 호환성을
+검사하며 [Hub 저장소](../../../lifecycle_rs/hub/src/migrated/store.rs)는 Plan과 구성 신뢰를
 보존합니다. 이는 향후 제어기의 입력이지, 제어기 구현의 증거가 아닙니다.
 
 워크로드 적용 테스트로 인프라 에이전트나 Target Hub의 자체 업그레이드 결과를 추론하지 않습니다.

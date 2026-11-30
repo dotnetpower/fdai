@@ -1,8 +1,8 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: f945d8de829ac00d2c5b5a5b2401596bf2f4f2ee
-translation_revised: 2026-11-27
+translation_source_sha: 2542b7d088553cecf66860fbe3638d6059a5ecff
+translation_revised: 2026-11-30
 ---
 # FDAI 로드맵
 
@@ -69,7 +69,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 7 | [deployment-ko.md](deployment/deployment-ko.md) | IaC, CI/CD, 환경, 릴리스 / 롤백 |
 | 7a | [architecture-review-board-ko.md](architecture/architecture-review-board-ko.md) | 정본 ARB 색인: 결정 경계와 온톨로지 에이전트, 근거 권한, 전달 계획 문서 |
 | 7b | [data-governance-ko.md](architecture/data-governance-ko.md) | 데이터 인벤토리, 분류, 수명 주기, 개인정보 평가, 모델 공급자 및 규정 준수 근거 |
-| 7c | [아키텍처 결정 기록](architecture/decisions/README-ko.md) | ADR 목록과 승인된 Azure day-zero 플랫폼 기준선 |
+| 7c | [아키텍처 결정 기록](architecture/decisions/README-ko.md) | ADR 목록, 승인된 Azure day-zero 플랫폼 기준선 및 Pure-Rust 런타임 전환 ([ADR-0005](architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)) |
 | 7d | [mscp-operational-profile-ko.md](architecture/mscp-operational-profile-ko.md) | 전체 적합성을 주장하지 않고 선택적으로 차용한 MSCP 효과, 주기 및 런타임 무결성 정책 |
 | 7e | [service-graduation-and-ownership-ko.md](architecture/service-graduation-and-ownership-ko.md) | 측정된 서비스 분리 게이트, single-writer 데이터 소유권, 계약, 신원, 롤백, 경계 docstring |
 | 7f | [service-decomposition-execution-plan-ko.md](architecture/service-decomposition-execution-plan-ko.md) | 5개 서비스 목표, 의존성 순서 작업 패키지, 병렬 레인, 진행 상태, 차단 요인, 근거 증적 |

@@ -1,8 +1,8 @@
 ---
 title: 구현 호환성 기록 (2026-07-06 Standard Set)
 translation_of: implementation-plan.md
-translation_source_sha: e5c676085e754103b9a06b171c9ba6f44db4c1de
-translation_revised: 2026-08-19
+translation_source_sha: d8b2d61323d5b59353b10b18eeeeedac8fecedc0
+translation_revised: 2026-11-30
 ---
 
 # 구현 호환성 기록 (2026-07-06 Standard Set)
@@ -22,8 +22,8 @@ translation_revised: 2026-08-19
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
 | 과거 standard-set 결정 R1, R2, R3, R6 및 R7 | not-applicable | [현재 reconciliation](#현재-구현-reconciliation)과 연결된 owner 문서 | 이 제안은 채택되지 않았으며 현재 런타임 동작을 정의하지 않습니다. |
-| 과거 R4 공유 projection 제안 | not-applicable | [`projection.py`](../../../services/core-control-plane/src/fdai/shared/providers/projection.py), [Assurance Twin](../operations/assurance-twin-ko.md), [Deployment Preflight](../deployment/deployment-preflight-ko.md) | 공유 프로토콜은 있지만 두 consumer는 서로 다른 현재 추상화를 유지합니다. 구현은 각 owner 문서에서 추적합니다. |
-| M1.2 starter probe 호환성 집합 | implemented | [`test_probe_catalog.py`](../../../services/core-control-plane/tests/rule_catalog/test_probe_catalog.py), [`rule-catalog/probes/`](../../../rule-catalog/probes/) | focused 테스트가 아래 네 식별자와 배포된 카탈로그의 정확한 양방향 일치를 강제합니다. |
+| 과거 R4 공유 projection 제안 | not-applicable | [`projection.py`](../../../crates/ports/fdai-ports/src/migrated/providers/projection.rs), [Assurance Twin](../operations/assurance-twin-ko.md), [Deployment Preflight](../deployment/deployment-preflight-ko.md) | 공유 프로토콜은 있지만 두 consumer는 서로 다른 현재 추상화를 유지합니다. 구현은 각 owner 문서에서 추적합니다. |
+| M1.2 starter probe 호환성 집합 | implemented | [`test_probe_catalog.py`](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py), [`rule-catalog/probes/`](../../../rule-catalog/probes/) | focused 테스트가 아래 네 식별자와 배포된 카탈로그의 정확한 양방향 일치를 강제합니다. |
 
 ### 구현 이력
 
@@ -40,7 +40,7 @@ translation_revised: 2026-08-19
 
 | 결정 | 현재 상태 | 현재 authority |
 |------|-----------|----------------|
-| R1 | 채택되지 않음 | Axis A가 기준선입니다. 독립적인 static-blast와 environment 축이 authority를 낮출 수 있습니다. [`ceiling.py`](../../../services/core-control-plane/src/fdai/core/risk_gate/ceiling.py)와 [실행 모델](../decisioning/execution-model-ko.md)이 authority를 소유합니다. |
+| R1 | 채택되지 않음 | Axis A가 기준선입니다. 독립적인 static-blast와 environment 축이 authority를 낮출 수 있습니다. [`ceiling.py`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/ceiling.rs)와 [실행 모델](../decisioning/execution-model-ko.md)이 authority를 소유합니다. |
 | R2 | 채택되지 않음 | `ConversationCoordinator`는 명시적 `SystemConsoleTool` 레지스트리를 받습니다. ActionType은 write-tool 자동 projection이 아니라 discovery 근거를 제공합니다. [Operator Console](../interfaces/operator-console-ko.md)이 표면을 소유합니다. |
 | R3 | 채택되지 않음 | `LlmBindings`는 역할별 프로토콜과 어댑터를 집계합니다. [Prompt Composition](../decisioning/prompt-composition-ko.md)이 현재 조립을 소유합니다. |
 | R4 | 이 기록 밖에서 부분 구현 | `ScratchProjection`과 Assurance Twin consumer가 존재합니다. Deployment Preflight는 `FeasibilityProbe`와 `PreflightAnalyzer`를 유지합니다. |
@@ -97,7 +97,7 @@ Starter probe 카탈로그에 포함된 ID는 정확히 다음과 같습니다:
 - `lb_backend_health`
 - `blast_radius_classifier`
 
-[`test_probe_catalog.py`](../../../services/core-control-plane/tests/rule_catalog/test_probe_catalog.py)는
+[`test_probe_catalog.py`](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py)는
 목록과 카탈로그가 양방향으로 일치하는지 확인합니다. 위의 각 식별자에는 YAML 선언이 있고 starter 카탈로그에는 이 목록에 없는
 추가 식별자가 없습니다.
 

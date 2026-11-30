@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Incident Roster and Fix History
 translation_of: operator-console-incident-roster.md
-translation_source_sha: ccc6020b6a2d0426a339c0a1af15da140db54aae
-translation_revised: 2026-10-28
+translation_source_sha: 77306f83e15d66e8d9c4903004e2dfb0d2be226f
+translation_revised: 2026-11-30
 ---
 
 # Operator Console - 인시던트 명단 and Fix 이력
@@ -434,8 +434,8 @@ RCA 가설은 "왜"를 답할 뿐 "실행"하지 않습니다: 실행 자격은 
 게이트 + 검증기에 있습니다. 경로는 읽기 담당 게이트가 적용되고, 변경 동사에는
 `405`를 반환하며, 감사 / 추적로의 링크는 제공하지만 실행 / 승인 / 롤백
 버튼은 없습니다. 투영은 순수 함수
-(`services/operator-service/src/fdai_operator_service/`)이며
-`services/operator-service/tests/`로 커버됩니다.
+(`services_rs/operator-service/src/`)이며
+`services_rs/operator-service/tests/`로 커버됩니다.
 
 ## 구현 상태
 

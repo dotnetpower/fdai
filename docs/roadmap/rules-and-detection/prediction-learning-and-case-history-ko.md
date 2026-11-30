@@ -1,7 +1,7 @@
 ---
 translation_of: prediction-learning-and-case-history.md
-translation_source_sha: 19ca9688420acd656cf1e84d0393032a00b0cad0
-translation_revised: 2026-10-19
+translation_source_sha: be5332094f1132b870646dcc55c9a59ecda19bcc
+translation_revised: 2026-11-30
 ---
 # 예측 학습 및 케이스 히스토리
 
@@ -610,7 +610,7 @@ T1 벡터 정리는 새 보존 정책이 아니라 기존 원본 삭제 의도�
 연결 가능한 PC에서 같은 소스 개정을 사용하고 다음 로컬 회귀 검사를 먼저 실행합니다.
 
 ```bash
-.venv/bin/python -m pytest -q --no-cov services/core-control-plane/tests/core/conversation/test_semantic_test_context.py services/core-control-plane/tests/agents/test_operational_context_verdict.py services/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services/operator-service/tests/test_test_context_commands.py
+.venv/bin/python -m pytest -q --no-cov services_rs/core-control-plane/tests/core/conversation/test_semantic_test_context.py services_rs/core-control-plane/tests/agents/test_operational_context_verdict.py services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py services_rs/operator-service/tests/test_test_context_commands.py
 ```
 
 저장소 검사는 임시 스키마 생성 권한이 있는 루프백 PostgreSQL의 `FDAI_DATABASE_URL`을

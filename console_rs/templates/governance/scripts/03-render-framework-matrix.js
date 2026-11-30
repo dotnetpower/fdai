@@ -221,6 +221,9 @@
       const policyBanner = document.getElementById("govMandatoryPolicyBanner");
       if (policyBanner) policyBanner.hidden = isFw || isSec || isAdv;
       if (catPane) catPane.hidden = isFw || isSec || isAdv;
+      if (typeof window.__syncGovSubShieldHostVisibility === "function") {
+        window.__syncGovSubShieldHostVisibility(railKey);
+      }
       if (fwPane) fwPane.hidden = !isFw;
       if (secPane) secPane.hidden = !isSec;
       if (advPane) advPane.hidden = !isAdv;
@@ -1103,19 +1106,19 @@
     }
     function applyWfTemplate(key) {
       localWorkflowDraftActive = false;
-      const graph = document.querySelector('.panel-view[data-panel-id="workflow-builder"] .graph-canvas');
-      if (graph) graph.hidden = false;
       const pool = isGovernanceLiveMode() ? LIVE_WF_TEMPLATES : SAMPLE_WF_TEMPLATES;
       const tpl = pool[key];
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       if (!tpl) {
         set("wfActiveName", "워크플로 없음");
-        set("wfNode1Sub", "—");
-        set("wfNode2Sub", "—");
-        set("wfNode3Sub", "—");
-        set("wfNode4Sub", "—");
         set("wfYamlPreview", "# 선택된 워크플로가 없습니다.");
         showWfValidation("");
+        return;
+      }
+      if (typeof window.__wfStudioLoadFromTemplate === "function") {
+        window.__wfStudioLoadFromTemplate(tpl);
+        const wfTitleKo = String(tpl.displayTitle || hWorkflowName(tpl.name || key || ""));
+        showWfValidation(`템플릿 · ${wfTitleKo} ${isGovernanceLiveMode() ? "저장된" : "샘플"} 정의 로드 완료 · Shadow 잠금 유지`);
         return;
       }
       const wfName = String(tpl.name || tpl.file || key || "draft-shadow.yaml");
@@ -1238,16 +1241,37 @@
       wfPanel.addEventListener("click", (e) => {
         if (!(e.target instanceof Element)) return;
         const gNode = e.target.closest("svg g.graph-node, .graph-tree .tree-node-btn");
-        if (gNode) handleWfNodePick(gNode);
+        if (!gNode) return;
+        // Delegate interactive Workflow Builder Studio nodes/tree items to 10c-workflow-studio.js (single source of truth)
+        if (gNode.hasAttribute("data-wf-step-idx") || gNode.closest("#wfStepTreeList")) return;
+        handleWfNodePick(gNode);
       });
     })();
-    document.getElementById("wfTemplateSelect")?.addEventListener("change", (e) => {
-      const val = e.target.value;
-      if (val === "local-draft") return;
+    let wfLastSelectedTemplateKey = document.getElementById("wfTemplateSelect")?.value || "pg-pool";
+    document.getElementById("wfTemplateSelect")?.addEventListener("change", async (e) => {
+      const sel = e.target;
+      const val = sel.value;
+      if (val === "local-draft") {
+        wfLastSelectedTemplateKey = val;
+        return;
+      }
+      if (localWorkflowDraftActive && typeof window.__wfStudioConfirmSwitch === "function") {
+        const proceed = await window.__wfStudioConfirmSwitch(sel, val, wfLastSelectedTemplateKey);
+        if (!proceed) {
+          sel.value = wfLastSelectedTemplateKey;
+          return;
+        }
+        localWorkflowDraftActive = false;
+      }
+      wfLastSelectedTemplateKey = val;
       applyWfTemplate(val);
       if (val && activeGovernancePanelId() === "workflow-builder") selSetItem(val);
     });
-    document.getElementById("wfDryRunBtn")?.addEventListener("click", (ev) => {
+    document.getElementById("wfDryRunBtn")?.addEventListener("click", () => {
+      if (typeof window.__wfStudioValidate === "function") {
+        window.__wfStudioValidate();
+        return;
+      }
       const yaml = document.getElementById("wfYamlPreview");
       if (!yaml || !getGovernanceCodeSource(yaml).trim()) {
         showWfValidation("선택된 정의가 없습니다. 먼저 워크플로 또는 로컬 초안을 선택하세요.");
@@ -1263,9 +1287,19 @@
       const yamlEl = document.getElementById("wfYamlPreview");
       const previous = getGovernanceCodeSource(yamlEl);
       const accepted = await confirmGovernanceAction(ev.currentTarget, "새 로컬 Shadow 초안 만들기",
-        "현재 미리보기를 새 미저장 초안으로 바꿉니다. 운영 워크플로와 저장소 파일은 변경하지 않습니다. 필요한 원문은 먼저 복사하세요.",
+        "현재 편집 내용을 새 Shadow 초안으로 초기화합니다. 운영 워크플로와 저장소 파일은 변경하지 않습니다.",
         () => epoch === governanceDataEpoch && getGovernanceCodeSource(yamlEl) === previous);
       if (!accepted) return;
+      if (typeof window.__wfStudioNewBlankDraft === "function") {
+        window.__wfStudioNewBlankDraft();
+        const select = document.getElementById("wfTemplateSelect");
+        if (select) {
+          if (!select.querySelector('option[value="local-draft"]')) select.appendChild(mkEl("option", { value: "local-draft" }, "새 Shadow 초안 (미저장)"));
+          select.value = "local-draft";
+        }
+        showWfValidation("새 Shadow 초안을 생성했습니다. 좌측에서 단계를 추가·편집하고 '초안 저장 (Shadow)'으로 원장에 기록할 수 있습니다.");
+        return;
+      }
       localWorkflowDraftActive = true;
       const nameEl = document.getElementById("wfActiveName");
       if (nameEl) nameEl.textContent = "draft-untitled-shadow.yaml";

@@ -15,5 +15,5 @@ localized labels, an audience role, and navigation metadata.
   stable English identifiers.
 
 The loader in
-[`workflow_apps.py`](../../services/core-control-plane/src/fdai/core/views/workflow_apps.py)
+[`workflow_apps.py`](../../crates/core/fdai-domain-core/src/migrated/views/workflow_apps.rs)
 validates schema, duplicate ids, lifecycle, audience, and workflow/view cross-references.

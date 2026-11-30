@@ -1,7 +1,7 @@
 ---
 translation_of: independent-operational-evidence.md
-translation_source_sha: af27f9d6277b65889ab9e457d3ab3bcf786a9cea
-translation_revised: 2026-11-04
+translation_source_sha: 707ed91f4ac5c32db351fc9d7e846fcd32e5e5f7
+translation_revised: 2026-11-30
 ---
 # 독립 운영 근거 발급
 
@@ -115,7 +115,7 @@ Forseti의 버전 2 baseline 평가 커버리지와 그로부터 도출한 T0 �
 기능은 공유 테이블 직접 접근 없이 코드 보안 검토와 등록 기록을 유지합니다. 이 권한이나 감사 해시
 기준점은 운영 근거 수락을 발급하지 않습니다.
 
-Core 경로는 `services/core-control-plane/src/fdai/` 기준이며, 그 밖의 경로는 리포지토리 루트 기준입니다. 이
+Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 경로는 리포지토리 루트 기준입니다. 이
 섹션은 검토 당시 설계가 메우려던 공백을 기록하며, 현재 구현된 내용은 [구현 참고 사항](#구현-참고-사항)에서
 설명합니다.
 
@@ -160,7 +160,7 @@ Core 경로는 `services/core-control-plane/src/fdai/` 기준이며, 그 밖의 
   생산자 외부에서 비롯된 사실은 다른 신원이 쓰는 출처로도 교차 확인합니다. Core 상태 복사, 호출자 신원
   해싱, `deployment-apply` 근거 재사용은 인증으로 인정하지 않습니다.
 - **사람 principal.** 검증기는 나중에 사람을 다시 인증하지 않습니다. 대신
-  `services/operator-service/src/fdai_operator_service/auth.py`의 `OperatorAuthenticator`가 토큰을 검증할 때
+  `services_rs/operator-service/src/auth.py`의 `OperatorAuthenticator`가 토큰을 검증할 때
   보존하게 될 본문 없는 인증 증적을 읽습니다. 여기에는 발급자, 대상, 테넌트 digest, subject, principal 종류,
   초과(overage) 없음 표시가 붙은 정확한 그룹 id, 토큰 식별자 digest, 발급 및 만료 시각, 확인된 역할, 역할 매핑
   개정이 담깁니다. 토큰은 보관하지 않고, 로컬 CLI 세션의 증적은 `local-loopback`이며, 이 증적은 선행 조건입니다.
@@ -315,7 +315,7 @@ principal과 증명 저장소 주소에 바인딩합니다. 이런 값은 리포
 | 증명 | 재조회 대상 |
 |------|-------------|
 | 인증 | 테스트 맥락 명령 행으로 제한한 뷰로 읽은, 멱등성 키에 해당하는 Operator 발신함 기록. `principal_kind=human`, `principal_id`와 같은 `scope.subject_id`, `accepted_at` 시점에 유효한 인증 증적 |
-| 근거 | `services/operator-service/src/fdai_operator_service/test_context_runtime.py`의 `command_from_record`와 같은 규칙으로 다시 만든 명령이 조회와 일치하고, 권한 부여가 해당 작업을 허용하며, 대상이 범위 안에 있음 |
+| 근거 | `services_rs/operator-service/src/test_context_runtime.py`의 `command_from_record`와 같은 규칙으로 다시 만든 명령이 조회와 일치하고, 권한 부여가 해당 작업을 허용하며, 대상이 범위 안에 있음 |
 | 완전성 | 키마다 기록이 정확히 하나이고, `request_digest`가 일치하며, 권한 부여와 범위 개정이 완전하고, 거부된 전달 상태가 없음 |
 | 충돌 | 같은 키에 다른 digest를 가진 두 번째 기록이 없고, 철회된 권한 부여나 대체된 정책 개정이 없음 |
 | 최신성 정책 | `accepted_at`부터 600초. 더 오래된 명령은 다시 제출해야 함 |
@@ -544,7 +544,7 @@ shadow로 내려가지만 발급 장애는 해당 목적만 `unavailable`로 만
   역할과 읽기 역할로 Core가 두 기록 모두 만들 수 없고 재생이 멱등임을 증명합니다. 이름표 없는 제거나 축소도
   기록을 폐기하고, 일상적 교체는 폐기하지 않음을 확인합니다.
 - **회귀 기준선.** `core/readiness/test_decision_evidence.py` 같은 기존 의사결정 근거 테스트,
-  `services/core-control-plane/tests/` 아래 각 소비자의 집중 테스트, semantic 인증 증적 참조를 기본적으로
+  `services_rs/core-control-plane/tests/` 아래 각 소비자의 집중 테스트, semantic 인증 증적 참조를 기본적으로
   꺼 두는 Operator 조립 테스트가 계속 통과합니다. 이 Operator 테스트 모듈은 선택적 PDF 렌더러 버전 범위
   같은 서비스 배포판 구성도 검사하며, 이 검사는 근거 권한을 갖지 않습니다.
 
@@ -562,7 +562,7 @@ shadow로 내려가지만 발급 장애는 해당 목적만 `unavailable`로 만
 
 ## 구현 참고 사항
 
-Core 경로는 `services/core-control-plane/src/fdai/` 기준 상대 경로입니다. 각 항목은 현재 설계가 구현된 방식을
+Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니다. 각 항목은 현재 설계가 구현된 방식을
 기록하며, 남은 작업은 [구현 원장](../../roadmap-implementation/rules-and-detection/independent-operational-evidence.md)에서
 추적합니다.
 

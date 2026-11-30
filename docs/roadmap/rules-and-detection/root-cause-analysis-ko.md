@@ -1,8 +1,8 @@
 ---
 title: 근본원인 분석
 translation_of: root-cause-analysis.md
-translation_source_sha: 531899e35db9d8655d205a3c0e52216c8fdac28f
-translation_revised: 2026-10-20
+translation_source_sha: 240339dad8a508da25f27e53e8f2c254c2f8e6a1
+translation_revised: 2026-11-30
 ---
 # 근본원인 분석
 
@@ -249,7 +249,7 @@ Reader를 사용하고 일치하는 historical 인벤토리 세대에서 프로�
 ## 읽기 전용 운영자 화면
 
 Shadow `rca.hypothesis` 감사 항목은
-`services/operator-service/src/fdai_operator_service/rca_projection.py`의
+`services_rs/operator-service/src/rca_projection.py`의
 `GET /rca?correlation=<id>`를 통해 **History > RCA** 패널로 프로젝션됩니다. 이 프로젝션은 같은
 감사 스트림에서 티어별 가설, 인용, 구조화된 T1 사슬, grounding 상태 및 연결된 대응 계획을
 표시합니다. 판단을 보류한 가설은 신뢰할 수 있는 원인이 아니라 근거 부족으로 표시됩니다. 이

@@ -1,8 +1,8 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: c8921dd96443fc654f56760012ce8eedbbcb85b3
-translation_revised: 2026-10-08
+translation_source_sha: f3d2c73e2e646e072c0f9aed5c277cf1b230c321
+translation_revised: 2026-11-30
 ---
 # 코드 맵
 
@@ -14,71 +14,70 @@ translation_revised: 2026-10-08
 
 ## 설계 개요
 
-- **서비스 소유권:** 배포 가능한 각 서비스는 패키지, 테스트, 마이그레이션, 런타임 조립을 소유합니다.
-- **Core 소유권:** Core 컨트롤 플레인은 결정론적 판단, 온톨로지 처리, 에이전트, 권한 게이트를 `fdai` 네임스페이스 안에 유지합니다.
-- **공유 계약:** 프로세스 간 wire 형식은 구현을 포함하지 않는 패키지에 둡니다. 검증과 비즈니스 판단은 각 서비스가 유지합니다.
-- **통합 소유권:** 루트 통합 테스트는 서비스 간 호환성, 저장소 구조, 배포 토폴로지, 롤백 경계를 검증합니다.
+- **헥사고널 크레이트 소유권:** 순수 도메인 로직은 I/O 금지 경계인 `crates/core/fdai-domain-core`에, 공급자 트레이트는 `crates/ports/fdai-ports`에, 와이어 계약은 `crates/contracts/`에, 비동기 런타임/인프라 드라이버는 `crates/adapters/`에 배치합니다.
+- **서비스 소유권:** `services_rs/` 및 `lifecycle_rs/` 아래의 배포 가능한 각 Rust 서비스는 자체 `Cargo.toml`, Axum 진입점, 핸들러, 테스트를 소유합니다.
+- **독립형 콘솔:** `console_rs/`(`fdai-console-v4`)는 Node.js 런타임 없이 Axum으로 Pure-Rust 운영자 웹 콘솔을 직접 제공합니다.
+- **워크스페이스 게이트:** `tools_rs/fdai-xtask/`가 Zero-Python 활성 경계, 헥사고널 코어 격리, SQL 마이그레이션 순서(`migrations/`), 저장소 위생을 강제합니다. 기존 Python 코드는 `_archive/python/`에 읽기 전용 보관합니다.
 
-## 물리 서비스 소유권
+## 물리 크레이트 및 서비스 소유권
 
-| 소유자 | 소스 | 테스트 | 배포 단위 |
-|--------|------|--------|-----------|
-| Core 컨트롤 플레인 | [fdai](../../../services/core-control-plane/src/fdai/) 및 [fdai_core_service](../../../services/core-control-plane/src/fdai_core_service/) | [Core 테스트](../../../services/core-control-plane/tests/) | `fdai-core-control-plane` |
-| Operator Service | [fdai_operator_service](../../../services/operator-service/src/fdai_operator_service/) | [Operator 테스트](../../../services/operator-service/tests/) | `fdai-operator-service` |
-| Document Ingestion API | [fdai_ingestion_api_service](../../../services/document-ingestion-api/src/fdai_ingestion_api_service/) | [Ingestion API 테스트](../../../services/document-ingestion-api/tests/) | `fdai-document-ingestion-api` |
-| Document Processing Worker | [fdai_document_worker_service](../../../services/document-processing-worker/src/fdai_document_worker_service/) | [Worker 테스트](../../../services/document-processing-worker/tests/) | `fdai-document-processing-worker` |
-| Isolated Executor | [fdai_executor_service](../../../services/isolated-executor/src/fdai_executor_service/) | [Executor 테스트](../../../services/isolated-executor/tests/) | `fdai-isolated-executor-service` |
-| System Knowledge Service | [fdai_system_knowledge_service](../../../services/system-knowledge-service/src/fdai_system_knowledge_service/) | [System Knowledge 테스트](../../../services/system-knowledge-service/tests/) | `fdai-system-knowledge-service` |
-| 서비스 계약 | [fdai_service_contracts](../../../packages/service-contracts/src/fdai_service_contracts/) | [계약 테스트](../../../packages/service-contracts/tests/) | `fdai-service-contracts` |
-| 런타임 진단 | [fdai_runtime_diagnostics](../../../packages/runtime-diagnostics/src/fdai_runtime_diagnostics/) | [진단 테스트](../../../packages/runtime-diagnostics/tests/) | `fdai-runtime-diagnostics` |
-| 선택적 Cost Governance 패키지 | [fdai_cost_governance](../../../extensions/cost-governance/src/fdai_cost_governance/) | [패키지 테스트](../../../extensions/cost-governance/tests/) | `fdai-cost-governance` |
-| 서비스 간 통합 | 해당 없음 | [루트 통합 테스트](../../../tests/integration/) | 가상 루트 전용 |
+| 소유자 | 크레이트 / 소스 | 테스트 | 바이너리 / 라이브러리 |
+|--------|-----------------|--------|-----------------------|
+| Core 컨트롤 플레인 | [services_rs/core-control-plane](../../../services_rs/core-control-plane/src/) | `cargo test -p fdai-core-control-plane` | `fdai-core-control-plane` |
+| Operator Service | [services_rs/operator-service](../../../services_rs/operator-service/src/) | `cargo test -p fdai-operator-service` | `fdai-operator-service` |
+| Document Ingestion API | [services_rs/document-ingestion-api](../../../services_rs/document-ingestion-api/src/) | `cargo test -p fdai-document-ingestion-api` | `fdai-document-ingestion-api` |
+| Document Processing Worker | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) | `cargo test -p fdai-document-processing-worker` | `fdai-document-processing-worker` |
+| Isolated Executor | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) | `cargo test -p fdai-isolated-executor` | `fdai-isolated-executor` |
+| System Knowledge Service | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) | `cargo test -p fdai-system-knowledge-service` | `fdai-system-knowledge-service` |
+| 운영자 콘솔 v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v4` | `fdai-console-v4` |
+| 도메인 코어 (I/O 금지) | [crates/core/fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | `cargo test -p fdai-domain-core` | `fdai-domain-core` |
+| 공급자 포트 | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) | `cargo test -p fdai-ports` | `fdai-ports` |
+| 서비스 계약 | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) | `cargo test -p fdai-contracts` | `fdai-contracts` |
+| 런타임 진단 | [crates/contracts/fdai-diagnostics](../../../crates/contracts/fdai-diagnostics/src/) | `cargo test -p fdai-diagnostics` | `fdai-diagnostics` |
+| 인프라 어댑터 | [crates/adapters](../../../crates/adapters/) (`postgres`, `kafka`, `cloud`, `http-runtime`) | `cargo test -p fdai-adapter-postgres -p fdai-adapter-kafka -p fdai-adapter-cloud -p fdai-http-runtime` | 워크스페이스 어댑터 크레이트 |
+| 수명 주기 허브 / 에이전트 / 매니저 / 릴리스 허브 | [lifecycle_rs](../../../lifecycle_rs/) (`hub`, `agent`, `manager`, `release-hub`) | `cargo test -p fdai-hub -p fdai-agent -p fdai-manager -p fdai-release-hub` | 수명 주기 바이너리 |
+| 선택적 확장 패키지 | [extensions_rs](../../../extensions_rs/) (`aks-commerce`, `code-assurance`, `cost-governance`, `governed-chaos-provider`) | `cargo test -p fdai-aks-commerce -p fdai-code-assurance -p fdai-cost-governance -p fdai-governed-chaos-provider` | 확장 크레이트 |
+| 배포 CLI 및 워크스페이스 게이트 | [tools_rs/fdai-deployment-cli](../../../tools_rs/fdai-deployment-cli/src/) 및 [tools_rs/fdai-xtask](../../../tools_rs/fdai-xtask/src/) | `cargo test -p fdai-deployment-cli -p fdai-xtask` | `fdai-deployment-cli`, `fdai-xtask` |
+| 평가 SDK 및 벤치마크 | [crates/domain/evaluation-sdk](../../../crates/domain/evaluation-sdk/src/) 및 [benchmarks_rs](../../../benchmarks_rs/) (`cybergym`, `sregym`) | `cargo test -p fdai-evaluation-sdk -p fdai-bench-cybergym -p fdai-bench-sregym` | 평가 및 벤치마크 크레이트 |
 
-## Core 컨트롤 플레인 지도
+## Core 컨트롤 플레인 및 도메인 지도
 
-Core 배포 단위는 전체 `fdai` 네임스페이스를 유지합니다. 다음 표는 안정적인 하위 시스템 경계를 안내합니다. 동작 세부 정보와 제공 근거는 연결된 설계 문서와 구현 원장에서 확인합니다.
+도메인 로직은 I/O 금지 경계인 [`fdai-domain-core`](../../../crates/core/fdai-domain-core/src/) 크레이트와 런타임 바이너리 [`services_rs/core-control-plane`](../../../services_rs/core-control-plane/src/)로 명확히 분리됩니다.
 
-| 영역 | 소스 | 테스트 | 소유 설계 |
-|------|------|--------|-----------|
-| 컨트롤 루프와 판단 사례 | [control_loop](../../../services/core-control-plane/src/fdai/core/control_loop/) 및 [decision_case](../../../services/core-control-plane/src/fdai/core/decision_case/) | [Core 테스트](../../../services/core-control-plane/tests/core/) | [실행 모델](../decisioning/execution-model-ko.md) |
-| 에이전트 런타임 | [agents](../../../services/core-control-plane/src/fdai/agents/) | [에이전트 테스트](../../../services/core-control-plane/tests/agents/) | [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
-| 대화, typed 판단 정규화 및 의미 조회 | [conversation](../../../services/core-control-plane/src/fdai/core/conversation/) 및 [knowledge](../../../services/core-control-plane/src/fdai/core/knowledge/) | [대화 테스트](../../../services/core-control-plane/tests/conversation/) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
-| 운영 온톨로지와 인스턴스 그래프 | [ontology_platform](../../../services/core-control-plane/src/fdai/core/ontology_platform/) | [온톨로지 테스트](../../../services/core-control-plane/tests/core/ontology_platform/) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
-| 운영 맥락 | [operational_context](../../../services/core-control-plane/src/fdai/core/operational_context/) | [운영 맥락 테스트](../../../services/core-control-plane/tests/core/operational_context/) | [운영 의도 원본](operating-intent-source-ko.md) |
-| 감지와 조사 | [detection](../../../services/core-control-plane/src/fdai/core/detection/) 및 [investigation](../../../services/core-control-plane/src/fdai/core/investigation/) | [감지 테스트](../../../services/core-control-plane/tests/core/detection/) 및 [조사 테스트](../../../services/core-control-plane/tests/core/investigation/) | [관측성과 감지](../rules-and-detection/observability-and-detection-ko.md) |
-| 알림 과다 수신 관리 | [alert_noise](../../../services/core-control-plane/src/fdai/core/detection/alert_noise/), [런타임 연결](../../../services/core-control-plane/src/fdai/runtime/alert_noise.py), [Operator 경계](../../../services/operator-service/src/fdai_operator_service/alert_quality.py) | [알림 Core 테스트](../../../services/core-control-plane/tests/core/detection/alert_noise/) 및 [Operator 테스트](../../../services/operator-service/tests/test_alert_quality.py) | [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md) |
-| 근본 원인 분석과 평가 | [RCA](../../../services/core-control-plane/src/fdai/core/rca/) 및 [framework_assessment](../../../services/core-control-plane/src/fdai/core/framework_assessment/) | [RCA 테스트](../../../services/core-control-plane/tests/core/rca/) 및 [평가 테스트](../../../services/core-control-plane/tests/core/framework_assessment/) | [근본 원인 분석](../rules-and-detection/root-cause-analysis-ko.md) |
-| 코드 보안 점검 결과와 조치 팩 | [code_findings](../../../services/core-control-plane/src/fdai/core/security/code_findings/), [카탈로그](../../../rule-catalog/code-security/), and [운영자 CLI](../../../services/core-control-plane/src/fdai/delivery/code_security_cli.py), [스캔 요청](../../../services/core-control-plane/src/fdai/delivery/code_security_scan_requests.py) | [코드 점검 결과 테스트](../../../services/core-control-plane/tests/core/security/code_findings/), [스캔 요청 테스트](../../../services/core-control-plane/tests/delivery/test_code_security_scan_requests.py) | [코드 보안 점검 결과](../operations/code-security-findings-ko.md), [코드 보안 스캔](../operations/code-security-scanning-ko.md) |
-| Workflow와 실행 조정 | [workflow](../../../services/core-control-plane/src/fdai/core/workflow/) 및 [executor](../../../services/core-control-plane/src/fdai/core/executor/) | [Workflow 테스트](../../../services/core-control-plane/tests/core/workflow/) 및 [실행기 테스트](../../../services/core-control-plane/tests/core/executor/) | [실행 권한 온톨로지](../decisioning/execution-authorization-ontology-ko.md) |
-| Rule Catalog 런타임 | [rule_catalog](../../../services/core-control-plane/src/fdai/rule_catalog/) | [Rule Catalog 테스트](../../../services/core-control-plane/tests/rule_catalog/) | [Rule Catalog 수집](../rules-and-detection/rule-catalog-collection-ko.md) |
-| Rule 활성화 세대 | [rule_activation](../../../services/core-control-plane/src/fdai/core/rule_activation/) 및 [런타임 바인딩](../../../services/core-control-plane/src/fdai/runtime/rule_activation.py) | [Rule 활성화 테스트](../../../services/core-control-plane/tests/core/rule_activation/) | [Rule Governance](../rules-and-detection/rule-governance-ko.md) |
-| 측정 및 통제된 코호트 근거 | [측정 코어](../../../services/core-control-plane/src/fdai/core/measurement/) 및 [측정 전달](../../../services/core-control-plane/src/fdai/delivery/measurement/) | [측정 테스트](../../../services/core-control-plane/tests/core/measurement/) 및 [전달 측정 테스트](../../../services/core-control-plane/tests/delivery/measurement/) | [목표와 메트릭](goals-and-metrics-ko.md) |
-| Prompt와 모델 바인딩 | [prompts](../../../services/core-control-plane/src/fdai/core/prompts/) 및 [LLM 조립](../../../services/core-control-plane/src/fdai/composition/wire_llm.py) | [Prompt 테스트](../../../services/core-control-plane/tests/core/prompts/) | [Prompt 조립](../decisioning/prompt-composition-ko.md) |
-| 전달과 영속성 어댑터 | [delivery](../../../services/core-control-plane/src/fdai/delivery/) | [전달 테스트](../../../services/core-control-plane/tests/delivery/) 및 [영속성 테스트](../../../services/core-control-plane/tests/persistence/) | [프로젝트 구조](project-structure-ko.md) |
-| 조립과 런타임 | [composition](../../../services/core-control-plane/src/fdai/composition/) 및 [runtime](../../../services/core-control-plane/src/fdai/runtime/) | [조립 테스트](../../../services/core-control-plane/tests/composition/) 및 [런타임 테스트](../../../services/core-control-plane/tests/runtime/) | [프로젝트 구조](project-structure-ko.md) |
-| Core 서비스 진입점 | [fdai_core_service](../../../services/core-control-plane/src/fdai_core_service/) | [Core 서비스 테스트](../../../services/core-control-plane/tests/) | [다중 서비스 저장소 레이아웃](multi-service-repository-layout-ko.md) |
+| 영역 | 소스 | 소유 설계 |
+|------|------|-----------|
+| 컨트롤 루프, 판테온 런타임 및 숙의 | [pantheon_control_loop.rs](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs), [pantheon_deliberation.rs](../../../services_rs/core-control-plane/src/pantheon_deliberation.rs), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
+| 대화 근거화, 환각 방지 및 커맨드 덱 | [conversation_grounding.rs](../../../crates/core/fdai-domain-core/src/conversation_grounding.rs), [anti_hallucination.rs](../../../crates/core/fdai-domain-core/src/anti_hallucination.rs), [constitutional_command_deck.rs](../../../crates/core/fdai-domain-core/src/constitutional_command_deck.rs) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
+| 인과 온톨로지, 보증 트윈 및 카탈로그 동기화 | [causal_ontology.rs](../../../crates/core/fdai-domain-core/src/causal_ontology.rs), [assurance_twin_core.rs](../../../crates/core/fdai-domain-core/src/assurance_twin_core.rs), [ontology_catalog_sync.rs](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
+| 변경 관리 및 검증 | [change_management.rs](../../../crates/core/fdai-domain-core/src/change_management.rs), [change_verification.rs](../../../crates/core/fdai-domain-core/src/change_verification.rs) | [상용 변경 관리 연동](../change-management/commercial-change-management-integration-ko.md) |
+| 관측기, AKS 아웃바운드 커넥터 및 워크로드/네트워크 분석기 | [azure_inventory_observer.rs](../../../services_rs/core-control-plane/src/azure_inventory_observer.rs), [azure_log_observer.rs](../../../services_rs/core-control-plane/src/azure_log_observer.rs), [aks_outbound_connector.rs](../../../services_rs/core-control-plane/src/aks_outbound_connector.rs), [k8s_workload_analyzer.rs](../../../crates/core/fdai-domain-core/src/k8s_workload_analyzer.rs), [network_posture_analyzer.rs](../../../crates/core/fdai-domain-core/src/network_posture_analyzer.rs) | [관측성과 감지](../rules-and-detection/observability-and-detection-ko.md) 및 [AKS 아웃바운드 커넥터](aks-outbound-connector-ko.md) |
+| 엔터프라이즈 코드 보안 및 공급망 보호 | [code_security_enterprise.rs](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs), [extensions_rs/code-assurance](../../../extensions_rs/code-assurance/src/), [rule-catalog/code-security](../../../rule-catalog/code-security/) | [코드 보안 점검 결과](../operations/code-security-findings-ko.md) 및 [코드 보안 스캔](../operations/code-security-scanning-ko.md) |
+| Azure IAM 권한 그룹 | [azure_iam_catalog.rs](../../../crates/core/fdai-domain-core/src/azure_iam_catalog.rs), [azure_iam_groups.rs](../../../crates/contracts/fdai-contracts/src/azure_iam_groups.rs) | [Azure IAM 권한 그룹](azure-iam-permission-groups-ko.md) |
+| AI MCP 및 규칙 진화 | [ai_mcp_and_rule_evolution.rs](../../../services_rs/core-control-plane/src/ai_mcp_and_rule_evolution.rs) | [규칙 거버넌스](../rules-and-detection/rule-governance-ko.md) |
+| 고차 모니터링 및 이관 코어 모듈 | [higher_order_monitor.rs](../../../crates/core/fdai-domain-core/src/higher_order_monitor.rs), [services_rs/core-control-plane/src/migrated](../../../services_rs/core-control-plane/src/migrated/) | [프로젝트 구조](project-structure-ko.md) |
 
 ## 독립 서비스 지도
 
-| 서비스 | 책임 | 패키지 지도 |
-|--------|------|-------------|
-| Operator Service | 인증된 운영자 API, 조회 모델, 승인 채널, 영속 대화 변환 | [패키지](../../../services/operator-service/src/fdai_operator_service/) 및 [설계](../interfaces/operator-console-ko.md) |
-| Document Ingestion API | 업로드 접수, 커넥터 상태, 문서 정책, 수집 게시 | [패키지](../../../services/document-ingestion-api/src/fdai_ingestion_api_service/) 및 [설계](../interfaces/document-ingestion-ko.md) |
-| Document Processing Worker | 영속 추출, 광학 문자 인식, 인덱싱, 게시 | [패키지](../../../services/document-processing-worker/src/fdai_document_worker_service/) 및 [설계](../interfaces/document-lifecycle-governance-ko.md) |
-| Isolated Executor | Thor 소유 명령 처리, 공급자 효과, 실행 증적 | [패키지](../../../services/isolated-executor/src/fdai_executor_service/) 및 [설계](../decisioning/execution-model-ko.md) |
-| System Knowledge Service | 상호 배타적인 Bot Framework 또는 HMAC 인증 Outgoing Webhook 멘션 유입을 통한 release 연결 저장소 지식 검색, 운영 권한 없음 | [패키지](../../../services/system-knowledge-service/src/fdai_system_knowledge_service/) 및 [설계](../interfaces/system-knowledge-service-ko.md) |
-| Cost Governance 확장 | 선택적으로 독립 패키지화한 비용 분석과 정책 통합 | [패키지](../../../extensions/cost-governance/src/fdai_cost_governance/) 및 [설계](finops-package-architecture-ko.md) |
-| Console | Operator Service 계약을 사용하는 간결한 운영자 단일 페이지 애플리케이션 | [패키지](../../../console/) 및 [설계](../interfaces/operator-console-ko.md) |
+| 서비스 | 책임 | 크레이트 지도 |
+|--------|------|---------------|
+| Operator Service | 인증된 운영자 API, 조회 모델, 승인 채널, 구독 보호 투영 및 영속 대화 변환 | [services_rs/operator-service](../../../services_rs/operator-service/src/) 및 [설계](../interfaces/operator-console-ko.md) |
+| Document Ingestion API | 업로드 접수, 커넥터 상태, 문서 정책, 수집 게시 | [services_rs/document-ingestion-api](../../../services_rs/document-ingestion-api/src/) 및 [설계](../interfaces/document-ingestion-ko.md) |
+| Document Processing Worker | 영속 추출, 로컬 Rust OCR, 인덱싱, 게시 | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) 및 [설계](../interfaces/document-lifecycle-governance-ko.md) |
+| Isolated Executor | Thor 소유 명령 처리, 공급자 효과, 실행 증적 | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) 및 [설계](../decisioning/execution-model-ko.md) |
+| System Knowledge Service | 상호 배타적인 Bot Framework 또는 HMAC 인증 Outgoing Webhook 멘션 유입을 통한 release 연결 저장소 지식 검색, 운영 권한 없음 | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) 및 [설계](../interfaces/system-knowledge-service-ko.md) |
+| 운영자 콘솔 v4 | 8개 도메인 허브, 라이브 PostgreSQL 조회 투영, 스트리밍 채팅, Typst PDF 보고서를 제공하는 Pure-Rust Axum SSR 콘솔 | [console_rs](../../../console_rs/) 및 [설계](../interfaces/operator-console-ko.md) |
+| 수명 주기 허브 및 릴리스 허브 | 플릿 릴리스 카탈로그, 서명 번들 거버넌스, 관리형 업그레이드 컨트롤 플레인 | [lifecycle_rs/hub](../../../lifecycle_rs/hub/) 및 [lifecycle_rs/release-hub](../../../lifecycle_rs/release-hub/) |
 
-서비스는 다른 서비스 구현이 아니라 [fdai-service-contracts](../../../packages/service-contracts/)에 의존합니다. 로컬 및 배포 조립은 같은 논리 topic, 멱등성, 준비 상태, 증적 경계를 유지합니다.
+서비스는 다른 서비스 구현 크레이트가 아니라 [`fdai-contracts`](../../../crates/contracts/fdai-contracts/)와 [`fdai-ports`](../../../crates/ports/fdai-ports/)에 의존합니다. 로컬 및 배포 조립은 같은 논리 topic, 멱등성, 준비 상태, 증적 경계를 유지합니다.
 
-## 공유 패키지
+## 공유 크레이트
 
-| 패키지 | 책임 | 테스트 |
-|--------|------|--------|
-| [fdai-service-contracts](../../../packages/service-contracts/) | 서비스 조립이나 공급자 I/O가 없는 버전별 프로세스 간 wire 서술자, codec, 준비 상태 레코드, 호환성 검사 | [계약 테스트](../../../packages/service-contracts/tests/) |
-| [github-app-auth](../../../packages/github-app-auth/) | 승인된 서비스 이미지가 공유하는 갱신 가능한 GitHub App 자격 증명 | [패키지 테스트](../../../packages/github-app-auth/tests/) |
-| [runtime-diagnostics](../../../packages/runtime-diagnostics/) | 제품 또는 실행 권한 없이 소유자 전용 Unix 소켓을 통해 명시적으로 활성화하는 로컬 전용 CPU, Python 힙, 프로세스 및 단계 프로파일링 | [진단 테스트](../../../packages/runtime-diagnostics/tests/) |
+| 크레이트 | 책임 | 소스 |
+|----------|------|------|
+| `fdai-contracts` | 서비스 조립이나 공급자 I/O가 없는 버전별 프로세스 간 wire 서술자, codec, 준비 상태 레코드, 호환성 검사 | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) |
+| `fdai-diagnostics` | 제품 또는 실행 권한 없이 명시적으로 활성화하는 로컬 전용 CPU, 메모리, 프로세스 및 단계 프로파일링 계약 | [crates/contracts/fdai-diagnostics](../../../crates/contracts/fdai-diagnostics/src/) |
+| `fdai-ports` | 상태 저장소, 이벤트 버스, 클라우드 공급자, 시크릿, 변경 브리지를 위한 공급자 중립 트레이트 | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) |
+| `fdai-adapter-postgres`, `fdai-adapter-kafka`, `fdai-adapter-cloud`, `fdai-http-runtime` | 공급자 포트, 인증, SSE, 로컬 OCR, 라이브 인프라 연결을 구현하는 실제 비동기 Tokio/Axum/rustls 드라이버 | [crates/adapters](../../../crates/adapters/) |
 
 [공유 계약 런타임 참조](../../reference/shared-contract-runtime-ko.md)에서 버전 협상, 논리 topic, 실행 장소, 호환성 규칙을 설명합니다.
 
@@ -86,15 +85,16 @@ Core 배포 단위는 전체 `fdai` 네임스페이스를 유지합니다. 다�
 
 | 경로 | 책임 |
 |------|------|
-| [evaluation-sdk](../../../evaluation-sdk/) 및 [benchmarks](../../../benchmarks/) | 독립 패키지형 평가 계약과 외부 harness driver |
-| [eval/golden-dataset](../../../eval/golden-dataset/) | 이중 언어 의미 질문, 형식화된 관측, 답변 기준 |
-| [extensions](../../../extensions/) | 선택적 독립 패키지 기능 |
+| [Cargo.toml](../../../Cargo.toml) 및 [deny.toml](../../../deny.toml) | Pure-Rust 워크스페이스 매니페스트, 엄격한 린트 정책 및 금지 크레이트 강제 |
+| [migrations](../../../migrations/) | `fdai-xtask check-migrations`로 검증하는 순서 보장 순수 SQL 스키마 마이그레이션 (`0000_execution_order.json`) |
+| [deploy_rs](../../../deploy_rs/) | Distroless Dockerfile, Kubernetes 매니페스트 및 로컬 9-서비스 Rust 풀스택 실행 스크립트 |
+| [eval](../../../eval/) 및 [benchmarks_rs](../../../benchmarks_rs/) | 이중 언어 평가 데이터셋 및 CyberGym / SREGym Rust 벤치마크 하네스 |
 | [rule-catalog](../../../rule-catalog/) | Catalog-as-code 스키마, 어휘, 규칙, 수집 원본 |
 | [policies](../../../policies/) | OPA/Rego policy-as-code |
-| [console](../../../console/) | 운영자 웹 애플리케이션 |
 | [infra](../../../infra/) | Terraform 모듈과 배포 루트 |
-| [cli](../../../cli/) 및 [deployment-cli](../../../packages/deployment-cli/) | 운영자 및 배포 명령줄 도구 |
-| [scripts](../../../scripts/) | 저장소 품질, 개발, 배포, 에이전트 workflow 자동화 |
+| [console](../../../console/) 및 [cli](../../../cli/) | 기존 SPA UI 소스 및 운영자 CLI 도구 |
+| [scripts](../../../scripts/) | 저장소 무결성, 배포 및 문서 링크 검증 보조 스크립트 |
+| [_archive/python](../../../_archive/python/) | 전환 이전 Python 구현의 읽기 전용 이력 보관소 (빌드 및 배포 제외) |
 
 ## 이 지도 유지 관리
 

@@ -2,9 +2,9 @@
 
 This directory holds the versioned data that turns scanner findings into canonical code-security
 issues and remediation packs. The deterministic code under
-[`services/core-control-plane/src/fdai/core/security/code_findings/`](../../services/core-control-plane/src/fdai/core/security/code_findings/)
+[`services/core-control-plane/src/fdai/core/security/code_findings/`](../../crates/core/fdai-domain-core/src/migrated/security/code_findings/)
 reads it through
-[`fdai.rule_catalog.code_security`](../../services/core-control-plane/src/fdai/rule_catalog/code_security.py).
+[`fdai.rule_catalog.code_security`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/code_security.rs).
 The design is in [Code Security Findings](../../docs/roadmap/operations/code-security-findings.md).
 
 > This catalog grants no authority. It parameterizes severity, priority, grouping, and the diff
@@ -39,4 +39,4 @@ The design is in [Code Security Findings](../../docs/roadmap/operations/code-sec
 - Changing a verifier rule or the Python verifier requires re-running `evaluate-verifiers` and
   updating the `promotion` list in `verifiers.yaml` in the same change.
 - Run the focused tests after a change:
-  `uv run pytest -q --no-cov services/core-control-plane/tests/core/security/code_findings`.
+  `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/security/code_findings`.

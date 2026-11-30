@@ -1,8 +1,8 @@
 ---
 title: FDAI 운영 온톨로지
 translation_of: operating-ontology.md
-translation_source_sha: df44ebadb8fa44300cb4fb0b85c886c0195b5d36
-translation_revised: 2026-11-09
+translation_source_sha: 061c8e6acfeb0fce50cb7a9783e280beaae01491
+translation_revised: 2026-11-30
 ---
 # FDAI 운영 온톨로지
 
@@ -165,7 +165,7 @@ FDAI는 domain-agnostic하지 않습니다. 안정적인 도메인 모델을 가
 초기 SRE 배포에서는 `BusinessCapability`를 선택적으로 사용할 수 있습니다.
 `BusinessService`, `Workload`, 리소스 대응은 최소 operational spine을 구성합니다. 대응되지
 않은 리소스는 `unknown_service`로 계속 표시하며 synthetic 서비스에 자동 할당하지 않습니다. 이
-표시자는 [`project_operating_scope`](../../../services/core-control-plane/src/fdai/core/operational_context/operating_scope.py)가 구현하며 어떤 권한도 부여하지 않습니다.
+표시자는 [`project_operating_scope`](../../../crates/core/fdai-domain-core/src/migrated/operational_context/operating_scope.rs)가 구현하며 어떤 권한도 부여하지 않습니다.
 프로바이더 native 타입 coverage는 별도 축입니다. 검토된 중립 mapping이 없는 행은 `unclassified-resource`로 보존되며 검토된 mapping이 도달할 때까지 `unknown_service`를 받습니다. 배포는 `BusinessService`와 `Workload`에 범위가 제한되고 정규화되며 대/소문자를 구분하지 않고 고유한 alias를 추가할 수 있습니다.
 대화형 확인은 정확한 id, 이름 또는 승인 alias만 허용합니다. Azure 이름, 태그, Kubernetes 레이블 및 fuzzy 유사도는 비즈니스 신원을 만들거나 변경하지 않습니다.
 

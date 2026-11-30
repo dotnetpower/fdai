@@ -807,6 +807,9 @@
     };
 
     SAMPLE_RENDERERS["assurance-twin"] = () => {
+      if (typeof syncTwinSimulatorTargets === "function") {
+        syncTwinSimulatorTargets(SAMPLE_SIM_TARGETS, false);
+      }
       setTxt("slTwinRevisionPill", "기준선 복제본 #4812 (Sample)");
       setTxt("slTwinBeforeTitle", "적용 전 · 현재 보안·정책 상태 (#4812)");
       setPlainBadge(document.getElementById("slTwinBeforeBadge"), "tone-live", "탐지 0건");

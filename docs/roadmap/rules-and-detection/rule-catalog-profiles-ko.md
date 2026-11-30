@@ -1,8 +1,8 @@
 ---
 title: Rule-catalog profile 및 collector
 translation_of: rule-catalog-profiles.md
-translation_source_sha: 97c5eb596f7f12c9194f328c9e4daf5213144698
-translation_revised: 2026-10-08
+translation_source_sha: 780dd3eea48793502d0c13fa81f03eff724fd6d9
+translation_revised: 2026-11-30
 ---
 # Rule-catalog 프로파일 및 수집기
 
@@ -29,7 +29,7 @@ design 계약 이다.
 
 Design 계약: [scope-expansion.md § 3](../fork-and-sequencing/scope-expansion-ko.md),
 프로파일 스키마:
-[`shared/contracts/profile/schema.json`](../../../services/core-control-plane/src/fdai/shared/contracts/profile/schema.json).
+[`shared/contracts/profile/schema.json`](../../../crates/contracts/fdai-contracts/src/).
 
 - **업스트림 은 세 개의 정본 프로파일 을 ship**:
   - `baseline` - 최소 안전 자세, 10 룰, zero customization 으로
@@ -78,9 +78,9 @@ byte-stable.
 모든 출처 는
 [`rule-catalog/sources/<id>/manifest.yaml`](../../../rule-catalog/sources)
 아래에
-[`source_manifest.schema.json`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/source_manifest.schema.json)
+[`source_manifest.schema.json`](../../../services_rs/core-control-plane/src/)
 의 형태 로 declared. `parser` 필드는
-[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse)
+[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services_rs/core-control-plane/src/)
 아래 등록된 파서 플러그인 중 하나를 지정.
 
 ### Ship 된 업스트림 수집기
@@ -94,7 +94,7 @@ byte-stable.
 
 ### Reserved-but-unimplemented 파서
 
-[`ParserName`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/parser.py) 에
+[`ParserName`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs) 에
 declared 되어 매니페스트 가 이를 참조하면 clear 한
 `ParserNotImplementedError` 로 collect 시간 에 fail:
 
@@ -156,9 +156,9 @@ rules:
 불변 결과를 읽습니다.
 
 > **배선 상태 (2026-08):** `ProfileRegistry` 라이브러리
-> (`services/core-control-plane/src/fdai/core/rule_catalog_profiles/`)는 제공되고 테스트로
+> (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`)는 제공되고 테스트로
 > 검증되며, 런타임 조립 루트는 이제
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services/core-control-plane/src/fdai/runtime/rule_profile.py)에서
+> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs)에서
 > `FDAI_PROFILE_ID`를 읽습니다. knob이 없거나 비어 있으면 전체 카탈로그를 적재하는 기본
 > 동작을 유지합니다. 그 밖의 해석 실패는 모두 차단이므로, 시작 과정이 선택된 태세를 조용히
 > 넓히지 않습니다. 프로파일은 Rule을 선택하고 등급만 조정합니다. 프로파일이 선언한 모드는

@@ -24,7 +24,7 @@ validates every invariant, and reconstructs the selected immutable entries. No p
 store, retriever, summarizer, renderer, model client, tool, or executor.
 ## Contract boundary
 
-The core contract lives under `services/core-control-plane/src/fdai/core/working_context/`:
+The core contract lives under `crates/core/fdai-domain-core/src/working_context/`:
 
 | Type | Responsibility |
 |------|----------------|

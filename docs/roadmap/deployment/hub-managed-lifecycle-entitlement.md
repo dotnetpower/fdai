@@ -32,9 +32,9 @@ protects both integrity and licensing. A present unusable key does not silently 
 verification boundary. Neither existing installation path gains a Hub, a new signing-key input,
 a published Release or CI result as a prerequisite.
 
-[Runtime licensing](../../../services/core-control-plane/src/fdai/runtime/licensing.py) remains
+[Runtime licensing](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/licensing.rs) remains
 the installation composition boundary.
-[The durable Trial store](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py)
+[The durable Trial store](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_licensing_trial.rs)
 preserves the winning first activation record; a missing row is unactivated, not permission to
 activate on read. Existing source recovery preserves the original installation anchor.
 

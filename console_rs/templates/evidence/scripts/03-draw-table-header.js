@@ -496,7 +496,7 @@
           drawHLine(fc, M, fy - 14, W - M, BRAND.ruleMid, 0.8);
           fc.fillStyle = BRAND.soft;
           fc.font = "500 12px " + FONT_SANS;
-          fc.fillText(cleanTitle + (pdfVariant === "detailed" ? " (상세)" : " (요약)") + "   ·   읽기 전용 · 내부 운영 검토용", M, fy);
+          fc.fillText(pdfT(cleanTitle + (pdfVariant === "detailed" ? " (상세)" : " (요약)") + "   ·   읽기 전용 · 내부 운영 검토용"), M, fy);
           var pgLbl = String(idx + 1).padStart(2, "0") + " / " + String(totalPages).padStart(2, "0");
           fc.fillStyle = BRAND.ink;
           fc.font = "700 12px " + FONT_MONO;
@@ -511,8 +511,8 @@
       var pdfBytes = encodeJpegPagesToPdf(
         jpegPages,
         {
-          title: cleanTitle + " (" + winLabel + ")",
-          subject: "FDAI Operations Assurance Report · " + scopeLabel + " · " + genTime,
+          title: pdfT(cleanTitle) + " (" + pdfT(winLabel) + ")",
+          subject: "FDAI Operations Assurance Report · " + pdfT(scopeLabel) + " · " + pdfT(genTime),
           author: "FDAI Autonomous Cloud Operations",
           keywords: "FDAI, Operations Assurance, Read-Only Projection, " + reportDocCode
         },
@@ -1324,9 +1324,13 @@
           ? mk("img", { className: "aud-actor-avatar", src: safeAssetSrc(r.agentIcon), alt: "", "aria-hidden": "true" })
           : mk("span", { className: "aud-actor-avatar", "aria-hidden": "true", text: r.actorInitial || "운" });
         var targetDisplay = r.targetLabel || hzResourceType(r.target);
-        var showSub = !!(r.sub && r.sub !== r.title && r.sub.indexOf(r.title) !== 0);
+        var fullSub = r.summaryNote || r.sub || "";
+        var trSub = fullSub ? evTr(fullSub) : "";
+        var displaySub = trSub.length > 96 ? (trSub.slice(0, 95) + "…") : trSub;
+        var trTitle = evTr(r.title);
+        var showSub = !!(displaySub && displaySub !== trTitle && displaySub.indexOf(trTitle) !== 0);
         var sumChildren = [mk("span", { className: "aud-summary-title", text: r.title })];
-        if (showSub) sumChildren.push(mk("span", { className: "aud-summary-sub", text: r.sub }));
+        if (showSub) sumChildren.push(mk("span", { className: "aud-summary-sub", text: displaySub }));
         var tr = mk("tr", {
           className: "aud-row" + (active ? " is-selected" : ""),
           tabIndex: 0,

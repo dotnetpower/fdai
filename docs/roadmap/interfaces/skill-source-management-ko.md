@@ -1,8 +1,8 @@
 ---
 title: 스킬 소스 관리
 translation_of: skill-source-management.md
-translation_source_sha: 4cf4cb3140e2e33d0b6f403169ed00a522aa4c3a
-translation_revised: 2026-11-01
+translation_source_sha: 5d65e3e256d958a1ec2f179d81fadb7258d07fc6
+translation_revised: 2026-11-30
 ---
 # 스킬 소스 관리
 
@@ -145,12 +145,12 @@ Core `SkillSourceAdministrationService`는 설치 전에 다음을 모두 다시
 이 subsystem을 변경할 때 다음 focused 검사를 사용합니다.
 
 ```bash
-uv run pytest -q services/core-control-plane/tests/core/skills/test_source_registry.py
-uv run pytest -q services/core-control-plane/tests/core/supply_chain/test_skill_source_admin.py services/core-control-plane/tests/core/supply_chain/test_skill_source_pipeline.py services/core-control-plane/tests/core/supply_chain/test_skill_source_refresh.py
-uv run pytest -q services/core-control-plane/tests/persistence/test_postgres_skill_source.py services/core-control-plane/tests/persistence/test_postgres_skill_source_integration.py services/core-control-plane/tests/persistence/test_postgres_skill_quarantine.py
-uv run pytest -q services/operator-service/tests/test_operator_workflow_family.py
-uv run ruff check services/core-control-plane/src/fdai/core/supply_chain/skill_source_*.py services/core-control-plane/src/fdai/delivery/persistence/postgres_skill_*.py
-uv run mypy services/core-control-plane/src/fdai/core/supply_chain/skill_source_*.py services/core-control-plane/src/fdai/delivery/persistence/postgres_skill_*.py
+uv run pytest -q services_rs/core-control-plane/tests/core/skills/test_source_registry.py
+uv run pytest -q services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_admin.py services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_pipeline.py services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_refresh.py
+uv run pytest -q services_rs/core-control-plane/tests/persistence/test_postgres_skill_source.py services_rs/core-control-plane/tests/persistence/test_postgres_skill_source_integration.py services_rs/core-control-plane/tests/persistence/test_postgres_skill_quarantine.py
+uv run pytest -q services_rs/operator-service/tests/test_operator_workflow_family.py
+uv run ruff check crates/core/fdai-domain-core/src/supply_chain/skill_source_*.py crates/adapters/fdai-adapter-postgres/src/postgres_skill_*.py
+uv run mypy crates/core/fdai-domain-core/src/supply_chain/skill_source_*.py crates/adapters/fdai-adapter-postgres/src/postgres_skill_*.py
 ```
 
 Live integration 테스트는 `FDAI_DATABASE_URL`이 구성된된 경우 실행하고 그렇지 않으면 명시적으로

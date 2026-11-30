@@ -1151,10 +1151,14 @@
         ["관측 시각 (KST)", cur.time],
       ];
 
+      const entCards = typeof window.fdaiBuildCsEnterpriseInspectorCards === "function"
+        ? window.fdaiBuildCsEnterpriseInspectorCards(cur)
+        : [];
       replaceInspectorBody(
         insp,
         heroCard,
         mkSummaryCard(cur.reason),
+        ...entCards,
         ...scoreChildren,
         codeCard,
         remCard,
@@ -1235,6 +1239,13 @@
         const titleChips = [];
         if (it.knownExploited) titleChips.push(domEl("span", { className: "cs-mini-tag is-kev", text: "KEV" }));
         if (String(it.confidence || "").toLowerCase() === "corroborated") titleChips.push(domEl("span", { className: "cs-mini-tag is-corroborated", text: "교차검증" }));
+        const expLbl = it.reachability?.exposure_label || "";
+        if (expLbl === "deployed_internet_exposed") titleChips.push(domEl("span", { className: "cs-mini-tag is-kev", text: "외부노출" }));
+        else if (expLbl === "deployed_internet_waf_mitigated") titleChips.push(domEl("span", { className: "cs-mini-tag", text: "WAF보호" }));
+        else if (expLbl === "deployed_internal_only") titleChips.push(domEl("span", { className: "cs-mini-tag", text: "내부배포" }));
+        if (it.triageState && it.triageState !== "open") {
+          titleChips.push(domEl("span", { className: "cs-mini-tag", text: it.triageState }));
+        }
         const sevCellNodes = [mkStatusInline(it.tone, it.sevLabel, true)];
         if (typeof it.cvssScore === "number") {
           sevCellNodes.push(domEl("span", { className: "cs-cvss-chip", text: it.cvssScore.toFixed(1) }));

@@ -129,14 +129,16 @@
     async function copySessionDeepLink(triggerBtn) {
       const url = new URL(window.location.href);
       if (state.activeSessionId) {
-        url.searchParams.set("item", encodeSessionDeepId(state.activeSessionId));
+        url.pathname = "/chat/sessions/" + encodeURIComponent(decodeSessionDeepId(state.activeSessionId));
+        url.searchParams.delete("item");
+        url.searchParams.delete("session");
       }
       const textToCopy = url.toString();
       try {
         if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
         await navigator.clipboard.writeText(textToCopy);
         if (triggerBtn) triggerBtn.classList.add("is-active");
-        showMicroToast("대화 고유 링크(?item=session:…)를 복사했습니다");
+        showMicroToast("대화 고유 URL(/chat/sessions/…)을 복사했습니다");
         setTimeout(() => {
           if (triggerBtn) triggerBtn.classList.remove("is-active");
         }, 1600);
@@ -856,7 +858,9 @@
     async function restoreInboundSession() {
       if (!isLiveMode() || state.streaming) return;
       const targetId = inboundSessionId();
-      if (!targetId || targetId === state.activeSessionId) return;
+      if (!targetId) return;
+      const alreadyRendered = targetId === state.activeSessionId && Boolean(turnsContainerEl && turnsContainerEl.children.length > 0);
+      if (alreadyRendered) return;
       const match = state.sessions.find((s) => String(s.id) === targetId);
       await selectLiveSession(match || { id: targetId, title: "복원된 대화", record_kind: "user_chat" }, { fromHistory: true });
     }
@@ -868,7 +872,7 @@
       if (previousScope !== state.selectedNode) refreshHealthAndContext();
       const targetId = inboundSessionId();
       if (!targetId) {
-        if (!String(state.activeSessionId || "").startsWith("conv-")) {
+        if ((turnsContainerEl && turnsContainerEl.children.length > 0) || !String(state.activeSessionId || "").startsWith("conv-")) {
           startNewConversation(true, { fromHistory: true });
         }
         return;

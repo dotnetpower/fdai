@@ -1,8 +1,8 @@
 ---
 title: 설치 Agent 구성 입력
 translation_of: installation-agent-configuration.md
-translation_source_sha: 354c76f58ec2b21b25fabde08fc62cfc3b4d10e2
-translation_revised: 2026-10-21
+translation_source_sha: 68cb0a0bbd6ec0270ac27bd08e4ef0a3193e1f67
+translation_revised: 2026-11-30
 ---
 # 설치 Agent 구성 입력
 
@@ -123,7 +123,7 @@ SecretProviderClass, SecretProviderClassPodStatus만 읽습니다. 상태 리소
 
 ## 로컬 모듈 진입점 검증
 
-`lifecycle/agent/tests/test_configuration_process.py`는 생산자의
+`lifecycle_rs/agent/tests/test_configuration_process.py`는 생산자의
 `python -m fdai_deployment_cli`와 Agent의 `python -m fdai_lifecycle_agent.cli`를
 각각 새 프로세스에서 실행합니다. 기존의 범위가 제한된 loopback Hub 와이어 픽스처와
 합성 비공개 입력을 재사용하며, 현재 체크아웃의 소스 경로와 최소한의 생성된 환경만
@@ -142,4 +142,4 @@ Kubernetes 적용, CSI 동작 또는 운영 효과의 증거는 아닙니다.
 |-------------|-----------|
 | 정확한 호환성과 설계 비평 | [수명 주기 구성](../roadmap/deployment/lifecycle-configuration-ko.md#설치-agent-소비-경로-설계와-비평) |
 | Plan 허용 심사와 운영 경계 | [Hub 관리형 수명 주기](../roadmap/deployment/hub-managed-lifecycle-ko.md) |
-| 기존 CLI, 적용 안전장치와 선택적 테스트 | [Lifecycle Agent](../../lifecycle/agent/README.md) |
+| 기존 CLI, 적용 안전장치와 선택적 테스트 | [Lifecycle Agent](../../lifecycle_rs/agent/src/) |

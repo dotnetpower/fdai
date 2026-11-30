@@ -2,8 +2,8 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지, 명시적 소스 빌드 또는 서명된 오프라인 패키지로 FDAI를 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: a8d3f9a593c2a64dffb0ecff20706f51bf219137
-translation_revised: 2026-11-09
+translation_source_sha: 08cbe6baa5d4037d224b300ff8eb3e1d626c35f9
+translation_revised: 2026-11-30
 ---
 
 # 배포 빠른 시작
@@ -77,12 +77,14 @@ GitHub Actions는 저장소를 테스트합니다. 대상 환경에 배포하는
 
 시작하기 전에 다음 요구 사항을 확인하세요.
 
-- Bash, `git`, Azure CLI, `uv`가 설치된 Linux x86-64 워크스테이션. Windows에서는 WSL2를
+- Bash, `git`, Azure CLI 및 `tools_rs/fdai-deployment-cli`(`fdaictl`) 빌드를 위한 Rust stable
+  도구 체인(`rustup` / `cargo`)이 설치된 Linux x86-64 워크스테이션. Windows에서는 WSL2를
   사용하고 해당 도구를 Linux 안에 설치합니다.
-- Python 3.13 또는 `uv`가 이를 다운로드할 수 있는 권한. 최초 설치에는 구성된 Python 패키지
-  인덱스와, 필요한 경우 Python 배포 호스트에 접근할 수 있어야 합니다. 이 절차는 연결된 환경용이며,
-  인터넷에 연결되지 않은 Azure VM에서는 서명된 오프라인 패키지를 사용합니다.
-- Console 추가 기능을 선택한 경우에만 Node.js와 npm
+- 최초 `--locked` 빌드 시 구성된 크레이트 레지스트리 접근 권한(또는 `--offline`과 함께 사전
+  준비된 Cargo 캐시). 이 절차는 연결된 환경용이며, 인터넷에 연결되지 않은 Azure VM에서는 서명된
+  오프라인 패키지를 사용합니다.
+- `console/` 하위 기존 SPA 소스를 수정할 때만 Node.js와 npm (`console_rs/`는 Node.js 런타임이
+  필요하지 않습니다).
 - 로컬 Terraform 설치는 필요하지 않습니다. 명령은 `PATH`의 `terraform`이 고정된 릴리스일 때만
   사용하고, 그렇지 않으면 해당 릴리스를 한 번 내려받아 커밋된 다이제스트를 검증합니다.
 - 선택한 구독에서 Foundation 리소스를 만들고 문서화된 배포 역할을 할당할 수 있는 Azure 신원

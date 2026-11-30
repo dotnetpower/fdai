@@ -1,8 +1,8 @@
 ---
 title: 온톨로지 기반 FinOps 패키지 아키텍처
 translation_of: finops-package-architecture.md
-translation_source_sha: 5ef433590b81859a00ae4c266f1a8770bc4ebbcd
-translation_revised: 2026-11-25
+translation_source_sha: 54cc68b08b7031b3d05be04ad270ee1dd1d12456
+translation_revised: 2026-11-30
 ---
 
 # 온톨로지 기반 FinOps 패키지 아키텍처
@@ -88,7 +88,7 @@ ObjectType의 권한 및 최신성 메타데이터는 카탈로그에서 검증�
 > 출처 확인 게이트보다 먼저 실행될 수 없습니다. 검증기는 실행 중인 워크플로 원본 참조가
 > 보호된 `main`이 아니면 게시 워크플로 디스패치를 차단합니다.
 > 빌드 입력을 변경하는 끌어오기 요청은 별도의 읽기 전용 이미지 빌드와 취약점 검사를
-> 유지합니다. 전이 의존성의 취약점은 공유 `uv.lock`에서 수정된 버전으로 해결하며,
+> 유지합니다. 전이 의존성의 취약점은 공유 `Cargo.lock`에서 수정된 버전으로 해결하며,
 > 영향받는 코드에 도달할 수 없는 이유를 기한과 함께 검토한 예외가 없으면 `.trivyignore.yaml`은
 > 비워 둡니다. Cost Governance 이미지의 Mako와 multidict 발견 항목에도 같은 규칙을 적용합니다. 알려진 서비스 소스, 테스트 및 문서 경로는 PR 트리거에서 제외하지만 패키징된
 > 공유 보안 수정은 lock을 다시 만들기 전에 영향받는 모든 서비스 매니페스트의 최소 버전을
@@ -141,7 +141,7 @@ FDAI는 비용 거버넌스를 하나의 exact-release vertical 프로필로 패
 | 영역 | 현재 근거 | 패키징 시사점 |
 |------|-----------|---------------|
 | FinOps 가드레일 | `core/verticals/cost_governance/finops.py`와 11개 집중 테스트 | 순수 도메인 로직은 컨트롤 루프나 에이전트를 가져오지 않고 이동할 수 있습니다. |
-| 공유 이미지 입력 | 루트 `uv.lock`, 서비스 소유 및 벤치마크 Dockerfile, 집중 서비스 이미지와 OPA 핀 정합성 검사 | 검토된 provider-schema 카탈로그를 포함해 두 Core 이미지 프로필에 모두 복사되는 일반 근거 자산은 `fdai-cost-governance`에 의존성, 활성화 경로 또는 소유권을 추가하지 않으면서 PR 패키징 검사에서 두 프로필을 모두 선택합니다. 공유 lock 변경은 영향받는 모든 이미지를 선택하며, 후보 게시에서는 명시적으로 선택한 이미지만 빌드합니다. 정합성 검사는 검토된 OPA 전이 모듈 재정의를 이미지 프로필 전체에서 동일하게 유지합니다. 검토된 `golang.org/x/crypto` 재정의는 `v0.57.0`이며 각 Docker 빌드는 게시 전에 해당 모듈 버전을 정확히 확인합니다. Core 부트스트랩 가져오기 검증은 런타임 이미지에 필요한 구성과 rule-catalog 자산을 복사한 뒤에만 실행합니다. 지원되는 Core 이미지 프로필 두 개는 모두 provider-schema 근거 Job에 필요한 Git 클라이언트와 검토된 부트스트랩 카탈로그를 고정하고 확인합니다. 이러한 런타임 선행 조건은 Core 소유로 유지되며 Cost Governance 패키지 입력이 되지 않습니다. |
+| 공유 이미지 입력 | 루트 `Cargo.lock`, 서비스 소유 및 벤치마크 Dockerfile, 집중 서비스 이미지와 OPA 핀 정합성 검사 | 검토된 provider-schema 카탈로그를 포함해 두 Core 이미지 프로필에 모두 복사되는 일반 근거 자산은 `fdai-cost-governance`에 의존성, 활성화 경로 또는 소유권을 추가하지 않으면서 PR 패키징 검사에서 두 프로필을 모두 선택합니다. 공유 lock 변경은 영향받는 모든 이미지를 선택하며, 후보 게시에서는 명시적으로 선택한 이미지만 빌드합니다. 정합성 검사는 검토된 OPA 전이 모듈 재정의를 이미지 프로필 전체에서 동일하게 유지합니다. 검토된 `golang.org/x/crypto` 재정의는 `v0.57.0`이며 각 Docker 빌드는 게시 전에 해당 모듈 버전을 정확히 확인합니다. Core 부트스트랩 가져오기 검증은 런타임 이미지에 필요한 구성과 rule-catalog 자산을 복사한 뒤에만 실행합니다. 지원되는 Core 이미지 프로필 두 개는 모두 provider-schema 근거 Job에 필요한 Git 클라이언트와 검토된 부트스트랩 카탈로그를 고정하고 확인합니다. 이러한 런타임 선행 조건은 Core 소유로 유지되며 Cost Governance 패키지 입력이 되지 않습니다. |
 | 비용 추정 | `shared/providers/cost_estimator.py`와 컨트롤 루프의 `_resolve_cost_override` 경로 | Protocol은 Core에 남고 패키지는 구체 추정기를 제공할 수 있습니다. |
 | 오퍼레이터 비용 거버넌스 변환 결과 | `fdai_operator_service/postgres_cost_governance.py`는 직접 psycopg 연결을 통해 서비스 소유 JSON 범위 맵을 읽습니다. | 오퍼레이터 호스트는 드라이버 경계에서 SQLAlchemy 형식 psycopg DSN을 정규화하고, 접근 권한을 선택적 패키지로 옮기지 않으면서 정확한 범위 포함 여부를 평가합니다. |
 | 비용 이상 조언 | `agents/njord.py`는 비용 샘플을 수집하고 이동 기준선 이상을 감지해 `object.cost-anomaly`를 발행합니다. | Njord는 `CostAnomaly`만 소유하며 `Budget`은 소유하지 않습니다. 고정 역할은 Core에 남고 교체 가능한 탐지 로직은 타입이 지정된 연결 뒤로 이동합니다. |
@@ -174,7 +174,7 @@ exact release, 프로필 버전, principal, 목적 및 기준 시점에 고정�
 검증되지 않은 링크는 자율성만 낮출 수 있습니다. 그래프는 조정 저장소, 정책 엔진, 승인 기록
 또는 실행 표면이 되지 않습니다.
 
-검토된 온톨로지 release가 바뀌면 [release 참조 생성기](../../../scripts/catalog/refresh-release-derived-pins.py)를
+검토된 온톨로지 release가 바뀌면 [release 참조 생성기](../../../_archive/python/scripts/catalog/refresh-release-derived-pins.py)를
 [기본 검사와 검토 자격에 따른 쓰기 절차](../rules-and-detection/rule-semantic-retrieval-ko.md#소스-전용-release-갱신)에 따라 사용합니다.
 검토된 선언 집합은 보존하면서 semantic profile의 모든 선언을 정확한 active 참조에 다시
 결속합니다. 정확한 release와 정본 프로필 다이제스트, 패키지에 포함된 프로필 바이트의
@@ -200,7 +200,7 @@ SHA-256, 자산 매니페스트 참조, W6 소스 목록의 `package_manifest_sh
 ### 독립적인 이미지 전달 배포판 사용
 
 대상 배포판은 `fdai-cost-governance`, 가져오기 네임스페이스는
-`fdai_cost_governance`, 워크스페이스 경로는 `extensions/cost-governance/`입니다.
+`fdai_cost_governance`, 워크스페이스 경로는 `extensions_rs/cost-governance/`입니다.
 `fdai-code-assurance`와 같이 자체 wheel과 source distribution으로 빌드합니다.
 이미지 대상은 `service="core-control-plane"`을 유지합니다. 따라서 등록된 다른 서비스 후보와
 관계없이 독립 런타임 서비스가 아니라 distribution 프로필만 추가합니다.
@@ -267,7 +267,7 @@ shadow-first 모드입니다. 실패하면 기존의 변경할 수 없는 런타
 
 | 경로 | 책임 |
 |------|------|
-| `extensions/cost-governance/pyproject.toml` | 독립 `fdai-cost-governance` 배포판과 Core 의존성입니다. |
+| `extensions_rs/cost-governance/pyproject.toml` | 독립 `fdai-cost-governance` 배포판과 Core 의존성입니다. |
 | `src/fdai_cost_governance/` | 번들 빌더, 후보, 가드, 이상 로직, 의미 프로필 및 프로바이더 어댑터입니다. |
 | `src/fdai_cost_governance/resources/` | 다이제스트에 연결된 매니페스트, 쿼리 프로필, 규칙, ActionType, Workflow 및 정책입니다. |
 | `tests/` | 자산, 번들, 온톨로지 호환성, 가드, 후보 및 추정기 계약입니다. |

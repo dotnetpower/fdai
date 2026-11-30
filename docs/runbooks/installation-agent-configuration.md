@@ -118,7 +118,7 @@ verified secret usability. Fixtures and file existence cannot upgrade this state
 
 ## Local module-entry validation
 
-`lifecycle/agent/tests/test_configuration_process.py` runs the producer
+`lifecycle_rs/agent/tests/test_configuration_process.py` runs the producer
 `python -m fdai_deployment_cli` and Agent `python -m fdai_lifecycle_agent.cli` in fresh
 processes. It reuses the existing bounded loopback Hub wire fixture and synthetic private
 inputs, with only this checkout's source paths and a minimal generated environment.
@@ -136,4 +136,4 @@ The infrastructure-dependent kind process scenario remains separate and was not 
 |----------------|------|
 | Exact compatibility and design critique | [Lifecycle Configuration](../roadmap/deployment/lifecycle-configuration.md#installation-agent-consumer-design-and-critique) |
 | Plan admission and operational boundaries | [Hub-Managed Lifecycle](../roadmap/deployment/hub-managed-lifecycle.md) |
-| Existing CLI, apply safeguards and opt-in tests | [Lifecycle Agent](../../lifecycle/agent/README.md) |
+| Existing CLI, apply safeguards and opt-in tests | [Lifecycle Agent](../../lifecycle_rs/agent/src/) |

@@ -211,7 +211,7 @@ CPU and memory contention before increasing `runner_parallelism`.
 
 ## Configuration tests
 
-`services/core-control-plane/tests/*.tftest.hcl` assert the planned configuration through `mock_provider`, so they run with no
+`services_rs/core-control-plane/tests/*.tftest.hcl` assert the planned configuration through `mock_provider`, so they run with no
 subscription, credentials, or network:
 
 ```bash

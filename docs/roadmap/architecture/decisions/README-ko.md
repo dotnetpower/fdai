@@ -1,8 +1,8 @@
 ---
 title: Architecture Decision Record
 translation_of: README.md
-translation_source_sha: 5e6095da31bc953c9ece370307d6bd4fe8c59616
-translation_revised: 2026-10-22
+translation_source_sha: f816f27a4fd96c7ac5a8d25c73eeabc8eca2f302
+translation_revised: 2026-11-30
 ---
 # 아키텍처 결정 기록
 
@@ -22,6 +22,7 @@ translation_revised: 2026-10-22
 | [ADR-0002](0002-independent-runtime-axes-ko.md) | Accepted | 독립적인 런타임, 신원, 자율성, 포크 축 | 로컬 shadow-only 및 production-fork 결합 |
 | [ADR-0003](0003-hub-managed-lifecycle-and-operator-governance-ko.md) | Accepted | 세 번째 설치 경로인 Hub 관리형 수명 주기와 단독 운영자 거버넌스 | 두 가지 설치 경로 규칙과 2인 전용 상시 권한 |
 | [ADR-0004](0004-local-isolated-executor-principal-ko.md) | Proposed | 개발 권한을 위한 로컬 격리 executor 주체 | 개발 프로파일의 배포 전용 executor 신원 |
+| [ADR-0005](0005-pure-rust-runtime-cutover-ko.md) | Accepted | Pure-Rust 런타임 전환 및 28개 크레이트 헥사고널 Cargo 워크스페이스 | `tech-stack.md`(`OD-1`)의 Python 3.12 런타임 선택 및 기존 Python 다중 서비스 구조 |
 
 ## 상태 vocabulary
 
@@ -66,4 +67,5 @@ translation_revised: 2026-10-22
 | 런타임 및 사용자 지정 축 | [ADR-0002](0002-independent-runtime-axes-ko.md) |
 | Hub 관리형 수명 주기와 운영자 거버넌스 | [ADR-0003](0003-hub-managed-lifecycle-and-operator-governance-ko.md) |
 | 로컬 격리 executor 주체 | [ADR-0004](0004-local-isolated-executor-principal-ko.md) |
+| Pure-Rust 런타임 전환 | [ADR-0005](0005-pure-rust-runtime-cutover-ko.md) |
 | 기술 선택 상세 | [Technology Stack](../tech-stack-ko.md) |

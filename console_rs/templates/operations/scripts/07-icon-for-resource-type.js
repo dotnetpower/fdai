@@ -180,13 +180,28 @@
       });
     }
 
+    function isLiveSourceHealthy(s) {
+      const stLower = String(s?.status || "").toLowerCase();
+      const covLower = String(s?.coverage || "").toLowerCase();
+      return (
+        stLower === "healthy" ||
+        stLower === "ready" ||
+        ((stLower === "completed" || stLower === "complete") && (!covLower || covLower === "ready"))
+      );
+    }
     let liveSourceHealthSig = new Map();
     function renderLiveSourceHealth(srcArr, opts = {}) {
-      const arr = Array.isArray(srcArr) ? srcArr : [];
+      const arr = Array.isArray(srcArr) ? srcArr.slice() : [];
+      arr.sort((a, b) => {
+        const ta = Date.parse(a?.updated_at || "") || 0;
+        const tb = Date.parse(b?.updated_at || "") || 0;
+        if (tb !== ta) return tb - ta;
+        return String(a?.source_id || a?.domain || "").localeCompare(String(b?.source_id || b?.domain || ""));
+      });
       const unmEl = document.getElementById("liveUnmeasuredNotice");
       if (unmEl) {
         if (arr.length) {
-          const degraded = arr.filter((s) => s.status !== "healthy" && s.status !== "ready").length;
+          const degraded = arr.filter((s) => !isLiveSourceHealthy(s)).length;
           unmEl.className = `cs-badge tone-${degraded > 0 ? "sre" : "live"}`;
           unmEl.replaceChildren(
             domEl("span", { className: "cs-dot" }),
@@ -213,11 +228,22 @@
         "inventory": "인벤토리",
         "logs": "진단 로그",
         "metrics": "메트릭",
+        "rules": "운영 정책 규칙",
+        "network-config": "네트워크 구성",
+        "recovery": "복구 검증",
+        "resource-health": "리소스 헬스",
+        "service-health": "서비스 헬스",
       };
       const covMap = { ready: "정상", stale: "지연", partial: "부분", unreachable: "연결 불가", unavailable: "미수집" };
+      const reasonMap = {
+        activity_log_error: "활동 로그 조회 오류 (토큰/권한 점검)",
+        metrics_query_error: "메트릭 조회 오류 (토큰/권한 점검)",
+        source_throttled: "원천 API 호출 제한 (Throttled)",
+      };
+      const visible = arr.slice(0, 8);
       const nextSig = new Map();
       const changedKeys = [];
-      arr.slice(0, 6).forEach((s) => {
+      visible.forEach((s) => {
         const k = String(s.source_id || s.domain || s.key || "");
         const sig = `${s.status || ""}|${s.coverage || ""}|${s.duration_ms ?? ""}|${s.updated_at || ""}`;
         nextSig.set(k, sig);
@@ -230,10 +256,10 @@
       }
       liveSourceHealthSig = nextSig;
       const frag = document.createDocumentFragment();
-      arr.slice(0, 6).forEach((s) => {
+      visible.forEach((s) => {
         const stLower = String(s.status || "").toLowerCase();
         const covLower = String(s.coverage || "").toLowerCase();
-        const ok = stLower === "healthy" || stLower === "ready" || (stLower === "complete" && (!covLower || covLower === "ready"));
+        const ok = isLiveSourceHealthy(s);
         const tone = ok ? "live" : (covLower === "unreachable" ? "neutral" : "sre");
         const srcKey = String(s.source_id || s.domain || "").toLowerCase();
         const srcLabel = srcNameMap[srcKey] || hRes(s.source_id || s.domain || "관측 소스");
@@ -248,9 +274,18 @@
           return `${stWord} · ${covLabel}`;
         })();
         const dur = typeof s.duration_ms === "number" ? `${Math.round(s.duration_ms)}ms` : formatEventClockWithDate(s.updated_at);
+        const reasons = Array.isArray(s.reason_codes) ? s.reason_codes.filter(Boolean) : [];
+        const reasonTxt = reasons.map((r) => reasonMap[r] || r).join(", ");
+        const updTxt = s.updated_at ? formatEventClockWithDate(s.updated_at) : "—";
+        const rowAttrs = {
+          "data-src-key": String(s.source_id || s.domain || s.key || ""),
+          "data-ut-title": `${srcLabel} (${s.owner_agent || "Heimdall"})`,
+          "data-ut-meta": reasonTxt ? `${reasonTxt} · 갱신 ${updTxt}` : `상태 ${label} · 갱신 ${updTxt}`,
+          "data-ut-tone": tone,
+        };
         const rowEl = domEl(
           "div",
-          { className: "insp-kv", attrs: { "data-src-key": String(s.source_id || s.domain || s.key || "") } },
+          { className: "insp-kv", attrs: rowAttrs },
           domEl("span", { className: "ops-inline-flex" }, mkIcon(iconForResourceType(s.domain)), `${srcLabel} (${s.owner_agent || "Heimdall"})`),
           mkStatusInline(tone, `${label} · ${dur}`, true)
         );
@@ -583,7 +618,11 @@
       }
       const defaultSub = liveKnownSubs[0] || "미지정";
       const mapped = nodes.map((n, idx) => {
-        const connected = String(n.collector_status || "").toLowerCase() === "ready" || n.utilization_pct != null || n.vram_pct != null;
+        const collectorSt = String(n.collector_status || "").toLowerCase();
+        const powerSt = String(n.power_state || "").toLowerCase();
+        const isStopped = collectorSt === "stopped" || powerSt.includes("deallocated") || powerSt.includes("stopped");
+        const isStale = collectorSt === "stale" || Boolean(n.stale);
+        const connected = !isStopped && !isStale && (collectorSt === "ready" || n.utilization_pct != null || n.vram_pct != null);
         const vramPct = typeof n.vram_pct === "number" ? n.vram_pct : null;
         const utilPct = typeof n.utilization_pct === "number" ? Math.round(n.utilization_pct) : null;
         const tempC = typeof n.temperature_c === "number" ? Math.round(n.temperature_c) : null;
@@ -605,18 +644,31 @@
           };
           return map[low] || hRes(k || "이상 징후");
         };
-        const status = !connected ? "미연결 (미측정)" : (hasFinding ? `주의 · ${gpuFindingKindKo(n.finding.kind)}` : "정상 · 실측");
+        const status = isStopped
+          ? "중지됨 (할당 해제)"
+          : isStale
+            ? "관측 만료 (미수집)"
+            : !connected
+              ? "미연결 (미측정)"
+              : (hasFinding ? `주의 · ${gpuFindingKindKo(n.finding.kind)}` : "정상 · 실측");
         const rawRef = String(n.resource_ref || "");
         const isLocalHost = rawRef.toLowerCase().includes("host/local") || rawRef.toLowerCase().includes("localhost");
         const isScopeHash = /^scope[-:\s][0-9a-f]{8,}$/i.test(rawRef.trim());
+        const locSuffix = n.location ? ` · ${n.location}` : "";
+        const rgPrefix = n.resource_group ? `${n.resource_group}${locSuffix}` : "";
         const hostLabel = isLocalHost
           ? "로컬 컴퓨트 호스트"
-          : (isScopeHash ? "운영 모니터링 범위" : (rawRef ? hRes(rawRef) : hSub(defaultSub)));
+          : rgPrefix || (isScopeHash ? "운영 모니터링 범위" : (rawRef ? hRes(rawRef) : hSub(defaultSub)));
         const rawGpuId = n.gpu_id || n.key || `gpu-${idx}`;
         const isUuidGpu = /^GPU-[0-9a-f-]{16,}$/i.test(rawGpuId);
         const displayName = isUuidGpu
           ? `${isLocalHost ? "로컬" : "클러스터"} GPU 노드 #${idx + 1}`
           : rawGpuId;
+        const disconnectedNotice = isStopped
+          ? `VM이 중지(할당 해제) 상태입니다 (${n.power_state || "PowerState/deallocated"}). 가동 시 실시간 GPU 지표가 수집되며 미수집 값은 0으로 대체하지 않습니다.`
+          : isStale
+            ? `마지막 관측(${hTime(n.observed_at)}) 이후 24시간 이상 신규 데이터가 없어 미측정 상태로 표시합니다.`
+            : "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.";
         return {
           id: rawGpuId,
           displayName,
@@ -624,6 +676,11 @@
           rawKey: n.key || "",
           rawSource: n.source || "",
           rawResourceRef: rawRef,
+          vmSize: n.vm_size || "",
+          powerState: n.power_state || "",
+          isStopped,
+          isStale,
+          disconnectedNotice,
           model: n.model || "GPU 가속기",
           sub: rawRef || defaultSub,
           connected,
@@ -636,9 +693,13 @@
           power: powerW,
           powerMax: powerMaxW,
           queue: queueDepth,
-          finding: hasFinding
-            ? `${hRes(n.finding.kind || "이상 징후")} (심각도 ${hMode(n.finding.severity || "medium")} · 상태 ${hMode(n.finding.status || "open")})`
-            : `이상 징후 없음 · 관측 ${hTime(n.observed_at)} (표본 ${d.sample_count || 1}건)`,
+          finding: isStopped
+            ? `VM 중지(할당 해제) 상태 · 마지막 인벤토리 확인 ${hTime(n.observed_at)}`
+            : isStale
+              ? `관측 만료(24시간 초과) · 마지막 기록 ${hTime(n.observed_at)}`
+              : hasFinding
+                ? `${hRes(n.finding.kind || "이상 징후")} (심각도 ${hMode(n.finding.severity || "medium")} · 상태 ${hMode(n.finding.status || "open")})`
+                : `이상 징후 없음 · 관측 ${hTime(n.observed_at)} (표본 ${d.sample_count || 1}건)`,
           pipeline: Array.isArray(n.agent_path) && n.agent_path.length ? `${n.agent_path.map(hActor).join(" → ")} → 실측 완료` : "인벤토리 수집기(Huginn) → 관측 수집기(Heimdall) → 실측",
           action: n.action ? JSON.stringify(n.action) : "조회 전용 관측 유지 · 자동 변경 없음",
         };
@@ -992,10 +1053,19 @@
           del: "",
           add: "",
           pack: `기한 ${it.due_days != null ? "D-" + it.due_days : "미정"} · ${hMode(it.confidence || "보고됨")}`,
+          reachability: it.reachability && typeof it.reachability === "object" ? it.reachability : null,
+          enterprisePriority: it.enterprise_priority || meta.prio,
+          slaDueDays: it.sla_due_days != null ? Number(it.sla_due_days) : null,
+          riskScore100: it.risk_score_100 != null ? Number(it.risk_score_100) : null,
+          priorityRationale: it.priority_rationale || "",
+          triageState: it.triage_state || "open",
+          adjudication: it.adjudication && typeof it.adjudication === "object" ? it.adjudication : null,
+          fixGroupId: it.fix_group_id || "",
         };
       });
       replaceArray(CS_ISSUES, csMapped);
       if (!csMapped.some((c) => c.id === selectedCsId)) selectedCsId = csMapped[0]?.id || "";
+      window.fdaiRenderCodeSecurityEnterprise?.(d?.enterprise || null);
 
       const repos = Array.from(new Set(csMapped.map((c) => c.repo).filter((r) => r && r !== "미확인 저장소")));
       const repoSel = document.getElementById("codeSecRepoSelect");

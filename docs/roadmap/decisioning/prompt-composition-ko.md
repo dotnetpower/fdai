@@ -1,8 +1,8 @@
 ---
 title: 진화하는 시스템 프롬프트
 translation_of: prompt-composition.md
-translation_source_sha: 1f426ad4b18159776cc416b18cb02fb553563a0a
-translation_revised: 2026-10-26
+translation_source_sha: 19a217560cce0962f7944f1b138377071fec3403
+translation_revised: 2026-11-30
 ---
 
 # 진화하는 시스템 프롬프트
@@ -411,7 +411,7 @@ Compaction은 역할, 도구, 액션, 실행 권한을 부여하지 않습니다
 - **언제 실행 가능**: T2 케이스, novelty 점수가 임계값 초과, 기능의
   도구 허용 목록이 `web.search`를 포함, 이벤트당 조회 / 비용 예산이 소진되지
   않음. 이 결정은 산문이 아니라 순수 · 결정론적
-  [`decide_web_search`](../../../services/core-control-plane/src/fdai/core/web_search/policy.py) 정책
+  [`decide_web_search`](../../../crates/core/fdai-domain-core/src/migrated/web_search/policy.rs) 정책
   (`WebSearchPolicyConfig` + `WebSearchSignals` -> `SEARCH` / `SKIP`)이며,
   `escalation_ladder`를 미러링합니다. deny-first 게이트(비활성화된 -> 프로바이더
   없음 -> 기능 허용 목록 미포함 -> reasoning-tier 아님 -> 조회 예산

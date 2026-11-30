@@ -87,31 +87,19 @@ commit is present locally. The workflow requires GitHub Actions to have
 `contents: write` permission and the `main` branch rules to allow the
 repository's Actions identity to push.
 
-### Coverage floor
+### Quality gates and verification
 
-`make test` fails when combined safety-core branch coverage falls below 90%.
-The target list is defined once in [`pyproject.toml`](pyproject.toml) and the
-shared runner at
-[`scripts/quality/ci/run-python-tests.sh`](scripts/quality/ci/run-python-tests.sh)
-is called by both local verification and CI.
+`make check` runs the full Pure-Rust verification stack defined in [`Cargo.toml`](Cargo.toml),
+[`deny.toml`](deny.toml), [`scripts/verify.sh`](scripts/verify.sh), and
+[`tools_rs/fdai-xtask/`](tools_rs/fdai-xtask/):
 
-The runner uses at most eight pytest-xdist workers for non-integration tests
-and keeps live-DB integration tests serial. On 2026-07-18, the same 8,073
-non-integration tests without coverage took 147.81 seconds serially and 38.92
-seconds with the capped parallel configuration on the maintainer workstation.
-The command always reports the 25 slowest tests so fixture and I/O regressions
-remain visible.
-
-Parallel Python jobs restore one shared uv cache, but only the `ruff • mypy` job writes it.
-The other setup-uv steps set `save-cache: false`, preventing concurrent post-job cache
-reservations without disabling cache restores.
-
-`bash scripts/verify.sh --full <path>` runs only the selected pytest target.
-The fast and whole-suite modes also select repository and Docker build
-context contracts. These catch untracked required guard inputs, missing
-Dockerfile `COPY` sources, a broken `services/core-control-plane/tests/scenarios/` re-include, an invalid
-resolved model manifest, and live-DB tests that perform setup before their skip
-guard.
+- `make lint` (`cargo check --workspace --locked`): enforces strict workspace lints including
+  `unsafe_code = "forbid"` and `clippy::{all, unwrap_used, expect_used, panic, todo} = "deny"`.
+- `make gates` (`fdai-xtask verify`, `check-migrations`, `check-hygiene`): enforces Zero-Python
+  active source boundaries, hexagonal isolation of `crates/core/fdai-domain-core`, SQL migration
+  parity across `migrations/` and `migrations/0000_execution_order.json`, and workspace hygiene.
+- `make test` (`cargo test --workspace --locked`): runs unit and integration tests across all 28
+  Rust workspace crates. Use `cargo test -p <crate-name>` for focused development checks.
 
 ### Docs are code
 
@@ -120,22 +108,20 @@ The
 is enforced: every code change that touches behavior, a public
 interface, a DI seam, a config key, or a schema updates the affected
 doc in the same PR. Bilingual pairs (`foo.md` + `foo-ko.md` under
-`docs/**/` and root `README.md`) are gated by
-`scripts/quality/localization/check-translations.sh`; if you edit an English source, run
-[`scripts/quality/localization/refresh-translation-sha.py`](scripts/quality/localization/refresh-translation-sha.py)
-with the specific updated `*-ko.md` paths after reviewing the Korean siblings so the recorded
-`translation_source_sha` matches.
+`docs/**/` and root `README.md`) keep matching `translation_source_sha`
+(`git hash-object <en.md>`) and `translation_revised` metadata in the Korean sibling, and every
+relative Markdown link must pass [`scripts/quality/repository/check-doc-links.sh`](scripts/quality/repository/check-doc-links.sh).
 
 ### Optional: dev stack
 
-The Postgres (pgvector) + Redpanda dev stack is not required for the
-unit tests. Bring it up only when you want to exercise the persistence
-layer end-to-end (`FDAI_DATABASE_URL` gates the `services/core-control-plane/tests/persistence/`
-tests):
+The Postgres (pgvector) + Redpanda dev stack is not required for pure
+unit tests. Bring it up only when you want to exercise the PostgreSQL
+adapter (`crates/adapters/fdai-adapter-postgres`), migrations, or live
+Console v4 queries (`FDAI_DATABASE_URL`):
 
 ```bash
-make dev-up                       # starts docker-compose
-export FDAI_DATABASE_URL=postgresql://fdai:fdai@localhost:5432/fdai
+make dev-up                       # starts docker-compose (PostgreSQL 5432/5433, Redpanda 19092, ClamAV 3310)
+export FDAI_DATABASE_URL=postgresql://fdai:fdai@127.0.0.1:5432/fdai
 make test
 make dev-down                     # stops (volumes preserved)
 ```
@@ -361,7 +347,7 @@ Do NOT open a public issue for a security finding. See the SECURITY
 posture in
 [`.github/instructions/coding-conventions.instructions.md § Safety`](.github/instructions/coding-conventions.instructions.md#safety)
 and email the maintainer listed in
-[LICENSE](LICENSE) / `pyproject.toml` `[project].authors`.
+[LICENSE](LICENSE) / `Cargo.toml` `[project].authors`.
 
 ## License
 

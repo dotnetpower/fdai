@@ -44,6 +44,23 @@
     );
 
   const CATALOG = {
+    "즉시 스캔 실행": "Run Deterministic Scan",
+    "결정론적 읽기 전용 스캔 실행": "Run Read-Only Deterministic Scan",
+    "취약점 인박스 · 도달성": "Issues · Reachability",
+    "저장소 · 스캔 이력": "Repositories · Scan History",
+    "공급망 (SBOM · 라이선스)": "Supply Chain (SBOM · Licenses)",
+    "정책 · SLA · 수정 팩": "Policy · SLA · Remediation Packs",
+    "코드 보안 엔터프라이즈 보기": "Enterprise Code Security Views",
+    "코드-클라우드 도달성 요약": "Code-to-Cloud Reachability Summary",
+    "외부노출": "Exposed",
+    "WAF보호": "WAF Protected",
+    "내부배포": "Internal",
+    "수정 팩 생성": "Generate Remediation Pack",
+    "모의 수정 팩 (Shadow)": "Dry-Run Pack (Shadow)",
+    "외부 Export 차단 (Fail-Closed)": "Export Blocked (Fail-Closed)",
+    "서명 내보내기 완료": "Signed Exported",
+    "안전 패치 PR 제안됨": "Safe Patch PR Proposed",
+    "재스캔 검증 완료": "Verified Fixed",
     // Page title & domain shell
     "FDAI 운영 콘솔 · 운영": "FDAI Operations Console · Operations",
     "운영 (20개 운영 화면)": "Operations (20 operational views)",
@@ -1783,6 +1800,17 @@
     "AKS 정책": "AKS Policy",
     "쿠버네티스 정책": "Kubernetes Policy",
     "OPA 정책": "OPA Policy",
+    "운영 정책 규칙": "Operating Rules",
+    "네트워크 구성": "Network Config",
+    "복구 검증": "Recovery Verification",
+    "리소스 헬스": "Resource Health",
+    "서비스 헬스": "Service Health",
+    "활동 로그 조회 오류 (토큰/권한 점검)": "Activity log query error (check token/permissions)",
+    "메트릭 조회 오류 (토큰/권한 점검)": "Metrics query error (check token/permissions)",
+    "원천 API 호출 제한 (Throttled)": "Upstream API rate-limited (Throttled)",
+    "중지됨 (할당 해제)": "Stopped (Deallocated)",
+    "관측 만료 (미수집)": "Observation stale (uncollected)",
+    "VM 중지됨 (실시간 지표 미측정 · 0 대체 금지)": "VM stopped (live metrics not measured · never substitute 0)",
     "배포 파이프라인에서 Trivy 재스캔을 통과해 잔존 취약점 0건을 확인하세요.":
       "Pass a Trivy rescan in the deployment pipeline to verify 0 remaining vulnerabilities.",
 
@@ -1939,6 +1967,9 @@
     [/^([0-9,]+)건 확인됨$/, (_, n) => `${n} verified`],
 
     // Day of week + schedule & alert quality chart tooltips
+    [/^(\d{1,2}\/\d{1,2})\s+(월|화|수|목|금|토|일)$/, (_, md, d) => `${md} ${DOW_MAP[d] || d}`],
+    [/^-\s*(.+?)\s*\(기존 기준 유지\)$/, (_, rule) => `- ${tr(rule)} (keep current baseline)`],
+    [/^\+\s*(.+?)\s*→\s*(.+?)\s*\(모의 실행 검토 초안\)$/, (_, rule, val) => `+ ${tr(rule)} → ${tr(val)} (dry-run review draft)`],
     [/^(월|화|수|목|금|토|일)\s*([●○])$/, (_, d, m) => `${DOW_MAP[d] || d} ${m}`],
     [
       /^(월요일|화요일|수요일|목요일|금요일|토요일|일요일)\s*·\s*(.+)$/,
@@ -2402,6 +2433,10 @@
       (_, r) => `Alert quality diagnostic for ${tr(r)}. Apply it to the draft form on the right to review in Shadow mode.`,
     ],
     [/^(보안 정책|비용 정책|복원력 정책|변경 안전 정책|거버넌스 정책|준수 정책|네트워크 정책|AKS 정책|쿠버네티스 정책|OPA 정책) · (.+)$/, (_, dom, stem) => `${tr(dom)} · ${stem}`],
+    [/^VM이 중지\(할당 해제\) 상태입니다 \(([^)]+)\)\. 가동 시 실시간 GPU 지표가 수집되며 미수집 값은 0으로 대체하지 않습니다\.$/, (_, ps) => `VM is stopped/deallocated (${ps}). Live GPU metrics resume when running; uncollected values are never substituted with 0.`],
+    [/^마지막 관측\(([^)]+)\) 이후 24시간 이상 신규 데이터가 없어 미측정 상태로 표시합니다\.$/, (_, ts) => `No new telemetry for >24h since ${ts}; displayed as not measured.`],
+    [/^VM 중지\(할당 해제\) 상태 · 마지막 인벤토리 확인 (.+)$/, (_, ts) => `VM stopped (deallocated) · Last inventory check ${ts}`],
+    [/^관측 만료\(24시간 초과\) · 마지막 기록 (.+)$/, (_, ts) => `Observation stale (>24h) · Last recorded ${ts}`],
     [/^(.+?)\s+완료$/, (_, lbl) => `${tr(lbl)} completed`],
   ];
 

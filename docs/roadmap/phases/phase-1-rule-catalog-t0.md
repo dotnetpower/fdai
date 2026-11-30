@@ -3,6 +3,8 @@ title: Phase 1 - Rule Catalog and T0 Deterministic Engine
 ---
 # Phase 1 - Rule Catalog and T0 Deterministic Engine
 
+> **Pure-Rust workspace cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), the T0 deterministic engine and Rule Catalog pipeline run in `crates/core/fdai-domain-core/` and `services_rs/core-control-plane/` over `rule-catalog/` and `policies/`.
+
 **Goal**: stand up the deterministic core (T0) that resolves the majority of events without any
 LLM, and deliver the first autonomous vertical - Change Safety - entirely in **shadow mode**
 (judge and log, never execute). This phase builds coverage and measurement, not enforcement;
@@ -39,7 +41,7 @@ It consumes the telemetry, baseline, and identity/policy unblocking delivered by
   `remediate.right-size` binding are owned by the optional Cost Governance extension. Phase 1 base
   replay composes that package explicitly when cost behavior is in scope; absence or disablement of
   the package contributes no cost assets. The loader
-  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule.py)
+  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
   cross-checks every rule's `remediates` / `alternatives` against the ActionType catalog,
   `resource_type` against the CSP-neutral vocabulary, **and** - when a `policies_root` is
   supplied - every `check_logic.reference` that starts with `policies/` against a Rego file
@@ -60,7 +62,7 @@ an optional vertical a hidden Phase 1 prerequisite. The revised design preserves
 package boundary and requires explicit package composition for cost replay.
 - **Canonical `resource_type` vocabulary** - [`rule-catalog/vocabulary/resource-types.yaml`](../../../rule-catalog/vocabulary/resource-types.yaml)
   enumerates the initial CSP-neutral identifier set covering the three verticals; loader +
-  JSON Schema in `services/core-control-plane/src/fdai/rule_catalog/schema/`.
+  JSON Schema in `services_rs/core-control-plane/src/rule_catalog/schema/`.
 - **Initial ActionType catalog** - five shadow-mode `ActionType` instances under
   [`rule-catalog/action-types/`](../../../rule-catalog/action-types): `remediate.disable-public-access`,
   `remediate.tag-add`, `remediate.right-size`, `remediate.rotate-secret`, `remediate.enable-tde`.
@@ -70,11 +72,11 @@ package boundary and requires explicit package composition for cost replay.
   detection, emitting a verdict and the citing rule ids for every event.
   Pre-authority evidence uses the control loop's injected clock, so frozen replay evaluates
   freshness on the same timeline as action creation and audit instead of the host wall clock.
-  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](../../../services/core-control-plane/src/fdai/core/tiers/t0_deterministic)
+  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/)
   ships a `RuleIndex` keyed on `resource_type` (severity-desc ordered), a `T0Engine`
   orchestrator, and a `PolicyEvaluator` DI seam. Two evaluators land in P1:
   the fail-closed `AbstainEvaluator` (fallback when OPA is not installed) and
-  [`OpaRegoEvaluator`](../../../services/core-control-plane/src/fdai/core/tiers/t0_deterministic/opa_evaluator.py)
+  [`OpaRegoEvaluator`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
   - a subprocess-backed adapter that shells out to `opa eval --stdin-input --format json`
   under a bounded timeout, queries `data.fdai.<derived-path>`, and interprets
   `deny` + `deny_reason`. Fail-fast on missing binary; fail-close per rule on timeout,
@@ -86,7 +88,7 @@ package boundary and requires explicit package composition for cost replay.
   rule; the loader cross-checks that every `remediation.template_ref` exists on disk
   at load time (fail-closed, symmetric to the `check_logic.reference` gate). The
   executor
-  ([`services/core-control-plane/src/fdai/core/executor/`](../../../services/core-control-plane/src/fdai/core/executor))
+  ([`services/core-control-plane/src/fdai/core/executor/`](../../../crates/core/fdai-domain-core/src/migrated/executor/))
   enforces every safety invariant on the way out:
   per-resource serialization via `ResourceLockManager`, in-process dedup by
   `Action.idempotency_key`, blast-radius caps (`ExecutorConfig.max_affected_resources` /
@@ -95,25 +97,25 @@ package boundary and requires explicit package composition for cost replay.
   path - `PUBLISHED` / `ALREADY_EXISTED` / `ABSTAINED_BLAST_RADIUS` /
   `ABSTAINED_RENDER_ERROR` / `REJECTED_MODE` / `REJECTED_INVARIANT`. The delivery
   layer ships
-  [`GitOpsPrAdapter`](../../../services/core-control-plane/src/fdai/delivery/gitops_pr/adapter.py), a
+  [`GitOpsPrAdapter`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs), a
   GitHub REST implementation of the CSP-neutral
-  [`RemediationPrPublisher`](../../../services/core-control-plane/src/fdai/shared/providers/remediation_pr.py)
+  [`RemediationPrPublisher`](../../../crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
   Protocol - Bearer-authed, probes for an existing open PR before writing,
   creates a shadow branch + commits the patch via the Contents API, opens the PR as
   a **draft** with the `shadow` label + `rule:<id>` + `action:<type>`. It never merges
   and never removes the `shadow` label; those paths are Phase 2 promotion territory.
 - **Pipeline orchestrator** -
-  [`ControlLoop`](../../../services/core-control-plane/src/fdai/core/control_loop/orchestrator.py) wires the P1 stages
-  end-to-end: [`EventIngest`](../../../services/core-control-plane/src/fdai/core/event_ingest/__init__.py)
+  [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) wires the P1 stages
+  end-to-end: [`EventIngest`](../../../crates/core/fdai-domain-core/src/)
   (normalize + dedup by `idempotency_key`) →
-  [`TrustRouter`](../../../services/core-control-plane/src/fdai/core/trust_router/__init__.py) (route to T0
+  [`TrustRouter`](../../../crates/core/fdai-domain-core/src/) (route to T0
   when a rule matches the event's `resource_type`, otherwise abstain) → `T0Engine` →
-  [`ActionBuilder`](../../../services/core-control-plane/src/fdai/core/executor/action_builder.py) (Finding
+  [`ActionBuilder`](../../../crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (Finding
   → `Action` with the safety invariants derived from the ActionType) → `ShadowExecutor`.
   Every terminal outcome (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED`
   / `ABSTAINED_ACTION_BUILD`) writes an append-only audit record; the shipped rules +
   Rego + IaC templates fire end-to-end in
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
+  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
   under real OPA (skipped gracefully when `opa` is absent).
 - **Out-of-band change detection** for console/manual changes, with an explicit
   false-positive-suppression strategy.
@@ -124,13 +126,13 @@ package boundary and requires explicit package composition for cost replay.
   Populates `ontology_resource` + `ontology_link` (`contains`, `attached_to`, `depends_on`) so
   T0 can cite CSP-neutral resource ids and the risk-gate can compute a real blast radius over
   the graph. The Protocol scaffold ships in
-  [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](../../../services/core-control-plane/src/fdai/shared/providers/inventory.py);
+  [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](../../../crates/ports/fdai-ports/src/migrated/providers/inventory.rs);
   the Azure adapter in
-  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](../../../services/core-control-plane/src/fdai/delivery/azure/inventory.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
   provides the bounded-concurrency parallel-shard structure, the `final=True`
   atomic-promote fence, and the idempotent-upsert dedup pre-condition; the real
   Kusto-over-ARG REST wiring lives beside it in
-  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](../../../services/core-control-plane/src/fdai/delivery/azure/arg_query.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
   as an `AzureArgQueryFactory` that resolves the CSP-neutral `resource_type` to
   its `azure_arm_type` from the vocabulary, calls
   `POST /providers/Microsoft.ResourceGraph/resources` under an OIDC token from
@@ -143,13 +145,13 @@ package boundary and requires explicit package composition for cost replay.
   production Operator API serves only the active last-known-good generation.
 - **Fixtures and a regression suite** covering the initial rule set and the detection paths.
 - **Frozen scenario replay harness** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
+  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
   parametrizes every scenario under
-  [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../services/core-control-plane/tests/scenarios/v2026.07) through
+  [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/v2026.07) through
   the real `ControlLoop.process(...)` using the shipped catalog + Rego +
   IaC templates. Each frozen scenario is either paired with a
   concrete-payload overlay under
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../services/core-control-plane/tests/scenarios/enrichment/v2026.07)
+  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
   (P1-replayable) or marked `xfail` with an in-code reason (T1/T2 or
   risk-gate not wired yet). A guard test ensures no scenario is silently
   skipped without an explicit reason.

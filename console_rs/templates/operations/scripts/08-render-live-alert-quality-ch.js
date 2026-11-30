@@ -461,7 +461,7 @@
       }
       const totalRecs = groups.reduce((acc, g) => acc + (Number(g.total) || 0), 0);
       const completeRecs = groups.reduce((acc, g) => acc + (Number(g.complete) || 0), 0);
-      const degradedSources = sources.filter((s) => s.status !== "healthy" && s.status !== "ready").length;
+      const degradedSources = sources.filter((s) => !isLiveSourceHealthy(s)).length;
       const sumEl = document.getElementById("detCoverageSummaryItems");
       if (sumEl) {
         sumEl.replaceChildren(
@@ -529,10 +529,10 @@
           detail: `${srcKo}의 ${stKo} 실측 커버리지: 완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건, 최신 기록 ${hTime(g.last_recorded_at)}${limKo ? ` · 관측 한계: ${limKo}` : ""}.`,
         });
       });
-      sources.slice(0, 6).forEach((s) => {
+      sources.slice(0, 8).forEach((s) => {
         const stLower = String(s.status || "").toLowerCase();
         const covLower = String(s.coverage || "").toLowerCase();
-        const ok = stLower === "healthy" || stLower === "ready" || (stLower === "complete" && covLower === "ready");
+        const ok = isLiveSourceHealthy(s);
         const stTone = ok ? "live" : (covLower === "unreachable" ? "sec" : "sre");
         const srcKo = detNameKo(s.source_id || s.domain);
         const stKo = detStateKo(s.status);

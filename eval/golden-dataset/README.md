@@ -50,8 +50,8 @@ The semantic-intent inventory pins every Core `ontology_platform/*.py` source, s
 internal helper requires regeneration even when no query function or question changes:
 
 ```bash
-PYTHONPATH=services/core-control-plane/src:packages/service-contracts/src uv run --no-sync python scripts/automation/build_semantic_intent_coverage.py
-PYTHONPATH=services/core-control-plane/src:packages/service-contracts/src uv run --no-sync python scripts/automation/build_semantic_intent_coverage.py --check
+PYTHONPATH=services_rs/core-control-plane/src:crates/contracts/fdai-contracts/src uv run --no-sync python scripts/automation/build_semantic_intent_coverage.py
+PYTHONPATH=services_rs/core-control-plane/src:crates/contracts/fdai-contracts/src uv run --no-sync python scripts/automation/build_semantic_intent_coverage.py --check
 ```
 
 The second command is read-only and fails for a stale or missing artifact. Diff-scoped fast

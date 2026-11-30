@@ -161,14 +161,14 @@ the existing Norns-to-Mimir quality gate.
 
 | Responsibility | Location |
 |----------------|----------|
-| Envelope, projection, review, validation | `services/core-control-plane/src/fdai/core/trajectory/` |
-| Source and dataset provider contracts | `services/core-control-plane/src/fdai/shared/providers/trajectory.py` |
-| JSONL exporter and scanner quarantine | `services/core-control-plane/src/fdai/delivery/trajectory/` |
-| PostgreSQL metadata adapters | `services/core-control-plane/src/fdai/delivery/persistence/postgres_trajectory.py` |
-| Read-only admin routes | `services/operator-service/src/fdai_operator_service/` |
-| Offline CLI | `packages/deployment-cli/src/fdai_deployment_cli/trajectory_cli.py`; `packages/deployment-cli/tests/test_trajectory_cli.py` |
-| Migrations | `alembic/versions/20260720_0048_trajectory_dataset.py`; `alembic/versions/20260814_0084_trajectory_deletion_claim.py` |
-| Focused tests | `services/core-control-plane/tests/core/trajectory/`, `services/core-control-plane/tests/persistence/test_postgres_trajectory.py`, `services/core-control-plane/tests/composition/test_trajectory.py`, `services/core-control-plane/tests/agents/test_norns_trajectory.py` |
+| Envelope, projection, review, validation | `crates/core/fdai-domain-core/src/trajectory/` |
+| Source and dataset provider contracts | `crates/ports/fdai-ports/src/trajectory.py` |
+| JSONL exporter and scanner quarantine | `services_rs/core-control-plane/src/delivery/trajectory/` |
+| PostgreSQL metadata adapters | `crates/adapters/fdai-adapter-postgres/src/postgres_trajectory.py` |
+| Read-only admin routes | `services_rs/operator-service/src/` |
+| Offline CLI | `tools_rs/fdai-deployment-cli/src/trajectory_cli.py`; `tools_rs/fdai-deployment-cli/tests/test_trajectory_cli.py` |
+| Migrations | `migrations/alembic/20260720_0048_trajectory_dataset.py`; `migrations/alembic/20260814_0084_trajectory_deletion_claim.py` |
+| Focused tests | `services_rs/core-control-plane/tests/core/trajectory/`, `services_rs/core-control-plane/tests/persistence/test_postgres_trajectory.py`, `services_rs/core-control-plane/tests/composition/test_trajectory.py`, `services_rs/core-control-plane/tests/agents/test_norns_trajectory.py` |
 ## Related docs
 
 | To learn about | Read |

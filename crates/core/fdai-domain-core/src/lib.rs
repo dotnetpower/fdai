@@ -1,4 +1,11 @@
+pub mod code_security_enterprise;
+pub mod ag_ui_surface;
+pub mod azure_support_ticket;
+pub mod constitutional_command_deck;
 pub mod conversation_grounding;
+pub mod higher_order_monitor;
+pub mod k8s_workload_analyzer;
+pub mod network_posture_analyzer;
 pub mod typo_normalizer;
 pub mod unknown_vuln_discovery;
 pub mod aks_outbound_connector;
@@ -12,6 +19,7 @@ pub mod assurance_twin_core;
 pub mod causal_ontology;
 pub mod ontology_catalog;
 pub mod ontology_storage_tier;
+pub mod self_knowledge_distiller;
 pub mod temporal_causal;
 pub use fdai_contracts::ServiceKind;
 

@@ -1,7 +1,7 @@
 ---
 translation_of: dev-and-deploy-parity-work-plan.md
-translation_source_sha: c68196015901aa86133311dff6611f443e4d4e63
-translation_revised: 2026-09-20
+translation_source_sha: 50b7bbd2bd1cf8f40550dddfd44c0d5cceaedeed
+translation_revised: 2026-11-30
 ---
 
 # 개발 및 배포 동등성 작업 계획
@@ -23,7 +23,7 @@ translation_revised: 2026-09-20
 
 ### W-A: LLM용 구성 스키마 + dev-mode 플래그 ✅  *(기준선, 배포)*
 
-- `services/core-control-plane/src/fdai/shared/config/schema.json` + `models.py` 에 `LlmConfig` 추가:
+- `services_rs/core-control-plane/src/shared/config/schema.json` + `models.py` 에 `LlmConfig` 추가:
   - `mode`: `local-fake` | `azure`. `local-fake`는 명시적 테스트/mock 연결이며 배포
     환경이 선택하지 않습니다.
   - `resolved_models_path`: 옵셔널 KV 시크릿 이름 또는 파일시스템 경로.
@@ -48,7 +48,7 @@ translation_revised: 2026-09-20
 
 ### W-C: 초기화 해석기 CLI ✅ *(배포자-스코프, 배포)*
 
-- 신규: `services/core-control-plane/src/fdai/rule_catalog/schema/llm_resolver_cli.py`.
+- 신규: `services_rs/core-control-plane/src/rule_catalog/schema/llm_resolver_cli.py`.
 - 입력: `--registry`, `--region`, `--subscription-id`, `--dry-run`, `--out`.
 - 기본 고정본 모드는 카탈로그/권한/할당량 JSON 세 개를 요구해 offline CI를 지원합니다.
 - `--use-azure-cli` 모드는 기존 `az login` 맥락과 선택적 `AZURE_CONFIG_DIR`을 사용해
@@ -71,9 +71,9 @@ translation_revised: 2026-09-20
 
 ### W-E: Azure OpenAI 어댑터 클래스 ✅ *(전달, 배포)*
 
-- `services/core-control-plane/src/fdai/delivery/azure/llm/embeddings.py` - `EmbeddingModel` 을 구현하는
+- `crates/adapters/fdai-adapter-cloud/src/llm/embeddings.py` - `EmbeddingModel` 을 구현하는
   `AzureOpenAIEmbeddingModel`, injected 비동기 `httpx` + `WorkloadIdentity`.
-- `services/core-control-plane/src/fdai/delivery/azure/llm/cross_check.py` - `CrossCheckModel` 구현
+- `crates/adapters/fdai-adapter-cloud/src/llm/cross_check.py` - `CrossCheckModel` 구현
   `AzureOpenAICrossCheckModel`.
 - 타임아웃, retry-after honouring, 구조화된 출력 (`response_format={"type":"json_object"}`)
   - [llm-strategy.md § 프로바이더 Abstraction](../architecture/llm-strategy-ko.md#provider-abstraction) 참조.
@@ -95,7 +95,7 @@ translation_revised: 2026-09-20
   `shared/providers/local/` 로 이름 변경).
 - `LocalWorkloadIdentity` - 고정본 어댑터만 수락하는 인-메모리 OIDC 토큰을 발급합니다.
   Interactive 로컬은 이를 Thor 신원으로 사용하지 않습니다.
-- `FileFixtureInventory` - 포크 가 생성자에 넘긴 어떤 YAML 고정본 든 (`fixture=Path(...)`) 에서 `Resource` 레코드를 읽는다. 업스트림은 시드 고정본 를 배송하지 않으며, 권장 컨벤션은 `services/core-control-plane/tests/scenarios/inventory/*.yaml` (고정된 시나리오 재생 옆) 이라 verticals 가 ARG 없이 예행 실행 가능.
+- `FileFixtureInventory` - 포크 가 생성자에 넘긴 어떤 YAML 고정본 든 (`fixture=Path(...)`) 에서 `Resource` 레코드를 읽는다. 업스트림은 시드 고정본 를 배송하지 않으며, 권장 컨벤션은 `services_rs/core-control-plane/tests/scenarios/inventory/*.yaml` (고정된 시나리오 재생 옆) 이라 verticals 가 ARG 없이 예행 실행 가능.
 - 테스트 + docstring이 정확한 fork-side 패턴 시연.
 
 ### W-H: 문서 동기화  *(이 단계)*

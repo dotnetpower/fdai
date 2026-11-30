@@ -6,11 +6,11 @@ ever loaded into the Rule catalog.
 
 | Store | Kind | Schema | Loader |
 |-------|------|--------|--------|
-| [`configuration/`](configuration) | `config-baseline` | [`configuration_baseline.schema.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/configuration_baseline.schema.json) | `load_configuration_baseline_catalog` |
-| [`measurement/`](measurement) | `measurement-baseline` | [`measurement_baseline.schema.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/measurement_baseline.schema.json) | `load_measurement_baseline_catalog` |
+| [`configuration/`](configuration) | `config-baseline` | [`configuration_baseline.schema.json`](../../services_rs/core-control-plane/src/) | `load_configuration_baseline_catalog` |
+| [`measurement/`](measurement) | `measurement-baseline` | [`measurement_baseline.schema.json`](../../services_rs/core-control-plane/src/) | `load_measurement_baseline_catalog` |
 
 Both loaders live in
-[`baseline_catalog.py`](../../services/core-control-plane/src/fdai/rule_catalog/schema/baseline_catalog.py)
+[`baseline_catalog.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)
 and are fail-closed: one invalid document fails the whole store, so a partially
 valid store never reaches an evaluator. A missing directory loads as empty.
 

@@ -2,6 +2,11 @@
   <div class="gov-note-bar" id="govMandatoryPolicyBanner" style="margin-bottom:10px">
     <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span><strong>Critical · High 필수 잠금</strong><span class="cell-muted">· 긴급/높음 자동 활성 · 보통/낮음 스위치 제어</span></span>
     <div class="toolbar-inline">
+      <button type="button" class="cs-btn cs-btn-sm gov-top-shield-pill" id="govTopShieldPill" data-ut-title="구독 보안 가드 · 공격 경로 및 핵심 차단점" data-ut-body="클릭하면 스크롤 없이 상단에서 구독 방어 점수, 공격 경로, 핵심 차단점(Choke Point) 및 35개 구독 보안 가드 규칙을 바로 확인합니다.">
+        <span class="cs-dot" id="govTopShieldDot" style="background:var(--sig-live)"></span>
+        <span id="govTopShieldText">구독 보안 가드 · 공격 경로·차단점</span>
+        <span class="cell-muted">열기 →</span>
+      </button>
       <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="govEnforceMandatoryBtn" data-ut-title="정책 변경 · 확인 후 일괄 저장" data-ut-body="Live에서는 긴급·높음 규칙의 필수 활성 상태를 운영 원장에 저장합니다. 서버 승인과 저장 확인이 필요하며, Sample에서는 표본만 변경합니다.">필수 규칙 일괄 활성화 검토</button>
       <span class="cs-status-inline" id="govRulePolicySummaryBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>필수 잠금 적용 중</span></span>
     </div>
@@ -46,8 +51,8 @@
           <button type="button" class="gov-rail-btn" data-rule-rail="fw-wara">
             <span>신뢰성 평가 (WARA)</span><span class="gov-rail-count" id="govFwCountWara">64</span>
           </button>
-          <button type="button" class="gov-rail-btn" data-rule-rail="fw-msrc">
-            <span>보안 권고 (MSRC CSAF)</span><span class="gov-rail-count" id="govFwCountMsrc">18</span>
+          <button type="button" class="gov-rail-btn" data-rule-rail="fw-msrc" data-ut-tip="실제 악용 확인(KEV) · 공개 취약점(0-Day) · 런타임 탐지 핵심 보안 권고만 표시합니다. 전체 CVE 카탈로그는 3번 메뉴에서 확인하세요.">
+            <span>보안 권고 (MSRC 긴급)</span><span class="gov-rail-count" id="govFwCountMsrc">18</span>
           </button>
           <button type="button" class="gov-rail-btn" data-rule-rail="fw-waf">
             <span>권장 모범 사례 (WAF)</span><span class="gov-rail-count" id="govFwCountWaf">54</span>
@@ -118,6 +123,7 @@
 
     <div class="gov-center-card">
       <div id="govRulesCatalogPane">
+        <section class="fdai-shield-card gov-shield-hero-dock" data-fdai-subscription-shield="rules" id="govSubShieldHost" aria-label="구독 보안 가드 공격 경로 및 핵심 차단점" hidden></section>
         <div class="card-head" style="margin-bottom:10px">
           <div>
             <h3 class="card-title" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>

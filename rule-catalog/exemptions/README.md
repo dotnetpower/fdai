@@ -14,7 +14,7 @@ upstream distribution intentionally ships no active exemption.
 
 Exemption artifacts use JSON (`<id>.json`) because the runtime loader accepts
 only the canonical JSON schema. Validate exemption JSON with
-[`exemption_cli.py`](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption_cli.py)
+[`exemption_cli.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/exemption_cli.rs)
 and the owning
-[`exemption.schema.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json).
+[`exemption.schema.json`](../../services_rs/core-control-plane/src/).
 See the [Exemption Workflow](../../docs/runbooks/exemption-workflow.md) for lifecycle guidance.

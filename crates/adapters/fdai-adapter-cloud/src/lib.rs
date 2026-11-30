@@ -190,6 +190,12 @@ impl AzureOpenAiConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatHistoryMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatCompletionResult {
     pub text: String,
     pub model: String,
@@ -349,6 +355,69 @@ impl KeylessAzureAdapter {
         user_prompt: &str,
         json_mode: bool,
     ) -> Result<ChatCompletionResult, String> {
+        self.complete_chat_with_history_and_usage_capped(
+            cfg,
+            system_prompt,
+            &[],
+            user_prompt,
+            json_mode,
+            None,
+        )
+        .await
+    }
+
+    /// Bounded variant allowing callers (such as Pantheon Deliberation v2.0) to request a
+    /// caller-specific completion token cap (`128..=2048`) without widening default `json_mode`
+    /// caps for other T1 callers.
+    pub async fn complete_chat_with_usage_capped(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        user_prompt: &str,
+        json_mode: bool,
+        max_tokens_override: u32,
+    ) -> Result<ChatCompletionResult, String> {
+        self.complete_chat_with_history_and_usage_capped(
+            cfg,
+            system_prompt,
+            &[],
+            user_prompt,
+            json_mode,
+            Some(max_tokens_override.clamp(128, 2048)),
+        )
+        .await
+    }
+
+    /// Multi-turn variant that includes bounded prior `user`/`assistant` turns in the Azure OpenAI
+    /// `messages` array so follow-up questions preserve full conversational context.
+    pub async fn complete_chat_with_history_and_usage(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        user_prompt: &str,
+        json_mode: bool,
+    ) -> Result<ChatCompletionResult, String> {
+        self.complete_chat_with_history_and_usage_capped(
+            cfg,
+            system_prompt,
+            history,
+            user_prompt,
+            json_mode,
+            None,
+        )
+        .await
+    }
+
+    async fn complete_chat_with_history_and_usage_capped(
+        &self,
+        cfg: &AzureOpenAiConfig,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        user_prompt: &str,
+        json_mode: bool,
+        max_tokens_override: Option<u32>,
+    ) -> Result<ChatCompletionResult, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
         let ep_safe = ep.starts_with("https://")
             || ep.starts_with("http://127.0.0.1")
@@ -373,12 +442,40 @@ impl KeylessAzureAdapter {
             || dep_lc.contains("o1")
             || dep_lc.contains("o3")
             || dep_lc.contains("o4");
-        let token_cap: u32 = if json_mode { 512 } else { 2048 };
+        const MAX_ADAPTER_HISTORY_CHARS: usize = 10_000;
+        let default_cap: u32 = if json_mode { 512 } else { 2048 };
+        let token_cap: u32 = max_tokens_override
+            .map(|v| v.clamp(128, 2048))
+            .unwrap_or(default_cap);
+        let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len().min(12) + 2);
+        messages.push(serde_json::json!({"role": "system", "content": system_prompt}));
+        // Keep newest turns first within MAX_ADAPTER_HISTORY_CHARS budget
+        let mut selected_hist: Vec<(&'static str, String)> = Vec::new();
+        let mut hist_chars: usize = 0;
+        for msg in history.iter().rev().take(12) {
+            let role = match msg.role.trim().to_ascii_lowercase().as_str() {
+                "assistant" => "assistant",
+                "user" => "user",
+                _ => continue,
+            };
+            let content: String = msg.content.trim().chars().take(1800).collect();
+            if content.is_empty() {
+                continue;
+            }
+            let clen = content.chars().count();
+            if hist_chars.saturating_add(clen) > MAX_ADAPTER_HISTORY_CHARS {
+                break;
+            }
+            hist_chars = hist_chars.saturating_add(clen);
+            selected_hist.push((role, content));
+        }
+        selected_hist.reverse();
+        for (role, content) in selected_hist {
+            messages.push(serde_json::json!({"role": role, "content": content}));
+        }
+        messages.push(serde_json::json!({"role": "user", "content": user_prompt}));
         let mut payload = serde_json::json!({
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
+            "messages": messages,
             "stream": false
         });
         if let Some(obj) = payload.as_object_mut() {

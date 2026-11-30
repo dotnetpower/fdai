@@ -398,16 +398,35 @@
     }
     function iconForResourceType(resType) {
       const t = String(resType || "").toLowerCase();
-      if (t.includes("kubernetes") || t.includes("aks")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("kubernetes") || t.includes("aks") || t.includes("managedcluster")) return "/azure-icons/kubernetes-services.svg";
+      if (t.includes("containerapp") || t.includes("container-app")) return "/azure-icons/container-apps.svg";
       if (t.includes("postgres")) return "/azure-icons/postgresql.svg";
-      if (t.includes("keyvault") || t.includes("key-vault") || t.includes("vault")) return "/azure-icons/key-vault.svg";
+      if (t.includes("cosmos")) return "/azure-icons/cosmos-db.svg";
+      if (t.includes("mysql")) return "/azure-icons/mysql-server.svg";
+      if (t.includes("sql")) return "/azure-icons/sql-database.svg";
+      if (t.includes("keyvault") || t.includes("key-vault") || t.includes("secret-store") || t.includes("vault")) return "/azure-icons/key-vault.svg";
       if (t.includes("redis") || t.includes("cache")) return "/azure-icons/cache-redis.svg";
-      if (t.includes("storage") || t.includes("disk")) return "/azure-icons/storage-account.svg";
+      if (t.includes("disk")) return "/azure-icons/disks.svg";
+      if (t.includes("storage") || t.includes("blob")) return "/azure-icons/storage-account.svg";
       if (t.includes("servicebus") || t.includes("service-bus")) return "/azure-icons/service-bus.svg";
-      if (t.includes("gateway") || t.includes("load-balancer")) return "/azure-icons/application-gateway.svg";
+      if (t.includes("eventhub") || t.includes("event-hub")) return "/azure-icons/event-hubs.svg";
+      if (t.includes("waf")) return "/azure-icons/waf-policy.svg";
+      if (t.includes("firewall")) return "/azure-icons/firewall.svg";
+      if (t.includes("load-balancer") || t.includes("loadbalancer")) return "/azure-icons/load-balancer.svg";
+      if (t.includes("gateway") || t.includes("apim") || t.includes("apimanagement")) return "/azure-icons/application-gateway.svg";
       if (t.includes("registry") || t.includes("acr")) return "/azure-icons/container-registry.svg";
       if (t.includes("vmss") || t.includes("scaleset") || t.includes("scale-set")) return "/azure-icons/vm-scale-sets.svg";
-      if (t.includes("network") || t.includes("vnet") || t.includes("nsg")) return "/azure-icons/virtual-network.svg";
+      if (t.includes("virtualmachine") || t.includes("virtual-machine") || t.includes("compute.vm")) return "/azure-icons/virtual-machine.svg";
+      if (t.includes("roleassignment") || t.includes("role-assignment") || t.includes("rbac")) return "/azure-icons/users.svg";
+      if (t.includes("managed-identity") || t.includes("managedidentity") || t.includes("userassignedidentit")) return "/azure-icons/managed-identity.svg";
+      if (t.includes("log workspace") || t.includes("log-workspace") || t.includes("operationalinsights") || t.includes("loganalytics") || t.includes("monitor") || t.includes("insights")) return "/azure-icons/monitor.svg";
+      if (t.includes("subnet")) return "/azure-icons/subnet.svg";
+      if (t.includes("private-endpoint") || t.includes("privateendpoint")) return "/azure-icons/private-endpoint.svg";
+      if (t.includes("public-ip") || t.includes("publicip")) return "/azure-icons/public-ip.svg";
+      if (t.includes("nsg") || t.includes("securitygroup")) return "/azure-icons/network-security-group.svg";
+      if (t.includes("networkinterface") || t.includes("network.interface")) return "/azure-icons/network-interface.svg";
+      if (t.includes("network") || t.includes("vnet")) return "/azure-icons/virtual-network.svg";
+      if (t.includes("subscription")) return "/azure-icons/subscriptions.svg";
       return "/azure-icons/resource-groups.svg";
     }
     function normalizeRuleCategory(rawCat) {
@@ -795,8 +814,8 @@
           desc: `PostgreSQL state_kv (operator-projection:workflow:best-practice.list · ${d.framework_version || "v1"}) 실측 기준`
         },
         "fw-msrc": {
-          title: `보안 권고 (MSRC CSAF · ${Number(c.msrc ?? 0).toLocaleString("ko-KR")} CVE)`,
-          desc: `MSRC CSAF ${d.msrc_summary?.source_revision || "카탈로그"} 기준 ${Number(c.msrc ?? 0).toLocaleString("ko-KR")}개 CVE (악용 확인 ${Number(d.msrc_summary?.exploited_count || 0).toLocaleString("ko-KR")} · 공개 ${Number(d.msrc_summary?.publicly_disclosed_count || 0).toLocaleString("ko-KR")} · 런타임 탐지 ${Number(d.msrc_summary?.runtime_detected_cves || 0).toLocaleString("ko-KR")} · 보안 규칙 ${Number(d.msrc_security_rules_linked || 0).toLocaleString("ko-KR")}건 연계)`
+          title: `보안 권고 (MSRC CSAF 긴급 · ${Number(c.msrc ?? 0).toLocaleString("ko-KR")}건)`,
+          desc: `MSRC CSAF ${d.msrc_summary?.source_revision || "카탈로그"} 기준 실제 악용(KEV ${Number(d.msrc_summary?.exploited_count || 0).toLocaleString("ko-KR")}) · 공개 취약점(${Number(d.msrc_summary?.publicly_disclosed_count || 0).toLocaleString("ko-KR")}) · 런타임 탐지(${Number(d.msrc_summary?.runtime_detected_cves || 0).toLocaleString("ko-KR")}) 핵심 권고만 선별 표시 · 전체 ${Number(d.msrc_summary?.total_cves || 0).toLocaleString("ko-KR")} CVE는 '3. 보안 취약점 → 전체 CVE · 크로스워크'에서 조회`
         }
       };
       if (isCsaAssessment) {
@@ -1066,6 +1085,11 @@
         clearEl(findEl);
         if (item.observationEvidence && typeof renderObservationEvidenceList === "function") {
           renderObservationEvidenceList(findEl, item.observationEvidence, null);
+        } else {
+          const emptyLi = mkEl("li", { className: "gov-timeline-item" });
+          emptyLi.appendChild(mkEl("strong", null, "자동 매칭 리소스 없음 · 카탈로그/정책 기준"));
+          emptyLi.appendChild(mkEl("span", { className: "cell-muted" }, "구독 리소스 스냅샷과 직접 매칭되지 않은 보안 카탈로그 항목입니다."));
+          findEl.appendChild(emptyLi);
         }
       }
       const ivCard = document.getElementById("inspAssessmentInterviewCard");
@@ -1212,8 +1236,8 @@
         setTxt("govSecCountCves", fmtNumKo(d.msrc_csaf?.total_cves));
         setTxt("govSecCountUnknown", `${fmtNumKo(d.unknown_vulnerability_governance?.summary?.lens_count)} 렌즈`);
         setTxt("govSecCountPolicies", `${fmtNumKo(d.msrc_csaf?.runtime_detected_unique_cves)} CVE`);
-        if (d.msrc_csaf?.total_cves > 0) {
-          setTxt("govFwCountMsrc", fmtNumKo(d.msrc_csaf.total_cves));
+        if (typeof d.msrc_csaf?.urgent_advisories_count === "number") {
+          setTxt("govFwCountMsrc", fmtNumKo(d.msrc_csaf.urgent_advisories_count));
         }
         return d;
       })().finally(() => { pendingSecPostureReq = null; });

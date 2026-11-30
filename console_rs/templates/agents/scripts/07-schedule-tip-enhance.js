@@ -357,7 +357,9 @@
           ? document.getElementById("actPaneLiveLog")
           : actState.view === "heatmap"
             ? document.getElementById("actPaneHeatmap")
-            : document.querySelector("#actPaneSwimlane .ag-swim-wrap");
+            : actState.view === "deliberations"
+              ? document.getElementById("actPaneDeliberations")
+              : document.querySelector("#actPaneSwimlane .ag-swim-wrap");
         Shimmer.border(activePane, 900);
       }
     }
@@ -616,7 +618,7 @@
       const agStrip = document.getElementById("agObserverStrip");
       const actDet = document.getElementById("actObserverDetails");
       if (agStrip) agStrip.hidden = !show;
-      if (actDet) actDet.hidden = !show;
+      if (actDet) actDet.hidden = !show || actState.view === "deliberations";
       if (!show) return;
 
       const seqLabel = observerTelemetryState.cycleSeq > 0 ? `#${observerTelemetryState.cycleSeq.toLocaleString()}` : `#${observerTelemetryState.recentCycles.length}`;

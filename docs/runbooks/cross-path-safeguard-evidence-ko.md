@@ -1,10 +1,12 @@
 ---
 title: 경로 교차 안전장치 근거 Runbook
 translation_of: cross-path-safeguard-evidence.md
-translation_source_sha: 52f21e9ad8a0c7b42be193f69ecf05fd116a50a9
-translation_revised: 2026-09-26
+translation_source_sha: 567339363f29c04b056728c9be999c087c3c9bef
+translation_revised: 2026-11-30
 ---
 # 경로 교차 안전장치 근거 Runbook
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 등록된 모든 실행 경로에 대해 하나의 고정 리비전에서 통제된 안전장치 근거와 독립 효과 근거를
 보존합니다. 그래야 디스패치를 성공으로 취급하지 않고 FDAI-CONST-007을 조정할 수 있습니다.

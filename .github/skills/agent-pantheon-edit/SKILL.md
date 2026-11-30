@@ -3,7 +3,7 @@ name: agent-pantheon-edit
 description: |
   Safely edit FDAI's fixed 15-agent pantheon and preserve its role, layout,
   ownership, and event-boundary invariants. Use when modifying
-  `services/core-control-plane/src/fdai/agents/**`, fixing
+  `services_rs/core-control-plane/src/**`, fixing
   `test_framework_layout.py`, or adding an ActionType binding. The
   machine-readable source of truth is `PANTHEON_SPECS`; forks cannot rename
   agents or repoint role bindings.
@@ -15,7 +15,7 @@ scope: repository
 
 The short-form contract is
 [.github/instructions/agent-pantheon.instructions.md](../../instructions/agent-pantheon.instructions.md)
-(auto-loaded for `services/core-control-plane/src/fdai/agents/**`). The design of record is
+(auto-loaded for `services_rs/core-control-plane/src/**`). The design of record is
 [docs/roadmap/agents/agent-pantheon.md](../../../docs/roadmap/agents/agent-pantheon.md).
 This skill is the runnable checklist you follow before touching a
 pantheon file, plus the traps that trip up cross-agent edits.
@@ -26,9 +26,9 @@ pantheon file, plus the traps that trip up cross-agent edits.
    STOP. That is an upstream design PR against `agent-pantheon.md`,
    never a code-only edit. The pantheon is exactly 15 members.
 2. Would your change move a pantheon member out of the flat top-level
-   layout of `services/core-control-plane/src/fdai/agents/`, or move a framework helper INTO the
+   layout of `services_rs/core-control-plane/src/`, or move a framework helper INTO the
    flat layout? If yes, STOP. The layout is enforced by
-   [`services/core-control-plane/tests/agents/test_framework_layout.py`](../../../services/core-control-plane/tests/agents/test_framework_layout.py):
+   [`services/core-control-plane/tests/agents/test_framework_layout.py`](../../../_archive/python/services/core-control-plane/tests/agents/test_framework_layout.py):
    pantheon members flat, framework code under `_framework/`.
 3. Is your change ambiguous about which agent is the executor / judge /
    approver / auditor / initiator for an ActionType? If yes, STOP.
@@ -41,8 +41,8 @@ pantheon file, plus the traps that trip up cross-agent edits.
 ## The 15 Agents (canonical)
 
 Machine-readable source of truth: `PANTHEON_SPECS` in
-[`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
-`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py` pins the docs to this list.
+[`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs).
+`services_rs/core-control-plane/tests/agents/test_pantheon_doc_parity.py` pins the docs to this list.
 
 | Agent | Layer | Role summary |
 |-------|-------|--------------|
@@ -113,7 +113,7 @@ Each `AgentSpec` in `pantheon.py` carries:
   `trigger_kind`, safety contract, and any matching AgentSpec capability.
 3. Run the layout test first:
    ```
-   pytest services/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
+   pytest services_rs/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
    ```
 4. Add / update tests for the specific role invariant your change
    affects. For safety-core agents (Forseti, Var, Thor) coverage must
@@ -124,7 +124,7 @@ Each `AgentSpec` in `pantheon.py` carries:
    (and `-ko.md`) in the same commit.
 6. Verify:
    ```
-  pytest services/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
+  pytest services_rs/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov
   pytest <targeted-test-for-the-touched-agent> -q --no-cov
    ```
 7. If the user explicitly invoked `/pantheon-safe-edit` or requested a commit, use per-file
@@ -155,4 +155,4 @@ Each `AgentSpec` in `pantheon.py` carries:
 - Full design:
   [docs/roadmap/agents/agent-pantheon.md](../../../docs/roadmap/agents/agent-pantheon.md).
 - Parity regression:
-  [services/core-control-plane/tests/agents/test_pantheon_doc_parity.py](../../../services/core-control-plane/tests/agents/test_pantheon_doc_parity.py).
+  [services/core-control-plane/tests/agents/test_pantheon_doc_parity.py](../../../_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py).

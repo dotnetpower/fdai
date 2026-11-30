@@ -605,6 +605,15 @@
       "연관 감사 이력 대조": "Related audit history lookup",
       "대화 전달 원장 복원": "Delivery ledger hydration",
       "연관 운영 이력 타임라인": "Related operations audit timeline",
+      "대화 고유 URL(/chat/sessions/…)을 복사했습니다": "Copied unique conversation URL (/chat/sessions/…)",
+      "링크 복사": "Copy link",
+      "링크 복사됨": "Link copied",
+      "리포트 저장": "Save report",
+      "리포트 저장됨": "Report saved",
+      "리포트 저장 실패": "Failed to save report",
+      "리포트 보기 →": "Open reports →",
+      "쿼리 복사": "Copy query",
+      "안전 버전 메모리": "Safe versioned memory",
     };
 
     const CHAT_I18N_RULES = [

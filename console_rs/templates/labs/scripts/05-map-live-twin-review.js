@@ -36,6 +36,9 @@
     }
 
     LAB_HYDRATORS["assurance-twin"] = (data, _env, opts) => {
+      if (typeof syncTwinSimulatorTargets === "function" && !(opts && opts.skipRebuild)) {
+        syncTwinSimulatorTargets(data.simulator_targets, true);
+      }
       if (data.posture && typeof data.posture === "object") {
         const rev = data.posture.revision || "미측정";
         const resCnt = data.posture.ontology_resource_count;
@@ -748,6 +751,8 @@
         }
       } else if (activePid === "agent-gateway" && typeof agRenderSummary === "function" && typeof agState !== "undefined" && agState.summary) {
         agRenderSummary(agState.summary);
+      } else if (activePid === "assurance-twin" && typeof renderTwinSimReport === "function" && typeof lastSimReport !== "undefined" && lastSimReport) {
+        renderTwinSimReport(lastSimReport);
       }
 
       if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {

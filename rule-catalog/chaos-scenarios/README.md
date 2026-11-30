@@ -3,7 +3,7 @@
 Catalog-as-code for FDAI fault-injection scenarios.
 
 Data-only YAML tree. Loader + validator live in
-[`services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py`](../../services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py).
+[`services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py`](../../crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
 Design memo:
 [`docs/internals/sre-scenario-library-scaling.md`](../../docs/internals/sre-scenario-library-scaling.md).
 
@@ -60,7 +60,7 @@ requires_hardware: false
 ## Rules
 
 - **Signals**: `expected_signal` MUST match a registered `SIGNAL_*` in
-  [`services/core-control-plane/src/fdai/core/detection/signals.py`](../../services/core-control-plane/src/fdai/core/detection/signals.py).
+  [`services/core-control-plane/src/fdai/core/detection/signals.py`](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs).
   The loader rejects unknown signals.
 - **Injectors**: `injector: needs-injector` is allowed only in `collected/`;
   scenarios with that value cannot land in `promoted/`.
@@ -89,7 +89,7 @@ requires_hardware: false
 
 ## Compiled artifact
 
-[`scripts/catalog/build-symptom-index.py`](../../scripts/catalog/build-symptom-index.py) builds
+[`scripts/catalog/build-symptom-index.py`](../../_archive/python/scripts/catalog/build-symptom-index.py) builds
 the committed `chaos-scenarios.index.json` snapshot from `load_all()` by
 default. Pass `--promoted-only` for a runtime-only snapshot. Runtime callers
 can also rebuild the index in memory from `load_promoted()` or load a snapshot.
@@ -129,7 +129,7 @@ its replay and evidence checks:
 ```
 
 The canonical execution path remains
-[`scripts/catalog/run-catalog-scenario.py`](../../scripts/catalog/run-catalog-scenario.py).
+[`scripts/catalog/run-catalog-scenario.py`](../../_archive/python/scripts/catalog/run-catalog-scenario.py).
 Its `--run`, `--run-sweep`, and `--run-all` modes delegate only through the
 injected `GovernedChaosExecutionAdapter` and refuse with a structured report when
 no deployment provider is installed. The command still calls the adapter directly

@@ -1,8 +1,8 @@
 ---
 title: 기술 스택
 translation_of: tech-stack.md
-translation_source_sha: c4f9be0c54aed1d41f539dd823204aa2cbdc2216
-translation_revised: 2026-10-28
+translation_source_sha: 6eade68c9f1862b89c864c492d170d8c5dcf445d
+translation_revised: 2026-11-30
 ---
 
 # 기술 스택
@@ -43,7 +43,7 @@ translation_revised: 2026-10-28
 
 | 관심사 | 권장 | 근거 | Alternatives (중립 / OSS) |
 |--------|------|------|--------------------------|
-| Core 엔진 런타임 | **Python (3.12+)** - `services/core-control-plane/src/fdai/` 아래 src-layout | LLM / OPA / IaC-스캐너 SDK가 가장 성숙, mypy로 타이핑 강제 가능, 모든 서브시스템이 한 언어 ([OD-1](#od-1-core-런타임-언어) 참조) | TypeScript (노드), Go, .NET - 동일 인터페이스 뒤에서 향후 성능 기반 분리 시 예비 |
+| Core 엔진 런타임 | **Rust (stable)** - **Axum 0.8 + Tokio + hyper-rustls + ring + serde** 기반 28개 크레이트 헥사고널 Cargo 워크스페이스 (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) | 컴파일 타임 메모리 안전성, 엄격한 헥사고널 코어 격리(`crates/core/fdai-domain-core` I/O 금지), `unsafe_code = "forbid"`, 단일 Distroless 바이너리 패키징, 통합 워크스페이스 검증 ([ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md), [OD-1](#od-1-core-런타임-언어) 참조) | Go, .NET, TypeScript (노드) - 기존 Python 3.12 프로토타입은 `_archive/python/`에 읽기 전용 보관 |
 | Policy 엔진 | **OPA / Rego** | CSP-중립 policy-as-code; T0와 T2 검증기가 재사용 | Gatekeeper (K8s), Cloud 관리인 |
 | IaC | **Terraform** (Azure 대상, HCL) | OD 해결; Terraform이 엔트리 커맨드 대상 (`terraform apply`)이며 [csp-neutrality-ko.md](csp-neutrality-ko.md)의 8개 CSP-중립 계약을 렌더링; Bicep과 OpenTofu는 호환 대안 | 엄격한 OSS 툴체인이 필요하면 **OpenTofu** (MPL-2.0 포크); Azure-only 편의는 Bicep; 범용 언어 선호 시 Pulumi |
 | Event 버스 | **Event Hubs** 를 **`:9093` 의 Kafka 엔드포인트 로만** 소비 (Kafka 와이어 프로토콜이 CSP-중립 계약 - [csp-neutrality-ko.md](csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜) 참조) | 하나의 와이어 프로토콜이 모든 관리형 대상 (MSK, GCP Managed Kafka, Confluent, Redpanda) 을 커버 → 비-Azure 어댑터는 구성 스왑 | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / 자체 호스팅 Strimzi - 비-Azure 옵션은 TBD |
@@ -55,7 +55,8 @@ translation_revised: 2026-10-28
 | Vector 검색 (T1) | pgvector (PostgreSQL과 co-located) | 임베딩을 감사/상태 옆에 유지; 하나의 datastore로 운영 | 큰 스케일에서는 전용 vector DB (Qdrant/Milvus) - [Vector Search 근거 설명](#vector-search-rationale) 참조 |
 | 시크릿 저장소 | Azure 에서는 **Container Apps native 시크릿 + Key Vault 참조**; 앱은 주입된 `SecretProvider` 를 통해 env 변수만 읽음 - [csp-neutrality-ko.md](csp-neutrality-ko.md#3-시크릿-계약--환경변수--k8s-secret) 참조 | 앱이 시크릿 SDK 를 가져오기 하지 않음; 비-Azure 대상에서는 **외부 Secrets Operator (ESO)** 가 AWS Secrets Manager / GCP 시크릿 Manager / HashiCorp Vault 를 동일 env 계약으로 이어줌 | ESO + Secrets Manager / GCP 시크릿 Manager / Vault; dev/로컬 에서만 SOPS + age |
 | Feature flags / shadow 토글 | OSS 플래그 서비스 (OpenFeature + flagd) | 재배포 없이 액션별 shadow-vs-enforce 승격 게이팅 | 상태 저장소의 config-driven 플래그 |
-| DB migrations | 버전된 마이그레이션 (Flyway / Alembic / Prisma Migrate) | 스키마 변경이 리뷰·순서·역방향 가능 | - |
+| DB migrations | `migrations/0000_execution_order.json`으로 순서를 추적하고 `fdai-xtask check-migrations`로 검증하는 `migrations/` 하위 순수 SQL 파일 | 스키마 변경이 결정론적이고 검토 가능하며 인터프리터 런타임 의존성이 없음 | Flyway / Prisma Migrate (외부 마이그레이션 실행기가 필요한 경우) |
+| 운영자 콘솔 | **Pure-Rust `console_rs/` (`fdai-console-v4`)** - Axum SSR + 내장 템플릿 + 모듈화 바닐라 JS/CSS + Typst PDF | Node 런타임 없이 로컬/배포 콘솔 운영, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, 결정론적 PDF 보고서 제공 | `console/` 하위 기존 Vite/React SPA (선택적 UI 편집 표면) |
 | CI/CD | GitHub Actions 또는 Azure Pipelines | lint, tests, 커버리지 게이트, 시크릿 검사 (gitleaks), 의존성/SBOM 감사 실행 | GitLab CI |
 | PR 게이트 | **GitHub App** (Checks API) 또는 Azure DevOps 서비스 hooks | 감사/롤백/승인이 이미 git에 존재 | 호스트에 관계없이 교정은 PR로 전달 |
 | HIL 채널 | **Bot Framework / Teams** Adaptive Cards | 운영자가 있는 곳에서 도달 | Slack 어댑터; notifier 인터페이스 뒤의 이메일/웹훅 대체 경로 - [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md) 참조 |
@@ -111,13 +112,12 @@ translation_revised: 2026-10-28
 
 ## 공급망 및 품질 도구
 
-- **Lockfile** 이 모든 의존성을 고정; CI는 lockfile에서만 설치.
+- **Lockfile** (`Cargo.lock`) 이 모든 워크스페이스 의존성을 고정합니다. CI와 로컬 빌드는 기본 `--locked` (`--offline` 오프라인 지원)로 동작하며 [`deny.toml`](../../../deny.toml)이 금지 크레이트(`pyo3`, `rustpython`, `inline-python`)를 차단합니다.
 - **시크릿 검사** (gitleaks) 과 **의존성/vulnerability 감사** 이 CI에서 실행되고
   high-severity 발견 시 블록.
-- **Linter/formatter** (예: ESLint/Prettier 또는 Ruff/Black) 와 테스트 프레임워크가 필수 CI
-  게이트의 일부이며,
+- **Linter/formatter** (`cargo fmt`, `cargo check --workspace`, `unsafe_code = "forbid"` 및 `unwrap_used`, `expect_used`, `panic`, `todo` 금지 Clippy 규칙)와 **아키텍처 게이트** (`cargo run -p fdai-xtask -- verify|check-migrations|check-hygiene`), 그리고 `cargo test --workspace`가 필수 검증 게이트를 구성하며,
   [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)
-  의 테스트 규칙과 정합.
+  의 테스트 규칙과 정합합니다.
 - 릴리스 아티팩트에 대해 **SBOM** 생성 - 하류 포크 감사 지원.
 
 ## 로컬 개발
@@ -131,11 +131,10 @@ translation_revised: 2026-10-28
 - 결정론적 엔진과 risk 게이트는 완전 오프라인(클라우드 호출 없음)으로 실행되어 빠른 단위
   테스트.
 - **LLM 모드는 환경과 독립**: `llm.mode` 기본값 `local-fake`가 결정론적 in-memory
-  가짜(`DeterministicEmbeddingModel`, `MatchTypeCrossCheckModel`, `StaticVerifier`,
-  `InMemoryGroundingSource`)를 Azure 자격 증명이나 토큰 비용 없이 연결합니다. 로컬 또는
+  가짜 모델을 Azure 자격 증명이나 토큰 비용 없이 연결합니다. 로컬 또는
   deployed 런타임은 `llm.mode == "azure"`를 명시적으로 선택할 수 있으며 `runtime.env`는
-  근거/모델 프로파일을 선택하지 않습니다. Azure 어댑터는 `delivery/azure/llm/` 아래에
-  있고 조립 루트만 가져옵니다. 전체 동등성 계약 + 작업 계획:
+  근거/모델 프로파일을 선택하지 않습니다. Azure 어댑터는 `crates/adapters/fdai-adapter-cloud/`와
+  `services_rs/core-control-plane/` 아래에 있으며 서비스 조립 루트에서만 연결됩니다. 전체 동등성 계약 + 작업 계획:
   [dev-and-deploy-parity-ko.md](../deployment/dev-and-deploy-parity-ko.md).
 - rule-catalog 엔트리와 이벤트 페이로드 픽스처는 영문·시크릿 없음.
 
@@ -146,26 +145,13 @@ translation_revised: 2026-10-28
 
 ### OD-1: Core 런타임 언어
 
-- **컨텍스트**: 어댑터, LLM SDK, 규칙 도구가 선택을 주도.
-- **옵션**: TypeScript (노드) · Python · Go.
-- **기준**: 어댑터/SDK 성숙도, 팀 친숙도, 타이핑/성능 헤드룸.
-- **상태**: **결정됨 - 독립적으로 패키징된 백엔드 서비스 5개와 공유 서비스 계약 SDK에 Python (3.12+)을 사용합니다.**
-  근거: (i) OPA 바인딩, LLM 프로바이더, IaC 스캐너 툴체인 (Checkov / tfsec / KICS / Trivy) 이
-  가장 풍부한 언어가 Python; (ii) mypy로 safety-core 에 필요한 타이핑 강도 확보; (iii) 모든
-  서브시스템이 한 언어라 `core/tiers/t0_deterministic` 과 `core/risk_gate` 의 ≥ 90% 커버리지
-  게이트가 단순해짐. 향후 성능 기반 분리 (예: `event_ingest` 를 Go 로) 는 서브시스템이 이미
-  `shared/` 의 인터페이스 뒤에 있어 추가적으로 가능.
-- **패키지 레이아웃**: Python "src 배치" - Core 서브시스템은 `services/core-control-plane/src/fdai/<subsystem>/`
-  아래에 있고 나머지 백엔드 프로세스 4개는 `services/*/src/` 아래 자체 서비스 소스 루트를
-  소유합니다. [project-structure-ko.md](project-structure-ko.md)의 `core/`, `shared/`, `delivery/`,
-  `rule_catalog/` Core 서브시스템 폴더는 각각 `services/core-control-plane/src/fdai/core/`, `services/core-control-plane/src/fdai/shared/`,
-  `services/core-control-plane/src/fdai/delivery/`, `services/core-control-plane/src/fdai/rule_catalog/` 로 매핑됩니다. 디렉토리 이름은
-  `snake_case` (Python 식별자 규칙); 논리적 `kebab-case` 이름은
-  [language.instructions.md](../../../.github/instructions/language.instructions.md) 에 따라
-  문서와 룰 id 에서 어휘로 유지됩니다.
-- **Workspace 해석**: 루트 `uv.lock` 하나가 개발과 통합을 조정합니다. 각 백엔드 서비스와
-  `packages/service-contracts/`는 별도 `pyproject.toml`, 배포판, 테스트 및 이미지 또는 SDK
-  산출물을 소유합니다. CI는 서비스 패키지 격리와 Core 서브시스템 가져오기 방향을 함께 강제합니다.
+- **컨텍스트**: 컴파일 타임 안전성, 헥사고널 코어 격리, Distroless 단일 바이너리 패키징, 그리고 서비스·콘솔·수명 주기 허브·확장·CLI 도구 전반의 통합 거버넌스 요구.
+- **옵션**: Rust (Pure-Rust Cargo 워크스페이스) · Python 3.12+ (기존 프로토타입) · Go · TypeScript (노드).
+- **기준**: 메모리 및 타입 안전성, 헥사고널 경계 강제, Distroless CVE 표면, 런타임 지연, 운영 단순성.
+- **상태**: **결정됨 - [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 Pure-Rust(stable Cargo 워크스페이스)로 전환했으며, 초기 Python 3.12+ 프로토타입 결정을 대체합니다.**
+  근거: (i) 컴파일 타임 헥사고널 격리로 `crates/core/fdai-domain-core`가 네트워크, 데이터베이스, 프로세스 I/O 크레이트를 가져오지 못하도록 강제합니다. (ii) 워크스페이스 린트가 `unsafe_code = "forbid"` 및 `unwrap_used`, `expect_used`, `panic`, `todo` 금지를 강제합니다. (iii) 6개 백엔드 서비스, 4개 수명 주기 허브/에이전트, 4개 확장, 운영자 콘솔(`console_rs/`), `fdai-deployment-cli`를 단일 잠금 워크스페이스에서 Python 런타임 의존성 없는 Distroless OCI 이미지(`deploy_rs/Dockerfile.distroless`)로 패키징합니다. 기존 Python 코드는 감사 추적용으로 `_archive/python/`에 읽기 전용 보관합니다.
+- **크레이트 레이아웃**: 헥사고널 공유 라이브러리는 `crates/{core,ports,contracts,adapters,domain}/` 아래에 배치하고, 배포 가능한 바이너리는 `services_rs/*`, `console_rs/`, `lifecycle_rs/*`, `extensions_rs/*`, `tools_rs/*`, `benchmarks_rs/*` 아래에 둡니다. 크레이트와 디렉터리 이름은 [language.instructions.md](../../../.github/instructions/language.instructions.md)에 따라 ASCII kebab-case 또는 snake_case를 사용합니다.
+- **Workspace 해석**: 루트 [`Cargo.toml`](../../../Cargo.toml)과 `Cargo.lock`이 28개 워크스페이스 크레이트를 통합 관리하며, [`deny.toml`](../../../deny.toml)과 `tools_rs/fdai-xtask`가 Zero-Python 활성 경로, 헥사고널 코어 격리, SQL 마이그레이션 정합성을 강제합니다.
 
 ### OD-2: 주 상태 저장소
 

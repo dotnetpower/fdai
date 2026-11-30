@@ -338,7 +338,7 @@
       if (!isReducedMotionActive()) Shim.border(document.getElementById("slTwinInspector"));
       const rulesLink = document.getElementById("slTwinRulesLink");
       if (rulesLink) rulesLink.href = Sel.buildUrl("rules", d.reviewKey || resolvedKey);
-      updateLabChatContext("사전 검증 시뮬레이션", d.displayRef || d.reviewKey || resolvedKey, d.summary || d.verdict || "");
+      updateLabChatContext("변경 영향 시뮬레이션", d.displayRef || d.reviewKey || resolvedKey, d.summary || d.verdict || "");
       if (!(opts && opts.skipUrl) && getActivePanelId() === "assurance-twin") {
         Sel.set(resolvedKey, { push: false });
       }

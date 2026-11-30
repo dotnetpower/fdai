@@ -28,8 +28,8 @@ no active override.
   distribution, not the generic upstream catalog.
 
 Validate override YAML with
-[`load_override_from_mapping`](../../services/core-control-plane/src/fdai/rule_catalog/schema/governance_loader.py)
+[`load_override_from_mapping`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)
 and the owning
-[`override.schema.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/override.schema.json).
+[`override.schema.json`](../../services_rs/core-control-plane/src/).
 See [Overrides](../../docs/roadmap/rules-and-detection/rule-governance.md#overrides) for the full
 design and precedence rules.

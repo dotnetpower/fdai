@@ -937,7 +937,10 @@
                 mkBadge("neutral", n.status, true)
               ),
               domEl("div", { className: "ops-muted", text: `${n.model} · ${hostLabel}` }),
-              mkEmptyBox("데이터 없음 (미수집 · 0 대체 금지)", "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.")
+              mkEmptyBox(
+                n.isStopped ? "VM 중지됨 (실시간 지표 미측정 · 0 대체 금지)" : "데이터 없음 (미수집 · 0 대체 금지)",
+                n.disconnectedNotice || "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요."
+              )
             )
           );
           return;

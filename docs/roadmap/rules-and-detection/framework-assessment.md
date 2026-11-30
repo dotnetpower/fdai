@@ -175,7 +175,7 @@ MCSB v2-preview never inherits a v1 guide. A detail revision covers both its gui
 authoritative Rule projection used to show inert action candidates.
 
 Author changes in the control-specific source modules beside
-[`framework_guidance_build.py`](../../../scripts/catalog/framework_guidance_build.py), not in the
+[`framework_guidance_build.py`](../../../_archive/python/scripts/catalog/framework_guidance_build.py), not in the
 packaged JSON. After a reviewed assessment change, regenerate the assessment catalogs first,
 then run `uv run python scripts/catalog/framework_guidance_build.py`. Use the same command with
 `--check` to verify exact accounting, source pins, and generated-file equality.

@@ -75,8 +75,17 @@
           if (!items.length) {
             instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "수집된 리소스 없음"));
           } else {
-            const primary = items[0];
-            const neighbors = items.slice(1, 10);
+            const isCont = (it) => typeof isPassiveOntologyContainer === "function"
+              && isPassiveOntologyContainer(it.resource_type || it.object_type);
+            const sortedWorkloads = items
+              .filter((it) => !isCont(it))
+              .slice()
+              .sort((a, b) => (typeof workloadHubPriority === "function"
+                ? workloadHubPriority(a.resource_type || a.object_type) - workloadHubPriority(b.resource_type || b.object_type)
+                : 0));
+            const sortedContainers = items.filter((it) => isCont(it));
+            const primary = sortedWorkloads[0] || items[0];
+            const allNeighbors = (sortedWorkloads.length > 1 ? sortedWorkloads.slice(1) : items.slice(1));
             const makeTreeBtn = (it, active) => {
               const name = String(it.display_name || it.name || shortRefName(it.id));
               const rtype = String(it.resource_type || it.object_type || "Resource");
@@ -95,9 +104,9 @@
                 "data-gnode-lineage": `${sub}${rg ? ` / ${rg}` : ""} → ${name}`,
                 "data-gnode-note": `PostgreSQL ontology_resource 실측 리소스 (${it.id || name} · ${it.location || "global"})`
               });
-              const wrap = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px" });
-              wrap.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "16", height: "16", alt: "" }));
-              wrap.appendChild(document.createTextNode(truncateAsciiEllipsis(name, 26)));
+              const wrap = mkEl("span", { style: "display:inline-flex;align-items:flex-start;gap:6px;text-align:left;min-width:0;overflow-wrap:anywhere" });
+              wrap.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "16", height: "16", alt: "", style: "flex:0 0 auto;margin-top:2px" }));
+              wrap.appendChild(document.createTextNode(name));
               btn.appendChild(wrap);
               btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-live)" }));
               btn.addEventListener("click", () => {
@@ -108,10 +117,39 @@
               });
               return btn;
             };
-            instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "중심 관측 리소스 (실DB)"));
+            instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "핵심 워크로드 중심 (자동 선정)"));
             instTree.appendChild(makeTreeBtn(primary, true));
-            instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `최근 관측 리소스 (${neighbors.length}건)`));
-            neighbors.forEach((it) => instTree.appendChild(makeTreeBtn(it, false)));
+            const appendExpandableTreeGroup = (label, groupItems, initialCap) => {
+              if (!groupItems.length) return;
+              instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `${label} (${groupItems.length}건)`));
+              const body = mkEl("div", { className: "tree-group-items" });
+              let expanded = false;
+              const renderGroup = () => {
+                clearEl(body);
+                const visible = expanded || groupItems.length <= initialCap
+                  ? groupItems
+                  : groupItems.slice(0, initialCap);
+                visible.forEach((it) => body.appendChild(makeTreeBtn(it, false)));
+                if (groupItems.length > initialCap) {
+                  const remaining = groupItems.length - initialCap;
+                  const toggleBtn = mkEl("button", {
+                    type: "button",
+                    className: "tree-node-btn",
+                    "data-no-float-open": "1",
+                    style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
+                  }, expanded ? "접기" : `+${remaining}개 더보기`);
+                  toggleBtn.addEventListener("click", () => {
+                    expanded = !expanded;
+                    renderGroup();
+                  });
+                  body.appendChild(toggleBtn);
+                }
+              };
+              renderGroup();
+              instTree.appendChild(body);
+            };
+            appendExpandableTreeGroup("핵심 워크로드 · 관측 리소스", allNeighbors, 8);
+            appendExpandableTreeGroup("리소스 그룹 · 범위 경계", sortedContainers, 8);
           }
         }
         const linTree = ontoGrid.querySelector('[data-tree-mode="lineage"]');

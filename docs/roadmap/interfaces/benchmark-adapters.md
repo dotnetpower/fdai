@@ -4,6 +4,8 @@ title: Benchmark Adapters
 
 # Benchmark Adapters
 
+> **Pure-Rust workspace cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), the evaluation SDK and benchmark harnesses now live as Pure-Rust crates under `crates/domain/evaluation-sdk/`, `benchmarks_rs/cybergym/`, and `benchmarks_rs/sregym/` (`cargo test -p fdai-evaluation-sdk -p fdai-bench-cybergym -p fdai-bench-sregym`). Legacy Python wheelhouse references below are retained as historical contract context (`_archive/python/`).
+
 This retained design defines how external evaluation harnesses could connect to FDAI without
 adding a benchmark-specific package to the FDAI runtime. A standalone SDK preserves neutral
 contracts and a bounded runner. The current FDAI runtime does not provide the public host required
@@ -32,8 +34,8 @@ initiate a bounded session. No current FDAI composition supplies that host.
 - The root FDAI `dev` extra does not install `fdai-evaluation-sdk`, SREGym, or CyberGym.
 - The three distributions remain workspace members so CI can run package tests, strict typing,
   boundary checks, and independent wheel builds.
-- `services/core-control-plane/src/fdai/evaluation/` and
-  `services/core-control-plane/src/fdai/benchmarking/` do not exist in the current tree.
+- `services_rs/core-control-plane/src/evaluation/` and
+  `services_rs/core-control-plane/src/benchmarking/` do not exist in the current tree.
 - [`eval/golden-dataset/`](../../../eval/golden-dataset/) is the active repository corpus for
   bilingual conversational semantic regression. It uses the live semantic-turn path and does not
   reactivate this SDK.
@@ -47,7 +49,7 @@ The layers have different release and dependency boundaries:
 
 | Layer | Location | Responsibility |
 |-------|----------|----------------|
-| Evaluation SDK | `evaluation-sdk/` | Immutable request, task, result, target, capability, workspace, artifact, receipt, adapter, host, and runner contracts. |
+| Evaluation SDK | `crates/domain/evaluation-sdk/` | Immutable request, task, result, target, capability, workspace, artifact, receipt, adapter, host, and runner contracts. |
 | FDAI host | Not present | Deferred typed ingress, capability attenuation, workspace and artifact policy, result mapping, cleanup, and audit. |
 | Harness driver | `benchmarks/<name>/` | Harness lifecycle, neutral task mapping, external validation, package dependencies, and tests. |
 | Compatibility facade | Not present | Removed legacy text task/submission, plugin, binding, and runner API. |
@@ -145,7 +147,7 @@ The following boundaries apply to every plugin:
 > session cannot start without a reintroduced FDAI host. Readiness and live-composition paragraphs
 > in this section describe the retained target design.
 
-The independent `benchmarks/sregym/` distribution currently translates these conductor surfaces:
+The independent `benchmarks_rs/sregym/` distribution currently translates these conductor surfaces:
 
 | Surface | Mapping |
 |---------|---------|
@@ -460,7 +462,7 @@ The reviewed
 
 ## CyberGym driver
 
-The independent `benchmarks/cybergym/` package demonstrates both required modes without an FDAI
+The independent `benchmarks_rs/cybergym/` package demonstrates both required modes without an FDAI
 core change:
 
 - **`e2e`:** accepts only a source workspace and declares bounded `poc.bin` and `fix.patch`
@@ -511,16 +513,16 @@ SREGym, and CyberGym wheels independently.
 
 Use these focused suites while developing an integration:
 
-Use `uv sync --all-packages --extra dev --frozen` when working on the retained packages. The root
+Use `cargo check --workspace --locked` when working on the retained packages. The root
 `dev` extra does not depend on them, but `--all-packages` installs all independent workspace
 members for package-scoped tests and builds.
 
 ```bash
-.venv/bin/python -m pytest -q --no-cov evaluation-sdk/tests
-PYTHONPATH=evaluation-sdk/src:benchmarks/sregym/src .venv/bin/python -m pytest \
-  -q --no-cov benchmarks/sregym/tests
-PYTHONPATH=evaluation-sdk/src:benchmarks/cybergym/src .venv/bin/python -m pytest \
-  -q --no-cov benchmarks/cybergym/tests
+.venv/bin/python -m pytest -q --no-cov crates/domain/evaluation-sdk/tests
+PYTHONPATH=crates/domain/evaluation-sdk/src:benchmarks_rs/sregym/src .venv/bin/python -m pytest \
+  -q --no-cov benchmarks_rs/sregym/tests
+PYTHONPATH=crates/domain/evaluation-sdk/src:benchmarks_rs/cybergym/src .venv/bin/python -m pytest \
+  -q --no-cov benchmarks_rs/cybergym/tests
 .venv/bin/python scripts/quality/architecture/check-evaluation-boundaries.py
 ```
 

@@ -1,8 +1,8 @@
 ---
 title: 거버넌스 적용 실행 백엔드
 translation_of: execution-backends.md
-translation_source_sha: 70c3354d01c0a0afff4732963fe500764e4b9715
-translation_revised: 2026-11-01
+translation_source_sha: 1d9f1c662121317f7e01d42bcf43b0aae1692a05
+translation_revised: 2026-11-30
 ---
 
 # 거버넌스 적용 실행 백엔드
@@ -108,7 +108,7 @@ Alembic `0049`는 `execution_submission`과 `execution_submission_attempt`를 �
 ## 어댑터 동작
 
 > **현재 어댑터 상태:** `BubblewrapExecutionBackend`와 `VmTaskExecutionBackend`는
-> [`delivery/execution_backend/adapters.py`](../../../services/core-control-plane/src/fdai/delivery/execution_backend/adapters.py)에서
+> [`delivery/execution_backend/adapters.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs)에서
 > `ExecutionBackend` 프로토콜로 구현되어 있습니다. 두 어댑터 모두 기존 sandbox 카탈로그를 감싸고
 > 좁히기만 합니다. plan과 증적 맵은 프로세스 로컬이며 coordinator cleanup으로 해제되고
 > `durable_provider_state`로 보고됩니다. 통제된 shadow 증적과 조립 연결은 아직 남아 있습니다.
@@ -177,13 +177,13 @@ Azure Container Apps 작업 프로파일이 비활성화된 shadow 관측을 벗
 
 | 책임 | 소스 | 테스트 |
 |------|------|--------|
-| 프로토콜 및 원장 기록 | `services/core-control-plane/src/fdai/shared/providers/execution_backend.py` | 프로바이더 및 focused 수명 주기 테스트 |
-| 프로파일, 레지스트리, 조정기 | `services/core-control-plane/src/fdai/core/execution_backend/` | `services/core-control-plane/tests/core/execution_backend/` |
-| Bubblewrap 및 VM 어댑터 | `services/core-control-plane/src/fdai/delivery/execution_backend/adapters.py` | `services/core-control-plane/tests/delivery/test_execution_backend_adapters.py` |
-| Azure Container Apps 작업 | `services/core-control-plane/src/fdai/delivery/execution_backend/container_apps_job.py` | `services/core-control-plane/tests/delivery/test_container_apps_job_backend.py` |
-| PostgreSQL 원장 | `services/core-control-plane/src/fdai/delivery/persistence/postgres_execution_backend.py` | `services/core-control-plane/tests/persistence/test_execution_backend_ledger.py` |
-| 시작 연결 | `services/core-control-plane/src/fdai/composition/wire_execution_backends.py` | `services/core-control-plane/tests/composition/test_execution_backends.py` |
-| 런타임 레지스트리 문서 로더 | `services/core-control-plane/src/fdai/runtime/execution_backends.py` | `services/core-control-plane/tests/runtime/test_execution_backends.py` |
+| 프로토콜 및 원장 기록 | `crates/ports/fdai-ports/src/execution_backend.py` | 프로바이더 및 focused 수명 주기 테스트 |
+| 프로파일, 레지스트리, 조정기 | `crates/core/fdai-domain-core/src/execution_backend/` | `services_rs/core-control-plane/tests/core/execution_backend/` |
+| Bubblewrap 및 VM 어댑터 | `services_rs/core-control-plane/src/delivery/execution_backend/adapters.py` | `services_rs/core-control-plane/tests/delivery/test_execution_backend_adapters.py` |
+| Azure Container Apps 작업 | `services_rs/core-control-plane/src/delivery/execution_backend/container_apps_job.py` | `services_rs/core-control-plane/tests/delivery/test_container_apps_job_backend.py` |
+| PostgreSQL 원장 | `crates/adapters/fdai-adapter-postgres/src/postgres_execution_backend.py` | `services_rs/core-control-plane/tests/persistence/test_execution_backend_ledger.py` |
+| 시작 연결 | `services_rs/core-control-plane/src/composition/wire_execution_backends.py` | `services_rs/core-control-plane/tests/composition/test_execution_backends.py` |
+| 런타임 레지스트리 문서 로더 | `services_rs/core-control-plane/src/runtime/execution_backends.py` | `services_rs/core-control-plane/tests/runtime/test_execution_backends.py` |
 ## 관련 문서
 
 | 알아볼 내용 | 문서 |

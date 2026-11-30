@@ -92,7 +92,7 @@ before collection, because a requested-resource-type promotion reads service-own
 runner reports a redacted, size-capped reason on failure so one governed execution does not require
 a second diagnostic execution. Schema, credential-encoding, and promotion defects are reproduced
 first by the local harness
-[`test_inventory_network_certification_local.py`](../../../tests/integration/services/test_inventory_network_certification_local.py),
+[`test_inventory_network_certification_local.py`](../../../_archive/python/tests/integration/services/test_inventory_network_certification_local.py),
 which runs the same closure and bounded promotion against a throwaway local PostgreSQL role whose
 password carries a percent token. Provider authorization, private DNS, private endpoint, policy
 drift, and role assignment have no local substitute and remain governed-execution evidence.

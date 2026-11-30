@@ -425,10 +425,89 @@
   const body = document.body;
   const activeDomain = body.dataset.domain || "overview";
   const activeDomainLabel = body.dataset.domainLabel || "전체 현황";
-  let chatOpen = body.dataset.openChatDefault === "true";
-  let chatFullscreen = false;
+  function sanitizeShellSessionId(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean || clean.length > 80 || clean.includes("..")) return "";
+    return /^[A-Za-z0-9_.:-]+$/.test(clean) ? clean : "";
+  }
+
+  function getShellChatSessionUrl() {
+    const clean = sanitizeShellSessionId(liveChatActiveId);
+    return clean ? `/chat/sessions/${encodeURIComponent(clean)}` : "/chat";
+  }
+
+  const initialChatParams = (() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const chatId = sanitizeShellSessionId(sp.get("chat") || "");
+      const chatFs = sp.get("chat_fs") === "1";
+      return { chatId, chatFs };
+    } catch (_e) {
+      return { chatId: "", chatFs: false };
+    }
+  })();
+  let chatOpen = body.dataset.openChatDefault === "true" || (activeDomain !== "chat" && Boolean(initialChatParams.chatId));
+  let chatFullscreen = activeDomain !== "chat" && Boolean(initialChatParams.chatId) && initialChatParams.chatFs;
+  let pendingRestoreChatId = activeDomain !== "chat" ? initialChatParams.chatId : "";
+  let liveChatActiveId = pendingRestoreChatId || null;
   let dockHistoryOpen = false;
   let fullHistoryOpen = true;
+
+  function syncShellChatUrl() {
+    if (activeDomain === "chat") return;
+    try {
+      const safeId = sanitizeShellSessionId(liveChatActiveId);
+      const u = new URL(window.location.href);
+      if (chatOpen && safeId) {
+        u.searchParams.set("chat", safeId);
+        if (chatFullscreen) u.searchParams.set("chat_fs", "1");
+        else u.searchParams.delete("chat_fs");
+      } else {
+        u.searchParams.delete("chat");
+        u.searchParams.delete("chat_fs");
+      }
+      const next = u.pathname + u.search + u.hash;
+      const cur = window.location.pathname + window.location.search + window.location.hash;
+      if (next !== cur) {
+        history.replaceState(history.state, "", next);
+      }
+      document.querySelectorAll('a[href="/chat"], a[href^="/chat/sessions/"]').forEach((lnk) => {
+        lnk.setAttribute("href", getShellChatSessionUrl());
+      });
+    } catch (_e) {
+      // ignore URL update errors
+    }
+  }
+
+  function syncShellChatFromUrlOnPopstate() {
+    if (activeDomain === "chat") return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const nextChatId = sanitizeShellSessionId(sp.get("chat") || "");
+      const nextFs = sp.get("chat_fs") === "1";
+      if (!nextChatId) {
+        if (chatOpen) {
+          chatOpen = false;
+          chatFullscreen = false;
+          dockHistoryOpen = false;
+          syncChatVisibility();
+        }
+        return;
+      }
+      chatOpen = true;
+      chatFullscreen = nextFs;
+      const changed = nextChatId !== liveChatActiveId;
+      liveChatActiveId = nextChatId;
+      syncChatVisibility();
+      renderHistoryItems();
+      if (changed && isShellLiveMode()) {
+        loadShellLiveSessionTurns(nextChatId);
+      }
+    } catch (_e) {
+      // ignore popstate sync errors
+    }
+  }
+  window.addEventListener("popstate", syncShellChatFromUrlOnPopstate);
   let explorerPinned = false;
   let explorerDomainId = activeDomain === "chat" ? "overview" : (activeDomain === "labs" ? "labs_only" : (activeDomain === "settings" ? "settings_only" : activeDomain));
   let explorerShowAll = false;
@@ -563,15 +642,22 @@
   }
 
   function renderExplorerLink(it, domId) {
+    const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
     const isActive = it.id === currentPanelId;
     const badge = resolveMenuBadge(it.id);
     const dot = isActive ? `<span class="explorer-active-dot" aria-hidden="true"></span>` : "";
-    const badgeHtml = badge ? `<span class="explorer-badge">${badge}</span>` : "";
+    const badgeHtml = badge ? `<span class="explorer-badge">${tExp(badge)}</span>` : "";
     const ariaCur = isActive ? ` aria-current="page"` : "";
-    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${domId}" data-exp-panel="${it.id}"><span class="explorer-link-label">${dot}${it.label}</span>${badgeHtml}</a>`;
+    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${domId}" data-exp-panel="${it.id}"><span class="explorer-link-label">${dot}${tExp(it.label)}</span>${badgeHtml}</a>`;
   }
 
   function renderExplorerContents() {
+    if (!window.__fdaiExplorerLocaleWired) {
+      window.__fdaiExplorerLocaleWired = true;
+      window.addEventListener("fdai:locale-change", () => {
+        renderExplorerContents();
+      });
+    }
     const explorer = document.getElementById("fdaiExplorer");
     if (!explorer) return;
     const sl = NAV_DOMAINS.find((d) => d.id === "settings_labs") || { id: "settings_labs", label: "설정 · 실험실", file: "/settings", items: [] };
@@ -583,8 +669,11 @@
       ? NAV_DOMAINS
       : (isLabsOnly ? [labsDomainObj] : isSettingsOnly ? [settingsDomainObj] : NAV_DOMAINS.filter((d) => d.id === explorerDomainId));
     const curDom = isLabsOnly ? labsDomainObj : isSettingsOnly ? settingsDomainObj : (NAV_DOMAINS.find((d) => d.id === explorerDomainId) || NAV_DOMAINS[0] || settingsDomainObj);
+    const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
     const totalVisibleMenus = NAV_DOMAINS.reduce((acc, d) => acc + (d.items ? d.items.length : 0), 0) + (isStencilPanelEnabled("command-deck-chat") ? 1 : 0);
-    const headTitle = explorerShowAll ? `전체 메뉴 (${totalVisibleMenus})` : `${curDom.label} (${curDom.items.length})`;
+    const headTitle = explorerShowAll
+      ? tExp(`전체 메뉴 (${totalVisibleMenus})`)
+      : `${tExp(curDom.label)} (${curDom.items.length})`;
     explorer.classList.toggle("is-pinned", explorerPinned);
 
     const renderDomainSection = (d) => {
@@ -594,11 +683,11 @@
       const showSub = explorerShowAll || hasActiveSub || Boolean(explorerSubExpanded[d.id]);
       const primaryHtml = primary.map((it) => renderExplorerLink(it, d.id)).join("");
       const secondaryHtml = secondary.length
-        ? `<button type="button" class="explorer-more-btn" data-exp-more="${d.id}" aria-expanded="${showSub}"><span>${showSub ? "▾" : "▸"} 세부 메뉴 (${secondary.length})</span></button>${showSub ? secondary.map((it) => renderExplorerLink(it, d.id)).join("") : ""}`
+        ? `<button type="button" class="explorer-more-btn" data-exp-more="${d.id}" aria-expanded="${showSub}"><span>${tExp(`${showSub ? "▾" : "▸"} 세부 메뉴 (${secondary.length})`)}</span></button>${showSub ? secondary.map((it) => renderExplorerLink(it, d.id)).join("") : ""}`
         : "";
       return `
         <div class="explorer-section">
-          ${explorerShowAll ? `<div class="explorer-group-title">${d.label} <span>${d.items.length}</span></div>` : ""}
+          ${explorerShowAll ? `<div class="explorer-group-title">${tExp(d.label)} <span>${d.items.length}</span></div>` : ""}
           ${primaryHtml}
           ${secondaryHtml}
         </div>
@@ -609,23 +698,25 @@
       <div class="explorer-head">
         <span>${headTitle}</span>
         <div class="chat-head-actions">
-          <button type="button" class="icon-btn" id="explorerScopeBtn" aria-label="전체 메뉴 보기 전환">${explorerShowAll ? "현재" : "전체"}</button>
-          <button type="button" class="icon-btn" id="closeExplorerBtn" aria-label="메뉴 닫기">${ICONS.close}</button>
+          <button type="button" class="icon-btn" id="explorerScopeBtn" aria-label="${tExp("전체 메뉴 보기 전환")}">${tExp(explorerShowAll ? "현재" : "전체")}</button>
+          <button type="button" class="icon-btn" id="closeExplorerBtn" aria-label="${tExp("메뉴 닫기")}">${ICONS.close}</button>
         </div>
       </div>
       ${domainsToShow.map(renderDomainSection).join("")}
       <div class="explorer-divider"></div>
       <div class="explorer-section">
-        <div class="explorer-group-title">자주 쓰는 메뉴</div>
+        <div class="explorer-group-title">${tExp("자주 쓰는 메뉴")}</div>
         ${FAVORITE_MENUS.map((it) => renderExplorerLink(it, "fav")).join("")}
       </div>
       <div class="explorer-divider"></div>
       <div class="explorer-section">
-        ${labsDomainObj.items.length > 0 ? `<a class="explorer-link" href="/labs"><span class="explorer-link-label">개발 전용 실험실</span></a>` : ""}
-        <a class="explorer-link" href="/settings/general"><span class="explorer-link-label">시스템 설정</span></a>
-        <a class="explorer-link" href="/components"><span class="explorer-link-label">공용 컴포넌트 카탈로그</span></a>
+        ${labsDomainObj.items.length > 0 ? `<a class="explorer-link" href="/labs"><span class="explorer-link-label">${tExp("개발 전용 실험실")}</span></a>` : ""}
+        <a class="explorer-link" href="/settings/general"><span class="explorer-link-label">${tExp("시스템 설정")}</span></a>
       </div>
     `;
+    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.applyLocale === "function") {
+      try { window.fdaiV4I18n.applyLocale(undefined, explorer); } catch (_e) {}
+    }
     document.getElementById("explorerScopeBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       explorerShowAll = !explorerShowAll;
@@ -746,7 +837,6 @@
   let liveChatThreads = [];
   let liveChatLoaded = false;
   let liveChatReadySummary = null;
-  let liveChatActiveId = null;
 
   function escapeShellHtml(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
@@ -784,22 +874,35 @@
         recordKind: String(s.record_kind || ""),
       }));
       liveChatLoaded = true;
-      if (liveChatThreads.length && !liveChatThreads.some((t) => t.id === liveChatActiveId)) {
-        liveChatActiveId = liveChatThreads[0].id;
+      if (pendingRestoreChatId) {
+        liveChatActiveId = pendingRestoreChatId;
+      } else if (
+        !liveChatActiveId ||
+        (!String(liveChatActiveId).startsWith("conv-") && !liveChatThreads.some((t) => t.id === liveChatActiveId))
+      ) {
+        if (liveChatThreads.length) liveChatActiveId = liveChatThreads[0].id;
       }
     } catch (_e) {
       liveChatLoaded = true;
     }
     syncChatSidebarForDataMode({ preserveTranscript: true });
+    if (pendingRestoreChatId && chatOpen && isShellLiveMode()) {
+      const targetRestoreId = pendingRestoreChatId;
+      pendingRestoreChatId = "";
+      loadShellLiveSessionTurns(targetRestoreId);
+      syncShellChatUrl();
+    }
   }
 
   async function loadShellLiveSessionTurns(sessionId) {
-    if (!sessionId || !isShellLiveMode() || activeDomain === "chat") return;
+    if (isBusy) return;
+    const safeSid = sanitizeShellSessionId(sessionId);
+    if (!safeSid || !isShellLiveMode() || activeDomain === "chat") return;
     const inner = document.getElementById("chatTranscriptInner");
     const scroller = document.getElementById("chatTranscript");
     if (!inner) return;
     try {
-      const resp = await fetch(`/api/v4/chat/sessions/${encodeURIComponent(sessionId)}/turns`, {
+      const resp = await fetch(`/api/v4/chat/sessions/${encodeURIComponent(safeSid)}/turns`, {
         headers: { Accept: "application/json" },
       });
       if (!resp.ok) return;
@@ -856,6 +959,7 @@
           if (!chatFullscreen) dockHistoryOpen = false;
           renderHistoryItems();
           syncChatVisibility();
+          syncShellChatUrl();
           loadShellLiveSessionTurns(found.id);
         } else {
           activeThreadId = found.id;
@@ -1076,6 +1180,16 @@
     }
     const inspPane = aside.querySelector(".chat-inspector-pane");
     if (inspPane) {
+      const surfaceMode = chatFullscreen ? "fullscreen" : "sidebar";
+      const visOn = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surfaceMode) : chatFullscreen;
+      const visToggleRow = `
+            <div class="insp-kv insp-kv-toggle">
+              <span>시각화 응답</span>
+              <button type="button" class="ed-visuals-toggle${visOn ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${visOn ? "true" : "false"}" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답 (그래프 · 차트)" data-ut-body="활성화 시 리소스 관계 그래프·CIDR 겹침 맵·분포 차트를 함께 표시합니다. 비활성화 시 텍스트·근거 위주로 빠르게 응답합니다.">
+                <span class="ed-visuals-toggle-track"><span class="ed-visuals-toggle-thumb"></span></span>
+                <span class="ed-visuals-toggle-lbl">${visOn ? "켜짐" : "꺼짐"}</span>
+              </button>
+            </div>`;
       if (liveMode) {
         const pulse = window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
         const measured = pulse && pulse.measurement_status === "measured";
@@ -1091,6 +1205,7 @@
             <div class="insp-kv"><span>관측 리소스</span><strong>${escapeShellHtml(resTxt)}</strong></div>
             <div class="insp-kv"><span>원장 동기화</span><strong>${escapeShellHtml(syncTxt)}</strong></div>
             <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 실측 기준</strong></div>
+            ${visToggleRow}
           </div>
           <div class="insp-card">
             <div class="insp-title">실측 현황 요약</div>
@@ -1111,6 +1226,7 @@
             <div class="insp-kv"><span>구독 범위</span><strong>전체 Azure 구독 (3)</strong></div>
             <div class="insp-kv"><span>추적 ID</span><strong class="cell-mono">corr-8a91f</strong></div>
             <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 위반 0건</strong></div>
+            ${visToggleRow}
           </div>
           <div class="insp-card">
             <div class="insp-title">AI 요약</div>
@@ -1322,6 +1438,7 @@
         liveChatActiveId = `conv-${Date.now()}`;
         renderActiveThread(null);
         renderHistoryItems();
+        syncShellChatUrl();
         if (!chatFullscreen) { dockHistoryOpen = false; syncChatVisibility(); }
         document.getElementById("chatInput")?.focus();
         return;
@@ -1527,6 +1644,9 @@
           selectedNode: currentPanelId || "active-scope",
           busyMode: busyModeVal,
           attachments: attachedFiles,
+          includeVisuals: window.fdaiChatVisuals
+            ? window.fdaiChatVisuals.isEnabled(chatFullscreen ? "fullscreen" : "sidebar")
+            : chatFullscreen,
           transcriptEl: inner,
           scrollerEl: scroller,
           signal: ctrl.signal,
@@ -1535,6 +1655,7 @@
         .then((res) => {
           if (res && res.sessionId) {
             liveChatActiveId = res.sessionId;
+            syncShellChatUrl();
           }
           refreshLiveSidebarState().catch(() => {});
         })
@@ -1594,6 +1715,10 @@
         .then((res) => {
           isBusy = false;
           if (busy) busy.hidden = true;
+          if (res.ok && res.data && res.data.session_id) {
+            liveChatActiveId = String(res.data.session_id);
+            syncShellChatUrl();
+          }
           const answer = res.ok && res.data && (res.data.reply || res.data.answer || res.data.content || res.data.message);
           if (answer) {
             grounding.innerHTML = `
@@ -1661,6 +1786,9 @@
     if (aside) {
       aside.hidden = !chatOpen;
       aside.classList.toggle("is-fullscreen", chatOpen && chatFullscreen);
+      if (window.fdaiChatVisuals && typeof window.fdaiChatVisuals.sync === "function") {
+        window.fdaiChatVisuals.sync(chatOpen && chatFullscreen ? "fullscreen" : "sidebar");
+      }
     }
     if (trigger) trigger.setAttribute("aria-expanded", String(chatOpen));
     if (inspBtn) {
@@ -1768,6 +1896,7 @@
     if (chatOpen) closeFloatingDrawer();
     if (!chatOpen) { chatFullscreen = false; dockHistoryOpen = false; }
     syncChatVisibility();
+    syncShellChatUrl();
     if (chatOpen) window.setTimeout(() => document.getElementById("chatInput")?.focus(), 40);
   }
 
@@ -1781,6 +1910,7 @@
       document.getElementById("fdaiChatSidebar")?.classList.add("is-insp-hidden");
     }
     syncChatVisibility();
+    syncShellChatUrl();
   }
 
   if (window.matchMedia) {

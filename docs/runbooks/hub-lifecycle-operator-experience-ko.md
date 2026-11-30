@@ -1,8 +1,8 @@
 ---
 title: Hub 운영 경험 개선 사항
 translation_of: hub-lifecycle-operator-experience.md
-translation_source_sha: 122822460aa7f5aa3307718744d23046a7d16a11
-translation_revised: 2026-11-02
+translation_source_sha: b73459ddf4094fd935d3a09deb9084a980858807
+translation_revised: 2026-11-30
 ---
 # Hub 운영 경험 개선 사항
 
@@ -89,9 +89,9 @@ Stencil 구현은 보류합니다. 이번 개선은 기존 단일 FDAI Release �
 이번 개선의 집중 검증 명령은 다음과 같습니다.
 
 ```bash
-npm --prefix lifecycle/release-hub/ui test
-npm --prefix lifecycle/release-hub/ui run typecheck
-npm --prefix lifecycle/release-hub/ui run build
+npm --prefix lifecycle_rs/release-hub/ui test
+npm --prefix lifecycle_rs/release-hub/ui run typecheck
+npm --prefix lifecycle_rs/release-hub/ui run build
 ```
 
 실제 Release Hub 경로를 합성 카탈로그 응답으로 검사하며 실제 공급자 발행을 수행하지 않습니다.

@@ -1,5 +1,7 @@
 # Diagnose database storage growth
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Use aggregate PostgreSQL measurements to distinguish useful retained evidence from avoidable
 storage and query costs. Table count alone does not establish wasted capacity.
 
@@ -152,10 +154,10 @@ explicit shared correlation identifier are still tracked.
 ## Coordinate runtime cutover for inventory shared storage
 
 Before applying the three storage-efficiency migrations
-(`service-migrations/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
+(`migrations/services/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
 `20261030_core_inventory_storage_efficiency.py`, and
 `20261030_core_state_storage_efficiency.py`) through the service migration coordinator
-(`service-migrations/migrate.py`) on an existing runtime schema, stop all `fdai-core-service` and
+(`migrations/services/migrate.py`) on an existing runtime schema, stop all `fdai-core-service` and
 `fdai-inventory-job` readers and writers so no active snapshot or observation writer holds relation
 locks during cutover. Verify that no non-self sessions hold locks on the target schema, apply the
 service migrations through the coordinator, verify exact service heads, and confirm reversible

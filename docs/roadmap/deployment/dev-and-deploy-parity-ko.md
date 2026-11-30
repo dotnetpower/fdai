@@ -1,10 +1,12 @@
 ---
 title: Runtime Parity - Authoritative Local Development 및 Test Fixture
 translation_of: dev-and-deploy-parity.md
-translation_source_sha: 4d8e56e765e2661e82c29c72e75002ab2b7ae65b
-translation_revised: 2026-11-04
+translation_source_sha: e4a72766592127feaacacf334debfd47700532b2
+translation_revised: 2026-11-30
 ---
 # 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본
+
+> **Pure-Rust 런타임 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 로컬과 배포 런타임 모두 Pure-Rust Axum 바이너리(`make console-v4-up`, `make release-hub-up`, `make lifecycle-hub-up`, `make rust-fullstack-up`, `deploy_rs/Dockerfile.distroless`), `migrations/` 순수 SQL 마이그레이션, `cargo test --workspace` 및 `fdai-xtask` 검증을 사용합니다.
 
 명시적으로 선택하는 VS Code 작업 `lifecycle: serve example hub (8090)`과
 `lifecycle: serve example release hub (8091)`은

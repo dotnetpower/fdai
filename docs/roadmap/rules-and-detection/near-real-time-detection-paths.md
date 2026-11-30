@@ -123,7 +123,7 @@ publication delay, analyzer cadence, and the Console's 15-second polling interva
 | Azure Monitor Logs KQL (`RoutedMetricProvider` route #3) | **~2-5 min** | Auto-bound with `FDAI_MONITOR_WORKSPACE_ID` | pull (tick) |
 
 The three `RoutedMetricProvider` routes are set up automatically by
-[`wire_azure_container`](../../../services/core-control-plane/src/fdai/composition/wire_azure.py)
+[`wire_azure_container`](../../../services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)
 when their respective env vars are supplied - see
 [`infra/README.md § Opt-in variables`](../../../infra/README.md#opt-in-variables-metric-analyzer-tick--prometheus).
 When routes overlap on one provider-neutral metric name, an optional provider compatibility check
@@ -145,10 +145,10 @@ static.
 
 **Seams**
 
-- [Normalizer](../../../packages/service-contracts/src/fdai_service_contracts/azure_monitor.py) -
+- [Normalizer](../../../crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
   Common Alert Schema -> `Event`. Shared cross-service contract, unit tested
   against fired / resolved / malformed payloads.
-- [Webhook route](../../../services/operator-service/src/fdai_operator_service/) -
+- [Webhook route](../../../services_rs/operator-service/src/) -
   Starlette `POST /webhook/azure-monitor`. HMAC-SHA256 verification
   (constant-time compare), 256 KiB body cap, durable proposal outbox, and
   direct ingest-topic publication keyed by the normalized Resource id.
@@ -194,14 +194,14 @@ picks which ones actually turn into events.
 
 **Seams**
 
-- [Normalizer](../../../services/core-control-plane/src/fdai/delivery/azure/) -
+- [Normalizer](../../../crates/adapters/fdai-adapter-cloud/src/) -
   Diagnostic AllMetrics batch -> tuple of `Event`. Pure function,
   fail-closed on shape mismatch, silently skips whitelist misses so
   a firehose does not degrade the tick.
 - [Terraform module](../../../infra/modules/observability/diagnostic-eventhub-route/main.tf) -
   attaches a Diagnostic Setting to a target resource and routes to
   the fork's Event Hub. Metric / log categories are opt-in.
-- [Runtime bridge](../../../services/core-control-plane/src/fdai/delivery/azure/diagnostic_event_ingest.py)
+- [Runtime bridge](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)
   creates a dedicated earliest-offset Kafka transport when
   `FDAI_DIAGNOSTIC_KAFKA_BOOTSTRAP_SERVERS`, `FDAI_DIAGNOSTIC_TOPIC`, and
   `FDAI_DIAGNOSTIC_METRIC_WHITELIST_JSON` are supplied together. Malformed matching records go to

@@ -32,7 +32,7 @@ a single responsibility.
 | **ActionType** | one CSP-neutral mutation category with seven safeguards (stop, rollback, impact cap, dry-run, lock, idempotency, audit) | [`rule-catalog/action-types/`](../../../rule-catalog/action-types), [action-ontology.md](action-ontology.md) |
 | **Workflow** | the *declaration* of a business process: an ordered list of steps, each referencing one `ActionType`, plus a trigger, a promotion gate, and a default mode | [`rule-catalog/workflows/`](../../../rule-catalog/workflows), schema below |
 | **Process** | the *runtime instance and state* of a running workflow: which step is current, which resource it targets, which findings it advanced through | `Process` ObjectType (ontology) |
-| **Runbook** | the *execution mechanism*: walk the step list, honor `on_failure`, write the aggregate audit row | [`services/core-control-plane/src/fdai/core/runbook/`](../../../services/core-control-plane/src/fdai/core/runbook) |
+| **Runbook** | the *execution mechanism*: walk the step list, honor `on_failure`, write the aggregate audit row | [`services/core-control-plane/src/fdai/core/runbook/`](../../../crates/core/fdai-domain-core/src/migrated/runbook/) |
 
 The separation matters: a `Workflow` declares *what* runs and *when*; a `Runbook` is the thin
 executor a compiled `Workflow` produces; a `Process` is the audited state of one live run. Mutation
@@ -44,7 +44,7 @@ evidence is unavailable ([design](../interfaces/browser-evidence.md)).
 
 A workflow is catalog-as-code under
 [`rule-catalog/workflows/`](../../../rule-catalog/workflows), validated at load
-against [`fdai_service_contracts/schemas/workflow/1.0.0.json`](../../../packages/service-contracts/src/fdai_service_contracts/schemas/workflow/1.0.0.json)
+against [`fdai_service_contracts/schemas/workflow/1.0.0.json`](../../../crates/contracts/fdai-contracts/src/)
 and the `Workflow` pydantic model. All fields except `description` and
 `anti_scope` are required.
 
@@ -86,15 +86,15 @@ Field rules the loader enforces:
   on it across upstream and every fork addition.
 - `steps` has at least one entry; step `id` is unique within the workflow.
 - Every `action_type_ref` MUST resolve to a registered `ActionType` name from
-  [`load_action_type_catalog`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py).
+  [`load_action_type_catalog`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs).
   A typo fails at load, not at first dispatch - the same cross-reference
   discipline the `remediates` link uses in
-  [`rule.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule.py).
+  [`rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs).
 - `compensated_by`, when set, MUST also resolve to an `ActionType` name. It is
   the saga rollback action for that step (see [section 5](#5-saga-compensation)).
 - `on_failure`, when set, MUST reference an existing step `id` in the same
   workflow that appears **later** in the step list (never itself or an earlier
-  step), exactly like a [`Runbook`](../../../services/core-control-plane/src/fdai/core/runbook/models.py)
+  step), exactly like a [`Runbook`](../../../crates/core/fdai-domain-core/src/migrated/runbook/models.rs)
   step. A backward fallback would make the runner re-run an already-applied
   step, so it is rejected at load.
 - `guard_rule_ref`, when set, MUST resolve to a Rule id from the loaded rule
@@ -137,9 +137,9 @@ Field rules the loader enforces:
 > fallback step, and the `runbook.terminal` audit row records that step so the
 > override is visible. A self-referential, backward, or chained fallback is
 > rejected at construction rather than silently skipped. See
-> [`runner.py`](../../../services/core-control-plane/src/fdai/core/runbook/runner.py)
+> [`runner.py`](../../../crates/core/fdai-domain-core/src/migrated/runbook/runner.rs)
 > and
-> [`test_runbook_runner.py`](../../../services/core-control-plane/tests/core/runbook/test_runbook_runner.py).
+> [`test_runbook_runner.py`](../../../_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py).
 
 ### 2.2 Definitions, ownership, and bindings
 
@@ -391,7 +391,7 @@ seams only: none grants execution, approval, or effect-verification authority.
 A workflow step that routes to HIL needs a concrete answer to "who approves,
 and how are they reached". Process automation does not add a new approval
 surface; it bridges a workflow to the existing HIL machinery through the
-[`WorkflowApprovalPlanner`](../../../services/core-control-plane/src/fdai/core/workflow/approval.py).
+[`WorkflowApprovalPlanner`](../../../crates/core/fdai-domain-core/src/migrated/workflow/approval.rs).
 
 Given a `Workflow`, the planner produces a deterministic, read-only
 `ApprovalPlan` - one `StepApproval` per step:
@@ -401,14 +401,14 @@ Given a `Workflow`, the planner produces a deterministic, read-only
   collapses to `enforce_hil`. This is the same source of truth the risk-gate
   uses; the planner never invents a second rule.
 - **Who approves?** The required human role is the highest `min_role` across the HIL tiers, resolved through RBAC
-  [`GroupMapping`](../../../services/core-control-plane/src/fdai/core/rbac/resolver.py) to `aw-approvers` or `aw-owners`; ordinary gated steps retain no-self-approval.
+  [`GroupMapping`](../../../crates/core/fdai-domain-core/src/migrated/rbac/resolver.rs) to `aw-approvers` or `aw-owners`; ordinary gated steps retain no-self-approval.
   An explicitly selected full-authority development profile may instead use Owner, effective quorum one, and same-human approval for ActionType and explicit approval steps only after a trusted current binding matches the exact workflow version, step, original role, quorum, and no-self-approval value.
   Audit retains the original requirements, a missing or mismatched binding blocks profile use, typed records use the public contract-model facade, and digest helpers grant no authority.
 - **How are they reached?** The A1 `hil_approval` route may dispatch through the
-  [`HilChannel`](../../../services/core-control-plane/src/fdai/shared/providers/hil_channel.py)
+  [`HilChannel`](../../../crates/ports/fdai-ports/src/migrated/providers/hil_channel.rs)
   seam. Teams Bot delivery and the separate authenticated callback are distinct from
-  [Slack's outbound-only Block Kit post](../../../services/core-control-plane/src/fdai/delivery/chatops/slack_adapter.py),
-  selected by a [fail-closed binding](../../../services/core-control-plane/src/fdai/delivery/chatops/slack_binding.py).
+  [Slack's outbound-only Block Kit post](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/chatops/slack_adapter.rs),
+  selected by a [fail-closed binding](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/chatops/slack_binding.rs).
   Slack `poll` remains pending; a local post or receipt cannot complete a workflow approval.
   Durable repost reconciliation and browser actor binding remain open under
   [Channels and Notifications](../interfaces/channels-and-notifications.md).
@@ -427,12 +427,12 @@ slots. The Process can resume from the authoritative decision even when receipt 
 interrupted. The headless runtime and production Operator API bind this provider; interactive local
 enforcement also requires its durable database and Azure event transport. The specific on-call OID
 and channel card remain integrations of
-[`HilResumeCoordinator`](../../../services/core-control-plane/src/fdai/core/hil_resume/coordinator.py) and
-[`OnCallResolver`](../../../services/core-control-plane/src/fdai/core/oncall/resolver.py); no second approval authority is added.
+[`HilResumeCoordinator`](../../../crates/core/fdai-domain-core/src/migrated/hil_resume/coordinator.rs) and
+[`OnCallResolver`](../../../crates/core/fdai-domain-core/src/migrated/oncall/resolver.rs); no second approval authority is added.
 
 ## 7. Loader and CI validation
 
-[`load_workflow_catalog`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/workflow.py) is
+[`load_workflow_catalog`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/workflow.rs) is
 pure I/O plus validation, mirroring the `ActionType` and ObjectType loaders. It
 fails closed: any issue in any file raises a single aggregated error carrying
 every issue across every file. It cross-references each `action_type_ref` and
@@ -445,7 +445,7 @@ boot rather than surfacing at first dispatch.
 
 The `Workflow` model, workflow enums, trigger registries, `PromotionGate`, JSON
 Schema, and pure `load_workflow_from_mapping` validator live in
-[`fdai_service_contracts.workflow_catalog`](../../../packages/service-contracts/src/fdai_service_contracts/workflow_catalog/).
+[`fdai_service_contracts.workflow_catalog`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/).
 Core keeps the file-system catalog loader and YAML vocabulary loaders, then
 re-exports the moved classes from the historical modules so object identity is
 preserved. The Operator imports only the shared package. It does not import
@@ -590,7 +590,7 @@ chip / form-slot builders and the option-token grammar
 
 Three Reader-gated Operator API routes back validation and browsing as pure
 projections that write no state (see
-[`workflow`](../../../services/operator-service/src/fdai_operator_service/families/workflow/)):
+[`workflow`](../../../services_rs/operator-service/src/migrated/families/workflow/)):
 
 - **`GET /workflows/catalog`** - the built-in Workflow catalog. A read-only
   projection of the loaded `Workflow` catalog carrying each workflow's full
@@ -604,7 +604,7 @@ projections that write no state (see
   what makes a step's `action_type_ref` resolvable at load time - the builder
   cannot invent an unknown reference.
 - **`POST /workflows/validate`** - a pure function that runs the same
-  [`load_workflow_from_mapping`](../../../packages/service-contracts/src/fdai_service_contracts/workflow_catalog/loader.py)
+  [`load_workflow_from_mapping`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/loader.rs)
   the catalog loader uses (JSON Schema + the `Workflow` pydantic structural
   invariants + `ActionType` / rule / trigger cross-references), and returns the aggregated
   issues plus a canonical YAML preview. It reads

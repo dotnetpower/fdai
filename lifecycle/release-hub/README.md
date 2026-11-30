@@ -219,7 +219,7 @@ During Stencil composition, `registry_pipeline` inspects built local Docker imag
 `/v2/fdai/<component>/manifests/<reference>` and `/v1/registry/images`, and binds the verified
 `sha256` digests into `release_manifest.components`.
 
-Build the UI with `npm --prefix lifecycle/release-hub/ui run build`; the API serves the built
+Build the UI with `npm --prefix lifecycle_rs/release-hub/ui run build`; the API serves the built
 application from the same loopback origin when the build exists. The `serve` command never
 creates a missing key implicitly. Keep the state directory outside source control.
 
@@ -311,11 +311,11 @@ don't bypass expiry checks or edit timestamps to recover it.
 ```bash
 uv run --project lifecycle/release-hub --with pytest --with pytest-cov --with httpx \
   python -m pytest -q --no-cov -p no:cacheprovider -c /dev/null \
-  lifecycle/release-hub/tests lifecycle/hub/tests/test_release_hub_consumer.py \
-  lifecycle/hub/tests/test_planning.py lifecycle/hub/tests/test_cli.py
-npm --prefix lifecycle/release-hub/ui run typecheck
-npm --prefix lifecycle/release-hub/ui test
-npm --prefix lifecycle/release-hub/ui run build
+  lifecycle_rs/release-hub/tests lifecycle_rs/hub/tests/test_release_hub_consumer.py \
+  lifecycle_rs/hub/tests/test_planning.py lifecycle_rs/hub/tests/test_cli.py
+npm --prefix lifecycle_rs/release-hub/ui run typecheck
+npm --prefix lifecycle_rs/release-hub/ui test
+npm --prefix lifecycle_rs/release-hub/ui run build
 ```
 
 ## Consume a local export

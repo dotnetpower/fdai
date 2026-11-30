@@ -119,7 +119,7 @@ The restricted code-security worker role is a bounded source writer, not this ve
 database capabilities preserve code-security review and registration records without direct
 shared-table access; neither those grants nor its audit hash anchor issue operational admissions.
 
-Core paths are relative to `services/core-control-plane/src/fdai/`; other paths are repository-relative. This
+Core paths are relative to `services_rs/core-control-plane/src/`; other paths are repository-relative. This
 section records the gap the design closes as reviewed; [Implementation notes](#implementation-notes) describe what
 now exists.
 
@@ -165,7 +165,7 @@ The verifier authenticates sources without retaining tokens:
   source another identity writes. Copying Core state, hashing a caller identity, or reusing `deployment-apply`
   evidence never counts.
 - **Human principals.** The verifier never re-authenticates a human. It reads the content-free receipt, a prerequisite,
-  that `OperatorAuthenticator` in `services/operator-service/src/fdai_operator_service/auth.py` would retain on token
+  that `OperatorAuthenticator` in `services_rs/operator-service/src/auth.py` would retain on token
   verification: issuer, audience, tenant digest, subject, principal kind, exact group ids with a no-overage flag,
   token-id digest, issue and expiry time, roles, and role-mapping revision, with no token; local CLI receipts are `local-loopback`.
   A successful verification also marks the request for the entitlement stamp; that mark adds no
@@ -317,7 +317,7 @@ the request `policy_revision`.
 | Proof | Read-back subject |
 |-------|-------------------|
 | Authentication | The Operator outbox record for the idempotency key, read through a view limited to test-context command rows: `principal_kind=human`, `scope.subject_id` equal to `principal_id`, and a valid authentication receipt at `accepted_at` |
-| Evidence | The command rebuilt by the same rule as `command_from_record` in `services/operator-service/src/fdai_operator_service/test_context_runtime.py` equals the lookup; a grant permits the operation; the target is in scope |
+| Evidence | The command rebuilt by the same rule as `command_from_record` in `services_rs/operator-service/src/test_context_runtime.py` equals the lookup; a grant permits the operation; the target is in scope |
 | Completeness | Exactly one record for the key, a matching `request_digest`, complete grant and scope revisions, and no rejected delivery state |
 | Conflict | No second record for the key with another digest, and no revoked grant or superseded policy revision |
 | Freshness policy | 600 seconds from `accepted_at`; an older command must be resubmitted |
@@ -553,7 +553,7 @@ Local deterministic checks run without a live model, Azure service, or remote da
   Loopback PostgreSQL writer and reader roles prove Core can't create either record and replay is idempotent. An
   unlabeled removal or narrowing still retires records, and routine rotation doesn't.
 - **Regression baseline.** Existing decision-evidence tests, such as `core/readiness/test_decision_evidence.py`,
-  each consumer's focused tests under `services/core-control-plane/tests/`, and the Operator composition tests that
+  each consumer's focused tests under `services_rs/core-control-plane/tests/`, and the Operator composition tests that
   keep the semantic authentication receipt reference off by default keep passing. That Operator test module also
   checks the service distribution, such as the optional PDF renderer range, which carries no evidence authority.
 
@@ -571,7 +571,7 @@ only after separate explicit authorization, on a selected non-production target,
 
 ## Implementation notes
 
-Core paths are relative to `services/core-control-plane/src/fdai/`. Each item records how the design is realized
+Core paths are relative to `services_rs/core-control-plane/src/`. Each item records how the design is realized
 today; the [implementation ledger](../../roadmap-implementation/rules-and-detection/independent-operational-evidence.md)
 tracks what remains.
 

@@ -261,31 +261,31 @@ FDAI implementation evidence:
 - [SRE Agent parity audit](sre-agent-parity-audit.md)
 - [Azure read investigations](../roadmap/interfaces/azure-read-investigations.md)
 - [Operator console](../roadmap/interfaces/operator-console.md)
-- `services/core-control-plane/src/fdai/core/read_investigation/routing.py`
-- `services/core-control-plane/src/fdai/core/conversation/answer_plan.py`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/src/fdai_operator_service/`
-- `services/operator-service/tests/`
-- `services/operator-service/tests/`
-- `services/operator-service/tests/`
-- `services/operator-service/tests/`
-- `services/operator-service/tests/`
+- `crates/core/fdai-domain-core/src/read_investigation/routing.py`
+- `crates/core/fdai-domain-core/src/conversation/answer_plan.py`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/src/`
+- `services_rs/operator-service/tests/`
+- `services_rs/operator-service/tests/`
+- `services_rs/operator-service/tests/`
+- `services_rs/operator-service/tests/`
+- `services_rs/operator-service/tests/`
 
 Executable validation map:
 
 | Scenario rows | Focused evidence |
 |---------------|------------------|
-| 1-2 | [Inventory chat tests](../../services/operator-service/tests/) |
-| 3-10, 35, 37-40 | [Read investigation tests](../../services/operator-service/tests/) and [progress tests](../../services/operator-service/tests/) |
-| 4, 36 | [Subscription health tests](../../services/operator-service/tests/) |
-| 14 | [Bounded KQL chat tests](../../services/operator-service/tests/) |
-| 26-29, 43 | [Operational evidence tests](../../services/operator-service/tests/) and [chat route tests](../../services/operator-service/tests/) |
-| 38, 52 | [Terminal verification tests](../../services/operator-service/tests/) |
-| 53-54 | [Answer-plan tests](../../services/operator-service/tests/) and [chat route tests](../../services/operator-service/tests/) |
+| 1-2 | [Inventory chat tests](../../_archive/python/services/operator-service/tests) |
+| 3-10, 35, 37-40 | [Read investigation tests](../../_archive/python/services/operator-service/tests) and [progress tests](../../_archive/python/services/operator-service/tests) |
+| 4, 36 | [Subscription health tests](../../_archive/python/services/operator-service/tests) |
+| 14 | [Bounded KQL chat tests](../../_archive/python/services/operator-service/tests) |
+| 26-29, 43 | [Operational evidence tests](../../_archive/python/services/operator-service/tests) and [chat route tests](../../_archive/python/services/operator-service/tests) |
+| 38, 52 | [Terminal verification tests](../../_archive/python/services/operator-service/tests) |
+| 53-54 | [Answer-plan tests](../../_archive/python/services/operator-service/tests) and [chat route tests](../../_archive/python/services/operator-service/tests) |
 
 ## Related docs
 

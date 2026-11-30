@@ -382,7 +382,7 @@ Finite polling stops on errors, rejection or rollback. Signed inputs are indepen
 verified before offline staging, then verified again at admission. The existing fsynced replay
 floor, pending report and rollback journal live with current state on a persistent volume in the
 Agent namespace, outside its workload Role. Only namespace-scoped Deployment, Service and Job
-operations are granted. See the [Agent preparation guide](../../../lifecycle/agent/README.md#remote-development-preparation).
+operations are granted. See the [Agent preparation guide](../../../lifecycle_rs/agent/src/).
 
 For connected installations, the Agent can select `--artifact-source hub`. After it receives a
 signed Plan, it requests only that Plan's exact Release and active configuration digests through
@@ -1164,7 +1164,7 @@ the existing signed Release digests and signed configuration to render the actua
 Deployment, an internal Service, and a read-only Core-image schema-check Job. It requires an
 already migrated database, rejects every schema transition, and switches no workload before the
 legacy and service heads match. It creates no Foundation object and adopts no existing object.
-The [agent reference](../../../lifecycle/agent/README.md#same-schema-operator-profile) describes
+The [agent reference](../../../lifecycle_rs/agent/src/) describes
 its prerequisites and failure recovery. This is not schema-expand implementation or evidence
 of an installed service; the [ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle.md)
 keeps those remaining outcomes separate.

@@ -83,7 +83,7 @@ The pantheon is a thin re-framing of the existing FDAI control loop into named o
   Core composes Mimir's policy-administration port only when the selected product profile includes
   `policy-administration`; otherwise Mimir does not subscribe to Operator policy-revision requests.
 - **Pantheon fixed upstream.** The 15-agent set, org chart, and role assignments are locked. Forks customize configured seams (§10), never add, remove, or rename agents.
-- **Repository layout preserves the boundary.** Named agents live in [`services/core-control-plane/src/fdai/agents/`](../../../services/core-control-plane/src/fdai/agents); shared runtime machinery stays in private `_framework`. External callers import only `fdai.agents`, as the layout test enforces. Runtime composition uses explicitly exported callback types from the owning agent module; exporting a type grants no topic, observation, approval, or execution authority. Heimdall's action-observation relay and Thor's durable `ActionRun` codec, verdict validation, audit-gated execution phase, replay/publication lifecycle, effect closure, and read-only conversation projection use focused private helpers. Thor remains their only privileged caller and the sole `ActionRun` publisher; the helpers own no `AgentSpec`, topic, judgment, approval, audit, recovery, or execution authority. Durable replay rejects prospective lineage without its exact kinetic proposal.
+- **Repository layout preserves the boundary.** Named agents live in [`services/core-control-plane/src/fdai/agents/`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs); shared runtime machinery stays in private `_framework`. External callers import only `fdai.agents`, as the layout test enforces. Runtime composition uses explicitly exported callback types from the owning agent module; exporting a type grants no topic, observation, approval, or execution authority. Heimdall's action-observation relay and Thor's durable `ActionRun` codec, verdict validation, audit-gated execution phase, replay/publication lifecycle, effect closure, and read-only conversation projection use focused private helpers. Thor remains their only privileged caller and the sole `ActionRun` publisher; the helpers own no `AgentSpec`, topic, judgment, approval, audit, recovery, or execution authority. Durable replay rejects prospective lineage without its exact kinetic proposal.
 Composition and scenario replay import `ActionSemanticsCatalog` from `fdai.agents` to bind
 catalog-backed reversibility. The export grants no authority and preserves the conservative
 approval quorum when no catalog is bound. Frozen replay inputs and digest pins remain immutable. Bragi's post-turn review publisher still owns only the typed `object.post-turn-review` envelope; Norns remains the learner that evaluates and routes inert drafts.
@@ -234,10 +234,10 @@ change the original policy-escape fact.
 ## 4. Agent catalog
 
 > **Machine-readable source of truth**: `PANTHEON_SPECS` in
-> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
+> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs).
 > The table below paraphrases those `AgentSpec` entries for humans. If
 > they disagree, the code wins - and
-> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](../../../services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
+> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](../../../_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
 > pins all 15 names plus catalog layer, ownership, primary behavior, LLM flags,
 > lifecycle states, and topic subscriptions against `PANTHEON_SPECS`
 > in both English and Korean so drift is caught in CI.

@@ -837,10 +837,41 @@
           { id: "ex-2", title: "nightly-backup-job (시간대 겹침 · IO 정상)", reason: "스토리지 IOPS 및 지연 지표가 정상 범위(1.4ms)로 유지되어 원인에서 배제했습니다." }
         ],
         citations: [
-          { label: "1. 배포 Rev#4810 운영 이력 #86605", tab: "audit" },
-          { label: "2. pg_active_conn 98/100 실행 추적 스팬", tab: "trace" },
-          { label: "3. ORDERS -> PG_ORDERS 온톨로지 관계", href: "/governance/ontology" },
-          { label: "4. checkout-api 503 관측 스냅샷 #86640", tab: "audit" }
+          { label: "1. 배포 Rev#4810 운영 이력 #86605", sourceTag: "감사 #86605", summary: "비동기 예외 경로 커넥션 close() 누락 배포 기록", tab: "audit", auditSeq: 86605 },
+          { label: "2. pg_active_conn 98/100 실행 추적 스팬", sourceTag: "실행 추적", summary: "배포 14.2초 후 활성 연결 98/100 포화 관측", tab: "trace" },
+          { label: "3. ORDERS -> PG_ORDERS 온톨로지 관계", sourceTag: "온톨로지", summary: "2-Hop 의존성 경로 확인", href: "/governance/ontology" },
+          { label: "4. checkout-api 503 관측 스냅샷 #86640", sourceTag: "감사 #86640", summary: "게이트웨이 503 응답 412건 · SLO 경보 발동", tab: "audit", auditSeq: 86640 }
+        ],
+        caseKind: "incident",
+        statusRaw: "grounded",
+        severityRaw: "high",
+        openedAt: "2026-11-25T19:31:25Z",
+        causalGates: [
+          { key: "temporal", label: "시간 선행성 (Δt)", status: "met", detail: "Rev#4810 배포가 풀 포화보다 14.2초 선행" },
+          { key: "topology", label: "온톨로지 의존 경로", status: "met", detail: "orders-service → pg-orders-kr → checkout-api 2-Hop 확인" },
+          { key: "evidence", label: "독립 관측 근거", status: "met", detail: "감사 2건 · 실행 추적 스팬 · Azure Monitor 지표 일치" },
+          { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "동시 발생 무관 작업 2건 원인에서 분리" }
+        ],
+        timelineEvents: [
+          { offset: "T-14.2s", kind: "change", title: "orders-service Rev#4810 배포 완료", source: "감사 #86605", timestamp: "2026-11-25T19:31:25Z", isCausal: true },
+          { offset: "T0 (감지)", kind: "transition", title: "pg-orders-kr 활성 커넥션 98/100 포화", source: "Heimdall · Azure Monitor", timestamp: "2026-11-25T19:31:39Z", isCausal: true },
+          { offset: "T+8.6s", kind: "incident", title: "checkout-api 503 응답 412건 급증 · SLO 경보", source: "실행 추적 corr-8a91f", timestamp: "2026-11-25T19:31:48Z", isCausal: true }
+        ],
+        competingHypotheses: [
+          { verdict: "adopted", verdictLabel: "근거 확인", title: "배포 Rev#4810 커넥션 해제 누락", supporting: "배포 14.2초 후 커넥션 98/100 급증 · 온톨로지 의존 경로 일치", missingOrRefuting: "독립 관측 및 감사 원장 대조 완료" },
+          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "AKS-DB 네트워크 패킷 손실", supporting: "지연 급증 시점과 중첩 가능성", missingOrRefuting: "네트워크 패킷 손실 원천 지표 미연결 (0 대체 금지)" },
+          { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cdn-cache-warmup · nightly-backup-job", supporting: "동일 시간대 실행 로그 존재", missingOrRefuting: "의존 경로 0건 및 스토리지 IOPS 정상(1.4ms)으로 기각" }
+        ],
+        blastRadius: {
+          targetLabel: "pg-orders-kr · checkout-api",
+          targetIcon: "/azure-icons/postgresql.svg",
+          snapshotResources: 148,
+          snapshotLinks: 312,
+          directAffectedCount: 3,
+          scopeNote: "ORDERS → PG_ORDERS → checkout-api 2-Hop 직접 영향 확인"
+        },
+        linkedHil: [
+          { ruleLabelKo: "AKS 노드풀 탄력 확장 정책", actionLabelKo: "노드풀 증설 (3→5) · HIL-8841", severityKo: "높음", target: "prod-aks-02", expiresAt: "2026-11-26T20:00:00Z" }
         ],
         actionNote: "근거가 확정된 원인에 대해 롤백/확장 초안이 승인 요청 흐름에 연결되었습니다. (콘솔 직접 실행 불가)",
         actions: [
@@ -855,8 +886,12 @@
         title: "RCA-2026-439 · prod-aks-02 간헐적 응답 지연 (근거 부족으로 보류됨)",
         sub: "필수 지표가 수집되지 않아 원인을 단정하지 않고 보류(Abstained) 상태로 유지합니다. 수집되지 않은 신뢰도는 0으로 표시하지 않습니다.",
         badgeTone: "human", badgeLabel: "신뢰도 미수집 · 근거 부족 보류",
+        caseKind: "incident",
+        statusRaw: "abstained",
+        severityRaw: "medium",
+        openedAt: "2026-11-25T18:10:00Z",
         nodes: [
-          { id: "root", x: 12, role: "보류 가설", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)", icon: "/azure-icons/monitor.svg", title: "외부 결제 게이트웨이 지연?", sub: "원천 트레이스 미수집", detail: "외부 결제 구간 응답 트레이스가 수집되지 않아 근본 원인으로 확정할 수 없습니다. (데이터 없음 · 0 대체 금지)" },
+          { id: "root", x: 12, role: "보류 가설", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)", icon: "/azure-icons/monitor.svg", title: "외부 결제 게이트웨이 지연?", sub: "원천 트레이스 미수집", detail: "외부 결제 구간 응답 트레이스가 수집되지 않아 근본 원인으로 확정할 수 없습니다. (데이터 없음 · 0 대체 금지)", uncertain: true },
           { id: "prop", x: 282, role: "부분 근거", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/azure-icons/kubernetes-services.svg", title: "prod-aks-02 워커 대기", sub: "스레드 대기 증가 관측", detail: "애플리케이션 스레드 대기 증가는 관측되었으나 내부 CPU/메모리 포화는 확인되지 않았습니다." },
           { id: "fail", x: 552, role: "관측 증상", roleColor: "var(--sig-human-text)", stroke: "var(--sig-human)", icon: "/azure-icons/application-gateway.svg", title: "P99 지연 2.8초 상승", sub: "오류율 정상 (0.02%)", detail: "5xx 장애는 없으나 P99 지연만 일시 상승했습니다. 추가 관측 데이터 연결이 필요합니다." }
         ],
@@ -869,8 +904,35 @@
           { id: "ex-4", title: "kr-central-redis 메모리 정리 (#86638)", reason: "지연 발생 노드풀과 별도 네임스페이스 캐시로 의존성이 없어 배제했습니다." }
         ],
         citations: [
-          { label: "1. P99 지연 관측 스냅샷 (감사 #86636)", tab: "audit" },
-          { label: "2. 실행 추적 corr-8a81d 보기", tab: "trace" }
+          { label: "1. P99 지연 관측 스냅샷 (감사 #86636)", sourceTag: "감사 #86636", summary: "prod-aks-02 P99 지연 2.8초 일시 상승 관측", tab: "audit", auditSeq: 86636 },
+          { label: "2. 실행 추적 corr-8a81d 보기", sourceTag: "실행 추적", summary: "감시 전용 평가 흐름 및 스팬 타임라인", tab: "trace" }
+        ],
+        causalGates: [
+          { key: "temporal", label: "시간 선행성 (Δt)", status: "not-measured", detail: "외부 결제 구간 트레이스 미수집으로 선행 시각 확인 불가" },
+          { key: "topology", label: "온톨로지 의존 경로", status: "met", detail: "prod-aks-02 → 외부 결제 호출 경계 식별" },
+          { key: "evidence", label: "독립 관측 근거", status: "unmet", detail: "내부 스레드 대기만 관측 · 외부 지연 원천 근거 결여" },
+          { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "시간 역전(cert-manager) · 무관 캐시(Redis) 2건 배제" }
+        ],
+        timelineEvents: [
+          { offset: "T0 (감지)", kind: "incident", title: "prod-aks-02 워커 스레드 대기 증가 관측", source: "Heimdall", timestamp: "2026-11-25T18:10:00Z", isCausal: true },
+          { offset: "T+4.1s", kind: "transition", title: "P99 응답 지연 2.8초 상승 (오류율 0.02% 정상)", source: "감사 #86636", timestamp: "2026-11-25T18:10:04Z", isCausal: true }
+        ],
+        competingHypotheses: [
+          { verdict: "abstained", verdictLabel: "근거 부족 보류", title: "외부 결제 게이트웨이 응답 지연", supporting: "내부 CPU/메모리 정상 상태에서 워커 스레드 대기 증가", missingOrRefuting: "외부 결제 게이트웨이 분산 트레이스 원천 미수집" },
+          { verdict: "refuted", verdictLabel: "반증 기각 (비인과)", title: "cert-manager 인증서 갱신", supporting: "근접 시간대 로그 존재", missingOrRefuting: "지연 발생 42초 이후 발생(시간 선행성 위반)" }
+        ],
+        blastRadius: {
+          targetLabel: "prod-aks-02",
+          targetIcon: "/azure-icons/kubernetes-services.svg",
+          snapshotResources: 148,
+          snapshotLinks: 312,
+          directAffectedCount: null,
+          scopeNote: "근거 부족 보류 상태 · 외부 호출 영향 반경 미측정"
+        },
+        linkedHil: [],
+        additionalChecks: [
+          "외부 결제 게이트웨이 OpenTelemetry 분산 트레이스 수집기 연동 확인",
+          "prod-aks-02 egress 연결 풀 대기 시간 지표 활성화"
         ],
         actionNote: "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 외부 트레이스 수집 연결을 먼저 확인하세요.",
         actions: [
@@ -883,12 +945,24 @@
     };
 
     var RCA_CASES = {};
-    var rcaState = { caseId: "", selectedId: "root", showExcluded: true };
+    var rcaState = { caseId: "", selectedId: "root", showExcluded: true, q: "", filter: "all" };
 
     function renderRcaEmpty(titleText, subText, badgeText) {
       document.getElementById("evRcaTitle").textContent = titleText || "수집된 원인 분석 사건 없음";
       document.getElementById("evRcaSub").textContent = subText || "표시할 원인 분석 사건이 없습니다.";
       setBadge(document.getElementById("evRcaStatusBadge"), "neutral", badgeText || "수집된 데이터 없음");
+      var qList = document.getElementById("evRcaCaseList");
+      if (qList) qList.replaceChildren(mk("div", { className: "ev-empty-box", style: { margin: "10px" } }, [mk("span", { text: subText || "표시할 사건이 없습니다." })]));
+      var gatesEl = document.getElementById("evRcaGatesStrip");
+      if (gatesEl) gatesEl.replaceChildren();
+      var tlEl = document.getElementById("evRcaTimeline");
+      if (tlEl) tlEl.replaceChildren();
+      var hypEl = document.getElementById("evRcaHypMatrix");
+      if (hypEl) hypEl.replaceChildren();
+      var blastEl = document.getElementById("evRcaBlastRadius");
+      if (blastEl) blastEl.replaceChildren();
+      var hilEl = document.getElementById("evRcaLinkedHil");
+      if (hilEl) hilEl.replaceChildren();
       var rcaActs = [];
       if (isEvidenceLiveMode() && livePanelStatus.rca === "not-measured") {
         rcaActs.push({ label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("rca"); } });
@@ -927,6 +1001,78 @@
       );
     }
 
+    function resetRcaQueueFilters() {
+      rcaState.q = "";
+      rcaState.filter = "all";
+      var searchInput = document.getElementById("evRcaCaseSearch");
+      if (searchInput) searchInput.value = "";
+      renderRca();
+    }
+
+    function formatRcaDeltaT(evIso, t0Iso, fallbackOffset) {
+      var evDate = parseIsoDateSafe(evIso);
+      var t0Date = parseIsoDateSafe(t0Iso);
+      if (!evDate || !t0Date) return fallbackOffset || "T0";
+      var diffSec = Math.round((evDate.getTime() - t0Date.getTime()) / 1000);
+      if (diffSec === 0) return fallbackOffset || "T0 (감지)";
+      var sign = diffSec < 0 ? "T-" : "T+";
+      var abs = Math.abs(diffSec);
+      if (abs < 60) return sign + abs + "s";
+      var mins = Math.floor(abs / 60);
+      var remS = abs % 60;
+      if (mins < 60) return sign + mins + "m" + (remS > 0 ? (" " + remS + "s") : "");
+      var hrs = Math.floor(mins / 60);
+      var remM = mins % 60;
+      if (hrs < 48) return sign + hrs + "h" + (remM > 0 ? (" " + remM + "m") : "");
+      var days = Math.floor(hrs / 24);
+      var remH = hrs % 24;
+      return sign + days + "d" + (remH > 0 ? (" " + remH + "h") : "");
+    }
+
+    function splitSvgWeightedLines(text, maxUnits) {
+      var s = String(text || "").trim();
+      var limit = maxUnits || 20;
+      function charUnits(ch) {
+        return /[\uAC00-\uD7A3\u3000-\u9FFF\uFF00-\uFFEF]/.test(ch) ? 1.85 : 1.0;
+      }
+      function measure(str) {
+        var u = 0;
+        for (var i = 0; i < str.length; i++) u += charUnits(str.charAt(i));
+        return u;
+      }
+      if (measure(s) <= limit) return [s, ""];
+      var l1 = "";
+      var u1 = 0;
+      var cutIdx = 0;
+      var lastSpace = -1;
+      for (var i = 0; i < s.length; i++) {
+        var ch = s.charAt(i);
+        var cu = charUnits(ch);
+        if (ch === " ") lastSpace = i;
+        if (u1 + cu > limit) {
+          cutIdx = (lastSpace > Math.floor(i * 0.45)) ? lastSpace : i;
+          break;
+        }
+        u1 += cu;
+        cutIdx = i + 1;
+      }
+      l1 = s.slice(0, cutIdx).trim();
+      var rest = s.slice(cutIdx).trim();
+      if (measure(rest) > limit) {
+        var l2 = "";
+        var u2 = 0;
+        for (var j = 0; j < rest.length; j++) {
+          var ch2 = rest.charAt(j);
+          var cu2 = charUnits(ch2);
+          if (u2 + cu2 + 1.2 > limit) break;
+          l2 += ch2;
+          u2 += cu2;
+        }
+        rest = l2.trimEnd() + "…";
+      }
+      return [l1, rest];
+    }
+
     function renderRca() {
       if (window.fdaiTip) window.fdaiTip.hide();
       if (isEvidenceLiveMode() && livePanelStatus.rca === "loading") {
@@ -939,19 +1085,153 @@
         return;
       }
       var rcaKeys = Object.keys(RCA_CASES);
-      var c = RCA_CASES[rcaState.caseId] || RCA_CASES[rcaKeys[0]];
+      var qLowRca = String(rcaState.q || "").trim().toLowerCase();
+      var filtRca = rcaState.filter || "all";
+      var filteredRcaKeys = rcaKeys.filter(function (k) {
+        var item = RCA_CASES[k];
+        if (!item) return false;
+        if (filtRca === "grounded" && item.statusRaw !== "grounded") return false;
+        if (filtRca === "abstained" && item.statusRaw === "grounded") return false;
+        if (filtRca === "hypothesis" && item.caseKind !== "hypothesis") return false;
+        if (qLowRca) {
+          var hay = (k + " " + (item.title || "") + " " + (item.sub || "") + " " + (item.corr || "")).toLowerCase();
+          if (hay.indexOf(qLowRca) === -1) return false;
+        }
+        return true;
+      });
+      var caseListEl = document.getElementById("evRcaCaseList");
+      if (caseListEl) {
+        if (filteredRcaKeys.length === 0) {
+          caseListEl.replaceChildren(mk("div", { className: "ev-empty-box", style: { margin: "10px" } }, [
+            mk("span", { text: "조건과 일치하는 사건·가설이 없습니다." }),
+            mk("button", { type: "button", className: "cs-btn cs-btn-sm", text: "필터 초기화", onClick: resetRcaQueueFilters })
+          ]));
+        } else {
+          caseListEl.replaceChildren.apply(
+            caseListEl,
+            filteredRcaKeys.map(function (k, kIdx) {
+              var item = RCA_CASES[k];
+              var isOn = k === (RCA_CASES[rcaState.caseId] && filteredRcaKeys.indexOf(rcaState.caseId) !== -1 ? rcaState.caseId : filteredRcaKeys[0]);
+              var kindTxt = item.caseKind === "hypothesis"
+                ? ("정책 가설" + (item.repeatCount > 1 ? (" · " + item.repeatCount + "회") : ""))
+                : "인시던트";
+              var stTone = item.statusRaw === "grounded" ? "live" : "human";
+              var stLbl = item.statusRaw === "grounded" ? "근거 확인" : "근거 보류";
+              function activateCase() {
+                rcaState.caseId = k;
+                rcaState.selectedId = "root";
+                var selEl = document.getElementById("evRcaCaseSelect");
+                if (selEl) selEl.value = k;
+                setUrlSelectedItem("rca:" + k);
+                renderRca();
+              }
+              return mk("button", {
+                type: "button",
+                role: "option",
+                className: "ev-rca-case-item" + (isOn ? " is-active" : ""),
+                "data-rca-case-id": k,
+                "aria-selected": String(isOn),
+                onClick: activateCase,
+                onKeydown: function (ev) {
+                  var nextI = null;
+                  if (ev.key === "ArrowDown") nextI = Math.min(filteredRcaKeys.length - 1, kIdx + 1);
+                  else if (ev.key === "ArrowUp") nextI = Math.max(0, kIdx - 1);
+                  else if (ev.key === "Home") nextI = 0;
+                  else if (ev.key === "End") nextI = filteredRcaKeys.length - 1;
+                  if (nextI !== null && nextI !== kIdx) {
+                    ev.preventDefault();
+                    var nextKey = filteredRcaKeys[nextI];
+                    rcaState.caseId = nextKey;
+                    rcaState.selectedId = "root";
+                    var selEl2 = document.getElementById("evRcaCaseSelect");
+                    if (selEl2) selEl2.value = nextKey;
+                    setUrlSelectedItem("rca:" + nextKey);
+                    renderRca();
+                    var nextBtn = document.querySelector('#evRcaCaseList [data-rca-case-id="' + nextKey + '"]');
+                    if (nextBtn) nextBtn.focus();
+                  }
+                }
+              }, [
+                mk("div", { className: "ev-rca-case-top" }, [
+                  mk("span", { text: k }),
+                  makeStatusInlineEl(stTone, stLbl)
+                ]),
+                mk("div", { className: "ev-rca-case-title", text: (item.title || k).replace(new RegExp("^" + k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*·\\s*"), "") }),
+                mk("div", { className: "ev-rca-case-meta" }, [
+                  mk("span", { text: kindTxt }),
+                  mk("span", { text: item.openedAt ? hzLocalDate(item.openedAt) : "" })
+                ])
+              ]);
+            })
+          );
+        }
+      }
+      document.querySelectorAll("#evRcaCaseChips [data-rca-filter]").forEach(function (ch) {
+        ch.classList.toggle("is-active", ch.getAttribute("data-rca-filter") === filtRca);
+      });
+
+      if (rcaKeys.length > 0 && filteredRcaKeys.length === 0) {
+        document.getElementById("evRcaTitle").textContent = "필터 조건에 맞는 사건이 없습니다";
+        document.getElementById("evRcaSub").textContent = "검색어 또는 상태 필터를 초기화해 전체 원인 분석 사건을 확인하세요.";
+        setBadge(document.getElementById("evRcaStatusBadge"), "neutral", "필터 결과 없음");
+        document.getElementById("evRcaGatesStrip").replaceChildren();
+        document.getElementById("evRcaSvgWrap").replaceChildren(
+          makeEmptyStateCard({
+            title: "조건과 일치하는 원인 분석 사건이 없습니다",
+            badge: "필터 결과 없음",
+            badgeTone: "neutral",
+            desc: "현재 검색어 또는 상태 필터 조건과 일치하는 사건·가설이 없습니다.",
+            actions: [{ label: "필터 초기화", accent: true, onClick: resetRcaQueueFilters }]
+          })
+        );
+        document.getElementById("evRcaNodeDetail").replaceChildren();
+        document.getElementById("evRcaTimeline").replaceChildren();
+        document.getElementById("evRcaHypMatrix").replaceChildren();
+        document.getElementById("evRcaBlastRadius").replaceChildren();
+        document.getElementById("evRcaExcludedGrid").replaceChildren();
+        return;
+      }
+
+      var pickKey = (RCA_CASES[rcaState.caseId] && filteredRcaKeys.indexOf(rcaState.caseId) !== -1)
+        ? rcaState.caseId
+        : (filteredRcaKeys[0] || rcaKeys[0]);
+      var c = RCA_CASES[pickKey];
       if (!c) {
         renderRcaEmpty("수집된 원인 분석(RCA) 사건 없음", "현재 인시던트 운영 원장에 기록된 원인 분석 사건이 없습니다.", "수집된 데이터 없음");
         return;
       }
-      if (!RCA_CASES[rcaState.caseId] && rcaKeys[0]) rcaState.caseId = rcaKeys[0];
+      rcaState.caseId = pickKey;
+      var selSyncEl = document.getElementById("evRcaCaseSelect");
+      if (selSyncEl && selSyncEl.value !== pickKey) selSyncEl.value = pickKey;
 
       document.getElementById("evRcaTitle").textContent = c.title;
       document.getElementById("evRcaSub").textContent = c.sub;
       setBadge(document.getElementById("evRcaStatusBadge"), c.badgeTone, c.badgeLabel);
 
+      /* Phase 2: 4-Gate Causal Verification Strip */
+      var gatesEl = document.getElementById("evRcaGatesStrip");
+      if (gatesEl) {
+        var gates = Array.isArray(c.causalGates) ? c.causalGates : [];
+        gatesEl.replaceChildren.apply(
+          gatesEl,
+          gates.map(function (g) {
+            var gTone = g.status === "met" ? "live" : (g.status === "unmet" ? "sec" : "human");
+            var gBadge = g.status === "met" ? "충족" : (g.status === "unmet" ? "미충족" : "미측정");
+            return mk("div", { className: "ev-rca-gate-cell", role: "listitem" }, [
+              mk("div", { className: "ev-rca-gate-head" }, [
+                mk("span", { text: g.label }),
+                makeStatusInlineEl(gTone, gBadge)
+              ]),
+              mk("div", { className: "ev-rca-gate-detail", text: g.detail || "" })
+            ]);
+          })
+        );
+      }
+
       var rcaSvgWrap = document.getElementById("evRcaSvgWrap");
-      var rcaSig = rcaState.caseId + "|" + rcaState.selectedId + "|" + (c.nodes ? c.nodes.length : 0);
+      var rcaLangTag = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+      var rcaNodeKey = (c.nodes || []).map(function (nd) { return (nd.title || "") + ":" + (nd.sub || ""); }).join(",");
+      var rcaSig = rcaLangTag + "|" + rcaState.caseId + "|" + rcaState.selectedId + "|" + (c.nodes ? c.nodes.length : 0) + "|" + rcaNodeKey;
       var shouldRebuildRcaSvg = (rcaSig !== lastRcaSvgSig) || !rcaSvgWrap.querySelector("svg.ev-rca-svg");
       if (shouldRebuildRcaSvg) {
       lastRcaSvgSig = rcaSig;
@@ -1039,11 +1319,11 @@
       (c.nodes || []).forEach(function (n, idx) {
         var sel = rcaState.selectedId === n.id;
         var nodeTone = toneFromCssVar(n.stroke);
-        var titleLines = splitSvgTwoLines(n.title, 14);
-        var subText = String(n.sub || "");
-        if (subText.length > 18) subText = subText.slice(0, 17) + "…";
+        var titleLines = splitSvgWeightedLines(evTr(n.title), 20);
+        var subText = evTr(n.sub || "");
+        if (subText.length > 24) subText = subText.slice(0, 23) + "…";
         var stepBadgeTxt = stepBadges[idx] || ("단계 " + (idx + 1));
-        var isUncertainNode = idx === 0 && (isCaseAbstained || String(n.role || "").indexOf("보류") !== -1);
+        var isUncertainNode = !!n.uncertain || String(n.role || "").indexOf("보류") !== -1 || String(n.role || "").indexOf("미확인") !== -1 || (idx === 0 && isCaseAbstained);
         var statusSym = isUncertainNode ? "△" : "✓";
         function selectNode() {
           rcaState.selectedId = n.id;
@@ -1052,14 +1332,14 @@
         }
         var nodeChildren = [
           mkSvg("rect", {
-            x: n.x, y: 24, width: 196, height: 156, rx: 6,
+            x: n.x, y: 24, width: 196, height: 156, rx: 4,
             fill: sel ? "var(--cs-shade)" : "var(--cs-card)",
             stroke: sel ? "var(--sig-live)" : "var(--cs-hairline)",
             "stroke-width": sel ? "1.5" : "1",
             "stroke-dasharray": isUncertainNode ? "5 3" : null
           }),
           mkSvg("rect", {
-            x: n.x + 12, y: 34, width: 54, height: 20, rx: 10,
+            x: n.x + 12, y: 34, width: 54, height: 20, rx: 3,
             fill: "var(--cs-bg)", stroke: "var(--cs-hairline-soft)", "stroke-width": "1"
           }),
           mkSvg("text", { x: n.x + 39, y: 48, "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "var(--cs-text-soft)", text: stepBadgeTxt }),
@@ -1113,6 +1393,92 @@
         }, nodeChildren));
       });
       document.getElementById("evRcaSvgWrap").replaceChildren(svg);
+      }
+
+      /* Phase 2: T0 Timeline, Competing Hypotheses Matrix, Blast Radius */
+      var tlEl = document.getElementById("evRcaTimeline");
+      if (tlEl) {
+        var tlEvents = Array.isArray(c.timelineEvents) ? c.timelineEvents.slice() : [];
+        tlEvents.sort(function (a, b) {
+          var da = parseIsoDateSafe(a && a.timestamp);
+          var db = parseIsoDateSafe(b && b.timestamp);
+          if (da && db) return da.getTime() - db.getTime();
+          return 0;
+        });
+        if (tlEvents.length === 0) {
+          tlEl.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "연결된 시간축 이벤트가 기록되지 않았습니다." })]));
+        } else {
+          tlEl.replaceChildren.apply(
+            tlEl,
+            tlEvents.map(function (ev) {
+              var offsetTxt = (ev.timestamp && c.openedAt)
+                ? formatRcaDeltaT(ev.timestamp, c.openedAt, ev.offset)
+                : (ev.offset || "T0");
+              return mk("div", { className: "ev-rca-tl-row" }, [
+                mk("span", { className: "ev-rca-tl-offset", text: offsetTxt }),
+                mk("div", { className: "ev-rca-tl-copy" }, [
+                  mk("span", { className: "ev-rca-tl-title", text: ev.title || "—" }),
+                  mk("span", { className: "ev-rca-tl-src", text: ev.source || "" })
+                ]),
+                mk("span", { className: "ev-rca-tl-time", text: ev.timestamp ? hzTimestamp(ev.timestamp) : "—" })
+              ]);
+            })
+          );
+        }
+      }
+
+      var hypBody = document.getElementById("evRcaHypMatrix");
+      if (hypBody) {
+        var hList = Array.isArray(c.competingHypotheses) ? c.competingHypotheses : [];
+        if (hList.length === 0) {
+          hypBody.replaceChildren(mk("tr", null, [mk("td", { colspan: "4", className: "cell-muted", text: "비교할 후보 가설이 기록되지 않았습니다." })]));
+        } else {
+          hypBody.replaceChildren.apply(
+            hypBody,
+            hList.map(function (h) {
+              var hTone = h.verdict === "adopted" ? "live" : (h.verdict === "refuted" ? "neutral" : "human");
+              return mk("tr", null, [
+                mk("td", null, [makeStatusInlineEl(hTone, h.verdictLabel || h.verdict_label || "보류")]),
+                mk("td", { style: { fontWeight: "600" }, text: h.title || "—" }),
+                mk("td", { text: h.supporting || "—" }),
+                mk("td", { className: "cell-muted", text: h.missingOrRefuting || h.missing_or_refuting || "—" })
+              ]);
+            })
+          );
+        }
+      }
+
+      var blastEl = document.getElementById("evRcaBlastRadius");
+      if (blastEl) {
+        var br = c.blastRadius || null;
+        if (!br) {
+          blastEl.replaceChildren(mk("span", { className: "cell-muted", text: "영향 범위 정보 미측정 (0 대체 금지)" }));
+        } else {
+          var directTxt = (typeof br.directAffectedCount === "number")
+            ? (fmtNum(br.directAffectedCount) + "개 리소스")
+            : "미측정 (인과 경로 미확정)";
+          var snapTxt = (typeof br.snapshotResources === "number" && br.snapshotResources > 0)
+            ? (fmtNum(br.snapshotResources) + "개 자산 · 관계 " + fmtNum(br.snapshotLinks || 0) + "건")
+            : "스냅샷 미연동";
+          blastEl.replaceChildren(
+            mk("div", { className: "ev-rca-blast-cell" }, [
+              mk("span", { className: "ev-rca-blast-k", text: "핵심 대상 리소스" }),
+              mk("span", { className: "ev-rca-blast-v" }, [
+                mk("img", { className: "ev-icon-sm", src: safeAssetSrc(br.targetIcon || "/azure-icons/monitor.svg"), alt: "" }),
+                br.targetLabel || "대상 미지정"
+              ])
+            ]),
+            mk("div", { className: "ev-rca-blast-cell" }, [
+              mk("span", { className: "ev-rca-blast-k", text: "직접 영향 범위" }),
+              mk("span", { className: "ev-rca-blast-v", text: directTxt })
+            ]),
+            mk("div", { className: "ev-rca-blast-cell" }, [
+              mk("span", { className: "ev-rca-blast-k", text: "온톨로지 대조 모수" }),
+              mk("span", { className: "ev-rca-blast-v", text: snapTxt }),
+              br.scopeNote ? mk("span", { className: "ev-rca-blast-k", text: br.scopeNote }) : null
+            ])
+          );
+        }
       }
 
       var exBox = document.getElementById("evRcaExcludedBox");

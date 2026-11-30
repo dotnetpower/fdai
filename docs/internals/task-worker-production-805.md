@@ -112,11 +112,11 @@ and 4 Core wheel/isolated-import checks; the latter counts are subsets, not addi
 
 ```text
 UV_OFFLINE=1 .venv/bin/python -m pytest -q --no-cov --tb=short
-   services/core-control-plane/tests/core/task_worker
-   services/core-control-plane/tests/delivery/azure/llm/test_task_worker.py
-   services/core-control-plane/tests/delivery/test_task_worker_inventory.py
-   services/core-control-plane/tests/runtime/test_task_workers.py
-   services/core-control-plane/tests/runtime/test_bootstrap_shutdown.py
+   services_rs/core-control-plane/tests/core/task_worker
+   services_rs/core-control-plane/tests/delivery/azure/llm/test_task_worker.py
+   services_rs/core-control-plane/tests/delivery/test_task_worker_inventory.py
+   services_rs/core-control-plane/tests/runtime/test_task_workers.py
+   services_rs/core-control-plane/tests/runtime/test_bootstrap_shutdown.py
    tests/integration/services/test_task_worker_runtime_postgres.py
    tests/integration/services/test_core_service_package.py
 ```

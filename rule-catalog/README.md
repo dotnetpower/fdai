@@ -3,7 +3,7 @@
 This directory is FDAI's catalog-as-code data plane. It contains versioned rules, ontology
 declarations, actions, workflows, prompts, probes, reports, source material, and governance data.
 Runtime and collection code lives under
-[`services/core-control-plane/src/fdai/rule_catalog/`](../services/core-control-plane/src/fdai/rule_catalog/README.md).
+[`services/core-control-plane/src/fdai/rule_catalog/`](../services_rs/core-control-plane/src/).
 
 > Catalog data declares meaning, policy inputs, and proposal contracts. It does not observe live
 > cloud state, grant approval, or execute a resource mutation. Runtime instances and evidence stay

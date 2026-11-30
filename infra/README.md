@@ -9,7 +9,7 @@ identity) into Azure resources. Entry command: `terraform apply` per
 ## Direct development path (`azd`)
 
 For a public-network development environment, [`azure.yaml`](../azure.yaml) drives this Terraform
-through the Azure Developer CLI. [`scripts/deployment/azure/azd-up.sh`](../scripts/deployment/azure/azd-up.sh)
+through the Azure Developer CLI. [`scripts/deployment/azure/azd-up.sh`](../_archive/python/scripts/deployment/azure/azd-up.sh)
 (or `make azd-up`) reads the active `az login` context in a terminal, displays its subscription and
 tenant, and asks whether to deploy in `koreacentral` or another available region. Empty input and
 `n` cancel without mutation. An explicit `y` or alternate region runs the confirmed flow:
@@ -180,7 +180,7 @@ secret or an env-var name whose value the app resolves at runtime via the inject
 
 ## Metric analyzer tick and Prometheus
 
-The reference threshold analyzers ([services/core-control-plane/src/fdai/core/investigation/analyzers.py](../services/core-control-plane/src/fdai/core/investigation/analyzers.py))
+The reference threshold analyzers ([services/core-control-plane/src/fdai/core/investigation/analyzers.py](../crates/core/fdai-domain-core/src/migrated/investigation/analyzers.rs))
 never fire on their own - a periodic tick has to invoke them. The Container Apps Job runs every
 minute by default in observation mode (`shadow`). It uses explicit targets when supplied and
 otherwise reads the durable inventory projection. Set an explicit empty cron to disable it. The
@@ -246,7 +246,7 @@ roadmap synchronized whenever a module, environment parameter, or bootstrap stag
 
 ## Configuration tests
 
-`services/core-control-plane/tests/*.tftest.hcl` assert the **planned configuration**, not the source text. Each file declares
+`services_rs/core-control-plane/tests/*.tftest.hcl` assert the **planned configuration**, not the source text. Each file declares
 `mock_provider` blocks, so the plan graph is evaluated with synthetic provider responses and no
 subscription, credentials, or network are required - the same posture a disconnected tenant has.
 

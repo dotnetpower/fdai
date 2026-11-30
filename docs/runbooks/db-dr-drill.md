@@ -5,9 +5,9 @@ title: Deep DB-DR Restore Drill Runbook
 # Deep DB-DR restore drill runbook
 
 Use this operator runbook to perform the phase-3 Deep DB-DR drill. It turns the shipped
-[`DbDrVerifier`](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)
+[`DbDrVerifier`](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)
 and the delivery-owned
-[`AzurePostgresRestoreAdapter`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)
+[`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
 into a repeatable operational procedure. The drill runs against a
 production PostgreSQL Flexible Server without ever touching production
 data. The restore lands in a Terraform-owned **isolated resource group**,
@@ -19,7 +19,7 @@ and the drill deletes the temporary server when done.
 - **After schema migration**: within 7 days of every migration that
   changes user-visible tables.
 - **On restore-adapter change**: any commit under
-  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
   is a re-run trigger.
 - **On demand**: when incident response needs a fresh RPO/RTO figure.
 
@@ -81,7 +81,7 @@ and the drill deletes the temporary server when done.
 
 4. **Poll until the server is `Ready`.** Restore typically completes
    in 15-40 minutes for a small dev database. The
-   [`AzurePostgresRestoreAdapter`](../../services/core-control-plane/src/fdai/delivery/azure/db_dr_restore.py)
+   [`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
    polls the exact server resource under a 45-minute default budget. A malformed, failed,
    canceled, or incomplete resource response fails closed and triggers partial-target cleanup. The
    operator equivalent is:
@@ -99,9 +99,9 @@ and the drill deletes the temporary server when done.
    `$RESTORE_TIME`. Any mismatch fails the drill.
 
    The upstream
-   [`DbDrVerifier`](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)
+   [`DbDrVerifier`](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)
    consumes an
-   [`IntegrityChecker`](../../services/core-control-plane/src/fdai/shared/providers/db_dr.py)
+   [`IntegrityChecker`](../../crates/ports/fdai-ports/src/migrated/providers/db_dr.rs)
    Protocol seam; the operator equivalent is:
 
    ```bash
@@ -216,4 +216,4 @@ tag `purpose=dr-drill` catch stray restored servers.
 
 - [phase-3-integrated-loop.md § Deep DB-DR (stateful - dedicated design)](../roadmap/phases/phase-3-integrated-loop.md)
 - [security-and-identity.md](../roadmap/architecture/security-and-identity.md)
-- [DbDrVerifier module docstring](../../services/core-control-plane/src/fdai/core/verticals/resilience/db_dr_verifier.py)
+- [DbDrVerifier module docstring](../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)

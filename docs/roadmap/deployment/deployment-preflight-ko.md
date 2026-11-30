@@ -1,8 +1,8 @@
 ---
 title: 배포 프리플라이트 (배포 가능성 및 blocker 수집)
 translation_of: deployment-preflight.md
-translation_source_sha: 9ff142bcff1b87f1e358e04fbf838a863f2f0def
-translation_revised: 2026-10-22
+translation_source_sha: 724618a38ec93868a6d4c6efe42a64f7987384a2
+translation_revised: 2026-11-30
 ---
 # 배포 사전 검사(실행 가능성 및 차단 요인 수집)
 
@@ -47,7 +47,7 @@ translation_revised: 2026-10-22
 ## 준비 상태 리포트
 
 발견 사항은 하나의 `DeploymentReadinessReport`
-([core/deploy_preflight/report.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/report.py))
+([core/deploy_preflight/report.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs))
 로 조합합니다. 각 발견 사항에는 다음 세 항목이 필요합니다:
 
 - **근거** - 그것을 만들어낸 규칙의 CSP-neutral 인용
@@ -137,16 +137,16 @@ GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사
 
 | 조각 | 위치 | 역할 |
 |-------|----------|------|
-| 프로브 경계 | [shared/providers/feasibility_probe.py](../../../services/core-control-plane/src/fdai/shared/providers/feasibility_probe.py) | `FeasibilityProbe` 프로토콜 + 발견 사항 / 대상 데이터 클래스 |
-| 제네릭 프로브 | [shared/providers/local/feasibility.py](../../../services/core-control-plane/src/fdai/shared/providers/local/feasibility.py) | 결정론적·구성 주도 상류 기본값 (네트워크 없음) |
-| 오케스트레이터 | [core/deploy_preflight/analyzer.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/analyzer.py) | 프로브에 동시 확산, 리포트 조립 (실패 시 차단) |
-| 리포트 | [core/deploy_preflight/report.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/report.py) | 조립된 산출물 + 판정 + `blocks_deploy` |
-| 게시 전 게이트 | [core/deploy_preflight/pre_publication_gate.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/pre_publication_gate.py) | 제안 제출 전 재검증, 보류 후 사람 검토로 라우팅 |
-| PR 전달 래퍼 | [delivery/deploy_preflight/pr_publication.py](../../../services/core-control-plane/src/fdai/delivery/deploy_preflight/pr_publication.py) | 주입된 PR 발행기 전에 정확한 수정안의 갱신 요구 |
-| GitHub Checks 어댑터 | [delivery/github/preflight_checks.py](../../../services/core-control-plane/src/fdai/delivery/github/preflight_checks.py) | 승인 권한 없이 기존 PR의 최신 커밋에 제한된 상태 게시 |
+| 프로브 경계 | [shared/providers/feasibility_probe.py](../../../crates/ports/fdai-ports/src/migrated/providers/feasibility_probe.rs) | `FeasibilityProbe` 프로토콜 + 발견 사항 / 대상 데이터 클래스 |
+| 제네릭 프로브 | [shared/providers/local/feasibility.py](../../../crates/ports/fdai-ports/src/migrated/providers/local/feasibility.rs) | 결정론적·구성 주도 상류 기본값 (네트워크 없음) |
+| 오케스트레이터 | [core/deploy_preflight/analyzer.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/analyzer.rs) | 프로브에 동시 확산, 리포트 조립 (실패 시 차단) |
+| 리포트 | [core/deploy_preflight/report.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs) | 조립된 산출물 + 판정 + `blocks_deploy` |
+| 게시 전 게이트 | [core/deploy_preflight/pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | 제안 제출 전 재검증, 보류 후 사람 검토로 라우팅 |
+| PR 전달 래퍼 | [delivery/deploy_preflight/pr_publication.py](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/deploy_preflight/pr_publication.rs) | 주입된 PR 발행기 전에 정확한 수정안의 갱신 요구 |
+| GitHub Checks 어댑터 | [delivery/github/preflight_checks.py](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/github/preflight_checks.rs) | 승인 권한 없이 기존 PR의 최신 커밋에 제한된 상태 게시 |
 
 `core/`는 `FeasibilityProbe` 프로토콜만 봅니다; 프로브는
-[조립 루트](../../../services/core-control-plane/src/fdai/composition/__init__.py) 에서 `Container.feasibility_probes`
+[조립 루트](../../../services_rs/core-control-plane/src/) 에서 `Container.feasibility_probes`
 경계를 통해 주입됩니다. 상류 기본값은 프로브를 바인딩하지 않습니다(denylist는 고객 구성);
 포크 또는 라이브 Azure 어댑터가 `core/`를 편집하지 않고 자체 구현을 등록합니다.
 

@@ -86,7 +86,7 @@ digests, guard version and source-code digest, promoted set, and actual offline 
 The existing Python AST and open-source taint engine cannot produce Java return summaries.
 Two MIT-licensed packages provide parsing only: `tree-sitter` 0.25.2 and
 `tree-sitter-java` 0.23.5. They are added to Core runtime dependencies and the root test extra,
-with hashes and versions in `uv.lock`. No third-party source code is vendored.
+with hashes and versions in `Cargo.lock`. No third-party source code is vendored.
 No other locked package changed. Tests used an isolated parser environment with the active
 Python 3.13 interpreter, leaving the parent's existing environment unchanged.
 
@@ -136,14 +136,14 @@ The completed focused command is recorded below. The parser path reflects the is
 Python 3.13 environment used for this checkpoint:
 
 ```bash
-PYTHONPATH="$PWD/services/core-control-plane/src:$PWD/.fdai/verifier-work/parser-venv/lib/python3.13/site-packages" \
+PYTHONPATH="$PWD/services_rs/core-control-plane/src:$PWD/.fdai/verifier-work/parser-venv/lib/python3.13/site-packages" \
   .venv/bin/python -m pytest -q --no-cov \
   --basetemp="$PWD/.fdai/verifier-work/java-pytest" \
-  services/core-control-plane/tests/core/security/code_findings/test_java_constant_guard.py \
-  services/core-control-plane/tests/core/security/code_findings/test_verifier.py \
-  services/core-control-plane/tests/core/security/code_findings/test_managed_verifiers.py \
-  services/core-control-plane/tests/core/security/code_findings/test_verifier_evaluation.py \
-  services/core-control-plane/tests/delivery/test_code_security_scanning.py::test_verifier_evaluation_runs_both_verifiers_on_a_pinned_source
+  services_rs/core-control-plane/tests/core/security/code_findings/test_java_constant_guard.py \
+  services_rs/core-control-plane/tests/core/security/code_findings/test_verifier.py \
+  services_rs/core-control-plane/tests/core/security/code_findings/test_managed_verifiers.py \
+  services_rs/core-control-plane/tests/core/security/code_findings/test_verifier_evaluation.py \
+  services_rs/core-control-plane/tests/delivery/test_code_security_scanning.py::test_verifier_evaluation_runs_both_verifiers_on_a_pinned_source
 ```
 
 ## Related evidence

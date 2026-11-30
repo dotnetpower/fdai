@@ -1,8 +1,8 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: 019e5add4bc0882d1b3357f368a60232301b7ca7
-translation_revised: 2026-10-22
+translation_source_sha: 26b143c6470293a687700bcb14e57f04e5dc6edd
+translation_revised: 2026-11-30
 ---
 
 # 코드 보안 스캔
@@ -179,7 +179,7 @@ Go용으로 FDAI가 작성한 규칙 22개가 있습니다. 각 규칙은 다음
 
 ## 스캔 실행 이미지
 
-`services/core-control-plane/docker/code-security-scanner.Dockerfile`은 스캔 작업과 Opengrep,
+`services_rs/core-control-plane/docker/code-security-scanner.Dockerfile`은 스캔 작업과 Opengrep,
 gitleaks, OSV-Scanner, Trivy를 하나로 묶습니다. Opengrep은 버전과 SHA-256으로 고정합니다.
 Go 기반 도구는 스캐너 버전을 유지하되 인증된 상위 프로젝트 모듈을 체크섬으로 고정하고,
 다이제스트로 고정한 Go 1.27.2와 수정된 의존성으로 다시 빌드합니다. 컴파일러나 포함된 모듈

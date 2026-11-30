@@ -1,4 +1,4 @@
-<section class="panel-view" data-panel-id="workflow-builder" data-hub-root="workflow-builder" data-panel-title="자동화 편집기" data-panel-summary="5단계 순차 안전 관문 DAG 편집기 · 템플릿 선택 · YAML/드라이런 검증 · 모의 검증(Shadow) 잠금 및 검토 PR 안내" hidden>
+<section class="panel-view" data-panel-id="workflow-builder" data-hub-root="workflow-builder" data-panel-title="자동화 편집기" data-panel-summary="동적 안전 관문 DAG 편집기 · 단계 CRUD · 7대 안전장치 정적 검증 · 모의 검증(Shadow) 초안 저장 및 검토 PR 안내" hidden>
   <div class="gov-note-bar" style="margin-bottom:10px">
     <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span><strong>관찰 전용 (Shadow) 잠금</strong><span class="cell-muted">· 모든 초안은 3단계 담당자 승인과 승격 심사 통과 전까지 실제 리소스를 변경하지 않습니다</span></span>
   </div>
@@ -6,8 +6,9 @@
     <div class="graph-toolbar">
       <div class="toolbar-inline">
         <strong id="wfActiveName">draft-pg-pool-advisory.yaml</strong>
-        <span class="cs-status-inline" id="wfModeBadge"><span class="cs-dot" style="background:var(--sig-human)"></span><span>관찰 전용 잠금</span></span>
-        <span class="cs-status-inline" id="wfDryRunBadge"><span>사전 검증(Dry-Run) 미측정</span></span>
+        <span class="cs-status-inline" id="wfModeBadge"><span class="cs-dot" style="background:var(--sig-human)"></span><span>관찰 전용 (Shadow) 잠금</span></span>
+        <span class="cs-status-inline" id="wfDryRunBadge"><span>정적 검증 대기</span></span>
+        <span class="cs-badge tone-neutral" id="wfDirtyBadge" hidden>미저장 변경</span>
       </div>
       <div class="toolbar-inline">
         <select class="cs-select" id="wfTemplateSelect" aria-label="워크플로 템플릿 선택" style="height:30px;min-height:30px;font-size:12.5px">
@@ -15,87 +16,91 @@
           <option value="aks-scale">템플릿: AKS 노드 풀 예측 확장 (A2)</option>
           <option value="kv-revoke">템플릿: Key Vault 임시 예외 회수 (A3)</option>
         </select>
-        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-ut-title="정의 검토 · 읽기 전용" data-ut-body="선택한 YAML 정의와 검토 요건만 확인합니다. 서버 Dry-Run, 리소스 변경, 안전장치 통과 판정은 실행하지 않습니다.">실행 전 정의 검토 (읽기 전용)</button>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-open-chat-context>AI 편집 보조</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="wfDryRunBtn" data-ut-title="7대 안전장치 정적 검증 · 비실행" data-ut-body="Shadow 잠금·트리거·정책 가드·자가승인 금지·ActionType·anti_scope·독립 검증 7개 항목을 결정론적으로 검증합니다. 실제 리소스 변경이나 Azure Dry-Run은 실행하지 않습니다.">7대 안전장치 정적 검증</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="wfSaveDraftBtn" data-ut-title="Shadow 초안 저장" data-ut-body="편집 중인 워크플로를 관찰 전용(Shadow) 초안으로 PostgreSQL 감사 원장에 저장합니다 (실행 권한 부여 없음).">초안 저장 (Shadow)</button>
         <details class="gov-filter-popover">
           <summary>도구 ▾</summary>
           <div class="gov-filter-popover-menu">
-            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn" data-ut-title="로컬 초안 변경 · 확인 필요" data-ut-body="현재 미리보기를 새 Shadow 초안으로 바꿉니다. 운영 워크플로, 저장소 파일, 배포 상태는 변경하지 않습니다.">새 로컬 초안 만들기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfNewDraftBtn" data-ut-title="새 Shadow 초안" data-ut-body="새 관찰 전용(Shadow) 워크플로 초안을 시작합니다.">새 초안 만들기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfDeleteDraftBtn" hidden>저장된 초안 삭제</button>
             <button type="button" class="cs-btn cs-btn-sm" data-yaml-toggle>YAML 원문 보기</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfCopyYamlBtn">YAML 복사</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 PR 검토 절차를 준비합니다. 파일 저장, PR 생성, 승인, 배포는 실행하지 않습니다.">검토 PR 절차 안내</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context>AI 편집 보조</button>
           </div>
         </details>
       </div>
     </div>
     <div id="wfValidationStatus" role="status" aria-live="polite" style="padding:8px 16px;border-bottom:1px solid var(--cs-hairline-soft);background:var(--cs-bg);font-size:12.5px;color:var(--sig-live-text)" hidden></div>
     <div data-yaml-preview hidden id="wfYamlPreview" style="padding:12px 16px;border-bottom:1px solid var(--cs-hairline);background:var(--cs-bg);font-family:var(--cs-font-mono);font-size:12px;white-space:pre;overflow-x:auto">name: draft-pg-pool-advisory
-mode: shadow # 모의 검증(Shadow) 잠금: 자동화 적용 심사 통과 전 실제 변경 차단
-trigger: pg_pool_utilization >= 90% for 5m
-guard: Forseti.evaluate_policy(risk_class=A3, max_policy_escapes=0)
-approval: Var.require_human(role=sre_lead, quorum=1, no_self_approval=true, timeout=15m)
-action: Thor.execute_isolated(action_type=pg.adjust_pool_size, rollback_sec=18)
-verify: Vidar.verify_independent_metrics + Saga.seal_audit</div>
+default_mode: shadow</div>
     <div class="graph-grid">
-      <aside class="graph-tree" aria-label="노드 라이브러리">
-        <div class="tree-group-lbl">1. 트리거 (Trigger)</div>
-        <button type="button" class="tree-node-btn" data-gnode-name="1. 트리거: 메트릭 임계" data-gnode-type="Trigger Node" data-gnode-status="pg_pool >= 90% (5m)" data-gnode-lineage="Heimdall 관측 스트림 입력" data-gnode-note="결정론적 T0 조건이 충족될 때만 워크플로를 시작합니다."><span>메트릭 임계 트리거</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
-        <div class="tree-group-lbl">2. 판단 · 안전 가드</div>
-        <button type="button" class="tree-node-btn is-active" data-gnode-name="2. Forseti 위험 가드" data-gnode-type="Policy Guard Node" data-gnode-status="A3 승인 필수" data-gnode-lineage="Rego 정책 + 영향 반경 검증" data-gnode-note="고위험 A3 변경이므로 자동 실행을 차단하고 Var 승인 요청으로 분기합니다."><span>Forseti 위험 가드</span><span class="cs-dot" style="background:var(--sig-sre)"></span></button>
-        <button type="button" class="tree-node-btn" data-gnode-name="3. Var 승인 필수 (관문)" data-gnode-type="담당자 승인 관문" data-gnode-status="만료 15분 · 침묵 거부" data-gnode-lineage="운영자 명시적 승인 필수" data-gnode-note="승인자≠실행자 분리를 강제합니다. 승인 없이는 4단계로 진입할 수 없습니다."><span>Var 승인 요청</span><span class="cs-dot" style="background:var(--sig-human)"></span></button>
-        <div class="tree-group-lbl">3. 실행 · 독립 검증</div>
-        <button type="button" class="tree-node-btn" data-gnode-name="4. Thor 격리 실행" data-gnode-type="Action Node (Shadow 잠금)" data-gnode-status="자동화 적용 심사 전 잠금" data-gnode-lineage="롤백 18초 + 멱등키 바인딩" data-gnode-note="PR 검토 및 자동화 적용 심사 통과 전까지 Shadow 모드로 유지됩니다."><span>Thor 격리 실행</span><span class="cs-dot" style="background:var(--sig-auto)"></span></button>
-        <button type="button" class="tree-node-btn" data-gnode-name="5. Vidar · Saga 검증" data-gnode-type="Verification + Audit" data-gnode-status="독립 관측 · SHA-256 봉인" data-gnode-lineage="실행 후 독립 지표 확인" data-gnode-note="API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 감사 봉인합니다."><span>Vidar 검증 · Saga</span><span class="cs-dot" style="background:var(--sig-live)"></span></button>
+      <aside class="graph-tree" aria-label="단계 추가 및 워크플로 순서">
+        <div class="tree-group-lbl">단계 추가</div>
+        <div class="wf-add-palette">
+          <button type="button" class="cs-btn cs-btn-sm" data-wf-add-kind="gate">+ Forseti 가드</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-wf-add-kind="approval">+ Var 승인</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-wf-add-kind="action">+ Thor 조치</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-wf-add-kind="verify">+ Vidar 검증</button>
+        </div>
+        <div class="tree-group-lbl" style="margin-top:10px">현재 워크플로 단계</div>
+        <div id="wfStepTreeList" class="wf-step-tree-list"></div>
       </aside>
       <div class="graph-canvas-wrap">
-        <div class="graph-canvas-stage">
-          <svg class="graph-canvas-svg" style="width:100%;height:auto;max-height:320px" viewBox="0 0 840 240" role="img" aria-label="순차 안전 관문 비주얼 자동화 DAG 캔버스">
-            <defs><marker id="dag-arr" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="1.2" refY="5" orient="auto"><path d="M0 1.4 L8.6 5 L0 8.6 L1.6 5 Z" fill="var(--sig-live)"/></marker></defs>
-            <g class="svg-edge-group" data-edge-kind="traffic" data-edge-src="1. 트리거 (Heimdall)" data-edge-dst="2. Forseti 위험 가드">
-              <path d="M148 118 L170 118" fill="none" stroke="var(--sig-live)" stroke-width="1.25" stroke-opacity="0.8" marker-end="url(#dag-arr)"/>
-            </g>
-            <g class="svg-edge-group" data-edge-kind="alert" data-edge-src="2. Forseti 위험 가드" data-edge-dst="3. Var 승인 필수">
-              <path d="M320 118 L342 118" fill="none" stroke="var(--sig-live)" stroke-width="1.25" stroke-opacity="0.8" marker-end="url(#dag-arr)"/>
-            </g>
-            <g class="svg-edge-group" data-edge-kind="access" data-edge-src="3. Var 승인 필수" data-edge-dst="4. Thor 실행 (Shadow 잠금)">
-              <path d="M492 118 L514 118" fill="none" stroke="var(--sig-live)" stroke-width="1.25" stroke-opacity="0.8" marker-end="url(#dag-arr)"/>
-            </g>
-            <g class="svg-edge-group" data-edge-kind="runtime" data-edge-src="4. Thor 실행" data-edge-dst="5. Vidar·Saga 독립 검증">
-              <path d="M664 118 L686 118" fill="none" stroke="var(--sig-live)" stroke-width="1.25" stroke-opacity="0.8" marker-end="url(#dag-arr)"/>
-            </g>
-            <g class="graph-node" tabindex="0" data-wf-stage="0" data-ut-tip="1단계 트리거: 결정론적 임계 조건이 충족되면 워크플로를 시작합니다" data-gnode-name="1. 트리거: 메트릭 임계" data-gnode-type="Trigger" data-gnode-status="규칙 자동(T0)" data-gnode-lineage="Heimdall 입력 → Forseti" data-gnode-note="연결 풀 90% 5분 지속 시 발동.">
-              <title>1. 트리거: 메트릭 임계</title>
-              <rect class="node-hit-area" x="14" y="84" width="134" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="14" y="84" width="134" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="136" cy="96" r="3.2" fill="var(--sig-live)"/><text x="26" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">1. 트리거</text><text id="wfNode1Sub" x="26" y="134" font-size="12" fill="var(--cs-text-soft)">pg_pool ≥ 90%</text>
-            </g>
-            <g class="graph-node is-selected" tabindex="0" data-wf-stage="1" data-ut-tip="2단계 위험 가드: 7대 안전장치와 영향 반경을 사전 검증합니다" data-gnode-name="2. Forseti 위험 가드" data-gnode-type="Policy Guard" data-gnode-status="고위험(A3) 판정" data-gnode-lineage="7대 안전장치 대조 → Var" data-gnode-note="영향 반경과 롤백 계획을 검증하고 승인 필수 관문으로 넘깁니다.">
-              <title>2. Forseti 위험 가드</title>
-              <rect class="node-hit-area" x="178" y="84" width="142" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="178" y="84" width="142" height="68" rx="5" fill="var(--cs-card)" stroke="var(--sig-live)" stroke-width="1.5"/><circle cx="308" cy="96" r="3.2" fill="var(--sig-sre)"/><text x="190" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">2. Forseti 가드</text><text id="wfNode2Sub" x="190" y="134" font-size="12" fill="var(--sig-sre-text)">고위험(A3) 판정</text>
-            </g>
-            <g class="graph-node" tabindex="0" data-wf-stage="2" data-ut-tip="3단계 담당자 승인 관문: 운영자 명시적 승인 없이는 4단계 실행이 차단됩니다" data-gnode-name="3. Var 승인 요청 (필수 관문)" data-gnode-type="담당자 승인 관문" data-gnode-status="승인 전 실행 불가" data-gnode-lineage="명시적 승인 후 → Thor" data-gnode-note="운영자의 명시적 승인 없이는 다음 단계(Thor)로 절대 진행하지 않습니다.">
-              <title>3. Var 승인 필수</title>
-              <rect class="node-hit-area" x="350" y="84" width="142" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="350" y="84" width="142" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="480" cy="96" r="3.2" fill="var(--sig-human)"/><text x="362" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">3. Var 승인 필수</text><text id="wfNode3Sub" x="362" y="134" font-size="12" fill="var(--sig-human-text)">침묵 시 자동 거부</text>
-            </g>
-            <g class="graph-node" tabindex="0" data-wf-stage="3" data-ut-tip="4단계 격리 실행: 승격 심사 통과 전까지 관찰 전용으로 잠금 유지됩니다" data-gnode-name="4. Thor 격리 실행" data-gnode-type="Action (관찰 전용 잠금)" data-gnode-status="심사 통과 전 관찰 전용" data-gnode-lineage="승인 확인 후 → Vidar" data-gnode-note="자동화 적용 심사 통과 전까지 관찰 전용으로만 시뮬레이션됩니다.">
-              <title>4. Thor 격리 실행</title>
-              <rect class="node-hit-area" x="522" y="84" width="142" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="522" y="84" width="142" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><text x="534" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">4. Thor 실행</text><text id="wfNode4Sub" x="534" y="134" font-size="12" fill="var(--cs-text-soft)">관찰 전용 잠금</text>
-            </g>
-            <g class="graph-node" tabindex="0" data-wf-stage="4" data-ut-tip="5단계 독립 검증 및 감사 봉인: 독립 관측 지표로 결과를 확인합니다" data-gnode-name="5. Vidar · Saga 검증" data-gnode-type="Verify & Audit" data-gnode-status="독립 관측 검증" data-gnode-lineage="SHA-256 감사 봉인" data-gnode-note="실행 후 독립 지표로 회복 여부를 검증하고 원장에 기록합니다.">
-              <title>5. Vidar · Saga 독립 검증</title>
-              <rect class="node-hit-area" x="694" y="84" width="132" height="68" rx="5" fill="transparent" pointer-events="all"/><rect x="694" y="84" width="132" height="68" rx="5" fill="var(--cs-card)" stroke="var(--cs-hairline)" stroke-width="1"/><circle cx="814" cy="96" r="3.2" fill="var(--sig-live)"/><text x="706" y="112" font-size="12.5" font-weight="700" fill="var(--cs-text)">5. Vidar·Saga</text><text x="706" y="134" font-size="12" fill="var(--sig-live-text)">독립 검증·감사</text>
-            </g>
-            <text x="420" y="196" text-anchor="middle" font-size="12" fill="var(--cs-text-soft)">순차 안전 관문: 승인(3단계) 통과 없이는 실행(4단계)으로 절대 넘어가지 않습니다.</text>
-          </svg>
+        <div class="graph-canvas-stage cs-canvas-stage cs-zoom-host" data-graph-view-pane="wf-dag">
+          <div class="svg-graph-stage" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%">
+            <div class="wf-svg-scroll-inner" tabindex="0">
+              <svg id="wfDynamicSvg" class="graph-canvas-svg" viewBox="0 0 1180 236" role="img" aria-label="동적 순차 안전 관문 비주얼 자동화 DAG 캔버스" aria-describedby="wfCanvasFootDesc"><text x="590" y="122" text-anchor="middle" font-size="13" fill="var(--cs-text-soft)">워크플로 안전 관문 그래프를 준비하는 중...</text></svg>
+            </div>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--bl">
+            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="워크플로 단계 범례">
+              <span><i style="background:var(--sig-live)"></i>트리거 · 검증</span>
+              <span><i style="background:var(--sig-sre)"></i>정책 가드</span>
+              <span><i style="background:var(--sig-human)"></i>담당자 승인</span>
+              <span><i style="background:var(--sig-auto)"></i>Shadow 격리 실행</span>
+            </div>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--br">
+            <div class="cs-canvas-zoom-hud">
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="out" aria-label="워크플로 캔버스 축소">−</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="reset" aria-label="워크플로 캔버스 화면 맞춤">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" aria-label="워크플로 캔버스 확대">+</button>
+            </div>
+          </div>
         </div>
-        <div class="graph-canvas-foot"><span>모든 신규 자동화는 Shadow 잠금 상태로 PR 검토 및 자동화 적용 심사를 거쳐 활성화됩니다.</span><span>노드 클릭 → 우측 속성 편집</span></div>
+        <div class="graph-canvas-foot" id="wfCanvasFootDesc"><span>모든 신규 자동화는 Shadow 잠금 상태로 PR 검토 및 자동화 적용 심사를 거쳐 활성화됩니다.</span><span>노드 클릭 → 우측 속성 편집</span></div>
       </div>
-      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="선택 노드 속성 인스펙터">
+      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="선택 단계 편집기 및 안전장치 검증">
         <div class="insp-card">
-          <div class="insp-title">노드 속성</div>
-          <div class="insp-kv"><span>노드</span><strong data-ginsp-name>2. Forseti 위험 가드</strong></div>
-          <div class="insp-kv"><span>유형</span><strong data-ginsp-type>Policy Guard Node</strong></div>
-          <div class="insp-kv"><span>상태</span><strong data-ginsp-status>A3 승인 필수</strong></div>
-          <div class="insp-kv"><span>실행 경계</span><strong data-ginsp-lineage>Rego 정책 + 영향 반경 검증</strong></div>
+          <div class="insp-title">선택 단계 편집</div>
+          <div class="insp-kv"><span>단계</span><strong data-ginsp-name>1. 트리거</strong></div>
+          <div class="insp-kv"><span>역할</span><strong data-ginsp-type>Trigger</strong></div>
+          <div class="insp-kv"><span>상태</span><strong data-ginsp-status>Shadow 잠금</strong></div>
+          <div class="insp-kv" hidden><span>흐름</span><strong data-ginsp-lineage></strong></div>
+          <p class="insp-summary" data-ginsp-note hidden></p>
+          <div id="wfStepEditorForm" class="wf-step-form"></div>
         </div>
-        <div class="insp-card"><div class="insp-title">안전 제약 설명</div><p class="insp-summary" data-ginsp-note>고위험 A3 변경이므로 자동 실행을 차단하고 Var 승인 요청으로 분기합니다.</p></div>
+        <div class="insp-card">
+          <div class="insp-title">워크플로 메타 · 중지 조건</div>
+          <div class="wf-step-form">
+            <label class="wf-field"><span class="wf-field-lbl">워크플로 이름</span><input type="text" class="cs-input" id="wfMetaNameInput" value="draft-pg-pool-advisory"></label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="wf-field"><span class="wf-field-lbl">버전</span><input type="text" class="cs-input" id="wfMetaVersionInput" value="1.0.0"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" value="0.98"></label>
+            </div>
+            <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" value=""></label>
+            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위 (anti_scope)</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px"></textarea></label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="wf-field"><span class="wf-field-lbl">최소 Shadow (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" value="21"></label>
+              <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" value="40"></label>
+            </div>
+          </div>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">7대 안전장치 정적 검증</div>
+          <div id="wfSafeguardChecklist" class="wf-safeguard-list"></div>
+        </div>
         <div class="insp-card">
           <div class="insp-title">연관 이동 · 공유</div>
           <a class="insp-action-item" href="/governance/promotion-gates"><span>자동화 적용 심사 열기</span><span>→</span></a>

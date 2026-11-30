@@ -39,8 +39,8 @@ and an unsupported form returns the exact missing atom and reason instead of the
 ## Verified baseline
 
 The review traced one turn from `SemanticPlanningService.plan` in
-[`semantic_planning.py`](../../../services/core-control-plane/src/fdai/core/conversation/semantic_planning.py) to rendering in
-[`semantic_turn_processor.py`](../../../services/core-control-plane/src/fdai_core_service/semantic_turn_processor.py).
+[`semantic_planning.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/semantic_planning.rs) to rendering in
+[`semantic_turn_processor.py`](../../../services_rs/core-control-plane/src/migrated/fdai_core_service/semantic_turn_processor.rs).
 
 | Stage | Where reasoning happens today | Gap |
 |-------|-------------------------------|-----|
@@ -389,7 +389,7 @@ coverage-rule table in the catalog and from typed node output lineage, and keeps
   a cause.
 
 Each goal receives a runtime status from the `EpistemicStatus` vocabulary in
-[`epistemic_coverage.py`](../../../services/core-control-plane/src/fdai/core/conversation/epistemic_coverage.py). `VERIFIED_EMPTY` needs
+[`epistemic_coverage.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/epistemic_coverage.rs). `VERIFIED_EMPTY` needs
 closed-population proof: complete source, no truncation, and complete relationship coverage for the compiled LinkTypes. Any other empty result is
 `UNKNOWN_INCOMPLETE` and says that no match exists in the verified scope. Missing workload mappings are unavailable, not empty. One failed goal does
 not hide verified sibling goals, and the answer lists every unknown atom. Link evidence uses a reviewed projection allowlist of `verified`,

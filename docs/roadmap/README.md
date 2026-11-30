@@ -72,7 +72,7 @@ cap, narrow its owner set or split a multi-responsibility owner instead of addin
 | 7 | [deployment.md](deployment/deployment.md) | IaC, CI/CD, environments, release / rollback |
 | 7a | [architecture-review-board.md](architecture/architecture-review-board.md) | canonical ARB index: decision boundary plus focused ontology-agent, evidence-authority, and delivery-plan documents |
 | 7b | [data-governance.md](architecture/data-governance.md) | data inventory, classification, lifecycle, privacy assessment, model-provider and compliance evidence |
-| 7c | [Architecture Decision Records](architecture/decisions/README.md) | ADR register and accepted Azure day-zero platform baseline |
+| 7c | [Architecture Decision Records](architecture/decisions/README.md) | ADR register, accepted Azure day-zero baseline, and Pure-Rust runtime cutover ([ADR-0005](architecture/decisions/0005-pure-rust-runtime-cutover.md)) |
 | 7d | [mscp-operational-profile.md](architecture/mscp-operational-profile.md) | selective MSCP-derived effect, cycle, and runtime-integrity policies without a full conformance claim |
 | 7e | [service-graduation-and-ownership.md](architecture/service-graduation-and-ownership.md) | measured service-split gates, single-writer data ownership, contracts, identities, rollback, and boundary docstrings |
 | 7f | [service-decomposition-execution-plan.md](architecture/service-decomposition-execution-plan.md) | five-service target, dependency-ordered work packages, parallel lanes, progress, blockers, and evidence receipts |

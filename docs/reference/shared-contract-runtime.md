@@ -77,7 +77,7 @@ Content-addressed live evidence also binds the exact service and observation kin
 `observed=true`; recomputing a digest cannot convert an unobserved claim into a live receipt.
 
 The package test tree validates SDK behavior. Cross-service N/N-1 and topology checks remain under
-[root integration tests](../../tests/integration/). Deployable service images share pinned Alpine
+[root integration tests](../../_archive/python/tests/integration). Deployable service images share pinned Alpine
 Python, OpenSSL, SQLite, and util-linux runtime packages; the image contract and Trivy gate keep all
 seven Dockerfiles on exact available versions without known blocked vulnerabilities. The document
 worker adds only its owned Tesseract language data and OCR dependencies.
@@ -87,4 +87,4 @@ worker adds only its owned Tesseract language data and OCR dependencies.
 | To learn about | Read |
 |----------------|------|
 | Repository ownership | [Code Map](../roadmap/architecture/code-map.md) |
-| Shared package source | [Service contracts](../../packages/service-contracts/src/fdai_service_contracts/) |
+| Shared package source | [Service contracts](../../crates/contracts/fdai-contracts/src/) |

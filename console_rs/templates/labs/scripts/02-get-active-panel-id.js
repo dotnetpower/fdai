@@ -705,7 +705,7 @@
           sub: "기준선 복제본(#4812) 위에서 정책·PR 변경의 적용 전후 차이와 영향 리소스를 사전 점검합니다.",
           label: "일치율",
           value: "97.2% · 무부작용",
-          utTitle: "사전 검증 시뮬레이션 · 적용 전후 비교",
+          utTitle: "변경 영향 시뮬레이션 · 적용 전후 비교",
           utVal: "일치율 97.2%",
           utBody: "기준선 복제본(#4812) 위에서 정책·PR 변경의 적용 전후 차이와 영향 리소스를 사전 검증합니다.",
           utTone: "human"
@@ -746,7 +746,7 @@
       },
       runs: [
         { run_id: "lab-run-1126-01", display_title: "AKS 주문 서비스 3단계 장애 모의훈련", module_id: "aks-commerce", module_label: "AKS 데모 환경", sandbox_scope: "lab-sandbox", summary: "메모리 초과(OOM) 3단계 훈련 · 자동 복구 19초", side_effects: 0, status_tone: "live", status_label: "통과" },
-        { run_id: "lab-run-1126-02", display_title: "AKS 네트워크 정책 완화안 사전 검증", module_id: "assurance-twin", module_label: "사전 검증 시뮬레이션", sandbox_scope: "lab-sandbox", summary: "owner/infra#412 · 신규 탐지 2건 사전 경고 (그림자 검증)", side_effects: 0, status_tone: "sre", status_label: "검토 필요" },
+        { run_id: "lab-run-1126-02", display_title: "AKS 네트워크 정책 완화안 사전 검증", module_id: "assurance-twin", module_label: "변경 영향 시뮬레이션", sandbox_scope: "lab-sandbox", summary: "owner/infra#412 · 신규 탐지 2건 사전 경고 (그림자 검증)", side_effects: 0, status_tone: "sre", status_label: "검토 필요" },
         { run_id: "lab-run-1126-03", display_title: "14일 주기 예측 모델 정확도 집계", module_id: "forecast-learning", module_label: "예측 모델 학습", sandbox_scope: "lab-sandbox", summary: "14일 주기 검증 · 평균 오차 0.031 · 완료율 94.2%", side_effects: 0, status_tone: "live", status_label: "양호" },
         { run_id: "lab-run-1125-01", display_title: "관계 그래프 베타 참조 비교 (미수집)", module_id: "context-selection-comparisons", module_label: "참조 정보 비교", sandbox_scope: "lab-sandbox", summary: "평가 실행 시간 초과: 0으로 추정하지 않음", side_effects: 0, status_tone: "neutral", status_label: "미수집" }
       ]

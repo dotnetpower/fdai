@@ -34,7 +34,7 @@ Use when you are asked to:
 Do NOT use for:
 
 - Feature work with a design change (that is a docs-first PR).
-- Any change under `services/core-control-plane/src/fdai/agents/**` without also loading the
+- Any change under `services_rs/core-control-plane/src/**` without also loading the
   Agent Pantheon safe-edit prompt.
 
 ## Priority Modules (safety core)
@@ -43,13 +43,13 @@ Pick one that has NOT been hardened in this session. See
 [docs/roadmap/architecture/code-map.md](../../../docs/roadmap/architecture/code-map.md)
 for the full 45-subsystem index.
 
-- `services/core-control-plane/src/fdai/core/risk_gate/`
-- `services/core-control-plane/src/fdai/core/tiers/{t0_deterministic,t1_lightweight,t2_reasoning}/`
-- `services/core-control-plane/src/fdai/core/quality_gate/`
-- `services/core-control-plane/src/fdai/core/executor/`
-- `services/core-control-plane/src/fdai/core/event_ingest/` (idempotency + dedup)
-- `services/core-control-plane/src/fdai/core/trust_router/`
-- `services/core-control-plane/src/fdai/agents/{forseti,var,thor,vidar,saga}.py`
+- `crates/core/fdai-domain-core/src/risk_gate/`
+- `crates/core/fdai-domain-core/src/tiers/{t0_deterministic,t1_lightweight,t2_reasoning}/`
+- `crates/core/fdai-domain-core/src/quality_gate/`
+- `crates/core/fdai-domain-core/src/executor/`
+- `crates/core/fdai-domain-core/src/event_ingest/` (idempotency + dedup)
+- `crates/core/fdai-domain-core/src/trust_router/`
+- `services_rs/core-control-plane/src/{forseti,var,thor,vidar,saga}.py`
 
 ## The Loop
 
@@ -180,7 +180,7 @@ loop otherwise); three are sync.
 | ConfigProvider | sync | startup-only load |
 
 Do not flip either category. `pytest-asyncio` is configured with
-`asyncio_mode = "auto"` in [`pyproject.toml`](../../../pyproject.toml)
+`asyncio_mode = "auto"` in [`pyproject.toml`](../../../Cargo.toml)
 so no per-test marker is required.
 
 ## Traps to Avoid
@@ -206,5 +206,5 @@ so no per-test marker is required.
   [.github/prompts/harden-coverage.prompt.md](../../prompts/harden-coverage.prompt.md).
 - Rule contract:
   [.github/instructions/coding-conventions.instructions.md](../../instructions/coding-conventions.instructions.md).
-- Agent-code rules (auto-loaded for `services/core-control-plane/src/fdai/agents/**`):
+- Agent-code rules (auto-loaded for `services_rs/core-control-plane/src/**`):
   [.github/instructions/agent-pantheon.instructions.md](../../instructions/agent-pantheon.instructions.md).

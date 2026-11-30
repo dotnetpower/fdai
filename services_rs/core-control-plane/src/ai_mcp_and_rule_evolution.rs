@@ -398,6 +398,107 @@ pub fn synthesize_unknown_vuln_rule_candidate(
     }
 }
 
+/// HOT-governed rule candidate synthesis (`Norns` -> `Mimir` -> `Var` HIL):
+/// 1. Blocks duplicate re-proposals matching the `NegativeConformanceLedger`.
+/// 2. Settles external replay metrics via Two-Phase Pre-Registration (`self_reward == 0.0`)
+///    and rejects Shadow promotion on `hot_misrep_veto` or degraded Brier error (`> 0.25`).
+/// 3. Automatically records rejected patterns into the `NegativeConformanceLedger`.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn synthesize_unknown_vuln_rule_candidate_with_hot(
+    episode_id: &str,
+    observed_layers: &[&str],
+    invariant_id: &str,
+    replay_true_positives: usize,
+    replay_false_positives: usize,
+    replay_total_benign: usize,
+    ticket_id: u64,
+    pre_registered_conf: f64,
+    now_unix_ms: u64,
+    calibration: &mut fdai_domain_core::higher_order_monitor::HotDomainCalibrationState,
+    negative_ledger: &mut fdai_domain_core::higher_order_monitor::NegativeConformanceLedger,
+) -> (
+    UnknownVulnRuleCandidate,
+    Option<fdai_domain_core::higher_order_monitor::HotPostSettlementContract>,
+) {
+    use fdai_domain_core::higher_order_monitor::ExternalSettlementMeasurement;
+
+    let mut candidate = synthesize_unknown_vuln_rule_candidate(
+        episode_id,
+        observed_layers,
+        invariant_id,
+        replay_true_positives,
+        replay_false_positives,
+        replay_total_benign,
+    );
+
+    if negative_ledger.is_blocked(&candidate.structural_pattern, invariant_id) {
+        candidate.eligible_for_shadow_promotion = false;
+        candidate.reason_ko = String::from(
+            "Negative Conformance 원장에 이미 기각 이력이 등록된 패턴이므로 중복 Shadow 승격을 영구 차단했습니다.",
+        );
+        return (candidate, None);
+    }
+
+    let fp_rate = f64::from(candidate.backtest_false_positive_bps) / 10_000.0;
+    let precision_rate = f64::from(candidate.backtest_precision_bps) / 10_000.0;
+    let before_loss = 1.0_f64;
+    let after_loss = ((1.0 - precision_rate) + fp_rate * 2.0).clamp(0.0, 2.0);
+
+    let meas = ExternalSettlementMeasurement {
+        before_loss,
+        after_loss,
+        external_holdout_evaluated: replay_total_benign >= 20,
+        canary_vetoed: !candidate.eligible_for_shadow_promotion,
+        collateral_regression: candidate.backtest_false_positive_bps >= 100,
+        proposed_commit: candidate.eligible_for_shadow_promotion,
+        claimed_self_reward: 0.0,
+        evidence_tag: format!("rule:{episode_id}:{invariant_id}"),
+        track_key: invariant_id.trim().to_string(),
+    };
+    let settlement =
+        calibration.settle_post_step(ticket_id, pre_registered_conf, &meas, now_unix_ms);
+
+    let base_eligible = candidate.eligible_for_shadow_promotion;
+    let quality_failed =
+        !base_eligible || settlement.hot_brier_error > 0.25 || settlement.hot_zombie_habit_veto;
+
+    if settlement.hot_misrep_veto
+        || settlement.hot_zombie_habit_veto
+        || settlement.hot_brier_error > 0.25
+        || !settlement.pre_registration_verified
+    {
+        candidate.eligible_for_shadow_promotion = false;
+        candidate.reason_ko = format!(
+            "HOT 승격 게이트 차단({}): Brier {:.4}, 드리프트 {:.4} — Shadow 승격을 보류합니다.",
+            settlement.verdict_summary,
+            settlement.hot_brier_error,
+            settlement.hot_calibration_drift
+        );
+        // Only genuine replay/quality failures enter NegativeConformanceLedger; procedural
+        // unregistered-ticket rejections must never poison the permanent blocklist (DoS guard).
+        if settlement.pre_registration_verified && quality_failed {
+            negative_ledger.record_rejection(
+                &candidate.structural_pattern,
+                invariant_id,
+                &settlement.verdict_summary,
+                candidate.backtest_false_positive_bps,
+                now_unix_ms,
+            );
+        }
+    } else if !base_eligible && settlement.pre_registration_verified {
+        negative_ledger.record_rejection(
+            &candidate.structural_pattern,
+            invariant_id,
+            "backtest_threshold_not_met",
+            candidate.backtest_false_positive_bps,
+            now_unix_ms,
+        );
+    }
+
+    (candidate, Some(settlement))
+}
+
 /// Governance workbench candidate record (`origin = "candidate"`) for the
 /// `Norns` -> `Mimir` -> `Var` Shadow -> Enforce promotion closed-loop.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -550,5 +651,119 @@ mod tests {
             100,
         );
         assert!(!fail_fp.eligible_for_shadow_promotion);
+    }
+
+    #[test]
+    fn rule_candidate_hot_gate_blocks_duplicate_and_unregistered_promotions() {
+        use fdai_domain_core::higher_order_monitor::{
+            HotDomainCalibrationState, HotPreRegistrationTicketContract, NegativeConformanceLedger,
+        };
+
+        let mut cal = HotDomainCalibrationState::new("rule-evolution");
+        let mut neg = NegativeConformanceLedger::default();
+
+        // Without pre-registration ticket, shadow promotion is vetoed WITHOUT poisoning the
+        // permanent NegativeConformanceLedger (prevents unregistered-ticket DoS).
+        let (unreg, settle_unreg) = synthesize_unknown_vuln_rule_candidate_with_hot(
+            "ep-unreg",
+            &["keyvault", "entra"],
+            "INV-07",
+            12,
+            0,
+            200,
+            777,
+            0.90,
+            1_000_000,
+            &mut cal,
+            &mut neg,
+        );
+        assert!(!unreg.eligible_for_shadow_promotion);
+        assert!(settle_unreg.expect("settlement").hot_misrep_veto);
+        assert!(!neg.is_blocked(&unreg.structural_pattern, "INV-07"));
+
+        // Genuine quality failure (high false-positive rate) with valid pre-registration IS recorded.
+        assert!(cal.register_pre_step_ticket(
+            HotPreRegistrationTicketContract {
+                ticket_id: 778,
+                domain_slug: String::from("rule-evolution"),
+                target_scope: String::from("INV-07"),
+                action_type_id: String::from("shadow_rule"),
+                pre_registered_s1_conf: 0.90,
+                predicted_rel_gain: 0.40,
+                scenario_digest: String::from("d778"),
+                registered_unix_ms: 1_010_000,
+                ttl_ms: 600_000,
+                execution_authority: false,
+            },
+            1_010_000,
+        ));
+        let (bad_fp, settle_bad_fp) = synthesize_unknown_vuln_rule_candidate_with_hot(
+            "ep-bad-fp",
+            &["entra", "keyvault"],
+            "INV-07",
+            10,
+            15,
+            100,
+            778,
+            0.90,
+            1_011_000,
+            &mut cal,
+            &mut neg,
+        );
+        assert!(!bad_fp.eligible_for_shadow_promotion);
+        assert!(settle_bad_fp.is_some());
+        assert!(neg.is_blocked(&bad_fp.structural_pattern, "INV-07"));
+
+        // Re-submitting the failed pattern is now permanently blocked by NegativeConformanceLedger.
+        let (dup, settle_dup) = synthesize_unknown_vuln_rule_candidate_with_hot(
+            "ep-dup",
+            &["entra", "keyvault"],
+            "INV-07",
+            12,
+            0,
+            200,
+            780,
+            0.90,
+            1_012_000,
+            &mut cal,
+            &mut neg,
+        );
+        assert!(!dup.eligible_for_shadow_promotion);
+        assert!(settle_dup.is_none());
+
+        // Fresh pattern with valid pre-registration passes cleanly.
+        assert!(cal.register_pre_step_ticket(
+            HotPreRegistrationTicketContract {
+                ticket_id: 779,
+                domain_slug: String::from("rule-evolution"),
+                target_scope: String::from("INV-09"),
+                action_type_id: String::from("shadow_rule"),
+                pre_registered_s1_conf: 0.88,
+                predicted_rel_gain: 0.50,
+                scenario_digest: String::from("d779"),
+                registered_unix_ms: 1_020_000,
+                ttl_ms: 600_000,
+                execution_authority: false,
+            },
+            1_020_000,
+        ));
+        let (pass, settle_pass) = synthesize_unknown_vuln_rule_candidate_with_hot(
+            "ep-pass",
+            &["network", "aks"],
+            "INV-09",
+            15,
+            0,
+            250,
+            779,
+            0.88,
+            1_021_000,
+            &mut cal,
+            &mut neg,
+        );
+        assert!(pass.eligible_for_shadow_promotion);
+        let sp = settle_pass.expect("settlement");
+        assert!(sp.pre_registration_verified);
+        assert!(!sp.hot_misrep_veto);
+        assert_eq!(sp.self_reward, 0.0);
     }
 }

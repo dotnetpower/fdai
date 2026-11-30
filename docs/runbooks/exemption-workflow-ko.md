@@ -1,7 +1,7 @@
 ---
 translation_of: exemption-workflow.md
-translation_source_sha: 1c08057d3ea8ca37263abb8cce0317bfc0bdb9ff
-translation_revised: 2026-10-22
+translation_source_sha: 1ad19fe08dc48b914d74aabe0760e530ca0cc8c6
+translation_revised: 2026-11-30
 title: 예외 워크플로
 owner: aw-owners (Owner-tier)
 sla: "PR 생성 후 1영업일 이내 승인 결정"
@@ -11,7 +11,7 @@ sla: "PR 생성 후 1영업일 이내 승인 결정"
 
 특정 범위에 배정된 규칙의 적용을 한시적으로 유예할 때 이 절차를 사용합니다.
 예외에는 **유효 기간, 감사 기록, 책임 담당자의 승인**이 필요합니다.
-[`rule-catalog/schema/exemption.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json)
+[`rule-catalog/schema/exemption.json`](../../services_rs/core-control-plane/src/)
 스키마와 `rule-catalog/exemptions/`를 변경하는 모든 PR에서 실행되는 CI 검증기가 이 절차를 뒷받침합니다.
 
 ## 언제 예외를 쓰나
@@ -40,7 +40,7 @@ sla: "PR 생성 후 1영업일 이내 승인 결정"
 ## 절차
 
 1. **`Exemption Request` 템플릿으로 PR을 생성합니다.**
-2. [스키마](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json)에 따라
+2. [스키마](../../services_rs/core-control-plane/src/)에 따라
    `rule-catalog/exemptions/<id>.json`에 **아티팩트를 작성합니다.**
 3. **CI가 다음을 검사합니다.**
    - 스키마 검증(`exemption-check` 작업).
@@ -86,7 +86,7 @@ Owner는 활성 예외를 다음과 같이 취소할 수 있습니다.
 | 아티팩트 | 경로 |
 |----------|------|
 | 설계: 사람의 재정의 | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
-| 예외 스키마 | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json) |
+| 예외 스키마 | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
 | CI 검사 (`exemption-check` 작업) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| 만료 CLI | [../../scripts/governance/exemption-expire.py](../../scripts/governance/exemption-expire.py) |
+| 만료 CLI | [../../scripts/governance/exemption-expire.py](../../_archive/python/scripts/governance/exemption-expire.py) |
 | PR 템플릿 | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |

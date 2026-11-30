@@ -623,9 +623,19 @@
       }
     }
     .panel-view[data-panel-id="rules"],
-    .panel-view[data-panel-id="documents"],
-    .panel-view[data-panel-id="blast-radius"] {
+    .panel-view[data-panel-id="documents"] {
       overflow-y: auto !important;
+    }
+    .panel-view[data-panel-id="blast-radius"] {
+      overflow: visible !important;
+    }
+    @media (min-width: 1200px) and (min-height: 620px) {
+      .panel-view[data-panel-id="blast-radius"] {
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        overscroll-behavior: contain;
+        padding-bottom: 24px;
+      }
     }
     .panel-view[data-panel-id="ontology"] {
       overflow: hidden !important;
@@ -776,11 +786,22 @@
       padding: 3px 10px !important;
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-canvas-frame > .svg-graph-scroll {
+      position: relative !important;
       flex: 1 1 auto !important;
       min-height: 0 !important;
-      overflow: auto !important;
-      padding: 12px 16px 52px !important;
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      padding: 0 !important;
       background: transparent !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-inst-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: auto;
+      padding: 12px 16px 60px;
+      box-sizing: border-box;
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-studio-pane > .inst-timeline {
       display: none !important;
@@ -844,10 +865,19 @@
       min-height: 0 !important;
       height: 100% !important;
       width: 100% !important;
-      overflow: auto !important;
+      overflow: hidden !important;
       position: relative !important;
-      display: block !important;
-      padding: 10px 14px 52px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      padding: 0 !important;
+      box-sizing: border-box;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-kg-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: auto;
+      padding: 10px 14px 60px;
       box-sizing: border-box;
     }
     .panel-view[data-panel-id="ontology"] .onto-kg-viewport .onto-kg-footer-legend {
@@ -912,9 +942,13 @@
       padding: 3px 10px;
     }
     .panel-view[data-panel-id="ontology"] .lin-webgl-legend {
-      right: 148px !important;
+      position: static !important;
+      left: auto !important;
+      right: auto !important;
+      bottom: auto !important;
+      pointer-events: auto !important;
     }
-    /* Schema 1-Hop: full-width studio canvas (eliminates narrow 836px box) */
+    /* Schema 1-Hop: full-width studio canvas (non-scrolling outer host + inner scroll) */
     .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"]:not([hidden]) {
       display: flex !important;
       flex-direction: column !important;
@@ -922,9 +956,9 @@
       min-height: 0 !important;
       height: 100% !important;
       width: 100% !important;
+      position: relative !important;
       padding: 0 !important;
-      overflow-y: auto !important;
-      overflow-x: hidden !important;
+      overflow: hidden !important;
       background-color: var(--cs-bg);
       background-image: radial-gradient(
         circle,
@@ -933,19 +967,58 @@
       );
       background-size: 20px 20px;
     }
-    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] > svg.graph-canvas-svg {
-      width: 100% !important;
-      max-width: 1320px !important;
-      margin: 12px auto 24px !important;
-      padding: 0 14px;
+    .panel-view[data-panel-id="ontology"] .onto-schema-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: auto;
+      padding: 12px 14px 60px;
       box-sizing: border-box;
     }
-    /* Semantic Map: locked inside studio height */
+    .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] svg.graph-canvas-svg {
+      width: 100% !important;
+      max-width: 1320px !important;
+      margin: 0 auto !important;
+      display: block;
+      box-sizing: border-box;
+    }
+    /* Semantic Map: non-scrolling outer host + inner scroll so zoom overlay & HUDs pin identically */
     .panel-view[data-panel-id="ontology"] [data-graph-view-pane="semantic"]:not([hidden]) {
+      display: flex !important;
+      flex-direction: column !important;
       flex: 1 1 auto !important;
       min-height: 0 !important;
       height: 100% !important;
-      overflow-y: auto !important;
+      position: relative !important;
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-semantic-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: auto;
+      padding: 14px 16px 60px;
+      box-sizing: border-box;
+    }
+    /* Unified HUD & Full-Canvas Zoom Hint positioning across ALL 5 Ontology tabs */
+    .panel-view[data-panel-id="ontology"] .cs-canvas-hud--bl {
+      left: 12px !important;
+      bottom: 12px !important;
+      z-index: 20 !important;
+      max-width: calc(100% - 168px) !important;
+    }
+    .panel-view[data-panel-id="ontology"] .cs-canvas-hud--br {
+      right: 12px !important;
+      bottom: 12px !important;
+      z-index: 20 !important;
+    }
+    .panel-view[data-panel-id="ontology"] .cs-zoom-hint-layer {
+      position: absolute !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      z-index: 32 !important;
     }
     .panel-view[data-panel-id="ontology"] > .adv-inline-disclosure {
       display: none !important;
@@ -960,9 +1033,12 @@
     }
     .panel-view[data-panel-id="rules"] .gov-rules-wb > *:not([data-float-inspector="panel"]),
     .panel-view[data-panel-id="documents"] .gov-doc-3pane > *:not([data-float-inspector="panel"]),
-    .panel-view[data-panel-id="blast-radius"] .graph-tree {
+    .panel-view[data-panel-id="blast-radius"] .graph-tree,
+    .panel-view[data-panel-id="blast-radius"] .wb-col-inspector,
+    .panel-view[data-panel-id="blast-radius"] .graph-canvas-wrap {
       max-height: none !important;
       overflow: visible !important;
+      padding-bottom: 12px;
     }
     .panel-view[data-panel-id="ontology"] .graph-grid,
     .panel-view[data-panel-id="architecture"] .graph-grid,
@@ -1003,9 +1079,10 @@
       z-index: 1;
       flex: 1 1 auto;
       min-height: 280px;
-      overflow: auto !important;
-      display: block !important;
-      padding: 16px 16px 20px;
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column;
+      padding: 0 !important;
       box-sizing: border-box;
       isolation: isolate;
     }
@@ -1032,6 +1109,8 @@
       box-sizing: border-box;
     }
     .panel-view[data-panel-id="ontology"] .svg-graph-scroll > svg.graph-canvas-svg,
+    .panel-view[data-panel-id="ontology"] .onto-inst-scroll-inner > svg.graph-canvas-svg,
+    .panel-view[data-panel-id="ontology"] .onto-schema-scroll-inner > svg.graph-canvas-svg,
     .panel-view[data-panel-id="architecture"] .svg-graph-scroll > svg.graph-canvas-svg,
     .panel-view[data-panel-id="architecture"] .arch-svg-scroll-inner > svg.graph-canvas-svg {
       display: block;
@@ -1042,8 +1121,7 @@
       margin: 0;
     }
     .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] {
-      overflow-y: auto !important;
-      overflow-x: hidden;
+      overflow: hidden !important;
     }
     .panel-view[data-panel-id="ontology"] [data-graph-view-pane="schema"] > svg.graph-canvas-svg {
       flex: 0 0 auto;
@@ -1055,9 +1133,8 @@
       max-height: none !important;
     }
     .panel-view[data-panel-id="ontology"] .onto-kg-viewport {
-      overflow-y: auto !important;
-      overflow-x: hidden;
-      align-items: flex-start;
+      overflow: hidden !important;
+      align-items: stretch;
     }
     .panel-view[data-panel-id="ontology"] #fdaiOntologyKgLiveSvg {
       flex: 0 0 auto;
@@ -1173,28 +1250,35 @@
     .gov-form-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--cs-text-soft); }
     .gov-form-field .cs-select,
     .gov-form-field .cs-input { width: 100%; }
-    .panel-view[data-panel-id="blast-radius"] {
-      overflow-y: auto !important;
-    }
     .panel-view[data-panel-id="blast-radius"] > .graph-wb {
       flex: 0 0 auto;
-      min-height: 430px;
+      min-height: 400px;
+      border-bottom: 1px solid var(--cs-hairline) !important;
+    }
+    .panel-view[data-panel-id="blast-radius"] .graph-canvas-stage {
+      position: relative;
+      align-items: center !important;
+      justify-content: center !important;
+      padding: 12px 16px 42px;
+      min-height: 360px;
+      overflow: hidden !important;
     }
     .gov-blast-list {
-      margin-top: 12px;
+      margin: 16px 16px 24px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
-      padding: 14px;
+      padding: 14px 16px;
       display: grid;
       gap: 10px;
       flex-shrink: 0;
-      max-height: none;
-      overflow: visible;
+      max-height: none !important;
+      overflow: visible !important;
     }
     .gov-blast-list .table-wrap {
-      max-height: 440px;
-      overflow: auto;
+      max-height: none !important;
+      overflow-y: visible !important;
+      overflow-x: auto;
     }
     .gov-fw-banner {
       display: flex;
@@ -2268,10 +2352,160 @@
       display: none;
     }
     body[data-domain="governance"] .panel-view[data-panel-id="ontology"] #govOntologyIntegrityBadge {
-      max-width: 240px;
+      max-width: 460px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    body[data-domain="governance"] .panel-view[data-panel-id="ontology"] #ontoInstHubSelect {
+      height: 30px;
+      min-height: 30px;
+      max-width: 460px;
+      font-size: 12px;
+      border-radius: var(--cs-radius-sm);
+    }
+    .panel-view[data-panel-id="ontology"] .graph-tree .tree-node-btn {
+      align-items: flex-start;
+      height: auto;
+      white-space: normal;
+      text-align: left;
+    }
+    .panel-view[data-panel-id="ontology"] .graph-tree .tree-node-btn > span:first-child {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn {
+      padding: 5px 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--cs-radius-sm);
+      cursor: pointer;
+      white-space: nowrap;
+      text-align: center;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn:hover {
+      background: var(--cs-hover-tint);
+      color: var(--cs-text);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-tab-btn.is-active {
+      background: var(--cs-shade);
+      border-color: var(--cs-edge);
+      color: var(--cs-text);
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-row:last-child {
+      border-bottom: 0;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-action-card {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="ontology"] .onto-insp-action-card:last-child {
+      border-bottom: 0;
+    }
+    /* Workflow Builder Interactive Studio (Control Plane v3) */
+    .panel-view[data-panel-id="workflow-builder"] .graph-canvas-stage {
+      position: relative !important;
+      overflow: hidden !important;
+      display: flex !important;
+      flex-direction: column !important;
+      min-height: 320px;
+      padding: 0 !important;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-svg-scroll-inner {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      overflow: auto;
+      padding: 16px 16px 60px;
+      box-sizing: border-box;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .cs-canvas-hud--bl {
+      left: 12px !important;
+      bottom: 12px !important;
+      z-index: 20 !important;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .cs-canvas-hud--br {
+      right: 12px !important;
+      bottom: 12px !important;
+      z-index: 20 !important;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-add-palette {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-step-tree-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-step-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-field-lbl {
+      color: var(--cs-text-soft);
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12px;
+    }
+    .panel-view[data-panel-id="workflow-builder"] .wf-safeguard-row:last-child {
+      border-bottom: 0;
     }
     body[data-domain="governance"] .panel-view[data-panel-id="architecture"] #archScopeSelect {
       max-width: 220px;
@@ -2324,7 +2558,94 @@
       align-items: flex-start;
     }
 
-    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) — Control Plane v3 Polish */
+    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) — Control Plane v3 Hero Dock */
+    body[data-domain="governance"] .gov-top-shield-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--cs-radius-sm);
+      border: 1px solid var(--cs-edge);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      font-size: 12.5px;
+      font-weight: 550;
+      white-space: nowrap;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    body[data-domain="governance"] .gov-top-shield-pill:hover,
+    body[data-domain="governance"] .gov-top-shield-pill.is-active {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-hairline);
+    }
+    body[data-domain="governance"] .gov-shield-hero-dock {
+      margin-top: 0 !important;
+      margin-bottom: 14px !important;
+    }
+    body[data-domain="governance"] .gov-shield-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+    }
+    body[data-domain="governance"] .gov-shield-kpi {
+      display: grid;
+      gap: 4px;
+      padding: 10px 12px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      min-width: 0;
+    }
+    body[data-domain="governance"] .gov-shield-kpi-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-weight: 550;
+    }
+    body[data-domain="governance"] .gov-shield-kpi-val {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--cs-text);
+      line-height: 1.25;
+    }
+    body[data-domain="governance"] .gov-shield-kpi-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.35;
+    }
+    body[data-domain="governance"] .gov-shield-family-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 2px;
+    }
+    body[data-domain="governance"] .gov-blast-shield-dock {
+      margin: 14px 16px 0;
+      padding: 10px 14px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius);
+      background: var(--cs-card);
+    }
+    body[data-domain="governance"] .gov-blast-shield-dock > summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    body[data-domain="governance"] .gov-blast-shield-dock .fdai-shield-card {
+      margin-top: 4px !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      padding: 8px 2px 2px !important;
+    }
     body[data-domain="governance"] .panel-view .fdai-shield-card {
       margin-top: 14px;
       padding: 14px 16px;
