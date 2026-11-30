@@ -287,6 +287,8 @@ impl KeylessAzureAdapter {
             AzureAuthMode::FdaiExecutionIdentity => {
                 if let Some(wl) = try_workload_identity_token(resource).await? {
                     (wl, String::from("aks-workload-identity"))
+                } else if let Some(aca) = try_aca_identity_endpoint_token(resource).await? {
+                    (aca, String::from("azure-aca-managed-identity"))
                 } else {
                     let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
                         format!(
@@ -302,6 +304,8 @@ impl KeylessAzureAdapter {
             AzureAuthMode::Auto => {
                 if let Some(wl) = try_workload_identity_token(resource).await? {
                     (wl, String::from("aks-workload-identity"))
+                } else if let Some(aca) = try_aca_identity_endpoint_token(resource).await? {
+                    (aca, String::from("azure-aca-managed-identity"))
                 } else {
                     let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
                         format!(
@@ -739,6 +743,75 @@ async fn try_workload_identity_token(resource: &str) -> Result<Option<CachedToke
     let expires_in = json.get("expires_in").and_then(serde_json::Value::as_u64).unwrap_or(1800);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Ok(Some(CachedToken { access_token, expires_at_epoch: now + expires_in }))
+}
+
+/// Azure Container Apps / Azure App Service Managed Identity (`IDENTITY_ENDPOINT` + `IDENTITY_HEADER`).
+async fn try_aca_identity_endpoint_token(resource: &str) -> Result<Option<CachedToken>, String> {
+    let Ok(endpoint) = std::env::var("IDENTITY_ENDPOINT") else {
+        return Ok(None);
+    };
+    let Ok(identity_header) = std::env::var("IDENTITY_HEADER") else {
+        return Ok(None);
+    };
+    let ep = endpoint.trim();
+    let hdr = identity_header.trim();
+    if ep.is_empty() || hdr.is_empty() {
+        return Ok(None);
+    }
+    let client_id = std::env::var("AZURE_CLIENT_ID")
+        .or_else(|_| std::env::var("FDAI_AZURE_CLIENT_ID"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let sep = if ep.contains('?') { '&' } else { '?' };
+    let mut url = format!(
+        "{ep}{sep}api-version=2019-08-01&resource={}",
+        form_encode(resource)
+    );
+    if let Some(cid) = client_id {
+        url.push_str("&client_id=");
+        url.push_str(&form_encode(&cid));
+    }
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header("X-IDENTITY-HEADER", hdr)
+        .header("Metadata", "true")
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| e.to_string())?;
+    let resp = tokio::time::timeout(Duration::from_secs(5), client.request(req))
+        .await
+        .map_err(|_| String::from("ACA IDENTITY_ENDPOINT timeout"))?
+        .map_err(|e| format!("ACA IDENTITY_ENDPOINT request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("ACA IDENTITY_ENDPOINT status {}", resp.status().as_u16()));
+    }
+    let bytes = Limited::new(resp.into_body(), MAX_TOKEN_RESPONSE_BYTES)
+        .collect()
+        .await
+        .map_err(|_| String::from("ACA IDENTITY_ENDPOINT response exceeded 64 KiB cap"))?
+        .to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let token = json
+        .get("access_token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| String::from("ACA IDENTITY_ENDPOINT missing access_token"))?
+        .to_string();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let expires_at_epoch = json
+        .get("expires_on")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64()))
+        .unwrap_or(now + 1800);
+    Ok(Some(CachedToken { access_token: token, expires_at_epoch }))
 }
 
 async fn fetch_imds_token(url: &str) -> Result<CachedToken, String> {

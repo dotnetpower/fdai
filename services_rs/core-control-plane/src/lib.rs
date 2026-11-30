@@ -2,6 +2,7 @@ pub mod aks_outbound_connector;
 pub mod ai_mcp_and_rule_evolution;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
+pub mod catalog_materializer;
 pub mod ontology_catalog_sync;
 pub mod pantheon_control_loop;
 pub mod pantheon_deliberation;

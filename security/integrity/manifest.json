@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4538,
+  "file_count": 4539,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -2550,8 +2550,9 @@
     "services_rs/core-control-plane/src/azure_inventory_observer.rs": "d5743e394abb28acb99fa822e0f27a08345390d1fdac6de0e41e71395dc96b20",
     "services_rs/core-control-plane/src/azure_log_observer.rs": "59e66fe71225ec957fc0ff488621c056ce1da16bcde7c160bfa8031e3201789e",
     "services_rs/core-control-plane/src/bin/fdai-aks-observer.rs": "24aed5d9bc0f88b7ac9cb84a16d69d04ab3c862db2113cb3d1e03b6883e56931",
-    "services_rs/core-control-plane/src/lib.rs": "cc82eba2efa962bc898ba2befa8dc2a1fb73d999b317acd661023294af57db58",
-    "services_rs/core-control-plane/src/main.rs": "8ac912d0325c2b57ff6091e3e6b4af24928d474a583b87e0ab216c5ffd425e48",
+    "services_rs/core-control-plane/src/catalog_materializer.rs": "d27779fe29fa3c97370c6136e860b53cdae01eb4313b25c877e8e14518624171",
+    "services_rs/core-control-plane/src/lib.rs": "6017b8edf1d01f22cf9c414d1dfb685ec0ad483ce030938bf34544df5530ec75",
+    "services_rs/core-control-plane/src/main.rs": "ec8c1485d8d19f15a12abbe3b7450a4806900bb33926d9147a2b54cdef52d4c2",
     "services_rs/core-control-plane/src/migrated/fdai/agents/bragi.rs": "feb0c73aae56ee22793ed2b3dcafd2faaa299c17d9df513e9316c3b2219c2fae",
     "services_rs/core-control-plane/src/migrated/fdai/agents/forseti.rs": "300f17e3b0c0f60a8c19b74f903358d9f58a63b66d62aff06fc6af23f968a22e",
     "services_rs/core-control-plane/src/migrated/fdai/agents/framework/action_run_identity.rs": "8519727dbf6f33a676fd619831991fb74e2cb0fecd5d105f970a3e5e5f231bc5",
@@ -4541,7 +4542,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-30T09:21:34Z",
+  "generated_at": "2026-11-30T11:15:14Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
