@@ -4400,6 +4400,7 @@ fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         _ => "operator".to_string(),
     };
     let tier = match val.get("tier").and_then(Value::as_str).map(str::trim) {
+        Some("t0") => "t0".to_string(),
         Some("t1") => "t1".to_string(),
         Some("t2") => "t2".to_string(),
         _ => "auto".to_string(),

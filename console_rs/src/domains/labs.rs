@@ -703,7 +703,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("queue_pressure"),
                     to: String::from("p95_latency_ms"),
-                    weight: 48.0 * blast_factor,
+                    weight: (0.85 * blast_factor).min(2.0),
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::QueueingKingman {
                         capacity_ceiling: 3.5,
@@ -723,8 +723,8 @@ fn twin_scenario_model(
             ];
             let mut init = BTreeMap::new();
             init.insert(String::from("capacity_delta"), 0.0);
-            init.insert(String::from("queue_pressure"), 1.8);
-            init.insert(String::from("p95_latency_ms"), 185.0);
+            init.insert(String::from("queue_pressure"), 0.45);
+            init.insert(String::from("p95_latency_ms"), 1.85);
             Some((
                 "action.capacity.scale_pool",
                 "capacity_delta",
@@ -741,7 +741,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("egress_openness"),
                     to: String::from("policy_exposure_score"),
-                    weight: 22.0 * blast_factor,
+                    weight: (2.2 * blast_factor).min(9.5),
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::ThresholdBreaker { trip_point: 0.5 },
                     lag_steps: 1,
@@ -777,7 +777,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("standby_readiness"),
                     to: String::from("failover_rto_sec"),
-                    weight: 38.0 * blast_factor,
+                    weight: (3.8 * blast_factor).min(9.5),
                     polarity: CausalPolarity::Inhibitory,
                     mechanism: CausalMechanismKind::PiecewiseSaturation {
                         threshold: 2.5,
@@ -827,7 +827,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("headroom_stress"),
                     to: String::from("p95_latency_ms"),
-                    weight: 42.0,
+                    weight: 4.2,
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::QueueingKingman {
                         capacity_ceiling: 3.2,

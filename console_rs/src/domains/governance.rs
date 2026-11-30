@@ -4931,6 +4931,7 @@ mod tests {
         let req_enforce = Request::builder()
             .method("POST")
             .uri("/api/v4/governance/rules/enforce-mandatory")
+            .header(header::AUTHORIZATION, "Bearer test-operator-token")
             .body(Body::empty())
             .map_err(|e| format!("req error: {e}"))?;
         let Ok(resp_enforce) = live_app.clone().oneshot(req_enforce).await;
