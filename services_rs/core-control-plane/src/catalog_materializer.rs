@@ -472,7 +472,7 @@ fn build_rule_list_projection(repo_root: &Path) -> (Value, usize, usize) {
 
     let mut by_id: BTreeMap<String, (Value, Value, bool)> = BTreeMap::new();
     for (is_curated, files) in [(true, curated_files), (false, collected_files)] {
-        let origin = if is_curated { "curated" } else { "collected" };
+        let origin = if is_curated { "active" } else { "collected" };
         for path in files {
             let Ok(meta) = fs::metadata(&path) else { continue };
             if meta.len() > MAX_YAML_BYTES {
