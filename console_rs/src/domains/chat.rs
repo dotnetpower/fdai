@@ -77,8 +77,11 @@ use fdai_domain_core::conversation_grounding::{
     VClaimVerdict,
 };
 use fdai_domain_core::higher_order_monitor::{
-    bind_higher_order_thought, compute_recurrent_convergence, evaluate_deliberation_hot_meta,
-    evaluate_pre_reasoning_meta, DEFAULT_IGNITION_THRESHOLD,
+    evaluate_deliberation_hot_meta, evaluate_pre_reasoning_meta,
+};
+#[cfg(test)]
+use fdai_domain_core::higher_order_monitor::{
+    bind_higher_order_thought, compute_recurrent_convergence, DEFAULT_IGNITION_THRESHOLD,
 };
 use fdai_domain_core::k8s_workload_analyzer::{is_k8s_workload_prompt, K8sWorkloadPostureReport};
 use fdai_domain_core::network_posture_analyzer::NetworkDeepPostureReport;

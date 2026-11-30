@@ -68,7 +68,7 @@
     "console_rs/src/domains/agent_gateway.rs": "8fc45d0cf9026bfc7197e0245e7e7d73e07e75364f27c13adc56bf61226c9e99",
     "console_rs/src/domains/agents.rs": "3a7de6e5dd8d04c229e2bfb9d6ecd944311d8834663111cdef200a12b499b31b",
     "console_rs/src/domains/changes.rs": "5f019d87144630d174275385e76c3ca5243cf95af27d764121adf5ad1ddb945f",
-    "console_rs/src/domains/chat.rs": "942cef3832dc60838d7dc9faec6cb7d90c1fdcf8c281ef0bc689fd0b68a42f99",
+    "console_rs/src/domains/chat.rs": "d4d762a1b1fb176216d43fc64928a1749f6385d15287a86f705df593f92e8848",
     "console_rs/src/domains/components.rs": "1a7c1170f2b98b375ed445f8e97ff8b038d26f79f49a26ac5b2d196ea9c67770",
     "console_rs/src/domains/evidence.rs": "646c8de64f499e975ca96100077321073134990cc96dd436be0c1a4b8d75bdd1",
     "console_rs/src/domains/governance.rs": "6329825b8ff177dd261601adafb7521b361b221e08e787a5dcddec93a705a6d4",
@@ -4541,7 +4541,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-30T07:29:14Z",
+  "generated_at": "2026-11-30T08:09:59Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
