@@ -32,6 +32,7 @@ members = [
 ]
 exclude = [
     "tools/fdai-sdlc-rs",
+    "tools/fdai-code-analyzer",
 ]
 
 [workspace.lints.rust]

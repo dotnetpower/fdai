@@ -1,0 +1,12 @@
+[package]
+name = "analyzer-edb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Columnar u32 interned EDB, CSR relation store, Roaring-style sparse bitset, disk-spill arena, and hard RSS watermark budgets"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# FDAI-Owned CodeQL Models-as-Data (MaD) Compatible Extension Pack
+# Compatible with standard `sourceModel`, `sinkModel`, `summaryModel`, and `neutralModel` rows.
+extensions:
+  - addsTo:
+      pack: fdai/polyglot-security
+      extensible: sourceModel
+    data:
+      - ["fastapi", "Request", true, "query_params", "", "", "ReturnValue", "remote", "manual"]
+      - ["axum.extract", "Query", true, "Query(", "", "", "ReturnValue", "remote", "manual"]
+      - ["express", "Request", true, "req.query", "", "", "ReturnValue", "remote", "manual"]
+  - addsTo:
+      pack: fdai/polyglot-security
+      extensible: sinkModel
+    data:
+      - ["sqlalchemy", "Session", true, "execute", "", "", "Argument[0]", "sql-injection", "manual"]
+      - ["sqlx", "Executor", true, "execute", "", "", "Argument[0]", "sql-injection", "manual"]
+      - ["java.sql", "Statement", true, "executeQuery", "", "", "Argument[0]", "sql-injection", "manual"]
+      - ["System.Data.SqlClient", "SqlCommand", true, "ExecuteReader", "", "", "Argument[0]", "sql-injection", "manual"]
+      - ["database/sql", "DB", true, "QueryContext", "", "", "Argument[1]", "sql-injection", "manual"]
+  - addsTo:
+      pack: fdai/polyglot-security
+      extensible: neutralModel
+    data:
+      - ["fdai.security", "Validator", true, "strictUuidParse", "", "", "ReturnValue", "summary", "manual"]

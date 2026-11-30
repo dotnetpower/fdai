@@ -1,0 +1,13 @@
+[package]
+name = "analyzer-datalog-ifds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Explosion-proof IFDS/IDE summary tabulation, 3-stage Roaring pruning, WCOJ Leapfrog Triejoin, Stratified Semi-Naive Datalog, Proof DAG, and Salsa-style incremental summary cache"
+
+[lints]
+workspace = true
+
+[dependencies]
+analyzer-edb = { path = "../analyzer-edb" }
+serde.workspace = true
