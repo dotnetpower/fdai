@@ -3237,7 +3237,7 @@ fn build_topic_plan(
                     title_en: String::from("Capacity Right-Sizing Preflight Draft (Var Review)"),
                     detail_ko: String::from("읽기 전용 분석 결과 기반 초안입니다. 운영자 명시 승인 전 실행되지 않습니다."),
                     detail_en: String::from("Read-only draft derived from deliberation. Never executes without explicit human approval."),
-                    target_route: String::from("/governance/approvals"),
+                    target_route: String::from("/operations/hil-queue"),
                     read_only_draft: true,
                     content_md: format!("### Capacity Right-Sizing Preflight Checklist (Read-Only Draft)\n- **Target**: `{first_target}`\n- **Observed Resources**: `{}`\n- **7 Safeguards Required**: Dry-run verified, 1-RG blast-radius cap, snapshot/revision rollback ready, Var human approval.\n- **Cost Guard**: Billing connector currently `not-measured`; confirm Azure Cost Management rate before executing.", signals.resource_count),
                 }],
@@ -3436,7 +3436,7 @@ fn build_topic_plan(
                     title_en: format!("HA & Resilience Hardening Proposal for {first_target}"),
                     detail_ko: String::from("운영자 명시 승인 및 사전 검증(Dry-Run) 필수 초안입니다."),
                     detail_en: String::from("Requires explicit human approval and dry-run verification."),
-                    target_route: String::from("/governance/approvals"),
+                    target_route: String::from("/operations/hil-queue"),
                     read_only_draft: true,
                     content_md: format!("### Resilience Hardening Draft (`{first_target}`)\n- **Rule**: `{first_rule}`\n- **Verification**: Validate failover readiness, backup retention, and 3 consecutive independent health probes.\n- **Authority Boundary**: Silence never grants approval; Var sign-off required."),
                 }],
@@ -3526,7 +3526,7 @@ fn build_topic_plan(
                         title_en: format!("Security Containment Approval Draft for {first_target}"),
                         detail_ko: String::from("Owner 승인 및 7대 안전장치 검증 없이는 실행되지 않습니다."),
                         detail_en: String::from("Will not execute without Owner approval and all 7 safeguards."),
-                        target_route: String::from("/governance/approvals"),
+                        target_route: String::from("/operations/hil-queue"),
                         read_only_draft: true,
                         content_md: format!("### Security Containment Preflight (`{first_target}`)\n- **Finding**: `{first_rule}`\n- **Pre-Checks**: Verify private DNS/endpoint reachability and dependent callers via Muninn topology.\n- **Rollback**: Restore previous network ACL snapshot within 60s on probe failure."),
                     },
@@ -3900,7 +3900,7 @@ fn parse_proposed_artifact(agent: &str, parsed: &Value) -> Option<DeliberationAr
     let (kind, target_agent, target_route) = match kind_raw {
         "rego_rule_draft" => ("rule_candidate", "Mimir", "/governance/rules"),
         "runbook_patch" => ("knowledge_distillation", "Muninn", "/governance/ontology"),
-        "hil_proposal" => ("approval_draft", "Var", "/governance/approvals"),
+        "hil_proposal" => ("approval_draft", "Var", "/operations/hil-queue"),
         _ => return None,
     };
     let title_ko: String = sanitize_llm_turn_output(

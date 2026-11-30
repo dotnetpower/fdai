@@ -974,7 +974,9 @@
 
       var lineageLink = document.getElementById("evAuditOpenLineage");
       if (lineageLink) {
-        lineageLink.href = buildPanelItemUrl("ontology", rec.target || "");
+        var targetLink = resolveTargetCrossLink(rec.target, rec.ruleId);
+        lineageLink.href = targetLink.href;
+        lineageLink.textContent = evTr(targetLink.label);
       }
       var hilLink = document.getElementById("evAuditOpenHil");
       if (hilLink) {

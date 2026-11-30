@@ -478,7 +478,8 @@
           }
         } else if (pid === "ontology") {
           const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
-          const mapped = aliasMap[params.tab] || params.tab || "instance";
+          const rawTab = params.tab || params.view || "";
+          const mapped = aliasMap[rawTab] || rawTab || "instance";
           const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
           const btn = panel?.querySelector(`[data-graph-view-btn="${CSS.escape(mapped)}"]`);
           if (btn && panel.getAttribute("data-active-graph-view") !== mapped) btn.click();
@@ -516,7 +517,7 @@
       } finally {
         applyingGovernanceUrlState = false;
       }
-      const targetItem = selItem || (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : "")) || "";
+      const targetItem = selItem || (pid === "rules" ? params.rule : (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : ""))) || "";
       return restoreSelection ? applyDeepLinkSelection(pid, targetItem) : Promise.resolve();
     }
 
@@ -703,14 +704,17 @@
             if (cp.node_id) {
               const ontoBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, tr("온톨로지 탐색 →", "Explore in Ontology →"));
               ontoBtn.addEventListener("click", () => {
+                const nid = String(cp.node_id);
                 if (typeof window.fdaiOpenGovernancePanel === "function") {
                   window.fdaiOpenGovernancePanel("ontology");
+                  selSetItem(nid);
+                  window.FdaiUrlState?.set?.({ item: nid });
                 } else {
-                  window.location.href = `/governance/ontology?item=${encodeURIComponent(String(cp.node_id))}`;
+                  window.location.href = `/governance/ontology?item=${encodeURIComponent(nid)}`;
                   return;
                 }
                 if (typeof loadLiveOntologyExplore === "function") {
-                  window.setTimeout(() => loadLiveOntologyExplore(String(cp.node_id)), 120);
+                  window.setTimeout(() => loadLiveOntologyExplore(nid), 120);
                 }
               });
               actsGrp.appendChild(ontoBtn);

@@ -1690,6 +1690,9 @@
     "운영 규칙 카탈로그 · 평가": "Operational Rules Catalog & Evaluation",
     "정책·규칙 심의 (Forseti)": "Policy & Rules (Forseti)",
     "운영 규칙 카탈로그": "Operational Rules Catalog",
+    "운영 규칙 카탈로그 →": "Rules Catalog →",
+    "운영 규칙 카탈로그 보기": "View Operational Rules Catalog",
+    "선택한 대화의 연관 운영 이력을 필터링했습니다.": "Filtered operational ledger for the selected conversation.",
     "운영 규칙 카탈로그 미측정": "Operational rules catalog not measured"
   };
 

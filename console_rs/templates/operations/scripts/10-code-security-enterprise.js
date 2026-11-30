@@ -103,6 +103,7 @@
       if (csEntActiveTab === "supply-chain") renderCsEntSupplyChainView();
       if (csEntActiveTab === "governance") renderCsEntGovernanceView();
     }
+    window.fdaiSwitchCsEntTab = switchCsEntTab;
 
     document.getElementById("csEntSubtabs")?.addEventListener("click", (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest("[data-cs-ent-tab]") : null;
@@ -160,14 +161,15 @@
         showToast(csEntT("스캔할 저장소를 먼저 선택하거나 등록하세요.", "Select or register a repository first."));
         return;
       }
-      const ok = await confirmOpsAction(
-        csEntT(
-          `[${targetRepo}] 저장소의 '${gitRef || "HEAD"}' 커밋을 읽기 전용으로 결정론적 스캔(Trivy · Pure-Rust SBOM · 시크릿 · 온톨로지 도달성)하시겠습니까?`,
-          `Run a read-only deterministic scan on [${targetRepo}] @ '${gitRef || "HEAD"}'?`
+      const ok = await confirmOpsAction({
+        button: triggerBtn || document.getElementById("csRunLiveScanBtn"),
+        target: `${targetRepo} @ ${gitRef || "HEAD"}`,
+        impact: csEntT(
+          `[${targetRepo}] 저장소의 '${gitRef || "HEAD"}' 커밋을 읽기 전용으로 결정론적 스캔(Trivy · Pure-Rust SBOM · 시크릿 · 온톨로지 도달성)하고 PostgreSQL에 기록합니다.`,
+          `Run a read-only deterministic scan on [${targetRepo}] @ '${gitRef || "HEAD"}' and persist receipts/SBOM to PostgreSQL.`
         ),
-        triggerBtn || document.getElementById("csRunLiveScanBtn"),
-        csEntT("스캔 실행 확인", "Confirm Scan")
-      );
+        liveOnly: true,
+      });
       if (!ok) return;
       csEntScanInFlight = true;
       if (triggerBtn) triggerBtn.disabled = true;
@@ -257,11 +259,15 @@
                 showToast(csEntT("저장소 ID를 입력하세요.", "Enter a repository ID."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`[${rid}] 저장소를 코드 보안 스캔 대상으로 등록하시겠습니까?`, `Register [${rid}] for code security scanning?`),
-                regBtn,
-                csEntT("등록 확인", "Confirm Register")
-              );
+              const ok = await confirmOpsAction({
+                button: regBtn,
+                target: rid,
+                impact: csEntT(
+                  `[${rid}] 저장소를 코드 보안 읽기 전용 스캔 대상으로 등록합니다.`,
+                  `Register [${rid}] as a read-only code security scan repository.`
+                ),
+                liveOnly: true,
+              });
               if (!ok) return;
               regBtn.disabled = true;
               try {
@@ -510,13 +516,20 @@
         showToast(csEntT("라이브 모드에서만 수정 팩과 정책 게이트를 실행할 수 있습니다.", "Switch to Live mode to generate remediation packs."));
         return;
       }
-      const ok = await confirmOpsAction(
-        mode === "export"
-          ? csEntT(`[${groupId}] 수정 팩을 외부 코딩 에이전트(${providerId || "미지정"})로 내보내시겠습니까? (미승인 제공자는 Fail-Closed 차단)`, `Export [${groupId}] remediation pack to provider (${providerId || "none"})? Unapproved providers fail closed.`)
-          : csEntT(`[${groupId}] Fix Group의 모의 실행 수정 팩과 7대 안전장치 패치 PR 초안을 생성하시겠습니까?`, `Generate dry-run remediation pack and 7-safeguard patch PR draft for [${groupId}]?`),
-        triggerBtn,
-        csEntT("실행 확인", "Confirm")
-      );
+      const ok = await confirmOpsAction({
+        button: triggerBtn,
+        target: `${groupId}${providerId ? ` → ${providerId}` : ""}`,
+        impact: mode === "export"
+          ? csEntT(
+              `[${groupId}] 수정 팩을 외부 코딩 에이전트(${providerId || "미지정"})로 내보내기 정책 게이트를 검증합니다(미승인 제공자는 Fail-Closed 차단).`,
+              `Evaluate fail-closed export gate for [${groupId}] remediation pack to provider (${providerId || "none"}).`
+            )
+          : csEntT(
+              `[${groupId}] Fix Group의 모의 실행 수정 팩과 7대 안전장치 패치 PR 초안을 생성합니다.`,
+              `Generate dry-run remediation pack and 7-safeguard patch PR draft for [${groupId}].`
+            ),
+        liveOnly: true,
+      });
       if (!ok) return;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
@@ -590,11 +603,15 @@
                 showToast(csEntT("라이브 모드에서 정책을 변경할 수 있습니다.", "Switch to Live mode to update policy."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`PR 게이트 정책을 '${modeSel.value}' 모드로 변경하시겠습니까?`, `Update PR Gate policy to '${modeSel.value}' mode?`),
-                savePolBtn,
-                csEntT("정책 변경 확인", "Confirm Policy")
-              );
+              const ok = await confirmOpsAction({
+                button: savePolBtn,
+                target: `code_security_policy (${modeSel.value})`,
+                impact: csEntT(
+                  `PR 게이트 정책을 '${modeSel.value}' 모드로 저장합니다.`,
+                  `Save PR Gate policy mode as '${modeSel.value}'.`
+                ),
+                liveOnly: true,
+              });
               if (!ok) return;
               savePolBtn.disabled = true;
               try {
@@ -809,11 +826,16 @@
                 showToast(csEntT("요청자와 승인자는 서로 다른 ID여야 합니다.", "Approver ID must differ from the requesting operator."));
                 return;
               }
-              const ok = await confirmOpsAction(
-                csEntT(`[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 기록하시겠습니까?`, `Record triage '${decision}' for [${cur.id}]?`),
-                saveAdjBtn,
-                csEntT("판정 확정", "Confirm Triage")
-              );
+              const ok = await confirmOpsAction({
+                button: saveAdjBtn,
+                target: `${cur.id} → ${csEntTriageLabel(decision)}`,
+                impact: csEntT(
+                  `[${cur.id}] 이슈를 '${csEntTriageLabel(decision)}' 상태로 감사 원장에 기록합니다.`,
+                  `Persist triage decision '${decision}' for [${cur.id}] to the audit ledger.`
+                ),
+                reason: rationale,
+                liveOnly: true,
+              });
               if (!ok) return;
               saveAdjBtn.disabled = true;
               try {

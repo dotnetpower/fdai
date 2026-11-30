@@ -15615,7 +15615,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     }
 
     let res_sql = "SELECT id, COALESCE(properties->>'name', id), \
-         COALESCE(properties->>'type', resource_type, object_type), \
+         COALESCE(properties->>'type', properties->>'resource_type', object_type), \
          left(COALESCE(properties::text, '{}'), 16384), \
          COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0) \
          FROM ontology_resource \

@@ -688,16 +688,47 @@
           return;
         }
         let rule = findRuleByDeepLink(itemId);
+        const isSubShieldId = /^sub-shield\./i.test(itemId);
         if (!rule && isGovernanceLiveMode() && window.fdaiV4Live?.fetchJson) {
           const search = itemId.replace(/^rule[.:]/i, "");
-          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules?limit=200&search=${encodeURIComponent(search)}`);
-          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || selGetItem() !== itemId || !isGovernanceLiveMode()) return;
+          const fwQ = isSubShieldId ? "&framework=subscription-shield" : "";
+          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules?limit=200${fwQ}&search=${encodeURIComponent(search)}`);
+          const curSel = selGetItem();
+          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel && curSel !== itemId) || !isGovernanceLiveMode()) return;
           if (resp && resp.ok && resp.data?.measurement_state === "measured" && resp.data?.data) {
             hydrateLiveRulesFromApi(resp.data.data);
             rule = findRuleByDeepLink(itemId);
-          } else {
-            setGovPanelInlineNotice("rules", "error", "Rule deep link could not be loaded", "Check the rule catalog connection and retry.");
-            return;
+          }
+          if (!rule) {
+            const detailResp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules/${encodeURIComponent(search)}`);
+            const curSel2 = selGetItem();
+            if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel2 && curSel2 !== itemId) || !isGovernanceLiveMode()) return;
+            const dObj = detailResp?.ok ? detailResp.data?.data : null;
+            if (dObj && (dObj.rule_id || dObj.id)) {
+              const synth = {
+                id: String(dObj.rule_id || dObj.id),
+                title: String(dObj.title_ko || dObj.title || dObj.rule_id || itemId),
+                titleKo: String(dObj.title_ko || dObj.title || dObj.rule_id || itemId),
+                titleEn: String(dObj.title_en || dObj.title || dObj.rule_id || itemId),
+                category: hCategory(dObj.category || "security"),
+                severity: normalizeSeverityLabel(dObj.severity || "high"),
+                source: isSubShieldId ? "Subscription Shield" : String(dObj.source || dObj.framework || "Catalog"),
+                resLabel: String(dObj.resource_type || "Azure Resource"),
+                enabled: dObj.enabled !== false,
+                mode: hMode(dObj.mode || "shadow"),
+                mandatoryActive: Boolean(dObj.mandatory_active || dObj.locked_mandatory),
+                lockedMandatory: Boolean(dObj.locked_mandatory),
+                activationPolicy: String(dObj.activation_policy || ""),
+                summary: String(dObj.summary_ko || dObj.description_ko || dObj.description || ""),
+                findings24h: Number(dObj.findings_24h || 0),
+                observationEvidence: dObj.observation_evidence || null,
+                interviewRequest: dObj.interview_request || null
+              };
+              if (!RULES.some((r) => String(r.id).toLowerCase() === synth.id.toLowerCase())) {
+                RULES.unshift(synth);
+              }
+              rule = synth;
+            }
           }
         }
         if (rule) {
@@ -713,8 +744,20 @@
             if (el) el.value = "all";
           });
           selectedRuleId = rule.id;
-          if (activeRail !== "rules-all") activateRulesRail("rules-all");
-          else renderRulesTable();
+          const desiredRail = isSubShieldId ? "rules-subscription-shield" : "rules-all";
+          if (activeRail !== desiredRail) {
+            activeRail = desiredRail;
+            document.querySelectorAll("[data-rule-rail]").forEach((b) => {
+              const on = b.getAttribute("data-rule-rail") === desiredRail;
+              b.classList.toggle("is-active", on);
+              if (on) b.setAttribute("aria-current", "page");
+              else b.removeAttribute("aria-current");
+            });
+            if (typeof window.__syncGovSubShieldHostVisibility === "function") {
+              window.__syncGovSubShieldHostVisibility(desiredRail);
+            }
+          }
+          renderRulesTable();
           renderInspectorRule(rule);
           const row = document.querySelector(`#govRulesTbody [data-select-rule="${CSS.escape(rule.id)}"]`);
           if (row) {

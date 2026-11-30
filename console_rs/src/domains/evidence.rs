@@ -465,12 +465,22 @@ async fn api_evidence_audit(
     let path = build_forwarded_path("/audit", &pairs, &AUDIT_QUERY_KEYS);
     let mut up = state.upstream.get_json(&path, auth).await;
 
+    let has_rich_db_filter = find_query(&pairs, "search").is_some_and(|s| !s.trim().is_empty())
+        || find_query(&pairs, "q").is_some_and(|s| !s.trim().is_empty())
+        || find_query(&pairs, "agent").is_some_and(|s| !s.trim().is_empty())
+        || find_query(&pairs, "category").is_some_and(|s| !s.trim().is_empty())
+        || find_query(&pairs, "window").is_some_and(|s| !s.trim().is_empty())
+        || before_seq.is_some();
+
     let mut upstream_audit_fallback_payload: Option<(Value, Value, Value, bool)> = None;
     if is_measured(&up) {
         if let Some(mut payload) = up.payload.take() {
             let audit_integrity = extract_audit_integrity(&payload);
             let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
-            if !integrity_alert && payload_is_empty_items_or_stub(&payload) && state.db.is_configured() {
+            if !integrity_alert
+                && (has_rich_db_filter || payload_is_empty_items_or_stub(&payload))
+                && state.db.is_configured()
+            {
                 upstream_audit_fallback_payload =
                     Some((payload, audit_integrity, integrity_verified, integrity_alert));
             } else {
@@ -527,12 +537,13 @@ async fn api_evidence_audit(
         };
         let db_payload = crate::repos::evidence::fetch_audit_chain_filtered(&state.db, &filter).await;
         if is_db_measured(&db_payload) {
-            let prefer_db = upstream_audit_fallback_payload
-                .as_ref()
-                .map_or(true, |(up_p, _, _, _)| {
-                    payload_has_non_empty_array(&db_payload, &["items"])
-                        || is_migrated_stub_payload(up_p)
-                });
+            let prefer_db = has_rich_db_filter
+                || upstream_audit_fallback_payload
+                    .as_ref()
+                    .map_or(true, |(up_p, _, _, _)| {
+                        payload_has_non_empty_array(&db_payload, &["items"])
+                            || is_migrated_stub_payload(up_p)
+                    });
             if prefer_db {
                 let audit_integrity = extract_audit_integrity(&db_payload);
                 let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);

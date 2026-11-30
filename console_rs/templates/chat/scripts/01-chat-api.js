@@ -1,6 +1,12 @@
   (() => {
     "use strict";
 
+    // Capture initial /chat/sessions/<id>#turn-N synchronously during HTML parse BEFORE defer shell scripts
+    // can normalize location.pathname back to /chat.
+    const INITIAL_CHAT_PATH = String(window.location.pathname || "");
+    const INITIAL_CHAT_HASH = String(window.location.hash || "");
+    let initialChatPathConsumed = false;
+
     const CHAT_API = {
       health: "/api/v4/chat/health",
       sessions: "/api/v4/chat/sessions",
@@ -28,16 +34,30 @@
             return fb;
           }
           const routes = {
+            dashboard: "/overview/dashboard",
+            "cost-governance": "/overview/cost-governance",
             incidents: "/operations/incidents",
             "hil-queue": "/operations/hil-queue",
             live: "/operations/live",
+            "code-security": "/operations/code-security",
+            "change-requests": "/operations/change-requests",
+            "vulnerability-risk": "/operations/vulnerability-risk",
             rules: "/governance/rules",
             ontology: "/governance/ontology",
+            knowledge: "/governance/knowledge",
+            documents: "/governance/documents",
+            scope: "/governance/scope",
+            agents: "/agents/agents",
+            "agent-activity": "/agents/agent-activity",
             audit: "/evidence/audit",
             trace: "/evidence/trace",
+            reports: "/evidence/reports",
+            iam: "/settings/iam",
+            models: "/settings/models",
+            general: "/settings/general",
           };
           const tab = new URLSearchParams(url.hash.slice(1)).get("tab");
-          if (tab && routes[tab] && ["/operations", "/governance", "/evidence"].includes(url.pathname)) {
+          if (tab && routes[tab] && ["/overview", "/operations", "/governance", "/agents", "/evidence", "/settings"].includes(url.pathname)) {
             url.pathname = routes[tab];
             url.hash = "";
           } else if (routes[url.pathname.slice(1)]) {
@@ -143,10 +163,22 @@
     function inboundSessionId() {
       const m = String(window.location.pathname || "").match(/^\/chat\/sessions\/([^/?#]+)\/?$/);
       if (m && m[1]) {
+        initialChatPathConsumed = true;
         try {
           return sanitizeSessionPathId(decodeURIComponent(m[1]));
         } catch (_e) {
           return sanitizeSessionPathId(m[1]);
+        }
+      }
+      if (!initialChatPathConsumed) {
+        const mInit = INITIAL_CHAT_PATH.match(/^\/chat\/sessions\/([^/?#]+)\/?$/);
+        if (mInit && mInit[1]) {
+          initialChatPathConsumed = true;
+          try {
+            return sanitizeSessionPathId(decodeURIComponent(mInit[1]));
+          } catch (_e) {
+            return sanitizeSessionPathId(mInit[1]);
+          }
         }
       }
       const params = new URLSearchParams(window.location.search);
@@ -157,11 +189,13 @@
     function syncChatSessionPath(sessionId, opts) {
       const clean = sanitizeSessionPathId(sessionId);
       const usePush = Boolean(opts && opts.push);
+      const restoreHash = opts && typeof opts.hash === "string" ? opts.hash : "";
       try {
         const u = new URL(window.location.href);
         u.pathname = clean ? ("/chat/sessions/" + encodeURIComponent(clean)) : "/chat";
         u.searchParams.delete("item");
         u.searchParams.delete("session");
+        if (restoreHash && !u.hash) u.hash = restoreHash;
         const nextUrl = u.pathname + u.search + u.hash;
         const curUrl = window.location.pathname + window.location.search + window.location.hash;
         if (nextUrl === curUrl) return;

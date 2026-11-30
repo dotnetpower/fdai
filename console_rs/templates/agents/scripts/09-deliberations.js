@@ -396,6 +396,18 @@
       return m ? delibT(m.ko, m.en) : String(kind || "");
     }
 
+    function normalizeDelibTargetRoute(raw) {
+      const s = String(raw || "").trim();
+      if (!s || !s.startsWith("/") || s.startsWith("//") || s.includes("#tab=")) return "";
+      if (s === "/governance/approvals" || s.startsWith("/governance/approvals?")) {
+        return s.replace("/governance/approvals", "/operations/hil-queue");
+      }
+      if (s === "/agents/deliberations" || s.startsWith("/agents/deliberations?")) {
+        return "/agents/agent-activity?view=deliberations";
+      }
+      return s;
+    }
+
     function delibBuildSampleData() {
       const nowIso = new Date().toISOString();
       const s1 = {
@@ -422,7 +434,7 @@
             detail_ko: "읽기 전용 분석 초안입니다. 운영자 명시 승인 전 실행되지 않습니다.",
             detail_en: "Read-only draft derived from deliberation. Never executes without human approval.",
             target_agent: "Var",
-            target_route: "/governance/approvals",
+            target_route: "/operations/hil-queue",
             read_only_draft: true
           }
         ],
@@ -1116,10 +1128,11 @@
             actBar.appendChild(copyBtn);
           }
 
-          if (a.target_route && String(a.target_route).startsWith("/")) {
+          const safeRoute = normalizeDelibTargetRoute(a.target_route);
+          if (safeRoute) {
             const link = document.createElement("a");
             link.className = "cs-btn cs-btn-sm";
-            link.href = a.target_route;
+            link.href = safeRoute;
             link.textContent = delibT(`${a.target_agent || "검토"} 화면 →`, `Open ${a.target_agent || "Review"} →`);
             actBar.appendChild(link);
           }
@@ -1426,10 +1439,11 @@
           const sumActs = document.createElement("div");
           sumActs.className = "delib-turn-mentions";
           artList.forEach((a) => {
-            if (a.target_route && String(a.target_route).startsWith("/")) {
+            const safeRoute = normalizeDelibTargetRoute(a.target_route);
+            if (safeRoute) {
               const lk = document.createElement("a");
               lk.className = "cs-btn cs-btn-sm";
-              lk.href = a.target_route;
+              lk.href = safeRoute;
               lk.textContent = delibT(
                 `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "검토"} →)`,
                 `${delibPickBi(a.title_ko, a.title_en)} (${a.target_agent || "Review"} →)`
@@ -1621,6 +1635,12 @@
           btn.addEventListener("click", () => {
             if (delibState.selectedId === s.id) return;
             delibState.selectedId = s.id;
+            try {
+              const url = new URL(location.href);
+              url.searchParams.set("view", "deliberations");
+              url.searchParams.set("delib", s.id);
+              history.replaceState(null, "", `${url.pathname}${url.search}`);
+            } catch (_e) {}
             renderDeliberationsPane();
             loadDeliberationDetail(s.id);
           });

@@ -1102,6 +1102,14 @@
         const sec = drSection("권장 다음 행동");
         const list = createEl("div", "ov-dr-actions");
         actions.forEach((act, idx) => {
+          if (typeof act.onClick === "function") {
+            const btn = createEl("button", "ov-dr-action");
+            btn.type = "button";
+            btn.append(createEl("span", "", `${idx + 1}. ${act.label}`), createEl("span", "", "→"));
+            btn.addEventListener("click", act.onClick);
+            list.appendChild(btn);
+            return;
+          }
           const a = createEl("a", "ov-dr-action");
           a.href = safeRouteHref(act.href, "/overview/dashboard");
           a.append(createEl("span", "", `${idx + 1}. ${act.label}`), createEl("span", "", "→"));

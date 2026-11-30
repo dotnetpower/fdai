@@ -1401,6 +1401,19 @@
         const nextView = btn.getAttribute("data-act-view") || "swimlane";
         const wasSame = actState.view === nextView;
         actState.view = nextView;
+        try {
+          const url = new URL(location.href);
+          if (nextView === "swimlane") {
+            url.searchParams.delete("view");
+            url.searchParams.delete("tab");
+            url.searchParams.delete("delib");
+          } else {
+            url.searchParams.set("view", nextView);
+            url.searchParams.delete("tab");
+            if (nextView !== "deliberations") url.searchParams.delete("delib");
+          }
+          history.replaceState(null, "", `${url.pathname}${url.search}`);
+        } catch (_e) {}
         renderActivityPanel();
         const paneMap = {
           swimlane: document.getElementById("actPaneSwimlane"),

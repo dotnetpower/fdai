@@ -28,9 +28,20 @@
         fetchLiveAudit({ append: false });
       }
     }, 250);
-    document.getElementById("evAuditSearch").addEventListener("input", function (e) {
+    var auditSearchInput = document.getElementById("evAuditSearch");
+    auditSearchInput.addEventListener("input", function (e) {
       auditState.q = e.target.value;
       onAuditSearchDebounced();
+    });
+    auditSearchInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        auditState.q = auditSearchInput.value;
+        renderAuditList();
+        if (isEvidenceLiveMode()) {
+          fetchLiveAudit({ append: false });
+        }
+      }
     });
     document.getElementById("evAuditWindow").addEventListener("change", function (e) {
       auditState.win = e.target.value;
@@ -685,11 +696,12 @@
         mk("span", { text: "이 사건의 원인 분석 보기" }),
         mk("span", { text: "→" })
       ]);
+      var traceTargetLink = resolveTargetCrossLink(tr.target, "");
       linksHost.replaceChildren(
         auditLinkBtn,
         rcaLinkBtn,
-        mk("a", { className: "insp-action-item", href: buildPanelItemUrl("ontology", tr.target || "") }, [
-          mk("span", { text: "영향 리소스 관계도 보기" }),
+        mk("a", { className: "insp-action-item", href: traceTargetLink.href }, [
+          mk("span", { text: traceTargetLink.isRule ? "운영 규칙 카탈로그 보기" : "영향 리소스 관계도 보기" }),
           mk("span", { text: "→" })
         ]),
         mk("button", { type: "button", className: "insp-action-item", "data-open-chat-context": "" }, [

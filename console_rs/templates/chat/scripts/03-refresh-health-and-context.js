@@ -128,17 +128,28 @@
 
     async function copySessionDeepLink(triggerBtn) {
       const url = new URL(window.location.href);
-      if (state.activeSessionId) {
-        url.pathname = "/chat/sessions/" + encodeURIComponent(decodeSessionDeepId(state.activeSessionId));
+      const hasPersistedTurns = Boolean(turnsContainerEl && turnsContainerEl.children.length > 0);
+      const cleanSid = sanitizeSessionPathId(state.activeSessionId);
+      if (cleanSid && hasPersistedTurns) {
+        url.pathname = "/chat/sessions/" + encodeURIComponent(cleanSid);
         url.searchParams.delete("item");
         url.searchParams.delete("session");
+      } else {
+        url.pathname = "/chat";
+        url.searchParams.delete("item");
+        url.searchParams.delete("session");
+        url.hash = "";
       }
       const textToCopy = url.toString();
       try {
         if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") throw new Error("Clipboard API unavailable");
         await navigator.clipboard.writeText(textToCopy);
         if (triggerBtn) triggerBtn.classList.add("is-active");
-        showMicroToast("대화 고유 URL(/chat/sessions/…)을 복사했습니다");
+        showMicroToast(
+          cleanSid && hasPersistedTurns
+            ? "대화 고유 URL(/chat/sessions/…)을 복사했습니다"
+            : "새 대화이므로 기본 채팅 URL(/chat)을 복사했습니다",
+        );
         setTimeout(() => {
           if (triggerBtn) triggerBtn.classList.remove("is-active");
         }, 1600);
@@ -859,6 +870,10 @@
       if (!isLiveMode() || state.streaming) return;
       const targetId = inboundSessionId();
       if (!targetId) return;
+      const expectedPath = "/chat/sessions/" + encodeURIComponent(targetId);
+      if (window.location.pathname !== expectedPath) {
+        syncChatSessionPath(targetId, { push: false, hash: INITIAL_CHAT_HASH });
+      }
       const alreadyRendered = targetId === state.activeSessionId && Boolean(turnsContainerEl && turnsContainerEl.children.length > 0);
       if (alreadyRendered) return;
       const match = state.sessions.find((s) => String(s.id) === targetId);

@@ -237,6 +237,15 @@
                 renderSkillsPanel();
                 Shimmer.border(document.getElementById("skillDetailInspector"), 850);
                 openDomainInspector("skillDetailInspector", ev.currentTarget);
+              },
+              onKeyDown: (ev) => {
+                if (ev.key !== "Enter" && ev.key !== " ") return;
+                ev.preventDefault();
+                skillState.selected = sk.id;
+                Sel.syncIfActive("skills", sk.id);
+                renderSkillsPanel();
+                Shimmer.border(document.getElementById("skillDetailInspector"), 850);
+                openDomainInspector("skillDetailInspector", ev.currentTarget);
               }
             },
               createEl("div", { className: "ag-cat-row-head" },
@@ -968,6 +977,18 @@
       }
 
       if (panel === "agent-activity") {
+        if (/^delib-/i.test(rawItem)) {
+          actState.view = "deliberations";
+          if (typeof delibState === "object" && delibState) {
+            delibState.selectedId = rawItem;
+          }
+          renderActivityPanel();
+          if (typeof loadDeliberationDetail === "function") {
+            loadDeliberationDetail(rawItem);
+          }
+          pendingDeepLinkNeedsFocus = false;
+          return true;
+        }
         const agMatch = findAgentByToken(rawItem);
         if (agMatch) {
           actState.agent = agMatch.name;
@@ -1052,7 +1073,12 @@
         if (agent) skillState.agent = agent.name;
         if (agent) renderSkillsPanel();
         const token = agent ? skillState.selected : rawItem;
-        const hit = SKILLS.find((s) => s.id.toLowerCase() === token.toLowerCase());
+        const tokLow = String(token || "").toLowerCase();
+        const normTok = tokLow.replace(/[^a-z0-9]/g, "");
+        const hit = SKILLS.find((s) => String(s.id || "").toLowerCase() === tokLow)
+          || SKILLS.find((s) => String(s.id || "").toLowerCase().includes(tokLow)
+            || String(s.displayTitle || "").toLowerCase().includes(tokLow)
+            || (normTok.length >= 4 && String(s.id || "").toLowerCase().replace(/[^a-z0-9]/g, "").includes(normTok)));
         if (!hit) {
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "skills";
@@ -1069,6 +1095,11 @@
           if (skillState.agent !== "all" && !hit.allowedAgents.includes(skillState.agent)) skillState.agent = "all";
         }
         skillState.selected = hit.id;
+        // Ensure pagination limit includes the deep-linked item so DOM element exists & opens inspector
+        const hitIdx = SKILLS.findIndex((s) => s.id === hit.id);
+        if (hitIdx >= 0 && typeof skillState.limit === "number" && hitIdx >= skillState.limit) {
+          skillState.limit = hitIdx + 12;
+        }
         renderSkillsPanel();
         syncAgentFilterControls();
         markDeepLinkSelection("#skillListBody [data-pick-skill]", "data-pick-skill", skillState.selected);
@@ -1086,7 +1117,12 @@
         if (agent) capState.agent = agent.name;
         if (agent) renderCapabilitiesPanel();
         const token = agent ? capState.selected : rawItem;
-        const hit = CAPABILITIES.find((c) => c.id.toLowerCase() === token.toLowerCase());
+        const tokLow = String(token || "").toLowerCase();
+        const normTok = tokLow.replace(/[^a-z0-9]/g, "");
+        const hit = CAPABILITIES.find((c) => String(c.id || "").toLowerCase() === tokLow)
+          || CAPABILITIES.find((c) => String(c.id || "").toLowerCase().includes(tokLow)
+            || String(c.name || "").toLowerCase().includes(tokLow)
+            || (normTok.length >= 4 && String(c.id || "").toLowerCase().replace(/[^a-z0-9]/g, "").includes(normTok)));
         if (!hit) {
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "capabilities";
@@ -1140,10 +1176,32 @@
       const name = agent ? agent.name : "all";
       const q = searchParams.get("q") || "";
       const status = (searchParams.get("status") || "all").toLowerCase();
-      if (panel === "handover") {
+      const rawView = (searchParams.get("view") || searchParams.get("tab") || "").trim().toLowerCase();
+      const rawDelib = (searchParams.get("delib") || searchParams.get("session") || "").trim();
+      if (panel === "agents") {
+        if (["constellation", "table", "cards"].includes(rawView)) agState.view = rawView;
+      } else if (panel === "handover") {
         hoState.agent = name; hoState.q = q; hoState.filter = status;
       } else if (panel === "agent-activity") {
         actState.agent = name; actState.q = q; actState.status = status;
+        const viewAlias = {
+          swimlane: "swimlane",
+          trajectory: "swimlane",
+          logs: "livelog",
+          log: "livelog",
+          livelog: "livelog",
+          heatmap: "heatmap",
+          deliberations: "deliberations",
+          deliberation: "deliberations"
+        };
+        if (rawDelib || /^delib-/i.test(rawItem)) {
+          actState.view = "deliberations";
+          if (typeof delibState === "object" && delibState) {
+            delibState.selectedId = rawDelib || rawItem;
+          }
+        } else if (rawView && viewAlias[rawView]) {
+          actState.view = viewAlias[rawView];
+        }
       } else if (panel === "skills") {
         skillState.agent = name; skillState.q = q; skillState.facet = status;
       } else if (panel === "capabilities") {

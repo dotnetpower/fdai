@@ -142,6 +142,9 @@
       "Sample Mode: Applied operational memory to view (not saved to server).",
     "Sample 모드: 운영 참조 메모를 등록했습니다.": "Sample Mode: Registered operational reference memory.",
     "안전 보존 유지": "Retain safely",
+    "운영 이력 보기 →": "View Audit Log →",
+    "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.":
+      "Select both a T2 primary reasoning model and an independent cross-verifier model before validating.",
     "T1 경량 고속 풀 · 주기적 속도 측정 및 자동 선택": "T1 Lightweight Fast Pool · Periodic Latency Probing & Auto-Selection",
     "배포된 T1 경량 모델(nano · mini)의 응답속도(TTFT · p50/p95)를 주기적으로 측정해 가장 빠른 정상 모델을 채팅에 자동 선택합니다.":
       "Periodically measures TTFT & p50/p95 across deployed T1 lightweight models (nano & mini) and automatically selects the fastest healthy model for chat.",

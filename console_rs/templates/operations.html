@@ -341,9 +341,17 @@
         );
         return;
       }
+      const deepItem = (new URLSearchParams(location.search).get("item") || "").trim().toLowerCase();
+      let matchedCard = null;
       const frag = document.createDocumentFragment();
       items.slice(0, 25).forEach((it) => {
         const card = chgEl("div", "insp-card");
+        const cid = String(it.change_id || "");
+        if (cid) card.setAttribute("data-chg-id", cid);
+        if (deepItem && (cid.toLowerCase() === deepItem || cid.toLowerCase().includes(deepItem))) {
+          card.classList.add("is-selected");
+          matchedCard = card;
+        }
         const head = chgEl("div", "ops-tile-head");
         head.appendChild(chgEl("strong", "ops-mono", `${it.change_id || "—"} · ${it.summary || it.target_scope || ""}`));
         const badge = chgEl("span", `cs-badge tone-${it.state === "rolled_back" ? "sec" : it.state === "pending_approval" ? "human" : "live"}`);
@@ -361,6 +369,9 @@
         frag.appendChild(card);
       });
       host.replaceChildren(frag);
+      if (matchedCard) {
+        try { matchedCard.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+      }
     };
     const renderChgCalendarWindows = (host, windows, measured) => {
       if (!host) return;
@@ -384,9 +395,17 @@
         );
         return;
       }
+      const deepItem = (new URLSearchParams(location.search).get("item") || "").trim().toLowerCase();
+      let matchedWin = null;
       const frag = document.createDocumentFragment();
       windows.slice(0, 25).forEach((w) => {
         const card = chgEl("div", "insp-card");
+        const wid = String(w.window_id || w.title || "");
+        if (wid) card.setAttribute("data-window-id", wid);
+        if (deepItem && (wid.toLowerCase() === deepItem || wid.toLowerCase().includes(deepItem))) {
+          card.classList.add("is-selected");
+          matchedWin = card;
+        }
         const head = chgEl("div", "ops-tile-head");
         head.appendChild(chgEl("strong", "", `${w.title || w.window_id || "—"}`));
         const tone = w.window_kind === "blackout" ? "sec" : w.window_kind === "freeze" ? "sre" : "live";
@@ -399,6 +418,9 @@
         frag.appendChild(card);
       });
       host.replaceChildren(frag);
+      if (matchedWin) {
+        try { matchedWin.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) {}
+      }
     };
     const renderChgUnauthorized = (host, badgeEl, items, measured) => {
       if (!host) return;

@@ -188,7 +188,8 @@
         const p = parsed.pathname || "/";
         if (!p.startsWith("/") || p.startsWith("//")) return "";
         if (p === "/settings" || p.startsWith("/settings/")) return "";
-        return `${p}${parsed.search}${parsed.hash}`;
+        const safeHash = parsed.hash && !parsed.hash.startsWith("#tab=") ? parsed.hash : "";
+        return `${p}${parsed.search}${safeHash}`;
       } catch (_e) {
         return "";
       }
@@ -214,7 +215,7 @@
         if (stored) return stored;
       } catch (_e) {}
       const refReturn = sanitizeReturnUrl(document.referrer || "");
-      return refReturn || "/overview";
+      return refReturn || "/overview/dashboard";
     }
 
     let pendingNavTarget = null;
@@ -1359,9 +1360,21 @@
 
     const validateT2Btn = document.getElementById("slValidateT2Btn");
     validateT2Btn?.addEventListener("click", () => runWithSubmitLock(validateT2Btn, async () => {
-      const primary = (document.getElementById("slT2Primary")?.value || "").trim();
-      const secondary = (document.getElementById("slT2Secondary")?.value || "").trim();
+      const primaryEl = document.getElementById("slT2Primary");
+      const secondaryEl = document.getElementById("slT2Secondary");
+      const primary = (primaryEl?.value || "").trim();
+      const secondary = (secondaryEl?.value || "").trim();
       const statusEl = document.getElementById("slT2PairStatus");
+      if (!primary || !secondary || !primary.includes(":") || !secondary.includes(":")) {
+        const msg = "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.";
+        if (statusEl) {
+          statusEl.classList.add("sl-hint-err");
+          statusEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
+        }
+        toast(msg);
+        (!primary ? primaryEl : secondaryEl)?.focus();
+        return;
+      }
       if (!isLiveMode()) {
         const pPub = primary.includes(":") ? primary.split(":")[0] : "";
         const sPub = secondary.includes(":") ? secondary.split(":")[0] : "";

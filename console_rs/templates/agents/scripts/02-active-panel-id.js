@@ -59,8 +59,23 @@
         if (api && typeof api.buildItemUrl === "function") {
           return api.buildItemUrl(panelId, itemId, extra);
         }
-        const qs = itemId ? `?item=${encodeURIComponent(String(itemId))}` : "";
-        return `/${panelId}${qs}`;
+        const canonicalFallback = {
+          "hil-queue": "/operations/hil-queue",
+          approvals: "/operations/hil-queue",
+          audit: "/evidence/audit",
+          trace: "/evidence/trace",
+          rules: "/governance/rules",
+          ontology: "/governance/ontology",
+          "promotion-gates": "/governance/promotion-gates",
+          deliberations: "/agents/agent-activity?view=deliberations"
+        };
+        const base = canonicalFallback[panelId] || `/${panelId}`;
+        const url = new URL(base, location.origin);
+        if (itemId) url.searchParams.set("item", String(itemId));
+        Object.entries(extra || {}).forEach(([key, value]) => {
+          if (value != null && value !== "") url.searchParams.set(key, String(value));
+        });
+        return `${url.pathname}${url.search}`;
       },
       copyLink(panelId, itemId, label, triggerBtn) {
         const rel = this.buildUrl(panelId, itemId);

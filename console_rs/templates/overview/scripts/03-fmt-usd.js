@@ -288,11 +288,19 @@
           "hil-queue": "/operations/hil-queue",
           "code-security": "/operations/code-security",
           "configuration-baselines": "/operations/configuration-baselines",
+          "alert-quality": "/operations/alert-quality",
+          "conversation-delivery": "/operations/conversation-delivery",
           rules: "/governance/rules",
           ontology: "/governance/ontology",
           "promotion-gates": "/governance/promotion-gates",
+          "blast-radius": "/governance/blast-radius",
           audit: "/evidence/audit",
+          trace: "/evidence/trace",
+          "assurance-twin": "/labs/assurance-twin",
+          "settings-environment": "/settings/environment",
+          "settings-diagnostics": "/settings/diagnostics",
           "settings-integrations": "/settings/integrations",
+          "settings-models": "/settings/models",
         };
         const base = fallbackPaths[panelId] || `/${panelId || "overview"}`;
         const params = new URLSearchParams();

@@ -287,6 +287,11 @@
       const shouldResetSamePanelQuery = !replace && samePanel && Boolean(location.search);
       activatePanel(panelId);
       let urlStateReset = false;
+      const isChatSessionPath =
+        panelId === "command-deck-chat" &&
+        /^\/chat\/sessions\/[^/?#]+\/?$/.test(location.pathname || "");
+      const preserveChatTurnHash =
+        panelId === "command-deck-chat" && /^#turn-\d+$/i.test(location.hash || "");
       if (IS_STATIC_MOCK) {
         const nextHash = `#tab=${panelId}`;
         if (location.hash !== nextHash) {
@@ -295,9 +300,12 @@
             else history.pushState({ panelId }, "", nextHash);
           } catch (_e) { location.hash = nextHash; }
         }
-      } else if (location.pathname !== targetUrl || location.hash || shouldResetSamePanelQuery) {
+      } else if (isChatSessionPath && replace) {
+        // Preserve canonical /chat/sessions/<id>#turn-N deep links during initial shell boot
+      } else if (location.pathname !== targetUrl || (location.hash && !preserveChatTurnHash) || shouldResetSamePanelQuery) {
         const preserveSearch = Boolean(replace) && Boolean(location.search);
-        const nextUrl = preserveSearch ? `${targetUrl}${location.search}` : targetUrl;
+        const nextHash = preserveChatTurnHash ? location.hash : "";
+        const nextUrl = `${preserveSearch ? `${targetUrl}${location.search}` : targetUrl}${nextHash}`;
         const prevSearch = location.search;
         try {
           if (replace) history.replaceState({ panelId }, "", nextUrl);
@@ -1839,11 +1847,11 @@
         <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="전체 메뉴 빠른 이동">
           <div class="cmd-head">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cmd-input" id="fdaiCmdInput" placeholder="63개 메뉴 중 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)..." aria-label="메뉴 빠른 검색">
+            <input type="search" class="cmd-input" id="fdaiCmdInput" placeholder="전체 메뉴에서 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)..." aria-label="메뉴 빠른 검색">
             <button type="button" class="icon-btn" id="fdaiCmdClose" aria-label="닫기">${ICONS.close}</button>
           </div>
           <div class="cmd-list" id="fdaiCmdList"></div>
-          <div class="cmd-foot"><span>Enter: 바로 이동 · Esc: 닫기</span><span>채팅 토글: Ctrl+J</span></div>
+          <div class="cmd-foot"><span>↑/↓ 선택 · Enter: 바로 이동 · Esc: 닫기</span><span>채팅 토글: Ctrl+J</span></div>
         </div>
       `;
       document.body.appendChild(bd);
@@ -1855,20 +1863,39 @@
       if (isStencilPanelEnabled("command-deck-chat")) {
         allItems.push({ dom: "chat", domLbl: "AI 채팅", file: "/chat", id: "command-deck-chat", label: "AI 채팅 (우측 사이드바 · 3단 전체화면)" });
       }
+      if (inp) {
+        inp.setAttribute("placeholder", `${allItems.length}개 메뉴 중 이동할 화면 검색 (예: 온톨로지, 승인, GPU, 감사, 설정)...`);
+      }
+      let activeIdx = 0;
+      const syncActiveRow = () => {
+        const rows = Array.from(document.querySelectorAll("#fdaiCmdList .cmd-row"));
+        if (!rows.length) return;
+        activeIdx = Math.max(0, Math.min(activeIdx, rows.length - 1));
+        rows.forEach((r, i) => {
+          const on = i === activeIdx;
+          r.classList.toggle("is-active", on);
+          r.setAttribute("aria-selected", on ? "true" : "false");
+          if (on) r.scrollIntoView({ block: "nearest" });
+        });
+      };
       const renderList = () => {
         const q = (inp?.value || "").trim().toLowerCase();
         const list = document.getElementById("fdaiCmdList");
         if (!list) return;
-        const matched = allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id}`.toLowerCase().includes(q)).slice(0, 14);
+        const matched = allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
+        activeIdx = 0;
         list.innerHTML = matched.map((x, idx) => `
-          <button type="button" class="cmd-row${idx === 0 ? " is-active" : ""}" data-cmd-dom="${x.dom}" data-cmd-file="${x.file}" data-cmd-id="${x.id}">
+          <button type="button" class="cmd-row${idx === 0 ? " is-active" : ""}" data-cmd-dom="${x.dom}" data-cmd-file="${x.file}" data-cmd-id="${x.id}" aria-selected="${idx === 0 ? "true" : "false"}">
             <span><strong>${x.label}</strong></span>
             <span class="cs-badge tone-neutral">${x.domLbl}</span>
           </button>
         `).join("") || `<div style="padding:16px;text-align:center;color:var(--cs-text-soft);font-size:13px">일치하는 메뉴가 없습니다.</div>`;
-        list.querySelectorAll("[data-cmd-id]").forEach((btn) => {
+        list.querySelectorAll("[data-cmd-id]").forEach((btn, idx) => {
+          btn.addEventListener("mouseenter", () => {
+            activeIdx = idx;
+            syncActiveRow();
+          });
           btn.addEventListener("click", () => {
-            const dom = btn.getAttribute("data-cmd-dom");
             const file = btn.getAttribute("data-cmd-file");
             const id = btn.getAttribute("data-cmd-id");
             bd.hidden = true;
@@ -1879,9 +1906,19 @@
       };
       inp?.addEventListener("input", renderList);
       inp?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const first = document.querySelector("#fdaiCmdList .cmd-row");
-          if (first) first.click();
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          activeIdx += 1;
+          syncActiveRow();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          activeIdx = Math.max(0, activeIdx - 1);
+          syncActiveRow();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const rows = document.querySelectorAll("#fdaiCmdList .cmd-row");
+          const target = rows[activeIdx] || rows[0];
+          if (target) target.click();
         }
       });
       renderList();
@@ -1983,6 +2020,13 @@
         if (pop && !pop.hidden && !wrap.contains(e.target)) {
           pop.hidden = true;
           btn?.setAttribute("aria-expanded", "false");
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && pop && !pop.hidden) {
+          pop.hidden = true;
+          btn?.setAttribute("aria-expanded", "false");
+          btn?.focus();
         }
       });
     }

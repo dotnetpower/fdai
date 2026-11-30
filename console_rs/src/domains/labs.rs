@@ -114,7 +114,7 @@ fn default_sim_scenario_kind() -> String {
 }
 
 fn default_sim_steps() -> usize {
-    12
+    24
 }
 
 fn default_sim_damping() -> f64 {
@@ -671,19 +671,21 @@ async fn api_labs_assurance_twin(
     )
 }
 
-fn twin_scenario_model(
-    scenario_kind: &str,
-    blast_hops: usize,
-) -> Option<(
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    bool,
-    f64,
-    Vec<DynamicalCausalEdge>,
-    BTreeMap<String, f64>,
-)> {
+struct TwinScenarioModel {
+    action_type_id: &'static str,
+    treatment_node: &'static str,
+    outcome_node: &'static str,
+    outcome_unit: &'static str,
+    minimize_outcome: bool,
+    baseline_outcome: f64,
+    outcome_scale: f64,
+    min_outcome: f64,
+    conformal_half_width: f64,
+    edges: Vec<DynamicalCausalEdge>,
+    initial_state: BTreeMap<String, f64>,
+}
+
+fn twin_scenario_model(scenario_kind: &str, blast_hops: usize) -> Option<TwinScenarioModel> {
     let blast_factor = 1.0 + (blast_hops.min(12) as f64 * 0.04);
     match scenario_kind {
         "scale_capacity" => {
@@ -705,16 +707,14 @@ fn twin_scenario_model(
                     to: String::from("p95_latency_ms"),
                     weight: (0.85 * blast_factor).min(2.0),
                     polarity: CausalPolarity::Excitatory,
-                    mechanism: CausalMechanismKind::QueueingKingman {
-                        capacity_ceiling: 3.5,
-                    },
+                    mechanism: CausalMechanismKind::Linear,
                     lag_steps: 1,
                     unless_inhibitors: vec![String::from("circuit_breaker")],
                 },
                 DynamicalCausalEdge {
                     from: String::from("p95_latency_ms"),
                     to: String::from("queue_pressure"),
-                    weight: 0.002,
+                    weight: 0.05,
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::Linear,
                     lag_steps: 1,
@@ -723,18 +723,21 @@ fn twin_scenario_model(
             ];
             let mut init = BTreeMap::new();
             init.insert(String::from("capacity_delta"), 0.0);
-            init.insert(String::from("queue_pressure"), 0.45);
-            init.insert(String::from("p95_latency_ms"), 1.85);
-            Some((
-                "action.capacity.scale_pool",
-                "capacity_delta",
-                "p95_latency_ms",
-                "ms",
-                true,
-                14.0,
+            init.insert(String::from("queue_pressure"), 0.0);
+            init.insert(String::from("p95_latency_ms"), 0.0);
+            Some(TwinScenarioModel {
+                action_type_id: "action.capacity.scale_pool",
+                treatment_node: "capacity_delta",
+                outcome_node: "p95_latency_ms",
+                outcome_unit: "ms",
+                minimize_outcome: true,
+                baseline_outcome: 185.0,
+                outcome_scale: 42.0,
+                min_outcome: 25.0,
+                conformal_half_width: 14.0,
                 edges,
-                init,
-            ))
+                initial_state: init,
+            })
         }
         "network_policy" => {
             let edges = vec![
@@ -759,25 +762,28 @@ fn twin_scenario_model(
             ];
             let mut init = BTreeMap::new();
             init.insert(String::from("egress_openness"), 0.0);
-            init.insert(String::from("policy_exposure_score"), 12.0);
-            init.insert(String::from("blast_risk_index"), 15.0);
-            Some((
-                "action.network.policy_change",
-                "egress_openness",
-                "blast_risk_index",
-                "pts",
-                true,
-                4.5,
+            init.insert(String::from("policy_exposure_score"), 0.0);
+            init.insert(String::from("blast_risk_index"), 0.0);
+            Some(TwinScenarioModel {
+                action_type_id: "action.network.policy_change",
+                treatment_node: "egress_openness",
+                outcome_node: "blast_risk_index",
+                outcome_unit: "pts",
+                minimize_outcome: true,
+                baseline_outcome: 15.0,
+                outcome_scale: 12.0,
+                min_outcome: 5.0,
+                conformal_half_width: 4.5,
                 edges,
-                init,
-            ))
+                initial_state: init,
+            })
         }
         "region_failover" => {
             let edges = vec![
                 DynamicalCausalEdge {
                     from: String::from("standby_readiness"),
                     to: String::from("failover_rto_sec"),
-                    weight: (3.8 * blast_factor).min(9.5),
+                    weight: (1.6 * blast_factor).min(9.5),
                     polarity: CausalPolarity::Inhibitory,
                     mechanism: CausalMechanismKind::PiecewiseSaturation {
                         threshold: 2.5,
@@ -789,7 +795,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("failover_rto_sec"),
                     to: String::from("standby_readiness"),
-                    weight: 0.001,
+                    weight: 0.02,
                     polarity: CausalPolarity::Homeostatic,
                     mechanism: CausalMechanismKind::Linear,
                     lag_steps: 1,
@@ -797,25 +803,28 @@ fn twin_scenario_model(
                 },
             ];
             let mut init = BTreeMap::new();
-            init.insert(String::from("standby_readiness"), 0.5);
-            init.insert(String::from("failover_rto_sec"), 240.0);
-            Some((
-                "action.dr.region_failover_rehearsal",
-                "standby_readiness",
-                "failover_rto_sec",
-                "s",
-                true,
-                18.0,
+            init.insert(String::from("standby_readiness"), 0.0);
+            init.insert(String::from("failover_rto_sec"), 0.0);
+            Some(TwinScenarioModel {
+                action_type_id: "action.dr.region_failover_rehearsal",
+                treatment_node: "standby_readiness",
+                outcome_node: "failover_rto_sec",
+                outcome_unit: "s",
+                minimize_outcome: true,
+                baseline_outcome: 240.0,
+                outcome_scale: 35.0,
+                min_outcome: 15.0,
+                conformal_half_width: 18.0,
                 edges,
-                init,
-            ))
+                initial_state: init,
+            })
         }
         "cost_sku_rightsize" => {
             let edges = vec![
                 DynamicalCausalEdge {
                     from: String::from("sku_reduction_tier"),
                     to: String::from("headroom_stress"),
-                    weight: 0.65 * blast_factor,
+                    weight: (0.65 * blast_factor).min(3.0),
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::PiecewiseSaturation {
                         threshold: 1.5,
@@ -827,7 +836,7 @@ fn twin_scenario_model(
                 DynamicalCausalEdge {
                     from: String::from("headroom_stress"),
                     to: String::from("p95_latency_ms"),
-                    weight: 4.2,
+                    weight: 1.8,
                     polarity: CausalPolarity::Excitatory,
                     mechanism: CausalMechanismKind::QueueingKingman {
                         capacity_ceiling: 3.2,
@@ -838,18 +847,21 @@ fn twin_scenario_model(
             ];
             let mut init = BTreeMap::new();
             init.insert(String::from("sku_reduction_tier"), 0.0);
-            init.insert(String::from("headroom_stress"), 0.6);
-            init.insert(String::from("p95_latency_ms"), 120.0);
-            Some((
-                "action.cost.rightsize_sku",
-                "sku_reduction_tier",
-                "p95_latency_ms",
-                "ms",
-                true,
-                12.0,
+            init.insert(String::from("headroom_stress"), 0.0);
+            init.insert(String::from("p95_latency_ms"), 0.0);
+            Some(TwinScenarioModel {
+                action_type_id: "action.cost.rightsize_sku",
+                treatment_node: "sku_reduction_tier",
+                outcome_node: "p95_latency_ms",
+                outcome_unit: "ms",
+                minimize_outcome: true,
+                baseline_outcome: 120.0,
+                outcome_scale: 24.0,
+                min_outcome: 40.0,
+                conformal_half_width: 12.0,
                 edges,
-                init,
-            ))
+                initial_state: init,
+            })
         }
         _ => None,
     }
@@ -909,17 +921,7 @@ async fn api_labs_assurance_twin_simulate(
     };
     let blast_count = blast.as_ref().map_or(0, |b| b.two_hop_nodes.len());
 
-    let Some((
-        default_action_type,
-        treatment_node,
-        outcome_node,
-        outcome_unit,
-        minimize_outcome,
-        conformal_half_width,
-        edges,
-        initial_state,
-    )) = twin_scenario_model(req.scenario_kind.trim(), blast_count)
-    else {
+    let Some(model) = twin_scenario_model(req.scenario_kind.trim(), blast_count) else {
         return build_bad_request_response(
             "assurance-twin",
             "/api/v4/labs/assurance-twin/simulate",
@@ -952,7 +954,7 @@ async fn api_labs_assurance_twin_simulate(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 96)
-            .unwrap_or(default_action_type)
+            .unwrap_or(model.action_type_id)
             .to_string();
         let label = b
             .label
@@ -965,22 +967,22 @@ async fn api_labs_assurance_twin_simulate(
         specs.push(TwinBranchSpec {
             branch_id: bid,
             action_type_id: action_id,
-            treatment_node: String::from(treatment_node),
+            treatment_node: String::from(model.treatment_node),
             do_value: b.do_value,
-            outcome_node: String::from(outcome_node),
+            outcome_node: String::from(model.outcome_node),
         });
     }
 
     let report = match simulate_twin_branches(
-        &edges,
-        &initial_state,
+        &model.edges,
+        &model.initial_state,
         &specs,
         &req.inhibitors,
         req.steps,
         req.damping,
-        conformal_half_width,
+        model.conformal_half_width / model.outcome_scale,
         0.90,
-        minimize_outcome,
+        model.minimize_outcome,
     ) {
         Ok(rep) => rep,
         Err(err) => {
@@ -1013,16 +1015,20 @@ async fn api_labs_assurance_twin_simulate(
             } else {
                 "evaluated"
             };
+            let phys_pred = (model.baseline_outcome + o.predicted_outcome * model.outcome_scale)
+                .max(model.min_outcome);
+            let phys_low = (phys_pred - model.conformal_half_width).max(model.min_outcome);
+            let phys_high = phys_pred + model.conformal_half_width;
             json!({
                 "branch_id": o.branch_id,
                 "label": label,
                 "action_type_id": o.action_type_id,
                 "do_value": do_val,
-                "predicted_outcome": (o.predicted_outcome * 10.0).round() / 10.0,
-                "conformal_lower": (o.conformal_interval.lower * 10.0).round() / 10.0,
-                "conformal_upper": (o.conformal_interval.upper * 10.0).round() / 10.0,
+                "predicted_outcome": (phys_pred * 10.0).round() / 10.0,
+                "conformal_lower": (phys_low * 10.0).round() / 10.0,
+                "conformal_upper": (phys_high * 10.0).round() / 10.0,
                 "target_coverage": o.conformal_interval.target_coverage,
-                "outcome_unit": outcome_unit,
+                "outcome_unit": model.outcome_unit,
                 "converged": o.converged,
                 "steps_executed": o.steps_executed,
                 "inhibited_edges": o.inhibited_edges,
@@ -1082,10 +1088,10 @@ async fn api_labs_assurance_twin_simulate(
         json!({
             "execution_authority": report.execution_authority,
             "scenario_kind": req.scenario_kind,
-            "action_type_id": default_action_type,
-            "treatment_node": treatment_node,
-            "outcome_node": outcome_node,
-            "outcome_unit": outcome_unit,
+            "action_type_id": model.action_type_id,
+            "treatment_node": model.treatment_node,
+            "outcome_node": model.outcome_node,
+            "outcome_unit": model.outcome_unit,
             "objective": report.objective,
             "recommended_branch_id": report.recommended_branch_id,
             "comparison_digest": report.comparison_digest,
@@ -2212,7 +2218,7 @@ mod tests {
         let payload = json!({
             "target_resource": "orders-api",
             "scenario_kind": "scale_capacity",
-            "steps": 12,
+            "steps": 24,
             "damping": 0.6,
             "inhibitors": { "circuit_breaker": false, "autoscaler_cap": false },
             "branches": [
@@ -2250,7 +2256,13 @@ mod tests {
                 assert_eq!(body["data"]["execution_authority"], false);
                 assert_eq!(body["data"]["branches"].as_array().map(Vec::len), Some(3));
                 assert!(body["data"]["comparison_digest"].as_str().is_some());
-                assert!(body["data"]["recommended_branch_id"].as_str().is_some());
+                assert_eq!(body["data"]["recommended_branch_id"], "branch-b");
+                if let Some(branches) = body["data"]["branches"].as_array() {
+                    for b in branches {
+                        let pred = b["predicted_outcome"].as_f64().unwrap_or(0.0);
+                        assert!(pred >= 25.0, "predicted_outcome must respect physical baseline floor: {pred}");
+                    }
+                }
             }
         }
     }

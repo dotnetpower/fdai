@@ -1185,8 +1185,26 @@
       if (["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].includes(panelId)) {
         return `/evidence/${panelId}${q}`;
       }
-      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates"].includes(panelId)) {
+      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates", "change-policies", "knowledge", "workflow-builder", "github", "gitlab", "azure-devops"].includes(panelId)) {
         return `/governance/${panelId}${q}`;
+      }
+      if (["agents", "pantheon", "agent-activity"].includes(panelId)) {
+        return `/agents/${panelId}${q}`;
+      }
+      if (["dashboard", "finops", "control-assurance"].includes(panelId)) {
+        return `/overview/${panelId}${q}`;
+      }
+      if (panelId === "iam" || panelId === "settings-iam") {
+        return `/settings/iam${q}`;
+      }
+      if (["general", "notifications", "models", "integrations", "mcp", "auth"].includes(panelId)) {
+        return `/settings/${panelId}${q}`;
+      }
+      if (["labs", "assurance-twin"].includes(panelId)) {
+        return `/labs/${panelId}${q}`;
+      }
+      if (panelId === "chat") {
+        return `/chat${q}`;
       }
       return `/operations/${panelId}${q}`;
     }

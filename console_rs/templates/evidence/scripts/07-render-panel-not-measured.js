@@ -463,8 +463,9 @@
           }
           return;
         }
-        auditLiveMeta.serverQuery = qTrim.toLowerCase();
-        auditLiveMeta.serverAgent = (auditState.agent && auditState.agent !== "all") ? auditState.agent : "";
+        var isDbFiltered = res.data.source === "postgres-direct";
+        auditLiveMeta.serverQuery = isDbFiltered ? qTrim.toLowerCase() : "";
+        auditLiveMeta.serverAgent = (isDbFiltered && auditState.agent && auditState.agent !== "all") ? auditState.agent : "";
         hydrateAuditFromLive(res.data, !!opts.append, !!opts.fromPulse);
       });
     }

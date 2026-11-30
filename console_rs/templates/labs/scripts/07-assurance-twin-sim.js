@@ -278,7 +278,7 @@
           body: JSON.stringify({
             target_resource: target,
             scenario_kind: scenarioKind,
-            steps: 12,
+            steps: 24,
             damping: 0.6,
             inhibitors: {
               circuit_breaker: breaker,

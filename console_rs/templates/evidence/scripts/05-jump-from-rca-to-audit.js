@@ -33,7 +33,11 @@
               ? safeInternalHref(ci.href)
               : (ci.tab === "trace" && c.corr
                 ? buildPanelItemUrl("trace", "trace:" + c.corr)
-                : (ci.tab === "audit" && ci.auditSeq ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq) : buildPanelItemUrl(ci.tab || "audit", "")));
+                : (ci.tab === "audit" && ci.auditSeq
+                  ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq)
+                  : (ci.tab === "audit" && c.corr
+                    ? buildPanelItemUrl("audit", "", { corr: c.corr })
+                    : buildPanelItemUrl(ci.tab || "audit", ""))));
             var tagTxt = ci.sourceTag || ci.source_tag || (ci.tab === "trace" ? "실행 추적" : (ci.tab === "audit" ? "감사 원장" : "온톨로지"));
             var tsTxt = ci.timestamp ? hzLocalClock(ci.timestamp) : "→";
             var cardChildren = [
@@ -1002,8 +1006,23 @@
         mk("a", {
           className: "insp-action-item",
           id: "evConvToAudit",
-          href: buildPanelItemUrl("audit", ""),
-          onClick: function (ev) { ev.preventDefault(); jumpToTab("audit"); }
+          href: item.corr ? buildPanelItemUrl("audit", "", { corr: item.corr }) : buildPanelItemUrl("audit", ""),
+          onClick: function (ev) {
+            ev.preventDefault();
+            if (item.corr) {
+              resetAuditFilters(true);
+              auditState.corr = item.corr;
+              jumpToTab("audit");
+              if (isEvidenceLiveMode()) {
+                fetchLiveAudit({ append: false, correlationId: item.corr });
+              } else {
+                renderAuditList();
+              }
+              showToast("선택한 대화의 연관 운영 이력을 필터링했습니다.");
+            } else {
+              jumpToTab("audit");
+            }
+          }
         }, [
           mk("span", { text: "관련 운영 이력 보기" }),
           mk("span", { text: "→" })

@@ -648,8 +648,35 @@
       incidents: "/operations/incidents",
       "hil-queue": "/operations/hil-queue",
       ontology: "/governance/ontology",
+      rules: "/governance/rules",
       dashboard: "/overview/dashboard"
     };
+    function resolveTargetCrossLink(rawTarget, ruleId) {
+      var t = String(rawTarget || "").trim();
+      var r = String(ruleId || "").trim();
+      var isPolicyTarget = /\.rego$/i.test(t) || /^policies\//i.test(t) || t === "*.rego";
+      var isConcreteResource = !!(t && !isPolicyTarget && !/[\uAC00-\uD7A3]/.test(t) && !/^(all|none|unknown|-|—|n\/a|\*)$/i.test(t) && !/\s/.test(t));
+      if (isPolicyTarget || (!isConcreteResource && r)) {
+        var isConcreteRule = !!(r && !/\.rego$/i.test(r) && !/^policies\//i.test(r) && !/\*/.test(r));
+        return {
+          href: isConcreteRule ? buildPanelItemUrl("rules", "", { q: r }) : buildPanelItemUrl("rules", ""),
+          label: "운영 규칙 카탈로그 →",
+          isRule: true
+        };
+      }
+      if (isConcreteResource) {
+        return {
+          href: buildPanelItemUrl("ontology", t),
+          label: "영향 리소스 관계도 →",
+          isRule: false
+        };
+      }
+      return {
+        href: buildPanelItemUrl("ontology", ""),
+        label: "영향 리소스 관계도 →",
+        isRule: false
+      };
+    }
     function canonicalPanelPath(panelId) {
       if (typeof window.fdaiPanelUrl === "function") {
         var resolved = window.fdaiPanelUrl(panelId);

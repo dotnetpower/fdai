@@ -368,6 +368,7 @@
             document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
             document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
             selectedCsId = hit.id;
+            if (typeof window.fdaiSwitchCsEntTab === "function") window.fdaiSwitchCsEntTab("issues");
             renderCodeSecurity();
             const sel = `[data-cs-id="${CSS.escape(hit.id)}"]`;
             focusAfter(sel);

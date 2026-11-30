@@ -459,11 +459,22 @@
       return `/${encodeURIComponent(panelId)}`;
     }
 
+    const CROSS_PANEL_FALLBACK_URLS = Object.freeze({
+      onboarding: "/operations/onboarding",
+      "llm-cost": "/overview/llm-cost",
+      github: "/governance/github",
+      ontology: "/governance/ontology",
+      audit: "/evidence/audit",
+      "trust-routing": "/governance/trust-routing",
+      live: "/operations/live",
+      dashboard: "/overview/dashboard",
+      handover: "/agents/handover"
+    });
     function buildCrossPanelUrl(panelId, itemId) {
       if (window.fdaiV4Selection?.buildItemUrl) {
         return window.fdaiV4Selection.buildItemUrl(panelId, itemId || null);
       }
-      const base = settingsPanelUrl(panelId);
+      const base = CROSS_PANEL_FALLBACK_URLS[panelId] || settingsPanelUrl(panelId);
       return itemId ? `${base}?item=${encodeURIComponent(String(itemId))}` : base;
     }
 

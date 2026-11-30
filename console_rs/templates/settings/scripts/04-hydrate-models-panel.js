@@ -412,7 +412,7 @@
                 ["저장 키", String(u.key || "settings:iam:user")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" }
               ]
             });
           });
@@ -467,7 +467,7 @@
                 ["최근 관측 ISO", String(a.last_seen || "—")]
               ],
               footerLinks: [
-                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 이력 보기 →" }
+                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
               ]
             });
           });

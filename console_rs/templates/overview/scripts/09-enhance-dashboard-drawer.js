@@ -122,7 +122,17 @@
           ]).querySelector(".ov-dr-pills"));
           rich.appendChild(sec);
           rich.appendChild(drActionsSection([
-            { label: "Live 모드로 전환해 실제 관측 원장 확인", href: "/overview/dashboard" },
+            {
+              label: "Live 모드로 전환해 실제 관측 원장 확인",
+              onClick: () => {
+                document.getElementById("fdaiDrawerClose")?.click();
+                const liveBtn = document.querySelector('[data-data-mode="live"]');
+                if (liveBtn) liveBtn.click();
+                else if (window.fdaiV4DataMode && typeof window.fdaiV4DataMode.set === "function") {
+                  window.fdaiV4DataMode.set("live");
+                }
+              },
+            },
             { label: "장애 대응 화면에서 실측 인시던트 확인", href: "/operations/incidents" },
           ]));
           mountRichDrawerSlot(rich, true);
@@ -186,7 +196,7 @@
                 sub: `Azure 리소스 중 ${share}% 차지 · 클릭 시 리소스 맵 필터`,
                 badge: `${fmtNum(sc.count)}개`,
                 tone: "live",
-                href: ovBuildItemUrl("dashboard-v2", sc.id),
+                href: ovBuildItemUrl("dashboard-v2", "", { sub: sc.id }),
               }));
             });
             sTop.appendChild(list);
@@ -207,17 +217,21 @@
 
           const unobsData = await fetchDrawerLazyJson("/api/v4/overview/resources?status=uncollected&limit=3", signal);
           if (reqId !== drawerRichReqSeq) return;
-          const unobsItems = unobsData && (Array.isArray(unobsData.resources) ? unobsData.resources : unobsData.items);
+          const unobsItems = unobsData && (
+            Array.isArray(unobsData.items) && unobsData.items.length
+              ? unobsData.items
+              : (Array.isArray(unobsData.resources) ? unobsData.resources : [])
+          );
           if (Array.isArray(unobsItems) && unobsItems.length) {
             const frag = document.createDocumentFragment();
             unobsItems.slice(0, 3).forEach((r) => {
               frag.appendChild(drItemLink({
                 icon: r.icon || "/azure-icons/monitor.svg",
                 title: r.name || r.id,
-                sub: `${ovHumanize.resourceType(r.resource_type || r.type)} · ${r.rg || r.sub || "스코프 미지정"}`,
+                sub: `${ovHumanize.resourceType(r.resource_type || r.type)} · ${r.rg || r.resource_group || r.sub || "스코프 미지정"}`,
                 badge: "상태 미수집",
                 tone: "neutral",
-                href: ovBuildItemUrl("dashboard-v2", r.id),
+                href: ovBuildItemUrl("dashboard-v2", r.id, { status: "uncollected" }),
               }));
             });
             unobsList.replaceChildren(frag);

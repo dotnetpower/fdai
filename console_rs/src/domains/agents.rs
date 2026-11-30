@@ -1882,6 +1882,31 @@ async fn core_json_request(
     Some((status, parsed))
 }
 
+fn normalize_deliberation_artifact_routes(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            if let Some(Value::String(route)) = map.get_mut("target_route") {
+                if route == "/governance/approvals" {
+                    *route = String::from("/operations/hil-queue");
+                } else if route.starts_with("/governance/approvals?") {
+                    *route = route.replacen("/governance/approvals", "/operations/hil-queue", 1);
+                } else if route == "/agents/deliberations" || route.starts_with("/agents/deliberations?") {
+                    *route = String::from("/agents/agent-activity?view=deliberations");
+                }
+            }
+            for v in map.values_mut() {
+                normalize_deliberation_artifact_routes(v);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_deliberation_artifact_routes(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn api_agents_deliberations(
     State(state): State<AppState>,
     Query(q): Query<DeliberationsListQuery>,
@@ -1895,8 +1920,9 @@ async fn api_agents_deliberations(
         path.push_str("&cadence=");
         path.push_str(&cad);
     }
-    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+    if let Some((status, mut payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
         if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
             return json_no_store(
                 StatusCode::OK,
                 json!({
@@ -1945,7 +1971,10 @@ async fn api_agents_deliberation_one(
         );
     }
     let path = format!("/internal/deliberations/{trimmed}");
-    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+    if let Some((status, mut payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+        if status == 200 {
+            normalize_deliberation_artifact_routes(&mut payload);
+        }
         let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
         return json_no_store(
             code,
