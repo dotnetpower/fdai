@@ -12,7 +12,8 @@ five live-tested Azure hosting topologies under identical workloads so you can c
 balance of latency, monthly cost, identity isolation, and operational overhead.
 
 > **Deployment scope:** This guide covers streamlined 3-service Pure-Rust Console deployments on
-> Azure (including `scripts/deployment/azure/deploy-console-aca.sh`) and hosting trade-offs. For
+> Azure using the 2x2 same-region matrix (`ACA` or `AKS` combined with `managed` or `self-hosted`
+> PostgreSQL via `scripts/deployment/azure/deploy-console-azure.sh`) and hosting trade-offs. For
 > private-network AKS installations, Release Hub image verification, or Lifecycle Hub-managed
 > lifecycles, see [Deploy Quickstart](deploy-quickstart.md) and
 > [Hub-managed lifecycle](../roadmap/deployment/hub-managed-lifecycle.md).
@@ -95,11 +96,26 @@ observed Azure resources), and the same keyless Azure OpenAI deployment.
   checks. Avoid exposing ACI directly to public browsers because it lacks built-in HTTPS and
   Easy Auth.
 
-## Quick deployment with Azure Container Apps
+## Choose a same-region deployment profile (2x2 matrix)
+
+To eliminate cross-region database round-trip overhead (`2-4 ms` co-located vs `140+ ms`
+cross-region), FDAI's streamlined Azure installer keeps compute and PostgreSQL in the **same
+Azure region** and lets you choose both the runtime platform and the PostgreSQL hosting model:
+
+| Runtime (`--runtime`) | Database (`--database`) | PostgreSQL implementation | Best suited for |
+|-----------------------|-------------------------|---------------------------|-----------------|
+| `aca` (same region) | `managed` (`postgres-flex`, default) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL, automated backups and PITR) | Production ACA deployments where Managed PostgreSQL SKUs are available in your target region |
+| `aca` (same region) | `self-hosted` (`postgres-aca`) | Internal TCP Container App (`ca-fdai-postgres:5432`, `pgvector/pgvector:pg16`, optional Azure Files mount) | Fast dev/test or regions where `Microsoft.DBforPostgreSQL` SKUs are restricted in your subscription |
+| `aks` (same region) | `managed` (`postgres-flex`, default) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL) + AKS Workload Identity deployments | Production Kubernetes teams standardizing on AKS with managed database operations |
+| `aks` (same region) | `self-hosted` (`postgres-aks`) | In-cluster Kubernetes `StatefulSet` ([`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml), `pgvector/pgvector:pg16`, 32 GiB `managed-csi-premium` PVC, `ClusterIP` `fdai-postgres:5432`) | Any Azure region (including regions without Managed PostgreSQL SKUs) needing persistent Managed Disk storage and sub-2 ms cluster-local DB latency |
+
+## Quick deployment with `deploy-console-azure.sh`
 
 The repository ships a customer-agnostic, single-command deployment script at
-[`scripts/deployment/azure/deploy-console-aca.sh`](../../scripts/deployment/azure/deploy-console-aca.sh)
+[`scripts/deployment/azure/deploy-console-azure.sh`](../../scripts/deployment/azure/deploy-console-azure.sh)
 that works on any fresh Azure subscription after `az login`.
+[`scripts/deployment/azure/deploy-console-aca.sh`](../../scripts/deployment/azure/deploy-console-aca.sh)
+remains available as a backwards-compatible wrapper for `--runtime aca`.
 
 ### Prerequisites
 
@@ -107,53 +123,80 @@ Confirm the following prerequisites before running the script:
 
 - Azure CLI signed in to the target subscription (`az login`).
 - Permission in the target subscription to create resource groups, Azure Container Registry (ACR),
-  Azure PostgreSQL Flexible Server, Azure Container Apps, and User-Assigned Managed Identities
-  (UAMIs).
+  User-Assigned Managed Identities (UAMIs), and your chosen runtime (`Microsoft.App` for ACA or
+  `Microsoft.ContainerService` plus `kubectl` for AKS) and database (`Microsoft.DBforPostgreSQL`
+  for `managed`).
 - Permission in Microsoft Entra ID to create an App Registration and assign its `Owner` app role
   to your account.
 - Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
 
 ### Run the deployment script
 
+Preview any combination first with `--dry-run` (makes no Azure changes):
+
 ```bash
 az login
 az account show --query '{subscription:id,name:name}' --output table
 
-scripts/deployment/azure/deploy-console-aca.sh \
-  --resource-group <resource-group> \
-  --region <azure-region>
+# 1. ACA same-region + Managed PostgreSQL Flexible Server (default)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database managed \
+  --resource-group <resource-group> --region <azure-region>
+
+# 2. ACA same-region + Self-hosted PostgreSQL (internal TCP container)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database self-hosted \
+  --resource-group <resource-group> --region <azure-region>
+
+# 3. AKS same-region + Managed PostgreSQL Flexible Server
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aks --database managed \
+  --resource-group <resource-group> --region <azure-region>
+
+# 4. AKS same-region + Self-hosted PostgreSQL StatefulSet (Managed Disk PVC)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aks --database self-hosted \
+  --resource-group <resource-group> --region <azure-region>
 ```
 
 To bind a custom domain with ACA Managed TLS, add the DNS options:
 
 ```bash
-scripts/deployment/azure/deploy-console-aca.sh \
-  --resource-group <resource-group> \
-  --region <azure-region> \
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database managed \
+  --resource-group <resource-group> --region <azure-region> \
   --custom-domain console.example.com \
   --dns-rg <dns-resource-group> \
   --dns-zone example.com
 ```
 
-If you omit `--region`, the script queries your subscription's
-`Microsoft.DBforPostgreSQL` regional capabilities and automatically chooses the first available
-region so PostgreSQL Flexible Server and the ACA environment are always co-located.
+If you omit `--region`:
+
+- With `--database managed`, the script queries your subscription's `Microsoft.DBforPostgreSQL`
+  regional capabilities and selects the first available region so PostgreSQL Flexible Server and
+  compute are always co-located.
+- With `--database self-hosted`, no `Microsoft.DBforPostgreSQL` SKU is required, so you can
+  deploy directly into any region that supports ACA or AKS.
 
 ### What the script automates
 
-1. Selects a PostgreSQL-capable region and creates the resource group and ACR (or reuses
-   `--acr-name`).
-2. Creates two separated Managed Identities: a Console/Operator identity (`AcrPull` only; add
-   `Cognitive Services OpenAI User` on your Azure OpenAI resource for keyless chat) and a Core
-   Observer identity (`AcrPull` plus subscription `Reader`).
-3. Provisions Azure PostgreSQL Flexible Server with SSL required (`--pg-server` reuses an existing
-   server) and runs all SQL migrations.
+1. Selects the target region so compute and PostgreSQL stay co-located, and creates the resource
+   group and ACR (or reuses `--acr-name`).
+2. Creates two separated Managed Identities: a Console/Operator identity (`AcrPull` plus optional
+   `Cognitive Services OpenAI User` for keyless chat) and a Core Observer identity (`AcrPull` plus
+   subscription `Reader`).
+3. Provisions PostgreSQL in the same region: either Azure PostgreSQL Flexible Server with SSL
+   required (`--database managed`, or reuses `--pg-server`), an ACA internal TCP container
+   (`--runtime aca --database self-hosted`), or the AKS `StatefulSet` in
+   [`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml)
+   (`--runtime aks --database self-hosted`), then applies all repository SQL migrations.
 4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
    `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
    `FDAI_EASY_AUTH_ASSERTION_KEY` secret.
 5. Builds the distroless images from [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)
-   (skip with `--skip-build` when reusing prebuilt tags) and deploys `ca-fdai-core`,
-   `ca-fdai-operator`, and `ca-fdai-console-v4` with Easy Auth v2 configured.
+   (skip with `--skip-build` when reusing prebuilt tags) and deploys `fdai-core-control-plane`,
+   `fdai-operator-service`, and `fdai-console-v4` to ACA (with Easy Auth v2) or AKS (with Azure
+   Workload Identity federated credentials).
 
 ## Alternative: App Service Linux B1 Sidecars
 

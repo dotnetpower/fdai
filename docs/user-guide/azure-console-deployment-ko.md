@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 1688ab1d3014160548ca4ac5836796e0b5ab7700
-translation_revised: 2026-11-30
+translation_source_sha: 51f83e65fee93beaf8e392d652a0af61fb3862c3
+translation_revised: 2026-12-01
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -14,10 +14,11 @@ Microsoft Entra ID 로그인, Azure Database for PostgreSQL Flexible Server, 키
 동일한 워크로드 기준으로 실제 배포하여 측정한 5가지 Azure 호스팅 구성을 비교하고, 지연 시간,
 월간 비용, 신원 분리, 운영 부담 사이에서 환경에 맞는 방식을 선택하도록 안내합니다.
 
-> **배포 범위:** 이 문서는 3-서비스 Pure-Rust 콘솔의 간소화된 Azure 배포
-> (`scripts/deployment/azure/deploy-console-aca.sh`)와 호스팅 구성별 장단점을 다룹니다.
-> 비공개 Virtual Network 기반 AKS 설치, Release Hub 서명 이미지 검증, Lifecycle Hub 관리형
-> 수명 주기 배포는 [배포 빠른 시작](deploy-quickstart-ko.md)과
+> **배포 범위:** 이 문서는 2x2 동일 리전 매트릭스(`ACA` 또는 `AKS`와 `managed` 또는
+> `self-hosted` PostgreSQL 조합, `scripts/deployment/azure/deploy-console-azure.sh`)를 사용한
+> 3-서비스 Pure-Rust 콘솔의 간소화된 Azure 배포와 호스팅 구성별 장단점을 다룹니다. 비공개
+> Virtual Network 기반 AKS 설치, Release Hub 서명 이미지 검증, Lifecycle Hub 관리형 수명 주기
+> 배포는 [배포 빠른 시작](deploy-quickstart-ko.md)과
 > [Hub 관리형 수명 주기](../roadmap/deployment/hub-managed-lifecycle-ko.md)를 참조하세요.
 
 ## 이 문서에서 다루는 내용
@@ -93,63 +94,105 @@ Azure 리소스 820건 적재), 동일한 키 없는 Azure OpenAI 배포본을 �
   용도에 적합합니다. 내장 HTTPS와 Easy Auth가 없으므로 공용 인터넷의 브라우저 대상으로 직접
   노출하지 않는 것이 좋습니다.
 
-## Azure Container Apps 빠른 배포
+## 동일 리전 배포 프로필 선택 (2x2 매트릭스)
+
+리전 간 데이터베이스 왕복 지연(동일 리전 `2-4 ms` 대비 원격 리전 `140 ms` 이상)을 없애기 위해
+FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상 **동일 Azure 리전**에 배치하며,
+런타임 플랫폼과 PostgreSQL 호스팅 방식을 각각 선택할 수 있습니다.
+
+| 런타임 (`--runtime`) | 데이터베이스 (`--database`) | PostgreSQL 구성 방식 | 적합한 상황 |
+|----------------------|-----------------------------|----------------------|-------------|
+| `aca` (동일 리전) | `managed` (`postgres-flex`, 기본값) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL, 자동 백업 및 PITR) | 대상 리전에서 Managed PostgreSQL SKU를 사용할 수 있는 프로덕션 ACA 배포 |
+| `aca` (동일 리전) | `self-hosted` (`postgres-aca`) | 내부 TCP Container App (`ca-fdai-postgres:5432`, `pgvector/pgvector:pg16`, 선택적 Azure Files 마운트) | 빠른 개발/테스트 또는 구독에서 `Microsoft.DBforPostgreSQL` SKU가 제한된 리전 |
+| `aks` (동일 리전) | `managed` (`postgres-flex`, 기본값) | Azure Database for PostgreSQL Flexible Server (PG 16, SSL) + AKS Workload Identity 배포 | Kubernetes 운영 표준을 유지하면서 DB 관리는 관리형 서비스에 위임하려는 프로덕션 팀 |
+| `aks` (동일 리전) | `self-hosted` (`postgres-aks`) | 클러스터 내부 Kubernetes `StatefulSet` ([`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml), `pgvector/pgvector:pg16`, 32 GiB `managed-csi-premium` PVC, `ClusterIP` `fdai-postgres:5432`) | Managed PostgreSQL SKU 제약이 있는 리전을 포함해 어느 Azure 리전에서나 영구 Managed Disk와 `2 ms` 미만 클러스터 내부 DB 지연이 필요한 경우 |
+
+## `deploy-console-azure.sh` 빠른 배포
 
 저장소에는 `az login`만으로 새로운 Azure 구독에서 바로 실행할 수 있는 고객 중립 단일 명령
-배포 스크립트 [`scripts/deployment/azure/deploy-console-aca.sh`](../../scripts/deployment/azure/deploy-console-aca.sh)가
-포함되어 있습니다.
+배포 스크립트 [`scripts/deployment/azure/deploy-console-azure.sh`](../../scripts/deployment/azure/deploy-console-azure.sh)가
+포함되어 있습니다. 기존 [`scripts/deployment/azure/deploy-console-aca.sh`](../../scripts/deployment/azure/deploy-console-aca.sh)는
+`--runtime aca`로 위임하는 하위 호환 래퍼로 유지됩니다.
 
 ### 사전 요구 사항
 
 스크립트를 실행하기 전에 다음 항목을 확인하세요.
 
 - 대상 구독에 로그인된 Azure CLI 세션(`az login`).
-- 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), Azure PostgreSQL Flexible Server,
-  Azure Container Apps, User-Assigned Managed Identity(UAMI)를 생성할 권한.
+- 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI)와
+  선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`) 및
+  데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`)를 생성할 권한.
 - Microsoft Entra ID에서 앱 등록을 생성하고 본인 계정에 `Owner` 앱 역할을 할당할 권한.
 - 선택 사항: `console.example.com` 같은 사용자 지정 도메인을 연결할 경우 해당 Azure DNS 영역.
 
 ### 배포 스크립트 실행
 
+실제 Azure 리소스를 변경하기 전에 `--dry-run` 옵션으로 선택한 조합의 계획을 먼저 확인할 수
+있습니다.
+
 ```bash
 az login
 az account show --query '{subscription:id,name:name}' --output table
 
-scripts/deployment/azure/deploy-console-aca.sh \
-  --resource-group <resource-group> \
-  --region <azure-region>
+# 1. ACA 동일 리전 + Managed PostgreSQL Flexible Server (기본값)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database managed \
+  --resource-group <resource-group> --region <azure-region>
+
+# 2. ACA 동일 리전 + 설치형 PostgreSQL (내부 TCP 컨테이너)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database self-hosted \
+  --resource-group <resource-group> --region <azure-region>
+
+# 3. AKS 동일 리전 + Managed PostgreSQL Flexible Server
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aks --database managed \
+  --resource-group <resource-group> --region <azure-region>
+
+# 4. AKS 동일 리전 + 설치형 PostgreSQL StatefulSet (Managed Disk PVC)
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aks --database self-hosted \
+  --resource-group <resource-group> --region <azure-region>
 ```
 
 ACA Managed TLS와 함께 사용자 지정 도메인을 연결하려면 DNS 옵션을 추가하세요.
 
 ```bash
-scripts/deployment/azure/deploy-console-aca.sh \
-  --resource-group <resource-group> \
-  --region <azure-region> \
+scripts/deployment/azure/deploy-console-azure.sh \
+  --runtime aca --database managed \
+  --resource-group <resource-group> --region <azure-region> \
   --custom-domain console.example.com \
   --dns-rg <dns-resource-group> \
   --dns-zone example.com
 ```
 
-`--region`을 생략하면 스크립트가 구독의 `Microsoft.DBforPostgreSQL` 리전별 가용 SKU를 조회해
-사용 가능한 첫 리전을 자동 선택하므로, PostgreSQL Flexible Server와 ACA 환경이 항상 같은
-리전에 배치됩니다.
+`--region`을 생략하면 데이터베이스 모드에 따라 다음과 같이 동작합니다.
+
+- `--database managed`인 경우 구독의 `Microsoft.DBforPostgreSQL` 리전별 가용 SKU를 조회해
+  사용 가능한 첫 리전을 자동 선택하므로, PostgreSQL Flexible Server와 컴퓨팅이 항상 같은
+  리전에 배치됩니다.
+- `--database self-hosted`인 경우 `Microsoft.DBforPostgreSQL` SKU 제약이 없으므로 ACA 또는
+  AKS를 지원하는 원하는 리전에 바로 배포할 수 있습니다.
 
 ### 스크립트가 자동으로 처리하는 작업
 
-1. PostgreSQL을 지원하는 리전을 선택하고 리소스 그룹과 ACR을 생성합니다(`--acr-name`으로
-   기존 ACR 재사용 가능).
-2. 역할이 분리된 2개의 Managed Identity를 생성합니다. 콘솔/Operator 신원에는 `AcrPull`만
-   부여하고(키 없는 채팅을 쓰려면 Azure OpenAI 리소스에 `Cognitive Services OpenAI User` 추가),
-   Core 관측 신원에는 `AcrPull`과 구독 `Reader` 권한을 부여합니다.
-3. SSL이 강제된 Azure PostgreSQL Flexible Server를 프로비저닝하고(`--pg-server`로 기존 서버
-   재사용 가능) 모든 SQL 마이그레이션을 적용합니다.
+1. 컴퓨팅과 PostgreSQL이 같은 리전에 배치되도록 대상 리전을 선택하고 리소스 그룹과 ACR을
+   생성합니다(`--acr-name`으로 기존 ACR 재사용 가능).
+2. 역할이 분리된 2개의 Managed Identity를 생성합니다. 콘솔/Operator 신원에는 `AcrPull`(키 없는
+   채팅 시 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 추가)을, Core 관측 신원에는
+   `AcrPull`과 구독 `Reader` 권한을 부여합니다.
+3. 선택한 방식에 따라 동일 리전에 PostgreSQL을 구성하고 저장소의 모든 SQL 마이그레이션을
+   적용합니다(`--database managed`는 SSL 필수 Azure PostgreSQL Flexible Server 또는 `--pg-server`
+   재사용, `--runtime aca --database self-hosted`는 ACA 내부 TCP 컨테이너, `--runtime aks
+   --database self-hosted`는 [`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml)
+   기반 AKS `StatefulSet`).
 4. 테넌트에 바인딩된 Entra ID v2 앱 등록(`Owner`, `Approver`, `Contributor`, `Reader` 역할)을
    생성하고, 실행 계정에 `Owner` 역할을 할당하며, 32바이트 이상의 `FDAI_EASY_AUTH_ASSERTION_KEY`
    시크릿을 생성합니다.
 5. [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)로 distroless
-   이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) Easy Auth v2가 구성된
-   `ca-fdai-core`, `ca-fdai-operator`, `ca-fdai-console-v4`를 배포합니다.
+   이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) `fdai-core-control-plane`,
+   `fdai-operator-service`, `fdai-console-v4`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
+   Identity 연합 자격 증명 포함)에 배포합니다.
 
 ## 대안: App Service Linux B1 Sidecar
 
