@@ -55,7 +55,7 @@ jobs:
     name: Pure-Rust workspace check, xtask, SQL migrations & tests
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 45
     steps:
       - name: Checkout

@@ -37,6 +37,7 @@
     "changes": "control",
     "protected-ci-source": "control",
     "required": "control",
+    "rust-workspace-gates": "general",
     "python-tests": "general",
     "python-tests-ssd": "general",
     "python-tests-elastic": "general",
