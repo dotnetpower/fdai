@@ -1,0 +1,1569 @@
+//! Real Multi-Language CST/AST Extractor powered by `tree-sitter` (6 Official MIT Grammars:
+//! Python, TypeScript/JS, Java, C#, Go, C/C++) (`#![forbid(unsafe_code)]`).
+//!
+//! Supports:
+//! - True syntax trees (multiline method chaining, nested closures, generics, destructuring, comments/strings)
+//! - Strong-Kill SSA reassignment (reassignment to a safe constant kills prior taint!)
+//! - Negated `else` branch guards (`if (cond) { ... } else { /* !(cond) */ }`) for SMT Dead-Branch Veto
+//! - Key- and Index-Sensitive Container tracking (`map.put("k", v)` / `map.get("k")`, `list.add(v)` / `list.get(i)`)
+//! - Constant-folded `switch` case pruning (`"ABC".charAt(1)` == `'B'` -> only matching case executes!)
+//! - C/C++ heap allocation / free / use-after-free / double-free typestate edges.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use analyzer_edb::{
+    sha256_hex, CodeEdb, EdgeKind, FunctionMeta, Language, NodeKind, SemanticTier, SourceSpan,
+    SymId,
+};
+use tree_sitter::{Node, Parser};
+
+pub const MAX_AST_DEPTH: usize = 128;
+
+#[derive(Clone, Debug)]
+pub struct TsPendingCall {
+    pub call_node_id: u32,
+    pub call_site_id: u32,
+    pub callee_name: String,
+    pub arg_nodes: Vec<u32>,
+    pub lhs_node: Option<u32>,
+    pub enclosing_fn: u32,
+}
+
+fn configure_parser(lang: Language) -> Option<Parser> {
+    let mut parser = Parser::new();
+    let res = match lang {
+        Language::Python => parser.set_language(&tree_sitter_python::LANGUAGE.into()),
+        Language::TypeScript => {
+            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+        }
+        Language::Java => parser.set_language(&tree_sitter_java::LANGUAGE.into()),
+        Language::CSharp => parser.set_language(&tree_sitter_c_sharp::LANGUAGE.into()),
+        Language::Go => parser.set_language(&tree_sitter_go::LANGUAGE.into()),
+        Language::CCpp => parser.set_language(&tree_sitter_cpp::LANGUAGE.into()),
+        Language::Rust | Language::IaCWorkflow => return None,
+    };
+    res.ok().map(|()| parser)
+}
+
+fn node_text<'a>(node: Node<'_>, src: &'a str) -> &'a str {
+    let r = node.byte_range();
+    src.get(r).unwrap_or("")
+}
+
+fn node_span(node: Node<'_>, file_id: SymId) -> SourceSpan {
+    let s = node.start_position();
+    let e = node.end_position();
+    SourceSpan {
+        file_id,
+        start_line: u32::try_from(s.row + 1).unwrap_or(1),
+        start_col: u32::try_from(s.column + 1).unwrap_or(1),
+        end_line: u32::try_from(e.row + 1).unwrap_or(1),
+        end_col: u32::try_from(e.column + 1).unwrap_or(1),
+    }
+}
+
+fn is_fn_node_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_definition"
+            | "function_declaration"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "arrow_function"
+            | "function_expression"
+    )
+}
+
+fn is_call_node_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "call"
+            | "call_expression"
+            | "method_invocation"
+            | "invocation_expression"
+            | "object_creation_expression"
+    )
+}
+
+/// Callee-AST-based sanitizer classifier (`CA-RT-12`): inspects ONLY the actual invoked
+/// callee symbol (never arbitrary comment/string-literal contents) so attackers cannot
+/// spoof sanitizers with `res.send(input + "/* escapeHtml */")`.
+fn detect_sanitizers_by_callee(callee: &str, full_call_text: &str) -> Vec<&'static str> {
+    let cl = callee.to_ascii_lowercase();
+    let short = cl.rsplit(['.', ':']).next().unwrap_or(&cl);
+    let fl = full_call_text.to_ascii_lowercase();
+    let mut domains = Vec::new();
+    if short == "setstring"
+        || short == "addwithvalue"
+        || short == "bind"
+        || short == "sql_escape"
+        || (short == "execute"
+            && (fl.contains(", (") || fl.contains(", [") || fl.contains("?,") || fl.contains("$1")))
+    {
+        domains.push("sql");
+    }
+    if matches!(
+        short,
+        "escape_html"
+            | "escape"
+            | "encodeforhtml"
+            | "htmlescape"
+            | "escapehtml"
+            | "escapehtml4"
+            | "htmlencode"
+            | "sanitize"
+    ) && (short != "escape" || cl.contains("html"))
+        && (short != "sanitize" || cl.contains("dompurify") || cl.contains("html"))
+    {
+        domains.push("xss");
+    }
+    if matches!(short, "quote" | "escapeshellarg") && (short != "quote" || cl.contains("shlex")) {
+        domains.push("cmd");
+    }
+    if matches!(
+        short,
+        "canonicalize" | "realpath" | "normalize" | "clean" | "getcanonicalpath"
+    ) {
+        domains.push("path");
+    }
+    if matches!(
+        short,
+        "allowlist" | "validate_url" | "is_safe_url" | "reject_private_ip"
+    ) {
+        domains.push("ssrf");
+    }
+    if matches!(short, "parseint" | "int" | "atoi" | "parselong") {
+        domains.push("sql");
+        domains.push("cmd");
+        domains.push("path");
+    }
+    domains
+}
+
+fn negate_cond(cond: &str) -> String {
+    let t = cond.trim().trim_start_matches('(').trim_end_matches(')').trim();
+    if t.eq_ignore_ascii_case("true") {
+        return String::from("false");
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return String::from("true");
+    }
+    if let Some((l, r)) = t.split_once("==") {
+        return format!("{} != {}", l.trim(), r.trim());
+    }
+    if let Some((l, r)) = t.split_once("!=") {
+        return format!("{} == {}", l.trim(), r.trim());
+    }
+    if let Some((l, r)) = t.split_once("<=") {
+        return format!("{} > {}", l.trim(), r.trim());
+    }
+    if let Some((l, r)) = t.split_once(">=") {
+        return format!("{} < {}", l.trim(), r.trim());
+    }
+    if let Some((l, r)) = t.split_once('<') {
+        return format!("{} >= {}", l.trim(), r.trim());
+    }
+    if let Some((l, r)) = t.split_once('>') {
+        return format!("{} <= {}", l.trim(), r.trim());
+    }
+    if let Some(inner) = t.strip_prefix('!').or_else(|| t.strip_prefix("not ")) {
+        return inner.trim().to_owned();
+    }
+    format!("!{t}")
+}
+
+/// Strips ONLY balanced outer parentheses wrapping the entire expression:
+/// `((7 * 18) + num)` -> `(7 * 18) + num`, NOT `7 * 18) + num`!
+fn strip_outer_balanced_parens(raw: &str) -> &str {
+    let mut s = raw.trim();
+    while s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+        let bytes = s.as_bytes();
+        let mut depth = 0_i32;
+        let mut wraps_whole = true;
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 && i + 1 < bytes.len() {
+                        wraps_whole = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if wraps_whole && depth == 0 {
+            s = s[1..s.len() - 1].trim();
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+/// Evaluates simple constant string/char/int expressions (used for OWASP switch/branch constant folding).
+fn eval_const_char_or_int(
+    expr_text: &str,
+    const_strs: &BTreeMap<String, String>,
+    const_ints: &BTreeMap<String, i64>,
+) -> Option<String> {
+    let t = strip_outer_balanced_parens(expr_text);
+    if let Ok(v) = t.parse::<i64>() {
+        return Some(v.to_string());
+    }
+    if (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 3)
+        || (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+    {
+        return Some(t[1..t.len() - 1].to_owned());
+    }
+    if let Some(s) = const_strs.get(t) {
+        return Some(s.clone());
+    }
+    if let Some(v) = const_ints.get(t) {
+        return Some(v.to_string());
+    }
+    // Java `guess.charAt(1)` or `"ABC".charAt(1)`
+    if let Some((recv, rest)) = t.split_once(".charAt(") {
+        let idx_str = rest.strip_suffix(')')?.trim();
+        let idx = idx_str
+            .parse::<usize>()
+            .ok()
+            .or_else(|| const_ints.get(idx_str).and_then(|&v| usize::try_from(v).ok()))?;
+        let base_str = if recv.starts_with('"') && recv.ends_with('"') && recv.len() >= 2 {
+            recv[1..recv.len() - 1].to_owned()
+        } else {
+            const_strs.get(recv.trim())?.clone()
+        };
+        return base_str.chars().nth(idx).map(|c| c.to_string());
+    }
+    None
+}
+
+/// Evaluates constant boolean conditions like `(7 * 42) - num > 200` (common in OWASP BenchmarkJava!).
+fn eval_const_bool_cond(
+    cond: &str,
+    const_ints: &BTreeMap<String, i64>,
+    const_strs: &BTreeMap<String, String>,
+) -> Option<bool> {
+    let t = strip_outer_balanced_parens(cond);
+    if t.eq_ignore_ascii_case("true") {
+        return Some(true);
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return Some(false);
+    }
+    // Check `a.equals(b)`
+    if let Some((lhs, rest)) = t.split_once(".equals(") {
+        if let Some(rhs) = rest.strip_suffix(')') {
+            let lv = eval_const_char_or_int(lhs, const_strs, const_ints)?;
+            let rv = eval_const_char_or_int(rhs, const_strs, const_ints)?;
+            return Some(lv == rv);
+        }
+    }
+    // Numeric comparisons with constant arithmetic evaluation
+    for (op_str, cmp_kind) in [
+        ("==", 0_u8),
+        ("!=", 1),
+        ("<=", 2),
+        (">=", 3),
+        ("<", 4),
+        (">", 5),
+    ] {
+        if let Some((l, r)) = t.split_once(op_str) {
+            if let (Some(lv), Some(rv)) = (eval_const_arith(l, const_ints), eval_const_arith(r, const_ints)) {
+                return Some(match cmp_kind {
+                    0 => lv == rv,
+                    1 => lv != rv,
+                    2 => lv <= rv,
+                    3 => lv >= rv,
+                    4 => lv < rv,
+                    _ => lv > rv,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn eval_const_arith(expr: &str, const_ints: &BTreeMap<String, i64>) -> Option<i64> {
+    let t = strip_outer_balanced_parens(expr);
+    if let Ok(v) = t.parse::<i64>() {
+        return Some(v);
+    }
+    if let Some(&v) = const_ints.get(t) {
+        return Some(v);
+    }
+    // Parse top-level `+` or `-` outside parens
+    let bytes = t.as_bytes();
+    let mut depth = 0_i32;
+    for i in (0..bytes.len()).rev() {
+        match bytes[i] {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            b'+' | b'-' if depth == 0 && i > 0 => {
+                let l = eval_const_arith(&t[..i], const_ints)?;
+                let r = eval_const_arith(&t[i + 1..], const_ints)?;
+                return Some(if bytes[i] == b'+' {
+                    l.saturating_add(r)
+                } else {
+                    l.saturating_sub(r)
+                });
+            }
+            _ => {}
+        }
+    }
+    for i in (0..bytes.len()).rev() {
+        match bytes[i] {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            b'*' | b'/' if depth == 0 && i > 0 => {
+                let l = eval_const_arith(&t[..i], const_ints)?;
+                let r = eval_const_arith(&t[i + 1..], const_ints)?;
+                if bytes[i] == b'/' {
+                    return l.checked_div(r);
+                }
+                return Some(l.saturating_mul(r));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+struct TsWalker<'a> {
+    src: &'a str,
+    path: &'a str,
+    lang: Language,
+    file_id: SymId,
+    file_node: u32,
+    edb: &'a mut CodeEdb,
+    pending_calls: &'a mut Vec<TsPendingCall>,
+    fn_by_bare: &'a mut BTreeMap<String, Vec<usize>>,
+    fn_by_qual: &'a mut BTreeMap<String, usize>,
+    next_call_site_id: &'a mut u32,
+    current_fn_node: u32,
+    current_fn_idx: Option<usize>,
+    var_env: BTreeMap<String, u32>,
+    const_ints: BTreeMap<String, i64>,
+    const_strs: BTreeMap<String, String>,
+    /// Container models: `map_name -> (key -> node_id)` and `list_name -> Vec<node_id>`.
+    map_entries: BTreeMap<String, BTreeMap<String, u32>>,
+    list_entries: BTreeMap<String, Vec<u32>>,
+    guard_stack: Vec<SymId>,
+    allocated_vars: BTreeMap<String, u32>,
+    freed_vars: BTreeSet<String>,
+    resource_props: &'a BTreeMap<String, String>,
+    ast_depth: usize,
+    depth_exceeded: bool,
+}
+
+impl<'a> TsWalker<'a> {
+    fn extract_callee_name(&self, call_node: Node<'_>) -> String {
+        if let Some(func) = call_node.child_by_field_name("function") {
+            return node_text(func, self.src).trim().to_owned();
+        }
+        if call_node.kind() == "method_invocation" {
+            let obj = call_node
+                .child_by_field_name("object")
+                .map(|n| node_text(n, self.src).trim())
+                .unwrap_or("");
+            let name = call_node
+                .child_by_field_name("name")
+                .map(|n| node_text(n, self.src).trim())
+                .unwrap_or("");
+            return if obj.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{obj}.{name}")
+            };
+        }
+        if call_node.kind() == "object_creation_expression" {
+            if let Some(ty) = call_node.child_by_field_name("type") {
+                return node_text(ty, self.src).trim().to_owned();
+            }
+        }
+        node_text(call_node, self.src)
+            .split('(')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    }
+
+    fn collect_arg_nodes(&mut self, call_node: Node<'_>) -> Vec<u32> {
+        let mut arg_ids = Vec::new();
+        let args_container = call_node
+            .child_by_field_name("arguments")
+            .or_else(|| {
+                let mut cur = call_node.walk();
+                let found = call_node
+                    .children(&mut cur)
+                    .find(|c| matches!(c.kind(), "argument_list" | "arguments"));
+                found
+            });
+        let Some(ac) = args_container else {
+            return arg_ids;
+        };
+        let mut cur = ac.walk();
+        for child in ac.named_children(&mut cur) {
+            if let Some(aid) = self.eval_expr(child) {
+                arg_ids.push(aid);
+            }
+        }
+        arg_ids
+    }
+
+    fn eval_expr(&mut self, node: Node<'_>) -> Option<u32> {
+        if self.ast_depth >= MAX_AST_DEPTH {
+            if !self.depth_exceeded {
+                self.depth_exceeded = true;
+                self.edb.add_coverage_limit(
+                    "frontend.max_ast_depth_exceeded",
+                    format!(
+                        "tree-sitter AST depth exceeded MAX_AST_DEPTH={MAX_AST_DEPTH} in {}",
+                        self.path
+                    ),
+                );
+            }
+            return None;
+        }
+        self.ast_depth += 1;
+        let out = self.eval_expr_inner(node);
+        self.ast_depth -= 1;
+        out
+    }
+
+    fn eval_expr_inner(&mut self, node: Node<'_>) -> Option<u32> {
+        let kind = node.kind();
+        let text = node_text(node, self.src).trim();
+        let span = node_span(node, self.file_id);
+
+        match kind {
+            "identifier" => {
+                if self.lang == Language::CCpp && self.freed_vars.contains(text) {
+                    if let Some(&alloc_id) = self.allocated_vars.get(text) {
+                        let uaf = self.edb.add_node(
+                            NodeKind::Expr,
+                            self.lang,
+                            text,
+                            &format!("{}::uaf::{text}", self.path),
+                            "PointerUse",
+                            self.current_fn_node,
+                            span,
+                            text,
+                        );
+                        if let Some(n) = self.edb.nodes.get_mut(uaf as usize) {
+                            n.active_guards = self.guard_stack.clone();
+                        }
+                        self.edb.add_edge(
+                            alloc_id,
+                            uaf,
+                            EdgeKind::UseAfter,
+                            "use_after_free",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                self.var_env.get(text).copied()
+            }
+            "string" | "string_literal" | "template_string" | "interpreted_string_literal"
+            | "integer" | "decimal_integer_literal" | "number" | "number_literal"
+            | "int_literal" | "character_literal" | "true" | "false" | "null_literal" => {
+                // Template strings with interpolation (`f"..."` or `` `${x}` ``) carry DefUse from embedded vars!
+                let lit_id = self.edb.add_node(
+                    NodeKind::Literal,
+                    self.lang,
+                    "lit",
+                    text,
+                    "Literal",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Ok(v) = text.parse::<i64>() {
+                    if let Some(n) = self.edb.nodes.get_mut(lit_id as usize) {
+                        n.int_range = Some((v, v));
+                    }
+                }
+                if (text.starts_with('"') && text.ends_with('"') && text.len() >= 2)
+                    || (text.starts_with('\'') && text.ends_with('\'') && text.len() >= 2)
+                {
+                    let unq = self.edb.intern(&text[1..text.len() - 1]);
+                    if let Some(n) = self.edb.nodes.get_mut(lit_id as usize) {
+                        n.const_str = Some(unq);
+                    }
+                }
+                if kind == "template_string" || text.starts_with("f\"") || text.starts_with("f'") {
+                    let mut cur = node.walk();
+                    for ch in node.named_children(&mut cur) {
+                        if let Some(inner) = self.eval_expr(ch) {
+                            self.edb.add_edge(
+                                inner,
+                                lit_id,
+                                EdgeKind::DefUse,
+                                "",
+                                0,
+                                "",
+                                SemanticTier::TierAPureRust,
+                            );
+                        }
+                    }
+                }
+                Some(lit_id)
+            }
+            "attribute" | "member_expression" | "field_access" | "member_access_expression"
+            | "selector_expression" | "field_expression" => {
+                let obj = node
+                    .child_by_field_name("object")
+                    .or_else(|| node.child_by_field_name("operand"))
+                    .or_else(|| node.child_by_field_name("argument"))
+                    .or_else(|| node.named_child(0));
+                let fld = node
+                    .child_by_field_name("attribute")
+                    .or_else(|| node.child_by_field_name("property"))
+                    .or_else(|| node.child_by_field_name("field"))
+                    .or_else(|| node.child_by_field_name("name"))
+                    .or_else(|| node.named_child(1));
+                let field_name = fld.map(|n| node_text(n, self.src).trim()).unwrap_or("");
+                let fa = self.edb.add_node(
+                    NodeKind::FieldAccess,
+                    self.lang,
+                    text,
+                    text,
+                    "FieldAccess",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(fa as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(o_node) = obj {
+                    if let Some(base_id) = self.eval_expr(o_node) {
+                        self.edb.add_edge(
+                            base_id,
+                            fa,
+                            EdgeKind::FieldLoad,
+                            field_name,
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                Some(fa)
+            }
+            "subscript" | "subscript_expression" | "array_access" | "index_expression"
+            | "element_access_expression" => {
+                let base_name = node.named_child(0).map(|n| node_text(n, self.src).trim()).unwrap_or("");
+                let idx_txt = node.named_child(1).map(|n| node_text(n, self.src).trim()).unwrap_or("");
+                // Index-sensitive list/array lookup
+                if let Some(idx_val) = eval_const_arith(idx_txt, &self.const_ints) {
+                    if let Ok(ui) = usize::try_from(idx_val) {
+                        if let Some(elem_id) = self.list_entries.get(base_name).and_then(|v| v.get(ui)).copied() {
+                            return Some(elem_id);
+                        }
+                    }
+                }
+                // Key-sensitive map lookup
+                let clean_key = idx_txt.trim_matches(['"', '\'']);
+                if let Some(val_id) = self.map_entries.get(base_name).and_then(|m| m.get(clean_key)).copied() {
+                    return Some(val_id);
+                }
+                node.named_child(0).and_then(|c| self.eval_expr(c))
+            }
+            k if is_call_node_kind(k) => {
+                let callee = self.extract_callee_name(node);
+
+                // Special container semantics: `map.put(k, v)`, `map.get(k)`, `list.add(v)`, `list.get(i)`, `list.remove(i)`
+                if let Some((recv, mname)) = callee.rsplit_once('.') {
+                    let args_container = node.child_by_field_name("arguments").or_else(|| {
+                        let mut cur = node.walk();
+                        let found = node
+                            .children(&mut cur)
+                            .find(|c| matches!(c.kind(), "argument_list" | "arguments"));
+                        found
+                    });
+                    if let Some(ac) = args_container {
+                        let mut cur = ac.walk();
+                        let arg_ast: Vec<Node<'_>> = ac.named_children(&mut cur).collect();
+                        if mname == "put" && arg_ast.len() >= 2 {
+                            let key = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\''])
+                                .to_owned();
+                            if let Some(val_id) = self.eval_expr(arg_ast[1]) {
+                                self.map_entries
+                                    .entry(recv.to_owned())
+                                    .or_default()
+                                    .insert(key, val_id);
+                                return Some(val_id);
+                            }
+                        } else if mname == "get" && arg_ast.len() == 1 {
+                            let arg0_txt = node_text(arg_ast[0], self.src).trim();
+                            let key = arg0_txt.trim_matches(['"', '\'']);
+                            if let Some(&val_id) = self.map_entries.get(recv).and_then(|m| m.get(key)) {
+                                return Some(val_id);
+                            }
+                            if let Some(idx_v) = eval_const_arith(arg0_txt, &self.const_ints) {
+                                if let Ok(ui) = usize::try_from(idx_v) {
+                                    if let Some(&val_id) =
+                                        self.list_entries.get(recv).and_then(|l| l.get(ui))
+                                    {
+                                        return Some(val_id);
+                                    }
+                                }
+                            }
+                        } else if (mname == "add" || mname == "push") && arg_ast.len() == 1 {
+                            if let Some(val_id) = self.eval_expr(arg_ast[0]) {
+                                self.list_entries
+                                    .entry(recv.to_owned())
+                                    .or_default()
+                                    .push(val_id);
+                                // Also connect `val_id -> list_var` so passing the whole list to a sink
+                                // (e.g. `pb.command(argList)`) preserves taint, while `list.get(i)` remains index-sensitive!
+                                if let Some(&list_var_id) = self.var_env.get(recv) {
+                                    self.edb.add_edge(
+                                        val_id,
+                                        list_var_id,
+                                        EdgeKind::DefUse,
+                                        "",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                }
+                                return Some(val_id);
+                            }
+                        } else if mname == "append" && arg_ast.len() == 1 {
+                            // `StringBuilder.append(x)` mutates & returns the receiver, preserving
+                            // BOTH existing receiver taint AND appended argument taint!
+                            let arg_id = self.eval_expr(arg_ast[0]);
+                            if let Some(&recv_id) = self.var_env.get(recv) {
+                                if let Some(aid) = arg_id {
+                                    self.edb.add_edge(
+                                        aid,
+                                        recv_id,
+                                        EdgeKind::DefUse,
+                                        "",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                }
+                                return Some(recv_id);
+                            }
+                            if let Some(aid) = arg_id {
+                                self.list_entries
+                                    .entry(recv.to_owned())
+                                    .or_default()
+                                    .push(aid);
+                                return Some(aid);
+                            }
+                        } else if mname == "getProperty" && !arg_ast.is_empty() {
+                            // Static `.properties` resource resolution (IDE constant propagation!)
+                            let key = node_text(arg_ast[0], self.src)
+                                .trim()
+                                .trim_matches(['"', '\'']);
+                            let default_val = arg_ast.get(1).map(|n| {
+                                node_text(*n, self.src)
+                                    .trim()
+                                    .trim_matches(['"', '\''])
+                                    .to_owned()
+                            });
+                            let resolved = self
+                                .resource_props
+                                .get(key)
+                                .cloned()
+                                .or(default_val);
+                            if let Some(val_str) = resolved {
+                                let lit_id = self.edb.add_node(
+                                    NodeKind::Literal,
+                                    self.lang,
+                                    "prop_const",
+                                    &val_str,
+                                    "PropertyConst",
+                                    self.current_fn_node,
+                                    span,
+                                    &val_str,
+                                );
+                                let sym = self.edb.intern(&val_str);
+                                if let Some(n) = self.edb.nodes.get_mut(lit_id as usize) {
+                                    n.const_str = Some(sym);
+                                }
+                                return Some(lit_id);
+                            }
+                        } else if mname == "remove" && arg_ast.len() == 1 {
+                            let arg0_txt = node_text(arg_ast[0], self.src).trim();
+                            if let Some(idx_v) = eval_const_arith(arg0_txt, &self.const_ints) {
+                                if let Ok(ui) = usize::try_from(idx_v) {
+                                    if let Some(list) = self.list_entries.get_mut(recv) {
+                                        if ui < list.len() {
+                                            let removed = list.remove(ui);
+                                            return Some(removed);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // C/C++ `free(ptr)`
+                if self.lang == Language::CCpp && callee == "free" {
+                    if let Some(ac) = node.child_by_field_name("arguments") {
+                        if let Some(a0) = ac.named_child(0) {
+                            let vname = node_text(a0, self.src).trim();
+                            if let Some(&alloc_id) = self.allocated_vars.get(vname) {
+                                let free_node = self.edb.add_node(
+                                    NodeKind::CallSite,
+                                    self.lang,
+                                    "free",
+                                    "libc::free",
+                                    "void",
+                                    self.current_fn_node,
+                                    span,
+                                    text,
+                                );
+                                if let Some(n) = self.edb.nodes.get_mut(free_node as usize) {
+                                    n.active_guards = self.guard_stack.clone();
+                                }
+                                if self.freed_vars.contains(vname) {
+                                    self.edb.add_edge(
+                                        alloc_id,
+                                        free_node,
+                                        EdgeKind::UseAfter,
+                                        "double_free",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                } else {
+                                    self.edb.add_edge(
+                                        alloc_id,
+                                        free_node,
+                                        EdgeKind::Free,
+                                        "",
+                                        0,
+                                        "",
+                                        SemanticTier::TierAPureRust,
+                                    );
+                                    self.freed_vars.insert(vname.to_owned());
+                                }
+                                return Some(free_node);
+                            }
+                        }
+                    }
+                }
+
+                let is_alloc = self.lang == Language::CCpp
+                    && (callee == "malloc" || callee == "calloc" || callee == "realloc");
+                let cs_id = *self.next_call_site_id;
+                *self.next_call_site_id = self.next_call_site_id.saturating_add(1);
+                let call_edb_id = self.edb.add_node(
+                    if is_alloc {
+                        NodeKind::AllocSite
+                    } else {
+                        NodeKind::CallSite
+                    },
+                    self.lang,
+                    &callee,
+                    &callee,
+                    if is_alloc { "HeapPtr" } else { "Call" },
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                let sans: Vec<SymId> = detect_sanitizers_by_callee(&callee, text)
+                    .into_iter()
+                    .map(|s| self.edb.intern(s))
+                    .collect();
+                if let Some(n) = self.edb.nodes.get_mut(call_edb_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                    n.sanitizer_domains = sans;
+                }
+
+                // Link receiver ONLY for pure value-transforming method chains (e.g. `s.trim()`,
+                // `sb.append(x)`, `cookie.getValue()`, `arr.toString()`), NOT for output/session
+                // handles or statement/context sinks (`response.getWriter()`, `request.getSession()`,
+                // `stmt.executeQuery(sql)`, `ctx.search(...)`, `session.setAttribute(...)`).
+                let m_short = callee.rsplit('.').next().unwrap_or(&callee);
+                let receiver_is_sink_or_handle = matches!(
+                    m_short,
+                    "getWriter"
+                        | "getOutputStream"
+                        | "getSession"
+                        | "println"
+                        | "print"
+                        | "printf"
+                        | "format"
+                        | "write"
+                        | "sendError"
+                        | "sendRedirect"
+                        | "setAttribute"
+                        | "putValue"
+                        | "setHeader"
+                        | "addCookie"
+                        | "setContentType"
+                        | "execute"
+                        | "executeQuery"
+                        | "executeUpdate"
+                        | "executeBatch"
+                        | "prepareStatement"
+                        | "prepareCall"
+                        | "queryForObject"
+                        | "queryForList"
+                        | "queryForRowSet"
+                        | "queryForMap"
+                        | "update"
+                        | "search"
+                        | "evaluate"
+                        | "compile"
+                        | "exec"
+                );
+                // ALWAYS evaluate the receiver expression first so chained inner calls like
+                // `xp.compile(expr).evaluate(doc)` or `new FileInputStream(p).getFD()` still emit EDB nodes!
+                // Then link `oid -> call_edb_id` ONLY when the receiver is a value propagator (not an output/sink handle).
+                let receiver_id = node
+                    .child_by_field_name("object")
+                    .or_else(|| {
+                        node.child_by_field_name("function")
+                            .and_then(|f| f.child_by_field_name("object"))
+                    })
+                    .and_then(|obj| self.eval_expr(obj));
+                if !receiver_is_sink_or_handle {
+                    if let Some(oid) = receiver_id {
+                        self.edb.add_edge(
+                            oid,
+                            call_edb_id,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+
+                let arg_nodes = self.collect_arg_nodes(node);
+                self.pending_calls.push(TsPendingCall {
+                    call_node_id: call_edb_id,
+                    call_site_id: cs_id,
+                    callee_name: callee,
+                    arg_nodes,
+                    lhs_node: Some(call_edb_id),
+                    enclosing_fn: self.current_fn_node,
+                });
+                Some(call_edb_id)
+            }
+            "binary_operator" | "binary_expression" | "boolean_operator" | "array_initializer"
+            | "array_creation_expression" | "array" | "list" | "tuple" => {
+                let expr_id = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    if matches!(kind, "array_initializer" | "array_creation_expression" | "array" | "list" | "tuple") {
+                        "array_init"
+                    } else {
+                        "binexpr"
+                    },
+                    text,
+                    "Expr",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(expr_id as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                let mut cur = node.walk();
+                for ch in node.named_children(&mut cur) {
+                    if let Some(cid) = self.eval_expr(ch) {
+                        self.edb.add_edge(
+                            cid,
+                            expr_id,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                Some(expr_id)
+            }
+            "cast_expression" => node
+                .child_by_field_name("value")
+                .or_else(|| node.named_child(1))
+                .or_else(|| node.named_child(0))
+                .and_then(|c| self.eval_expr(c)),
+            "parenthesized_expression" | "await_expression" | "await"
+            | "as_expression" | "argument" => node.named_child(0).and_then(|c| self.eval_expr(c)),
+            "ternary_expression" | "conditional_expression" => {
+                // `cond ? a : b` — constant-fold if possible, otherwise evaluate both with guards!
+                let cond_n = node.named_child(0);
+                let then_n = node.named_child(1);
+                let else_n = node.named_child(2);
+                if let Some(cn) = cond_n {
+                    let ctxt = node_text(cn, self.src);
+                    if let Some(bval) = eval_const_bool_cond(ctxt, &self.const_ints, &self.const_strs)
+                    {
+                        return if bval {
+                            then_n.and_then(|n| self.eval_expr(n))
+                        } else {
+                            else_n.and_then(|n| self.eval_expr(n))
+                        };
+                    }
+                }
+                let join = self.edb.add_node(
+                    NodeKind::Expr,
+                    self.lang,
+                    "ternary",
+                    text,
+                    "Expr",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(join as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                if let Some(cn) = cond_n {
+                    let ctxt = node_text(cn, self.src).trim();
+                    let g_true = self.edb.intern(ctxt);
+                    self.guard_stack.push(g_true);
+                    if let Some(t) = then_n.and_then(|n| self.eval_expr(n)) {
+                        self.edb.add_edge(t, join, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    self.guard_stack.pop();
+
+                    let g_false = self.edb.intern(&negate_cond(ctxt));
+                    self.guard_stack.push(g_false);
+                    if let Some(e) = else_n.and_then(|n| self.eval_expr(n)) {
+                        self.edb.add_edge(e, join, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    self.guard_stack.pop();
+                } else {
+                    if let Some(t) = then_n.and_then(|n| self.eval_expr(n)) {
+                        self.edb.add_edge(t, join, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                    if let Some(e) = else_n.and_then(|n| self.eval_expr(n)) {
+                        self.edb.add_edge(e, join, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                    }
+                }
+                Some(join)
+            }
+            _ => {
+                // Fallback: collect child expressions so nested calls/identifiers are never missed.
+                let mut cur = node.walk();
+                let mut last = None;
+                for ch in node.named_children(&mut cur) {
+                    if let Some(id) = self.eval_expr(ch) {
+                        last = Some(id);
+                    }
+                }
+                last
+            }
+        }
+    }
+
+    fn bind_var(&mut self, lhs_node: Node<'_>, rhs_node: Option<Node<'_>>, full_text: &str, span: SourceSpan) {
+        let lhs_text = node_text(lhs_node, self.src).trim();
+
+        // FieldStore: `obj.field = rhs`
+        if matches!(
+            lhs_node.kind(),
+            "attribute" | "member_expression" | "field_access" | "selector_expression" | "member_access_expression"
+        ) {
+            if let Some((base_name, field_name)) = lhs_text.rsplit_once('.') {
+                let obj_id = *self.var_env.entry(base_name.trim().to_owned()).or_insert_with(|| {
+                    self.edb.add_node(
+                        NodeKind::Var,
+                        self.lang,
+                        base_name.trim(),
+                        base_name.trim(),
+                        "Object",
+                        self.current_fn_node,
+                        span,
+                        base_name.trim(),
+                    )
+                });
+                if let Some(rid) = rhs_node.and_then(|r| self.eval_expr(r)) {
+                    self.edb.add_edge(
+                        rid,
+                        obj_id,
+                        EdgeKind::FieldStore,
+                        field_name.trim(),
+                        0,
+                        "",
+                        SemanticTier::TierAPureRust,
+                    );
+                }
+            }
+            return;
+        }
+
+        let var_name = lhs_text.trim_start_matches('*').trim();
+        if var_name.is_empty() {
+            return;
+        }
+
+        // Update constant folding maps
+        if let Some(rn) = rhs_node {
+            let rtxt = node_text(rn, self.src).trim();
+            if let Some(v) = eval_const_arith(rtxt, &self.const_ints) {
+                self.const_ints.insert(var_name.to_owned(), v);
+                self.const_strs.remove(var_name);
+            } else if (rtxt.starts_with('"') && rtxt.ends_with('"') && rtxt.len() >= 2)
+                || (rtxt.starts_with('\'') && rtxt.ends_with('\'') && rtxt.len() >= 2)
+            {
+                self.const_strs
+                    .insert(var_name.to_owned(), rtxt[1..rtxt.len() - 1].to_owned());
+                self.const_ints.remove(var_name);
+            } else if let Some(val) = eval_const_char_or_int(rtxt, &self.const_strs, &self.const_ints) {
+                self.const_strs.insert(var_name.to_owned(), val);
+            } else {
+                self.const_ints.remove(var_name);
+                self.const_strs.remove(var_name);
+            }
+        }
+
+        let rhs_id = rhs_node.and_then(|r| self.eval_expr(r));
+        let is_alloc = rhs_id
+            .and_then(|id| self.edb.nodes.get(id as usize))
+            .is_some_and(|n| n.kind == NodeKind::AllocSite);
+
+        let v_node = self.edb.add_node(
+            if is_alloc {
+                NodeKind::AllocSite
+            } else {
+                NodeKind::Var
+            },
+            self.lang,
+            var_name,
+            &format!("{}::{var_name}", self.path),
+            if is_alloc { "HeapPtr" } else { "Var" },
+            self.current_fn_node,
+            span,
+            full_text,
+        );
+        if let Some(n) = self.edb.nodes.get_mut(v_node as usize) {
+            n.active_guards = self.guard_stack.clone();
+            if let Some(&iv) = self.const_ints.get(var_name) {
+                n.int_range = Some((iv, iv));
+            }
+        }
+        if let Some(sv) = self.const_strs.get(var_name).cloned() {
+            let sym = self.edb.intern(&sv);
+            if let Some(n) = self.edb.nodes.get_mut(v_node as usize) {
+                n.const_str = Some(sym);
+            }
+        }
+        if is_alloc {
+            self.allocated_vars.insert(var_name.to_owned(), v_node);
+            self.freed_vars.remove(var_name);
+            self.edb.add_edge(
+                self.current_fn_node,
+                v_node,
+                EdgeKind::Alloc,
+                "",
+                0,
+                "",
+                SemanticTier::TierAPureRust,
+            );
+        }
+        if let Some(rid) = rhs_id {
+            if let Some(rhs_san) = self
+                .edb
+                .nodes
+                .get(rid as usize)
+                .map(|n| n.sanitizer_domains.clone())
+            {
+                if let Some(n) = self.edb.nodes.get_mut(v_node as usize) {
+                    for s in rhs_san {
+                        if !n.sanitizer_domains.contains(&s) {
+                            n.sanitizer_domains.push(s);
+                        }
+                    }
+                }
+            }
+            self.edb.add_edge(
+                rid,
+                v_node,
+                EdgeKind::DefUse,
+                "",
+                0,
+                "",
+                SemanticTier::TierAPureRust,
+            );
+        }
+        // Strong-Kill SSA: `var_env` now points to the fresh SSA version `v_node`!
+        self.var_env.insert(var_name.to_owned(), v_node);
+    }
+
+    fn walk_stmt(&mut self, node: Node<'_>) {
+        if self.ast_depth >= MAX_AST_DEPTH {
+            if !self.depth_exceeded {
+                self.depth_exceeded = true;
+                self.edb.add_coverage_limit(
+                    "frontend.max_ast_depth_exceeded",
+                    format!(
+                        "tree-sitter AST depth exceeded MAX_AST_DEPTH={MAX_AST_DEPTH} in {}",
+                        self.path
+                    ),
+                );
+            }
+            return;
+        }
+        self.ast_depth += 1;
+        self.walk_stmt_inner(node);
+        self.ast_depth -= 1;
+    }
+
+    fn walk_stmt_inner(&mut self, node: Node<'_>) {
+        let kind = node.kind();
+        let text = node_text(node, self.src).trim();
+        let span = node_span(node, self.file_id);
+
+        if is_fn_node_kind(kind) {
+            self.walk_function(node);
+            return;
+        }
+
+        match kind {
+            "if_statement" => {
+                let cond_node = node.child_by_field_name("condition");
+                let cons_node = node.child_by_field_name("consequence");
+                let alt_node = node.child_by_field_name("alternative");
+                let cond_str = cond_node
+                    .map(|c| node_text(c, self.src).trim())
+                    .unwrap_or("");
+
+                // Constant-folded branch pruning (eliminates OWASP dead branches at AST level!)
+                if let Some(const_val) =
+                    eval_const_bool_cond(cond_str, &self.const_ints, &self.const_strs)
+                {
+                    if const_val {
+                        if let Some(c) = cons_node {
+                            self.walk_stmt(c);
+                        }
+                    } else if let Some(a) = alt_node {
+                        self.walk_stmt(a);
+                    }
+                    return;
+                }
+
+                let env_before = self.var_env.clone();
+                let g_true = self.edb.intern(cond_str);
+                self.guard_stack.push(g_true);
+                if let Some(c) = cons_node {
+                    self.walk_stmt(c);
+                }
+                self.guard_stack.pop();
+                let env_then = self.var_env.clone();
+
+                if let Some(a) = alt_node {
+                    self.var_env = env_before;
+                    let g_false = self.edb.intern(&negate_cond(cond_str));
+                    self.guard_stack.push(g_false);
+                    self.walk_stmt(a);
+                    self.guard_stack.pop();
+                    // Merge SSA phi-nodes where both branches defined a variable
+                    for (k, then_id) in env_then {
+                        if let Some(&else_id) = self.var_env.get(&k) {
+                            if else_id != then_id {
+                                let phi = self.edb.add_node(
+                                    NodeKind::Var,
+                                    self.lang,
+                                    &k,
+                                    &format!("{}::phi::{k}", self.path),
+                                    "Phi",
+                                    self.current_fn_node,
+                                    span,
+                                    &k,
+                                );
+                                self.edb.add_edge(then_id, phi, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                                self.edb.add_edge(else_id, phi, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                                self.var_env.insert(k, phi);
+                            }
+                        } else {
+                            self.var_env.insert(k, then_id);
+                        }
+                    }
+                } else {
+                    // Sound Phi-Join when `if` has no `else`: preserve both pre-branch and then-branch definitions
+                    // so `if (param == null) param = "";` does NOT kill the non-null tainted `param`!
+                    for (k, before_id) in env_before {
+                        if let Some(&then_id) = self.var_env.get(&k) {
+                            if then_id != before_id {
+                                let phi = self.edb.add_node(
+                                    NodeKind::Var,
+                                    self.lang,
+                                    &k,
+                                    &format!("{}::phi::{k}", self.path),
+                                    "Phi",
+                                    self.current_fn_node,
+                                    span,
+                                    &k,
+                                );
+                                self.edb.add_edge(before_id, phi, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                                self.edb.add_edge(then_id, phi, EdgeKind::DefUse, "", 0, "", SemanticTier::TierAPureRust);
+                                self.var_env.insert(k, phi);
+                            }
+                        } else {
+                            self.var_env.insert(k, before_id);
+                        }
+                    }
+                }
+            }
+            "switch_expression" | "switch_statement" => {
+                let cond_str = node
+                    .child_by_field_name("condition")
+                    .or_else(|| node.child_by_field_name("value"))
+                    .map(|c| node_text(c, self.src).trim())
+                    .unwrap_or("");
+                let folded = eval_const_char_or_int(cond_str, &self.const_strs, &self.const_ints);
+                let body = node.child_by_field_name("body");
+                if let Some(b) = body {
+                    let mut cur = b.walk();
+                    let groups: Vec<Node<'_>> = b.named_children(&mut cur).collect();
+                    if let Some(target_val) = folded {
+                        // Execute matched switch case AND honor standard switch fall-through until `break`/`return`!
+                        let mut matched_idx: Option<usize> = None;
+                        for (idx, g) in groups.iter().enumerate() {
+                            let gtxt = node_text(*g, self.src);
+                            if gtxt.contains(&format!("case '{target_val}'"))
+                                || gtxt.contains(&format!("case \"{target_val}\""))
+                                || gtxt.contains(&format!("case {target_val}:"))
+                            {
+                                matched_idx = Some(idx);
+                                break;
+                            }
+                        }
+                        if matched_idx.is_none() {
+                            for (idx, g) in groups.iter().enumerate() {
+                                if node_text(*g, self.src).trim_start().starts_with("default") {
+                                    matched_idx = Some(idx);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(start_idx) = matched_idx {
+                            for g in &groups[start_idx..] {
+                                self.walk_children(*g);
+                                let gtxt = node_text(*g, self.src);
+                                if gtxt.contains("break;") || gtxt.contains("return ") || gtxt.contains("return;") {
+                                    break;
+                                }
+                            }
+                        }
+                    } else {
+                        for g in groups {
+                            self.walk_children(g);
+                        }
+                    }
+                }
+            }
+            "assignment" | "assignment_expression" | "short_var_declaration" => {
+                let lhs = node.child_by_field_name("left").or_else(|| node.named_child(0));
+                let rhs = node.child_by_field_name("right").or_else(|| node.named_child(1));
+                if let Some(l) = lhs {
+                    self.bind_var(l, rhs, text, span);
+                }
+            }
+            "variable_declarator" | "init_declarator" | "resource" => {
+                let lhs = node
+                    .child_by_field_name("name")
+                    .or_else(|| node.child_by_field_name("declarator"))
+                    .or_else(|| node.named_child(0));
+                let rhs = node.child_by_field_name("value").or_else(|| node.named_child(1));
+                if let Some(l) = lhs {
+                    self.bind_var(l, rhs, text, span);
+                }
+            }
+            "return_statement" => {
+                let ret_node = self.edb.add_node(
+                    NodeKind::Return,
+                    self.lang,
+                    "return",
+                    &format!("{}::ret", self.path),
+                    "Return",
+                    self.current_fn_node,
+                    span,
+                    text,
+                );
+                if let Some(n) = self.edb.nodes.get_mut(ret_node as usize) {
+                    n.active_guards = self.guard_stack.clone();
+                }
+                let mut cur = node.walk();
+                for ch in node.named_children(&mut cur) {
+                    if let Some(vid) = self.eval_expr(ch) {
+                        self.edb.add_edge(
+                            vid,
+                            ret_node,
+                            EdgeKind::DefUse,
+                            "",
+                            0,
+                            "",
+                            SemanticTier::TierAPureRust,
+                        );
+                    }
+                }
+                if let Some(fidx) = self.current_fn_idx {
+                    if let Some(fm) = self.edb.functions.get_mut(fidx) {
+                        fm.return_node_ids.push(ret_node);
+                    }
+                }
+            }
+            "enhanced_for_statement" | "for_in_statement" => {
+                // Bind loop variable (`for (Cookie c : cookies)` or `for x in items:`) to iterable via DefUse.
+                let iter_var = node
+                    .child_by_field_name("name")
+                    .or_else(|| node.child_by_field_name("left"));
+                let iter_src = node
+                    .child_by_field_name("value")
+                    .or_else(|| node.child_by_field_name("right"));
+                if let (Some(iv), Some(isrc)) = (iter_var, iter_src) {
+                    self.bind_var(iv, Some(isrc), text, span);
+                }
+                if let Some(body) = node.child_by_field_name("body") {
+                    self.walk_children(body);
+                } else {
+                    self.walk_children(node);
+                }
+            }
+            "for_statement" | "while_statement" | "do_statement" => {
+                self.walk_children(node);
+            }
+            "expression_statement" => {
+                if let Some(ch) = node.named_child(0) {
+                    if matches!(ch.kind(), "assignment" | "assignment_expression") {
+                        self.walk_stmt(ch);
+                    } else {
+                        let _ = self.eval_expr(ch);
+                    }
+                }
+            }
+            _ => {
+                self.walk_children(node);
+            }
+        }
+    }
+
+    fn walk_children(&mut self, node: Node<'_>) {
+        let mut cur = node.walk();
+        for ch in node.named_children(&mut cur) {
+            self.walk_stmt(ch);
+        }
+    }
+
+    fn walk_function(&mut self, node: Node<'_>) {
+        let fn_name = node
+            .child_by_field_name("name")
+            .or_else(|| {
+                node.child_by_field_name("declarator")
+                    .and_then(|d| d.child_by_field_name("declarator").or(Some(d)))
+            })
+            .map(|n| node_text(n, self.src).trim())
+            .unwrap_or("anonymous");
+        let full_text = node_text(node, self.src);
+        let parent_text = node
+            .parent()
+            .filter(|p| p.kind() == "decorated_definition")
+            .map(|p| node_text(p, self.src))
+            .unwrap_or(full_text);
+        let header_lower = parent_text.chars().take(240).collect::<String>().to_ascii_lowercase();
+        let is_route = header_lower.contains("@app.")
+            || header_lower.contains("@router.")
+            || header_lower.contains("@getmapping")
+            || header_lower.contains("@postmapping")
+            || header_lower.contains("@requestmapping")
+            || header_lower.contains("@webservlet")
+            || header_lower.contains("[httpget")
+            || header_lower.contains("[httppost")
+            || fn_name == "doGet"
+            || fn_name == "doPost"
+            || self.src.contains("HandleFunc(")
+            || self.src.contains("app.get(")
+            || self.src.contains("app.post(");
+
+        let qual = format!("{}::{fn_name}", self.path);
+        let span = node_span(node, self.file_id);
+        let fn_node = self.edb.add_node(
+            NodeKind::Function,
+            self.lang,
+            fn_name,
+            &qual,
+            "Function",
+            self.file_node,
+            span,
+            fn_name,
+        );
+        if let Some(n) = self.edb.nodes.get_mut(fn_node as usize) {
+            n.is_route_entry = is_route;
+        }
+
+        let prev_fn = self.current_fn_node;
+        let prev_idx = self.current_fn_idx;
+        let prev_env = std::mem::take(&mut self.var_env);
+        let prev_ints = std::mem::take(&mut self.const_ints);
+        let prev_strs = std::mem::take(&mut self.const_strs);
+        let prev_maps = std::mem::take(&mut self.map_entries);
+        let prev_lists = std::mem::take(&mut self.list_entries);
+        let prev_guards = std::mem::take(&mut self.guard_stack);
+        let prev_alloc = std::mem::take(&mut self.allocated_vars);
+        let prev_freed = std::mem::take(&mut self.freed_vars);
+
+        self.current_fn_node = fn_node;
+
+        // Collect parameters from `parameters` / `formal_parameters` / `parameter_list`
+        let mut param_nodes = Vec::new();
+        let params_node = node.child_by_field_name("parameters").or_else(|| {
+            node.child_by_field_name("declarator")
+                .and_then(|d| d.child_by_field_name("parameters"))
+        });
+        if let Some(pn) = params_node {
+            let mut cur = pn.walk();
+            for p in pn.named_children(&mut cur) {
+                let p_name = p
+                    .child_by_field_name("name")
+                    .or_else(|| p.child_by_field_name("declarator"))
+                    .map(|n| node_text(n, self.src).trim())
+                    .unwrap_or_else(|| node_text(p, self.src).trim());
+                let clean = p_name
+                    .split(':')
+                    .next()
+                    .unwrap_or(p_name)
+                    .split_whitespace()
+                    .last()
+                    .unwrap_or(p_name)
+                    .trim_start_matches('*');
+                if !clean.is_empty() && clean != "self" && clean != "this" {
+                    let raw_param_lower = node_text(p, self.src).to_ascii_lowercase();
+                    let is_response_handle = raw_param_lower.contains("httpservletresponse")
+                        || raw_param_lower.contains("responsewriter")
+                        || raw_param_lower.contains("httpresponse")
+                        || clean == "response"
+                        || clean == "res"
+                        || clean == "resp";
+                    let pid = self.edb.add_node(
+                        NodeKind::Param,
+                        self.lang,
+                        clean,
+                        &format!("{qual}::{clean}"),
+                        if is_response_handle { "ResponseHandle" } else { "Param" },
+                        fn_node,
+                        node_span(p, self.file_id),
+                        clean,
+                    );
+                    if let Some(n) = self.edb.nodes.get_mut(pid as usize) {
+                        // In Java/C#/Go/Express handlers, `request` itself is a container whose
+                        // explicit getter calls (`getParameter`, `getHeader`, `getCookies`) are MaD sources,
+                        // while `response` is NEVER a taint source!
+                        let is_servlet_req_obj = raw_param_lower.contains("httpservletrequest");
+                        n.is_route_entry = is_route && !is_response_handle && !is_servlet_req_obj;
+                    }
+                    self.var_env.insert(clean.to_owned(), pid);
+                    param_nodes.push(pid);
+                }
+            }
+        }
+
+        let q_sym = self.edb.intern(&qual);
+        let b_sym = self.edb.intern(fn_name);
+        let f_idx = self.edb.functions.len();
+        self.edb.functions.push(FunctionMeta {
+            fn_node_id: fn_node,
+            language: self.lang,
+            qual_name: q_sym,
+            bare_name: b_sym,
+            file_id: self.file_id,
+            body_digest: sha256_hex(full_text.as_bytes()),
+            param_node_ids: param_nodes,
+            return_node_ids: Vec::new(),
+            is_route_entry: is_route,
+            has_auth_guard: false,
+        });
+        self.fn_by_qual.insert(qual, f_idx);
+        self.fn_by_bare.entry(fn_name.to_owned()).or_default().push(f_idx);
+        self.current_fn_idx = Some(f_idx);
+
+        if let Some(body) = node.child_by_field_name("body") {
+            self.walk_children(body);
+        }
+
+        self.current_fn_node = prev_fn;
+        self.current_fn_idx = prev_idx;
+        self.var_env = prev_env;
+        self.const_ints = prev_ints;
+        self.const_strs = prev_strs;
+        self.map_entries = prev_maps;
+        self.list_entries = prev_lists;
+        self.guard_stack = prev_guards;
+        self.allocated_vars = prev_alloc;
+        self.freed_vars = prev_freed;
+    }
+}
+
+/// Parses one source file using official `tree-sitter` grammar into `CodeEdb`.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_treesitter_file(
+    path: &str,
+    content: &str,
+    lang: Language,
+    file_id: SymId,
+    file_node: u32,
+    edb: &mut CodeEdb,
+    pending_calls: &mut Vec<TsPendingCall>,
+    fn_by_bare: &mut BTreeMap<String, Vec<usize>>,
+    fn_by_qual: &mut BTreeMap<String, usize>,
+    next_call_site_id: &mut u32,
+    resource_props: &BTreeMap<String, String>,
+) -> bool {
+    let Some(mut parser) = configure_parser(lang) else {
+        return false;
+    };
+    let Some(tree) = parser.parse(content, None) else {
+        edb.add_coverage_limit(
+            "frontend.treesitter_parse_failed",
+            format!("tree-sitter failed to parse {path}"),
+        );
+        return false;
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        edb.add_coverage_limit(
+            "frontend.treesitter_syntax_error",
+            format!("partial syntax error in {path}; extracted best-effort AST"),
+        );
+    }
+    let mut walker = TsWalker {
+        src: content,
+        path,
+        lang,
+        file_id,
+        file_node,
+        edb,
+        pending_calls,
+        fn_by_bare,
+        fn_by_qual,
+        next_call_site_id,
+        current_fn_node: file_node,
+        current_fn_idx: None,
+        var_env: BTreeMap::new(),
+        const_ints: BTreeMap::new(),
+        const_strs: BTreeMap::new(),
+        map_entries: BTreeMap::new(),
+        list_entries: BTreeMap::new(),
+        guard_stack: Vec::new(),
+        allocated_vars: BTreeMap::new(),
+        freed_vars: BTreeSet::new(),
+        resource_props,
+        ast_depth: 0,
+        depth_exceeded: false,
+    };
+    walker.walk_children(root);
+    true
+}
