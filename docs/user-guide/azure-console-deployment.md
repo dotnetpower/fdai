@@ -1,0 +1,295 @@
+---
+title: Deploy FDAI Console to Azure
+description: Compare five live-tested Azure hosting topologies for the Pure-Rust FDAI Management Console, deploy with Entra ID and Azure PostgreSQL, and avoid common subscription pitfalls.
+---
+
+# Deploy FDAI Console to Azure
+
+You can deploy the Pure-Rust **FDAI Management Console** (`fdai-console-v4`) together with
+`fdai-operator-service` and `fdai-core-control-plane` to Azure using Microsoft Entra ID sign-in,
+Azure Database for PostgreSQL Flexible Server, and keyless Azure OpenAI chat. This guide compares
+five live-tested Azure hosting topologies under identical workloads so you can choose the best
+balance of latency, monthly cost, identity isolation, and operational overhead.
+
+> **Deployment scope:** This guide covers streamlined 3-service Pure-Rust Console deployments on
+> Azure (including `scripts/deployment/azure/deploy-console-aca.sh`) and hosting trade-offs. For
+> private-network AKS installations, Release Hub image verification, or Lifecycle Hub-managed
+> lifecycles, see [Deploy Quickstart](deploy-quickstart.md) and
+> [Hub-managed lifecycle](../roadmap/deployment/hub-managed-lifecycle.md).
+
+## What this guide covers
+
+This reference explains the 3-service Pure-Rust Console architecture, compares five Azure hosting
+options measured against the same database and Entra ID identity, provides copy-ready deployment
+steps for Azure Container Apps (ACA) and Azure App Service Sidecars, and documents operational
+findings that make fresh-subscription deployments succeed on the first attempt.
+
+## Target architecture and identity boundaries
+
+The Pure-Rust Console stack separates browser presentation, API orchestration, and cloud
+observation into three distroless containers with minimum permissions (least privilege). Human
+approval, also known as human-in-the-loop (HIL), and privileged execution identities remain
+separate from the Console.
+
+```mermaid
+flowchart LR
+  Browser["Operator Browser<br/>(Entra ID SSO)"] -->|HTTPS 443| Console["fdai-console-v4 :5290<br/>(External ingress / Easy Auth v2)"]
+  Console -->|Internal HTTP +<br/>Entra JWT or HS256 assertion| Operator["fdai-operator-service :8010<br/>(Internal only)"]
+  Operator -->|Internal HTTP| Core["fdai-core-control-plane :8014<br/>(Internal only)"]
+  Console -->|Pooled TLS| PG[("Azure PostgreSQL<br/>Flexible Server (SSL)")]
+  Operator -->|Pooled TLS| PG
+  Core -->|Pooled TLS| PG
+  Operator -->|Managed Identity<br/>(Keyless)| OpenAI["Azure OpenAI"]
+  Core -->|Managed Identity<br/>(Subscription Reader)| ARM["Azure Resource Manager"]
+```
+
+| Service container | Port and exposure | Minimum-permission Managed Identity | Primary responsibility |
+|-------------------|-------------------|-------------------------------------|------------------------|
+| `fdai-console-v4` | `5290`, external HTTPS | `AcrPull` only | Serves Console UI and `/api/v4/*` routes, validates or bridges Easy Auth sessions, holds zero Azure mutation authority |
+| `fdai-operator-service` | `8010`, internal HTTP only | `AcrPull`, `Cognitive Services OpenAI User` | Enforces Entra ID RS256 JWKS (and optional internal HS256 assertion) fail-closed auth, serves operational APIs, streams keyless Azure OpenAI chat |
+| `fdai-core-control-plane` | `8014`, internal HTTP only | `AcrPull`, subscription `Reader` | Materializes repository rules, capabilities, workflows, ownership, and ontology catalogs on startup; runs read-only live Azure inventory observation |
+
+## Compare the five Azure hosting topologies
+
+All five topologies below were evaluated simultaneously with identical container images
+(`fdai-console-v4`, `fdai-operator-service`, and `fdai-core-control-plane`), the same Entra ID v2
+app registration, the same Azure PostgreSQL Flexible Server instance (populated with 8,570
+operational rules, 60 capabilities, 16 workflows, 15-agent ownership records, and 820 live
+observed Azure resources), and the same keyless Azure OpenAI deployment.
+
+| Comparison dimension | 1. ACA 3-service (PG co-located) | 2. ACA 3-service (cross-region PG) | 3. App Service B1 Sidecars (`sitecontainers`) | 4. Azure VM + Docker + Caddy + `oauth2-proxy` | 5. ACI 3-container group |
+|----------------------|----------------------------------|------------------------------------|-----------------------------------------------|-----------------------------------------------|--------------------------|
+| Browser Entra ID SSO | Yes (Easy Auth v2 + HS256 bridge) | Yes (Easy Auth v2 + HS256 bridge) | Yes (Easy Auth v2 + built-in local TokenStore) | Yes (`oauth2-proxy` Entra OIDC) | Not built-in |
+| Unauthenticated API guard | Fail-closed (`401`) | Fail-closed (`401`) | Fail-closed (`401`) | Fail-closed (`401`) | Fail-closed (`401` on backend) |
+| Managed HTTPS / auto TLS | Yes (ACA Managed TLS) | Yes (ACA Managed TLS) | Yes (App Service Managed TLS) | Yes (Caddy Let's Encrypt TLS 1.3, HTTP/3) | No (plain HTTP without gateway) |
+| DB round-trip (`db_latency_ms`) | **4 ms** | 147 ms | 142 ms | 40 ms | 147 ms |
+| Multi-query dashboard (`/api/v4/overview/dashboard`) | **1,084 ms** | 2,842 ms | 3,465 ms | 1,745 ms | 3,070 ms |
+| Cached rules (`/api/v4/governance/rules`, 8,570 rules) | 640 ms | **58 ms** | **85 ms** | 709 ms | **30 ms** |
+| Core deliberations (`/api/v4/agents/deliberations`) | **631 ms** | 3,897 ms | 4,139 ms | 1,723 ms | 4,251 ms |
+| Keyless Azure OpenAI chat (`POST /api/v4/chat/stream`) | Passed (`4.0 s`) | Passed (`3.2 s`) | Passed (`3.1 s`) | Passed (`4.1 s`) | Passed (`3.4 s`) |
+| Estimated monthly compute cost (excluding DB) | ~45-75 USD (3 apps always-on; lower with scale-to-zero) | ~45-75 USD (3 apps always-on) | **~13 USD fixed** (single Linux B1 plan) | ~30-65 USD (SKU-dependent) | ~60-75 USD (2 vCPU / 3.5 GB always-on) |
+| Operational effort | Low (fully managed, independent scaling) | Low (fully managed) | Low (single app, Always On, built-in TokenStore) | High (OS patching, Caddy, `oauth2-proxy`, NSG) | Medium (single YAML, needs separate HTTPS/SSO gateway) |
+
+> **Latency trade-off note:** In the benchmark above, topologies 2, 3, and 5 ran in the operator's
+> local region (~140 ms network round-trip from the PostgreSQL region), while topology 1 ran in
+> the same region as PostgreSQL and topology 4 ran in a nearby region (~40 ms from PostgreSQL).
+> When your subscription allows Azure PostgreSQL Flexible Server in the same region as your
+> operators, placing compute and PostgreSQL together gives you both low client round-trip time
+> and `2-4 ms` database latency.
+
+## When to choose each topology
+
+- **Production and multi-team operations (recommended):** Choose **ACA 3-service co-located with
+  PostgreSQL**. Each service scales and updates independently, keeps a separate Managed Identity,
+  exposes only `fdai-console-v4` to external HTTPS, and aligns with FDAI's least-privilege
+  boundaries.
+- **Small teams or lowest predictable cost:** Choose **App Service Linux B1 Sidecars
+  (`sitecontainers`) co-located with PostgreSQL**. All three containers run on one fixed-cost B1
+  instance (~13 USD/month), communicate over `127.0.0.1`, and use App Service's built-in local
+  filesystem TokenStore (`/.auth/me` returns HTTP `200`) without requiring an external Storage
+  Account.
+- **Self-managed single host or HTTP/3 requirements:** Choose **Azure VM + Docker + Caddy +
+  `oauth2-proxy`** only when your team prefers direct VM control and can manage OS security
+  updates, virtual network subnet Network Security Groups (NSGs), and regional VM SKU quotas.
+- **Short-lived internal smoke tests:** Choose **ACI 3-container group** for rapid, disposable
+  checks. Avoid exposing ACI directly to public browsers because it lacks built-in HTTPS and
+  Easy Auth.
+
+## Quick deployment with Azure Container Apps
+
+The repository ships a customer-agnostic, single-command deployment script at
+[`scripts/deployment/azure/deploy-console-aca.sh`](../../scripts/deployment/azure/deploy-console-aca.sh)
+that works on any fresh Azure subscription after `az login`.
+
+### Prerequisites
+
+Confirm the following prerequisites before running the script:
+
+- Azure CLI signed in to the target subscription (`az login`).
+- Permission in the target subscription to create resource groups, Azure Container Registry (ACR),
+  Azure PostgreSQL Flexible Server, Azure Container Apps, and User-Assigned Managed Identities
+  (UAMIs).
+- Permission in Microsoft Entra ID to create an App Registration and assign its `Owner` app role
+  to your account.
+- Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
+
+### Run the deployment script
+
+```bash
+az login
+az account show --query '{subscription:id,name:name}' --output table
+
+scripts/deployment/azure/deploy-console-aca.sh \
+  --resource-group <resource-group> \
+  --region <azure-region>
+```
+
+To bind a custom domain with ACA Managed TLS, add the DNS options:
+
+```bash
+scripts/deployment/azure/deploy-console-aca.sh \
+  --resource-group <resource-group> \
+  --region <azure-region> \
+  --custom-domain console.example.com \
+  --dns-rg <dns-resource-group> \
+  --dns-zone example.com
+```
+
+If you omit `--region`, the script queries your subscription's
+`Microsoft.DBforPostgreSQL` regional capabilities and automatically chooses the first available
+region so PostgreSQL Flexible Server and the ACA environment are always co-located.
+
+### What the script automates
+
+1. Selects a PostgreSQL-capable region and creates the resource group and ACR (or reuses
+   `--acr-name`).
+2. Creates two separated Managed Identities: a Console/Operator identity (`AcrPull` only; add
+   `Cognitive Services OpenAI User` on your Azure OpenAI resource for keyless chat) and a Core
+   Observer identity (`AcrPull` plus subscription `Reader`).
+3. Provisions Azure PostgreSQL Flexible Server with SSL required (`--pg-server` reuses an existing
+   server) and runs all SQL migrations.
+4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
+   `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
+   `FDAI_EASY_AUTH_ASSERTION_KEY` secret.
+5. Builds the distroless images from [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)
+   (skip with `--skip-build` when reusing prebuilt tags) and deploys `ca-fdai-core`,
+   `ca-fdai-operator`, and `ca-fdai-console-v4` with Easy Auth v2 configured.
+
+## Alternative: App Service Linux B1 Sidecars
+
+When you want a single fixed-cost deployment (~13 USD/month compute) with native Easy Auth
+TokenStore support, deploy the three distroless containers onto one Linux B1 App Service using the
+Azure App Service `sitecontainers` API:
+
+1. Create a Linux `B1` App Service Plan and Web App in the same region as your Azure PostgreSQL
+   Flexible Server, assign a User-Assigned Managed Identity (`AcrPull` and `Cognitive Services
+   OpenAI User`), and set `alwaysOn: true`.
+2. Configure shared App Settings once on the Web App (`FDAI_DATABASE_URL`,
+   `FDAI_OPERATOR_URL=http://127.0.0.1:8010`, `FDAI_CORE_URL=http://127.0.0.1:8014`,
+   `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1`, `FDAI_EASY_AUTH_ASSERTION_KEY`, Entra tenant/audience, and
+   keyless Azure OpenAI endpoint/deployment). All sidecar containers inherit these settings.
+3. Register three sitecontainers through the ARM `sitecontainers` endpoint:
+   - `main` (`isMain: true`, `targetPort: 5290`, `fdai-console-v4`)
+   - `operator` (`isMain: false`, `targetPort: 8010`, `fdai-operator-service`)
+   - `core` (`isMain: false`, `targetPort: 8014`, `fdai-core-control-plane`)
+4. Enable App Service Authentication (`authsettingsV2`) with Microsoft Entra ID, set
+   `login.tokenStore.enabled: true` (App Service uses its built-in local filesystem token store and
+   does not require a public Storage Account), and register
+   `https://<your-hostname>/.auth/login/aad/callback` on your Entra ID App Registration.
+
+## Architecture and operational lessons learned
+
+### Co-locate compute with PostgreSQL and use connection pooling
+
+Every unpooled TLS PostgreSQL connection across regions adds a full TCP plus TLS handshake per
+query (over 1,300 ms across trans-oceanic regions). The Pure-Rust PostgreSQL adapter
+(`crates/adapters/fdai-adapter-postgres`) maintains a bounded per-DSN idle connection pool (up to
+12 idle connections, 60-second TTL, automatic single reconnect on stale sockets). Pooling drops
+cross-region latency by nearly 10x (to ~145 ms), and co-locating compute in the same region as
+PostgreSQL lowers single-query latency to `2-4 ms`.
+
+### Handle enterprise Storage Account policies with Easy Auth v2
+
+Enterprise Azure Policy assignments often enforce `publicNetworkAccess=Disabled` and
+`allowSharedKeyAccess=false` on new Storage Accounts. On ACA, this prevents mounting an external
+Blob TokenStore for Easy Auth v2, so ACA forwards `x-ms-client-principal` (with
+`auth_typ: "AuthenticationTypes.Federation"`) and `x-ms-client-principal-idp: aad` without an
+`x-ms-token-aad-access-token` header.
+
+To keep browser sign-in working without weakening fail-closed API protection:
+
+- `fdai-console-v4` supports an opt-in Easy Auth bridge (`FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1`) that
+  parses the verified Entra principal header and mints a short-lived (60-second) HMAC-SHA256
+  internal assertion JWT signed with `FDAI_EASY_AUTH_ASSERTION_KEY` (minimum 32 bytes).
+- `fdai-operator-service` validates both standard Entra ID RS256 JWKS bearer tokens and the
+  internal HS256 assertion only when `FDAI_EASY_AUTH_ASSERTION_KEY` is configured. By default,
+  both features are disabled and requests fail closed with HTTP `401`.
+- On App Service Linux, the built-in local filesystem TokenStore works independently of external
+  Storage Account policies, so `/.auth/me` returns HTTP `200` and token refresh works out of the
+  box.
+
+### Configure keyless Azure OpenAI across all compute types
+
+`crates/adapters/fdai-adapter-cloud` automatically detects the Azure compute identity surface:
+
+- **ACA and App Service:** uses `IDENTITY_ENDPOINT` and `X-IDENTITY-HEADER` (passing
+  `AZURE_CLIENT_ID` when a User-Assigned Managed Identity is attached).
+- **Azure VM and ACI:** uses Azure Instance Metadata Service (IMDS) at `169.254.169.254`.
+
+Assign the `Cognitive Services OpenAI User` role on your Azure OpenAI resource to the
+Console/Operator Managed Identity and set `FDAI_LLM_ENDPOINT`, `FDAI_LLM_DEPLOYMENT`, and
+`FDAI_LLM_API_VERSION`. No API keys are stored in environment variables or secrets.
+
+### Automatic catalog materialization and single-writer inventory
+
+On startup, `fdai-core-control-plane` automatically runs catalog materialization (also available
+manually via `--materialize-catalogs`) to populate PostgreSQL with:
+
+- All repository operational rules (active and collected catalogs) and governance frameworks
+  (WARA, MCSB, CAF, WAF).
+- The 60-entry canonical capability catalog from
+  [`config/capability-catalog.json`](../../config/capability-catalog.json).
+- All 16 workflow definitions (in both `state_kv` and `workflow_definition`), 15-agent ownership
+  records, and ontology metamodel types.
+
+If you run multiple Console test environments against one shared PostgreSQL database, keep
+`FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1` on a single primary Core instance and set
+`FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=0` on secondary Core instances so live Azure inventory
+writes do not contend.
+
+### Parity with AKS, Release Hub, and Lifecycle Hub
+
+The Kubernetes deployment manifests
+([`deploy_rs/k8s-console-v4-deployment.yaml`](../../deploy_rs/k8s-console-v4-deployment.yaml) and
+[`deploy_rs/k8s-core-deployment.yaml`](../../deploy_rs/k8s-core-deployment.yaml)) and the unified
+distroless Dockerfile ([`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless))
+use the same environment variable contracts, fail-closed authentication defaults, and startup
+catalog bootstrap. Deployments orchestrated through AKS, Release Hub, or Lifecycle Hub inherit
+the same data completeness and chat behavior without bespoke scripts.
+
+## Verify a live deployment
+
+Run the following checks against your deployed Console URL (`https://console.example.com`):
+
+```bash
+CONSOLE_URL="https://console.example.com"
+
+# 1. Confirm Console readiness, PostgreSQL reachability, and internal Operator connectivity
+curl -fsS "${CONSOLE_URL}/readyz"
+
+# 2. Confirm fail-closed authentication (expect HTTP 401 without a token)
+curl -s -o /dev/null -w "%{http_code}\n" "${CONSOLE_URL}/api/v4/overview/dashboard"
+
+# 3. Acquire an Entra v2 access token for your registered API scope and verify live APIs
+TOKEN="$(az account get-access-token --scope "api://<app-client-id>/access" --query accessToken -o tsv)"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/overview/dashboard"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/governance/rules?limit=5"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/agents/capabilities"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/chat/health"
+```
+
+Then open `${CONSOLE_URL}` in your browser, sign in with Microsoft Entra ID, confirm the live data
+source banner shows `operator-service+postgres` with zero HTTP `401` errors, and send a test
+question in the Command Deck chat panel.
+
+## Troubleshoot common deployment issues
+
+| Symptom | Likely cause | Recommended action |
+|---------|--------------|--------------------|
+| Browser signs in to Entra ID, then Console shows HTTP `401` | ACA Easy Auth TokenStore is disabled (no `x-ms-token-aad-access-token` forwarded) or assertion key mismatch | Enable `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1` on `console-v4` and set the identical 32+ byte `FDAI_EASY_AUTH_ASSERTION_KEY` on both `console-v4` and `operator-service`, or use App Service local TokenStore |
+| Dashboard takes >2.5 seconds while `/rules` is fast | Compute is deployed in a different Azure region from PostgreSQL Flexible Server | Co-locate ACA or App Service in the same region as PostgreSQL Flexible Server |
+| PostgreSQL or VM deployment fails with `SkuNotAvailable` or `NotAvailableForSubscription` | Target region restricts the requested PostgreSQL or VM SKU in your subscription | Omit `--region` in `deploy-console-aca.sh` to auto-select an available PostgreSQL region, or check regional SKU capabilities with `az rest` before provisioning |
+| Storage Account creation fails or blocks Easy Auth Blob TokenStore | Subscription Azure Policy enforces `publicNetworkAccess=Disabled` or `allowSharedKeyAccess=false` | Keep ACA TokenStore disabled with the HS256 assertion bridge, or use App Service Linux with its built-in local filesystem TokenStore |
+| VM custom domain times out on ports 80/443 | A subnet-level NSG blocks inbound `80` and `443` even when the NIC NSG allows them | Check both NIC and subnet NSGs on the VM's virtual network and add explicit inbound `80`/`443` rules |
+| Fresh database shows partial rules or empty capabilities/workflows | `fdai-core-control-plane` has not run startup catalog materialization against the database | Confirm `ca-fdai-core` is connected to the same `FDAI_DATABASE_URL` and check startup logs for catalog materialization, or run `fdai-core-control-plane --materialize-catalogs` once |
+| Chat panel reports unconfigured LLM or `403` | Missing `Cognitive Services OpenAI User` role or missing `AZURE_CLIENT_ID` on UAMI | Grant `Cognitive Services OpenAI User` on the Azure OpenAI resource to the Operator Managed Identity and verify `AZURE_CLIENT_ID`, `FDAI_LLM_ENDPOINT`, and `FDAI_LLM_DEPLOYMENT` |
+
+## Next steps
+
+| To learn about | Read |
+|----------------|------|
+| Full private-network and Release Hub Azure deployment | [Deploy Quickstart](deploy-quickstart.md) |
+| Local Pure-Rust Console and 9-service development | [Local Development Quickstart](local-development-quickstart.md) |
+| Entra ID app registration and RBAC App Roles | [Entra App Registration](../runbooks/entra-app-registration.md) |
+| Signed Release Hub image bootstrap | [Release Hub Image Deployment](../roadmap/deployment/hub-image-deployment.md) |
+| Hub-managed lifecycle architecture | [Hub-Managed Lifecycle](../roadmap/deployment/hub-managed-lifecycle.md) |

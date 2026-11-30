@@ -384,6 +384,7 @@ The following tools are not public tenant deployment entry points:
 
 | To learn about | Read |
 |----------------|------|
+| Pure-Rust Console Azure hosting comparison (ACA, App Service Sidecars, VM, ACI) | [Deploy FDAI Console to Azure](azure-console-deployment.md) |
 | One-command source deployment and entitlement | [One-Command Source Deployment](../roadmap/deployment/source-deployment.md) |
 | Complete deployment topology | [Deploy and Onboard](../roadmap/deployment/deploy-and-onboard.md) |
 | Connected and disconnected execution profiles | [Provisioning Execution Profiles](../roadmap/deployment/provisioning-execution-profiles.md) |

@@ -288,4 +288,5 @@ evidence.
 | Entra registrations and App Roles | [Entra app registration](../runbooks/entra-app-registration.md) |
 | Optional private-endpoint VPN access | [Isolated development access](../../tools/dev-access/README.md) |
 | Azure subscription deployment | [Deploy quickstart](deploy-quickstart.md) |
+| Pure-Rust Console Azure hosting comparison (ACA, App Service Sidecars, VM, ACI) | [Deploy FDAI Console to Azure](azure-console-deployment.md) |
 | Contribution and verification workflow | [Contributing](../../CONTRIBUTING.md) |
