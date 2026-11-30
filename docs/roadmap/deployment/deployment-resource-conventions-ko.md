@@ -1,8 +1,8 @@
 ---
 title: 배포 리소스 규약
 translation_of: deployment-resource-conventions.md
-translation_source_sha: ccc2874d138a783ede3eb2760c599e091a4ebe10
-translation_revised: 2026-10-31
+translation_source_sha: 9530d153413e6252966c535da5831420c43d4084
+translation_revised: 2026-11-30
 ---
 # 배포 리소스 규약
 
@@ -278,7 +278,7 @@ Operator module은 `caj-<workload>-catalog`를 별도의 수동 Container Apps J
 Identity 및 PostgreSQL secret reference를 사용하지만 catalog 구체화는 참조 변환 결과만 만들며
 런타임에서 발견된 문제, 준비 상태 또는 실행 권한을 만들지 않습니다.
 
-Core 상태 소유권이 `services/core-control-plane/<environment>.tfstate`로 이동한 후 이전 방식
+Core 상태 소유권이 `services_rs/core-control-plane/<environment>.tfstate`로 이동한 후 이전 방식
 platform 루트는 공유 Container Apps 환경과 예약된 Job을 유지하지만 Core Container App 리소스는
 더 이상 선언하지 않습니다. 상태 및 작업 검사를 위해 결정론적인 Core 이름은 계속 제공하며,
 monitoring은 이 이름으로 실제 ARM id를 구성합니다. 과거 source 주소는 상태 이행 manifest와 이전

@@ -4,6 +4,8 @@ title: Downstream Fork Guide
 
 # Downstream Fork Guide
 
+> **Pure-Rust workspace cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), the protected framework surface (`scripts/lib/framework-surface.txt`) now governs Pure-Rust crates (`crates/core/fdai-domain-core/`, `crates/contracts/fdai-contracts/`, `crates/ports/fdai-ports/`, `services_rs/core-control-plane/`, `services_rs/operator-service/`, `tools_rs/fdai-xtask/`, `console_rs/`). Downstream forks customize via Rust trait implementations (`crates/ports/fdai-ports`), extension crates (`extensions_rs/`), and `rule-catalog/` overlays, verified with `make check` (`cargo test --workspace` + `fdai-xtask`).
+
 How to create a downstream FDAI distribution, keep it synchronized, and limit or extend
 capabilities through supported seams. This is the single entry point for **fork maintainers**.
 A fork packages a customization profile; it is not a deployment, tenant, environment, or
@@ -165,7 +167,7 @@ Do these before your first `git commit` on the fork.
 6. **Create a `fork/` top-level directory** for
    fork-owned modules. This is where your composition-root override,
    adapters, and rule additions live. `core/` stays 100% upstream.
-7. **Register your fork package in `pyproject.toml`**: add your
+7. **Register your fork package in `Cargo.toml`**: add your
    `fork/` directory to `[tool.setuptools.packages.find]` (or the
    equivalent for your build backend) and register your process
    entry point under `[project.scripts]`. The upstream `pyproject`
@@ -243,7 +245,7 @@ customer-x-fork/
 ```
 
 Everything under `fork/` is customer-owned. Upstream files remain
-byte-identical except for `pyproject.toml` (a fork MAY add its own
+byte-identical except for `Cargo.toml` (a fork MAY add its own
 package + entry point).
 
 ## 5. Seam recipes and example vertical
@@ -311,14 +313,14 @@ end-to-end reference - the **`ops.change-summary`** on-demand
 (ObjectType `ChangeSummary`, LinkType `summarizes`, ActionType
 `ops.publish-change-summary`, rule `ops.change-summary`, Rego,
 Markdown template) plus one test file
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../services/core-control-plane/tests/verticals/test_change_summary_example.py))
+([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
 form the minimum working scaffold. Fork copies the six files, renames
 to its own business object, and has a green baseline before adding
 lifecycle. The walkthrough above shows what grows on top when the
 workflow needs reviewers and multi-step approval.
 
 **Extending a contract model (rare)**: the seven domain contract
-modules live under [`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../services/core-control-plane/src/fdai/shared/contracts/models)
+modules live under [`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
 (`event.py` / `action.py` / `rule.py` / `incident.py` / `ontology.py`
 / `workflow.py` / `document.py`), each re-exported from the package facade. A fork
 that legitimately needs a bespoke contract subclasses `ContractBase`
@@ -351,7 +353,7 @@ SHOULD pin to a **known-good upstream ref** and advance the pin
 deliberately. Two acceptable strategies:
 
 1. **Pin to a tag** (recommended). Upstream cuts semver-adjacent
-   tags at milestone boundaries. The fork's `pyproject.toml`
+   tags at milestone boundaries. The fork's `Cargo.toml`
    dependency on the upstream package (if it uses one) or the
    fork's `git subtree` / submodule pointer references that tag.
    Advancing the pin is a reviewed PR: read the upstream CHANGELOG,
@@ -364,8 +366,8 @@ seam Protocol's method signature is treated as a breaking change
 even if not tagged as such. The upstream policy is to ship the new
 Protocol alongside the old one for one release, then remove the
 old; a fork should complete the migration within that window.
-Watch `services/core-control-plane/src/fdai/shared/providers/**` and
-`services/core-control-plane/src/fdai/composition/` diffs on every sync.
+Watch `crates/ports/fdai-ports/src/**` and
+`services_rs/core-control-plane/src/composition/` diffs on every sync.
 
 ### 6.2 Sync workflow
 
@@ -380,7 +382,7 @@ git merge upstream/main            # or rebase - team choice
 # Resolve conflicts (usually zero if the fork rule is honored)
 ./scripts/quality/repository/check-punctuation.sh     # sanity gates
 ./scripts/quality/localization/check-translations.sh
-uv run pytest -q services/core-control-plane/tests/ fork/services/core-control-plane/tests/  # full suite
+uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # full suite
 git push origin main
 ```
 
@@ -400,8 +402,8 @@ Hard don'ts. Any of these is a merge-blocker:
   does not catch customer resource names, hostnames, or bearer
   tokens. The fork MUST layer its own regex gate + an OSS secret
   scanner (see §2 item 4).
-- **Modifying files under `services/core-control-plane/src/fdai/core/**` or
-  `services/core-control-plane/src/fdai/composition/` in place**. A fork MUST `import`
+- **Modifying files under `crates/core/fdai-domain-core/src/**` or
+  `services_rs/core-control-plane/src/composition/` in place**. A fork MUST `import`
   from these modules (that is the whole point of the seams), but
   MUST NOT edit them. Every customization goes through
   `dataclasses.replace()` on a container returned by

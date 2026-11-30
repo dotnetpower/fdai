@@ -327,7 +327,7 @@ until it is explicitly promoted.
 
 ### 8.1 Capability-state
 
-[`ChannelCapabilityState`](../../../services/core-control-plane/src/fdai/shared/providers/notifications/capability.py)
+[`ChannelCapabilityState`](../../../crates/ports/fdai-ports/src/migrated/providers/notifications/capability.rs)
 separates `available` (prerequisites this process could observe are complete), `enabled` (operator
 preference), `configured` (startup-validated wiring), and `mode` (`ChannelMode.SHADOW` or
 `ChannelMode.ENFORCE`) exactly as
@@ -335,7 +335,7 @@ preference), `configured` (startup-validated wiring), and `mode` (`ChannelMode.S
 requires for every capability flag. `ready` is `available and enabled and configured`; `mode` never
 raises autonomy on its own - composition still gates the fan-out target set on the other three
 fields exactly as §1 already does. `to_readiness_row()` renders the same source-attributed shape
-[`integration_row`](../../../services/core-control-plane/src/fdai/delivery/integration_readiness.py)
+[`integration_row`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/integration_readiness.rs)
 already produces, so a capability-state instance and the Settings readiness projection can never
 drift into a different vocabulary for the same channel. Constructing or reading a capability state
 performs no I/O; it is never a send-time health probe (§2 above). `channel_id` MUST be non-empty -
@@ -344,7 +344,7 @@ corrupt the readiness row emitted for it.
 
 ### 8.2 Presentation boundary
 
-[`render_presentation`](../../../services/core-control-plane/src/fdai/shared/providers/notifications/presentation.py)
+[`render_presentation`](../../../crates/ports/fdai-ports/src/migrated/providers/notifications/presentation.rs)
 is the pre-render, fail-closed boundary every renderer crosses before formatting or a provider
 call. It rejects, rather than truncates or silently strips:
 
@@ -363,7 +363,7 @@ renderer cannot mutate the boundary artifact after construction.
 
 ### 8.3 Shadow delivery
 
-[`ShadowNotificationChannel`](../../../services/core-control-plane/src/fdai/core/notifications/shadow.py)
+[`ShadowNotificationChannel`](../../../crates/core/fdai-domain-core/src/migrated/notifications/shadow.rs)
 is a `NotificationChannel` that composition registers instead of a vendor adapter for any binding
 still in `ChannelMode.SHADOW`. Its `send` renders the message through the presentation boundary
 above and durably records the bounded envelope through an injected `ShadowDeliveryRecorder` - **no
@@ -384,7 +384,7 @@ recorder MUST do the same (an upsert keyed on `record_id`). `send` also rejects 
 comparable with every other timezone-aware timestamp this service records.
 
 Focused coverage in
-[`test_channel_foundation.py`](../../../services/core-control-plane/tests/notifications/test_channel_foundation.py)
+[`test_channel_foundation.py`](../../../_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)
 proves: an unavailable provider still reaches a deterministic fallback with exactly one audit
 entry; a shadowed provider satisfies dispatch without any network call; a rejected presentation
 falls back deterministically instead of sending partial content; a repeated fan-out `dispatch()`
@@ -447,7 +447,7 @@ authenticated contracts, which [issue #941](https://github.com/dotnetpower/fdai/
 | Categories | `a2_operational_alert` and `a4_digest` only. Binding parsing and the adapter both refuse A1 and A3. |
 | Authority | The activity carries no approval, command, or reply control, and the adapter holds no executor identity. |
 | Protected values | The endpoint, conversation id, and secret resolve from named environment references that the deployment secret provider populates. |
-| Rendering | [`render_direct_line_payload`](../../../services/core-control-plane/src/fdai/delivery/notifications/direct_line_rendering.py) produces identical bytes in rehearsal and governed modes: bounded Markdown `text` plus a `channelData.fdai` record with canonical ids, `read_only: true`, and a stable `idempotency_key`. |
+| Rendering | [`render_direct_line_payload`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/notifications/direct_line_rendering.rs) produces identical bytes in rehearsal and governed modes: bounded Markdown `text` plus a `channelData.fdai` record with canonical ids, `read_only: true`, and a stable `idempotency_key`. |
 | Core contract | `ChannelKind.DIRECT_LINE` and the `DirectLineChannel` Protocol. Router and decision logic contain no Direct Line branch. |
 | Upstream validation target | The loopback-only example CLI persists the idempotency key, acknowledges one activity, and submits an authenticated publication receipt. It requires no Terraform or external Direct Line service. |
 

@@ -8,7 +8,7 @@ sla: "Approval decision within 1 business day of PR open"
 
 Use this time-boxed, audited, owner-approved waiver path for a specific rule
 assignment against a specific scope. Backed by the schema in
-[`rule-catalog/schema/exemption.json`](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json)
+[`rule-catalog/schema/exemption.json`](../../services_rs/core-control-plane/src/)
 and a CI validator that runs on every PR that touches
 `rule-catalog/exemptions/`.
 
@@ -42,7 +42,7 @@ pipeline instead. If the wrong dimension is auto-vs-human approval, tune
 
 1. **Open a PR** using the `Exemption Request` template.
 2. **Fill the artifact** at `rule-catalog/exemptions/<id>.json` according
-   to the [schema](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json).
+   to the [schema](../../services_rs/core-control-plane/src/).
 3. **CI runs**:
    - Schema validation (`exemption-check` job).
    - Author-≠-reviewer branch-protection rule (repo settings).
@@ -91,7 +91,7 @@ pipeline observes the state change).
 | Artifact | Path |
 |----------|------|
 | Design: Human Override | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
-| Exemption schema | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json) |
+| Exemption schema | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
 | CI check (`exemption-check` job) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| Expiry CLI | [../../scripts/governance/exemption-expire.py](../../scripts/governance/exemption-expire.py) |
+| Expiry CLI | [../../scripts/governance/exemption-expire.py](../../_archive/python/scripts/governance/exemption-expire.py) |
 | PR template | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |

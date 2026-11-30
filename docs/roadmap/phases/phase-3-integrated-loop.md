@@ -26,19 +26,19 @@ package that carries the deliverable in
   `trust-router` → `risk-gate` → `executor` → `audit` path, with per-resource ordering/locking
   and cross-vertical conflict handling
   ([Unified Control Loop](#unified-control-loop)).
-  Modules: [core/control_loop.py](../../../services/core-control-plane/src/fdai/core/control_loop/orchestrator.py),
-  [core/risk_gate/precedence.py](../../../services/core-control-plane/src/fdai/core/risk_gate/precedence.py).
+  Modules: [core/control_loop.py](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
+  [core/risk_gate/precedence.py](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - **DR/Chaos scheduler** with window-based test failover / game days, deep DB-DR handling, and
   measured RPO/RTO reporting
   ([#dr--chaos--scheduled-periodic-testing](#dr--chaos--scheduled-periodic-testing)).
-  Module: [core/verticals/resilience.py](../../../services/core-control-plane/src/fdai/core/verticals/resilience/orchestrator.py).
+  Module: [core/verticals/resilience.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - **FinOps auto-actions** with risk-gated autonomy delivered as remediation PRs
   ([FinOps](#finops)).
-  Module: [core/verticals/finops.py](../../../services/core-control-plane/src/fdai/core/verticals/cost_governance/finops.py).
+  Module: [core/verticals/finops.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
 - **Integrated Change Safety** - low-risk auto-merge/reconcile, high-risk to HIL
   ([Change Safety](#change-safety-integrated)).
   Module:
-  [core/verticals/change_safety.py](../../../services/core-control-plane/src/fdai/core/verticals/change_safety/orchestrator.py).
+  [core/verticals/change_safety.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
 - **Assurance Twin (ambient + simulation)** - proactive per-change review on the change
   event, whole-graph what-if shared by Change Safety (blast radius), Resilience (RPO/RTO
   replay), and Cost Governance (cost delta), shadow remediation-PR proposals, and the

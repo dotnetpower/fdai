@@ -1,5 +1,7 @@
 # Lifecycle configuration key onboarding
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Use this runbook to prepare customer ownership, key custody and the public verification binding
 for lifecycle configuration packages. It separates those prerequisites from the implemented local
 packager and authenticated public-key source APIs. Actual operational onboarding and atomic Hub

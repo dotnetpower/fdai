@@ -1,8 +1,8 @@
 ---
 title: Phase 3 - 통합 컨트롤 루프 (Resilience · Change Safety · Cost Governance)
 translation_of: phase-3-integrated-loop.md
-translation_source_sha: 3a7842ea445f07cac0434d23cbde2f4b12997833
-translation_revised: 2026-08-31
+translation_source_sha: 4c645a011705d563a041a3dcae9b4ce147f3038d
+translation_revised: 2026-11-30
 ---
 
 # 단계 3 - 통합 컨트롤 루프 (복원력 · 변경 안전성 · 비용 거버넌스)
@@ -27,18 +27,18 @@ P2에서 딜리버리된 T0/T1/T2 라우터, quality 게이트, 리스크 게이
 - 복원력, 변경 안전성, 비용 거버넌스에 걸친 **통합 컨트롤 루프** - 하나의 `trust-router` →
   `risk-gate` → `executor` → `audit` 경로, 리소스별 순서/락과 크로스-버티컬 충돌 처리
   ([통합 컨트롤 루프](#통합-컨트롤-루프)).
-  모듈: [core/control_loop.py](../../../services/core-control-plane/src/fdai/core/control_loop/orchestrator.py),
-  [core/risk_gate/precedence.py](../../../services/core-control-plane/src/fdai/core/risk_gate/precedence.py).
+  모듈: [core/control_loop.py](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
+  [core/risk_gate/precedence.py](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - 윈도우-기반 테스트 장애 조치 / game 일, 딥 DB-DR 처리, 측정된 RPO/RTO 보고 있는 **DR/Chaos
   스케줄러** ([#dr--chaos--스케줄된-주기-테스트](#dr--chaos--스케줄된-주기-테스트)).
-  모듈: [core/verticals/resilience.py](../../../services/core-control-plane/src/fdai/core/verticals/resilience/orchestrator.py).
+  모듈: [core/verticals/resilience.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - 교정 PR로 딜리버리되는 리스크-게이팅 자율성 있는 **FinOps auto-actions**
   ([FinOps](#finops)).
-  모듈: [core/verticals/finops.py](../../../services/core-control-plane/src/fdai/core/verticals/cost_governance/finops.py).
+  모듈: [core/verticals/finops.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
 - 저위험 auto-merge/조정, 고위험 HIL 로의 **통합 변경 안전성**
   ([변경 안전성](#change-safety-integrated)).
   모듈:
-  [core/verticals/change_safety.py](../../../services/core-control-plane/src/fdai/core/verticals/change_safety/orchestrator.py).
+  [core/verticals/change_safety.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
 - **어슈어런스 트윈 (주변 + 시뮬레이션)** - 변경 이벤트에서의 선제적 변경별 리뷰,
   변경 안전성(영향 범위) · 복원력(RPO/RTO 재생) · 비용 거버넌스(비용 델타)가
   공유하는 그래프 전체 what-if, shadow remediation-PR 제안, 그리고 온디맨드

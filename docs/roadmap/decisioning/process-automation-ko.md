@@ -1,8 +1,8 @@
 ---
 title: 프로세스 자동화(Process Automation)
 translation_of: process-automation.md
-translation_source_sha: b92a5901bb9876e1acf2e190d4825c48b82c9b16
-translation_revised: 2026-11-04
+translation_source_sha: a3f0eaf6e06501216c4bab8ca3955883f3b7f72a
+translation_revised: 2026-11-30
 ---
 # 프로세스 자동화(프로세스 자동화)
 
@@ -34,7 +34,7 @@ translation_revised: 2026-11-04
 | **ActionType** | 7개 안전조건(stop, 롤백, 영향 상한, 예행 실행, 잠금, 멱등성, 감사)을 가진 CSP-중립 변경 카테고리 | [`rule-catalog/action-types/`](../../../rule-catalog/action-types), [action-ontology.md](action-ontology-ko.md) |
 | **작업 흐름** | 비즈니스 프로세스의 *선언*: 각각 하나의 `ActionType` 을 참조하는 스텝의 순서 리스트 + 트리거 + 승격 게이트 + 기본 모드 | [`rule-catalog/workflows/`](../../../rule-catalog/workflows), 아래 스키마 |
 | **프로세스** | 실행 중 워크플로의 *런타임 인스턴스와 상태*: 현재 스텝, 대상 리소스, 진행한 발견 사항 | `Process` ObjectType (온톨로지) |
-| **런북** | *실행 메커니즘*: 스텝 리스트를 걷고, `on_failure` 를 존중하며, 집계 감사 행 를 기록 | [`services/core-control-plane/src/fdai/core/runbook/`](../../../services/core-control-plane/src/fdai/core/runbook) |
+| **런북** | *실행 메커니즘*: 스텝 리스트를 걷고, `on_failure` 를 존중하며, 집계 감사 행 를 기록 | [`services/core-control-plane/src/fdai/core/runbook/`](../../../crates/core/fdai-domain-core/src/migrated/runbook/) |
 
 분리가 중요합니다. `Workflow`는 *무엇*이 *언제* 실행되는지 선언하고 `Runbook`은 compiled
 `Workflow`의 thin 실행기이며 `Process`는 한 번의 실행에 대한 audited 상태입니다. 변경
@@ -46,7 +46,7 @@ translation_revised: 2026-11-04
 
 워크플로는 [`rule-catalog/workflows/`](../../../rule-catalog/workflows) 아래의
 catalog-as-code 이며, 로드 시
-[`fdai_service_contracts/schemas/workflow/1.0.0.json`](../../../packages/service-contracts/src/fdai_service_contracts/schemas/workflow/1.0.0.json)
+[`fdai_service_contracts/schemas/workflow/1.0.0.json`](../../../crates/contracts/fdai-contracts/src/)
 과 `Workflow` pydantic 모델에 대해 검증된다. `description` 과 `anti_scope` 를
 제외한 모든 필드는 필수다.
 
@@ -88,15 +88,15 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
   포크 추가분에 걸쳐 이 값으로 dedupe 한다.
 - `steps` 는 최소 하나; 단계 `id` 는 워크플로 내에서 유일하다.
 - 모든 `action_type_ref` 는
-  [`load_action_type_catalog`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py)
+  [`load_action_type_catalog`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs)
   의 등록된 `ActionType` 이름 으로 해석 MUST. 오타는 첫 전달 가 아니라
-  로드 시 실패한다 - [`rule.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule.py) 의
+  로드 시 실패한다 - [`rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs) 의
   `remediates` 링크가 쓰는 동일한 cross-reference 규율.
 - `compensated_by` 는 설정 시 역시 `ActionType` 이름 으로 해석 MUST. 그 스텝의
   saga 롤백 액션이다 ([5절](#5-saga-보상saga-compensation) 참조).
 - `on_failure` 는 설정 시 같은 워크플로 내 스텝 리스트에서 **뒤에 오는** 기존 단계
   `id` 를 참조 MUST (자기 자신이나 앞 스텝은 불가), 정확히
-  [`Runbook`](../../../services/core-control-plane/src/fdai/core/runbook/models.py) 스텝처럼. 역방향 대체 경로 은
+  [`Runbook`](../../../crates/core/fdai-domain-core/src/migrated/runbook/models.rs) 스텝처럼. 역방향 대체 경로 은
   러너가 이미 적용된 스텝을 재실행하게 만들므로 로드 시 거부된다.
 - `guard_rule_ref` 는 설정 시 로드된 룰 카탈로그의 Rule id 로 해석 MUST.
   가드 는 스텝의 결정론적 "언제"다 - policy-as-code 술어이지, 모델 텍스트가
@@ -133,8 +133,8 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
 > 대체 스텝으로 직접 진입할 수 있으며, `runbook.terminal` 감사 행이 그 스텝을 기록해
 > 재정의가 드러나도록 합니다. 자기 참조, 역방향, 연쇄 대체는 조용히 건너뛰는 대신
 > 구성 시점에 거부됩니다.
-> [`runner.py`](../../../services/core-control-plane/src/fdai/core/runbook/runner.py) 와
-> [`test_runbook_runner.py`](../../../services/core-control-plane/tests/core/runbook/test_runbook_runner.py)
+> [`runner.py`](../../../crates/core/fdai-domain-core/src/migrated/runbook/runner.rs) 와
+> [`test_runbook_runner.py`](../../../_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py)
 > 를 보세요.
 
 ### 2.2 정의, 소유권, 연결
@@ -383,7 +383,7 @@ seam만 보유하고 실행, 승인, 효과 검증 권한은 어느 것도 부�
 
 HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 도달하는가"에 대한 구체적
 답이 필요하다. 프로세스 자동화는 새 승인 표면을 추가하지 않는다;
-[`WorkflowApprovalPlanner`](../../../services/core-control-plane/src/fdai/core/workflow/approval.py) 를 통해
+[`WorkflowApprovalPlanner`](../../../crates/core/fdai-domain-core/src/migrated/workflow/approval.rs) 를 통해
 워크플로를 기존 HIL 기계장치에 연결한다.
 
 `Workflow` 가 주어지면 플래너는 결정론적, 읽기 전용 `ApprovalPlan` 을 만든다 -
@@ -394,14 +394,14 @@ HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 �
   이는 risk-gate 가 쓰는 것과 동일한 정본 다; 플래너는 두 번째 규칙을
   만들지 않는다.
 - **누가 승인하나요?** 필요한 사람 역할은 HIL 티어 전반의 최상위 `min_role`이며, RBAC
-  [`GroupMapping`](../../../services/core-control-plane/src/fdai/core/rbac/resolver.py)을 통해 `aw-approvers` 또는 `aw-owners`로 해석합니다. 일반 승인 단계는 자기 승인 차단을 유지합니다.
+  [`GroupMapping`](../../../crates/core/fdai-domain-core/src/migrated/rbac/resolver.rs)을 통해 `aw-approvers` 또는 `aw-owners`로 해석합니다. 일반 승인 단계는 자기 승인 차단을 유지합니다.
   명시적으로 선택한 full-authority 개발 프로필은 신뢰할 수 있는 최신 바인딩이 정확한 작업 흐름 버전, 단계, 원래 역할, 정족수, 자기 승인 차단 값과 일치할 때만 ActionType 및 명시적 승인 단계에 Owner, 유효 정족수 1, 동일 인물 승인을 적용할 수 있습니다.
   감사에는 원래 요구 사항을 보존하며 바인딩이 없거나 일치하지 않으면 프로필 사용을 차단합니다. 타입이 지정된 레코드는 공개 계약 모델 facade를 사용하며 다이제스트 도우미는 권한을 부여하지 않습니다.
 - **어떻게 도달하나?** A1 `hil_approval` 경로는
-  [`HilChannel`](../../../services/core-control-plane/src/fdai/shared/providers/hil_channel.py)
+  [`HilChannel`](../../../crates/ports/fdai-ports/src/migrated/providers/hil_channel.rs)
   경계를 통해 전송할 수 있습니다. Teams 봇 전송과 별도로 인증된 콜백은
-  [Slack의 발신 전용 Block Kit 게시](../../../services/core-control-plane/src/fdai/delivery/chatops/slack_adapter.py)와
-  다릅니다. [실패 시 차단하는 연결](../../../services/core-control-plane/src/fdai/delivery/chatops/slack_binding.py)이
+  [Slack의 발신 전용 Block Kit 게시](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/chatops/slack_adapter.rs)와
+  다릅니다. [실패 시 차단하는 연결](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/chatops/slack_binding.rs)이
   Slack 어댑터를 선택합니다. Slack의 `poll`은 보류 상태로 남으며 로컬 게시나 증적만으로 작업 흐름 승인이
   완료되지 않습니다. 영속 재게시 조정과 브라우저 행위자 결합은
   [채널과 알림](../interfaces/channels-and-notifications-ko.md)의 남은 작업입니다.
@@ -420,13 +420,13 @@ HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 �
 프로세스는 권위 있는 결정에서 재개할 수 있습니다. Headless 런타임과 운영
 Operator API가 이 프로바이더를 연결하며 interactive 로컬 적용 모드는 영속 데이터베이스와
 Azure 이벤트 전송 계층도 요구합니다. 구체적인 on-call OID와 채널 카드는 기존
-[`HilResumeCoordinator`](../../../services/core-control-plane/src/fdai/core/hil_resume/coordinator.py) 및
-[`OnCallResolver`](../../../services/core-control-plane/src/fdai/core/oncall/resolver.py) 통합으로 남으며 두 번째
+[`HilResumeCoordinator`](../../../crates/core/fdai-domain-core/src/migrated/hil_resume/coordinator.rs) 및
+[`OnCallResolver`](../../../crates/core/fdai-domain-core/src/migrated/oncall/resolver.rs) 통합으로 남으며 두 번째
 승인 권한은 추가되지 않습니다.
 
 ## 7. 로더와 CI 검증
 
-[`load_workflow_catalog`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/workflow.py) 는 순수
+[`load_workflow_catalog`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/workflow.rs) 는 순수
 I/O + 검증이며, `ActionType` 및 ObjectType 로더를 미러한다. 실패 시 차단 다: 어느
 파일의 어느 이슈든 모든 파일의 모든 이슈를 담은 하나의 집계 에러를 raise 한다.
 각 `action_type_ref` 와 `compensated_by` 를 `ActionType` 카탈로그에 대해, 각
@@ -438,7 +438,7 @@ malformed 워크플로는 첫 전달 가 아니라 부팅을 막는다.
 
 `Workflow` 모델, 워크플로 enum, 트리거 레지스트리, `PromotionGate`, JSON 스키마,
 순수 `load_workflow_from_mapping` 검증기는
-[`fdai_service_contracts.workflow_catalog`](../../../packages/service-contracts/src/fdai_service_contracts/workflow_catalog/)
+[`fdai_service_contracts.workflow_catalog`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/)
 에 둡니다. Core는 파일 시스템 카탈로그 로더와 YAML 어휘 로더를 유지하고, 기존 모듈에서
 이동된 클래스를 다시 내보내 객체 동일성을 보존합니다. Operator는 공유 패키지만 가져오며
 Core를 가져오지 않습니다.
@@ -571,7 +571,7 @@ echo 되는 클릭 가능한 **옵션 칩**입니다. 설계 속성은 다음과
 
 세 개의 Reader-gated Operator API 라우트가 검증 및 찾아보기를 뒷받침합니다. 모두 상태를
 쓰지 않는 순수 변환 결과입니다 (참조:
-[`workflow`](../../../services/operator-service/src/fdai_operator_service/families/workflow/)):
+[`workflow`](../../../services_rs/operator-service/src/migrated/families/workflow/)):
 
 - **`GET /workflows/catalog`** - 빌트인 작업 흐름 카탈로그. 로드된 `Workflow`
   카탈로그의 읽기 전용 변환 결과 으로 각 워크플로의 전체 내용 (트리거, 단계,
@@ -584,7 +584,7 @@ echo 되는 클릭 가능한 **옵션 칩**입니다. 설계 속성은 다음과
   `action_type_ref` 를 부하 시점에 해석 가능하게 만든다 - 빌더는 알 수 없는
   참조를 만들어낼 수 없다.
 - **`POST /workflows/validate`** - 카탈로그 로더가 쓰는 것과 동일한
-  [`load_workflow_from_mapping`](../../../packages/service-contracts/src/fdai_service_contracts/workflow_catalog/loader.py)
+  [`load_workflow_from_mapping`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/loader.rs)
   (JSON 스키마 + `Workflow` pydantic 구조 불변식 + `ActionType` / 룰
   / 트리거 cross-reference) 을 실행하는 순수 함수이며, 집계된 이슈와 정본 YAML
   미리보기를 반환합니다. `operator-projection:workflow:workflow.validation-context`를 읽고,

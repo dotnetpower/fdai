@@ -108,7 +108,7 @@ The coordinator handles these cases:
 
 > **Current adapter status:** `BubblewrapExecutionBackend` and `VmTaskExecutionBackend` are
 > implemented under the `ExecutionBackend` protocol in
-> [`delivery/execution_backend/adapters.py`](../../../services/core-control-plane/src/fdai/delivery/execution_backend/adapters.py).
+> [`delivery/execution_backend/adapters.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/execution_backend/adapters.rs).
 > Both wrap their existing sandbox catalog and can only narrow it. Their plan and receipt maps
 > are process-local, released by coordinator cleanup, and reported through
 > `durable_provider_state`. Governed shadow receipts and
@@ -179,13 +179,13 @@ evidence.
 
 | Responsibility | Source | Tests |
 |----------------|--------|-------|
-| Protocol and ledger records | `services/core-control-plane/src/fdai/shared/providers/execution_backend.py` | provider and focused lifecycle tests |
-| Profiles, registry, coordinator | `services/core-control-plane/src/fdai/core/execution_backend/` | `services/core-control-plane/tests/core/execution_backend/` |
-| Bubblewrap and VM adapters | `services/core-control-plane/src/fdai/delivery/execution_backend/adapters.py` | `services/core-control-plane/tests/delivery/test_execution_backend_adapters.py` |
-| Azure Container Apps Job | `services/core-control-plane/src/fdai/delivery/execution_backend/container_apps_job.py` | `services/core-control-plane/tests/delivery/test_container_apps_job_backend.py` |
-| PostgreSQL ledger | `services/core-control-plane/src/fdai/delivery/persistence/postgres_execution_backend.py` | `services/core-control-plane/tests/persistence/test_execution_backend_ledger.py` |
-| Startup binding | `services/core-control-plane/src/fdai/composition/wire_execution_backends.py` | `services/core-control-plane/tests/composition/test_execution_backends.py` |
-| Runtime registry document loader | `services/core-control-plane/src/fdai/runtime/execution_backends.py` | `services/core-control-plane/tests/runtime/test_execution_backends.py` |
+| Protocol and ledger records | `crates/ports/fdai-ports/src/execution_backend.py` | provider and focused lifecycle tests |
+| Profiles, registry, coordinator | `crates/core/fdai-domain-core/src/execution_backend/` | `services_rs/core-control-plane/tests/core/execution_backend/` |
+| Bubblewrap and VM adapters | `services_rs/core-control-plane/src/delivery/execution_backend/adapters.py` | `services_rs/core-control-plane/tests/delivery/test_execution_backend_adapters.py` |
+| Azure Container Apps Job | `services_rs/core-control-plane/src/delivery/execution_backend/container_apps_job.py` | `services_rs/core-control-plane/tests/delivery/test_container_apps_job_backend.py` |
+| PostgreSQL ledger | `crates/adapters/fdai-adapter-postgres/src/postgres_execution_backend.py` | `services_rs/core-control-plane/tests/persistence/test_execution_backend_ledger.py` |
+| Startup binding | `services_rs/core-control-plane/src/composition/wire_execution_backends.py` | `services_rs/core-control-plane/tests/composition/test_execution_backends.py` |
+| Runtime registry document loader | `services_rs/core-control-plane/src/runtime/execution_backends.py` | `services_rs/core-control-plane/tests/runtime/test_execution_backends.py` |
 ## Related docs
 
 | To learn about | Read |

@@ -1,10 +1,12 @@
 ---
 translation_of: ontology-retrieval-diagnostics.md
-translation_source_sha: 6b9a049bdb68b50cdfc9e9d3f1fae4d14f3ba83b
-translation_revised: 2026-10-08
+translation_source_sha: 45240bd0aec18ea870ef4dcd01f9b83ba4fc8acb
+translation_revised: 2026-11-30
 ---
 
 # 온톨로지 검색 진단
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 이 합성 데이터셋으로 인스턴스 후보 검색을 진단한 뒤 런타임 활성화를 검토하세요.
 데이터셋, 오프라인 재생, 진단 통과만으로 운영 품질 자격이나 실행 권한을 얻지는 않습니다.
@@ -294,7 +296,7 @@ ambiguous, adversarial, 영어 negative 코호트가 모두 `1.0`이었고, ko-n
 
 ### 보존한 의미 평가 근거를 오프라인으로 검산
 
-[verify_ontology_semantic_evidence](../../services/core-control-plane/src/fdai/delivery/catalog_search/ontology_semantic_evidence.py)에
+[verify_ontology_semantic_evidence](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)에
 독립적으로 고정한 파일 다이제스트와 원래 준비한 계획, 빌드, 매니페스트, 준비된 스냅샷,
 문항, 보정 질의, 순위 정책, 평가 정책 및 필수 객체 유형을 전달하세요. 신뢰하지 않는 근거에서
 예상 계획과 파일 다이제스트를 읽었다는 이유로 이를 승인된 값으로 취급하지 마세요.
@@ -318,7 +320,7 @@ ambiguous, adversarial, 영어 negative 코호트가 모두 `1.0`이었고, ko-n
 검증은 매번 192건 중 서로 다른 한두 건으로 실패했고, 한 번 통과할 때까지 반복하면 유리한 표본을 고르는
 셈이 됩니다. 이 규칙은 `agreement-gated-pooled-qualification.v1` 프로토콜로 대체합니다. 이 프로토콜은
 판정 대상 홀드아웃을 측정하기 전에
-[ontology_semantic_qualification.py](../../services/core-control-plane/src/fdai/delivery/catalog_search/ontology_semantic_qualification.py)에
+[ontology_semantic_qualification.py](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)에
 고정했으며, 새 프로토콜 ID 없이는 매개변수를 바꿀 수 없습니다.
 
 - **일치 게이트:** 게이트 판정 하나는 같은 단계의 독립 실행 K=2회를 결합합니다. 두 실행이 정확히 같은
@@ -360,7 +362,7 @@ v3에서 1번, 홀드아웃 v5b에서 2번), 같은 자리의 재실행은 모�
 
 ## 런타임 shadow 캠페인 실행
 
-[typed_selection_runtime_campaign.py](../../scripts/evaluation/typed_selection_runtime_campaign.py)는
+[typed_selection_runtime_campaign.py](../../_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)는
 정확한 런타임 `shadow` 경로에서 사전 등록한 프로토콜 `typed-selection-runtime-latency.v1`과
 `typed-selection-runtime-window.v1`을 판정합니다. 두 프로토콜은
 [온톨로지 조회 커버리지 설계](../roadmap/interfaces/ontology-query-coverage-implementation-plan-ko.md#런타임-타입-인스턴스-선택)에
@@ -401,11 +403,11 @@ v3에서 1번, 홀드아웃 v5b에서 2번), 같은 자리의 재실행은 모�
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
 ```
 
 이 검사는 결정적 벡터를 사용합니다. 실행 구조와 데이터 수락 조건은 검증하지만 실제
@@ -415,11 +417,11 @@ uv run pytest -q --no-cov \
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
 ```
 
 이 검사는 형식화된 조건을 직접 제공하며 실제 모델을 호출하지 않습니다. 자연어 이해
@@ -429,11 +431,11 @@ uv run pytest -q --no-cov \
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
-  services/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
-  services/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
-  services/core-control-plane/tests/core/prompts/test_profiles.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
+  services_rs/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
+  services_rs/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
+  services_rs/core-control-plane/tests/core/prompts/test_profiles.py
 ```
 
 ## 관련 문서

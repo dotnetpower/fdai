@@ -14,17 +14,17 @@ one focused change + one commit.** Follow the
 
 Pick one that has NOT already been hardened this session:
 
-- `services/core-control-plane/src/fdai/core/risk_gate/`
-- `services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`
-- `services/core-control-plane/src/fdai/core/tiers/t1_lightweight/`
-- `services/core-control-plane/src/fdai/core/tiers/t2_reasoning/`
-- `services/core-control-plane/src/fdai/core/quality_gate/`
-- `services/core-control-plane/src/fdai/core/executor/`
-- `services/core-control-plane/src/fdai/core/event_ingest/` (idempotency + dedup)
-- `services/core-control-plane/src/fdai/core/trust_router/`
-- `services/core-control-plane/src/fdai/agents/forseti.py` (Judge)
-- `services/core-control-plane/src/fdai/agents/var.py` (Approver)
-- `services/core-control-plane/src/fdai/agents/thor.py` (Responder)
+- `crates/core/fdai-domain-core/src/risk_gate/`
+- `crates/core/fdai-domain-core/src/tiers/t0_deterministic/`
+- `crates/core/fdai-domain-core/src/tiers/t1_lightweight/`
+- `crates/core/fdai-domain-core/src/tiers/t2_reasoning/`
+- `crates/core/fdai-domain-core/src/quality_gate/`
+- `crates/core/fdai-domain-core/src/executor/`
+- `crates/core/fdai-domain-core/src/event_ingest/` (idempotency + dedup)
+- `crates/core/fdai-domain-core/src/trust_router/`
+- `services_rs/core-control-plane/src/forseti.py` (Judge)
+- `services_rs/core-control-plane/src/var.py` (Approver)
+- `services_rs/core-control-plane/src/thor.py` (Responder)
 
 ## Steps
 
@@ -36,7 +36,7 @@ Pick one that has NOT already been hardened this session:
    "false-positive after re-verification" is a legitimate outcome.
 3. **Harden**: fix ONE finding. Do not blend unrelated fixes.
 4. **Verify**:
-   - Run `uv run pytest -q --no-cov services/core-control-plane/tests/<matching_path>` for the
+   - Run `uv run pytest -q --no-cov services_rs/core-control-plane/tests/<matching_path>` for the
      completed logical batch, or the skill's single-module coverage recipe if coverage is at risk.
      Reuse an existing pass when its relevant inputs are unchanged.
    - Safety-core property tests must still pass unchanged.
@@ -54,7 +54,7 @@ Pick one that has NOT already been hardened this session:
   only; if the type system already excludes the state, do not add a
   guard. See the `lock.py::snapshot()` false-positive lesson in
   `/memories/repo/coding-ability.md`.
-- **Agent code = pantheon rules**: any file under `services/core-control-plane/src/fdai/agents/**`
+- **Agent code = pantheon rules**: any file under `services_rs/core-control-plane/src/**`
   MUST follow the fork-locked role bindings (executor / judge /
   approver / auditor / initiators). See
   `.github/instructions/agent-pantheon.instructions.md`.

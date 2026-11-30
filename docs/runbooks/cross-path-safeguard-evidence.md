@@ -3,6 +3,8 @@ title: Cross-Path Safeguard Evidence Runbook
 ---
 # Cross-Path Safeguard Evidence Runbook
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Retain governed safeguard and independent effect evidence for every registered execution path on
 one pinned revision, so FDAI-CONST-007 can be reconciled without treating dispatch as success.
 

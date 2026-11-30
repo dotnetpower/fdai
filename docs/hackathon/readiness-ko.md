@@ -1,8 +1,8 @@
 ---
 title: 해커톤 데모 준비 상태
 translation_of: readiness.md
-translation_source_sha: 0d1a2f6e573fbd1a8c8d5b59d3fdf3815d9ddac7
-translation_revised: 2026-09-17
+translation_source_sha: 00862eb4c388fb61df21d1943473248f999ff3f6
+translation_revised: 2026-11-30
 ---
 
 # 해커톤 데모 준비 상태
@@ -306,7 +306,7 @@ API 성공, 실행 중인 Pod 또는 장애 주입자의 성공 메시지만으�
 | 공개 애플리케이션 | [AKS Store Demo](https://github.com/Azure-Samples/aks-store-demo) |
 | 담당 사업 시나리오 | [AKS 상거래 사업 시나리오](../roadmap/operations/aks-commerce-business-scenario-ko.md) |
 | 등록된 작업 지원 | [config/action-type-runtime-support.json](../../config/action-type-runtime-support.json) |
-| 기존 상거래 패키지 | [extensions/aks-commerce/README.md](../../extensions/aks-commerce/README.md) |
+| 기존 상거래 패키지 | [extensions/aks-commerce/README.md](../../extensions_rs/aks-commerce/src/) |
 | 근거 표시 방식 | [Console 근거 및 복원력](../roadmap/interfaces/console-evidence-and-resilience-ko.md) |
 | 운영 권한 | [Console 운영](../roadmap/interfaces/console-operations-ko.md) |
 | UI 및 UX 검토 | [UI/UX 품질 평가 기준](../reference/ui-ux-quality-rubric-ko.md) |

@@ -1,8 +1,8 @@
 ---
 title: Capability 라이선싱
 translation_of: capability-licensing.md
-translation_source_sha: 95fbb4d4d7e5ad7f8890a31c3b9358eb6cae2d60
-translation_revised: 2026-10-21
+translation_source_sha: 06dc47e9acd9aae852844687f37eefb9225e848b
+translation_revised: 2026-11-30
 ---
 # 기능 라이선싱
 
@@ -347,16 +347,16 @@ PR 기반, 직접 API 및 도구 호출 작업 경로는 모두 카탈로그 기
 
 | 관심사 | 위치 |
 |--------|------|
-| 토큰 계약, 검증, 정본 바이트 | `services/core-control-plane/src/fdai/core/licensing/token.py` (crypto-free) |
-| 설치 사용권 계약 | `services/core-control-plane/src/fdai/core/licensing/installation_entitlement.py` (crypto-free) |
-| 상태, 연결, 현재 시각 기준 권한 해석 | `services/core-control-plane/src/fdai/core/licensing/entitlement.py` |
-| 런타임 서명 및 로컬 발급자 키 검증 | 패키지에 포함된 `upstream-signing-key.pub`로 검증하는 `services/core-control-plane/src/fdai/delivery/trust/ed25519.py` |
-| 런타임 Trial 연결 | `services/core-control-plane/src/fdai/runtime/licensing.py` |
-| 영속 Trial 저장소 및 고정 시각 활성화 작성자 | `services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py`, `services/core-control-plane/src/fdai/runtime/licensing_trial_activation.py` |
-| 워터마크 안내 값, 상태 게시자, 기록기 | `services/core-control-plane/src/fdai/core/licensing/entitlement_notice.py`, `services/core-control-plane/src/fdai/runtime/licensing_state.py`, `services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_entitlement_state.py` |
-| Operator 응답 표시 | `services/operator-service/src/fdai_operator_service/entitlement_stamp.py` |
+| 토큰 계약, 검증, 정본 바이트 | `crates/core/fdai-domain-core/src/licensing/token.py` (crypto-free) |
+| 설치 사용권 계약 | `crates/core/fdai-domain-core/src/licensing/installation_entitlement.py` (crypto-free) |
+| 상태, 연결, 현재 시각 기준 권한 해석 | `crates/core/fdai-domain-core/src/licensing/entitlement.py` |
+| 런타임 서명 및 로컬 발급자 키 검증 | 패키지에 포함된 `upstream-signing-key.pub`로 검증하는 `services_rs/core-control-plane/src/delivery/trust/ed25519.py` |
+| 런타임 Trial 연결 | `services_rs/core-control-plane/src/runtime/licensing.py` |
+| 영속 Trial 저장소 및 고정 시각 활성화 작성자 | `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_trial.py`, `services_rs/core-control-plane/src/runtime/licensing_trial_activation.py` |
+| 워터마크 안내 값, 상태 게시자, 기록기 | `crates/core/fdai-domain-core/src/licensing/entitlement_notice.py`, `services_rs/core-control-plane/src/runtime/licensing_state.py`, `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_entitlement_state.py` |
+| Operator 응답 표시 | `services_rs/operator-service/src/entitlement_stamp.py` |
 | Console 워터마크 상태와 렌더링 | `console/src/entitlement-state.ts`, `console/src/components/entitlement-watermark.tsx`. `console/src/app.tsx`가 마운트하고 `console/src/api-transport.ts`가 값을 공급 |
-| 최종 공유 실행 상한 | `services/core-control-plane/src/fdai/core/executor/licensing_gate.py` |
+| 최종 공유 실행 상한 | `crates/core/fdai-domain-core/src/executor/licensing_gate.py` |
 | 발급 및 자체 검증 (release 전용) | 고정된 cryptography 의존성의 Ed25519와 배타적 mode-`0600` 출력 생성을 사용하는 `scripts/deployment/release/issue-license.py` |
 | 모든 운영자를 위한 오프라인 검증 | 배포 CLI의 독립 Ed25519 검증기를 사용하는 `fdaictl license inspect` |
 | 매니페스트 전용 무결성 검증 | 다른 형태의 서명 문서를 모든 모드에서 거부하는 `scripts/integrity/check-integrity.sh` |
@@ -394,7 +394,7 @@ uv run python -m fdai.deployment_cli license inspect \
 확인을 위해 공개 키를 명시할 수도 있습니다. `license inspect`는 상태와 비밀이 아닌
 메타데이터만 보고하며 토큰, 문서, 서명을 출력하지 않습니다.
 
-자동화된 커버리지는 계약과 저하 표에 대해 `services/core-control-plane/tests/core/licensing/`, 변조·잘못된 서명자·잘못된
+자동화된 커버리지는 계약과 저하 표에 대해 `services_rs/core-control-plane/tests/core/licensing/`, 변조·잘못된 서명자·잘못된
 연결을 포함한 실제 발급-검증 경로에 대해 `tests/integration/scripts/test_issue_license.py`에 있습니다.
 
 ## 정직한 한계

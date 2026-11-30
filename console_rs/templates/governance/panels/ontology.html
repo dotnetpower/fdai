@@ -41,9 +41,11 @@
         </details>
       </div>
       <div class="onto-kg-workbench">
-        <div class="onto-kg-viewport cs-canvas-stage" id="fdaiOntologyKgViewport" role="region" aria-label="온톨로지 지식 그래프 인터랙티브 캔버스">
-          <canvas id="fdaiOntologyKgCanvas" role="img" tabindex="0" aria-label="온톨로지 지식 그래프 캔버스 — 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원" hidden></canvas>
-          <svg id="fdaiOntologyKgLiveSvg" class="graph-canvas-svg" style="width:100%;height:100%;display:block" viewBox="0 0 980 500" role="img" aria-label="PostgreSQL 실측 온톨로지 지식 그래프"></svg>
+        <div class="onto-kg-viewport cs-canvas-stage graph-canvas-stage cs-zoom-host" id="fdaiOntologyKgViewport" role="region" aria-label="온톨로지 지식 그래프 인터랙티브 캔버스">
+          <div class="onto-kg-scroll-inner" id="fdaiOntologyKgScrollInner" tabindex="0">
+            <canvas id="fdaiOntologyKgCanvas" role="img" tabindex="0" aria-label="온톨로지 지식 그래프 캔버스 — 드래그 이동, 휠 확대/축소, 노드 드래그 및 클릭 선택 지원" hidden></canvas>
+            <svg id="fdaiOntologyKgLiveSvg" class="graph-canvas-svg" style="width:100%;height:100%;display:block" viewBox="0 0 980 500" role="img" aria-label="PostgreSQL 실측 온톨로지 지식 그래프"></svg>
+          </div>
           <div class="onto-kg-overlay" id="ontoKgOverlayHint" hidden><span></span></div>
           <div class="cs-canvas-hud cs-canvas-hud--bl">
             <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="온톨로지 노드 유형 범례">
@@ -131,20 +133,21 @@
               <div class="lin-webgl-hud" role="status" aria-live="polite">
                 <span class="cs-badge tone-live" id="linWebglStatsBadge"><span class="cs-dot"></span>L1 개념 · 100%</span>
               </div>
+              <div class="cs-canvas-hud cs-canvas-hud--bl">
+                <div class="cs-canvas-hud-pill onto-kg-footer-legend lin-webgl-legend" aria-hidden="true">
+                  <span><i style="background:#0ea5e9"></i>원천</span>
+                  <span><i style="background:#6366f1"></i>스냅샷</span>
+                  <span><i style="background:#8b5cf6"></i>도메인 · 유형</span>
+                  <span><i style="background:#10b981"></i>개별 리소스</span>
+                  <span><i style="background:#f59e0b"></i>감사 · 제어</span>
+                </div>
+              </div>
               <div class="cs-canvas-hud cs-canvas-hud--br">
                 <div class="cs-canvas-zoom-hud">
                   <button type="button" class="cs-btn cs-btn-sm" id="linZoomOutBtn" aria-label="데이터 계통 축소">−</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="linZoomFitBtn" aria-label="데이터 계통 전체 맞춤">맞춤</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="linZoomInBtn" aria-label="데이터 계통 확대">+</button>
                 </div>
-              </div>
-              <div class="lin-webgl-legend" aria-hidden="true">
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#0ea5e9"></span>원천</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#6366f1"></span>스냅샷</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#8b5cf6"></span>도메인·유형</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#10b981"></span>개별 리소스</span>
-                <span class="lin-webgl-legend-item"><span class="lin-webgl-dot" style="background:#f59e0b"></span>감사·제어</span>
-                <span><strong>적층 카드(⊞ N)</strong> 확대·클릭 시 하위 노드로 분할 · <strong>Ctrl + 스크롤</strong> 확대·축소 · 드래그 이동</span>
               </div>
               <div class="lin-webgl-tip" id="linWebglTip" hidden></div>
             </div>
@@ -202,7 +205,8 @@
         </div>
       </aside>
       <div class="graph-canvas-wrap">
-        <div class="graph-canvas-stage" data-graph-view-pane="schema" hidden>
+        <div class="graph-canvas-stage cs-canvas-stage cs-zoom-host" data-graph-view-pane="schema" hidden>
+          <div class="onto-schema-scroll-inner svg-graph-stage" tabindex="0">
           <svg class="graph-canvas-svg" viewBox="0 0 760 360" role="img" aria-label="온톨로지 스키마 그래프">
             <g class="svg-edge-group" data-edge-kind="depends" data-edge-src="BusinessService" data-edge-dst="Resource (owns)">
               <path d="M196 90 L300 164" fill="none" stroke="var(--sig-live)" stroke-width="1.8"/>
@@ -244,6 +248,21 @@
               <rect x="564" y="244" width="170" height="60" rx="8" fill="var(--cs-card)" stroke="var(--cs-hairline)"/><text x="580" y="270" font-size="12.5" font-weight="700" fill="var(--cs-text)">CostItem</text><text x="580" y="290" font-size="12" fill="var(--cs-text-soft)">구독별 비용 귀속</text>
             </g>
           </svg>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--bl">
+            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="1-Hop 스키마 관계 범례">
+              <span><i style="background:#0284c7"></i>유입 관계 (Incoming)</span>
+              <span><i style="background:#059669"></i>선택 중심 개념</span>
+              <span><i style="background:#7c3aed"></i>유출 관계 (Outgoing)</span>
+            </div>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--br">
+            <div class="cs-canvas-zoom-hud">
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="out" aria-label="1-Hop 스키마 축소">−</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="reset" aria-label="1-Hop 스키마 화면 맞춤">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" data-svg-zoom="in" aria-label="1-Hop 스키마 확대">+</button>
+            </div>
+          </div>
         </div>
         <div class="graph-canvas-stage onto-inst-studio-pane" data-graph-view-pane="instance" style="padding:0;gap:0">
           <div class="svg-graph-controls onto-inst-compact-bar">
@@ -255,6 +274,7 @@
                 </div>
                 <div class="cs-res-listbox" id="ontoInstListbox" role="listbox" aria-label="전체 리소스 검색 결과" hidden></div>
               </div>
+              <select class="cs-select" id="ontoInstHubSelect" aria-label="핵심 워크로드 · 리소스 그룹 빠른 전환" data-ut-tip="핵심 워크로드 허브 또는 특정 리소스 그룹 중심으로 즉시 전환합니다" hidden></select>
               <span class="cs-badge tone-live" id="ontoInstSearchCount" hidden></span>
               <button type="button" class="cs-btn cs-btn-sm" id="ontoInstBackCenter" hidden>← 이전 중심</button>
               <button type="button" class="cs-btn cs-btn-sm" id="ontoInstResetRoot" hidden>기본 중심 복귀</button>
@@ -281,7 +301,8 @@
                 <span>유출 영역 (Outgoing · 5)</span>
               </div>
             </div>
-            <div class="svg-graph-scroll svg-graph-stage">
+            <div class="svg-graph-scroll svg-graph-stage cs-zoom-host">
+              <div class="onto-inst-scroll-inner" tabindex="0">
           <svg class="graph-canvas-svg" style="width:100%;height:auto;max-height:500px" viewBox="0 0 1160 470" role="img" aria-label="공식 Azure 리소스 아이콘 포함 온톨로지 인스턴스 3-Zone 관계 그래프">
             <defs>
               <marker id="inst-arr-live" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="1.2" refY="5" orient="auto"><path d="M0 1.4 L8.6 5 L0 8.6 L1.6 5 Z" fill="var(--sig-live)"/></marker>
@@ -421,6 +442,7 @@
               <text x="992" y="414" font-size="12.5" font-weight="700" fill="var(--cs-text)">law-prod-monitor</text><text x="992" y="434" font-size="12" fill="var(--cs-text-soft)">Monitor · 지연 12s</text>
             </g>
           </svg>
+              </div>
             </div>
             <div class="cs-canvas-hud cs-canvas-hud--bl">
               <details class="inst-coverage cs-canvas-popover cs-canvas-popover--left" id="ontoInstCoverage" data-no-float-open="1">
@@ -455,12 +477,29 @@
             </div>
           </div>
         </div>
-        <div class="graph-canvas-stage" data-graph-view-pane="semantic" hidden>
-          <div class="semantic-bands">
-            <div class="semantic-band"><div class="semantic-band-head"><span>1. 비즈니스 · 운영 맥락</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-live">BusinessService (12)</span><span class="cs-badge tone-neutral">Environment (5)</span><span class="cs-badge tone-neutral">OperatingScope (7)</span><span class="cs-badge tone-neutral">Steward (4)</span></div></div>
-            <div class="semantic-band"><div class="semantic-band-head"><span>2. 인프라 · 런타임 리소스</span><span>6개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-live">Resource (2,213)</span><span class="cs-badge tone-live">Deployment (48)</span><span class="cs-badge tone-live">NetworkPath (64)</span><span class="cs-badge tone-sec">SecretBoundary (19)</span></div></div>
-            <div class="semantic-band"><div class="semantic-band-head"><span>3. 관측 · 데이터 계통 · 근거</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-sre">TelemetryStream (14)</span><span class="cs-badge tone-live">DataLineageEdge (34)</span><span class="cs-badge tone-human">EvidenceSnapshot (842)</span></div></div>
-            <div class="semantic-band"><div class="semantic-band-head"><span>4. 정책 · 안전 · 감사 경계</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-human">ApprovalGate (9)</span><span class="cs-badge tone-live">SafeguardPolicy (52)</span><span class="cs-badge tone-live">AuditReceipt (86,641)</span></div></div>
+        <div class="graph-canvas-stage cs-canvas-stage cs-zoom-host" data-graph-view-pane="semantic" hidden>
+          <div class="onto-semantic-scroll-inner" id="ontoSemanticScrollInner" tabindex="0">
+            <div class="semantic-bands" id="ontoSemanticZoomTarget">
+              <div class="semantic-band"><div class="semantic-band-head"><span>1. 비즈니스 · 운영 맥락</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-live">BusinessService (12)</span><span class="cs-badge tone-neutral">Environment (5)</span><span class="cs-badge tone-neutral">OperatingScope (7)</span><span class="cs-badge tone-neutral">Steward (4)</span></div></div>
+              <div class="semantic-band"><div class="semantic-band-head"><span>2. 인프라 · 런타임 리소스</span><span>6개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-live">Resource (2,213)</span><span class="cs-badge tone-live">Deployment (48)</span><span class="cs-badge tone-live">NetworkPath (64)</span><span class="cs-badge tone-sec">SecretBoundary (19)</span></div></div>
+              <div class="semantic-band"><div class="semantic-band-head"><span>3. 관측 · 데이터 계통 · 근거</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-sre">TelemetryStream (14)</span><span class="cs-badge tone-live">DataLineageEdge (34)</span><span class="cs-badge tone-human">EvidenceSnapshot (842)</span></div></div>
+              <div class="semantic-band"><div class="semantic-band-head"><span>4. 정책 · 안전 · 감사 경계</span><span>4개 개념</span></div><div class="semantic-pills"><span class="cs-badge tone-human">ApprovalGate (9)</span><span class="cs-badge tone-live">SafeguardPolicy (52)</span><span class="cs-badge tone-live">AuditReceipt (86,641)</span></div></div>
+            </div>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--bl">
+            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="시맨틱 맵 계층 범례">
+              <span><i style="background:#2563eb"></i>1. 비즈니스 맥락</span>
+              <span><i style="background:#059669"></i>2. 인프라 · 런타임</span>
+              <span><i style="background:#0284c7"></i>3. 관측 · 계통 · 근거</span>
+              <span><i style="background:#7c3aed"></i>4. 정책 · 안전 · 감사</span>
+            </div>
+          </div>
+          <div class="cs-canvas-hud cs-canvas-hud--br">
+            <div class="cs-canvas-zoom-hud">
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomOut" aria-label="시맨틱 맵 축소">−</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomFit" aria-label="시맨틱 맵 화면 맞춤">맞춤</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="ontoSemanticZoomIn" aria-label="시맨틱 맵 확대">+</button>
+            </div>
           </div>
         </div>
         <div class="graph-canvas-foot">
@@ -476,9 +515,26 @@
           <div class="insp-kv"><span>상태</span><strong data-ginsp-status>운영 running · CPU 예측 +5m</strong></div>
           <div class="insp-kv"><span>관계 요약</span><strong data-ginsp-lineage>내부 포함 4 · 유입 5 · 유출 5</strong></div>
         </div>
-        <div class="insp-card">
-          <div class="insp-title">기록 상태 및 설명</div>
-          <p class="insp-summary" data-ginsp-note>기록 상태 3축: 운영 running · 가용성 정상 · 구성 변경 없음. 온톨로지는 의미와 관계를 검증하며 실행 권한을 부여하지 않습니다.</p>
+        <div class="insp-card onto-insp-tabs-card">
+          <div class="onto-insp-tabs" role="tablist" aria-label="온톨로지 5대 관점 상세 탭">
+            <button type="button" role="tab" class="onto-insp-tab-btn is-active" aria-selected="true" data-onto-insp-tab="state">상태 · 속성</button>
+            <button type="button" role="tab" class="onto-insp-tab-btn" aria-selected="false" data-onto-insp-tab="governance">규칙 · 보안</button>
+            <button type="button" role="tab" class="onto-insp-tab-btn" aria-selected="false" data-onto-insp-tab="history">변경 · 이력</button>
+            <button type="button" role="tab" class="onto-insp-tab-btn" aria-selected="false" data-onto-insp-tab="actions">허용 액션</button>
+          </div>
+          <div class="onto-insp-tab-pane" data-onto-insp-pane="state">
+            <p class="insp-summary" data-ginsp-note>기록 상태 3축: 운영 running · 가용성 정상 · 구성 변경 없음. 온톨로지는 의미와 관계를 검증하며 실행 권한을 부여하지 않습니다.</p>
+            <div class="onto-insp-kv-list" id="ontoInspStateBody"></div>
+          </div>
+          <div class="onto-insp-tab-pane" data-onto-insp-pane="governance" hidden>
+            <div class="onto-insp-kv-list" id="ontoInspGovBody"></div>
+          </div>
+          <div class="onto-insp-tab-pane" data-onto-insp-pane="history" hidden>
+            <div class="onto-insp-kv-list" id="ontoInspHistoryBody"></div>
+          </div>
+          <div class="onto-insp-tab-pane" data-onto-insp-pane="actions" hidden>
+            <div class="onto-insp-kv-list" id="ontoInspActionsBody"></div>
+          </div>
         </div>
         <div class="insp-card">
           <div class="insp-title">연계 드릴다운</div>

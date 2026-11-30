@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: b045b2fdae785c0018d879ae04d144d64a4072f4
-translation_revised: 2026-11-04
+translation_source_sha: 047486b42ffdc6ebcf9e9ee8a7e58df856758930
+translation_revised: 2026-11-30
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -629,7 +629,7 @@ Teams에는 소유자가 다른 네 가지 계약이 있습니다. A1 계약은 
 - **렌더링 방식(옵션 C).** `core`는 최종 현지화 문자열을 하드코딩하지 않습니다.
   모든 `NotificationMessage`는 `template_key`와 타입이 지정된 `params`를 전달하며,
   라우터가 `send` 직전에 대상 채널의 로케일로 카탈로그
-  (`services/core-control-plane/src/fdai/core/notifications/messages.{en,ko}.json`)에서 `title` /
+  (`crates/core/fdai-domain-core/src/notifications/messages.{en,ko}.json`)에서 `title` /
   `body_markdown`을 렌더링합니다. 어댑터는 바꾸지 않으며 여전히 `title` /
   `body_markdown`을 사용합니다.
 - **레이블만 현지화합니다.** L0 값(결정 값, 규칙 ID, 리소스 유형, 모드)은 모든

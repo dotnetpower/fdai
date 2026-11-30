@@ -423,7 +423,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
             "raw_id": format!("ontology-rev-{ont_revision}"),
             "display_title": format!("기준선 #{ont_revision} 보안·정책 상태 점검"),
             "module_id": "assurance-twin",
-            "module_label": "사전 검증 시뮬레이션",
+            "module_label": "변경 영향 시뮬레이션",
             "sandbox_scope": "lab-sandbox",
             "summary": twin_summary,
             "side_effects": 0,
@@ -995,6 +995,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         active_findings,
         ont_rules,
         audit_outcomes,
+        sim_targets_res,
     ) = tokio::join!(
         db.query_single_readonly(
             "SELECT count(*), \
@@ -1068,6 +1069,16 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
              COALESCE(MAX(entry_hash), '') \
              FROM audit_log",
+        ),
+        db.query_single_readonly(
+            "SELECT r.id, \
+             COALESCE(r.properties->>'resource_type', r.object_type), \
+             COALESCE(r.properties->>'name', r.id), \
+             (SELECT count(*) FROM ontology_link l WHERE l.from_id = r.id OR l.to_id = r.id) AS link_cnt \
+             FROM ontology_resource r \
+             WHERE r.object_type = 'Resource' \
+             ORDER BY link_cnt DESC, r.revision DESC, r.id ASC \
+             LIMIT 24",
         ),
     );
 
@@ -1465,6 +1476,27 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         None => reviews.first().cloned().unwrap_or(Value::Null),
     };
 
+    let simulator_targets: Vec<Value> = sim_targets_res
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    let id = cell_str(r, 0);
+                    let rtype = cell_str(r, 1);
+                    let raw_name = cell_str(r, 2);
+                    let link_cnt = cell_i64(r, 3).unwrap_or(0);
+                    let label = short_subject_name(&raw_name);
+                    json!({
+                        "id": id,
+                        "label": label,
+                        "resource_type": rtype,
+                        "link_count": link_cnt
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -1481,7 +1513,146 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "audit_digest": short_digest(&audit_digest)
         },
         "reviews": reviews,
-        "detail": detail
+        "detail": detail,
+        "simulator_targets": simulator_targets
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct TwinBlastNode {
+    pub id: String,
+    pub label: String,
+    pub resource_type: String,
+    pub hop: u8,
+    pub via_link: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct TwinTargetBlastRadius {
+    pub target_id: String,
+    pub target_label: String,
+    pub target_resource_type: String,
+    pub ontology_revision: i64,
+    pub direct_links: usize,
+    pub two_hop_nodes: Vec<TwinBlastNode>,
+}
+
+/// Read-only 1..2-hop ontology Blast Radius lookup for What-If Twin simulation.
+/// Uses static SQL queries and performs target matching/BFS in Rust memory (zero SQL interpolation).
+pub async fn fetch_twin_target_blast_radius(
+    db: &DbHandle,
+    target_query: &str,
+) -> Option<TwinTargetBlastRadius> {
+    let needle = target_query.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let (res_q, link_q) = tokio::join!(
+        db.query_single_readonly(
+            "SELECT id, COALESCE(properties->>'resource_type', object_type), \
+             COALESCE(properties->>'name', id), COALESCE(revision, 1) \
+             FROM ontology_resource \
+             WHERE object_type = 'Resource' \
+             ORDER BY revision DESC, id ASC \
+             LIMIT 400",
+        ),
+        db.query_single_readonly(
+            "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000",
+        ),
+    );
+    let (Ok(res_rows), Ok(link_rows)) = (res_q, link_q) else {
+        return None;
+    };
+
+    let mut meta: std::collections::HashMap<String, (String, String, i64)> =
+        std::collections::HashMap::with_capacity(res_rows.rows.len());
+    let mut max_rev = 1_i64;
+    let mut matched_id: Option<String> = None;
+    let needle_lower = needle.to_ascii_lowercase();
+
+    for r in &res_rows.rows {
+        let id = cell_str(r, 0);
+        let rtype = cell_str(r, 1);
+        let name = short_subject_name(&cell_str(r, 2));
+        let rev = cell_i64(r, 3).unwrap_or(1);
+        if rev > max_rev {
+            max_rev = rev;
+        }
+        if matched_id.is_none()
+            && (id.eq_ignore_ascii_case(needle)
+                || name.eq_ignore_ascii_case(needle)
+                || id.to_ascii_lowercase().ends_with(&format!("/{needle_lower}")))
+        {
+            matched_id = Some(id.clone());
+        }
+        meta.insert(id, (name, rtype, rev));
+    }
+
+    let root_id = matched_id?;
+    let (root_label, root_type, _) = meta
+        .get(&root_id)
+        .cloned()
+        .unwrap_or_else(|| (short_subject_name(&root_id), String::from("Resource"), max_rev));
+
+    let mut adj: std::collections::HashMap<String, Vec<(String, String)>> =
+        std::collections::HashMap::new();
+    for r in &link_rows.rows {
+        let from = cell_str(r, 0);
+        let ltype = cell_str(r, 1);
+        let to = cell_str(r, 2);
+        if from.is_empty() || to.is_empty() {
+            continue;
+        }
+        adj.entry(from.clone()).or_default().push((to.clone(), ltype.clone()));
+        adj.entry(to).or_default().push((from, ltype));
+    }
+
+    let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+    visited.insert(root_id.clone());
+    let mut queue: std::collections::VecDeque<(String, u8)> = std::collections::VecDeque::new();
+    queue.push_back((root_id.clone(), 0));
+    let mut nodes: Vec<TwinBlastNode> = Vec::new();
+    let mut direct_links = 0_usize;
+
+    while let Some((cur, depth)) = queue.pop_front() {
+        if depth >= 2 {
+            continue;
+        }
+        if let Some(neighbors) = adj.get(&cur) {
+            for (next, ltype) in neighbors {
+                if !visited.insert(next.clone()) {
+                    continue;
+                }
+                let next_hop = depth + 1;
+                if next_hop == 1 {
+                    direct_links += 1;
+                }
+                let (lbl, rtype, _) = meta.get(next).cloned().unwrap_or_else(|| {
+                    (short_subject_name(next), String::from("LinkedEntity"), max_rev)
+                });
+                if nodes.len() < 16 {
+                    nodes.push(TwinBlastNode {
+                        id: next.clone(),
+                        label: lbl,
+                        resource_type: rtype,
+                        hop: next_hop,
+                        via_link: ltype.clone(),
+                    });
+                }
+                if next_hop < 2 {
+                    queue.push_back((next.clone(), next_hop));
+                }
+            }
+        }
+    }
+
+    Some(TwinTargetBlastRadius {
+        target_id: root_id,
+        target_label: root_label,
+        target_resource_type: root_type,
+        ontology_revision: max_rev,
+        direct_links,
+        two_hop_nodes: nodes,
     })
 }
 

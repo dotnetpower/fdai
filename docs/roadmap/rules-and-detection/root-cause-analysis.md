@@ -252,7 +252,7 @@ side path without unscoped fallback or authority.
 
 Shadow `rca.hypothesis` audit entries are projected into the **History > RCA** panel through
 `GET /rca?correlation=<id>` in
-`services/operator-service/src/fdai_operator_service/rca_projection.py`. The projection renders
+`services_rs/operator-service/src/rca_projection.py`. The projection renders
 tiered hypotheses, citations, a structured T1 chain, grounding state, and the linked response plan
 from the same audit stream. An abstained hypothesis appears as insufficient grounding rather than a
 confident cause. The surface is read-only and adds no source of truth. See

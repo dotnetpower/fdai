@@ -2109,31 +2109,56 @@ pub async fn evaluate_live(
         if let Some(hit) = cached_hit {
             hit
         } else {
-            let inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
-                           COALESCE(to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
-                           COALESCE(p.body, r.props::text, '{}') AS doc_json \
-                           FROM ( \
-                             SELECT DISTINCT ON (resource_id) snapshot_id, resource_id, resource_type, props, props_digest, last_seen \
-                             FROM inventory_snapshot_resource_row \
-                             ORDER BY resource_id, last_seen DESC NULLS LAST \
-                           ) r \
-                           LEFT JOIN inventory_snapshot_properties p ON p.digest = r.props_digest \
-                           LIMIT 2500";
+            let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(max(revision), 1)::text AS snapshot_id, \
+                                id AS resource_id, \
+                                COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS resource_type, \
+                                COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
+                                CASE \
+                                  WHEN jsonb_typeof(properties->'properties') = 'object' THEN \
+                                    (properties->'properties') || jsonb_strip_nulls(jsonb_build_object( \
+                                      'name', NULLIF(properties->>'name', ''), \
+                                      'location', NULLIF(properties->>'location', ''), \
+                                      'parent_id', NULLIF(properties->>'parent_id', '') \
+                                    )) \
+                                  ELSE properties \
+                                END::text AS doc_json \
+                                FROM ontology_resource \
+                                WHERE object_type = 'Resource' \
+                                GROUP BY id, object_type, properties, updated_at \
+                                ORDER BY updated_at DESC NULLS LAST \
+                                LIMIT 2500";
+            let snap_inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
+                                COALESCE(to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
+                                COALESCE(p.body, r.props::text, '{}') AS doc_json \
+                                FROM ( \
+                                  SELECT DISTINCT ON (resource_id) snapshot_id, resource_id, resource_type, props, props_digest, last_seen \
+                                  FROM inventory_snapshot_resource_row \
+                                  ORDER BY resource_id, last_seen DESC NULLS LAST \
+                                ) r \
+                                LEFT JOIN inventory_snapshot_properties p ON p.digest = r.props_digest \
+                                LIMIT 2500";
 
             let links_sql = "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000";
             let audit_sql = "SELECT seq, action_kind, mode, outcome, \
                              COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS ts \
                              FROM audit_log ORDER BY seq DESC LIMIT 30";
 
-            let (inv_res, links_res, audit_res) = tokio::join!(
-                db.query_readonly(inv_sql),
+            let (onto_res, links_res, audit_res) = tokio::join!(
+                db.query_readonly(onto_inv_sql),
                 db.query_readonly(links_sql),
                 db.query_readonly(audit_sql),
             );
 
-            let inv_rows = match inv_res {
-                Ok(r) => r.rows,
-                Err(e) => return unmeasured_snapshot(&e, cfg),
+            let inv_rows = match onto_res {
+                Ok(r) if !r.rows.is_empty() => r.rows,
+                Ok(_) => match db.query_readonly(snap_inv_sql).await {
+                    Ok(sr) => sr.rows,
+                    Err(_) => Vec::new(),
+                },
+                Err(_) => match db.query_readonly(snap_inv_sql).await {
+                    Ok(sr) => sr.rows,
+                    Err(e) => return unmeasured_snapshot(&e, cfg),
+                },
             };
 
             let mut neighbors_map: HashMap<String, Vec<Value>> = HashMap::new();

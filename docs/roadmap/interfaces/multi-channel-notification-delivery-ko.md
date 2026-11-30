@@ -1,8 +1,8 @@
 ---
 title: 다중 채널 알림 전달
 translation_of: multi-channel-notification-delivery.md
-translation_source_sha: e0a18b6aad276db04c8e3e5d2c2cdbf7439f314d
-translation_revised: 2026-11-03
+translation_source_sha: 3e12702cb3241a97e77a7ec19dbc323746ae14dd
+translation_revised: 2026-11-30
 ---
 # 다중 채널 알림 전달
 
@@ -325,7 +325,7 @@ A2/A4 채널은 fan-out 아래에 한 단계 더 필요한 기반 계층이 있�
 
 ### 8.1 Capability-state
 
-[`ChannelCapabilityState`](../../../services/core-control-plane/src/fdai/shared/providers/notifications/capability.py)는
+[`ChannelCapabilityState`](../../../crates/ports/fdai-ports/src/migrated/providers/notifications/capability.rs)는
 `available`(이 프로세스가 관찰할 수 있는 전제 조건이 완비됨), `enabled`(운영자 선호), `configured`
 (시작 시 검증된 구성), `mode`(`ChannelMode.SHADOW` 또는 `ChannelMode.ENFORCE`)를 분리합니다.
 이는 [coding-conventions.instructions.md § Safety](../../../.github/instructions/coding-conventions.instructions.md#safety)가
@@ -333,7 +333,7 @@ A2/A4 채널은 fan-out 아래에 한 단계 더 필요한 기반 계층이 있�
 `available and enabled and configured`이며, `mode`는 그 자체로 자율성을 높이지 않습니다.
 Composition은 여전히 §1과 동일하게 나머지 세 필드로 fan-out 대상 집합을 결정합니다.
 `to_readiness_row()`는
-[`integration_row`](../../../services/core-control-plane/src/fdai/delivery/integration_readiness.py)가
+[`integration_row`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/integration_readiness.rs)가
 이미 만드는 것과 동일한 출처 귀속 형태를 렌더링하므로, capability-state 인스턴스와 Settings
 readiness projection이 같은 채널에 대해 서로 다른 어휘를 보고할 수 없습니다. capability state를
 생성하거나 읽는 동작은 I/O를 수행하지 않으며, 전송 시점 상태(health) 프로브가 결코 아닙니다(위 §2).
@@ -342,7 +342,7 @@ readiness row를 손상시키기 전에 빈 값을 거부합니다.
 
 ### 8.2 Presentation 경계
 
-[`render_presentation`](../../../services/core-control-plane/src/fdai/shared/providers/notifications/presentation.py)은
+[`render_presentation`](../../../crates/ports/fdai-ports/src/migrated/providers/notifications/presentation.rs)은
 모든 renderer가 포맷팅이나 provider 호출 전에 거치는 pre-render fail-closed 경계입니다. 다음을
 잘라내거나 조용히 제거하지 않고 거부합니다:
 
@@ -361,7 +361,7 @@ renderer가 생성 이후 경계 artifact를 변경할 수 없습니다.
 
 ### 8.3 Shadow delivery
 
-[`ShadowNotificationChannel`](../../../services/core-control-plane/src/fdai/core/notifications/shadow.py)은
+[`ShadowNotificationChannel`](../../../crates/core/fdai-domain-core/src/migrated/notifications/shadow.rs)은
 `ChannelMode.SHADOW`에 있는 바인딩에 대해 composition root가 vendor 어댑터 대신 등록하는
 `NotificationChannel`입니다. 이 채널의 `send`는 위의 presentation 경계를 통해 메시지를 렌더링하고
 주입된 `ShadowDeliveryRecorder`를 통해 제한된 envelope를 영속적으로 기록합니다 - **네트워크 호출은
@@ -380,7 +380,7 @@ renderer가 생성 이후 경계 artifact를 변경할 수 없습니다.
 결과를 기록 전에 `ValueError`로 거부하므로, `recorded_at`은 이 서비스가 기록하는 다른 모든
 timezone-aware timestamp와 항상 비교 가능한 상태를 유지합니다.
 
-[`test_channel_foundation.py`](../../../services/core-control-plane/tests/notifications/test_channel_foundation.py)의
+[`test_channel_foundation.py`](../../../_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)의
 집중 테스트는 다음을 증명합니다: 사용할 수 없는 provider도 여전히 정확히 하나의 감사 항목과 함께
 결정론적 fallback에 도달함, shadow 상태의 provider가 네트워크 호출 없이 dispatch를 충족함, 거부된
 presentation이 부분 콘텐츠를 전송하는 대신 결정론적으로 fallback함, 동일한 `audit_id`에 대한
@@ -441,7 +441,7 @@ Microsoft Bot Framework Direct Line 환경을 프로비저닝하거나 요구하
 | 카테고리 | `a2_operational_alert`와 `a4_digest`만 허용합니다. 바인딩 파싱과 어댑터가 모두 A1과 A3를 차단합니다. |
 | 권한 | activity에는 승인, 명령, 답장 컨트롤이 없으며 어댑터는 실행기 신원을 보유하지 않습니다. |
 | 보호된 값 | 엔드포인트, 대화 id, 시크릿은 배포 시크릿 프로바이더가 채우는 이름 있는 환경 변수 참조에서 읽습니다. |
-| 렌더링 | [`render_direct_line_payload`](../../../services/core-control-plane/src/fdai/delivery/notifications/direct_line_rendering.py)는 리허설과 governed 모드에서 같은 바이트를 만듭니다. 범위가 제한된 Markdown `text`와 함께 표준 id, `read_only: true`, 안정적인 `idempotency_key`를 담은 `channelData.fdai` 기록을 포함합니다. |
+| 렌더링 | [`render_direct_line_payload`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/notifications/direct_line_rendering.rs)는 리허설과 governed 모드에서 같은 바이트를 만듭니다. 범위가 제한된 Markdown `text`와 함께 표준 id, `read_only: true`, 안정적인 `idempotency_key`를 담은 `channelData.fdai` 기록을 포함합니다. |
 | Core 계약 | `ChannelKind.DIRECT_LINE`과 `DirectLineChannel` Protocol입니다. 라우터와 결정 로직에는 Direct Line 분기가 없습니다. |
 | 업스트림 검증 대상 | loopback 전용 예제 CLI가 멱등성 키를 저장하고 activity 하나를 수락한 뒤 인증된 게시 증적을 제출합니다. Terraform이나 외부 Direct Line 서비스는 필요하지 않습니다. |
 

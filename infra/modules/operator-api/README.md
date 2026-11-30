@@ -1,7 +1,7 @@
 # `infra/modules/operator-api/`
 
 Azure Container App for the operator console Operator API
-([`services/operator-service/src/fdai_operator_service/`](../../../services/operator-service/src/fdai_operator_service/)),
+([`services/operator-service/src/fdai_operator_service/`](../../../services_rs/operator-service/src/)),
 plus one-off schema-migration and authoritative catalog-materialization Container Apps Jobs.
 
 ## Contents

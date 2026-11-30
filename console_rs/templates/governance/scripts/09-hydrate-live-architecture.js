@@ -144,44 +144,65 @@
           tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "시뮬레이션 후보 없음"));
         } else {
           tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `시뮬레이션 대상 (실DB 상위 연결 ${cands.length}건)`));
-          cands.slice(0, 8).forEach((c) => {
-            const nm = String(c.name || shortRefName(c.id));
-            const displayNm = /^ME-MngEnv|^scope-[0-9a-f]{10,}|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(nm) ? hShortSub(nm) : nm;
-            const isSel = c.id === payload.target_id || nm === targetName;
-            const btn = mkEl("button", {
-              type: "button",
-              className: `tree-node-btn${isSel ? " is-active" : ""}`,
-              "aria-pressed": String(isSel),
-              "data-ut-tip": `${nm} · ${hResourceType(c.resource_type || "Resource")} · 연결 차수 ${c.degree ?? 0}`,
-              "data-blast-target-id": String(c.id || ""),
-              "data-gnode-name": displayNm,
-              "data-gnode-type": hResourceType(c.resource_type || "Resource"),
-              "data-gnode-status": `연결 차수 ${c.degree ?? 0}`,
-              "data-gnode-lineage": `${displayNm} 중심 1~3단계 탐색`,
-              "data-gnode-note": `${displayNm} (${hResourceType(c.resource_type || "Resource")}) · 실측 연결 차수 ${c.degree ?? 0}`
-            });
-            btn.appendChild(mkEl("span", null, truncateAsciiEllipsis(displayNm, 22)));
-            btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sre)" }));
-            btn.addEventListener("click", async (e) => {
-              e.stopPropagation();
-              if (!isGovernanceLiveMode()) return;
-              const tid = btn.getAttribute("data-blast-target-id");
-              if (tid && activeGovernancePanelId() === "blast-radius") selSetItem(tid);
-              tree.querySelectorAll("[data-blast-target-id]").forEach((b) => {
-                const on = b === btn;
-                b.classList.toggle("is-active", on);
-                b.setAttribute("aria-pressed", String(on));
+          const candHost = mkEl("div", { className: "tree-group-items" });
+          const initialCandCap = 8;
+          let candExpanded = false;
+          const renderCandList = () => {
+            clearEl(candHost);
+            const visibleCands = candExpanded || cands.length <= initialCandCap ? cands : cands.slice(0, initialCandCap);
+            visibleCands.forEach((c) => {
+              const nm = String(c.name || shortRefName(c.id));
+              const displayNm = /^ME-MngEnv|^scope-[0-9a-f]{10,}|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(nm) ? hShortSub(nm) : nm;
+              const isSel = c.id === payload.target_id || nm === targetName;
+              const btn = mkEl("button", {
+                type: "button",
+                className: `tree-node-btn${isSel ? " is-active" : ""}`,
+                "aria-pressed": String(isSel),
+                "data-ut-tip": `${nm} · ${hResourceType(c.resource_type || "Resource")} · 연결 차수 ${c.degree ?? 0}`,
+                "data-blast-target-id": String(c.id || ""),
+                "data-gnode-name": displayNm,
+                "data-gnode-type": hResourceType(c.resource_type || "Resource"),
+                "data-gnode-status": `연결 차수 ${c.degree ?? 0}`,
+                "data-gnode-lineage": `${displayNm} 중심 1~3단계 탐색`,
+                "data-gnode-note": `${displayNm} (${hResourceType(c.resource_type || "Resource")}) · 실측 연결 차수 ${c.degree ?? 0}`
               });
-              if (!tid) return;
-              const seq = ++blastTargetSeq;
-              const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
-              if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
-              if (resp && resp.ok && resp.data && resp.data.data) {
-                hydrateLiveBlastRadius(resp.data.data);
-              }
+              btn.appendChild(mkEl("span", null, truncateAsciiEllipsis(displayNm, 22)));
+              btn.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sre)" }));
+              btn.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                if (!isGovernanceLiveMode()) return;
+                const tid = btn.getAttribute("data-blast-target-id");
+                if (tid && activeGovernancePanelId() === "blast-radius") selSetItem(tid);
+                tree.querySelectorAll("[data-blast-target-id]").forEach((b) => {
+                  const on = b === btn;
+                  b.classList.toggle("is-active", on);
+                  b.setAttribute("aria-pressed", String(on));
+                });
+                if (!tid) return;
+                const seq = ++blastTargetSeq;
+                const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
+                if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
+                if (resp && resp.ok && resp.data && resp.data.data) {
+                  hydrateLiveBlastRadius(resp.data.data);
+                }
+              });
+              candHost.appendChild(btn);
             });
-            tree.appendChild(btn);
-          });
+            if (cands.length > initialCandCap) {
+              const moreBtn = mkEl("button", {
+                type: "button",
+                className: "tree-node-btn",
+                style: "justify-content:center;color:var(--cs-text-soft);font-size:12px"
+              }, candExpanded ? "접기" : `+${cands.length - initialCandCap}건 더보기`);
+              moreBtn.addEventListener("click", () => {
+                candExpanded = !candExpanded;
+                renderCandList();
+              });
+              candHost.appendChild(moreBtn);
+            }
+          };
+          renderCandList();
+          tree.appendChild(candHost);
         }
       }
 
@@ -710,6 +731,12 @@
         applyWfTemplate("");
         return;
       }
+      const wfStudioActiveSelection = typeof window.__wfStudioGetActiveSelection === "function"
+        ? window.__wfStudioGetActiveSelection()
+        : null;
+      const preferredDraftId = String(wfStudioActiveSelection?.draftId || "").trim();
+      const preferredName = String(wfStudioActiveSelection?.name || "").trim();
+      let matchedKey = "";
       list.forEach((wf, idx) => {
         const wfName = String(wf.workflow_name || wf.name || wf.definition_id || `workflow-${idx + 1}`).trim();
         const wfVer = String(wf.workflow_version || "1.0.0").trim();
@@ -732,15 +759,23 @@
         ].join("\n");
         const wfTitleKo = hWorkflowName(wfName);
         const modeShort = wfMode.toLowerCase() === "shadow" ? "관찰 전용" : hCleanParens(hMode(wfMode));
+        const defId = String(wf.definition_id || "");
+        const draftId = String(wf.draft_id || "");
         LIVE_WF_TEMPLATES[key] = {
           name: fileName,
+          rawName: wfName,
+          version: wfVer,
+          revision: Number(wf.revision || 0),
           file: fileName,
           displayTitle: wfTitleKo,
-          definitionId: String(wf.definition_id || ""),
+          definitionId: defId,
+          draftId,
           mode: wfMode,
           origin: wf.origin || "upstream",
           owner: wf.owner_ref || "system",
           steps,
+          workflowDocument: wf.workflow_document || null,
+          staticValidation: wf.static_validation || null,
           antiScope,
           n1: steps[0] ? hAction(steps[0]) : "Heimdall 트리거",
           n2: `정책 가드 · ${modeShort}`,
@@ -749,9 +784,15 @@
           yaml: yamlText,
           msg: hCleanParens(`실DB 워크플로 · ${wfTitleKo} · ${steps.length}단계 · ${modeShort} 로드 완료 · 3단계 담당자 승인 관문 필수`)
         };
-        sel.appendChild(mkEl("option", { value: key }, hCleanParens(`${wfTitleKo} · ${modeShort} · ${steps.length}단계`)));
+        if (!matchedKey && preferredDraftId && (draftId === preferredDraftId || defId === preferredDraftId)) {
+          matchedKey = key;
+        } else if (!matchedKey && preferredName && wfName === preferredName) {
+          matchedKey = key;
+        }
+        const draftPrefix = wf.origin === "operator-draft" ? "[내 초안] " : "";
+        sel.appendChild(mkEl("option", { value: key }, hCleanParens(`${draftPrefix}${wfTitleKo} · ${modeShort} · ${steps.length}단계`)));
       });
-      const firstKey = Object.keys(LIVE_WF_TEMPLATES)[0];
+      const firstKey = matchedKey || Object.keys(LIVE_WF_TEMPLATES)[0];
       sel.value = firstKey;
       applyWfTemplate(firstKey);
     }

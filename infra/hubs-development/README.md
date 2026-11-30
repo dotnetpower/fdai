@@ -20,7 +20,7 @@ checks remain required before claiming the boundary works.
 Resource-local Trivy annotations for `AZU-0021` and `AZU-0026` cover its retired-server-field
 mapping, not missing controls. Flexible Server uses `connection_throttle.enable` and
 `ssl_min_protocol_version`; the focused
-[security regression](../../tests/integration/infra/test_hubs_development_security.py) requires
+[security regression](../../_archive/python/tests/integration/infra/test_hubs_development_security.py) requires
 both real settings for each Hub, alongside logging, default-deny ACLs, and startup ordering.
 Checkov uses resource-local annotations for Azure-managed delegated/private-endpoint subnets
 (implicit outbound access disabled), its unrecognized `for_each` vault-to-endpoint graph edge
@@ -164,9 +164,9 @@ the Dockerfile has no unpinned fallback bases.
 Then validate the UI and retained Terraform root:
 
 ```bash
-npm --prefix lifecycle/hub/ui run build
-npm --prefix lifecycle/release-hub/ui run build
-npm --prefix lifecycle/hub/ui run test:browser
+npm --prefix lifecycle_rs/hub/ui run build
+npm --prefix lifecycle_rs/release-hub/ui run build
+npm --prefix lifecycle_rs/hub/ui run test:browser
 terraform -chdir=infra/hubs-development init -backend=false
 terraform -chdir=infra/hubs-development validate
 ```
@@ -188,7 +188,7 @@ Opt-in real image smoke tests:
 FDAI_TEST_RELEASE_HUB_IMAGE=fdai-release-hub:dev \
 FDAI_TEST_TARGET_HUB_IMAGE=fdai-target-hub:dev \
 uv run --project lifecycle/release-hub --with pytest --with pytest-cov \
-  python -m pytest -q --no-cov -c /dev/null lifecycle/hub/tests/test_hub_images.py
+  python -m pytest -q --no-cov -c /dev/null lifecycle_rs/hub/tests/test_hub_images.py
 ```
 
 They use task-owned containers/volumes, no Docker network or published/shared ports, real

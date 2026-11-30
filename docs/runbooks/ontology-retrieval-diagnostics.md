@@ -1,5 +1,7 @@
 # Ontology retrieval diagnostics
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Use these synthetic datasets to diagnose instance-candidate retrieval before considering runtime
 activation. Neither a dataset, an offline replay, nor a passing diagnostic grants production
 qualification or execution authority.
@@ -299,7 +301,7 @@ outcome and cannot be treated as successful.
 
 ### Check retained semantic evidence offline
 
-Use [verify_ontology_semantic_evidence](../../services/core-control-plane/src/fdai/delivery/catalog_search/ontology_semantic_evidence.py)
+Use [verify_ontology_semantic_evidence](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_evidence.rs)
 with an independently pinned file digest and the original prepared plan, build, manifest, staged
 snapshot, cases, calibration queries, ranking policy, evaluation policy and required object types.
 Do not obtain the expected plan or file digest from untrusted evidence and treat them as approval.
@@ -323,7 +325,7 @@ A stochastic proposal model can't honestly meet a single-run `1.0` threshold. Ea
 qualifying runs failed on one or two different cases out of 192, and repeating runs until one
 passes would select a favorable sample. Protocol `agreement-gated-pooled-qualification.v1`
 replaces that rule. It was fixed in
-[ontology_semantic_qualification.py](../../services/core-control-plane/src/fdai/delivery/catalog_search/ontology_semantic_qualification.py)
+[ontology_semantic_qualification.py](../../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_semantic_qualification.rs)
 before any holdout it judges was measured, and its parameters can't change without a new protocol
 id.
 
@@ -370,7 +372,7 @@ are unchanged.
 
 ## Run the runtime shadow campaign
 
-[typed_selection_runtime_campaign.py](../../scripts/evaluation/typed_selection_runtime_campaign.py)
+[typed_selection_runtime_campaign.py](../../_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)
 judges the pre-registered protocols `typed-selection-runtime-latency.v1` and
 `typed-selection-runtime-window.v1` on the exact runtime shadow path. The
 [ontology query coverage design](../roadmap/interfaces/ontology-query-coverage-implementation-plan.md#runtime-typed-instance-selection)
@@ -414,11 +416,11 @@ records every attempt.
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_replay.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_evidence.py
 ```
 
 These checks use deterministic vectors. They establish mechanics and data admission, not actual
@@ -428,11 +430,11 @@ For the typed membership boundary and its existing candidate/evaluation consumer
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidate_selection.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_candidates.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_vector_deadlines.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_execution.py
 ```
 
 These tests supply typed conditions directly and make no live model request. They don't measure
@@ -442,11 +444,11 @@ The model boundary, real diagnostic profile and existing planning behavior are c
 
 ```bash
 uv run pytest -q --no-cov \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
-  services/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
-  services/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
-  services/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
-  services/core-control-plane/tests/core/prompts/test_profiles.py
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evidence.py \
+  services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_semantic_evaluation.py \
+  services_rs/core-control-plane/tests/delivery/azure/llm/test_ontology_candidate_proposal.py \
+  services_rs/core-control-plane/tests/delivery/azure/llm/test_semantic_planning.py \
+  services_rs/core-control-plane/tests/core/prompts/test_profiles.py
 ```
 
 ## Related docs

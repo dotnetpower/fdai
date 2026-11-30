@@ -3,6 +3,8 @@ title: Runtime Parity - Authoritative Local Development and Test Fixtures
 ---
 # Runtime Parity - Authoritative Local Development and Test Fixtures
 
+> **Pure-Rust runtime cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), both local and deployed runtimes execute Pure-Rust Axum binaries (`make console-v4-up`, `make release-hub-up`, `make lifecycle-hub-up`, `make rust-fullstack-up`, `deploy_rs/Dockerfile.distroless`) with plain SQL migrations under `migrations/` and `cargo test --workspace` / `fdai-xtask` verification.
+
 The explicit `lifecycle: serve example hub (8090)` and
 `lifecycle: serve example release hub (8091)` VS Code tasks preview already prepared local
 Lifecycle Hub and Release Hub state under `~/.local/state/fdai/lifecycle-preview`.

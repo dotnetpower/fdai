@@ -151,8 +151,10 @@
       const paneSwim = document.getElementById("actPaneSwimlane");
       const paneLog = document.getElementById("actPaneLiveLog");
       const paneHm = document.getElementById("actPaneHeatmap");
+      const paneDelib = document.getElementById("actPaneDeliberations");
       const phaseBarWrap = document.getElementById("actPhaseBar");
       const sourceBarEl = document.getElementById("actSourceBar");
+      const guideStripEl = document.getElementById("actGuideStrip");
       if (paneSwim) {
         const show = actState.view === "swimlane";
         paneSwim.hidden = !show;
@@ -168,6 +170,31 @@
         paneHm.hidden = !show;
         paneHm.setAttribute("aria-hidden", String(!show));
       }
+      if (paneDelib) {
+        const show = actState.view === "deliberations";
+        paneDelib.hidden = !show;
+        paneDelib.setAttribute("aria-hidden", String(!show));
+        const topControls = document.getElementById("delibTopControls");
+        if (topControls) topControls.hidden = !show;
+        document.querySelectorAll('[data-panel-id="agent-activity"] [data-act-non-delib]').forEach((el) => {
+          if (el.id === "actCorrSelect") {
+            if (show) el.hidden = true;
+          } else {
+            el.hidden = show;
+          }
+        });
+        const obsDet = document.getElementById("actObserverDetails");
+        if (obsDet) {
+          if (show) obsDet.hidden = true;
+          else if (typeof renderObserverTelemetryStrip === "function") renderObserverTelemetryStrip(false);
+        }
+        if (show && typeof renderDeliberationsPane === "function") {
+          renderDeliberationsPane();
+          if (typeof fetchDeliberationsOverview === "function" && !delibState.loaded && !delibState.loading) {
+            fetchDeliberationsOverview(false);
+          }
+        }
+      }
       if (phaseBarWrap) {
         // Keep compact bar hidden since full 6-phase circular stepper renders inside the narrative card
         phaseBarWrap.hidden = true;
@@ -176,11 +203,15 @@
       if (sourceBarEl) {
         sourceBarEl.hidden = actState.view !== "swimlane";
       }
+      if (guideStripEl) {
+        guideStripEl.hidden = actState.view === "deliberations";
+      }
       document.querySelectorAll("[data-act-view]").forEach((b) => {
         const on = b.getAttribute("data-act-view") === actState.view;
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-selected", String(on));
       });
+      if (actState.view === "deliberations") return;
 
       const hmChip = document.getElementById("actHeatmapFilterChip");
       if (hmChip) {
@@ -1374,7 +1405,8 @@
         const paneMap = {
           swimlane: document.getElementById("actPaneSwimlane"),
           livelog: document.getElementById("actPaneLiveLog"),
-          heatmap: document.getElementById("actPaneHeatmap")
+          heatmap: document.getElementById("actPaneHeatmap"),
+          deliberations: document.getElementById("actPaneDeliberations")
         };
         const activePane = paneMap[nextView];
         if (activePane) {
@@ -1384,8 +1416,12 @@
         const labelMap = {
           swimlane: "스윔레인 타임라인",
           livelog: "실시간 로그",
-          heatmap: "활동 히트맵"
+          heatmap: "활동 히트맵",
+          deliberations: "에이전트 토론"
         };
+        if (nextView === "deliberations" && typeof fetchDeliberationsOverview === "function") {
+          fetchDeliberationsOverview(wasSame, { silent: delibState.loaded });
+        }
         if (wasSame && nextView === "swimlane" && window.fdaiV4Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
           probeActivityWithFilters();
         }

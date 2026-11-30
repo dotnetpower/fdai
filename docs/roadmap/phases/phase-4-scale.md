@@ -30,26 +30,26 @@ customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay 
 - Continuous measurement/improvement loop on the Azure baseline with automatic regression
   demotion.
   Module:
-  [core/measurement/regression.py](../../../services/core-control-plane/src/fdai/core/measurement/regression.py).
+  [core/measurement/regression.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/regression.rs).
 - Pattern-library (T1) growth with anti-overfitting guards.
   Module:
-  [core/measurement/pattern_growth.py](../../../services/core-control-plane/src/fdai/core/measurement/pattern_growth.py).
+  [core/measurement/pattern_growth.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/pattern_growth.rs).
 - Model cost/quality tracking with measurement-driven swaps.
   Module:
-  [core/measurement/model_tracking.py](../../../services/core-control-plane/src/fdai/core/measurement/model_tracking.py).
+  [core/measurement/model_tracking.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/model_tracking.rs).
 - Scalability/performance validation on Azure (per-tier latency budgets, event-driven
   scale-to-zero preserved).
   Module:
-  [core/measurement/latency_budget.py](../../../services/core-control-plane/src/fdai/core/measurement/latency_budget.py).
+  [core/measurement/latency_budget.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs).
 - Opt-in scheduled runners that wire the two library-only measurement components into Container
   Apps Jobs - an automated-baseline regression runner (daily replay of the P0 scenario set,
   auto-demotes on regression) and a pattern-growth intake runner (drains the audit stream,
   ingests accepted patterns in shadow only, never auto-promotes). An optional third
   operational-promotion runner stores exact reviewed receipts but never changes promotion state.
   Module:
-  [core/measurement/runners.py](../../../services/core-control-plane/src/fdai/core/measurement/runners.py).
+  [core/measurement/runners.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/runners.rs).
   Optional promotion module:
-  [core/measurement/operational_promotion_runner.py](../../../services/core-control-plane/src/fdai/core/measurement/operational_promotion_runner.py).
+  [core/measurement/operational_promotion_runner.py](../../../crates/core/fdai-domain-core/src/migrated/measurement/operational_promotion_runner.rs).
   Infra:
   [infra/modules/measurement-runners/](../../../infra/modules/measurement-runners).
   All three jobs are disabled by default and use one dedicated measurement identity with image
@@ -59,7 +59,7 @@ customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay 
   core module. Baseline mode replays the shipped enriched frozen scenarios,
   persists regression demotions in the shared `StateStore`, and audits every
   run. The runtime image and the CLI resolve those assets through the same
-  service-owned `services/core-control-plane/tests/scenarios/` path. Missing
+  service-owned `services_rs/core-control-plane/tests/scenarios/` path. Missing
   catalog or scenario assets fail startup instead of producing an empty run.
   Growth mode reads only explicit `measurement.action_outcome.v1` audit
   records that prove enforce execution, deterministic verification, rollback

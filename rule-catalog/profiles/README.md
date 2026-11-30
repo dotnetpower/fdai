@@ -13,6 +13,6 @@ all included rules remain subject to their own promotion and authority gates.
   autonomy above the upstream declaration.
 - A profile id is a stable governance reference. Renames require migration of deployment bindings.
 
-[`ProfileRegistry`](../../services/core-control-plane/src/fdai/core/rule_catalog_profiles/registry.py)
+[`ProfileRegistry`](../../crates/core/fdai-domain-core/src/migrated/rule_catalog_profiles/registry.rs)
 loads, merges, and validates profiles against the shared
-[`profile schema`](../../services/core-control-plane/src/fdai/shared/contracts/profile/schema.json).
+[`profile schema`](../../crates/contracts/fdai-contracts/src/).

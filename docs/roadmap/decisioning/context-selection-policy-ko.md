@@ -1,7 +1,7 @@
 ---
 translation_of: context-selection-policy.md
-translation_source_sha: 4f27344d50efcf0a835acf5d466bf24571284916
-translation_revised: 2026-09-29
+translation_source_sha: e9c9c160f6c7f06f3bafc0a6cedbd2709845f79a
+translation_revised: 2026-11-30
 ---
 # 컨텍스트 선택 정책
 
@@ -26,7 +26,7 @@ translation_revised: 2026-09-29
 모델 클라이언트, 도구 또는 실행기를 받지 않습니다.
 ## 계약 경계
 
-Core 계약은 `services/core-control-plane/src/fdai/core/working_context/`에 있습니다:
+Core 계약은 `crates/core/fdai-domain-core/src/working_context/`에 있습니다:
 
 | 타입 | 책임 |
 |------|------|

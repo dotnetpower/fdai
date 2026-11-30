@@ -1,11 +1,13 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: 508024a7c6304687401b38a149ba84cac01a4057
-translation_revised: 2026-10-30
+translation_source_sha: fcf10505325f0fb78909b141737ef1d5a59f3620
+translation_revised: 2026-11-30
 ---
 
 # 다운스트림 포크 가이드
+
+> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 보호되는 프레임워크 표면(`scripts/lib/framework-surface.txt`)은 이제 Pure-Rust 크레이트(`crates/core/fdai-domain-core/`, `crates/contracts/fdai-contracts/`, `crates/ports/fdai-ports/`, `services_rs/core-control-plane/`, `services_rs/operator-service/`, `tools_rs/fdai-xtask/`, `console_rs/`)를 대상으로 합니다. 다운스트림 포크는 Rust 트레이트 구현(`crates/ports/fdai-ports`), 확장 크레이트(`extensions_rs/`), `rule-catalog/` 오버레이로 사용자 지정하고 `make check`(`cargo test --workspace` + `fdai-xtask`)로 검증합니다.
 
 다운스트림 FDAI 분포를 만들고 동기화 상태를 유지하며 지원되는 경계를 통해 기능을
 제한하거나 확장하는 방법입니다. **포크 유지관리자**를 위한 단일 진입점입니다. 포크는
@@ -168,7 +170,7 @@ promotion 또는 실행 권한을 선택할 수 없습니다.
 6. Fork-owned 모듈을 위한 **`fork/` 최상위 디렉터리 생성**. 여기가
   composition-root 재정의, 어댑터, 룰 추가가 사는
    곳. `core/`는 100% 업스트림 유지.
-7. **`pyproject.toml`에 포크 패키지 등록**: `fork/` 디렉터리를
+7. **`Cargo.toml`에 포크 패키지 등록**: `fork/` 디렉터리를
    `[tool.setuptools.packages.find]` (또는 사용 중인 빌드 백엔드의
    대응 설정)에 추가하고, 프로세스 진입점을 `[project.scripts]`에
    등록. 업스트림 `pyproject`가 동작하는 기준선을 배포; 포크 편집은
@@ -241,7 +243,7 @@ customer-x-fork/
 ```
 
 `fork/` 아래 모든 것이 고객 소유. 업스트림 파일은 byte-identical 유지,
-단 `pyproject.toml` 예외 (포크는 자체 패키지 + 진입점 추가 가능).
+단 `Cargo.toml` 예외 (포크는 자체 패키지 + 진입점 추가 가능).
 
 ## 5. 경계 recipe
 
@@ -305,14 +307,14 @@ incident-postmortem 작업 흐름)을 추가하는 포크에는
 생성기. 6개 파일 (ObjectType `ChangeSummary`, LinkType `summarizes`,
 ActionType `ops.publish-change-summary`, 룰 `ops.change-summary`, Rego,
 Markdown 템플릿)과 1개 테스트 파일
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../services/core-control-plane/tests/verticals/test_change_summary_example.py))
+([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
 이 최소 작동 scaffold를 구성. 포크는 6개 파일을 복사해 자기 비즈니스
 오브젝트로 이름 변경 하면 수명 주기 추가 전에 이미 green 기준선. 위 walkthrough는
 작업 흐름이 검토자와 multi-step 승인을 필요로 할 때 그 위에 무엇이 자라는지
 보여줌.
 
 **계약 모델 확장 (드물게)**: 일곱 개 도메인 계약 모듈은
-[`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../services/core-control-plane/src/fdai/shared/contracts/models)
+[`services/core-control-plane/src/fdai/shared/contracts/models/`](../../../crates/contracts/fdai-contracts/src/migrated/workflow_catalog/models.rs)
 아래에 있으며 (`event.py` / `action.py` / `rule.py` / `incident.py` /
 `ontology.py` / `workflow.py` / `document.py`), 전부 패키지 파사드에서 re-export 됩니다.
 포크가 정당하게 bespoke 계약을 필요로 한다면 `ContractBase` (내부
@@ -345,7 +347,7 @@ class ForkAuditNote(ContractBase):
 SHOULD. 수용 가능한 두 전략:
 
 1. **Tag에 pin** (권장). 업스트림은 이정표 경계에서 semver-adjacent
-   태그를 컷. 포크의 `pyproject.toml`이 업스트림 패키지에 의존한다면
+   태그를 컷. 포크의 `Cargo.toml`이 업스트림 패키지에 의존한다면
    (또는 포크의 `git subtree` / submodule 포인터가) 그 태그를 참조.
    Pin advance는 리뷰된 PR: 업스트림 CHANGELOG 읽기, 포크 테스트 스위트
    실행, 그 다음 advance.
@@ -356,8 +358,8 @@ SHOULD. 수용 가능한 두 전략:
 업스트림 변경은 breaking으로 태그되지 않더라도 breaking 변경으로 다룸.
 업스트림 정책은 한 release 동안 새 프로토콜을 old와 함께 배포한 뒤
 old를 제거; 포크는 그 구간 안에 마이그레이션을 완료해야 함. 모든
-sync에서 `services/core-control-plane/src/fdai/shared/providers/**` +
-`services/core-control-plane/src/fdai/composition/` 차이를 확인.
+sync에서 `crates/ports/fdai-ports/src/**` +
+`services_rs/core-control-plane/src/composition/` 차이를 확인.
 
 ### 6.2 Sync 워크플로
 
@@ -372,7 +374,7 @@ git merge upstream/main            # 또는 rebase - 팀 선택
 # Conflict 해결 (fork 규칙 준수 시 일반적으로 zero)
 ./scripts/quality/repository/check-punctuation.sh     # sanity gate
 ./scripts/quality/localization/check-translations.sh
-uv run pytest -q services/core-control-plane/tests/ fork/services/core-control-plane/tests/  # 전체 스위트
+uv run pytest -q services_rs/core-control-plane/tests/ fork/services_rs/core-control-plane/tests/  # 전체 스위트
 git push origin main
 ```
 
@@ -389,7 +391,7 @@ git push origin main
   로드. 업스트림의 `check-guids.sh`는 `8-4-4-4-12` GUID 형식만 catch -
   고객 리소스 이름, hostname, bearer 토큰은 catch 하지 못합니다. 포크는
   자체 정규식 게이트 + OSS 시크릿 scanner를 계층 해야 함 (§2 항목 4 참조).
-- **`services/core-control-plane/src/fdai/core/**` 또는 `services/core-control-plane/src/fdai/composition/` 파일을
+- **`crates/core/fdai-domain-core/src/**` 또는 `services_rs/core-control-plane/src/composition/` 파일을
   in-place 수정**. 포크는 이 모듈들에서 `import`해야 하지만 (그것이
   경계의 요점), 편집해서는 안 됩니다. 모든 커스터마이제이션은
   `default_container(...)`가 반환한 컨테이너에 `dataclasses.replace()`를

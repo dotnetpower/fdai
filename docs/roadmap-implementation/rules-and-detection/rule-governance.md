@@ -22,30 +22,30 @@ and resumable work while the roadmap owner remains focused on normative design.
 > identity checks are implemented; trusted-verifier deployment remains external work.
 
 > **Implementation status**: the effect foundation ships in
-> [`rule_catalog/schema/effect.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/effect.py) - the
+> [`rule_catalog/schema/effect.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/effect.rs) - the
 > `Effect` (`disabled` / `audit` / `deny` / `remediate`) and `Enforcement`
 > (`enforce` / `do-not-enforce`) enums, the strictest-effect precedence
 > (`deny` > `remediate` > `audit` > `disabled`) used to resolve conflicting assignments, and
 > `validate_effect_transition` enforcing the transition table above (a raise to an enforce effect
 > requires the separate promotion approval). The scope selection layer ships alongside in
-> [`rule_catalog/schema/scope.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/scope.py) - the
+> [`rule_catalog/schema/scope.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) - the
 > `ScopeLevel` hierarchy, `ScopeSelector` (resource-type / tag / resource-id, AND-of-declared),
 > exclusions, `Scope.covers`, and the `most_specific` precedence helper. The `Assignment` artifact
 > and the `resolve_assignments` conflict resolver (strictest effect wins; the most-specific scope
 > supplies parameters; a specificity tie flags HIL; losers recorded for audit) ship in
-> [`rule_catalog/schema/assignment.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/assignment.py). The
+> [`rule_catalog/schema/assignment.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/assignment.rs). The
 > `RuleSet` (initiative) grouping - version-pinned members with per-rule `default_effect` and
 > `assignment_from_rule_set` - ships in
-> [`rule_catalog/schema/rule_set.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule_set.py). The
+> [`rule_catalog/schema/rule_set.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule_set.rs). The
 > governance model layer (effect / scope / assignment / rule-set) is complete in-memory. The
 > assignment catalog-as-code loader also ships:
-> [`assignment.schema.json`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/assignment.schema.json) +
+> [`assignment.schema.json`](../../../services_rs/core-control-plane/src/) +
 > `load_assignment_from_mapping`
-> ([`governance_loader.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/governance_loader.py)), which
+> ([`governance_loader.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_loader.rs)), which
 > validates a YAML assignment and builds the domain object, failing at the boundary with every
 > schema issue. The rule-set loader (`rule_set.schema.json` + `load_rule_set_from_mapping`) ships
 > in the same module. A directory loader
-> ([`governance_catalog.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/governance_catalog.py),
+> ([`governance_catalog.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_catalog.rs),
 > `load_governance_catalog`) reads the whole catalog-as-code tree (`assignments/` + `rule-sets/`),
 > aggregating every file's issues. An assignment binds either an explicit `target_rule_ids` list or
 > a `rule_set` (by id): the loader resolves a rule-set reference against the loaded rule-sets and
@@ -53,14 +53,14 @@ and resumable work while the roadmap owner remains focused on normative design.
 > overrides), so "rule-set applied to a scope" works end-to-end; an unresolved reference fails at the
 > load boundary. The CI transition gate core also ships:
 > `validate_catalog_transition`
-> ([`governance_transitions.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/governance_transitions.py))
+> ([`governance_transitions.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_transitions.rs))
 > compares a previous and current `GovernanceCatalog` and rejects any per-rule effective-effect
 > transition outside the allowed table - a new assignment/rule is validated from the mandated
 > `audit` default, and raising to an enforce effect (`deny` / `remediate`) needs the assignment id
 > in `promotions_approved`. The **enforcement** `do-not-enforce` -> `enforce` activation - the go-live
 > flip that takes an enforce-tier effect out of shadow - needs the same approval, so a two-step
 > `deny(shadow)` then `deny(enforce)` cannot reach production unreviewed. A thin `git`-diff CI script
-> ([`check-governance-transitions.py`](../../../scripts/governance/check-governance-transitions.py)) wraps the
+> ([`check-governance-transitions.py`](../../../_archive/python/scripts/governance/check-governance-transitions.py)) wraps the
 > validator: it materializes the catalog at the base ref and the working tree and fails the build on
 > a rejected transition. The gate governs **effect + enforcement** transitions; it does not flag a
 > scope / blast-radius **widening** (a lower-specificity scope can be offset by a tighter `selector`, so a
@@ -71,11 +71,11 @@ and resumable work while the roadmap owner remains focused on normative design.
 > execution authorization and the unified safety check.
 >
 > The shipped catalog-as-code schema now matches the "YAML Shapes" section below: a shared
-> `Provenance` value object ([`provenance.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/provenance.py)),
-> the `kind` ([`governance_kind.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/governance_kind.py))
+> `Provenance` value object ([`provenance.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provenance.rs)),
+> the `kind` ([`governance_kind.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/governance_kind.rs))
 > discriminator plus an artifact `version`, the canonical `scope://`
-> [`ScopeRef`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/scope.py) address and the include/exclude
-> [`ScopeBinding`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/scope.py) form (unified behind the
+> [`ScopeRef`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) address and the include/exclude
+> [`ScopeBinding`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/scope.rs) form (unified behind the
 > `ScopeMatcher` protocol), and per-rule `parameter_overrides` all ship. A rule-set is bound through
 > `rule_set` (or an explicit `target_rule_ids` list) and scope narrowing uses the richer `selector`
 > (`resource_types` / `tags` / `resource_ids`).
@@ -153,6 +153,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | 2026-09-29 | in-progress | Moved the authoritative ledger out of the design owner with `migrate-roadmap-implementation-ledgers.py --merge-existing`, which kept every owner and prior ledger history row and the observation-first activation ceiling row that only the prior ledger carried. No implementation or runtime state changed. | `current change`; this ledger, `docs/roadmap/rules-and-detection/rule-governance.md` and its Korean pair; `check-roadmap-implementation-tracking.py`, translation, and doc-link checks. | Deploy the trusted Entra verifier GitHub App and retain the blocked-then-cleared governance evidence record. |
 | 2026-10-08 | implemented | Scoped the notification-matrix identity gate to A1 routing, as the RBAC table and the A1 routing approver row already define it. `check-governance-review-authority.py --scope-only` compares the strictly parsed, runtime-validated matrix at the merge base with the head and fails closed on any doubt, and CI decides the scope before it requires `FDAI_GOVERNANCE_IDENTITY_APP_ID`. The notification router now refuses to deliver an A1 message through a non-A1 route and escalates it, so a new non-A1 route can't capture decision-bearing traffic that previously reached the A1 default route. An independent design critique found the route-capture path, the weak parse condition, and the base-versus-merge-base comparison; all three are fixed, and the inert `on_all_fail` condition was dropped. Its re-review found that `rule-catalog/override-parameter-bounds.yaml` had no change class (previously masked by the App requirement) and that one pull request could weaken the scope proof while using it; the bounds file now maps to `override`, a change to any scope trust anchor (workflow, gate script, matrix validator, router, trust-tier contract, review-authority code) forces identity review in both the script and the workflow shell, and `/scripts/governance/` gained an Owner CODEOWNERS entry. | current change; `uv run pytest -q --no-cov tests/integration/scripts/test_check_governance_review_authority.py tests/integration/scripts/test_check_ci_contracts.py` (167 passed), including every CI-governed path needing a class, trust-anchor forcing in both layers, fail-closed cases for A1 tiers, case variants, primary and default-route edits, channel settings, removals, duplicate keys, anchors, unparseable and missing sides, and a git scenario where an unrelated A1 edit on the moved base doesn't affect the merge-base comparison; `uv run pytest -q --no-cov services/core-control-plane/tests/notifications` passes with the router invariant tests; `--scope-only` on PR #1979's diff reports no identity review required. | Deploy the trusted verifier App for the remaining governed classes (#2000). |
 | 2026-10-18 | implemented | Reconciled the stale phase 7-9 task marker with the already implemented approved identity upgrade, exact revision-change pair CAS, and retention/retirement/rollback closure. Reverified current drift codecs, review behavior, configuration, and all Rule activation phase tests without changing runtime authority. | `current change`; 78 focused F06.2 tests passed across `core/rule_activation`, configuration-drift delivery/codec/review, vocabulary, and Rule governance config. | Legacy installation migration, provider-complete collection, trusted-verifier deployment, and governed runtime receipts remain operational qualification; no local implementation gap was confirmed. |
+| 2026-11-30 | in-progress | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | Complete the open verification or operational items below under the Pure-Rust workspace. |
 
 ### Remaining work
 

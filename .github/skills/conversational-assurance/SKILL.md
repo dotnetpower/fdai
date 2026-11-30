@@ -487,11 +487,11 @@ Run the local safety contract after any watchdog change:
 
 ```bash
 uv run pytest -q --no-cov \
-   services/core-control-plane/tests/core/conversation_assurance/test_attribution.py \
-   services/core-control-plane/tests/core/conversation_assurance/test_channel_assurance.py \
-   services/core-control-plane/tests/core/conversation_assurance/test_learning.py \
-   services/core-control-plane/tests/core/conversation_assurance/test_pantheon_campaign.py \
-   services/core-control-plane/tests/runtime/test_pantheon_conversation_assurance.py \
+   services_rs/core-control-plane/tests/core/conversation_assurance/test_attribution.py \
+   services_rs/core-control-plane/tests/core/conversation_assurance/test_channel_assurance.py \
+   services_rs/core-control-plane/tests/core/conversation_assurance/test_learning.py \
+   services_rs/core-control-plane/tests/core/conversation_assurance/test_pantheon_campaign.py \
+   services_rs/core-control-plane/tests/runtime/test_pantheon_conversation_assurance.py \
    tests/integration/scripts/test_conversation_assurance_answer_gate.py \
    tests/integration/scripts/test_conversation_assurance_cli.py \
    tests/integration/scripts/test_conversation_assurance_effectiveness_contract.py \

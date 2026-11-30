@@ -2,8 +2,8 @@
 title: FDAI 기능 준비 상태 평가
 description: FDAI 제품 중분류 52개의 준비 상태 판단 근거와 남은 조건을 확인합니다.
 translation_of: functional-readiness.md
-translation_source_sha: 584b1c451c78fa0d70e0cdbfa7904ca42314391a
-translation_revised: 2026-10-28
+translation_source_sha: 94a3c9713403f7f8d9a51eb3ebc9591160cd75ff
+translation_revised: 2026-11-30
 ---
 
 # FDAI 기능 준비 상태 평가
@@ -91,7 +91,7 @@ Partial 23건은 구현된 부분과 기록된 집중 검사 근거를 유지하
 
 | 기능 | 상태 | 근거, 지원 범위 및 남은 조건 |
 |------|------|-----------------------------|
-| <span id="f04-1">F04.1</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 감지기가 생성하는 Incident, 심각도 및 상태 변경, 배정, 감사 기록, 재현을 포함한 기본 인시던트 레지스트리와 수명 주기 워크플로입니다. 기본 정책은 범위가 제한된 완전한 근거를 포함한 서로 다른 발견된 문제 5건이 5분 안에 같은 상관관계로 들어온 경우에만 중간 이상의 심각도 에피소드를 엽니다. 낮음 및 정보 심각도, 드물거나 관련이 없는 발견된 문제, 중복된 문제는 올바르게 Incident를 만들지 않습니다. [레지스트리](../../../services/core-control-plane/src/fdai/core/incident/registry.py), [워크플로](../../../services/core-control-plane/src/fdai/core/incident/workflow.py), 분석기에서 Incident로 이어지는 경로를 검토하고 수명 주기, 워크플로, 이벤트 폭주, 자동 열기, 런타임 설정, 분석기 인계 집중 검사를 다시 실행했습니다. 따라서 Incident 수가 0이라는 사실만으로 준비 상태 실패를 뜻하지 않습니다. 설치 환경의 재정의와 새로운 운영 생성 근거는 별도 배포 검증입니다. 외부 알림의 적합성 검증은 F09.3에서 별도로 다룹니다. |
+| <span id="f04-1">F04.1</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 감지기가 생성하는 Incident, 심각도 및 상태 변경, 배정, 감사 기록, 재현을 포함한 기본 인시던트 레지스트리와 수명 주기 워크플로입니다. 기본 정책은 범위가 제한된 완전한 근거를 포함한 서로 다른 발견된 문제 5건이 5분 안에 같은 상관관계로 들어온 경우에만 중간 이상의 심각도 에피소드를 엽니다. 낮음 및 정보 심각도, 드물거나 관련이 없는 발견된 문제, 중복된 문제는 올바르게 Incident를 만들지 않습니다. [레지스트리](../../../crates/core/fdai-domain-core/src/migrated/incident/registry.rs), [워크플로](../../../crates/core/fdai-domain-core/src/migrated/incident/workflow.rs), 분석기에서 Incident로 이어지는 경로를 검토하고 수명 주기, 워크플로, 이벤트 폭주, 자동 열기, 런타임 설정, 분석기 인계 집중 검사를 다시 실행했습니다. 따라서 Incident 수가 0이라는 사실만으로 준비 상태 실패를 뜻하지 않습니다. 설치 환경의 재정의와 새로운 운영 생성 근거는 별도 배포 검증입니다. 외부 알림의 적합성 검증은 F09.3에서 별도로 다룹니다. |
 | <span id="f04-2">F04.2</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 티어별 인과 가설, 통제된 문서 및 관측 데이터 근거, 토폴로지 및 변경 구분, 충돌 근거 처리, 판단 보류, 감사 가능한 인과 체인입니다. [원인 분석 원장](../../roadmap-implementation/rules-and-detection/root-cause-analysis.md)과 집중 RCA 검사가 이 범위를 뒷받침합니다. 정확한 원인 분석 품질과 여러 작업 영역의 수집원 범위는 별도 설치 및 운영 검증입니다. |
 | <span id="f04-3">F04.3</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 타입이 지정된 대응 계획, 완화 대안, 기대 효과, 중단 및 복구 계약, 인시던트 인계, 미해결 결과 보존, 사후 분석 및 후속 작업 준비입니다. [계획 원장](../../roadmap-implementation/decisioning/operational-planning.md), [학습 가이드](../sre/postmortems-and-learning-ko.md), 집중 계획 검사가 이 범위를 뒷받침합니다. 특정 작업의 승인, 실행, 관찰된 복구는 별도 작업 및 배포 검증입니다. |
 
@@ -180,9 +180,9 @@ Partial 23건은 구현된 부분과 기록된 집중 검사 근거를 유지하
 
 | 기능 | 상태 | 근거, 지원 범위 및 남은 조건 |
 |------|------|-----------------------------|
-| <span id="f08-1">F08.1</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 매개변수, 참조, 위험 및 복구 선언, 관찰 모드 기본값을 포함한 배포된 등록 ActionType 및 Workflow 카탈로그입니다. [ActionType](../../../services/core-control-plane/src/fdai/rule_catalog/schema/action_type.py) 및 [Workflow](../../../services/core-control-plane/src/fdai/rule_catalog/schema/workflow.py) 로더를 검토하고 검사 A에서 [작업 카탈로그](../../../services/core-control-plane/tests/rule_catalog/test_action_type_catalog.py) 및 [워크플로 카탈로그](../../../services/core-control-plane/tests/rule_catalog/test_workflow_catalog.py) 테스트를 재실행했습니다. 카탈로그 유효성은 모든 설계 목록의 워크플로 구현이나 승격을 입증하지 않습니다. |
+| <span id="f08-1">F08.1</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 매개변수, 참조, 위험 및 복구 선언, 관찰 모드 기본값을 포함한 배포된 등록 ActionType 및 Workflow 카탈로그입니다. [ActionType](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/action_type.rs) 및 [Workflow](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/workflow.rs) 로더를 검토하고 검사 A에서 [작업 카탈로그](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_action_type_catalog.py) 및 [워크플로 카탈로그](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_workflow_catalog.py) 테스트를 재실행했습니다. 카탈로그 유효성은 모든 설계 목록의 워크플로 구현이나 승격을 입증하지 않습니다. |
 | <span id="f08-2">F08.2</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 여러 단계의 계획 구성, 강제 제약 필터링, 전문가 의견 중재, 정확한 대상 및 효과 검증, 복구 계약, 봉인된 계획 다이제스트, 전달 준비 검사입니다. [계획 원장](../../roadmap-implementation/decisioning/operational-planning.md)과 집중 계획 및 전문가 검사가 이 범위를 뒷받침합니다. 계획을 실행할 때는 사람 승인과 효과 검증이 계속 필요합니다. |
-| <span id="f08-3">F08.3</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 기본 예약 및 수동 전달, 지원 일정 종류, 범위가 제한된 격리, 이력, 결과 연결 처리 구조입니다. [스케줄러](../../../services/core-control-plane/src/fdai/core/scheduler/service.py)를 검토했고 검사 B에서 중복 방지, 이력, 격리, 결과 연결의 보존 및 전달을 포함한 [스케줄러 테스트 파일](../../../services/core-control-plane/tests/core/scheduler/) 7개를 재실행했습니다. 전달 수락은 작업 성공이나 실제 채널 검증을 뜻하지 않습니다. |
+| <span id="f08-3">F08.3</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 기본 예약 및 수동 전달, 지원 일정 종류, 범위가 제한된 격리, 이력, 결과 연결 처리 구조입니다. [스케줄러](../../../crates/core/fdai-domain-core/src/migrated/scheduler/service.rs)를 검토했고 검사 B에서 중복 방지, 이력, 격리, 결과 연결의 보존 및 전달을 포함한 [스케줄러 테스트 파일](../../../_archive/python/services/core-control-plane/tests/core/scheduler) 7개를 재실행했습니다. 전달 수락은 작업 성공이나 실제 채널 검증을 뜻하지 않습니다. |
 | <span id="f08-4">F08.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 범위는 정확한 개정 버전 전달, 중복 방지, 대상별 잠금, 진행 및 중단 검사, 승인된 롤백 또는 범위가 제한된 복구, 최종 감사, 지원되는 워크플로 및 공급자 계약의 독립 효과 종결입니다. [워크플로 원장](../../roadmap-implementation/decisioning/process-automation.md), [복구 원장](../../roadmap-implementation/decisioning/recovery-and-chaos-enforcement.md), 집중 테스트 360개가 이 범위를 뒷받침합니다. 공급자 동시 실행 차단, 승격, 실제 복구 종결은 별도 배포 검증입니다. |
 
 ## F09. 운영자 조사 및 협업
@@ -274,8 +274,8 @@ Console은 네 가지 원본 연결, 완전성 확인 지점의 한계, 전제 �
 | 기능 | 상태 | 근거, 지원 범위 및 남은 조건 |
 |------|------|-----------------------------|
 | <span id="f15-1">F15.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 정확한 개정 확보, 격리 경로, SARIF 수집, Console 및 예약 워커, 독립적 로컬 결과 수락, 지원 범위 및 종료 표시가 구현되어 있습니다. [검사 원장](../../roadmap-implementation/operations/code-security-scanning.md)에 과거 설치 환경 격리 및 준비 근거는 있지만 #2128은 중지된 상태이며 설치 환경 검사 종료나 같은 상관관계의 업무 연결 완료는 없습니다. [S01-S02](functional-readiness-backlog-ko.md#f14-f15-배포-방식-확장-코드-검사)를 완료합니다. 워커 준비, 공급자 수락, 로컬 검사 증적은 누락된 배포 종료 증적이 아닙니다. |
-| <span id="f15-2">F15.2</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 결정론적 통합 이슈, 심각도·신뢰도·우선순위 구분, 범위가 제한된 요약, 검증 및 판정입니다. [통합 처리](../../../services/core-control-plane/src/fdai/core/security/code_findings/canonical.py)와 [검증](../../../services/core-control-plane/src/fdai/core/security/code_findings/verification.py)을 검토하고 검사 A에서 통합, 심각도, 이슈 요약, 검증 테스트를 재실행했습니다. 탐지기의 재현율, 임의의 취약점, 실제 스캐너 정확도를 보증하지 않습니다. |
-| <span id="f15-3">F15.3</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 서명되고 범위가 제한된 개발자 수정 자료 묶음, 보조 도구의 안전 검사, 결과 주장, 동등한 검사 범위에 따른 재검증입니다. [자료 묶음 런타임](../../../services/core-control-plane/src/fdai/core/security/code_findings/pack_runtime.py)과 [검증](../../../services/core-control-plane/src/fdai/core/security/code_findings/verification.py)을 검토했습니다. 검사 A에는 [실제 임시 Git 보조 도구 세션](../../../services/core-control-plane/tests/core/security/code_findings/test_pack_helper_session.py), 서명, 내보내기, 안전 검사, 재검사 테스트가 포함됩니다. FDAI가 고객 저장소를 편집하거나 반환된 주장을 검증된 수정으로 취급하지 않습니다. |
+| <span id="f15-2">F15.2</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 결정론적 통합 이슈, 심각도·신뢰도·우선순위 구분, 범위가 제한된 요약, 검증 및 판정입니다. [통합 처리](../../../crates/core/fdai-domain-core/src/migrated/security/code_findings/canonical.rs)와 [검증](../../../crates/core/fdai-domain-core/src/migrated/security/code_findings/verification.rs)을 검토하고 검사 A에서 통합, 심각도, 이슈 요약, 검증 테스트를 재실행했습니다. 탐지기의 재현율, 임의의 취약점, 실제 스캐너 정확도를 보증하지 않습니다. |
+| <span id="f15-3">F15.3</span> | <span class="fdai-readiness-badge" data-readiness="ready">Ready</span> | 범위는 서명되고 범위가 제한된 개발자 수정 자료 묶음, 보조 도구의 안전 검사, 결과 주장, 동등한 검사 범위에 따른 재검증입니다. [자료 묶음 런타임](../../../crates/core/fdai-domain-core/src/migrated/security/code_findings/pack_runtime.rs)과 [검증](../../../crates/core/fdai-domain-core/src/migrated/security/code_findings/verification.rs)을 검토했습니다. 검사 A에는 [실제 임시 Git 보조 도구 세션](../../../_archive/python/services/core-control-plane/tests/core/security/code_findings/test_pack_helper_session.py), 서명, 내보내기, 안전 검사, 재검사 테스트가 포함됩니다. FDAI가 고객 저장소를 편집하거나 반환된 주장을 검증된 수정으로 취급하지 않습니다. |
 
 ## 과거 집중 검증
 

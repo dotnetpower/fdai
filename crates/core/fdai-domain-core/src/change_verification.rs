@@ -119,6 +119,53 @@ pub fn build_verification_receipt(
     }
 }
 
+/// Settle a pre-registered Assurance Twin forecast ticket against Heimdall's post-change
+/// Continuous Verification sample (`self_reward == 0.0`, external measurement only).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn settle_continuous_verification_hot(
+    calibration: &mut crate::higher_order_monitor::HotDomainCalibrationState,
+    ticket_id: u64,
+    fallback_s1_conf: f64,
+    change_id: &str,
+    track_key: &str,
+    sample: &ContinuousVerificationSample,
+    decision: &ContinuousVerificationDecision,
+    proposed_commit: bool,
+    now_unix_ms: u64,
+) -> crate::higher_order_monitor::HotPostSettlementContract {
+    // Map BPS telemetry deltas onto a zero-deficit steady baseline so healthy zero-regression
+    // changes settle as `optimal_steady_hold` rather than tripping false zombie-habit vetoes.
+    let net_regression_bps =
+        (-f64::from(sample.slo_delta_bps)) + f64::from(sample.error_rate_delta_bps);
+    let (baseline_loss, after_loss) = if sample.drift_detected || decision.trigger_rollback {
+        (0.0_f64, net_regression_bps.max(10.0) / 100.0)
+    } else if net_regression_bps < -1.0 {
+        // Verified positive improvement (SLO up and/or error rate down).
+        ((-net_regression_bps) / 100.0, 0.0_f64)
+    } else if net_regression_bps > 1.0 {
+        // Mild regression without rollback trigger.
+        (0.0_f64, net_regression_bps / 100.0)
+    } else {
+        // Healthy steady-state maintenance (zero deficit before and after).
+        (0.0_f64, 0.0_f64)
+    };
+
+    let meas = crate::higher_order_monitor::ExternalSettlementMeasurement {
+        before_loss: baseline_loss,
+        after_loss,
+        external_holdout_evaluated: sample.telemetry_fresh,
+        canary_vetoed: decision.trigger_rollback,
+        collateral_regression: sample.drift_detected,
+        proposed_commit,
+        claimed_self_reward: 0.0,
+        evidence_tag: format!("{}:{}", change_id.trim(), normalize_verification_stage(&sample.stage_label)),
+        track_key: track_key.trim().to_string(),
+    };
+
+    calibration.settle_post_step(ticket_id, fallback_s1_conf, &meas, now_unix_ms)
+}
+
 /// Cross-checks an observed cloud resource mutation against approved Change Requests.
 /// Unmatched out-of-band mutations emit an `UnauthorizedChangeFindingContract` with High severity.
 #[must_use]

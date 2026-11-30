@@ -40,9 +40,9 @@ remediation/
 ## Consumption
 
 The executor loads a template through
-[`fdai.core.executor.renderer`](../../services/core-control-plane/src/fdai/core/executor/renderer.py),
+[`fdai.core.executor.renderer`](../../crates/core/fdai-domain-core/src/migrated/executor/renderer.rs),
 substitutes safe `Action.params` values, and hands the rendered text to a
-[`RemediationPrPublisher`](../../services/core-control-plane/src/fdai/shared/providers/remediation_pr.py)
+[`RemediationPrPublisher`](../../crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
 adapter - which opens a **shadow-labeled draft PR** in P1. Actual merge is
 gated off; phase-2 promotes an action to enforce after the shadow-mode
 metrics clear the promotion gate declared on its `ActionType`.

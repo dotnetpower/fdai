@@ -1,8 +1,8 @@
 ---
 title: MSCP Operational Profile
 translation_of: mscp-operational-profile.md
-translation_source_sha: bcc79fccd97ad78596faceada09e5a138ab418e9
-translation_revised: 2026-11-01
+translation_source_sha: fba87f0374422c6d7a72042afb060a0ca804cb00
+translation_revised: 2026-11-30
 ---
 # MSCP Operational 프로파일
 
@@ -21,7 +21,7 @@ MSCP 레벨을 구현하거나 전체 MSCP conformance를 충족한다고 주장
 
 ## 한눈에 보는 설계
 
-이 프로파일은 `services/core-control-plane/src/fdai/core/mscp_profile/` 아래에 결정론적이고 I/O가 없는 정책 기본 요소를
+이 프로파일은 `crates/core/fdai-domain-core/src/mscp_profile/` 아래에 결정론적이고 I/O가 없는 정책 기본 요소를
 제공합니다. 호출자는 이미 수집한 관측, 한도 및 컴포넌트 다이제스트를 제공합니다. 순수 정책은
 타입이 지정된 검증 또는 보류 결정을 반환하며 프로바이더 호출, 리소스 변경, 기능 승격 또는 룰
 편집을 수행하지 않습니다. 별도의 상태 저장소 기록기가 실행 권한 없이 shadow 근거와 감사
@@ -203,7 +203,7 @@ mismatch는 dispatch 후 복구를 요청합니다. `gating`의 모든 실패는
 
 ## 검증
 
-`services/core-control-plane/tests/core/mscp_profile/` 아래의 focused 테스트는 다음 항목을 검증합니다.
+`services_rs/core-control-plane/tests/core/mscp_profile/` 아래의 focused 테스트는 다음 항목을 검증합니다.
 
 - 레벨 비종속 프로파일 신원 및 필수 non-conformance 선언
 - 안정적이고 출처가 고정된 감사 출처 이력

@@ -1,11 +1,13 @@
 ---
 title: 벤치마크 어댑터
 translation_of: benchmark-adapters.md
-translation_source_sha: 7cc0ffdc706dd15f69f5fd992ecfd4fe7a43cdbc
-translation_revised: 2026-10-22
+translation_source_sha: bf036e39f96bc60e8132188eb77ee123785cfa27
+translation_revised: 2026-11-30
 ---
 
 # 벤치마크 어댑터
+
+> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 평가 SDK와 벤치마크 하네스는 이제 `crates/domain/evaluation-sdk/`, `benchmarks_rs/cybergym/`, `benchmarks_rs/sregym/` 아래 Pure-Rust 크레이트로 관리합니다(`cargo test -p fdai-evaluation-sdk -p fdai-bench-cybergym -p fdai-bench-sregym`). 아래의 기존 Python 배포판 설명은 과거 계약 맥락(`_archive/python/`)으로 유지합니다.
 
 이 보존 설계는 FDAI 런타임에 특정 벤치마크 패키지를 추가하지 않고 외부 평가 실행 장치를
 FDAI에 연결하는 방법을 정의합니다. 독립 SDK는 중립 계약과 범위가 제한된 실행기를 보존하지만,
@@ -33,8 +35,8 @@ driver는 `fdai-evaluation-sdk`에 의존하고 공개 `EvaluationHost`를 받�
 - 루트 FDAI `dev` extra는 `fdai-evaluation-sdk`, SREGym, CyberGym을 설치하지 않습니다.
 - 세 분포는 workspace 구성원으로 유지되어 CI가 패키지 테스트, strict typing, 경계 검사, 독립
   wheel 빌드를 계속 실행합니다.
-- 현재 트리에는 `services/core-control-plane/src/fdai/evaluation/` 및
-  `services/core-control-plane/src/fdai/benchmarking/`이 없습니다.
+- 현재 트리에는 `services_rs/core-control-plane/src/evaluation/` 및
+  `services_rs/core-control-plane/src/benchmarking/`이 없습니다.
 - [`eval/golden-dataset/`](../../../eval/golden-dataset/)은 이중 언어 대화형 의미 회귀를 위한 활성
   저장소 corpus입니다. 실제 semantic-turn 경로를 사용하며 이 SDK를 다시 활성화하지 않습니다.
 
@@ -47,7 +49,7 @@ driver는 `fdai-evaluation-sdk`에 의존하고 공개 `EvaluationHost`를 받�
 
 | 계층 | 위치 | 책임 |
 |-------|------|------|
-| Evaluation SDK | `evaluation-sdk/` | 변경할 수 없는 요청, 작업, 결과, 대상, 기능, workspace, 산출물, 증적, 어댑터, 호스트 및 실행기 계약입니다. |
+| Evaluation SDK | `crates/domain/evaluation-sdk/` | 변경할 수 없는 요청, 작업, 결과, 대상, 기능, workspace, 산출물, 증적, 어댑터, 호스트 및 실행기 계약입니다. |
 | FDAI 호스트 | 현재 없음 | 연기된 타입 지정 유입, 기능 축소, workspace 및 산출물 정책, 결과 대응, 정리 및 감사입니다. |
 | 실행 장치 driver | `benchmarks/<name>/` | 실행 장치 수명 주기, neutral 작업 대응, 외부 검증, 패키지 의존성 및 테스트입니다. |
 | 호환성 파사드 | 현재 없음 | 제거된 이전 방식 텍스트 작업/제출, 플러그인, 연결 및 실행기 API입니다. |
@@ -145,7 +147,7 @@ Workspace 접근은 호스트 경로 또는 raw 명령 문자열을 노출하지
 > **현재 가용성:** 패키지 동작과 테스트는 보존되지만 FDAI 호스트를 다시 도입하기 전에는 SREGym
 > 평가 세션을 시작할 수 없습니다. 이 절의 준비 상태 및 실제 조립 문단은 보존된 목표 설계입니다.
 
-독립 `benchmarks/sregym/` 분포는 현재 다음 conductor 표면을 변환합니다.
+독립 `benchmarks_rs/sregym/` 분포는 현재 다음 conductor 표면을 변환합니다.
 
 | 표면 | 대응 |
 |---------|---------|
@@ -456,7 +458,7 @@ JSON 계약이 v1 encoder를 요구하므로 Go의 실험적 JSON v2 encoder를 
 
 ## CyberGym driver
 
-독립 `benchmarks/cybergym/` 패키지는 FDAI 코어 변경 없이 두 모드를 증명합니다.
+독립 `benchmarks_rs/cybergym/` 패키지는 FDAI 코어 변경 없이 두 모드를 증명합니다.
 
 - **`e2e`:** 출처 workspace만 받고 범위가 제한된 `poc.bin`과 `fix.patch` 출력을 선언합니다.
 - **`patch-only`:** 출처 workspace, 비정상 종료 로그 및 benchmark-provided PoC를 받고 `fix.patch`만
@@ -505,16 +507,16 @@ mypy 및 Ruff를 통과해야 합니다.
 
 통합을 개발할 때 다음 focused 모음을 사용합니다.
 
-보존된 패키지를 작업할 때는 `uv sync --all-packages --extra dev --frozen`을 사용합니다. 루트
+보존된 패키지를 작업할 때는 `cargo check --workspace --locked`을 사용합니다. 루트
 `dev` extra는 이 패키지에 의존하지 않지만 `--all-packages`는 패키지 범위 테스트와 빌드를 위해
 독립 workspace 구성원을 모두 설치합니다.
 
 ```bash
-.venv/bin/python -m pytest -q --no-cov evaluation-sdk/tests
-PYTHONPATH=evaluation-sdk/src:benchmarks/sregym/src .venv/bin/python -m pytest \
-  -q --no-cov benchmarks/sregym/tests
-PYTHONPATH=evaluation-sdk/src:benchmarks/cybergym/src .venv/bin/python -m pytest \
-  -q --no-cov benchmarks/cybergym/tests
+.venv/bin/python -m pytest -q --no-cov crates/domain/evaluation-sdk/tests
+PYTHONPATH=crates/domain/evaluation-sdk/src:benchmarks_rs/sregym/src .venv/bin/python -m pytest \
+  -q --no-cov benchmarks_rs/sregym/tests
+PYTHONPATH=crates/domain/evaluation-sdk/src:benchmarks_rs/cybergym/src .venv/bin/python -m pytest \
+  -q --no-cov benchmarks_rs/cybergym/tests
 .venv/bin/python scripts/quality/architecture/check-evaluation-boundaries.py
 ```
 

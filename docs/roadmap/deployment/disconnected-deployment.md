@@ -133,7 +133,7 @@ This is deployment tooling, not a co-hosted replacement for the five runtime ser
 The signed support inventory is closed to service contracts plus those five distributions.
 Optional independently shipped services such as System Knowledge are excluded; the shared GitHub
 authentication library may appear only as a transitive support package.
-See the [CLI installation commands](../../../packages/deployment-cli/README.md).
+See the [CLI installation commands](../../../tools_rs/fdai-deployment-cli/src/).
 
 ### Bind a generic Console build at installation
 
@@ -156,7 +156,7 @@ The settings schema is `fdai.console-runtime.v1`, with exactly `operator_api_bas
 `ingestion_api_base_url`, `tenant_id`, `spa_client_id`, and `api_scope` in addition to
 `schema_version`. API URLs use HTTPS without credentials or query strings, identifiers are UUIDs,
 and the scope uses `api://<API-application-id>/<scope>`. These values are public configuration,
-not secrets or role grants. The [CLI README](../../../packages/deployment-cli/README.md) includes
+not secrets or role grants. The [CLI README](../../../tools_rs/fdai-deployment-cli/src/) includes
 a synthetic example.
 
 The command atomically replaces only the shipped `fdai-config.js` placeholder. An identical

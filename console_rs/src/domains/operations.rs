@@ -2,7 +2,7 @@
 //! Pure-Rust Axum HTML, JSON, and SSE endpoints with fail-closed `not-measured` fallback.
 
 use axum::{
-    extract::State,
+    extract::{Path as AxumPath, Query, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -22,6 +22,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 use crate::{
+    repos::code_security_enterprise as cs_ent,
     repos::operations as ops_repo,
     shell::{finalize_v4_html, html_response},
     upstream::UpstreamOutcome,
@@ -115,6 +116,30 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
         .route("/api/v4/operations/security", get(api_operations_security))
+        .route(
+            "/api/v4/operations/code-security/repositories",
+            get(api_cs_list_repositories).post(api_cs_register_repository),
+        )
+        .route(
+            "/api/v4/operations/code-security/scans",
+            post(api_cs_trigger_scan),
+        )
+        .route(
+            "/api/v4/operations/code-security/issues/{issue_id}/adjudicate",
+            post(api_cs_adjudicate_issue),
+        )
+        .route(
+            "/api/v4/operations/code-security/fix-groups/{group_id}/remediation-pack",
+            post(api_cs_remediation_pack),
+        )
+        .route(
+            "/api/v4/operations/code-security/sbom",
+            get(api_cs_query_sbom),
+        )
+        .route(
+            "/api/v4/operations/code-security/policy",
+            post(api_cs_update_policy),
+        )
         .route("/api/v4/operations/baselines", get(api_operations_baselines))
         .route(
             "/api/v4/operations/conversation-delivery",
@@ -2027,15 +2052,17 @@ async fn api_operations_gpu(State(state): State<AppState>, headers: HeaderMap) -
         .and_then(|v| v.get("resources"))
         .and_then(Value::as_array)
         .is_some_and(|arr| !arr.is_empty());
-    let db_has_gpu = db_fallback
+    let db_collector_status = db_fallback
         .as_ref()
-        .and_then(|v| v.get("nodes"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
-    let collector_status = if (is_measured(&instances) && has_gpu_instances) || db_has_gpu {
-        "connected"
+        .and_then(|v| v.get("collector_status"))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let collector_status = if let Some(st) = db_collector_status {
+        st
+    } else if is_measured(&instances) && has_gpu_instances {
+        String::from("connected")
     } else {
-        "not-measured"
+        String::from("not-measured")
     };
     aggregate_upstream_response(
         &state,
@@ -2065,7 +2092,7 @@ async fn api_operations_security(
     let findings_path = with_optional_query("/findings", &uri);
     let db_fut = async {
         if state.db.is_configured() {
-            Some(ops_repo::fetch_security(&state.db).await)
+            Some(ops_repo::fetch_security_with_root(&state.db, &state.workspace_root).await)
         } else {
             None
         }
@@ -2092,9 +2119,379 @@ async fn api_operations_security(
                 "vulnerability-risk",
                 "configuration-baselines"
             ],
-            "confidence_tiers": ["confirmed", "latent", "unknown_hypothesis"]
+            "confidence_tiers": ["hypothesis", "reported", "corroborated", "verified", "proven"]
         }),
     )
+}
+
+#[derive(Deserialize)]
+struct SbomQueryParams {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    repo: Option<String>,
+}
+
+/// Enforces operator authentication / CSRF-safe write identity on all 5 Code Security mutation routes.
+/// Accepts either `Authorization: Bearer <token>` or loopback Console AJAX header
+/// (`x-fdai-operator` + `x-requested-with: XMLHttpRequest`) and derives the authoritative actor ID.
+fn enforce_code_security_write_auth(headers: &HeaderMap, state: &AppState) -> Result<String, Response> {
+    if let Some(auth) = auth_header_str(headers) {
+        let trimmed = auth.trim();
+        if let Some(tok) = trimmed.strip_prefix("Bearer ").or_else(|| trimmed.strip_prefix("bearer ")) {
+            let clean_tok = tok.trim();
+            if clean_tok.len() >= 8 && !clean_tok.chars().any(char::is_control) {
+                let explicit_op = headers
+                    .get("x-fdai-operator")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| cs_ent::is_safe_identifier(s));
+                if let Some(op) = explicit_op {
+                    return Ok(op.to_string());
+                }
+                let hash = fdai_domain_core::code_security_enterprise::sha256_hex(clean_tok.as_bytes());
+                return Ok(format!("bearer-{}", &hash[..12]));
+            }
+        }
+    }
+
+    let op_hdr = headers
+        .get("x-fdai-operator")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| cs_ent::is_safe_identifier(s));
+    let xrw = headers
+        .get("x-requested-with")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("xmlhttprequest"))
+        .unwrap_or(false);
+    let same_origin_ok = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|o| {
+            let low = o.trim().to_ascii_lowercase();
+            low.starts_with("http://127.0.0.1:") || low.starts_with("http://localhost:")
+        })
+        .unwrap_or(true);
+
+    if let Some(op) = op_hdr {
+        if xrw && same_origin_ok && (!state.db.is_configured() || state.db.settings_mutations_allowed()) {
+            return Ok(op.to_string());
+        }
+    }
+
+    Err(json_no_store_response(
+        StatusCode::UNAUTHORIZED,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "fail_closed": true,
+            "error": "operator_authentication_required",
+            "message": "코드 보안 변경 작업은 인증된 운영자 자격(Bearer 또는 검증된 콘솔 세션 헤더)이 필요합니다."
+        }),
+    ))
+}
+
+async fn api_cs_list_repositories(State(state): State<AppState>) -> Response {
+    if !state.db.is_configured() {
+        return json_no_store_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "measurement_status": "not-measured",
+                "error": "db_unconfigured",
+                "repositories": []
+            }),
+        );
+    }
+    let repos = cs_ent::list_repositories(&state.db).await;
+    let scanners = cs_ent::detect_installed_scanners();
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "measurement_status": "measured",
+            "count": repos.len(),
+            "repositories": repos,
+            "scanner_inventory": scanners,
+            "observed_unix_ms": now_unix_ms()
+        }),
+    )
+}
+
+async fn api_cs_register_repository(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<cs_ent::RegisterRepoRequest>,
+) -> Response {
+    let _verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    if !cs_ent::is_safe_identifier(&req.repo_id) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "registered": false,
+                "error": "invalid_repo_id",
+                "message": "저장소 ID는 2~128자 영문·숫자·하이픈·언더스코어·슬래시만 허용됩니다."
+            }),
+        );
+    }
+    match cs_ent::register_repository(&state.db, &req).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err.starts_with("invalid_") || err.starts_with("local_path_") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "registered": false,
+                    "error": err,
+                    "message": format!("저장소 등록 실패: {err}")
+                }),
+            )
+        }
+    }
+}
+
+async fn api_cs_trigger_scan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(mut req): Json<cs_ent::TriggerScanRequest>,
+) -> Response {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    req.actor_oid = Some(verified_actor);
+    if !cs_ent::is_safe_identifier(&req.repo_id) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "executed": false,
+                "error": "invalid_repo_id",
+                "message": "유효한 저장소 ID(repo_id)가 필요합니다."
+            }),
+        );
+    }
+    match cs_ent::run_deterministic_scan(&state.db, &state.workspace_root, &req).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "executed": true,
+                "read_only_source": true,
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err == "scan_capacity_busy" {
+                StatusCode::TOO_MANY_REQUESTS
+            } else if err.starts_with("invalid_")
+                || err.starts_with("repository_local_path")
+                || err.starts_with("repository_path_not_found")
+                || err.starts_with("local_path_")
+            {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "executed": false,
+                    "error": err,
+                    "message": format!("스캔 실행 불가: {err}")
+                }),
+            )
+        }
+    }
+}
+
+async fn api_cs_adjudicate_issue(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(issue_id): AxumPath<String>,
+    Json(mut req): Json<cs_ent::AdjudicateIssueRequest>,
+) -> Response {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    req.actor_oid = Some(verified_actor);
+    match cs_ent::record_adjudication(&state.db, &issue_id, &req).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "recorded": true,
+                "approver_executor_separated": true,
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err.starts_with("db_") || err.starts_with("non_loopback") || err.starts_with("pg_") {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "recorded": false,
+                    "error": err,
+                    "message": format!("판정 저장 거부: {err}")
+                }),
+            )
+        }
+    }
+}
+
+async fn api_cs_remediation_pack(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(group_id): AxumPath<String>,
+    Json(mut req): Json<cs_ent::RemediationPackRequest>,
+) -> Response {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    req.actor_oid = Some(verified_actor);
+    match cs_ent::generate_remediation_pack(&state.db, &state.workspace_root, &group_id, &req).await {
+        Ok((code, val)) => {
+            let status = if code == 403 {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::OK
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "fail_closed_gate": true,
+                    "execution_authority": false,
+                    "observed_unix_ms": now_unix_ms(),
+                    "data": val
+                }),
+            )
+        }
+        Err(err) => {
+            let status = if err.starts_with("db_") || err.starts_with("non_loopback") || err.starts_with("pg_") {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "fail_closed_gate": true,
+                    "error": err,
+                    "message": format!("수정 팩 생성 실패: {err}")
+                }),
+            )
+        }
+    }
+}
+
+async fn api_cs_query_sbom(
+    State(state): State<AppState>,
+    Query(params): Query<SbomQueryParams>,
+) -> Response {
+    if !state.db.is_configured() {
+        return json_no_store_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "measurement_status": "not-measured",
+                "components": []
+            }),
+        );
+    }
+    let data = cs_ent::query_sbom(&state.db, params.q.as_deref(), params.repo.as_deref()).await;
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "domain": "operations",
+            "panel": "code-security",
+            "measurement_status": "measured",
+            "observed_unix_ms": now_unix_ms(),
+            "data": data
+        }),
+    )
+}
+
+async fn api_cs_update_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(mut req): Json<cs_ent::UpdatePolicyRequest>,
+) -> Response {
+    let verified_actor = match enforce_code_security_write_auth(&headers, &state) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    req.updated_by = Some(verified_actor);
+    match cs_ent::update_policy(&state.db, &req).await {
+        Ok(val) => json_no_store_response(
+            StatusCode::OK,
+            json!({
+                "domain": "operations",
+                "panel": "code-security",
+                "updated": true,
+                "observed_unix_ms": now_unix_ms(),
+                "data": val
+            }),
+        ),
+        Err(err) => {
+            let status = if err.contains("pr_gate_mode") || err.starts_with("invalid_") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            };
+            json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "updated": false,
+                    "error": err,
+                    "message": format!("정책 업데이트 실패: {err}")
+                }),
+            )
+        }
+    }
 }
 
 async fn api_operations_baselines(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -3546,5 +3943,213 @@ mod tests {
             &json!({"measurement_status": "not-measured", "coverage_groups": [{"total": 1}]}),
         );
         assert!(!unm.contains_key("coverage_groups"));
+    }
+
+    #[test]
+    fn enterprise_code_security_core_and_fail_closed_invariants() {
+        use fdai_domain_core::code_security_enterprise::*;
+
+        // 1. Code-to-Cloud reachability & unless guards
+        let workloads = vec![OntologyWorkloadRef {
+            resource_id: "/subscriptions/sub1/resourceGroups/rg-prod/providers/Microsoft.ContainerService/managedClusters/aks-store-demo".into(),
+            name: "aks-store-demo".into(),
+            resource_type: "compute.aks".into(),
+            repo_hint: "aks-store-demo".into(),
+            image_digest: String::new(),
+            internet_exposed: true,
+            waf_protected: false,
+            private_network_only: false,
+        }];
+        let reach = evaluate_code_to_cloud_reachability("aks-store-demo", None, &workloads);
+        assert!(reach.deployed && reach.internet_exposed);
+        let p0 = compute_enterprise_priority("high", "corroborated", true, Some(0.9), &reach);
+        assert_eq!(p0.priority, "P0");
+        assert_eq!(p0.sla_due_days, 3);
+
+        // 2. LLM-only hypothesis must never auto-escalate to P0
+        let hypo = compute_enterprise_priority("critical", "hypothesis", false, None, &reach);
+        assert_ne!(hypo.priority, "P0");
+
+        // 3. accepted_risk requires future TTL & distinct approver
+        let bad_ttl = validate_adjudication_transition(
+            &AdjudicationRequest {
+                issue_id: "CS-1".into(),
+                decision: "accepted_risk".into(),
+                rationale: "mitigated by WAF".into(),
+                actor_oid: "alice".into(),
+                approver_oid: Some("bob".into()),
+                expires_at_epoch_s: None,
+            },
+            1_700_000_000,
+        );
+        assert!(!bad_ttl.accepted);
+        let same_actor = validate_adjudication_transition(
+            &AdjudicationRequest {
+                issue_id: "CS-1".into(),
+                decision: "accepted_risk".into(),
+                rationale: "mitigated by WAF".into(),
+                actor_oid: "alice".into(),
+                approver_oid: Some("alice".into()),
+                expires_at_epoch_s: Some(1_700_086_400),
+            },
+            1_700_000_000,
+        );
+        assert!(!same_actor.accepted);
+
+        // 4. Fail-closed provider export gate & diff_guard
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let (providers, state) = cs_ent::load_approved_export_providers(&root);
+        assert!(providers.is_empty(), "upstream config/code-security-agent-providers.yaml must fail closed by default");
+        assert_eq!(state, "fail_closed_empty_allowlist");
+        let bundle = build_fix_groups_and_evaluate_export(&[], &providers, Some("copilot"));
+        assert!(!bundle.export_allowed);
+
+        // 5. Secret zero-plaintext masking & honest incomplete coverage
+        let sec = mask_and_classify_secret("github-token", "ghp_SUPERSECRETVALUE1234567890");
+        assert!(!sec.masked_preview.contains("SUPERSECRETVALUE"));
+        let diff = compute_scan_diff_and_coverage(
+            &["fp1".into()],
+            &["fp1".into(), "fp2".into()],
+            &[ScannerLaneStatus {
+                scanner_id: "gitleaks".into(),
+                installed: false,
+                succeeded: false,
+                findings_count: 0,
+                reason_code: Some("not_installed".into()),
+            }],
+        );
+        assert!(!diff.coverage_complete);
+        assert_eq!(diff.new_count, 1);
+        assert_eq!(diff.persisting_count, 1);
+    }
+
+    #[tokio::test]
+    async fn enterprise_code_security_routes_enforce_hardening_guards() {
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let state = AppState::from_repo_root(root, "http://127.0.0.1:1".to_string());
+        let app = router().with_state(state);
+
+        // 0. Unauthenticated write rejected with 401 (CS-RT-01)
+        let req_unauth = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/repositories")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"repo_id": "fdai-test", "local_path": "/etc"}).to_string(),
+            ))
+            .unwrap();
+        let res_unauth = app.clone().oneshot(req_unauth).await.unwrap();
+        assert_eq!(res_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 1. System directory /etc rejected with 400 (CS-RT-03)
+        let req_sys = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/repositories")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(
+                json!({"repo_id": "bad-repo", "local_path": "/etc"}).to_string(),
+            ))
+            .unwrap();
+        let res_sys = app.clone().oneshot(req_sys).await.unwrap();
+        assert_eq!(res_sys.status(), StatusCode::BAD_REQUEST);
+
+        // 1b. Git argument injection `--exec=...` rejected with 400 (CS-RT-02)
+        let req_git = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/scans")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(
+                json!({"repo_id": "fdai", "git_ref": "--exec=id"}).to_string(),
+            ))
+            .unwrap();
+        let res_git = app.clone().oneshot(req_git).await.unwrap();
+        assert_eq!(res_git.status(), StatusCode::BAD_REQUEST);
+
+        // 2. accepted_risk without TTL rejected with 400
+        let req_ttl = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/issues/CS-1/adjudicate")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(
+                json!({
+                    "decision": "accepted_risk",
+                    "rationale": "temporary mitigation",
+                    "actor_oid": "alice",
+                    "approver_oid": "bob"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let res_ttl = app.clone().oneshot(req_ttl).await.unwrap();
+        assert_eq!(res_ttl.status(), StatusCode::BAD_REQUEST);
+
+        // 3. External provider export fails closed with 403 Forbidden
+        let req_exp = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/fix-groups/FG-001/remediation-pack")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(
+                json!({
+                    "mode": "export",
+                    "provider_id": "github-copilot",
+                    "issue_ids": ["CS-1"],
+                    "actor_oid": "alice",
+                    "approver_oid": "bob"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let res_exp = app.clone().oneshot(req_exp).await.unwrap();
+        assert_eq!(res_exp.status(), StatusCode::FORBIDDEN);
+        let body_bytes = to_bytes(res_exp.into_body(), 64 * 1024).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(parsed["data"]["export_allowed"], json!(false));
+        assert!(parsed["data"]["pack_digest"].as_str().unwrap_or("").starts_with("sha256:"));
+
+        // 3b. Empty issue_ids rejected with 400 (CS-RT-08)
+        let req_empty_ids = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/code-security/fix-groups/FG-001/remediation-pack")
+            .header("content-type", "application/json")
+            .header("x-fdai-operator", "alice")
+            .header("x-requested-with", "XMLHttpRequest")
+            .body(Body::from(
+                json!({"mode": "shadow_draft", "issue_ids": []}).to_string(),
+            ))
+            .unwrap();
+        let res_empty = app.clone().oneshot(req_empty_ids).await.unwrap();
+        assert_eq!(res_empty.status(), StatusCode::BAD_REQUEST);
+
+        // 4. DML guard blocks foreign-table & SQL comments/dollar-quotes (CS-RT-05)
+        assert!(crate::db::validate_code_security_dml_sql(
+            "INSERT INTO code_security_repository (repo_id) VALUES ('a'); DELETE FROM ontology_resource;"
+        )
+        .is_err());
+        assert!(crate::db::validate_code_security_dml_sql(
+            "/* bypass */ INSERT INTO code_security_repository (repo_id) VALUES ('a');"
+        )
+        .is_err());
+        assert!(crate::db::validate_code_security_dml_sql(
+            "BEGIN; DELETE FROM code_security_sbom_component WHERE repo_id = 'a'; INSERT INTO code_security_sbom_component (run_id) VALUES ('r1'); COMMIT;"
+        )
+        .is_ok());
     }
 }

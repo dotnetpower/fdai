@@ -1,10 +1,12 @@
 ---
 title: 시스템 지식 Teams 봇 온보딩
 translation_of: system-knowledge-teams-onboarding.md
-translation_source_sha: 371a73a626620443865c311c7a7ec0b6efefc6d7
-translation_revised: 2026-11-03
+translation_source_sha: 934c752491a4a12159986578650914ec609179b3
+translation_revised: 2026-11-30
 ---
 # 시스템 지식 Teams 봇 온보딩
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 이 runbook을 사용해 승인된 표준 Teams channel 하나에 독립 FDAI 시스템 지식 서비스를 준비하고
 배포합니다. Bot Framework application 또는 `FDAI-bot`이라는 Team 범위 Teams Outgoing

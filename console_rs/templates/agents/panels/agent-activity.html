@@ -6,20 +6,21 @@
         <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-act-view="swimlane">작업 흐름</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-act-view="livelog">실시간 로그</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-act-view="heatmap">활동 히트맵</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-act-view="deliberations">에이전트 토론</button>
       </div>
-      <div class="cs-subtabs" role="group" aria-label="작업 단계 필터">
+      <div class="cs-subtabs" role="group" aria-label="작업 단계 필터" data-act-non-delib>
         <button type="button" class="cs-subtab is-active" data-act-step-mode="all" aria-pressed="true">전체</button>
         <button type="button" class="cs-subtab" data-act-step-mode="multi" aria-pressed="false">멀티스텝만</button>
       </div>
-      <select class="cs-select" id="actAgentSelect" aria-label="에이전트 15명 필터"></select>
-      <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden></select>
-      <div class="search-wrap">
+      <select class="cs-select" id="actAgentSelect" aria-label="에이전트 15명 필터" data-act-non-delib></select>
+      <select class="cs-select" id="actCorrSelect" aria-label="작업 묶음 필터" hidden data-act-non-delib></select>
+      <div class="search-wrap" data-act-non-delib>
         <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
         <input type="search" class="cs-input search-input" id="actSearchInput" placeholder="작업, 리소스, 규칙 검색..." aria-label="작업 이력 검색">
         <button type="button" class="search-clear" id="actSearchClear" aria-label="검색어 지우기" hidden>×</button>
       </div>
     </div>
-    <div class="ag-filter-row">
+    <div class="ag-filter-row" data-act-non-delib>
       <button type="button" class="ag-pill-btn" id="actFilterResetBtn" hidden>필터 해제 ×</button>
       <button type="button" class="ag-pill-btn is-active" id="actHeatmapFilterChip" hidden style="min-height:26px;font-size:12px">시간대 필터 해제 ×</button>
       <span class="cs-status-inline" id="actViewStatus" role="status" hidden><span class="cs-dot" style="background:var(--cs-text-soft)"></span>확인 중</span>
@@ -29,7 +30,12 @@
         <span class="ag-live-chip-text" id="actLivePulseText">실시간 스트림</span>
         <span class="ag-live-chip-meta" id="actLivePulseMeta"></span>
       </span>
-      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" aria-label="에이전트 작업 이력 수동 새로고침" title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
+      <button type="button" class="cs-btn cs-btn-sm" id="actManualRefreshBtn" aria-label="에이전트 작업 이력 수동 새로고침" data-ut-title="최신 에이전트 활동 원장 수동 새로고침">새로고침</button>
+    </div>
+    <div class="ag-filter-row delib-top-controls" id="delibTopControls" hidden>
+      <span class="cs-badge tone-neutral" id="delibBudgetPill"><span class="cs-dot"></span>토큰 예산 확인 중</span>
+      <button type="button" class="cs-btn cs-btn-sm" id="delibPolicyToggleBtn" aria-expanded="false" aria-controls="delibDrawerPanel">주기 · 예산 설정</button>
+      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunToggleBtn" aria-expanded="false" aria-controls="delibDrawerPanel">지금 1회 토론 실행</button>
     </div>
   </div>
 
@@ -182,6 +188,337 @@
     </div>
     <div class="heatmap-grid" id="actHeatmapGrid"></div>
     <div class="chart-hover-tip" id="actHeatmapTip" role="status">활성 시간대 셀을 클릭하면 해당 구간의 작업 이력을 확인·필터링할 수 있습니다.</div>
+  </section>
+
+  <!-- View 4: Off-Path Autonomous Pantheon Roundtable (3-Pane Studio + Slide-Over Drawer) -->
+  <section class="delib-shell" id="actPaneDeliberations" aria-label="자율 판테온 에이전트 토론 및 멘션 이력" hidden>
+    <div class="delib-grid" id="delibWorkbench">
+      <!-- Left Column: Searchable Deliberation Thread List -->
+      <div class="delib-list-col">
+        <div class="delib-list-head">
+          <strong style="font-size:13px">토론 이력</strong>
+          <div class="delib-list-head-right">
+            <label class="delib-calib-toggle" data-ut-title="예산 실측(캘리브레이션) 드라이런 기록 함께 보기">
+              <input type="checkbox" id="delibShowCalibToggle">
+              <span>실측 포함</span>
+            </label>
+            <span style="font-size:12px;color:var(--cs-text-soft)" id="delibCountLabel">확인 중</span>
+          </div>
+        </div>
+        <div class="delib-list-filters">
+          <input type="search" class="cs-input delib-search-input" id="delibSearchInput" placeholder="제목·에이전트 검색..." aria-label="토론 제목 및 에이전트 검색">
+          <div class="cs-quick-chips" role="group" aria-label="토론 주기 필터">
+            <button type="button" class="cs-quick-chip is-active" data-delib-cad-filter="all" aria-pressed="true">전체</button>
+            <button type="button" class="cs-quick-chip" data-delib-cad-filter="morning" aria-pressed="false">오전</button>
+            <button type="button" class="cs-quick-chip" data-delib-cad-filter="weekly" aria-pressed="false">주간</button>
+            <button type="button" class="cs-quick-chip" data-delib-cad-filter="monthly" aria-pressed="false">월간</button>
+            <button type="button" class="cs-quick-chip" data-delib-cad-filter="situational" aria-pressed="false">상황</button>
+          </div>
+        </div>
+        <div class="delib-list-body" id="delibSessionList"></div>
+      </div>
+
+      <!-- Center Stage: Scrollable Bubble Group Chat Room -->
+      <article class="surface-card delib-detail-card" id="delibDetailPane" aria-labelledby="delibDetailTitle">
+        <header class="delib-detail-head">
+          <div class="delib-detail-head-copy">
+            <div class="delib-detail-top-row">
+              <div class="delib-detail-badges" id="delibDetailBadges"></div>
+              <div class="delib-head-right-tools">
+                <div class="delib-round-jumps" id="delibRoundJumps" role="group" aria-label="라운드 빠른 이동"></div>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibAllPromptsBtn" aria-controls="delibDrawerPanel">전체 프롬프트</button>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibBriefToggleBtn" aria-expanded="true" aria-controls="delibBriefRail">요약 · 참고 자료</button>
+              </div>
+            </div>
+            <h3 id="delibDetailTitle">토론 세션을 선택하거나 1회 토론을 실행하세요</h3>
+            <div class="delib-detail-subrow">
+              <p class="card-desc" id="delibDetailMeta">좌측 목록에서 토론을 선택하면 참여 에이전트 대화방, @멘션 교차 확인, Bragi 요약을 확인할 수 있습니다.</p>
+              <div class="delib-participants-strip" id="delibParticipantsLine" role="group" aria-label="참여 에이전트 발언 강조 필터"></div>
+            </div>
+          </div>
+        </header>
+
+        <div class="delib-live-progress" id="delibLiveProgress" role="status" aria-live="polite" hidden>
+          <span class="ag-pulse-dot is-live" aria-hidden="true"></span>
+          <span id="delibLiveProgressText">판테온 에이전트들이 토론을 진행하고 있습니다...</span>
+        </div>
+
+        <button type="button" class="delib-new-notice" id="delibNewNoticeBtn" hidden></button>
+
+        <div class="cs-delib-chat-stream" id="delibChatViewport" role="region" aria-label="참여 에이전트 그룹 토론 대화방">
+          <ol class="delib-turn-list" id="delibTurnList"></ol>
+        </div>
+
+        <footer class="delib-room-foot">
+          <span class="cs-badge tone-neutral" id="delibReadOnlyChip"><span class="cs-dot"></span>읽기 전용 · 자동 실행 0건</span>
+          <div class="delib-foot-actions">
+            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollTopBtn">↑ 처음</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="delibScrollBottomBtn">↓ Bragi 결론</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="delibEscalateBtn" data-ut-title="현재 토론 주제를 상위 모델(Frontier/혼합 교차 검증)로 심화 재토론합니다">⬆ 상위 모델로 심화 재토론</button>
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibAskChatBtn">이 토론 이어 질문</button>
+          </div>
+        </footer>
+      </article>
+
+      <!-- Right Collapsible Rail: Bragi Brief, Humanized Data, Draft Artifacts & Token Metrics -->
+      <section class="surface-card delib-brief-rail" id="delibBriefRail" aria-label="Bragi 요약 및 참고 자료 인스펙터">
+        <div class="delib-brief-head">
+          <strong>Bragi 요약 · 참고 자료</strong>
+          <button type="button" class="cs-btn cs-btn-sm" id="delibBriefCloseBtn" aria-label="요약 패널 접기">접기</button>
+        </div>
+        <div class="delib-brief-scroll">
+          <div class="delib-brief-block" id="delibSummaryBox" hidden>
+            <h4 class="delib-subhead">핵심 요약</h4>
+            <p class="delib-summary-text" id="delibSummaryText"></p>
+          </div>
+          <div class="delib-brief-block">
+            <div class="delib-sec-head">
+              <h4 class="delib-subhead">사용 모델 · 토큰 사용량</h4>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn">전체 프롬프트 →</button>
+            </div>
+            <div class="delib-detail-stats" id="delibDetailStats"></div>
+          </div>
+          <div class="delib-brief-block" id="delibRoiBlock" hidden>
+            <h4 class="delib-subhead">토론 실효성 · 누적 성과 (ROI)</h4>
+            <div class="delib-roi-grid" id="delibRoiStrip"></div>
+          </div>
+          <div class="delib-brief-block" id="delibArtifactsBlock" hidden>
+            <h4 class="delib-subhead">산출물 초안 · 권고 (승인 필요)</h4>
+            <ul class="delib-bullet-list" id="delibRecsList"></ul>
+            <div class="delib-artifacts-row" id="delibArtifactsRow" hidden></div>
+          </div>
+          <div class="delib-brief-block" id="delibRisksBlock" hidden>
+            <h4 class="delib-subhead">참고한 실제 점검 항목</h4>
+            <div class="cs-delib-ev-card-list" id="delibRisksList"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Slide-Over Drawer for Policy/Budget Settings & On-Demand Deliberation Run -->
+    <div class="delib-drawer-backdrop" id="delibDrawerBackdrop" hidden>
+      <aside class="delib-drawer-panel" id="delibDrawerPanel" role="dialog" aria-modal="true" aria-labelledby="delibDrawerTitle">
+        <header class="delib-drawer-head">
+          <div>
+            <h3 id="delibDrawerTitle">토론 주기 · 토큰 예산 설정</h3>
+            <p class="card-desc" id="delibDrawerSub">오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.</p>
+          </div>
+          <div class="ag-filter-row">
+            <div class="seg-group" role="tablist" aria-label="토론 설정 드로어 전환">
+              <button type="button" role="tab" class="seg-btn is-active" id="delibDrawerTabPolicy" aria-selected="true">주기 · 예산</button>
+              <button type="button" role="tab" class="seg-btn" id="delibDrawerTabRun" aria-selected="false">1회 실행</button>
+              <button type="button" role="tab" class="seg-btn" id="delibDrawerTabPrompts" aria-selected="false">전체 프롬프트</button>
+            </div>
+            <button type="button" class="icon-btn" id="delibDrawerCloseBtn" aria-label="토론 설정 드로어 닫기">×</button>
+          </div>
+        </header>
+        <div class="delib-drawer-body">
+          <!-- Mode 3: Full & Per-Turn LLM Prompt Inspector -->
+          <div class="delib-prompt-inspector" id="delibPromptInspector" hidden>
+            <div class="delib-prompt-toolbar">
+              <div class="delib-prompt-meta" id="delibPromptMeta"></div>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibCopyAllPromptsBtn">전체 프롬프트 복사</button>
+            </div>
+            <div class="delib-prompt-list" id="delibPromptList"></div>
+          </div>
+          <!-- Mode 1: On-Demand Deliberation Run (2-Step Confirmation) -->
+          <div class="adv-inline-confirm delib-run-confirm" id="delibRunConfirm" hidden>
+            <div class="delib-run-controls">
+              <label class="delib-inline-field">
+                <span>토론 유형</span>
+                <select class="cs-select" id="delibRunCadence" aria-label="수동 실행 토론 유형">
+                  <option value="morning">오전 토론 (일간 브리핑)</option>
+                  <option value="weekly">주간 토론 (심층 분석)</option>
+                  <option value="monthly">월간 토론 (전략·문서 증류)</option>
+                  <option value="situational">상황 대응 토론 (미응답 알림 분석)</option>
+                </select>
+              </label>
+              <label class="delib-inline-field">
+                <span>주제 영역</span>
+                <select class="cs-select" id="delibRunCategory" aria-label="수동 실행 주제 영역">
+                  <option value="auto">자동 선택 (가장 시급한 근거 기반)</option>
+                  <option value="security">보안 · 취약점 · 해킹 차단</option>
+                  <option value="resilience">안정성 · 신뢰성 · 장애 예방</option>
+                  <option value="cost">비용 · FinOps · 스케일 검토</option>
+                  <option value="distillation">문서 증류 · 런북 개선</option>
+                  <option value="improvement">FDAI 기능 · 규칙 개선</option>
+                </select>
+              </label>
+              <label class="delib-inline-field delib-inline-field-grow">
+                <span>선택 메모 (운영 초점 · 비밀값 입력 금지)</span>
+                <input type="text" class="cs-input" id="delibRunHint" maxlength="160" placeholder="예: PostgreSQL 스케일인 비용 및 고가용성 검토">
+              </label>
+            </div>
+            <div class="ag-filter-row">
+              <span class="delib-safety-note">읽기 전용 분석만 수행하며 Azure 리소스를 변경하지 않습니다.</span>
+              <button type="button" class="cs-btn cs-btn-sm" id="delibRunCancelBtn">취소</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibRunConfirmBtn">확인 · 토론 시작</button>
+            </div>
+          </div>
+
+          <!-- Mode 2: Policy, 4-Cadence Schedule & Empirical Token Budget Panel -->
+          <div class="delib-policy-panel" id="delibPolicyPanel">
+            <div class="delib-policy-grid delib-policy-stack">
+              <div class="delib-policy-section">
+                <div class="delib-sec-head">
+                  <h4>1. 운영 주기 및 상황 트리거</h4>
+                  <label class="delib-switch-label">
+                    <input type="checkbox" id="delibPolEnabled" checked>
+                    <span>자율 토론 활성화</span>
+                  </label>
+                </div>
+                <div class="delib-cadence-rows">
+                  <div class="delib-cadence-row">
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMorningEn" checked><strong>오전 토론</strong></label>
+                    <span class="delib-cad-desc">매일 브리핑</span>
+                    <input type="time" class="cs-input delib-time-input" id="delibCadMorningTime" value="08:30" aria-label="오전 토론 시각">
+                  </div>
+                  <div class="delib-cadence-row">
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadWeeklyEn" checked><strong>주간 토론</strong></label>
+                    <select class="cs-select delib-day-select" id="delibCadWeeklyDay" aria-label="주간 토론 요일">
+                      <option value="1">월요일</option>
+                      <option value="2">화요일</option>
+                      <option value="3">수요일</option>
+                      <option value="4">목요일</option>
+                      <option value="5">금요일</option>
+                      <option value="6">토요일</option>
+                      <option value="7">일요일</option>
+                    </select>
+                    <input type="time" class="cs-input delib-time-input" id="delibCadWeeklyTime" value="10:00" aria-label="주간 토론 시각">
+                  </div>
+                  <div class="delib-cadence-row">
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadMonthlyEn" checked><strong>월간 토론</strong></label>
+                    <label class="delib-inline-num"><span>매월</span><input type="number" class="cs-input delib-num-input" id="delibCadMonthlyDay" min="1" max="28" value="1" aria-label="월간 토론 일자"><span>일</span></label>
+                    <input type="time" class="cs-input delib-time-input" id="delibCadMonthlyTime" value="14:00" aria-label="월간 토론 시각">
+                  </div>
+                  <div class="delib-cadence-row delib-cadence-situational">
+                    <label class="delib-switch-label"><input type="checkbox" id="delibCadSitEn" checked><strong>상황 대응 토론</strong></label>
+                    <label class="delib-inline-num"><span>알림 미응답</span><input type="number" class="cs-input delib-num-input" id="delibCadSitWait" min="5" max="120" value="15" aria-label="알림 미응답 대기 시간(분)"><span>분 경과 시</span></label>
+                    <label class="delib-inline-num"><span>쿨다운</span><input type="number" class="cs-input delib-num-input" id="delibCadSitCooldown" min="15" max="360" value="60" aria-label="상황 대응 쿨다운(분)"><span>분</span></label>
+                  </div>
+                </div>
+                <p class="delib-help-note">원칙: 알림 미응답(무응답)은 어떠한 실행 권한도 부여하지 않습니다. 상황 대응 토론은 원인·영향·복구 초안을 준비해 운영자 응답 즉시 판단할 수 있게 돕는 읽기 전용 활동입니다.</p>
+              </div>
+
+              <div class="delib-policy-section">
+                <div class="delib-sec-head">
+                  <h4>2. 허용 주제 영역 및 실행 범위</h4>
+                  <label class="delib-switch-label">
+                    <input type="checkbox" id="delibPolMentionsEn" checked>
+                    <span>Odin 중재 @멘션 사실 조회 허용</span>
+                  </label>
+                </div>
+                <div class="delib-cat-checks" role="group" aria-label="토론 주제 영역 선택">
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="security" checked><span>보안 · 취약점 · 해킹 차단</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="resilience" checked><span>안정성 · 신뢰성 · 장애 예방</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="cost" checked><span>비용 · FinOps · 스케일 검토</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="distillation" checked><span>문서 증류 · 런북 정리</span></label>
+                  <label class="delib-check-pill"><input type="checkbox" data-delib-cat="improvement" checked><span>FDAI 기능 · 규칙 개선</span></label>
+                </div>
+                <label class="delib-field-stack">
+                  <span>운영자 집중 관심 주제 메모 (선택 · 비밀값 입력 금지)</span>
+                  <input type="text" class="cs-input" id="delibPolFocusNote" maxlength="200" placeholder="예: 프로덕션 PostgreSQL HA 및 외부 노출 NSG 규칙 우선 점검">
+                </label>
+                <div class="delib-usage-summary" id="delibUsageSummary">
+                  <div class="delib-usage-row"><span>일간 사용량</span><strong id="delibDailyUsageText">—</strong></div>
+                  <div class="delib-budget-bar"><span id="delibDailyBarFill" style="width:0%"></span></div>
+                  <div class="delib-usage-row"><span>월간 사용량</span><strong id="delibMonthlyUsageText">—</strong></div>
+                  <div class="delib-budget-bar"><span id="delibMonthlyBarFill" style="width:0%"></span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="delib-budget-section">
+              <div class="delib-sec-head">
+                <div>
+                  <h4>3. 실측 기반 토큰 예산 프리셋 (최소 · 권장 · 최대 · 직접 입력)</h4>
+                  <p class="delib-help-note" id="delibCalibMeta">4대 토론 주기 실측 결과를 기반으로 부족하지 않으면서 비용을 통제하는 예산을 제시합니다.</p>
+                </div>
+                <button type="button" class="cs-btn cs-btn-sm" id="delibCalibrateBtn">현재 모델로 1회 실측 재산정</button>
+              </div>
+              <div class="delib-preset-grid delib-preset-2col" id="delibPresetGrid" role="radiogroup" aria-label="토론 토큰 예산 프리셋">
+                <button type="button" class="delib-preset-card" data-delib-preset="minimum" aria-pressed="false">
+                  <strong class="delib-preset-name">최소 (Minimum)</strong>
+                  <span class="delib-preset-val" id="delibPresetMinVal">—</span>
+                  <span class="delib-preset-sub" id="delibPresetMinSub">오전·주간·월간 1회씩 필수 운영</span>
+                </button>
+                <button type="button" class="delib-preset-card is-active" data-delib-preset="recommended" aria-pressed="true">
+                  <strong class="delib-preset-name">권장 (Recommended)</strong>
+                  <span class="delib-preset-val" id="delibPresetRecVal">—</span>
+                  <span class="delib-preset-sub" id="delibPresetRecSub">정기 3주기 + 상황 대응 월 6회 포함</span>
+                </button>
+                <button type="button" class="delib-preset-card" data-delib-preset="maximum" aria-pressed="false">
+                  <strong class="delib-preset-name">최대 (Maximum)</strong>
+                  <span class="delib-preset-val" id="delibPresetMaxVal">—</span>
+                  <span class="delib-preset-sub" id="delibPresetMaxSub">심층 토론 + 다중 @멘션 여유 한도</span>
+                </button>
+                <button type="button" class="delib-preset-card" data-delib-preset="custom" aria-pressed="false">
+                  <strong class="delib-preset-name">직접 입력 (Custom)</strong>
+                  <span class="delib-preset-val" id="delibPresetCustVal">사용자 지정</span>
+                  <span class="delib-preset-sub">일간·월간·비상 예비율 수동 제어</span>
+                </button>
+              </div>
+              <div class="delib-custom-inputs">
+                <label class="delib-inline-field">
+                  <span>일간 한도 (토큰)</span>
+                  <input type="number" class="cs-input" id="delibDailyLimitInput" min="4000" max="30000000" step="1000" value="18000">
+                </label>
+                <label class="delib-inline-field">
+                  <span>월간 한도 (토큰)</span>
+                  <input type="number" class="cs-input" id="delibMonthlyLimitInput" min="40000" max="30000000" step="5000" value="195000">
+                </label>
+                <label class="delib-inline-field">
+                  <span>상황 대응 비상 예비율 (%)</span>
+                  <input type="number" class="cs-input" id="delibReservePctInput" min="10" max="40" step="5" value="20">
+                </label>
+                <div class="delib-save-actions">
+                  <span class="delib-save-status" id="delibPolicyStatus" role="status" aria-live="polite"></span>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="delibSavePolicyBtn">설정 저장</button>
+                </div>
+              </div>
+              <div class="delib-policy-section delib-escalation-section">
+                <div class="delib-sec-head">
+                  <h4>4. 상위 모델 자동 승격 · 혼합 모델 교차 검증</h4>
+                  <label class="delib-switch-label">
+                    <input type="checkbox" id="delibEscEnabled" checked>
+                    <span>자동 승격 활성화</span>
+                  </label>
+                </div>
+                <div class="delib-esc-row">
+                  <label class="delib-switch-label">
+                    <input type="checkbox" id="delibEscMixed" checked>
+                    <span>비평 턴 이종 모델 교차 검증 (Mixed-Model Critic)</span>
+                  </label>
+                  <label class="delib-switch-label">
+                    <input type="checkbox" id="delibEscConflict" checked>
+                    <span>이견 발생 시 Round 4 Odin 상위 모델 중재</span>
+                  </label>
+                  <label class="delib-inline-field">
+                    <span>상위 모델 최대 예산 비중 (%)</span>
+                    <input type="number" class="cs-input" id="delibEscMaxPct" min="10" max="60" step="5" value="35">
+                  </label>
+                </div>
+              </div>
+              <div class="table-wrap delib-calib-wrap" id="delibCalibSamplesWrap" hidden>
+                <table class="cs-table delib-calib-table" id="delibCalibSamplesTable" aria-label="4대 주기 실측 토큰 측정표">
+                  <thead>
+                    <tr>
+                      <th>주기</th>
+                      <th>주제</th>
+                      <th>합계 토큰</th>
+                      <th>@멘션</th>
+                      <th>소요 시간</th>
+                      <th>추정 비용</th>
+                    </tr>
+                  </thead>
+                  <tbody id="delibCalibSamplesBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
   </section>
   </div>
 </section>

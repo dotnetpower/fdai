@@ -1,8 +1,8 @@
 ---
 title: 프리플라이트 능동 플랜 재조립 (policy blocker에서 재렌더된 terraform으로)
 translation_of: preflight-active-reassembly.md
-translation_source_sha: f71201f3f97bc97ef17fbf6bc1a10b663a7321a6
-translation_revised: 2026-10-22
+translation_source_sha: 3f825677edf42b14791c8184ac1322b210a41bfc
+translation_revised: 2026-11-30
 ---
 # 프리플라이트 능동 플랜 재조립 (정책 차단 요인에서 재렌더된 terraform으로)
 
@@ -30,7 +30,7 @@ capability-mode 토글을 가진 `policy_guardrail` 또는 `supply_chain_egress`
 필요한 기반은 이미 존재합니다. 능동 재조립은 다음 구성 요소를 종단 간 연결합니다:
 
 1. **탐지** - `FeasibilityProbe`가 근거 있는 `ProbeFinding`을 발행합니다
-   ([feasibility_probe.py](../../../services/core-control-plane/src/fdai/shared/providers/feasibility_probe.py)).
+   ([feasibility_probe.py](../../../crates/ports/fdai-ports/src/migrated/providers/feasibility_probe.rs)).
 2. **매핑** - 발견 사항이 정확한 infra 서브 모듈과 배포를 준수하게 만드는 변수 재정의를
    지정하는 `ProbeResolution(kind=TERRAFORM_TOGGLE, autofix, module, set_vars)`를
    포함합니다.
@@ -43,7 +43,7 @@ capability-mode 토글을 가진 `policy_guardrail` 또는 `supply_chain_egress`
 
 - **토글 제안 빌더(완료)**: 차단 요인이 해소된 결과의 `autofix` 토글마다 타입이 지정된
   제안을 렌더링하고 게시 전 게이트를 통과한 경우에만 제출합니다. 실제 운영 발행기는 아직 연결되지 않아 교정 PR을 열지는 않습니다
-  ([check_publish.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/check_publish.py)).
+  ([check_publish.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/check_publish.rs)).
 - **수렴 루프(완료)**: 호출자가 제공한 계획 렌더러와 재분석기를 통해 재조립된 플랜을
   다시 검사하여 한 차단 요인의 수정이 다른 차단 요인을 조용히 도입하지 못하게 합니다.
 
@@ -89,7 +89,7 @@ terraform plan (JSON)
 ## ActionType: `remediate.apply-preflight-toggle`
 
 능동 재조립은 **새로운** 특권 경로가 **아닙니다**. 일급 온톨로지 `ActionType`을 등록하여
-기존 [실행기](../../../services/core-control-plane/src/fdai/core/executor/executor.py)를 재사용하므로,
+기존 [실행기](../../../crates/core/fdai-domain-core/src/migrated/tools/executor.rs)를 재사용하므로,
 7개 안전조건, shadow-first 게이트, 추가 전용 감사 기록이 함께 적용됩니다 (콘솔 어휘가 모든
 액션을 타입드 파이프라인으로 라우팅하는 것과 같은 이유,
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md#action-ontology-and-console-vocabulary)
@@ -133,7 +133,7 @@ terraform plan (JSON)
 ### 게시 권한은 재검증이 부여한다
 
 차단 요인을 해소한 루프의 결과는 결정이지 인가가 아닙니다. 게시 전 게이트
-([pre_publication_gate.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/pre_publication_gate.py))
+([pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs))
 는 제안을 제출하기 직전에 누적된 오버라이드로 같은 분석기를 다시 실행하고, 새 리포트가
 차단·오래된 증거·다른 범위이거나 루프가 에스컬레이션한 경우 패스 전체를 보류합니다. 모든
 보류는 첫 제출 이전에 결정되므로 보류된 패스는 부분 제안 집합이 아니라 아무것도 제출하지
@@ -155,7 +155,7 @@ ActionType을 위조할 수 없습니다. 같은 신뢰 게이트가 이 신호�
 `toggle_module` + `set_vars`)로 유지되어, 감사·롤백(`pr_revert`)·blast-radius가 토글
 입도로 남고 각 토글이 해소하는 발견 사항에 1:1로 매핑됩니다. 루프는 토글별 출처 이력을
 유지하며(`AppliedToggle`: `finding_id`, `module`, `set_vars`, `scope`), 제안
-빌더([reassembly_proposals.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/reassembly_proposals.py))가
+빌더([reassembly_proposals.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/reassembly_proposals.rs))가
 토글당 제안 하나를 렌더링하여, 운영자 명령이 재진입하는 것과 같은 타입 지정 파이프라인
 경계(`ProposalSink` -> Huginn -> Forseti -> Thor)을 통해 shadow-first로 제출합니다.
 에스컬레이션된 결과는 제안을 내지 않습니다. 호출자가 `hil`로 라우팅합니다.
@@ -201,15 +201,15 @@ Preflight 조립은 범위가 제한된 발견 사항 id, category, 근거 출�
 
 | 조각 | 위치 | 상태 |
 |-------|----------|--------|
-| 발견 사항 위의 토글 해석 | [feasibility_probe.py](../../../services/core-control-plane/src/fdai/shared/providers/feasibility_probe.py) | 완료 |
+| 발견 사항 위의 토글 해석 | [feasibility_probe.py](../../../crates/ports/fdai-ports/src/migrated/providers/feasibility_probe.rs) | 완료 |
 | capability-mode 토글 모듈 | [infra/modules/preflight-toggles/](../../../infra/modules/preflight-toggles/README.md) | 완료 (data-only) |
-| 준비 상태 리포트 + 판정 | [core/deploy_preflight/report.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/report.py) | 완료 |
-| 리포트 -> PR 체크 게시 | [core/deploy_preflight/check_publish.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/check_publish.py) | 완료 (리포트만) |
-| 수렴 루프 + stop-condition | [core/deploy_preflight/reassemble.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/reassemble.py) | 완료 |
+| 준비 상태 리포트 + 판정 | [core/deploy_preflight/report.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs) | 완료 |
+| 리포트 -> PR 체크 게시 | [core/deploy_preflight/check_publish.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/check_publish.rs) | 완료 (리포트만) |
+| 수렴 루프 + stop-condition | [core/deploy_preflight/reassemble.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/reassemble.rs) | 완료 |
 | `remediate.apply-preflight-toggle` ActionType | [rule-catalog/action-types/](../../../rule-catalog/action-types/remediate.apply-preflight-toggle.yaml) | 완료 |
-| overrides -> 액션 제안 (토글당 하나) | [core/deploy_preflight/reassembly_proposals.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/reassembly_proposals.py) | 완료 |
-| 게시 전 재검증 | [core/deploy_preflight/pre_publication_gate.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/pre_publication_gate.py) | 완료 |
-| 반복 수동 차단 요인 -> inert 후보 | [agents/norns.py](../../../services/core-control-plane/src/fdai/agents/norns.py) | 완료 (caller-supplied 관측) |
+| overrides -> 액션 제안 (토글당 하나) | [core/deploy_preflight/reassembly_proposals.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/reassembly_proposals.rs) | 완료 |
+| 게시 전 재검증 | [core/deploy_preflight/pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | 완료 |
+| 반복 수동 차단 요인 -> inert 후보 | [agents/norns.py](../../../services_rs/core-control-plane/src/migrated/fdai/agents/norns.rs) | 완료 (caller-supplied 관측) |
 | 참조 소비자 배선 (토글 하나) | [infra/modules/preflight-toggles/reference-disk-consumer/](../../../infra/modules/preflight-toggles/reference-disk-consumer/README.md) | 완료 (포크가 복사) |
 | **조립 배선: `ProposalSink` + 라이브 트리거** | 조립 루트 + `delivery/azure/preflight/` | **남음** |
 

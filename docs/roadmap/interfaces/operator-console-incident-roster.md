@@ -457,8 +457,8 @@ An RCA hypothesis answers "why", never "execute": execution eligibility stays
 with the risk gate + verifier. The route is Reader-gated, returns `405` for
 mutating verbs, and provides links into Audit and Trace but no execute /
 approve / rollback button. The projection is a pure function
-(`services/operator-service/src/fdai_operator_service/`) covered by
-`services/operator-service/tests/`.
+(`services_rs/operator-service/src/`) covered by
+`services_rs/operator-service/tests/`.
 
 ## Implementation status
 

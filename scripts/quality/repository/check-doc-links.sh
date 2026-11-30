@@ -71,6 +71,8 @@ def is_git_ignored(path: Path) -> bool:
 
 
 for md in documents:
+    if md.startswith("_archive/"):
+        continue
     path = repo / md
     if not path.is_file():
         continue

@@ -1,8 +1,8 @@
 ---
 title: 단일 명령 소스 배포
 translation_of: source-deployment.md
-translation_source_sha: c95f7b5d278a73263039d67b81175b4cd0eca0c5
-translation_revised: 2026-11-08
+translation_source_sha: ee84251af9974c0e40f96eb37391bdbdafaf4da2
+translation_revised: 2026-11-30
 ---
 
 # 단일 명령 소스 배포
@@ -94,7 +94,7 @@ redirect만 소유하도록 합니다. 정확한 공유 이름이나 파생 이�
 - managed host는 검증된 소스 전송 아카이브를 받고 그 소스 스냅샷에서 배포 CLI를 설치합니다.
 - Terraform 루트와 마이그레이션 지원은 스냅샷에서 오며, 공급자는 커밋된 `.terraform.lock.hcl`
   파일 기준으로 공개 레지스트리에서 직접 해석됩니다. 미리 만든 wheelhouse가 없으므로 워크스테이션은
-  런타임 패키지의 커밋된 `uv.lock` 의존성 집합을 해시가 포함된 요구 사항으로 내보내고, 키트 단계와
+  런타임 패키지의 커밋된 `Cargo.lock` 의존성 집합을 해시가 포함된 요구 사항으로 내보내고, 키트 단계와
   같은 방식으로 비공개 사본에서 스냅샷의 순수 Python 워크스페이스 wheel을 빌드한 뒤, 둘을
   다이제스트로 결속된 아카이브 하나로 전송합니다. 호스트는 그 다이제스트를 다시 확인하고, 의존성
   집합을 해시가 고정된 바이너리 패키지로만 설치하며, 워크스페이스 wheel을 인덱스나 빌드 단계 없이
@@ -234,7 +234,7 @@ Trial이 끝나면 Core는 재시작 없이 다음 결정부터 새 변경 작�
 | 의존 이미지 | 고정된 다이제스트로 배포 레지스트리에 가져옴 |
 | Console | Console 추가 기능을 선택한 경우에만 checkout에서 빌드하고 게시 |
 | Terraform | `PATH`의 `terraform`이 커밋된 바이너리 다이제스트와 일치할 때만 사용하고, 그렇지 않으면 고정된 `linux_amd64` 릴리스를 한 번 내려받아 `infra/genesis-runner-image/toolchain.json`의 아카이브 다이제스트와 바이너리 다이제스트가 모두 일치할 때만 보관 |
-| 런타임 지원 환경 | 커밋된 `uv.lock` 의존성 집합과 스냅샷의 워크스페이스 wheel을 워크스테이션에서 다이제스트로 결속된 아카이브 하나로 준비하고, managed host에서 해시로만 설치 |
+| 런타임 지원 환경 | 커밋된 `Cargo.lock` 의존성 집합과 스냅샷의 워크스페이스 wheel을 워크스테이션에서 다이제스트로 결속된 아카이브 하나로 준비하고, managed host에서 해시로만 설치 |
 | Kubernetes 클라이언트 도구 | 키트에 고정된 `kubectl`과 `kubelogin` 릴리스를 managed host에서 내려받아 커밋된 다이제스트가 일치할 때만 보관 |
 | Terraform 공급자 | 커밋된 lock 파일 기준으로 공개 Terraform 레지스트리에서 해석 |
 | 데이터베이스 | 기본값인 `postgres-flex`, 또는 `--database postgres-aks`와 사용자 노드 4개 이상을 지정하면 checkout의 데이터베이스 루트와 가져온 pgvector 이미지로 만드는 클러스터 내부 PostgreSQL 단계. 이어서 checkout의 마이그레이션과 권위 있는 카탈로그를 적용한 뒤 Trial 초기화 |

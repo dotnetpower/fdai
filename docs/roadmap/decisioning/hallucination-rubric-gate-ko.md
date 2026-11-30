@@ -1,8 +1,8 @@
 ---
 title: Hallucination Rubric Gate
 translation_of: hallucination-rubric-gate.md
-translation_source_sha: 127e9db6b4a3e9d6709ac756c05482a80df369d6
-translation_revised: 2026-09-29
+translation_source_sha: 035e7348c00adeb62e5e217f6fa72f15d87c0f85
+translation_revised: 2026-11-30
 ---
 # Hallucination 평가 기준 게이트 (환각 루브릭 게이트)
 
@@ -179,7 +179,7 @@ T2 candidate (+ reasoning_trace)
 
 ## DI 경계
 
-전부 `services/core-control-plane/src/fdai/core/quality_gate/` (코어는 LLM-SDK-free 유지); 구체 어댑터는
+전부 `crates/core/fdai-domain-core/src/quality_gate/` (코어는 LLM-SDK-free 유지); 구체 어댑터는
 `delivery/` 에.
 
 | 경계 | 위치 | 역할 |
@@ -254,7 +254,7 @@ HIL로 보낼 수 있지만, ungrounded 액션을 안전하게 만들 수는 없
    프롬프트는 `t2-rubric` 카탈로그 시드에서 오며, 이는 `rubric` 역할 레이어로 배포된다 -
    작성기의 BASE/묶음 조립 경로가 다루지 않는 레이어다(`get_base` 는 `PromptLayer.BASE`
    만 필터). 그래서 포크가 비평자/Judge 배선이 `t2-critic` / `t2-judge` 를 로드하듯 id/계층으로
-   직접 로드한다. CI 게이트(`services/core-control-plane/tests/rule_catalog/test_prompt_registry_consistency.py`)가 모든
+   직접 로드한다. CI 게이트(`services_rs/core-control-plane/tests/rule_catalog/test_prompt_registry_consistency.py`)가 모든
    프롬프트 `applies_to` 기능이 `llm-registry.yaml` 에 존재함을 단언하므로, 오타난
    `t2.rubric.judge` 가 프롬프트를 조용히 고아시킬 수 없다.
 2. `QualityCandidate.reasoning_trace` 를 계속 채웁니다. 배포된 로컬/Azure 제안자 는

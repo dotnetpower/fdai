@@ -65,7 +65,7 @@ rules are sourced.
 ## Readiness Report
 
 Findings are assembled into one `DeploymentReadinessReport`
-([core/deploy_preflight/report.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/report.py)).
+([core/deploy_preflight/report.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs)).
 Each finding carries three required parts:
 
 - **evidence** - a CSP-neutral citation of the rule that produced it
@@ -167,16 +167,16 @@ judgment; otherwise it emits guidance and routes to review.
 
 | Piece | Location | Role |
 |-------|----------|------|
-| Probe seam | [shared/providers/feasibility_probe.py](../../../services/core-control-plane/src/fdai/shared/providers/feasibility_probe.py) | `FeasibilityProbe` Protocol + finding / target dataclasses |
-| Generic probes | [shared/providers/local/feasibility.py](../../../services/core-control-plane/src/fdai/shared/providers/local/feasibility.py) | deterministic, config-driven upstream defaults (no network) |
-| Orchestrator | [core/deploy_preflight/analyzer.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/analyzer.py) | fan out over probes, assemble the report (fail-closed) |
-| Report | [core/deploy_preflight/report.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/report.py) | the assembled artifact + verdict + `blocks_deploy` |
-| Pre-publication gate | [core/deploy_preflight/pre_publication_gate.py](../../../services/core-control-plane/src/fdai/core/deploy_preflight/pre_publication_gate.py) | re-verify before proposal submission; withhold and route to human review |
-| PR delivery wrapper | [delivery/deploy_preflight/pr_publication.py](../../../services/core-control-plane/src/fdai/delivery/deploy_preflight/pr_publication.py) | require an exact-patch refresh before the injected PR publisher |
-| GitHub Checks adapter | [delivery/github/preflight_checks.py](../../../services/core-control-plane/src/fdai/delivery/github/preflight_checks.py) | post a bounded status to an existing PR head, without approval authority |
+| Probe seam | [shared/providers/feasibility_probe.py](../../../crates/ports/fdai-ports/src/migrated/providers/feasibility_probe.rs) | `FeasibilityProbe` Protocol + finding / target dataclasses |
+| Generic probes | [shared/providers/local/feasibility.py](../../../crates/ports/fdai-ports/src/migrated/providers/local/feasibility.rs) | deterministic, config-driven upstream defaults (no network) |
+| Orchestrator | [core/deploy_preflight/analyzer.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/analyzer.rs) | fan out over probes, assemble the report (fail-closed) |
+| Report | [core/deploy_preflight/report.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs) | the assembled artifact + verdict + `blocks_deploy` |
+| Pre-publication gate | [core/deploy_preflight/pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | re-verify before proposal submission; withhold and route to human review |
+| PR delivery wrapper | [delivery/deploy_preflight/pr_publication.py](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/deploy_preflight/pr_publication.rs) | require an exact-patch refresh before the injected PR publisher |
+| GitHub Checks adapter | [delivery/github/preflight_checks.py](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/github/preflight_checks.rs) | post a bounded status to an existing PR head, without approval authority |
 
 `core/` sees only the `FeasibilityProbe` Protocol; the probes are injected at the
-[composition root](../../../services/core-control-plane/src/fdai/composition/__init__.py) via the
+[composition root](../../../services_rs/core-control-plane/src/) via the
 `Container.feasibility_probes` seam. The upstream default binds no probes (the
 denylists are customer config); a fork or a live Azure adapter registers its own
 without editing `core/`.

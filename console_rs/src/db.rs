@@ -338,6 +338,29 @@ impl DbHandle {
         }))
     }
 
+    /// Executes a strictly bounded loopback-only DML query scoped exclusively to
+    /// `code_security_*` tables (never allows `DROP`/`TRUNCATE`/`ALTER` or remote DBs).
+    pub async fn execute_code_security_dml(&self, sql: &str) -> Result<PgQueryResult, String> {
+        validate_code_security_dml_sql(sql)?;
+        if !(self.allow_mutations || self.allow_settings_writes) {
+            return Err(String::from("db_writes_disabled"));
+        }
+        let Some(cfg) = self.cfg.as_ref() else {
+            return Err(String::from("db_unconfigured"));
+        };
+        if !is_loopback_host(&cfg.host) {
+            return Err(String::from("non_loopback_write_forbidden"));
+        }
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| String::from("db_semaphore_closed"))?;
+        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))?
+    }
+
     #[must_use]
     pub fn not_measured(&self, domain: &str, endpoint: &str, reason: &str) -> Value {
         json!({
@@ -388,6 +411,100 @@ pub fn quote_like_contains(raw: &str) -> String {
     }
     escaped.push('%');
     pg_quote_literal(&escaped)
+}
+
+/// Validates that EVERY statement in a DML batch only targets `code_security_*` tables
+/// (INSERT INTO / UPDATE / DELETE FROM) or `BEGIN`/`COMMIT`, with zero SQL comments,
+/// dollar-quoted strings, or DDL keywords outside single-quoted string literals.
+pub fn validate_code_security_dml_sql(sql: &str) -> Result<(), String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err(String::from("empty_dml_sql"));
+    }
+    // Separate unquoted SQL syntax from single-quoted string literals so DDL/comment guards
+    // strictly block SQL injection while allowing normal prose inside quoted JSON values.
+    let mut stmts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut unquoted = String::new();
+    let bytes = trimmed.as_bytes();
+    let mut in_quote = false;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quote {
+            cur.push(b as char);
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    cur.push('\'');
+                    i += 2;
+                    continue;
+                }
+                in_quote = false;
+            }
+        } else if b == b'\'' {
+            in_quote = true;
+            cur.push('\'');
+            unquoted.push(' ');
+        } else if b == b';' {
+            let s = cur.trim().to_string();
+            if !s.is_empty() {
+                stmts.push(s);
+            }
+            cur.clear();
+            unquoted.push(';');
+        } else {
+            let ch = b as char;
+            cur.push(ch);
+            unquoted.push(ch);
+        }
+        i += 1;
+    }
+    if in_quote {
+        return Err(String::from("unterminated_dml_literal"));
+    }
+    if unquoted.contains("--")
+        || unquoted.contains("/*")
+        || unquoted.contains("*/")
+        || unquoted.contains("$$")
+    {
+        return Err(String::from("forbidden_sql_comment_or_dollar_quote"));
+    }
+    let up_unquoted = unquoted.to_ascii_uppercase();
+    for forbidden in ["DROP ", "TRUNCATE ", "ALTER ", "GRANT ", "REVOKE ", "CREATE ", "COPY "] {
+        if up_unquoted.contains(forbidden) {
+            return Err(format!("forbidden_ddl_keyword:{forbidden}"));
+        }
+    }
+    let tail = cur.trim().to_string();
+    if !tail.is_empty() {
+        stmts.push(tail);
+    }
+    if stmts.is_empty() {
+        return Err(String::from("empty_dml_sql"));
+    }
+    let mut has_dml = false;
+    for stmt in stmts {
+        let collapsed: String = stmt
+            .split_whitespace()
+            .take(3)
+            .collect::<Vec<&str>>()
+            .join(" ")
+            .to_ascii_uppercase();
+        if collapsed == "BEGIN" || collapsed == "COMMIT" {
+            continue;
+        }
+        let ok = collapsed.starts_with("INSERT INTO CODE_SECURITY_")
+            || collapsed.starts_with("UPDATE CODE_SECURITY_")
+            || collapsed.starts_with("DELETE FROM CODE_SECURITY_");
+        if !ok {
+            return Err(String::from("dml_must_target_code_security_tables"));
+        }
+        has_dml = true;
+    }
+    if !has_dml {
+        return Err(String::from("dml_must_target_code_security_tables"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

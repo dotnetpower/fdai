@@ -1,28 +1,29 @@
 ---
 title: 콘솔 Operator API 프로덕션 배포
 translation_of: operator-api-prod.md
-translation_source_sha: dc6a591f62af55d2f9e54cba98f619a26ee75973
-translation_revised: 2026-10-04
+translation_source_sha: 4f19bb464795762d8b0b002ec6f626fbac79f8de
+translation_revised: 2026-11-30
 ---
 # 콘솔 Operator API 프로덕션 배포
 
-업스트림 저장소는 콘솔 Operator API를 독립
-[`fdai-operator-service`](../../../services/operator-service/) 배포판으로 제공합니다. 로컬과
-배포 프로파일은 같은 공개 ASGI 팩토리 `fdai_operator_service.main:create_app`을 사용하며,
-명시적 환경값으로 실행 위치, Entra 검증기, PostgreSQL 저장소 및 Kafka 전송 계층을 선택합니다.
-이 문서는 배포된 프로덕션 조립을 다룹니다.
+업스트림 저장소는 콘솔 Operator API를 독립 Pure-Rust
+[`fdai-operator-service`](../../../services_rs/operator-service/) 크레이트 및 Axum 바이너리로
+제공합니다. 로컬과 배포 프로파일은 `crates/adapters/fdai-http-runtime` 위의 동일한 진입점
+(`services_rs/operator-service/src/main.rs`)을 실행하며, 명시적 환경값으로 실행 위치,
+Entra JWT 검증기, PostgreSQL 저장소 및 Kafka 전송 계층을 선택합니다. 이 문서는 배포된
+프로덕션 조립을 다룹니다.
 
 > **범위**: Tier B 참조 문서다. 전체 dev/prod 패리티 계약은
 > [dev-and-deploy-parity.md](dev-and-deploy-parity.md)에, 배포 토폴로지는
 > [deployment.md](deployment.md)에 있다.
 ## 한눈에 보는 설계
 
-- **서비스 소유 팩토리.** 배포된 프로세스는
-  [`fdai_operator_service.main:create_app`](../../../services/operator-service/src/fdai_operator_service/main.py)을
-  호출하며 컨트롤 플레인 구현을 가져오지 않고 서비스 소유 런타임을 구성합니다.
+- **서비스 소유 Axum 진입점.** 배포된 프로세스는
+  [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs)를
+  실행하며 Core 컨트롤 플레인 서비스 바이너리를 가져오지 않고 서비스 소유 Axum 라우터를 구성합니다.
   클라우드 리소스 변경은 API 외부에 유지됩니다. 명시적 선택 게시 경로는 제안, 승인 또는 접근 요청을 기록하지만
   실행기 ID를 보유하지 않습니다. 또한
-  staging/prod 트립와이어(CORS `*` 거부, dev-mode 거부)가 그대로 적용된다.
+  staging/prod 트립와이어(CORS `*` 거부, dev-mode 거부)가 그대로 적용됩니다.
 - **환경변수 전용 조립.** 팩토리가 필요로 하는 값은 환경변수로 도착합니다. 데이터베이스 DSN과
   웹훅 시크릿은 Key Vault 참조를 사용하고 테넌트/대상/그룹/토픽 같은 non-secret
   값은 IaC가 plain env로 주입합니다. 설정 파일이나 고객 식별자는 이미지에 박히지 않습니다.
@@ -61,9 +62,9 @@ translation_revised: 2026-10-04
 
 | 변수 | 용도 |
 |------|------|
-| `FDAI_DATABASE_URL` | 배포된 프로덕션 psycopg 3 DSN입니다. 허용 스킴은 `postgresql://`, `postgres://` 및 `postgresql+psycopg://`입니다. 생략하면 데이터베이스 기반 변환 결과를 명시적으로 사용할 수 없습니다. |
+| `FDAI_DATABASE_URL` | [`fdai-adapter-postgres`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs)가 소비하는 배포 프로덕션 PostgreSQL DSN입니다. 허용 스킴은 `postgresql://` 및 `postgres://`입니다. 생략하면 데이터베이스 기반 변환 결과를 명시적으로 사용할 수 없습니다. |
 | `FDAI_DATABASE_ROLE` | `FDAI_DATABASE_URL`을 설정할 때 반드시 `fdai_operator`여야 합니다. |
-| `FDAI_ENTRA_TENANT_ID` | [`EntraJwtVerifier.from_env`](../../../services/operator-service/src/fdai_operator_service/)가 소비. |
+| `FDAI_ENTRA_TENANT_ID` | [`fdai-http-runtime/src/auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) 및 [`services_rs/operator-service`](../../../services_rs/operator-service/src/)가 소비합니다. |
 | `FDAI_API_AUDIENCE` | `fdai-api` 애플리케이션(클라이언트) ID이며, v2 액세스 토큰의 `aud` 값입니다. `api://<guid>` App ID URI가 아닙니다. |
 | `FDAI_RBAC_READERS_GROUP_ID` | 읽기 담당 역할에 매핑되는 Entra 그룹 `objectId`. |
 | `FDAI_RBAC_CONTRIBUTORS_GROUP_ID` | 기여자 매핑. |
@@ -117,36 +118,32 @@ Entra 디렉터리 어댑터는 Operator API managed 신원을 통해
 ## 실행
 
 ```bash
-uvicorn fdai_operator_service.main:create_app \
-    --factory --host 0.0.0.0 --port 8000
+cargo run --locked -p fdai-operator-service
+# 또는 Distroless 프로덕션 컨테이너 이미지(deploy_rs/Dockerfile.distroless)에서 실행:
+# /usr/local/bin/fdai-operator-service
 ```
 
-`app` 팩토리는 워커당 한 번 호출된다. 위 모든 env가 프로세스 스코프에 있어야
-한다. Container Apps 리비전에서 env는 Key Vault 시크릿을 직접 참조하는
-`containerapp.secrets` 항목에서 프로젝션된다
+위 모든 환경변수가 프로세스 스코프에 있어야 합니다. Container Apps 또는 AKS 리비전
+([`deploy_rs/k8s-operator-deployment.yaml`](../../../deploy_rs/k8s-operator-deployment.yaml))에서
+환경변수는 Key Vault 시크릿을 직접 참조하는 `containerapp.secrets` 또는 Key Vault CSI 항목에서
+주입됩니다
 ([app-shape.instructions.md § Azure 대응](../../../.github/instructions/app-shape.instructions.md#azure-mapping-draft---reconfirm-preview-services-at-adoption-time)).
 
 ## 어디에 뭐가 있나
 
-- [`main.py`](../../../services/operator-service/src/fdai_operator_service/main.py) - 공개 ASGI 팩토리 내보내기 및 서비스 진입점.
-- [`production.py`](../../../services/operator-service/src/fdai_operator_service/production.py) - 검증된 uvicorn 수명 주기.
-- [`environment.py`](../../../services/operator-service/src/fdai_operator_service/environment.py) - 변경할 수 없는 환경 검증.
-- [`composition.py`](../../../services/operator-service/src/fdai_operator_service/composition.py) - Entra, PostgreSQL, 경로 기능군, 의미 버스, 중계, 준비 상태 및 수명 주기 조립.
-- [`postgres.py`](../../../services/operator-service/src/fdai_operator_service/postgres.py) 및 [`postgres_family_store.py`](../../../services/operator-service/src/fdai_operator_service/postgres_family_store.py) - 권위 있는 읽기 및 기능군 저장소.
-- [`adapters/live_stage_kafka.py`](../../../services/operator-service/src/fdai_operator_service/adapters/live_stage_kafka.py)
-  - Kafka 소비자 수명 주기와 처리 후 커밋 동작을 소유합니다.
-- [`streaming/live_stream.py`](../../../services/operator-service/src/fdai_operator_service/) 및
-  [`streaming/stage_frames.py`](../../../services/operator-service/src/fdai_operator_service/) 및
-  [`streaming/agent_frames.py`](../../../services/operator-service/src/fdai_operator_service/)
-  - 범위가 제한된 SSE 전달을 제공하고 신뢰할 수 없는 단계/런타임 레코드를 검증하며
-  브라우저가 기대하는 `event: stage`와 에이전트 `event: message` 계약을 유지합니다.
+- [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs) - Axum 바이너리 진입점 및 라이브 서버 연결.
+- [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - 서비스 라우터 조립, 이관 핸들러 바인딩, 상태/메트릭 표면.
+- [`services_rs/operator-service/src/subscription_shield_projection.rs`](../../../services_rs/operator-service/src/subscription_shield_projection.rs) - 읽기 전용 구독 보안 투영.
+- [`crates/adapters/fdai-http-runtime/src/axum_server.rs`](../../../crates/adapters/fdai-http-runtime/src/axum_server.rs) 및 [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - 검증된 Axum 서버 수명 주기, CORS 정책, Entra JWT 인증 및 SSE 스트리밍.
+- [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - TLS(`tokio-rustls`) 및 타임아웃이 적용된 실제 비동기 PostgreSQL 드라이버.
+- [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - 실시간 단계/에이전트 중계를 위한 실제 비동기 Kafka 와이어 프로토콜 전송 계층.
+- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - 이관된 운영자 경로 기능군, 스트리밍 프레임 및 투영 핸들러.
 
 ## 테스트
 
-- `services/operator-service/tests/test_operator_service_composition.py` - 환경 및 조립 가드.
-- `services/operator-service/tests/test_operator_service_postgres.py` - DSN, 쿼리, 시간 제한 및 행 매핑 계약.
-- `services/operator-service/tests/test_live_stream.py` - 단계 중계, 잘못된 프레임 거부 및 수명 주기 동작.
-- `services/operator-service/tests/test_semantic_kafka_adapter.py` 및 `test_semantic_turn_bridge.py` - 의미 전송, 재생, 임대 및 수명 주기 동작.
+- `cargo test -p fdai-operator-service` - Operator Service 조립, 라우트 핸들러, SSE 가드 및 투영 테스트.
+- `cargo test -p fdai-http-runtime` - Axum 수명 주기, 인증, CORS 및 라이브 인프라 가드 테스트.
+- `cargo test -p fdai-adapter-postgres -p fdai-adapter-kafka` - PostgreSQL 및 Kafka 어댑터 계약 테스트.
 
 ## 관련 문서
 

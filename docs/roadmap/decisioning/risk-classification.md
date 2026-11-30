@@ -301,7 +301,7 @@ Updating the risk table follows the standard governance PR flow:
 ### What the commit gate proves
 
 The approval quorum lives in branch protection and cannot be read from a local checkout, so
-[`check-risk-table-change.py`](../../../scripts/quality/architecture/check-risk-table-change.py)
+[`check-risk-table-change.py`](../../../_archive/python/scripts/quality/architecture/check-risk-table-change.py)
 enforces only the half that the diff decides. On every commit that touches the table it requires:
 
 - A strictly increasing `MAJOR.MINOR.PATCH` version, so no change reaches the audit payload

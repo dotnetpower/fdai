@@ -55,8 +55,8 @@ jobs:
     name: Pure-Rust workspace check, xtask, SQL migrations & tests
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 30
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +86,8 @@ jobs:
           cargo --version
 
       - name: Run Pure-Rust xtask zero-python, hygiene & SQL migration gates
+        env:
+          CARGO_INCREMENTAL: "0"
         run: |
           set -euo pipefail
           cargo run --locked -p fdai-xtask -- verify
@@ -93,10 +95,19 @@ jobs:
           cargo run --locked -p fdai-xtask -- check-hygiene
 
       - name: Run Pure-Rust workspace check & tests
+        env:
+          CARGO_INCREMENTAL: "0"
         run: |
           set -euo pipefail
-          cargo check --workspace --locked
-          cargo test --workspace --locked
+          # Pre-compile the two largest workspace crates serially so their LLVM codegen
+          # memory peaks never overlap on constrained CI runners, then run full workspace gates.
+          cargo check --locked -p fdai-core-control-plane -j 2
+          cargo check --locked -p fdai-console-v4 -j 2
+          cargo check --workspace --locked -j 2
+          cargo test --locked -p fdai-domain-core -j 1
+          cargo test --locked -p fdai-core-control-plane -j 1
+          cargo test --locked -p fdai-console-v4 -j 1
+          cargo test --workspace --locked -j 2
           cargo run --locked -p fdai-console-v4 -- --check
           cargo run --locked -p fdai-deployment-cli -- --check
           cargo run --locked -p fdai-deployment-cli -- verify-assets

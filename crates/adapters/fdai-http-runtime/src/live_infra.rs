@@ -992,9 +992,15 @@ impl LiveInfraHandle {
             let bounded: String = rt.chars().take(MAX_ONTOLOGY_FILTER_LEN).collect();
             let eq = pg_quote_literal(&bounded);
             let pat = quote_like_contains(&bounded);
-            conds.push(format!(
-                "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
-            ));
+            if bounded.eq_ignore_ascii_case("gpu") {
+                conds.push(format!(
+                    "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\' OR (object_type = 'Resource' AND properties::text ~* 'Standard_N[CDVG]'))"
+                ));
+            } else {
+                conds.push(format!(
+                    "(object_type = {eq} OR COALESCE(properties->>'type','') = {eq} OR COALESCE(properties->>'type','') ILIKE {pat} ESCAPE '\\')"
+                ));
+            }
         }
         if let Some(sub) = subscription.map(str::trim).filter(|s| !s.is_empty()) {
             let pat = quote_like_contains(sub);

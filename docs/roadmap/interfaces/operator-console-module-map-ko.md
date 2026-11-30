@@ -1,8 +1,8 @@
 ---
 title: Operator Console Module Map and Boundaries
 translation_of: operator-console-module-map.md
-translation_source_sha: d197c8c3b27feb923454bfabb8030d760a1e2881
-translation_revised: 2026-11-04
+translation_source_sha: f1d30deaba10d5eadbf382c7195b833cb30f05bf
+translation_revised: 2026-11-30
 ---
 # Operator Console 모듈 지도 and Boundaries
 
@@ -513,7 +513,7 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
 
 ## Core 및 전달 지도
 
-- [`services/core-control-plane/src/fdai/core/conversation/`](../../../services/core-control-plane/src/fdai/core/conversation)
+- [`services/core-control-plane/src/fdai/core/conversation/`](../../../crates/core/fdai-domain-core/src/migrated/conversation/)
   - `coordinator.py`는 계층 2 `ConversationCoordinator` orchestration을 소유합니다.
   - `tool_arguments.py`는 pure canonical-verb 인자 파싱을 소유하며 도구 권한을 부여하지 않습니다.
   - `read_plan.py`는 bounded-plan 검증, serial 읽기 실행, 결과 집계 및
@@ -529,10 +529,10 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
 - [`cli/`](../../../cli): 표현 및 인증 계약은 [CLI 가이드](../../../cli/README.md)를 참조합니다. `src/operator-api-session.ts`는 루프백 부트스트랩과 메모리 전용 불투명 bearer를 소유하며 Azure 신원을 해석하거나 호출자 토큰을 받지 않습니다.
   - `src/repl.ts`는 IME-safe `POST /chat`을, `src/cockpit.ts`는 같은 조정기로 보내는 자체 설명형 실시간 SSE 화면 스냅샷을 담당합니다. `src/cockpit-state.ts`는 구조화된 `StageFrame` 티어와 감사 결과를 표시용으로만 집계하며 운영자 질문을 읽거나 의도를 선택하거나 권한을 부여하지 않습니다. 정확한 의미 검사 기준선 항목은 검토된 기계 레코드 표시 책임으로 한정하며, 검토되지 않은 자연어 판단 경로는 계속 차단합니다.
   - `src/terminal-capabilities.ts`는 TTY 크기, 색상, 모션 감소를 검사하며 비대화형, dumb 또는 크기가 부족한 터미널에는 결정론적 일반 텍스트를 제공합니다.
-- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../services/core-control-plane/src/fdai/core/conversation/channel_gateway.py)는
+- [`services/core-control-plane/src/fdai/core/conversation/channel_gateway.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs)는
   발신자를 인증하고 메시지 멱등성 키를 점유하며 조정기를 호출합니다. 영속 전달이
   구성되면 프로바이더 전송 전에 완전한 응답을 저장합니다.
-- [`services/operator-service/src/fdai_operator_service//`](../../../services/operator-service/src/fdai_operator_service/)
+- [`services/operator-service/src/fdai_operator_service//`](../../../services_rs/operator-service/src/)
   - `teams.py`는 bearer-token 검증 이후 Bot Framework 활동을 normalize하고 injected 회신
     발행기를 사용합니다. Payload-supplied 회신 URL을 신뢰하지 않습니다.
   - `slack.py`는 timestamped 서명을 검증하고 재생 또는 bot-authored 이벤트를 차단하며 메시지를
@@ -540,7 +540,7 @@ Process 전환, 승인 및 재시도 변환 모듈은 정확한 Process 리비�
   - Slack, Teams 및 web 첨부 계약은
     [대화 첨부](conversation-attachments-ko.md)를 통해 수렴합니다. Dedicated WebSocket
     어댑터는 선택적입니다.
-- [`current_time.py`](../../../services/operator-service/src/fdai_operator_service/)는 injected
+- [`current_time.py`](../../../services_rs/operator-service/src/)는 injected
   aware 시계와 principal IANA 표준 시간대에서 current-time 질문을 해석합니다.
 
 ## Operator API 경로 소유권
@@ -633,7 +633,7 @@ typed-pipeline 결정을 변경하지 않습니다.
 제출, 재시도, 취소, 정리, execute 또는 승인 컨트롤이 없습니다. 자격 증명 및 Thor 신원을
 제외하고 명령을 SPA 밖에 유지합니다.
 
-[`tools/chat.py`](../../../tools/chat.py)는 코어 조정기용 headless JSONL 개발 실행 장치이며 별도
+[`tools/chat.py`](../../../_archive/python/tools/chat.py)는 코어 조정기용 headless JSONL 개발 실행 장치이며 별도
 정책 구현이 아닙니다.
 
 ## 설정, 컴포넌트 및 계정 신원 표현 경계

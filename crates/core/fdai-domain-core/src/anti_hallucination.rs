@@ -227,6 +227,67 @@ pub fn evaluate_subtractive_rubric(
     }
 }
 
+/// Strictly subtractive rubric evaluation folded with a Higher-Order Thought (HOT) S1-H2 binding.
+///
+/// Enforces:
+/// - `folded_confidence = min(rubric.folded_confidence, hot_binding.calibrated_confidence)`
+/// - Any HOT `misrepresentation_blocked` forces `"abstain"` regardless of base rubric score
+/// - Never upgrades a failing/disagreeing rubric decision and always keeps `execution_authority = false`.
+#[must_use]
+pub fn evaluate_subtractive_rubric_with_hot(
+    aggregate_confidence: f64,
+    criterion_scores: &BTreeMap<String, f64>,
+    thresholds: &BTreeMap<String, f64>,
+    existing_reasons: &[String],
+    proposer_publisher: &str,
+    judge_publisher: &str,
+    hot_binding: &crate::higher_order_monitor::HotBindingContract,
+) -> SubtractiveRubricResult {
+    let mut base = evaluate_subtractive_rubric(
+        aggregate_confidence,
+        criterion_scores,
+        thresholds,
+        existing_reasons,
+        proposer_publisher,
+        judge_publisher,
+    );
+    if let Err(err) = hot_binding.validate_invariants() {
+        base.reasons.push(format!("hot_binding_invalid:{err}"));
+        base.folded_confidence = 0.0;
+        base.decision = "abstain";
+        base.execution_authority = false;
+        return base;
+    }
+    let hot_conf = if hot_binding.calibrated_confidence.is_finite() {
+        hot_binding.calibrated_confidence.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    base.folded_confidence = base.folded_confidence.min(hot_conf);
+    for reason in &hot_binding.reasons {
+        if !base.reasons.contains(reason) {
+            base.reasons.push(reason.clone());
+        }
+    }
+    if hot_binding.misrepresentation_blocked {
+        if !base
+            .reasons
+            .iter()
+            .any(|r| r == "hot_misrepresentation_blocked")
+        {
+            base.reasons
+                .push(String::from("hot_misrepresentation_blocked"));
+        }
+        base.decision = "abstain";
+    } else if !hot_binding.awareness_ignited && base.decision == "pass" {
+        base.reasons
+            .push(String::from("hot_awareness_not_ignited_subtractive_abstain"));
+        base.decision = "abstain";
+    }
+    base.execution_authority = false;
+    base
+}
+
 /// Distinguish genuinely empty verified results from incomplete, stale, truncated, or conflicting reads.
 pub fn resolve_epistemic_empty(
     row_count: i64,
@@ -487,6 +548,33 @@ mod tests {
         let fail = evaluate_subtractive_rubric(0.95, &scores, &thresholds, &[], "openai", "anthropic");
         assert_eq!(fail.decision, "fail");
         assert!((fail.folded_confidence - 0.40).abs() < 1e-9);
+    }
+
+    #[test]
+    fn subtractive_rubric_with_hot_abstain_and_monotone_clamp() {
+        use crate::higher_order_monitor::{bind_higher_order_thought, evaluate_pre_reasoning_meta};
+
+        let mut scores = BTreeMap::new();
+        scores.insert(String::from("faithfulness"), 0.95);
+        scores.insert(String::from("completeness"), 0.90);
+        let mut thresholds = BTreeMap::new();
+        thresholds.insert(String::from("faithfulness"), 0.80);
+        thresholds.insert(String::from("completeness"), 0.80);
+
+        let pre = evaluate_pre_reasoning_meta("s1-rubric", 2, 4, 1, 4, 0.15, 1);
+        let blocked = bind_higher_order_thought(&pre, 0.92, 0.20, 0.42, 0.15, 1);
+        let res = evaluate_subtractive_rubric_with_hot(
+            0.90,
+            &scores,
+            &thresholds,
+            &[],
+            "openai",
+            "anthropic",
+            &blocked,
+        );
+        assert_eq!(res.decision, "abstain");
+        assert!(res.folded_confidence <= 0.35);
+        assert!(!res.execution_authority);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 ---
 title: 정책 추상화와 통제 목표
 translation_of: policy-abstraction-and-control-objectives.md
-translation_source_sha: f4617d7b4728c584a940518b549827fa7f44bd47
-translation_revised: 2026-09-29
+translation_source_sha: 1cfca39a9f6180ff579783e4c428cd8c6e278818
+translation_revised: 2026-11-30
 ---
 # 정책 추상화와 통제 목표
 
@@ -287,9 +287,9 @@ P0와 P1은 병렬 저장소를 만들지 않고 기존 카탈로그와 온톨�
 P2와 P3은 두 번째 검색 서비스를 추가하지 않고 기존 의미 세대 및 타입이 지정된 함수 경로를
 확장하는 것이 좋습니다. P4는 검토된 아티팩트만 승격하며 임베딩에서 직접 승격하지 않습니다.
 집중 테스트는 기존 Core 테스트 소유권 아래에 두는 것이 좋습니다. 스키마 및 이행 테스트는
-`services/core-control-plane/tests/rule_catalog/`, 변환 결과 테스트는
-`services/core-control-plane/tests/core/ontology_platform/`, 세대 어댑터 테스트는
-`services/core-control-plane/tests/delivery/catalog_search/`에 둡니다. 각 단계의 상태가 바뀔 때
+`services_rs/core-control-plane/tests/rule_catalog/`, 변환 결과 테스트는
+`services_rs/core-control-plane/tests/core/ontology_platform/`, 세대 어댑터 테스트는
+`services_rs/core-control-plane/tests/delivery/catalog_search/`에 둡니다. 각 단계의 상태가 바뀔 때
 정확한 집중 명령과 결과를 이 ledger에 기록합니다.
 
 ## 이행과 호환성

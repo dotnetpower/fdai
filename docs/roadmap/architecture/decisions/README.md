@@ -19,6 +19,7 @@ decision, alternatives, consequences, status, and replacement history reviewable
 | [ADR-0002](0002-independent-runtime-axes.md) | Accepted | Independent runtime, identity, autonomy, and fork axes | local shadow-only and production-fork coupling |
 | [ADR-0003](0003-hub-managed-lifecycle-and-operator-governance.md) | Accepted | Hub-managed lifecycle as the third installation path, and single-operator governance | the two-path installation rule and the two-person-only standing authorization |
 | [ADR-0004](0004-local-isolated-executor-principal.md) | Proposed | Local isolated executor principal for the full-authority development profile | the deployed-only executor identity for the development profile |
+| [ADR-0005](0005-pure-rust-runtime-cutover.md) | Accepted | Pure-Rust runtime cutover and 28-crate hexagonal Cargo workspace | Python 3.12 runtime selection in `tech-stack.md` (`OD-1`) and legacy Python multi-service layout |
 
 ## Status vocabulary
 
@@ -63,4 +64,5 @@ new ADR that explicitly supersedes the affected section.
 | Runtime and customization axes | [ADR-0002](0002-independent-runtime-axes.md) |
 | Hub-managed lifecycle and operator governance | [ADR-0003](0003-hub-managed-lifecycle-and-operator-governance.md) |
 | Local isolated executor principal | [ADR-0004](0004-local-isolated-executor-principal.md) |
+| Pure-Rust runtime cutover | [ADR-0005](0005-pure-rust-runtime-cutover.md) |
 | Technology selection detail | [Technology Stack](../tech-stack.md) |

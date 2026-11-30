@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 04d996ab285d2dba1bf30e3ccca1e02b3a1bf3b7
-translation_revised: 2026-10-21
+translation_source_sha: 36744118e953b208f7b49c335dedaeebb84c574e
+translation_revised: 2026-11-30
 ---
 # Hub 관리형 사용권 연속성
 
@@ -35,9 +35,9 @@ Release, Plan, 채널 구독, 구성 리비전, Hub 서명 또는 등록은 사�
 기존 두 설치 경로에 Hub, 새 서명 키 입력, 게시된 Release 또는 CI 결과를 필수 조건으로
 추가하지 않습니다.
 
-[런타임 사용권](../../../services/core-control-plane/src/fdai/runtime/licensing.py)이 설치 조립
+[런타임 사용권](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/licensing.rs)이 설치 조립
 경계를 계속 담당합니다.
-[영속 Trial 저장소](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py)는
+[영속 Trial 저장소](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_licensing_trial.rs)는
 먼저 확정된 활성화 기록을 보존합니다. 행이 없으면 활성화되지 않은 것이지, 읽을 때 활성화해도
 된다는 뜻이 아닙니다. 기존 소스 복구도 원래 설치 기준 시점을 보존합니다.
 

@@ -359,7 +359,7 @@ changing fields, bounds, locale, evidence authority, or the fixed no-execution c
 
 The Workflow Builder includes a multi-file Python task workbench backed by the
 six mutation routes and the read-only `GET /python-tasks/capabilities` route in
-the Operator [workflow route family](../../../services/operator-service/src/fdai_operator_service/families/workflow/manifest.py).
+the Operator [workflow route family](../../../services_rs/operator-service/src/migrated/families/workflow/manifest.rs).
 Operators can edit source files, choose an entrypoint, declare modules and host
 capabilities, validate, stage an immutable artifact, and render a shadow plan
 for an inventory Resource.
@@ -370,7 +370,7 @@ whose adapter, submitter, or schedule store isn't wired, so an unavailable path
 never appears as an executable control that fails with a generic `404`.
 
 The Operator composition owns this response in
-[`python_task_capability.py`](../../../services/operator-service/src/fdai_operator_service/python_task_capability.py).
+[`python_task_capability.py`](../../../services_rs/operator-service/src/migrated/python_task_capability.rs).
 The workbench is available only when a static validator and a VM task runner are
 bound. Otherwise the route returns HTTP `200` with `available: false`, every
 operation disabled, and `unavailable_reasons` naming each missing owner

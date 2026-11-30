@@ -197,7 +197,7 @@ than extending the ontology automatically.
 
 ### Source-only release refresh
 
-Use the [release-derived pin generator](../../../scripts/catalog/refresh-release-derived-pins.py)
+Use the [release-derived pin generator](../../../_archive/python/scripts/catalog/refresh-release-derived-pins.py)
 when a reviewed ontology change invalidates source pins. It checks by default; `--write` requires
 real in-memory lexical retrieval of the seven existing held-out cases through the canonical
 `evaluate_semantic_surface`, followed by current-policy `ELIGIBLE_FOR_REVIEW`. Recompute metrics

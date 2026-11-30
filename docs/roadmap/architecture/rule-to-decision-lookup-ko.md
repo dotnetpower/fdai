@@ -1,8 +1,8 @@
 ---
 title: Rule-to-Decision 조회
 translation_of: rule-to-decision-lookup.md
-translation_source_sha: bac7bb2d890925051679338f7c20be1895dcb5ef
-translation_revised: 2026-09-18
+translation_source_sha: e2c0ac309e329f5cffce5dd9289e3636f4c1cda5
+translation_revised: 2026-11-30
 ---
 # Rule-to-Decision 조회
 
@@ -177,7 +177,7 @@ catch-all이지 추론된 신호가 아님. TrustRouter와 T0는 같은 `applies
 
 ### ActionType 계약
 
-**ActionType** ([스키마](../../../services/core-control-plane/src/fdai/shared/contracts/ontology/action-type.json)) 는
+**ActionType** ([스키마](../../../crates/contracts/fdai-contracts/src/)) 는
 하나의 CSP-중립 변경 카테고리와 그 카테고리의 모든 인스턴스에 대한 안전 불변식을 선언.
 `preconditions` / `stop_conditions` / `blast_radius` / `description` 을 제외한 모든 필드는
 필수.

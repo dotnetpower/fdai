@@ -1,8 +1,8 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: c5bcdfbb62b33d5781a7c54d2172eb78b0eb5b74
-translation_revised: 2026-10-28
+translation_source_sha: a9470265bffee5edd1c919168c9cb42f09766399
+translation_revised: 2026-11-30
 ---
 
 # 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
@@ -288,7 +288,7 @@ rules:
 ### 커밋 게이트가 증명하는 것
 
 승인 정족수는 브랜치 보호 설정에 있어 로컬 체크아웃에서 읽을 수 없으므로,
-[`check-risk-table-change.py`](../../../scripts/quality/architecture/check-risk-table-change.py)는
+[`check-risk-table-change.py`](../../../_archive/python/scripts/quality/architecture/check-risk-table-change.py)는
 차이(diff)로 판정되는 절반만 적용합니다. 테이블을 건드리는 모든 커밋에서 다음을 요구합니다:
 
 - 엄격히 증가하는 `MAJOR.MINOR.PATCH` 버전. 그래야 어떤 변경도 자신이 대체한 리비전의

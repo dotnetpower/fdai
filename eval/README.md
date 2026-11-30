@@ -5,7 +5,7 @@ description: Repository-owned FDAI evaluation assets and focused validation entr
 # Evaluation assets
 
 This directory owns repository evaluation data that exercises active FDAI behavior. It is separate
-from the dormant external-harness contracts under `evaluation-sdk/` and the retained driver
+from the dormant external-harness contracts under `crates/domain/evaluation-sdk/` and the retained driver
 packages under `benchmarks/`.
 
 ## Layout
@@ -36,7 +36,7 @@ below the proposed 128-call ceiling. These assets grant no live-call permission.
 representativeness against the intended operating scope, observed model binding and fresh bounded
 authorization remain prerequisites; a failed calibration must not open the holdout run.
 
-The [campaign runner](../services/core-control-plane/src/fdai/delivery/catalog_search/ontology_evaluation_campaign.py)
+The [campaign runner](../services_rs/core-control-plane/src/migrated/fdai/delivery/catalog_search/ontology_evaluation_campaign.rs)
 now enforces this order against a prepared candidate reader. Admission freezes both ordered
 datasets, calibration labels, model/document generation and policies before the first query.
 Calibration uses the same metric thresholds but cannot satisfy the holdout's cohort or sample
@@ -59,19 +59,19 @@ uv run pytest -q --no-cov tests/integration/evaluation/test_golden_dataset.py -o
 Check every reasoning gold form against its reviewed outcome and execute each compiled, output-bearing form on the fixture graph:
 
 ```bash
-uv run pytest -q --no-cov services/core-control-plane/tests/conversation/test_semantic_reasoning_cohort.py
+uv run pytest -q --no-cov services_rs/core-control-plane/tests/conversation/test_semantic_reasoning_cohort.py
 ```
 
 Validate the instance-retrieval data against current declarations and the offline admission gate,
 without any model or provider calls:
 
 ```bash
-uv run pytest -q --no-cov services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py
+uv run pytest -q --no-cov services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_assets.py
 ```
 
 Verify calibration sequencing and stop conditions through the actual reader with deterministic
 test-only vectors:
 
 ```bash
-uv run pytest -q --no-cov services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py services/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py
+uv run pytest -q --no-cov services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_campaign.py services_rs/core-control-plane/tests/delivery/catalog_search/test_ontology_evaluation_runner.py
 ```

@@ -1,15 +1,25 @@
 ---
 title: 프로젝트 구조
 translation_of: project-structure.md
-translation_source_sha: 2323e56d25f9c9eff5186a0278e2e68c546a006b
-translation_revised: 2026-11-09
+translation_source_sha: c8e88371232b0c0da09cf0de7104cfb756b77d61
+translation_revised: 2026-11-30
 ---
 # 프로젝트 구조
 
-독립적인 로컬 공급업체 앱은 `services/`나 Console 내부가 아니라 Lifecycle Hub 및 에이전트
-옆의 `lifecycle/release-hub/`에 있습니다. 소스 루트는 저장소의 Ruff, mypy, pytest 구성에
-등록합니다. 이 도구 등록은 애플리케이션 서비스를 추가하거나 AKS Commerce, Cost Governance,
-진단 기능을 활성화하지 않습니다. 로컬 전용 신뢰 경계는
+> **Pure-Rust 워크스페이스 전환:** [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)에
+> 따라 FDAI는 28개 크레이트 규모의 Pure-Rust Cargo 워크스페이스(`crates/`, `services_rs/`,
+> `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`,
+> `deploy_rs/`)로 동작합니다. 물리적 크레이트 소유권은 [코드 맵](code-map-ko.md)과
+> [다중 서비스 저장소 레이아웃](multi-service-repository-layout-ko.md)을 참조하세요. 과거 경계
+> 메모에 언급된 기존 Python 모듈은 `_archive/python/`에 읽기 전용 보관되며 대응하는 Rust
+> 크레이트로 구현되었습니다.
+
+독립적인 로컬 공급업체 앱은 `services_rs/`나 `console_rs/` 내부가 아니라 Lifecycle Hub 및
+에이전트(`lifecycle_rs/hub/`, `lifecycle_rs/agent/`) 옆의
+[`lifecycle_rs/release-hub/`](../../../lifecycle_rs/release-hub/)에 있습니다. 해당 크레이트는
+루트 [`Cargo.toml`](../../../Cargo.toml) 워크스페이스에 등록되며 `cargo test -p fdai-release-hub`
+및 `fdai-xtask`로 검증합니다. 이 워크스페이스 등록은 애플리케이션 서비스를 추가하거나 AKS Commerce,
+Cost Governance, 진단 기능을 활성화하지 않습니다. 로컬 전용 신뢰 경계는
 [Release Hub](../../../lifecycle/release-hub/README.md)를 참조하세요. 워커는 정규화한 의도 envelope의 보존·삭제를 담당하고, Core는 제안·승인·비공개 그래프·읽기 권한을 담당하며 매니페스트에 기록된 제한된 함수로만 정확한 레코드 하나를 읽습니다.
 
 이 시스템은 하나의 웹 앱이 아니라 **headless 컨트롤 플레인 + 얇은 콘솔 + ChatOps**입니다. 이 문서는 검증된 5개 서비스 기준선과 독립 패키지 시스템 지식 서비스 후보의 모듈 경계, 의존성 방향, 조립 및 저장소 규칙을 정의합니다. 공유 서비스 계약 SDK는 권한을 부여하지 않는 `RuntimeScopeReceipt`를 소유하며, 서비스가 소유하는 모든 진입점은 시작 전에 이 증적을 하나 내보내 제품 목적, 실행 위치 및 허용된 완전한 기능 행을 결속하되 프로바이더 상태나 성공을 주장하지 않습니다. 공유 온톨로지 코드는 프로덕션 라우팅 및 탐지 제어의 고정된 절대 범위 레지스트리를 소유하고, 런타임과 전달 계층은 활성 값을 버전이 지정된 구성에 유지하며 새 권한 경로를 가져오지 않습니다. Post-turn 런타임 스킬 초안은 스킬을 활성화하지 않고 정규화된 검증 근거 참조를 제안 식별자, 영속 저장소 및 감사 메타데이터에 보존합니다. 조립 패키지는 서명된 스킬을 서명된 스킬 번들보다 먼저 다시 만들고, 두 후보가 모두 검증된 뒤에만 읽기 전용 공개 스냅샷 두 개를 게시하는 비활성 시작 도우미도 제공합니다. Core 시작은 신뢰 아티팩트 저장소와 배포가 제공하는 신뢰 루트가 조립되기 전까지 이 도우미를 호출하지 않습니다. Bootstrap은 후보를 평가하거나 게시하기 전에 Norns 룰 힌트를 현재 discovery-activation 결정 뒤에 결속합니다. 패키지 release 카탈로그는 도달 가능한 소스 개정 번호에만 고정하며 파생 소스 게이트는 커밋 전과 CI에서 기록된 모든 소스 blob을 비교합니다. 소유 설계 원본만 바뀌면 upstream 통합 뒤에 다시 생성하여 카탈로그 레코드는 유지하고 원본 약속값과 집계 다이제스트만 최종 병합 blob 및 도달 가능한 보호 main 개정 번호에 맞춥니다. 질문은행과 CQAS 산출물도 정확한 원본 카탈로그에서 의존성 순서에 따라 전체를 다시 생성하며 다이제스트만 수동으로 수정하지 않습니다. 확인된 인시던트 생성은 전용 논리 토픽의 버전이 지정된 권한 없는 요청으로 Operator/Core 경계를 통과합니다. Operator는 인증, 원본 초안 재검증 및 영속 수락을 소유하고 Core만 인시던트 수명 주기와 감사 레코드를 기록합니다. 워크플로 카탈로그 로드는 신호 트리거가 관찰 `SignalType` 레지스트리로 해석되었는지, 요청/명령 워크플로 트리거 어휘로 해석되었는지도 기록합니다. 이는 계약 메타데이터일 뿐이며 새 런타임 권한 경로를 추가하지 않습니다. 물리 패키지 소유권은 [다중 서비스 저장소 레이아웃](multi-service-repository-layout-ko.md), 로컬 및 배포 topology는 [App 형태](../../../.github/instructions/app-shape.instructions.md)를 참조하세요. 공유 `fdai_service_contracts.post_turn_review` 모듈은 versioned cross-service wire seam입니다. Operator composition은 post-turn review 요청을 발행하고 Core Bragi만 review 묶음을 발행하므로 검토, 라우팅, 소유권은 Core와 Pantheon에 남습니다.
@@ -67,7 +77,7 @@ T1 인시던트 맥락은 이제 `rca/historical_graph.py`에서 보존된 이�
 검토된 모델 역할과 reasoning effort를 선택하고, Core는 principal 매니페스트를 기준으로 보안
 판독기가 권한을 확인하는 스키마 검증 형식 절만 받습니다.
 최근 Resource 변경 이어 읽기는 Core의 온톨로지 플랫폼과 persistence 모듈 안에 남습니다. Operator는 불투명 참조를 전달하는 route만 노출하고, Core가 이어 읽기 본문, keyset cursor, 만료, 재권한 확인 및 PostgreSQL 저장을 소유합니다.
-단독 운영자 프로덕션 승인 프로필 배선은 전용 모듈로 분리되어 있습니다. `packages/service-contracts/src/fdai_service_contracts/approval_profile.py`는 Core와 Operator가 공유하는 권한 중립 개정 형태, 다이제스트, 정족수, 승인자 규칙을 소유합니다. `core/risk_gate/approval_profile.py`는 이 순수 계약을 다시 내보내고 Core의 자율성을 높이지 않는 운영자 정책 입력만 소유합니다. `runtime/approval_profile.py`는 Mimir의 활성 승인 정책 관리 개정에서 포인터 우선 런타임 선택을 소유하고, `FDAI_APPROVAL_PROFILE_JSON`과 `FDAI_APPROVAL_PROFILE_PATH`는 부트스트랩 폴백으로만 유지합니다. `agents/_framework/var_approval_profile.py`는 다이제스트가 검증된 고정 개정에 대한 Var의 티켓 수락과 승인자 검사를 소유합니다. ControlLoop, HIL 재개, Forseti, Var, Thor, Operator 콜백은 같은 고정 프로필 개정을 메타데이터로 전달하므로 이후 활성화 변경이 진행 중인 HIL 보류 항목을 다시 쓰지 않습니다. 저장된 승인 개정을 재생할 때도 해당 개정과 다이제스트에 대한 Mimir 활성화 이력 행이 있어야 하므로, 승인 대기 중인 제안은 스스로 권한을 부여할 수 없습니다. 이 모듈들은 실행기 권한을 부여하거나 고정 에이전트 역할을 바꾸지 않습니다. Operator 재정의 승격도 같은 분리를 따릅니다. `promotion_override.py`는 Thor의 재정의 기록기를, `promotion_review.py`는 디스패치 시점의 증적과 프로필 검사를, `state_store_override_authority.py`는 영속 Var 영수증 검증을, `promotion_attestation.py`는 정규 승인 다이제스트를 소유합니다. 정책 관리도 같은 분리를 따릅니다. `fdai_service_contracts.policy_administration`은 형식화된 요청과 활성화 계약을 소유하고, Operator IAM 제품군의 `policy_administration.py` 경로는 인증 후 요청을 게시하기만 합니다. 개정의 검증, 서명, 저장, 활성화는 Mimir의 `agents/_framework/mimir_policy_administration.py`만 수행합니다. 결정 측 허용 정책 고정은 `core/risk_gate/operator_policy.py`에 남고, OPA 기반 평가기는 `delivery/policy_admission.py`에 있으며 런타임 조립이 주입합니다. 에이전트는 전달 어댑터를 가져오지 않습니다. T0, T1, T2, 운영자 요청 HIL 보류는 고정된 운영자 정책 다이제스트를 전달하고, 전체 권한 개발 범주 재개는 실패 시 안전하게 차단하는 재검증으로만 현재 정책을 의도적으로 다시 읽습니다. 승인 주체 중복 제거는 Core의 `core/hil_resume`에 둡니다. `subject_index.py`는 주체당 열린 요청 1건 점유, 관찰 요약, 반려된 주체의 운영자 재오픈을 맡고 `subject_cleanup.py`는 이전 중복을 보고 먼저 하는 방식으로 대체합니다. Operator는 주체 인덱스에 쓰지 않습니다.
+단독 운영자 프로덕션 승인 프로필 배선은 전용 모듈로 분리되어 있습니다. `crates/contracts/fdai-contracts/src/approval_profile.py`는 Core와 Operator가 공유하는 권한 중립 개정 형태, 다이제스트, 정족수, 승인자 규칙을 소유합니다. `core/risk_gate/approval_profile.py`는 이 순수 계약을 다시 내보내고 Core의 자율성을 높이지 않는 운영자 정책 입력만 소유합니다. `runtime/approval_profile.py`는 Mimir의 활성 승인 정책 관리 개정에서 포인터 우선 런타임 선택을 소유하고, `FDAI_APPROVAL_PROFILE_JSON`과 `FDAI_APPROVAL_PROFILE_PATH`는 부트스트랩 폴백으로만 유지합니다. `agents/_framework/var_approval_profile.py`는 다이제스트가 검증된 고정 개정에 대한 Var의 티켓 수락과 승인자 검사를 소유합니다. ControlLoop, HIL 재개, Forseti, Var, Thor, Operator 콜백은 같은 고정 프로필 개정을 메타데이터로 전달하므로 이후 활성화 변경이 진행 중인 HIL 보류 항목을 다시 쓰지 않습니다. 저장된 승인 개정을 재생할 때도 해당 개정과 다이제스트에 대한 Mimir 활성화 이력 행이 있어야 하므로, 승인 대기 중인 제안은 스스로 권한을 부여할 수 없습니다. 이 모듈들은 실행기 권한을 부여하거나 고정 에이전트 역할을 바꾸지 않습니다. Operator 재정의 승격도 같은 분리를 따릅니다. `promotion_override.py`는 Thor의 재정의 기록기를, `promotion_review.py`는 디스패치 시점의 증적과 프로필 검사를, `state_store_override_authority.py`는 영속 Var 영수증 검증을, `promotion_attestation.py`는 정규 승인 다이제스트를 소유합니다. 정책 관리도 같은 분리를 따릅니다. `fdai_service_contracts.policy_administration`은 형식화된 요청과 활성화 계약을 소유하고, Operator IAM 제품군의 `policy_administration.py` 경로는 인증 후 요청을 게시하기만 합니다. 개정의 검증, 서명, 저장, 활성화는 Mimir의 `agents/_framework/mimir_policy_administration.py`만 수행합니다. 결정 측 허용 정책 고정은 `core/risk_gate/operator_policy.py`에 남고, OPA 기반 평가기는 `delivery/policy_admission.py`에 있으며 런타임 조립이 주입합니다. 에이전트는 전달 어댑터를 가져오지 않습니다. T0, T1, T2, 운영자 요청 HIL 보류는 고정된 운영자 정책 다이제스트를 전달하고, 전체 권한 개발 범주 재개는 실패 시 안전하게 차단하는 재검증으로만 현재 정책을 의도적으로 다시 읽습니다. 승인 주체 중복 제거는 Core의 `core/hil_resume`에 둡니다. `subject_index.py`는 주체당 열린 요청 1건 점유, 관찰 요약, 반려된 주체의 운영자 재오픈을 맡고 `subject_cleanup.py`는 이전 중복을 보고 먼저 하는 방식으로 대체합니다. Operator는 주체 인덱스에 쓰지 않습니다.
 연속 all-kinds 관계 이어 읽기는 이미 검증된 계획 묶음 위의 shadow 전용 상태로 Core 대화 모듈에 남습니다. Operator route나 기본 답변 동작은 추가하지 않습니다. MSRC CSAF 취약점 평가, Codename MDASH 패리티 및 15인 에이전트 판테온 사전 예측(`core/security/csaf/`, `core/security/code_findings/mdash_harness.py`, `core/security/code_findings/mdash_prove_and_cohort.py`, `delivery/msrc_csaf_assessment_cli.py`, 다이제스트 검증 샤드 20개 및 강화 검증 `C01`-`C50`, `V01`-`V60`, `Z01`-`Z60`, `Q001`-`Q100`, `M001`-`M100`, `P001`-`P100`에 걸친 2019-2026년 MSRC CSAF 레코드 9,058건 전체)와 드리프트 프로젝터 seam(`shared/providers/msrc_csaf.py`)도 Core, 전달 계층, 공유 프로바이더에 남아 Heimdall의 드리프트 및 예측 발행을 전송 계층과 분리된 shadow 전용으로 유지하며, Operator는 읽기 전용 `/msrc-csaf-controls` 변환 결과만 노출합니다.
 컨테이너 종류 계보 그룹화는 Core 대화 컴파일과 일반 온톨로지 query handler가 나누어 소유합니다. 컴파일러는 검토된 컨테이너 종류를 선택하고, 보안 traversal은 타입 지정 계보 행을 내보내며, aggregate handler는 새 권한 없이 가장 가까운 루트 개수와 `ambiguous_membership`을 계산합니다.
 남은 E9 연산자는 전용 Core 대화 helper에 누락된 선행 조건 결정을 보존하므로, 지원되지 않는 rank, aggregate, comparison, version, evidence, diagnose 및 path 행은 다른 연산의 계획으로 fallback하지 않습니다.
@@ -122,7 +132,7 @@ unavailable binding을 출처가 명시된 운영 메트릭으로 교체해야 �
 미충족 근거를 소유하며 [수집원 주입 계약](project-structure-dependency-injection-ko.md#자체-상태-수집원-연결)은
 서비스 및 에이전트 소유권을 유지합니다. 임베딩 및 교차검사/풀 근거는 전체 등록을 갖춘 별도 모델 범위이지
 어댑터 집계 상태가 아니며, 이 읽기로 전체 복제본의 상태나 배포 수락을 입증하지 않습니다.
-가치 주장 정산(`core/measurement/value_claim.py`)은 권한이 없는 순수 reducer이고, `core/workflow/ontology_gate.py`는 영수증이 있는 온톨로지 함수 판독에 대한 실패 시 차단 게이트 평가기입니다. 둘 다 I/O를 하지 않고 실행 권한을 주지 않습니다([온톨로지 가치 실현](ontology-value-realization-ko.md)). `core/measurement/value_claim_ledger.py`는 state store로 정산을 한 번만 기록하고, `core/measurement/closed_loop_governance.py`는 스테이징 동등성, Wave 5 확장 제어, 기간 종료 후 자동 정산, 유틸리티 재조정, SRE Agent 동등성 채점을 제공하며, `delivery/measurement/outcome_assurance_producer.py`는 정산된 주장을 읽기 전용 Outcome Assurance projection으로 게시하고, `core/decision_case/decision_queue.py`는 게이트 없는 `decision.cost_of_delay` 순위 신호로 의사결정 큐를 정렬하며, `core/rca/holdout_report.py`는 분리된 calibration 및 holdout cohort에 대해 Wilson 구간을 계산하고, `delivery/azure/catalog_causal_grade_bridge.py`는 55개 시나리오 인과 엔진을 E8 반증 읽기 영수증 뒤에 연결합니다. `core/workflow/ontology_native.py`는 ObjectSet 팬아웃, 스텝 출력 파라미터 바인딩, 결정 분기, 조건 트리거, 동적 소유권 승인 해석 및 Wave 5 안전 제어·승인권자 브리핑·기권 복구를 통합하는 `OntologyAwareWorkflowRuntime`을 추가합니다. `core/ontology_platform/{decision_functions,advanced_decision_functions,finops_value_modeling,digital_twin_simulation,aip_agent_integration,enterprise_governance_bridges,catalog_knowledge_queries}.py`는 읽기 전용 판단 FunctionType 8개와 `config/cloud-reference-corpus.yaml` 기반 카탈로그·컨트롤·워크플로우·클라우드 레퍼런스 FunctionType 5개, 머클 DAG 실행기, FinOps 프로젝터, 시나리오 브랜치 시뮬레이터, T2 도구 어댑터, 중립 엔터프라이즈 브리지를 선언하고, `services/operator-service/src/fdai_operator_service/decision_queue_projection.py`와 `console/src/routes/analytics-hubs.view.ts`는 읽기 전용 Operator 및 Console 뷰를 노출하며, `core/ontology_platform/workflow_gate_reader.py`는 함수 registry로 게이트를 구현하고, `core/ontology_platform/decision_evidence_readers.py`는 이 함수를 런타임 온톨로지 그래프에 바인딩하며, `core/ontology_platform/workflow_gate_config.py`는 `config/workflow-ontology-gates.yaml`을 읽어 구성된 고도화 게이트를 바인딩하고, `runtime/control_loop_support.py`는 해당 파일, 그래프, 판단 release가 모두 있을 때만 이들을 구성합니다.
+가치 주장 정산(`core/measurement/value_claim.py`)은 권한이 없는 순수 reducer이고, `core/workflow/ontology_gate.py`는 영수증이 있는 온톨로지 함수 판독에 대한 실패 시 차단 게이트 평가기입니다. 둘 다 I/O를 하지 않고 실행 권한을 주지 않습니다([온톨로지 가치 실현](ontology-value-realization-ko.md)). `core/measurement/value_claim_ledger.py`는 state store로 정산을 한 번만 기록하고, `core/measurement/closed_loop_governance.py`는 스테이징 동등성, Wave 5 확장 제어, 기간 종료 후 자동 정산, 유틸리티 재조정, SRE Agent 동등성 채점을 제공하며, `delivery/measurement/outcome_assurance_producer.py`는 정산된 주장을 읽기 전용 Outcome Assurance projection으로 게시하고, `core/decision_case/decision_queue.py`는 게이트 없는 `decision.cost_of_delay` 순위 신호로 의사결정 큐를 정렬하며, `core/rca/holdout_report.py`는 분리된 calibration 및 holdout cohort에 대해 Wilson 구간을 계산하고, `delivery/azure/catalog_causal_grade_bridge.py`는 55개 시나리오 인과 엔진을 E8 반증 읽기 영수증 뒤에 연결합니다. `core/workflow/ontology_native.py`는 ObjectSet 팬아웃, 스텝 출력 파라미터 바인딩, 결정 분기, 조건 트리거, 동적 소유권 승인 해석 및 Wave 5 안전 제어·승인권자 브리핑·기권 복구를 통합하는 `OntologyAwareWorkflowRuntime`을 추가합니다. `core/ontology_platform/{decision_functions,advanced_decision_functions,finops_value_modeling,digital_twin_simulation,aip_agent_integration,enterprise_governance_bridges,catalog_knowledge_queries}.py`는 읽기 전용 판단 FunctionType 8개와 `config/cloud-reference-corpus.yaml` 기반 카탈로그·컨트롤·워크플로우·클라우드 레퍼런스 FunctionType 5개, 머클 DAG 실행기, FinOps 프로젝터, 시나리오 브랜치 시뮬레이터, T2 도구 어댑터, 중립 엔터프라이즈 브리지를 선언하고, `services_rs/operator-service/src/decision_queue_projection.py`와 `console/src/routes/analytics-hubs.view.ts`는 읽기 전용 Operator 및 Console 뷰를 노출하며, `core/ontology_platform/workflow_gate_reader.py`는 함수 registry로 게이트를 구현하고, `core/ontology_platform/decision_evidence_readers.py`는 이 함수를 런타임 온톨로지 그래프에 바인딩하며, `core/ontology_platform/workflow_gate_config.py`는 `config/workflow-ontology-gates.yaml`을 읽어 구성된 고도화 게이트를 바인딩하고, `runtime/control_loop_support.py`는 해당 파일, 그래프, 판단 release가 모두 있을 때만 이들을 구성합니다.
 
 운영 승격은 또 하나의 정확한 계층 간 ID를 사용합니다. Core 측정은 모든 O7 임계값 정책을
 다이제스트하고 증적에 포함합니다. 검토된 replay 권한, 거버넌스 승격 요청, 영속 증적 저장,
@@ -470,7 +480,7 @@ Heimdall의 변경된 주체별 복구 표현은 `agents/_framework/` 안에 두
 공유 실행기 대상 계약은 리소스 태그와 구독 태그 작업에 서로 다른 논리 대상 형식과 작업 ID를 사용합니다. 독립 Executor는 변경 신원으로 구독 작업을 적용하고 Core는 별도 신원으로 결과를 읽으므로, 구독 pilot을 추가해도 기존 리소스 태그 작업의 범위가 넓어지지 않습니다. [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md)가 타입 지정 근거, 다시 생성한 Python 및 TypeScript 계약 뷰를 포함한 등록된 공급자 중립 계획/결과 `1.1.0` 스키마 및 Process를 소유합니다. Core는 일반 대체 경로보다 먼저 알림 전용 unavailable direct-API 경로를 등록하고 읽기 전용 보관 디코더로 미출시 `1.0.0` 레코드를 폐기하며 Terraform은 운영자가 로컬에서 사용하는 배포 도구일 뿐 런타임 권한을 제공하지 않습니다. 전용 Operator 조립은 요청 의존성과 감독되는 브리지 하나를 연결하며 공통 루트는 수명 주기만 소유합니다. 역할별 framework mixin은 에이전트 API와 인스턴스 격리를 보존합니다. 공유 수락 목록이 결정 검증을 고정합니다. 기존 검증 절차를 갖춘 생성기는 운영 증적을 재작성하지 않고 release 기반 소스 참조를 재평가하며, 소스 테스트와 생성 지식은 권한을 부여하지 않습니다. 공유 SDK는 기존 타입 모델에서 생성한 `test-context-draft`, `test-context-command`, `test-context-application` 버전 `1.0.0` 스키마를 제공합니다. 검증기는 모델의 필드 간 조건도 검사하며, 스키마에 맞는 레코드가 인증된 근거나 현재 권한이 되는 것은 아닙니다. 이 개별 등록만으로 브로커의 N/N-1 배포 전환이 검증되지는 않습니다. 통합 후 System Knowledge를 다시 생성하면 이 경계를 release 메타데이터로만 기록하며 전송 호환성이나 운영 검증 상태를 승격하지 않습니다. 예측 평가 제외 사유는 모델 facade가 공개하는 문자열 열거형이며 JSON 값과 기존 결과 전송 형식은 바뀌지 않습니다. 컨텍스트 변환 모듈은 Core wheel에 포함되고, Operator 컨텍스트 명령 테스트는 명시적인 서비스 검사 소유자를 가지며, DB 전용 테스트는 통합 검사에서 실행됩니다. 타입 검증 뒤에 근거 허용 여부를 평가하고, 상태를 바꾸지 않는 정확한 재생과 새로 허용된 쓰기를 구분합니다. 레코드 내용이 그대로여도 소유 문서의 줄 배치가 바뀌면 카탈로그 원본 해시를 갱신합니다.
 알림 과다 수신 관리의 권한 및 작성자 경계는 명시적인 조립 입력으로 유지합니다. 운영 및 공용 경보 변경은 권한이 있는 서로 다른 사람 두 명을 유지하고, Owner 한 명 정족수는 구성된 full-authority 개발 프로필 범위에서만 수락하며, 강제 조건부 업데이트가 없는 공급자 작성자는 관리되는 독점 작성자 증명이 결속되지 않으면 보류합니다.
 인시던트 생성 회귀 테스트는 Core 또는 Operator 서비스 테스트 묶음 하나에만 속합니다. Operator 인시던트 주의 및 observer 배포 projection 회귀 테스트도 하나의 명시적 서비스 테스트 묶음에만 속하며, 테스트 인벤토리 메타데이터는 런타임 소유권이나 권한을 바꾸지 않습니다. 생성된 question-bank 및 의미 기반 의도 커버리지 산출물은 결정적인 파생 산출물이며 카탈로그 문구가 바뀌면 의존 순서대로 다시 생성하므로, 다시 생성된 출처 해시가 중복 소유 문서 갱신을 요구하지 않고 검토된 원본 변경이 설계 영향을 가집니다.
-의존 방향은 엄격하게 단방향이며, 위반은 리뷰 블로커입니다. [AKS 토큰 교환](../deployment/runtime-deployment-profiles-ko.md#신원-및-secret)과 명시적으로 선언한 SDK/비동기 전송 의존성은 서비스가 소유하며 Core 도메인이나 공유 계약에 넣지 않습니다. Operator 자격 증명 테스트는 하나의 서비스 테스트 묶음에 명시적으로 속하며, 생성 함수는 기존 adapters 공개 모듈을 통해 조립 의존 경로 수를 유지합니다. `core/licensing/trial.py`의 Trial 기록 자체는 기능을 허용하지 않습니다. `core/licensing/trial_entitlement.py`가 확정된 설치 바인딩 기록을 사용권으로 바꾸는 유일한 지점이며, 공용 라이선스 판정기가 토큰이 행위 권한을 주지 않는 곳에서 이를 조회하므로 실행 경로는 자체 Trial 검사를 갖지 않습니다. `core/licensing/entitlement_notice.py`는 해석된 하나의 사용권에서 Console 워터마크 안내 값을 도출하고, `runtime/licensing_state.py`는 단일 기록기 `delivery/persistence/postgres_licensing_entitlement_state.py`를 통해 이를 게시하며, Operator의 `entitlement_stamp.py`는 인증된 응답에 이 값을 전달하기만 하므로 두 번째 판정기가 없습니다. crypto-free인 `core/licensing/installation_entitlement.py` 계약은 키 보유자의 설치 바인딩 권한이며, 공용 판정기는 서명 토큰을 선언된 스키마에 따라 하나의 엄격한 파서로 보내므로 v1 토큰, 사용권, 무결성 매니페스트는 서로의 것으로 검증되지 않습니다. Trial 관측은 저장소에 기록하므로 공용 실행 게이트는 작업자 스레드에서 사용권을 해석하고, 저장소는 이벤트 루프 스레드에서의 실행을 거부하므로 잘못 호출해도 Core를 막지 않고 거부로 끝납니다. 배포/영속 계층이 원자적 활성화를 소유합니다. `licensing_trial` 단일 행이 리비전 조건으로 관측을 기록하며 런타임은 보존 상태의 출처를 인증해야 합니다. 서비스 소유 새 테이블은 [서비스 마이그레이션 소유권 매니페스트](../../../service-migrations/ownership.json)의 기록자 목록에 등록합니다. 레거시 마이그레이션 인벤토리는 서비스 분기 이전부터 있던 테이블을 기록하므로 새 테이블을 여기에 추가하지 않습니다. Core의 `inventory_observation_snapshot_generation`과 `inventory_observation_snapshot_member` 테이블도 이 규칙을 따릅니다. 소스 출처는 CLI가 소유하며 사용 권한이나 release 서명이 아닙니다. Core 배포 단위는 Python Azure Monitor OpenTelemetry Distro 의존성을 소유합니다. 공유 원격 분석은 배포가 Key Vault 기반 `APPLICATIONINSIGHTS_CONNECTION_STRING`을 주입할 때만 이 내보내기를 선택하고, 명시적인 OTLP 엔드포인트를 동시에 설정하면 시작을 차단하며, 그 외에는 로컬 또는 벤더 중립 OTLP 프로바이더를 유지합니다. 이 시작 선택은 Core 도메인 모듈이나 공유 계약에 프로바이더 SDK를 추가하지 않으며, 연결 문자열은 소스, 로그 또는 일반 Terraform 출력에 들어가지 않습니다.
+의존 방향은 엄격하게 단방향이며, 위반은 리뷰 블로커입니다. [AKS 토큰 교환](../deployment/runtime-deployment-profiles-ko.md#신원-및-secret)과 명시적으로 선언한 SDK/비동기 전송 의존성은 서비스가 소유하며 Core 도메인이나 공유 계약에 넣지 않습니다. Operator 자격 증명 테스트는 하나의 서비스 테스트 묶음에 명시적으로 속하며, 생성 함수는 기존 adapters 공개 모듈을 통해 조립 의존 경로 수를 유지합니다. `core/licensing/trial.py`의 Trial 기록 자체는 기능을 허용하지 않습니다. `core/licensing/trial_entitlement.py`가 확정된 설치 바인딩 기록을 사용권으로 바꾸는 유일한 지점이며, 공용 라이선스 판정기가 토큰이 행위 권한을 주지 않는 곳에서 이를 조회하므로 실행 경로는 자체 Trial 검사를 갖지 않습니다. `core/licensing/entitlement_notice.py`는 해석된 하나의 사용권에서 Console 워터마크 안내 값을 도출하고, `runtime/licensing_state.py`는 단일 기록기 `delivery/persistence/postgres_licensing_entitlement_state.py`를 통해 이를 게시하며, Operator의 `entitlement_stamp.py`는 인증된 응답에 이 값을 전달하기만 하므로 두 번째 판정기가 없습니다. crypto-free인 `core/licensing/installation_entitlement.py` 계약은 키 보유자의 설치 바인딩 권한이며, 공용 판정기는 서명 토큰을 선언된 스키마에 따라 하나의 엄격한 파서로 보내므로 v1 토큰, 사용권, 무결성 매니페스트는 서로의 것으로 검증되지 않습니다. Trial 관측은 저장소에 기록하므로 공용 실행 게이트는 작업자 스레드에서 사용권을 해석하고, 저장소는 이벤트 루프 스레드에서의 실행을 거부하므로 잘못 호출해도 Core를 막지 않고 거부로 끝납니다. 배포/영속 계층이 원자적 활성화를 소유합니다. `licensing_trial` 단일 행이 리비전 조건으로 관측을 기록하며 런타임은 보존 상태의 출처를 인증해야 합니다. 서비스 소유 새 테이블은 [서비스 마이그레이션 소유권 매니페스트](../../../migrations/services/)의 기록자 목록에 등록합니다. 레거시 마이그레이션 인벤토리는 서비스 분기 이전부터 있던 테이블을 기록하므로 새 테이블을 여기에 추가하지 않습니다. Core의 `inventory_observation_snapshot_generation`과 `inventory_observation_snapshot_member` 테이블도 이 규칙을 따릅니다. 소스 출처는 CLI가 소유하며 사용 권한이나 release 서명이 아닙니다. Core 배포 단위는 Python Azure Monitor OpenTelemetry Distro 의존성을 소유합니다. 공유 원격 분석은 배포가 Key Vault 기반 `APPLICATIONINSIGHTS_CONNECTION_STRING`을 주입할 때만 이 내보내기를 선택하고, 명시적인 OTLP 엔드포인트를 동시에 설정하면 시작을 차단하며, 그 외에는 로컬 또는 벤더 중립 OTLP 프로바이더를 유지합니다. 이 시작 선택은 Core 도메인 모듈이나 공유 계약에 프로바이더 SDK를 추가하지 않으며, 연결 문자열은 소스, 로그 또는 일반 Terraform 출력에 들어가지 않습니다.
 Cost Governance 가명 자료는 Operator 조립이 소유하는 비밀입니다. 공유 계약은 가명 참조와 공개 메타데이터만 전달하며 키를 받거나 데이터 접근 권한 또는 작업 권한을 높이지 않습니다. 배포 계획과 드리프트 계획은 플랫폼 소유 키의 비밀 ID를 Operator Service에만 연결하고, Operator Service의 빈 연결 값은 거부합니다. 워크플로가 다른 모든 서비스에 내보내는 빈 연결 값은 tfvars 생성 시 없는 값으로 처리합니다. [독립 운영 근거](../rules-and-detection/independent-operational-evidence-ko.md)는 에이전트가 아닌 검증기 엔진, 고정된 레지스트리, 재확인을 `core/operational_evidence/`에 두고 `shared/providers/`의 `OperationalEvidenceIssuer` 공급자 경로 뒤에 배치합니다. `composition/operational_evidence_binding.py`는 명시적인 배포 선택이 있을 때만 증명 저장소 조회기와 제한된 발급기를 연결하며 에이전트, 토픽, 권한을 추가하지 않습니다.
 패키지 중립 `CostOptimizationCandidatePublisher`는 비동기 전달 연결입니다. 선택적 패키지는 권한
 없는 후보를 제공하고 어댑터는 정규 이벤트 유입 지점으로 전달하며 Njord만
@@ -497,7 +507,7 @@ Cost Governance 가명 자료는 Operator 조립이 소유하는 비밀입니다
 - **자동화 청사진 예약 의도는 Core가 소유하고 비활성 상태로 유지**: `core/scheduler/blueprints`는 검토된 시간대와 크기가 제한된 정규 페이로드를 검증하고 지문을 계산합니다. Delivery 영속 계층은 이 필드를 해석하지 않고 저장하며, 구체화는 계속 인증된 `CreateScheduledTaskCommand`를 거칩니다. 예약, principal, 기준선, 범위, 프로바이더 또는 실행 권한을 추가하지 않습니다. 자세한 내용은 [검토 가능한 자동화 청사진](../decisioning/automation-blueprints-ko.md)을 참고하세요.
 - **의미 판단 추적은 개발 채널 안에만 둠**: `shared/telemetry/decision_events.py`는 로컬 개발 진단 채널이 활성화된 경우에만 의미 해석 턴마다 크기가 제한된 수집기 하나를 연결합니다. `fdai_core_service/development_decisions.py`는 이 수집기, 턴의 모델 호출 관측, 결과를 내용이 없는 형식 단계로 바꿔 runtime-diagnostics 버퍼에 넘깁니다. 두 모듈 모두 의미 projection, 이벤트 계약, 계획 판단을 바꾸지 않습니다. 자세한 내용은 [의미 판단 추적](../deployment/developer-workflow-assurance-ko.md#의미-판단-추적)을 참고하세요.
   Core는 타입이 지정된 결정만 소비하며 워크플로 슬롯은 레지스트리로, 승인 대기 작업은 HIL 조정기 또는 정확한 사용자 접근 경로로 전달합니다. 활성 HIL 큐 조회는 `StateStore`에서 대기 중인 수명 주기 상태만 필터링합니다. 해결된 park와 추가 전용 감사 근거는 계속 보존되며 승인 경로에 다시 들어갈 수 없습니다. Core가 소유한 PostgreSQL 부분 인덱스는 승인 또는 보존 권한을 옮기지 않고 이 범위 제한 조회를 지원합니다. Core 조립 루트는 별도로 연결된 Bot Managed Identity를 Teams A1 전달에 사용하며 실행기 신원을 재사용하지 않습니다.
-  [Slack A1 연결](../../../services/core-control-plane/src/fdai/delivery/chatops/slack_binding.py)은 Teams 신원 없이 조립 계층이 소유한 HTTP 클라이언트를 사용합니다. 로컬 전송 증적과 보류 상태의 조회는 아직 없는 영속 발송 조정이나 인증된 브라우저 행위자 결합을 대신할 수 없습니다. [채널과 알림](../interfaces/channels-and-notifications-ko.md)을 참조하세요.
+  [Slack A1 연결](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/chatops/slack_binding.rs)은 Teams 신원 없이 조립 계층이 소유한 HTTP 클라이언트를 사용합니다. 로컬 전송 증적과 보류 상태의 조회는 아직 없는 영속 발송 조정이나 인증된 브라우저 행위자 결합을 대신할 수 없습니다. [채널과 알림](../interfaces/channels-and-notifications-ko.md)을 참조하세요.
 - **예약 결과 복사본은 하나의 삭제 소유자 아래 유지**: `core/scheduler/continuation_retention.py`가 보존 순서, legal hold, 지속적인 삭제 fence, 다른 reader가 재사용하는 fence 확인을 소유합니다. `delivery/persistence/postgres_scheduled_continuation_retention.py`는 projected 대화 턴, 출처 briefing 실행, anchor 행에 대한 범위가 제한된 삭제 및 독립 readback 구문을 소유하며 보존 정책을 추가하지 않습니다. `core/scheduler/continuation_delivery.py`는 이미 저장된 anchor 하나를 영속 outbound ledger로 재생하며 예약, 재생성, 실행 권한을 갖지 않습니다. Anchor 생성과 외부 전달이 같은 fence를 확인하므로 재생이나 재전달이 삭제된 본문을 복원할 수 없습니다. Delivery persistence 패키지는 `PostgresScheduledContinuationDeleter`와 `RetentionReadbackError`를 다시 내보내므로 조립이 다른 모든 어댑터와 같은 facade로 삭제기를 연결하며, 조정기는 식별자를 다시 쓰지 않고 채널 렌더링을 제한합니다. `ScheduledContinuationService`는 fence를 필수 협력자로 받으므로 어떤 조립도 tombstone을 확인하지 않고 anchor를 생성할 수 없습니다. 자기 readback을 통과하지 못한 fence 쓰기는 모든 삭제를 막으며, fence 키 접두사는 보존 정리 대상이 아니라 영구적입니다. `shared/providers/conversation_delivery.py`는 메모리 내 원장의 출처 참조, 프로세스 범위 tombstone, 저장소 내 부재 확인을 갖춘 출처 범위 삭제를 소유하며, 시도 및 확인 응답 계보를 유지하고 예약이나 보존 정책 권한은 갖지 않습니다. Operator 소유 PostgreSQL 원장에는 별도의 영속 구현이 필요합니다. `core/scheduler/continuation_delivery.py`는 기록된 출처 fence가 있을 때만 이 삭제를 호출하므로 ledger는 자체 쓰기 담당을 유지하고 출처는 삭제 의도를 유지합니다.
 - **문서 OCR은 계약과 공급자 소유권으로 분리**: 공유 서비스 계약 SDK는 배포 권한이 없는 버전별 공급자 정책을 소유하며 문서 워커는 범위가 제한된 로컬 Tesseract 어댑터와 Azure 어댑터 선택을 소유합니다. 인프라는 선택한 엔드포인트, 신원, 공급자 값만 제공하므로 어느 수집 서비스도 다른 서비스 구현을 가져오지 않습니다. 마이그레이션 CI는 기준선 도입 후 스키마 변경 수명 주기 검사를 직렬화하며 후속 복구는 롤백 뒤 루트 소유 공유 인덱스를 보존합니다. 서비스 소유 마이그레이션 검증 전에 이전 Alembic 호환 헤드와 도입 매니페스트 5개를 함께 갱신합니다. 관련 서비스 지문은 기준선 도입 전에 소유한 이전 열과 제약 조건을 반영하여 계보 분리를 방지합니다.
 - **담당 체계와 인수인계는 서비스별로 소유하며 초안 전달은 검토 전용으로 유지**: 런타임 조립과 보호된 Core 배포는 [에이전트 운영 담당 체계 수명 주기](../interfaces/agent-stewardship-operations-ko.md)의 GitOps, 병합 결과, 신원 상태, 카탈로그 시간 정책, 지식 수명 주기 경계를 보존합니다. Operator는 체크리스트 전환, 현재 검토자, SQL 읽기 어댑터, 개인 전체의 세션 예산, 담당 체계 전용 H10 경로 6개를 소유합니다. Console의 범위별 편집기는 IAM이나 미래 담당 권한 없이 현재 사용자/그룹/일정 임무, UTC 구간, 대체 담당자, 사례 대체를 다루며 검토된 초안 전달과 병합 관측은 분리됩니다. Operator `composition`은 기존 `iam_composition`을 공통 가져오기 경로로 사용하여 `AssignmentNoticeBridge`와 `build_assignment_notice_bridge`를 기존 `HilDecisionOutboxBridge`와 함께 가져옵니다. 클래스와 팩터리의 정의는 각각 `assignment_outbox`와 `postgres_assignment_outbox`에 남으며, `iam_composition`은 원래 객체를 그대로 다시 내보냅니다. 래퍼는 추가하지 않으며 로직, 영속성, 쓰기 담당, 역할, 토픽, 수명 주기, 준비 상태 동작은 바뀌지 않습니다.
@@ -903,8 +913,8 @@ FDAI 자체 분석 엔진도 같은 경계 안에 유지합니다. `analysis_con
 |--------|------|-----------|
 | [check-core-imports.sh](../../../scripts/quality/architecture/check-core-imports.sh) | `core/` 는 클라우드 SDK, HTTP 클라이언트, `fdai.delivery.*` 를 가져오기 금지 | 강제 적용 |
 | [check-agents-imports.sh](../../../scripts/quality/architecture/check-agents-imports.sh) | `agents/` 도 같은 집합 금지 | 강제 적용 |
-| [check-file-loc.sh](../../../scripts/quality/architecture/check-file-loc.sh) | 400 LOC 초과 시 warn, 강제 적용 모드에서 800 초과 시 fail | warn-only |
-| [check-subsystem-fanout.sh](../../../scripts/quality/architecture/check-subsystem-fanout.sh) | 한 파일이 `core.*` 형제 subsystem 을 8개 이상 가져오기 하면 warn, 15개 이상이면 강제 적용 모드에서 fail | warn-only |
+| [check-file-loc.sh](../../../_archive/python/scripts/quality/architecture/check-file-loc.sh) | 400 LOC 초과 시 warn, 강제 적용 모드에서 800 초과 시 fail | warn-only |
+| [check-subsystem-fanout.sh](../../../_archive/python/scripts/quality/architecture/check-subsystem-fanout.sh) | 한 파일이 `core.*` 형제 subsystem 을 8개 이상 가져오기 하면 warn, 15개 이상이면 강제 적용 모드에서 fail | warn-only |
 
 ### 새 게이트 추가
 
@@ -913,9 +923,9 @@ FDAI 자체 분석 엔진도 같은 경계 안에 유지합니다. `analysis_con
    GitHub Actions 어노테이션, `CHECK_QUIET=1` 요약 모드).
 2. 현재 트리를 깨지 않도록 **warn-only** 로 배포합니다.
 3. `.github/workflows/ci.yml` 에 잡을 추가하고 `.githooks/pre-push` 에 호출을 추가합니다.
-4. `services/core-control-plane/tests/test_check_structural_gates.py` 에 warn / 강제 적용 / 임계값 재정의 /
+4. `services_rs/core-control-plane/tests/test_check_structural_gates.py` 에 warn / 강제 적용 / 임계값 재정의 /
    허용 목록 / stale 항목 / 경계 조건 을 커버하는 회귀 테스트를 추가합니다.
-5. `services/core-control-plane/tests/test_structural_gates_drift.py` 에 CI 잡과 pre-push 배선 이 드리프트로 사라지지
+5. `services_rs/core-control-plane/tests/test_structural_gates_drift.py` 에 CI 잡과 pre-push 배선 이 드리프트로 사라지지
    않도록 가드를 추가합니다.
 
 ### 게이트 warn -> 강제 적용 승격
@@ -1056,25 +1066,25 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
 ## 저장소 관례(저장소 Conventions)
 
 - **Python (3.12+)은 다중 서비스 workspace가 공유하는 백엔드 런타임 언어입니다**. 실행 코드는
-  5개 `services/*/src/` 루트에 있습니다. `packages/service-contracts/src/`는 버전별 wire SDK를,
+  5개 `services/*/src/` 루트에 있습니다. `crates/contracts/fdai-contracts/src/`는 버전별 wire SDK를,
   `packages/github-app-auth/src/`는 갱신 가능한 프로바이더 자격 증명을 소유합니다. 근거와 선택 필기는
   [tech-stack-ko.md § OD-1](tech-stack-ko.md#od-1-core-런타임-언어) 에 있습니다. Python이
   아닌 트리: [rule-catalog/](../../../rule-catalog) (YAML 데이터), [policies/](../../../policies)
   (Rego), [infra/](../../../infra) (Terraform HCL).
 - **[lifecycle/](../../../lifecycle/README.md)에는 Hub 관리 수명 주기 구성 요소가 있습니다**. 이
-  구성 요소는 설치 서비스가 아닙니다. `lifecycle/hub/`는 서명된 Plan을 계산하는 Lifecycle Hub이고,
-  `lifecycle/agent/`는 설치본 옆에서 실행되는 수명 주기 에이전트입니다. 각각 자체 테스트를 가진 독립
+  구성 요소는 설치 서비스가 아닙니다. `lifecycle_rs/hub/`는 서명된 Plan을 계산하는 Lifecycle Hub이고,
+  `lifecycle_rs/agent/`는 설치본 옆에서 실행되는 수명 주기 에이전트입니다. 각각 자체 테스트를 가진 독립
   배포 단위이므로 관리되는 5개 서비스 집합과 서비스 스위트 매니페스트는 바뀌지 않습니다. 공유 Plan 및
-  Release 검사는 Lifecycle I1의 `lifecycle-contracts` 분리 전까지 `packages/deployment-cli/`에 있습니다.
+  Release 검사는 Lifecycle I1의 `lifecycle-contracts` 분리 전까지 `tools_rs/fdai-deployment-cli/`에 있습니다.
   Lifecycle I0의 에이전트는 폴링, 수용, 모의 실행, 보고만 하며 Kubernetes나 Azure 쓰기 경로가 없습니다.
-- **선택한 각 빌드 프로파일에 고정된 lock을 사용합니다.** 루트 `uv.lock`은 기본 작업 영역
-  lock이며 루트 `pyproject.toml`은 계속 `package = false`인 virtual workspace입니다. 독립
+- **선택한 각 빌드 프로파일에 고정된 lock을 사용합니다.** 루트 `Cargo.lock`은 기본 작업 영역
+  lock이며 루트 `Cargo.toml`은 계속 `package = false`인 virtual workspace입니다. 독립
   release 프로세스에 필요한 경우 독립 배포판은 다른 lock 또는 제약 조건을 소유할 수 있습니다.
   각 런타임 서비스와 공유 패키지는 자체 배포 매니페스트를 소유합니다. 루트 CI는 직접 테스트
   수집에 필요한 패키지 소유 의존성을 포함할 수 있습니다. 패키지 관리자, 고정된 lock,
   cold import 및 소유 테스트가 중복 미러 목록이나 버전 범위의 텍스트 일치 검사 없이 해당
   환경을 검증합니다. 소스 체크아웃 호환성 검사는 서비스 코덱을 가져오기 전에
-  `packages/runtime-diagnostics/src/`를 포함하여 선언된 모든 공유 패키지 소스 루트를 추가합니다.
+  `crates/contracts/fdai-diagnostics/src/`를 포함하여 선언된 모든 공유 패키지 소스 루트를 추가합니다.
   서비스 테스트 모음 매니페스트는 서비스 소유 회귀 검사마다 담당자를 정확히 하나 지정하고,
   의존성 및 가져오기 매니페스트는 서비스가 직접 사용하는 공유 배포판을 모두 명시합니다. 보안
   lockfile 갱신은 이전 이미지 근거를 무효화하며 선택된 이미지를 다시 빌드하고 검사해야 합니다.
@@ -1096,7 +1106,7 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
   없으면 해당 기능이 안전하게 차단됩니다. 보호된 W7 워크플로는 판단, 승인, 실행 또는 승격
   권한을 패키지나 Operator 조립으로 옮기지 않고 정확한 release, Process, 공개 및 보존 근거를
   유지합니다. 경계에 따라 적용되는 최소 계약은 [패키지 보증](package-assurance-ko.md)에서 정의합니다.
-- 서비스 wire 계약은 `packages/service-contracts/src/fdai_service_contracts/`에 있으며, `answer_claims.py`는 검증된 답변 작성자, V-CLAIM, 함의 검토자가 공유하는 권한 없는 명제 스키마를 소유합니다. `execution_safeguards.py`는 Core, 작업 흐름, Isolated 실행기의 생성기와 검증기가 공유하는 공급자 중립 무권한 7개 증명 묶음을 소유합니다. `recorded_resource_state.py`는 Core 변환 결과와 Operator 조회가 공유하는 공급자 중립 상태 경로 적용성 집합, 선택적인 정확한 대상 `serving` 경로 및 범위가 제한된 사용 불가 사유 토큰을 소유합니다. Azure delivery는 기존 `MetricProvider` 경계를 통해 수동적인 서비스 응답 근거를 제공하고 해당 메타데이터는 온톨로지 변환 허용 목록을 통과해 유지됩니다. 공급자 어댑터는 검토된 토큰만 선택할 수 있으며, 공급자 응답 원문과 프로비저닝 기반 추론은 계약 밖에 둡니다. `catalog_integrity.py`, `catalog_roles.py`, `catalog_metadata.py`, `catalog_canonical.py`는 서명된 카탈로그 root, snapshot, timestamp를 네트워크 없이 순수하게 검증하는 코드를 소유하며, Hub, 배포 CLI, Core의 설치 측 최신성 모니터(`delivery/catalog_freshness.py`)가 공유하므로 어떤 검증기도 다른 제품 패키지에 의존하지 않습니다. `wara_guidance.py`와 `reference_image_assets.py`는 출처가 고정된 WARA 도식 안내 계약과 다이제스트를 검증하는 패키지 참고 이미지를 소유하며, Core 내보내기와 Operator 조회가 공유합니다. 두 모듈은 리소스를 평가하거나 근거를 기록하거나 권한을 부여하지 않습니다. `localized_wara_titles`는 리비전, 다이제스트, 수명 주기가 패키지된 설명과 일치하는 컨트롤에만 한국어 표시 제목을 돌려주고, 카탈로그를 사용할 수 없으면 제목을 돌려주지 않으므로 목록이 실패하거나 오래된 제목을 보여 주지 않습니다. 이미지는 검토한 선택 기록 `rule-catalog/guidance/azure-wara/reference-image-reviews.json`을 `scripts/catalog/wara_guidance_image_selection.py`로 적용해야만 포함되며, 이 도구는 공개 출처, 라이선스, 저장소의 동일 바이트 사본을 먼저 확인합니다.
+- 서비스 wire 계약은 `crates/contracts/fdai-contracts/src/`에 있으며, `answer_claims.py`는 검증된 답변 작성자, V-CLAIM, 함의 검토자가 공유하는 권한 없는 명제 스키마를 소유합니다. `execution_safeguards.py`는 Core, 작업 흐름, Isolated 실행기의 생성기와 검증기가 공유하는 공급자 중립 무권한 7개 증명 묶음을 소유합니다. `recorded_resource_state.py`는 Core 변환 결과와 Operator 조회가 공유하는 공급자 중립 상태 경로 적용성 집합, 선택적인 정확한 대상 `serving` 경로 및 범위가 제한된 사용 불가 사유 토큰을 소유합니다. Azure delivery는 기존 `MetricProvider` 경계를 통해 수동적인 서비스 응답 근거를 제공하고 해당 메타데이터는 온톨로지 변환 허용 목록을 통과해 유지됩니다. 공급자 어댑터는 검토된 토큰만 선택할 수 있으며, 공급자 응답 원문과 프로비저닝 기반 추론은 계약 밖에 둡니다. `catalog_integrity.py`, `catalog_roles.py`, `catalog_metadata.py`, `catalog_canonical.py`는 서명된 카탈로그 root, snapshot, timestamp를 네트워크 없이 순수하게 검증하는 코드를 소유하며, Hub, 배포 CLI, Core의 설치 측 최신성 모니터(`delivery/catalog_freshness.py`)가 공유하므로 어떤 검증기도 다른 제품 패키지에 의존하지 않습니다. `wara_guidance.py`와 `reference_image_assets.py`는 출처가 고정된 WARA 도식 안내 계약과 다이제스트를 검증하는 패키지 참고 이미지를 소유하며, Core 내보내기와 Operator 조회가 공유합니다. 두 모듈은 리소스를 평가하거나 근거를 기록하거나 권한을 부여하지 않습니다. `localized_wara_titles`는 리비전, 다이제스트, 수명 주기가 패키지된 설명과 일치하는 컨트롤에만 한국어 표시 제목을 돌려주고, 카탈로그를 사용할 수 없으면 제목을 돌려주지 않으므로 목록이 실패하거나 오래된 제목을 보여 주지 않습니다. 이미지는 검토한 선택 기록 `rule-catalog/guidance/azure-wara/reference-image-reviews.json`을 `scripts/catalog/wara_guidance_image_selection.py`로 적용해야만 포함되며, 이 도구는 공개 출처, 라이선스, 저장소의 동일 바이트 사본을 먼저 확인합니다.
   `operational_activity.py`는 버전이 지정되고 권한을 부여하지 않는 Agent Activity 수명 주기 근거를 소유합니다. 버전 `1.3.0`은 안정적인 활동 신원을 전환 멱등성과 분리하고 기계 처리에 안전한 사유 코드를 요구합니다. `runtime_call.py`는 인증된 런타임 호출 변환 결과에서 사용하는 정확한 호출자 및 대상 Resource 참조와 권한을 부여하지 않는 근거 메타데이터를 소유합니다. Core 조립은 정확한 release, 세대, 범위, 최신성 및 독립 검증기 검사를 통과한 뒤에만 인벤토리를 보강할 수 있습니다. `operator.py`는 `AuditPageProjection`을 추가 기능으로, `AuditQuery.include_summary`를 명시적인 활성화 설정으로 유지합니다. 페이지 전용 읽기가 기본이며 감사 작업 영역만 보존 범위 수치와 무결성 관측을 요청하고, 어느 변환 결과도 승인, 변경 또는 실행 권한을 부여하지 않습니다.
   `reasoning_handles.py`는 Core 전용 결과 핸들, 근거 매니페스트, 집계 및 타입 지정 경로 pushdown, 조회 연속 작업 계약 레코드를 소유합니다. 이들은 rollout에 안전한 N/N-1 스키마 규칙을 가진 읽기 전용 서비스 계약이며, 그 자체로 Core 또는 Operator 런타임 동작을 연결하지 않습니다.
   [커넥터와 관측 계약](aks-outbound-connector-ko.md)은 권한 없이 범위, 시각, 역할을 검증합니다. Core는 인벤토리 반영 권한을 바꾸지 않고 스냅샷, 서명된 사전 점검, 감사된 추천과 근거에 따른 설정 제안 억제를 소유합니다. Operator는 유효기간이 제한된 이벤트를 소비해 Console용 순서 보장 읽기 데이터를 자체 저장합니다. `schemas/<contract-id>/<version>.json` 아래의 버전별 JSON 스키마는 불변이므로 새 필드는
@@ -1122,7 +1132,7 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
   완전성 및 동등성 필드만 비교하며 Azure 프로파일 메타데이터와 등록된 명령 렌더링은
   `delivery/azure/` 아래에 남습니다.
   Core 전용 이벤트, 액션, 룰 및 온톨로지 타입은
-  `services/core-control-plane/src/fdai/shared/contracts/`에 남고 카탈로그 스키마는 `rule-catalog/schema/` (종류별
+  `crates/contracts/fdai-contracts/src/`에 남고 카탈로그 스키마는 `rule-catalog/schema/` (종류별
   JSON 스키마)에 있으며 **semver** 버전을 갖고, 메이저 안에서는 하위 호환되는
   하게만 변경됩니다; breaking 변경은 메이저를 올리고 마이그레이션 노트를 제공합니다. 이들
   완전한 승격 인벤토리 관찰은 공유 `inventory_observation.py` 전송 계약을 사용합니다.
@@ -1131,8 +1141,8 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
   넘는 관찰은 브로커가 수락하기 전에 실패합니다. 조회된 공급자 변경 피드도 `validate_inventory_change_event`로 같은 상한을 적용합니다. 이들 타입의 런타임 인스턴스 저장은
   [llm-strategy-ko.md § 온톨로지 Storage 배치](llm-strategy-ko.md#ontology-storage-layout)
   에서 다룹니다.
-- `services/core-control-plane/src/fdai/core/tiers/t0_deterministic` (deterministic-engine)과
-  `services/core-control-plane/src/fdai/core/risk_gate`의 테스트는 안전 코어입니다. >= 90% 커버리지 게이트를
+- `crates/core/fdai-domain-core/src/tiers/t0_deterministic` (deterministic-engine)과
+  `crates/core/fdai-domain-core/src/risk_gate`의 테스트는 안전 코어입니다. >= 90% 커버리지 게이트를
   유지하고 "high-risk는 절대 auto-execute 하지 않는다", "shadow-mode는 절대 변형하지 않는다",
   "액션 재적용은 no-op이다", "`consider_promotion`이 만든 `ActionPromotionRegistry`의 변형은
   실패한 영속 저장에서 절대 살아남지 않는다"(registry의 `restore`가 이를 롤백합니다)를
@@ -1141,7 +1151,7 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
   (`fdai/core/executor/lock.py`)을 유지하므로, 같은 ActionType에 대한 두 개의 동시 실패
   promotion이 서로 끼어들어 영속화되지 않은 enforce 기록을 리더에게 노출할 수 없습니다. 모든 액션
   경로는 shadow-mode 테스트와 롤백 테스트를 갖습니다.
-- 규칙과 정책 변경은 회귀 테스트와 함께 나갑니다. `services/core-control-plane/src/fdai/rule_catalog/pipeline/`
+- 규칙과 정책 변경은 회귀 테스트와 함께 나갑니다. `services_rs/core-control-plane/src/rule_catalog/pipeline/`
   승격 게이트는 실패한 회귀 스위트나 정책 위반 escape가 있으면 블록됩니다.
 - 사례 보존, 검토 기한, 이미지 만료, 권한 부여 기간처럼 기한이 있는 근거를 다루는 테스트는 테스트
   대상 구성 요소마다 fixture의 유효 기간 안에 있는 고정 시계를 줍니다. 구성 요소가 시계를 받지

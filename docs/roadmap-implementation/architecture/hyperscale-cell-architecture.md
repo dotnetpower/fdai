@@ -19,6 +19,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
 | 2026-08-14 | deferred | Adopted the implementation ledger without reconstructing earlier provenance and recorded Plan B as trigger-gated Phase 4 work. | `current change`; current source boundaries and the Phase 4 owner document cited in the scope table. | Measure a hyperscale trigger, approve the profile and cell boundary, then implement and validate the bounded work below. |
+| 2026-11-30 | in-progress | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | Complete the open verification or operational items below under the Pure-Rust workspace. |
 
 ### Remaining work
 

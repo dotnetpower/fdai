@@ -340,7 +340,7 @@ customer-connector parts are fork seams with abstaining defaults.
 | Ontology claim inventory | `inventory_claims`, `reconcile_claims` | `rule_catalog/pipeline/distill/ontology_claims.py` |
 | Envelope provenance and format equivalence | `manual_document_from_envelope`, normalized claim/proposal/graph digests | `rule_catalog/pipeline/distill/ontology_ingestion.py`, `ontology_evaluation.py` |
 | Ontology proposal + verifier | strict compiler, authority/identity/evidence gates, review package | `rule_catalog/pipeline/distill/ontology_*.py` |
-| Private handover package lifecycle | Norns immutable compilation; Mimir independent review, retirement, and conditional scrubbing | [Retention policy](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/handover_retention.py), [private SQL packages](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_handover_semantics.py) |
+| Private handover package lifecycle | Norns immutable compilation; Mimir independent review, retirement, and conditional scrubbing | [Retention policy](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs), [private SQL packages](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs) |
 | Orchestrator + CLI | `build_distillation_plan`, `distill_cli` | `rule_catalog/pipeline/distill/orchestrator.py`, `distill_cli.py` |
 | Source parser id | `manual-distill` source-manifest parser | `rule_catalog/schema/source_manifest.schema.json` |
 | Container wiring | `distiller`, default `AbstainingDistiller` | `composition/` |

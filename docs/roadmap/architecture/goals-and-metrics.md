@@ -79,7 +79,7 @@ Terms used across all metrics, fixed here to avoid ambiguity:
   treatment can contain different real events, but both use the same protocol and neither event is
   executed through both arms.
 
-> **Current coverage gap:** `services/core-control-plane/tests/scenarios/manifests/v2026.10.json`
+> **Current coverage gap:** `services_rs/core-control-plane/tests/scenarios/manifests/v2026.10.json`
 > records complete frozen coverage for SRE, ARB / Change Safety, FinOps, DR, and Chaos. Each pack
 > cites a reviewed capability-specific outcome test in addition to inherited deterministic replay
 > evidence. FDAI must not claim complete domain coverage for a deployed runtime or measured
@@ -220,7 +220,7 @@ Every metric maps to a concrete telemetry source so the dashboard is buildable, 
   inflate its sample size. Cost remains attributed per normalized event. Retries and corrections
   replace prior values instead of adding statistical weight.
 - **MTTR (metric 3a)** is computed by the pure aggregator
-  [`core/measurement/mttr.py`](../../../services/core-control-plane/src/fdai/core/measurement/mttr.py), which folds resolved
+  [`core/measurement/mttr.py`](../../../crates/core/fdai-domain-core/src/migrated/measurement/mttr.rs), which folds resolved
   incidents (`resolved_at - opened_at`) into **mean, median, and p90** seconds; unresolved and
   integrity-violating incidents are counted but excluded, never contributing a `0` or a
   negative duration. The protected measurement-source importer feeds independently admitted

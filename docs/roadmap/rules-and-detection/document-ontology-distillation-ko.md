@@ -1,7 +1,7 @@
 ---
 translation_of: document-ontology-distillation.md
-translation_source_sha: 7df6fdc8a200bf48c6a84506b0c6260970b91a4d
-translation_revised: 2026-10-19
+translation_source_sha: 479d93ff06e03f47b565956cd975b314148763dd
+translation_revised: 2026-11-30
 ---
 # 문서 온톨로지 증류
 
@@ -212,7 +212,7 @@ release 평가는 세 가지 결정을 사용합니다.
 evidence-only이자 review-only입니다. 통과 결과는 실행 권한을 부여하거나 온톨로지 변경을 promote하거나
 기능 모드를 변경하지 않습니다.
 
-Public-corpus 실행 장치는 `services/core-control-plane/tests/evaluation/` 아래 머신 매니페스트를 읽습니다. 각 출처 항목은 고정된
+Public-corpus 실행 장치는 `services_rs/core-control-plane/tests/evaluation/` 아래 머신 매니페스트를 읽습니다. 각 출처 항목은 고정된
 id, HTTPS URL, SHA-256, license id와 license 출처, format, 언어, 출처 바이트/줄 개수 및 예상
 점유 신호가 포함된 critical source-line 해시를 두 개 이상 고정합니다. 출처 본문은 저장소 밖에
 둡니다. 호출자가 temporary 또는 캐시 디렉터리를 선택합니다.

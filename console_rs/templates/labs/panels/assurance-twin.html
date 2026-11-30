@@ -1,4 +1,86 @@
-          <section class="panel-view" data-panel-id="assurance-twin" data-hub-root="labs" data-panel-title="사전 검증 시뮬레이션" data-panel-summary="변경 적용 전/후 정책 비교, 영향 리소스 및 출처 해시 검증" hidden>
+          <section class="panel-view" data-panel-id="assurance-twin" data-hub-root="labs" data-panel-title="변경 영향 시뮬레이션" data-panel-summary="변경 적용 전/후 정책 비교, 영향 리소스 및 출처 해시 검증" hidden>
+            <section class="surface-card" id="slTwinSimCard" aria-label="What-If 다중 분기 시뮬레이터">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">What-If 다중 분기 시뮬레이터 (Copy-on-Write)</h3>
+                  <p class="card-desc">실제 온톨로지 그래프 위에서 여러 변경 분기를 동시에 모의 실행하고 Conformal 90% 신뢰구간·억제 가드·영향 범위를 비교합니다.</p>
+                </div>
+                <div class="toolbar-inline">
+                  <span class="cs-status-inline tone-live" id="slSimAuthBadge"><span class="cs-dot"></span>실행 권한 없음 · 변이 0건</span>
+                  <span class="cs-status-inline tone-neutral" id="slSimFidelityBadge"><span class="cs-dot"></span>Shadow 미보정</span>
+                </div>
+              </div>
+              <div class="sl-sim-controls" role="group" aria-label="시뮬레이션 입력 조건">
+                <label class="sl-sim-field">
+                  <span>대상 온톨로지 리소스</span>
+                  <select class="cs-select" id="slSimTargetSelect" aria-label="시뮬레이션 대상 리소스">
+                    <option value="">시뮬레이션 대상 리소스 선택 (실측 로드)</option>
+                  </select>
+                </label>
+                <label class="sl-sim-field">
+                  <span>변경 시나리오 (ActionType)</span>
+                  <select class="cs-select" id="slSimScenarioSelect" aria-label="변경 시나리오 유형">
+                    <option value="scale_capacity">커넥션 풀 · 용량 증설 (지연/큐 포화)</option>
+                    <option value="network_policy">네트워크 정책 변경 (위험 지수/차단)</option>
+                    <option value="region_failover">리전 장애 조치 리허설 (예상 RTO)</option>
+                    <option value="cost_sku_rightsize">SKU · 레플리카 최적화 (여유 용량/지연)</option>
+                  </select>
+                </label>
+                <label class="sl-sim-field">
+                  <span>서킷브레이커 가드 (unless)</span>
+                  <select class="cs-select" id="slSimGuardBreaker" aria-label="서킷브레이커 보호 가드">
+                    <option value="false">비활성 (전파 허용)</option>
+                    <option value="true">활성 (전파 억제)</option>
+                    <option value="unknown">미확인 (불확실 분리)</option>
+                  </select>
+                </label>
+                <label class="sl-sim-field">
+                  <span>정책 · 오토스케일 가드 (unless)</span>
+                  <select class="cs-select" id="slSimGuardPolicy" aria-label="정책 및 오토스케일 가드">
+                    <option value="false">비활성 (전파 허용)</option>
+                    <option value="true">활성 (전파 억제)</option>
+                    <option value="unknown">미확인 (불확실 분리)</option>
+                  </select>
+                </label>
+                <div class="sl-sim-run-actions">
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSimRunBtn">다중 분기 실행 ▶</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimCopyProposalBtn" disabled>승인 초안 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slSimAskChatBtn" disabled>비교 결과 질문</button>
+                </div>
+              </div>
+              <div class="sl-venue-strip" id="slSimMetaStrip" aria-live="polite">
+                <div class="sl-venue-item"><span>근거 출처</span><strong id="slSimGrounding">실행 대기</strong></div>
+                <div class="sl-venue-item"><span>최적 추천 분기</span><strong id="slSimRecBranch">—</strong></div>
+                <div class="sl-venue-item"><span>비교 다이제스트</span><code class="cell-mono" id="slSimCompDigest">—</code></div>
+              </div>
+              <div class="table-wrap">
+                <table class="cs-table" id="slSimBranchTable">
+                  <thead>
+                    <tr>
+                      <th>가상 분기 (Scenario Branch)</th>
+                      <th class="sl-table-num">개입 do(X)</th>
+                      <th class="sl-table-num">예측 결과 (Conformal 90%)</th>
+                      <th class="sl-table-num">수렴 · 억제 · 불확실</th>
+                      <th>예상 비용 델타</th>
+                      <th>판정</th>
+                      <th>시나리오 해시</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td colspan="7" class="cell-muted">대상 리소스와 시나리오를 선택한 뒤 [다중 분기 실행 ▶]을 누르면 CoW 분기 결과를 비교합니다.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="sl-sim-blast-wrap">
+                <div class="sl-panel-toolbar">
+                  <div class="insp-title" id="slSimBlastTitle">온톨로지 1~2-Hop 영향 범위 (Blast Radius)</div>
+                  <span class="cell-muted" id="slSimBlastMeta" style="font-size:12px">실행 후 연결 리소스가 표시됩니다.</span>
+                </div>
+                <div class="sl-sim-blast-list" id="slSimBlastList">
+                  <div class="sl-unmeasured-note">시뮬레이션을 실행하면 대상 리소스 기준 실제 온톨로지 연결 영향 범위를 표시합니다.</div>
+                </div>
+              </div>
+            </section>
             <section class="surface-card">
               <div class="card-head">
                 <div>

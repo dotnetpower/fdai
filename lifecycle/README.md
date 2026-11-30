@@ -16,19 +16,19 @@ tests, so the five-service set under `services/` stays unchanged.
 | [hub/](hub/README.md) | Lifecycle Hub: computes, signs, and serves Lifecycle Plans, and records execution reports | #1949 |
 | `agent/` | Lifecycle agent: polls the Hub, verifies Plans, and reports dry-run results | #1951 |
 | `tests/` | Hub-agent lifecycle loop, end to end on loopback | #1952 |
-| [demo/](demo/README.md) | Apply demo: the agent upgrades one workload by Hub Plans, rolls back a broken Release, and the Hub holds the Entity | |
+| [demo/](../_archive/python/lifecycle/demo/README.md) | Apply demo: the agent upgrades one workload by Hub Plans, rolls back a broken Release, and the Hub holds the Entity | |
 
 Shared Plan, Release, and constraint checks stay in
-[packages/deployment-cli/](../packages/deployment-cli) until the `lifecycle-contracts` extraction in
+[packages/deployment-cli/](../tools_rs/fdai-deployment-cli/src/) until the `lifecycle-contracts` extraction in
 Lifecycle I1.
 
 ## Testing
 
-The root `pyproject.toml` collects `lifecycle/` tests. Run one component's tests from the repository
+The root `Cargo.toml` collects `lifecycle/` tests. Run one component's tests from the repository
 root:
 
 ```bash
-uv run --no-sync pytest lifecycle/hub/tests -q
+uv run --no-sync pytest lifecycle_rs/hub/tests -q
 ```
 
 ### Lifecycle loop

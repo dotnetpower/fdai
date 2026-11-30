@@ -266,7 +266,7 @@ pseudonymized or omitted, while their actual counts and recorded relationships a
 
 The Azure Resource Graph transport declares a default sustained shared budget of **3 requests per second**
 and a burst allowance of **15** in
-[`arg_transport.py`](../../services/core-control-plane/src/fdai/delivery/azure/arg_transport.py).
+[`arg_transport.py`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_transport.rs).
 This is a rate limiter shared by concurrent queries, not a scheduler that detects changes
 three times per second.
 

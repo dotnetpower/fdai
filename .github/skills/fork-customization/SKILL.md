@@ -53,7 +53,7 @@ the signed integrity manifest (`check-integrity.sh`), so it never drifts.
      (rule, ActionType, ObjectType, Rego overlay) that conforms to an unchanged
      schema = EDITABLE, do it in the fork.
 3. **Does the seam already exist?** Almost always yes. Search
-   `services/core-control-plane/src/fdai/shared/providers/` for the Protocol before concluding you need a
+   `crates/ports/fdai-ports/src/` for the Protocol before concluding you need a
    core edit.
 
 ## Decision tree
@@ -61,7 +61,7 @@ the signed integrity manifest (`check-integrity.sh`), so it never drifts.
 ```text
 Want to customize behavior X.
   |
-  Is there a Protocol seam for X in services/core-control-plane/src/fdai/shared/providers/?
+  Is there a Protocol seam for X in crates/ports/fdai-ports/src/?
   |-- YES -> write a concrete class in fork/adapters/, bind it in
   |          fork/composition_root.py via dataclasses.replace(). DONE.
   |
@@ -71,7 +71,7 @@ Want to customize behavior X.
   |
   Is X a new bespoke contract type?
   |-- YES -> subclass ContractBase in the fork package
-  |          (never edit services/core-control-plane/src/fdai/shared/contracts/). DONE.
+  |          (never edit crates/contracts/fdai-contracts/src/). DONE.
   |
   None of the above -> you have found a genuine upstream gap.
       -> open an upstream issue, OR ship a fork-local wrapper that

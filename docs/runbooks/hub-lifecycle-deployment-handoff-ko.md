@@ -1,8 +1,8 @@
 ---
 title: Hub 배포 인수인계
 translation_of: hub-lifecycle-deployment-handoff.md
-translation_source_sha: 07905bf7762019abc40b01f3c0e87906b52c5fcc
-translation_revised: 2026-10-27
+translation_source_sha: df0b8f4b5b9779c658d66935a314de04ce1396cd
+translation_revised: 2026-11-30
 ---
 # Hub 배포 인수인계
 
@@ -262,7 +262,7 @@ Agent principal을 지정해 `fdai-lifecycle-hub complete-native-transition`을 
 
 기존 HTTP RBAC 구성은 CronJob 권한을 부여하지 않습니다. 주기 작업 묶음에는 별도로 검토한
 네임스페이스의 `batch/cronjobs` Role이 필요합니다.
-[선택적 구성 예](../../lifecycle/agent/deploy/scheduled-runtime-rbac.yaml)를 참조하세요.
+[선택적 구성 예](../../lifecycle_rs/agent/src/)를 참조하세요.
 Secret 읽기, 신원 변경이나 클러스터 전체 권한은 부여하지 않습니다.
 이를 적용하는 것은 별도 권한 변경이며 이 문서가 조용히 수행하는 단계가 아닙니다.
 

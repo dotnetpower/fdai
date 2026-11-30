@@ -3,21 +3,22 @@ title: Operator API Production Deployment
 ---
 # Operator API Production Deployment
 
-The upstream repo ships the console Operator API as the independent
-[`fdai-operator-service`](../../../services/operator-service/) distribution. Local and deployed
-profiles use the same public ASGI factory, `fdai_operator_service.main:create_app`, while explicit
-environment values select the execution venue, Entra verifier, PostgreSQL stores, and Kafka
-transport. This document covers the deployed production composition.
+The upstream repo ships the console Operator API as the independent Pure-Rust
+[`fdai-operator-service`](../../../services_rs/operator-service/) crate and Axum binary. Local and
+deployed profiles run the same binary entrypoint (`services_rs/operator-service/src/main.rs`) over
+`crates/adapters/fdai-http-runtime`, while explicit environment values select the execution venue,
+Entra JWT verifier, PostgreSQL stores, and Kafka transport. This document covers the deployed
+production composition.
 
 > **Scope**: this is a Tier B reference. The full dev/prod parity contract
 > lives in [dev-and-deploy-parity.md](dev-and-deploy-parity.md); the
 > deployment topology lives in [deployment.md](deployment.md).
 ## Design at a glance
 
-- **Service-owned factory.** The deployed process calls
-  [`fdai_operator_service.main:create_app`](../../../services/operator-service/src/fdai_operator_service/main.py),
-  which builds the service-owned runtime without importing the control-plane implementation.
-  Cloud-resource mutation remains outside the API. Opt-in
+- **Service-owned Axum entrypoint.** The deployed process runs
+  [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs),
+  which builds the service-owned Axum router without importing the Core control-plane service
+  binary. Cloud-resource mutation remains outside the API. Opt-in
   POST routes record proposals, approvals, or access requests but never hold
   the executor identity. The
   staging/prod tripwires (CORS `*` refused, dev-mode refused) apply
@@ -60,9 +61,9 @@ Required (fail-fast at startup):
 
 | Variable | Purpose |
 |----------|---------|
-| `FDAI_DATABASE_URL` | Deployed production psycopg 3 DSN. Accepted schemes: `postgresql://`, `postgres://`, and `postgresql+psycopg://`. When omitted, database-backed projections are explicitly unavailable. |
+| `FDAI_DATABASE_URL` | Deployed production PostgreSQL DSN consumed by [`fdai-adapter-postgres`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs). Accepted schemes: `postgresql://` and `postgres://`. When omitted, database-backed projections are explicitly unavailable. |
 | `FDAI_DATABASE_ROLE` | Must be `fdai_operator` whenever `FDAI_DATABASE_URL` is set. |
-| `FDAI_ENTRA_TENANT_ID` | Consumed by [`EntraJwtVerifier.from_env`](../../../services/operator-service/src/fdai_operator_service/). |
+| `FDAI_ENTRA_TENANT_ID` | Consumed by [`fdai-http-runtime/src/auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) and [`services_rs/operator-service`](../../../services_rs/operator-service/src/). |
 | `FDAI_API_AUDIENCE` | The `fdai-api` application (client) ID, which is the `aud` of its v2 access tokens. Not the `api://<guid>` App ID URI. |
 | `FDAI_RBAC_READERS_GROUP_ID` | Entra group `objectId` mapped to the Reader role. |
 | `FDAI_RBAC_CONTRIBUTORS_GROUP_ID` | Entra group `objectId` mapped to Contributor. |
@@ -116,36 +117,31 @@ browser, and don't include group membership write access.
 ## Run it
 
 ```bash
-uvicorn fdai_operator_service.main:create_app \
-    --factory --host 0.0.0.0 --port 8000
+cargo run --locked -p fdai-operator-service
+# Or via the distroless production container image (deploy_rs/Dockerfile.distroless):
+# /usr/local/bin/fdai-operator-service
 ```
 
-The `app` factory is called once per worker; every env var above must be
-in scope for the process. In a Container Apps revision the env is
-projected from a `containerapp.secrets` entry that references the Key
-Vault secret directly ([app-shape.instructions.md § Azure Mapping](../../../.github/instructions/app-shape.instructions.md#azure-mapping-draft---reconfirm-preview-services-at-adoption-time)).
+Every env var above must be in scope for the process. In a Container Apps or AKS revision
+([`deploy_rs/k8s-operator-deployment.yaml`](../../../deploy_rs/k8s-operator-deployment.yaml)) the
+env is projected from a `containerapp.secrets` or Key Vault CSI secret reference
+([app-shape.instructions.md § Azure Mapping](../../../.github/instructions/app-shape.instructions.md#azure-mapping-draft---reconfirm-preview-services-at-adoption-time)).
 
 ## What lives where
 
-- [`main.py`](../../../services/operator-service/src/fdai_operator_service/main.py) - public ASGI factory export and service entrypoint.
-- [`production.py`](../../../services/operator-service/src/fdai_operator_service/production.py) - validated uvicorn lifecycle.
-- [`environment.py`](../../../services/operator-service/src/fdai_operator_service/environment.py) - immutable environment validation.
-- [`composition.py`](../../../services/operator-service/src/fdai_operator_service/composition.py) - Entra, PostgreSQL, route-family, semantic bus, relay, readiness, and lifecycle composition.
-- [`postgres.py`](../../../services/operator-service/src/fdai_operator_service/postgres.py) and [`postgres_family_store.py`](../../../services/operator-service/src/fdai_operator_service/postgres_family_store.py) - authoritative read and family stores.
-- [`adapters/live_stage_kafka.py`](../../../services/operator-service/src/fdai_operator_service/adapters/live_stage_kafka.py)
-  - owns the Kafka consumer lifecycle and commit-after-processing behavior.
-- [`streaming/live_stream.py`](../../../services/operator-service/src/fdai_operator_service/) and
-  [`streaming/stage_frames.py`](../../../services/operator-service/src/fdai_operator_service/) and
-  [`streaming/agent_frames.py`](../../../services/operator-service/src/fdai_operator_service/)
-  - provide bounded SSE fan-out, validate untrusted stage/runtime records, and preserve the
-  `event: stage` and agent `event: message` contracts expected by the browser.
+- [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs) - Axum binary entrypoint and live server wiring.
+- [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - service router assembly, migrated handler bindings, and health/metrics surface.
+- [`services_rs/operator-service/src/subscription_shield_projection.rs`](../../../services_rs/operator-service/src/subscription_shield_projection.rs) - read-only subscription security projection.
+- [`crates/adapters/fdai-http-runtime/src/axum_server.rs`](../../../crates/adapters/fdai-http-runtime/src/axum_server.rs) and [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - validated Axum server lifecycle, CORS policy, Entra JWT auth, and SSE streaming.
+- [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - real async PostgreSQL driver with TLS (`tokio-rustls`) and timeouts.
+- [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - real async Kafka wire-protocol transport for live stage/agent relays.
+- [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - migrated operator route families, streaming frames, and projection handlers.
 
 ## Testing
 
-- `services/operator-service/tests/test_operator_service_composition.py` - environment and composition guards.
-- `services/operator-service/tests/test_operator_service_postgres.py` - DSN, query, timeout, and row mapping contracts.
-- `services/operator-service/tests/test_live_stream.py` - stage relay, malformed-frame rejection, and lifecycle behavior.
-- `services/operator-service/tests/test_semantic_kafka_adapter.py` and `test_semantic_turn_bridge.py` - semantic transport, replay, lease, and lifecycle behavior.
+- `cargo test -p fdai-operator-service` - Operator Service composition, route handlers, SSE guards, and projection tests.
+- `cargo test -p fdai-http-runtime` - Axum lifecycle, auth, CORS, and live infrastructure guard tests.
+- `cargo test -p fdai-adapter-postgres -p fdai-adapter-kafka` - PostgreSQL and Kafka adapter contracts.
 
 ## Related docs
 

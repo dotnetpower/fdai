@@ -155,6 +155,6 @@ families remain short of end-to-end acceptance. The ledger records observable re
 | Existing typed conversation planning | [Hierarchical conversation planning](hierarchical-conversation-planning.md) |
 | Secured query and provider boundaries | [Ontology query coverage](ontology-query-coverage-implementation-plan.md) |
 | Inventory document presentation | [Production A3 channel runtime](production-a3-channel-runtime.md) |
-| Query and metric implementation | [Ontology platform source](../../../services/core-control-plane/src/fdai/core/ontology_platform/) |
-| Native provider adapters | [Azure delivery source](../../../services/core-control-plane/src/fdai/delivery/azure/) |
-| Document generation and delivery | [Operator conversation source](../../../services/operator-service/src/fdai_operator_service/families/conversation/) |
+| Query and metric implementation | [Ontology platform source](../../../crates/core/fdai-domain-core/src/migrated/ontology_platform/) |
+| Native provider adapters | [Azure delivery source](../../../crates/adapters/fdai-adapter-cloud/src/) |
+| Document generation and delivery | [Operator conversation source](../../../services_rs/operator-service/src/migrated/families/conversation/) |

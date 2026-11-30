@@ -109,7 +109,7 @@ unique capability ids, disabled-first state, and a mandatory security review. Dy
 embedded credentials, direct executor access, network installers, and default-enforce behavior are
 schema-level failures.
 
-The optional `extensions/code-assurance/` workspace package stays outside the FDAI wheel. It uses
+The optional `extensions_rs/code-assurance/` workspace package stays outside the FDAI wheel. It uses
 `Pull requests: read` evidence only, caps files and patch characters, rechecks the immutable base and
 head SHAs after pagination, and reports omitted patches as incomplete coverage. Its two tools and
 skills start in shadow mode. A digest-bound `ExtensionPackage` installs disabled and requires the

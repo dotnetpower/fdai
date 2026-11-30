@@ -1,8 +1,8 @@
 ---
 title: 기능 번들 수명 주기
 translation_of: capability-bundle-lifecycle.md
-translation_source_sha: 2e2acf21f5f35aa847bb82358a3b92d23a77a186
-translation_revised: 2026-10-04
+translation_source_sha: d794224675fad90797e55a1224b7f3e77d0ee6f6
+translation_revised: 2026-11-30
 ---
 # 기능 번들 수명 주기
 
@@ -35,7 +35,7 @@ risk, 실행, 복구 및 감사 경로에 유지합니다.
 또는 프로바이더 id는 암시적으로 덮어쓰지 않고 설정 오류로 처리합니다. `ActionType`과
 `Workflow` 연결은 참조일 뿐이며 변경 요청은 계속 trust 라우터, risk 게이트, 실행기, 감사
 경로로 다시 들어갑니다. 복사해서 사용할 수 있는 읽기 전용 프로바이더와 번들은 [Core 패키지
-루트](../../../services/core-control-plane/src/fdai/)를 참조하세요.
+루트](../../../services_rs/core-control-plane/src/)를 참조하세요.
 
 ## 확장 수명 주기
 

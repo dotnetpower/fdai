@@ -1,8 +1,8 @@
 ---
 title: 에이전트 판테온 지원 부록
 translation_of: README.md
-translation_source_sha: 0b8f45528ee6b4166bae21ced5032f1f387b4cd2
-translation_revised: 2026-09-30
+translation_source_sha: acb38736b4d519aaa8de558fb04563eba876ebdd
+translation_revised: 2026-11-30
 ---
 
 # 에이전트 판테온 지원 부록
@@ -20,7 +20,7 @@ translation_revised: 2026-09-30
 
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| 보안 에스컬레이션 및 범위가 제한된 관리자 전달 | implemented | [`test_wave6_handoff_security.py`](../../../services/core-control-plane/tests/agents/test_wave6_handoff_security.py) | 집중 테스트는 RBAC 거부 보안 이벤트, 결정론적 심각도, 중복 제거, 이동 시간 창 비율 제한 및 대기 가능한 전달 어댑터를 다룹니다. 실제 채널 전달을 증명하지는 않습니다. |
+| 보안 에스컬레이션 및 범위가 제한된 관리자 전달 | implemented | [`test_wave6_handoff_security.py`](../../../_archive/python/services/core-control-plane/tests/agents/test_wave6_handoff_security.py) | 집중 테스트는 RBAC 거부 보안 이벤트, 결정론적 심각도, 중복 제거, 이동 시간 창 비율 제한 및 대기 가능한 전달 어댑터를 다룹니다. 실제 채널 전달을 증명하지는 않습니다. |
 | 고정 판테온 및 W0-W8 런타임 메커니즘 | implemented | [에이전트 판테온 구현 상태](agent-pantheon-implementation-ko.md#구현-상태) | 프레임워크, 거버넌스, 파이프라인, shadow 작업 흐름, KPI 및 성능 저하 메커니즘에 집중 테스트 근거가 있습니다. 운영 검증은 별도입니다. |
 | 에이전트 간 작업 흐름 카탈로그 및 롤아웃 | in-progress | [에이전트 작업 흐름 구현 상태](agent-workflows-ko.md#구현-상태), [shadow 롤아웃 구현 상태](agent-workflow-rollout-ko.md#구현-상태) | 13개 작업 흐름 레지스트리와 shadow 추적은 구현됐습니다. 카탈로그 투영, 보존된 런타임 추적, 측정된 게이트 및 독립적인 승격은 아직 완료되지 않았습니다. |
 | 제한된 작업 워커 | in-progress | [제한된 작업 워커 구현 상태](../../roadmap-implementation/agents/bounded-task-workers.md#implementation-status) | 워커 코어, 영속 저장소, 명시적으로 활성화하는 운영 구성은 구현됐습니다. 상위 요청 접수, 저장소 기반 조회 결과, Console 표시, 분리된 작업의 완료 전달과 통제된 런타임 근거는 미완료입니다. |

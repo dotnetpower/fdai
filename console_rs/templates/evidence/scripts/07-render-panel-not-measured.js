@@ -151,7 +151,7 @@
       if (rcaDone) rcaDone.textContent = "14건 (확정 13 · 보류 1)";
       if (rcaRate) rcaRate.textContent = "92.8%";
       if (rcaTime) rcaTime.textContent = "42초";
-      setPillDrawerAttrs("evRcaStatDone", "최근 7일 · Mimir 인과 그래프 (Sample)", "완료된 분석|14건;근거 확정|13건;근거 부족 보류|1건");
+      setPillDrawerAttrs("evRcaStatDone", "최근 7일 · Mimir 인과 그래프 (Sample · 표본 2건 로드)", "완료된 분석|14건 (표본 2건 로드);근거 확정|13건;근거 부족 보류|1건");
       setPillDrawerAttrs("evRcaStatRate", "헌법 제3조 상관≠인과 준수 (Sample)", "근거 충족률|92.8%;원인 제외 분리|100%;미측정 신뢰도|0 대체 금지");
       setPillDrawerAttrs("evRcaStatTime", "토폴로지·시계열 상관 탐색 (Sample)", "평균 분석 시간|42초;목표|60초 이내;주 분석 에이전트|Mimir · Muninn");
 
@@ -852,6 +852,34 @@
       }
     }
 
+    function syncRcaStatStripAttrs(totalCases, groundedCnt, abstainedCnt, transCnt, hypCnt) {
+      var doneEl = document.getElementById("evRcaStatDone");
+      var rateEl = document.getElementById("evRcaStatRate");
+      var timeEl = document.getElementById("evRcaStatTime");
+      if (doneEl) doneEl.textContent = fmtNum(totalCases) + "건 (확정 " + fmtNum(groundedCnt) + " · 보류 " + fmtNum(abstainedCnt) + ")";
+      setPillDrawerAttrs(
+        "evRcaStatDone",
+        "실시간 원인 분석 집계",
+        "전체 사건|" + fmtNum(totalCases) + "건;근거 확인|" + fmtNum(groundedCnt) + "건;근거 부족 보류|" + fmtNum(abstainedCnt) + "건",
+        "원천 투영|인시던트·가설 원장"
+      );
+      var rateLabel = totalCases > 0 ? ((groundedCnt / totalCases) * 100).toFixed(1) + "%" : "미측정";
+      if (rateEl) rateEl.textContent = rateLabel;
+      setPillDrawerAttrs(
+        "evRcaStatRate",
+        "실측 집계 (헌법 제3조 상관≠인과)",
+        "근거 충족률|" + rateLabel + ";관측 상태 전이|" + fmtNum(transCnt) + "건;미측정 신뢰도|0 대체 금지",
+        "원천 투영|상태 전이 기록"
+      );
+      if (timeEl) timeEl.textContent = "미측정";
+      setPillDrawerAttrs(
+        "evRcaStatTime",
+        "실측 집계 (분석 소요 시간 미계측)",
+        "평균 분석 시간|미측정 (계측값 없음);최근 원인 분석 가설|" + fmtNum(hypCnt) + "건",
+        "원천 투영|운영 이력 가설 기록"
+      );
+    }
+
     function hydrateRcaFromLive(d, fromPulse) {
       if (!isEvidenceLiveMode()) return;
       var data = d.data || {};
@@ -866,23 +894,12 @@
       var transCount = typeof summary.transition_count === "number" ? summary.transition_count : transitions.length;
       var hypCount = typeof summary.hypothesis_count === "number" ? summary.hypothesis_count : hyps.length;
 
-      var doneEl = document.getElementById("evRcaStatDone");
-      var rateEl = document.getElementById("evRcaStatRate");
-      var timeEl = document.getElementById("evRcaStatTime");
-      if (doneEl) doneEl.textContent = fmtNum(caseCount) + "건 (확정 " + fmtNum(groundedCount) + " · 보류 " + fmtNum(abstainedCount) + ")";
-      setPillDrawerAttrs("evRcaStatDone", "실시간 원인 분석 집계", "전체 사건|" + fmtNum(caseCount) + "건;근거 확인|" + fmtNum(groundedCount) + "건;근거 부족 보류|" + fmtNum(abstainedCount) + "건", "원천 투영|인시던트 투영 저장소");
-
-      var rateLabel = caseCount > 0 ? ((groundedCount / caseCount) * 100).toFixed(1) + "%" : "미측정";
-      if (rateEl) rateEl.textContent = rateLabel;
-      setPillDrawerAttrs("evRcaStatRate", "실측 집계 (헌법 제3조 상관≠인과)", "근거 충족률|" + rateLabel + ";관측 상태 전이|" + fmtNum(transCount) + "건;미측정 신뢰도|0 대체 금지", "원천 투영|상태 전이 기록");
-
-      if (timeEl) timeEl.textContent = "미측정";
-      setPillDrawerAttrs("evRcaStatTime", "실측 집계 (분석 소요 시간 미계측)", "평균 분석 시간|미측정 (계측값 없음);최근 원인 분석 가설|" + fmtNum(hypCount) + "건", "원천 투영|운영 이력 가설 기록");
+      syncRcaStatStripAttrs(caseCount, groundedCount, abstainedCount, transCount, hypCount);
 
       liveHydrationFlags.rca = true;
       livePanelStatus.rca = "measured";
 
-      if (cases.length === 0) {
+      if (cases.length === 0 && hyps.length === 0) {
         RCA_CASES = {};
         rcaState.caseId = "";
         setSelectOptions(document.getElementById("evRcaCaseSelect"), [{ value: "", label: "수집된 원인 분석 사건 없음 (0건)" }], "");
@@ -891,14 +908,40 @@
         return;
       }
 
+      function rcaIconForText(txt) {
+        var low = String(txt || "").toLowerCase();
+        if (low.indexOf("postgres") !== -1 || low.indexOf("psql") !== -1 || low.indexOf("sql") !== -1) return "/azure-icons/postgresql.svg";
+        if (low.indexOf("aks") !== -1 || low.indexOf("kube") !== -1) return "/azure-icons/kubernetes-services.svg";
+        if (low.indexOf("redis") !== -1 || low.indexOf("cache") !== -1) return "/azure-icons/cache-redis.svg";
+        if (low.indexOf("key-vault") !== -1 || low.indexOf("keyvault") !== -1 || low.indexOf("kv-") !== -1) return "/azure-icons/key-vault.svg";
+        if (low.indexOf("storage") !== -1 || low.indexOf("disk") !== -1) return "/azure-icons/storage-account.svg";
+        if (low.indexOf("nsg") !== -1 || low.indexOf("firewall") !== -1 || low.indexOf("network") !== -1) return "/azure-icons/network-security-group.svg";
+        if (low.indexOf("vm") !== -1 || low.indexOf("gpu") !== -1 || low.indexOf("compute") !== -1) return "/azure-icons/virtual-machine.svg";
+        if (low.indexOf("container") !== -1) return "/azure-icons/container-apps.svg";
+        return "/azure-icons/monitor.svg";
+      }
+
       var newMap = {};
       var selOpts = [];
+      var seenLiveCorrs = {};
+      var effectiveGrounded = 0;
       cases.forEach(function (c, idx) {
         var key = c.case_id || c.correlation_id || ("case-" + idx);
-        var isGrounded = c.status === "grounded";
-        var t0 = (c.matched_transitions && c.matched_transitions[0]) || (c.timeline_transitions && c.timeline_transitions[0]) || transitions[idx] || null;
-        var h0 = hyps[idx] || hyps[0] || null;
+        if (c.correlation_id) seenLiveCorrs[c.correlation_id] = true;
+        var matchedTrans = Array.isArray(c.matched_transitions) ? c.matched_transitions : [];
+        var matchedHyps = Array.isArray(c.matched_hypotheses) ? c.matched_hypotheses : [];
+        var isHypCase = c.case_kind === "hypothesis";
+        /* Phase 1 honesty fix: never mark resolved incident as grounded when 0 direct transitions and 0 hypotheses exist */
+        var isGrounded = isHypCase || matchedTrans.length > 0 || matchedHyps.length > 0;
+        if (isGrounded) effectiveGrounded += 1;
+
+        /* Phase 1 honesty fix: NEVER stuff unrelated transitions[idx] into node 2 (② 전파) */
+        var t0 = matchedTrans[0] || null;
+        var h0 = matchedHyps[0] || null;
         var stateKo = c.state_label_ko || hzMode(c.projected_state || "unknown");
+        if (!isGrounded && (c.projected_state === "resolved" || c.projected_state === "closed")) {
+          stateKo = "해결됨 (원인 미확정)";
+        }
         var sevKo = c.severity_label_ko || hzSeverity(c.projected_severity || "medium");
         var actorKo = hzActor(c.actor || "Heimdall");
         var titleKo = (c.title_ko && !looksLikeMachineKey(c.title_ko))
@@ -908,65 +951,175 @@
           ? c.summary_ko
           : (c.summary || titleKo || "운영 이상이 감지되었습니다.");
         var shortTitle = titleKo.length > 26 ? (titleKo.slice(0, 25) + "…") : titleKo;
+        var caseIcon = c.target_icon || rcaIconForText(titleKo + " " + summaryKo);
+
+        var matchedTransIds = {};
+        matchedTrans.forEach(function (mt) {
+          if (mt && mt.transition_id) matchedTransIds[mt.transition_id] = true;
+        });
+        var exclSource = Array.isArray(c.excluded_transitions)
+          ? c.excluded_transitions
+          : transitions.filter(function (tr) { return !tr || !matchedTransIds[tr.transition_id]; }).slice(0, 4);
+
+        var node2 = t0
+          ? {
+              id: "prop", x: 282,
+              role: "직접 상태 전이", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
+              icon: rcaIconForText((t0.subject_short || "") + " " + (t0.subject_type || "")),
+              title: hzResourceType(t0.subject_short || "관측 대상"),
+              sub: hzMode(t0.from_state) + " → " + hzMode(t0.to_state),
+              detail: hzResourceType(t0.subject_short || t0.subject_ref) + " 상태가 " + hzMode(t0.from_state) + "에서 " + hzMode(t0.to_state) + "로 변경되었습니다. (" + hzTimestamp(pickEventTimestamp(t0)) + ")"
+            }
+          : (h0
+            ? {
+                id: "prop", x: 282,
+                role: "정책 위반 평가", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
+                icon: "/agent-icons/forseti.svg",
+                title: h0.rule_label_ko || hzRuleId(h0.rule_id || "정책 규칙"),
+                sub: "감사 #" + (h0.seq || "—") + " · OPA 평가",
+                detail: h0.rca_cause || summaryKo
+              }
+            : {
+                id: "prop", x: 282,
+                role: "전파 경로 (미확인)", roleColor: "var(--cs-text-soft)", stroke: "var(--cs-hairline)",
+                icon: "/azure-icons/monitor.svg",
+                title: "직접 상태 전이 없음",
+                sub: "연관 전이 0건 · 추측 금지",
+                detail: "사건 추적 번호(" + (c.correlation_id || "—") + ")와 직접 연결된 상태 변경 이력이 기록되지 않아 전파 경로를 추측하지 않고 보류했습니다.",
+                uncertain: true
+              });
+
+        var causalGates = Array.isArray(c.causal_gates) && c.causal_gates.length > 0
+          ? c.causal_gates
+          : [
+              { key: "temporal", label: "시간 선행성 (Δt)", status: t0 ? "met" : (isHypCase ? "met" : "not-measured"), detail: t0 ? ("연관 상태 전이 " + matchedTrans.length + "건 선행 확인") : (isHypCase ? "감사 원장 기록 시점 기준 정책 위반 도출" : "직접 연결된 선행 상태 전이 미확인") },
+              { key: "topology", label: "온톨로지 의존 경로", status: isGrounded ? "met" : "not-measured", detail: isGrounded ? "대상 리소스·규칙 경로 매칭 확인" : "직접 인과 토폴로지 경로 미확정" },
+              { key: "evidence", label: "독립 관측 근거", status: isGrounded ? "met" : "unmet", detail: "연관 전이 " + matchedTrans.length + "건 · 가설 " + matchedHyps.length + "건 대조" },
+              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 관측 전이 " + exclSource.length + "건 원인에서 분리" }
+            ];
+
+        var timelineEvents = Array.isArray(c.timeline_events) && c.timeline_events.length > 0
+          ? c.timeline_events
+          : [{ offset: "T0 (감지)", kind: isHypCase ? "hypothesis" : "incident", title: titleKo, source: actorKo, timestamp: c.opened_at || "", isCausal: true }].concat(
+              matchedTrans.slice(0, 4).map(function (mt) {
+                return { offset: "연관 전이", kind: "transition", title: hzResourceType(mt.subject_short || "관측 대상") + " (" + hzMode(mt.from_state) + " → " + hzMode(mt.to_state) + ")", source: mt.source_identity || "상태 전이 기록", timestamp: pickEventTimestamp(mt), isCausal: true };
+              })
+            );
+
+        var competingHyps = Array.isArray(c.competing_hypotheses) && c.competing_hypotheses.length > 0
+          ? c.competing_hypotheses
+          : [
+              {
+                verdict: isGrounded ? "adopted" : "abstained",
+                verdictLabel: isGrounded ? "근거 확인" : "근거 부족 보류",
+                title: titleKo,
+                supporting: summaryKo + " (" + actorKo + ")",
+                missingOrRefuting: isGrounded ? "감사 원장 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체 금지)"
+              }
+            ].concat(exclSource.slice(0, 2).map(function (ex) {
+              return {
+                verdict: "refuted",
+                verdictLabel: "반증 기각 (비인과)",
+                title: hzResourceType(ex.subject_short || "관측 대상") + " (" + hzMode(ex.from_state) + " → " + hzMode(ex.to_state) + ")",
+                supporting: "시각 " + hzTimestamp(pickEventTimestamp(ex)) + " 관측",
+                missingOrRefuting: "사건 추적 번호 및 의존 경로 불일치로 원인에서 배제"
+              };
+            }));
+
+        var citations = (Array.isArray(c.evidence_citations) && c.evidence_citations.length > 0)
+          ? c.evidence_citations
+          : [
+              { sourceTag: "감사 원장", title: "관련 감사 기록 필터링해 보기", summary: "사건 추적 번호 " + (c.correlation_id || "—") + " 기준 운영 이력 조회", tab: "audit" },
+              { sourceTag: "실행 추적", title: "단계별 실행 흐름 보기", summary: "감지 → 정책 → 승인 → 실행 → 검증 워터폴", tab: "trace" }
+            ];
+
+        function extractRcaTargetName(sumRaw, sumKo, fallback) {
+          var mRes = String(sumRaw || "").match(/resource:[A-Za-z0-9_./-]+\/([A-Za-z0-9_-]+)/);
+          if (mRes && mRes[1]) return mRes[1].replace(/\.+$/, "");
+          var mPref = String(sumKo || "").match(/^([A-Za-z0-9._-]{3,40}):\s/);
+          if (mPref && mPref[1]) return mPref[1].replace(/\.+$/, "");
+          return fallback;
+        }
+        var extractedTarget = extractRcaTargetName(c.summary, summaryKo, titleKo);
+        var blastRaw = c.blast_radius || null;
+        var blastRadius = blastRaw
+          ? {
+              targetLabel: blastRaw.target_label || extractedTarget,
+              targetIcon: blastRaw.target_icon || caseIcon,
+              snapshotResources: blastRaw.snapshot_resources,
+              snapshotLinks: blastRaw.snapshot_links,
+              directAffectedCount: blastRaw.direct_affected_count,
+              scopeNote: blastRaw.scope_note || ""
+            }
+          : {
+              targetLabel: extractedTarget,
+              targetIcon: caseIcon,
+              snapshotResources: null,
+              snapshotLinks: null,
+              directAffectedCount: isGrounded ? Math.max(1, matchedTrans.length) : null,
+              scopeNote: isGrounded ? "관측된 직접 연관 근거 기준" : "직접 인과 경로 미확정으로 영향 반경 추측 보류 (미측정)"
+            };
 
         newMap[key] = {
           corr: c.correlation_id,
+          caseKind: c.case_kind || "incident",
           incidentId: c.canonical_incident_id || "",
-          statusRaw: c.status || "",
+          statusRaw: isGrounded ? "grounded" : "abstained",
           severityRaw: c.projected_severity || "",
           actorRaw: c.actor || "",
+          openedAt: c.opened_at || "",
           title: key + " · " + titleKo,
-          sub: (isGrounded ? "핵심 결론: 관측 이력과 상태 전이 근거가 확인되었습니다." : "핵심 결론: 직접 인과 근거가 부족해 원인을 단정하지 않고 보류했습니다.") + " (심각도 " + sevKo + " · " + stateKo + ")",
+          sub: (isGrounded ? "핵심 결론: 관측 이력과 직접 근거가 확인되었습니다." : "핵심 결론: 직접 인과 근거가 부족해 원인을 단정하지 않고 보류했습니다.") + " (심각도 " + sevKo + " · " + stateKo + ")",
           badgeTone: isGrounded ? "live" : "human",
           badgeLabel: isGrounded ? ("근거 확인 · " + stateKo) : ("근거 부족 보류 · " + stateKo),
+          causalGates: causalGates,
+          timelineEvents: timelineEvents,
+          competingHypotheses: competingHyps,
+          blastRadius: blastRadius,
+          linkedHil: Array.isArray(c.linked_hil) ? c.linked_hil : [],
+          additionalChecks: isGrounded ? [] : [
+            "사건 추적 번호(" + (c.correlation_id || "—") + ") 기준 배포·설정 변경 감사 기록 확인",
+            "대상 리소스의 상태 전이 수집 파이프라인 및 의존성 스냅샷 최신화 확인"
+          ],
           nodes: [
             {
               id: "root", x: 12,
-              role: "사건 트리거", roleColor: "var(--sig-sec-text)", stroke: "var(--sig-sec)",
-              icon: "/azure-icons/monitor.svg",
+              role: isHypCase ? "정책 위반 가설" : "사건 트리거", roleColor: "var(--sig-sec-text)", stroke: "var(--sig-sec)",
+              icon: caseIcon,
               title: titleKo,
               sub: "심각도 " + sevKo + " · " + stateKo,
-              detail: summaryKo + " (담당 관측: " + actorKo + ")"
+              detail: summaryKo + " (담당 관측: " + actorKo + ")",
+              uncertain: !isGrounded
             },
-            {
-              id: "prop", x: 282,
-              role: "상태 전이", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)",
-              icon: "/azure-icons/postgresql.svg",
-              title: t0 ? hzResourceType(t0.subject_short || "관측 대상") : "상태 전이 확인 중",
-              sub: t0 ? (hzMode(t0.from_state) + " → " + hzMode(t0.to_state)) : "연관 전이 대기",
-              detail: t0
-                ? (hzResourceType(t0.subject_short || t0.subject_ref) + " 상태가 " + hzMode(t0.from_state) + "에서 " + hzMode(t0.to_state) + "로 변경되었습니다. (" + hzTimestamp(pickEventTimestamp(t0)) + ")")
-                : "현재 사건과 직접 연결된 상태 전이가 아직 기록되지 않았습니다."
-            },
+            node2,
             {
               id: "fail", x: 552,
-              role: "현재 상태", roleColor: "var(--sig-human-text)", stroke: "var(--sig-human)",
-              icon: "/azure-icons/kubernetes-services.svg",
+              role: "현재 상태", roleColor: isGrounded ? "var(--sig-live-text)" : "var(--sig-human-text)", stroke: isGrounded ? "var(--sig-live)" : "var(--sig-human)",
+              icon: caseIcon,
               title: "상태: " + stateKo,
               sub: "이력 " + (c.history_count || 1) + "건 · " + (isGrounded ? "근거 검증" : "보류"),
-              detail: "현재 사건 상태는 '" + stateKo + "'이며, " + (isGrounded ? "관측 이력과 일치합니다." : "직접 인과 경로가 미확정되어 원인을 단정하지 않고 보류했습니다.")
+              detail: "현재 사건 상태는 '" + stateKo + "'이며, " + (isGrounded ? "직접 관측·감사 근거와 일치합니다." : "직접 인과 경로가 미확정되어 원인을 단정하지 않고 보류했습니다.")
             }
           ],
           edges: [
-            { x1: 208, x2: 282, label: isGrounded ? "전이 관측" : "근거 부족" },
+            { x1: 208, x2: 282, label: isGrounded ? (isHypCase ? "규칙 일치" : "전이 관측") : "근거 부족" },
             { x1: 478, x2: 552, label: sevKo }
           ],
-          excluded: transitions.slice(0, 3).map(function (tr, ei) {
+          excluded: exclSource.map(function (tr, ei) {
             return {
               id: "ex-live-" + ei,
               title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
               reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다."
             };
           }),
-          citations: [
-            { label: "1. 관련 감사 기록 필터링해 보기", tab: "audit" },
-            { label: "2. 단계별 실행 흐름 보기", tab: "trace" },
-            h0 ? { label: "3. 최근 원인 분석 가설 기록 보기", tab: "audit", auditSeq: h0.seq } : { label: "3. 영향 리소스 관계도 보기", href: buildPanelItemUrl("ontology", "") }
-          ],
-          actionNote: "실측 관측 기반 읽기 전용 원인 분석입니다. 상태 변경은 반드시 담당자 승인 요청 흐름을 거칩니다.",
+          citations: citations,
+          actionNote: isGrounded
+            ? "실측 근거 기반 읽기 전용 원인 분석입니다. 상태 변경은 반드시 담당자 승인 요청 흐름을 거칩니다."
+            : "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 아래 추가 관측 항목을 먼저 확인하세요.",
           actions: [
             { label: "관련 감사 기록 필터링해 보기", tab: "audit" },
-            { label: "장애 대응 화면 열기", href: buildPanelItemUrl("incidents", c.canonical_incident_id || key) }
+            { label: "장애 대응 화면 열기", href: buildPanelItemUrl("incidents", c.canonical_incident_id || key) },
+            { label: "AI 채팅으로 추가 원인 조사 질의", chat: true }
           ],
           abstainedTitle: isGrounded ? "추가 가설 보류 · 상관관계 ≠ 인과관계" : "근거 부족 보류 · 자동 확정 차단",
           abstainedBody: isGrounded
@@ -975,6 +1128,101 @@
         };
         selOpts.push({ value: key, label: key + " · " + shortTitle + " (" + (isGrounded ? "근거 확인" : "보류") + ")" });
       });
+
+      /* Phase 1 live uplift: surface recent_hypotheses from audit_log as selectable policy hypothesis cases if backend hasn't merged them yet */
+      var hasHypInCases = cases.some(function (c) { return c.case_kind === "hypothesis"; });
+      if (!hasHypInCases && hyps.length > 0) {
+        var hypRepeatMap = {};
+        hyps.forEach(function (h) {
+          var rk = (h.rule_id || "") + "|" + (h.target_short || "");
+          hypRepeatMap[rk] = (hypRepeatMap[rk] || 0) + 1;
+        });
+        var seenRuleKeys = {};
+        hyps.forEach(function (h) {
+          var hCorr = h.correlation_id || "";
+          var hRule = h.rule_id || "";
+          var hSeq = Number(h.seq || 0);
+          var hTarget = h.target_short || "";
+          var dedupK = hRule + "|" + hTarget;
+          if ((hCorr && seenLiveCorrs[hCorr]) || seenRuleKeys[dedupK]) return;
+          seenRuleKeys[dedupK] = true;
+          var repeatCount = hypRepeatMap[dedupK] || 1;
+          var hKey = "HYP-" + hSeq;
+          var ruleKo = h.rule_label_ko || hzRuleId(hRule || "정책 위반 가설");
+          var causeRaw = h.rca_cause || "정책 기준선 위반 원인 가설이 기록되었습니다.";
+          var hIcon = h.target_icon || rcaIconForText(hRule + " " + causeRaw);
+          effectiveGrounded += 1;
+          newMap[hKey] = {
+            corr: hCorr,
+            caseKind: "hypothesis",
+            repeatCount: repeatCount,
+            incidentId: "",
+            statusRaw: "grounded",
+            severityRaw: "medium",
+            actorRaw: h.actor || "Mimir",
+            openedAt: h.created_at || "",
+            title: hKey + " · " + ruleKo + " 위반 원인 가설",
+            sub: "핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 감사 원장(#" + hSeq + ")에 봉인되었습니다. (반복 " + repeatCount + "건 · 감시 전용)",
+            badgeTone: "live",
+            badgeLabel: "근거 확인 · 정책 가설 기록",
+            causalGates: [
+              { key: "temporal", label: "시간 선행성 (Δt)", status: "not-measured", detail: "단일 정책 평가 기록(#" + hSeq + ") · 선행 전이 Δt 미측정" },
+              { key: "topology", label: "온톨로지 의존 경로", status: hTarget ? "met" : "not-measured", detail: hTarget ? ("규칙 " + (hRule || "OPA") + " · 대상 " + hTarget + " 매칭") : ("규칙 " + (hRule || "OPA") + " 유형 매칭 · 개별 인스턴스 경로 미측정") },
+              { key: "evidence", label: "독립 관측 근거", status: "met", detail: "audit_log #" + hSeq + " (rca.hypothesis) 불변 봉인 · 반복 " + repeatCount + "건" },
+              { key: "exclusion", label: "비인과 이벤트 배제", status: "met", detail: "무관한 동시 상태 전이 " + Math.min(3, transitions.length) + "건 분리" }
+            ],
+            timelineEvents: [
+              { offset: "#" + hSeq, kind: "hypothesis", title: ruleKo + " 위반 원인 가설 도출", source: "원인 분석 엔진 (Mimir)", timestamp: h.created_at || "", isCausal: true }
+            ],
+            competingHypotheses: [
+              { verdict: "adopted", verdictLabel: "정책 근거 확인", title: ruleKo, supporting: causeRaw, missingOrRefuting: "OPA Rego 결정론 규칙 평가로 검증됨 (감시 전용)" }
+            ],
+            blastRadius: {
+              targetLabel: hTarget || ruleKo,
+              targetIcon: hIcon,
+              snapshotResources: null,
+              snapshotLinks: null,
+              directAffectedCount: hTarget ? 1 : null,
+              scopeNote: hTarget ? "정책 위반 규칙 매칭 대상 (감시 전용 · 자동 변경 없음)" : "정책 규칙 유형 매칭 · 개별 영향 인스턴스 수 미측정"
+            },
+            linkedHil: [],
+            additionalChecks: [],
+            nodes: [
+              { id: "root", x: 12, role: "정책 위반 가설", roleColor: "var(--sig-sec-text)", stroke: "var(--sig-sec)", icon: hIcon, title: ruleKo, sub: "규칙 " + (hRule || "OPA"), detail: causeRaw },
+              { id: "prop", x: 282, role: "결정론 규칙 평가", roleColor: "var(--sig-sre-text)", stroke: "var(--sig-sre)", icon: "/agent-icons/forseti.svg", title: "OPA Rego 기준 대조", sub: "감사 #" + hSeq + " · T0/T1", detail: causeRaw },
+              { id: "fail", x: 552, role: "현재 상태", roleColor: "var(--sig-live-text)", stroke: "var(--sig-live)", icon: "/agent-icons/mimir.svg", title: "상태: 정책 가설 기록", sub: "반복 " + repeatCount + "건 · 감시 전용", detail: "감사 원장 #" + hSeq + "에 원인 분석 가설이 기록되었습니다. 실제 변경은 담당자 승인 절차를 거칩니다." }
+            ],
+            edges: [
+              { x1: 208, x2: 282, label: "규칙 일치" },
+              { x1: 478, x2: 552, label: "보통" }
+            ],
+            excluded: transitions.slice(0, 3).map(function (tr, ei) {
+              return {
+                id: "ex-hyp-" + hSeq + "-" + ei,
+                title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
+                reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다."
+              };
+            }),
+            citations: [
+              { sourceTag: "감사 #" + hSeq, title: ruleKo + " (rca.hypothesis)", summary: causeRaw, timestamp: h.created_at || "", tab: "audit", auditSeq: hSeq },
+              { sourceTag: "실행 추적", title: "연관 실행 흐름 보기", summary: "사건 추적 번호 " + (hCorr || "—"), tab: "trace" }
+            ],
+            actionNote: "정책 위반 원인 가설이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.",
+            actions: [
+              { label: "감사 기록 #" + hSeq + " 상세 보기", tab: "audit", auditSeq: hSeq },
+              { label: "운영 규칙 카탈로그 확인", href: "/governance/rules" },
+              { label: "AI 채팅으로 교정 방안 질의", chat: true }
+            ],
+            abstainedTitle: "추가 가설 보류 · 상관관계 ≠ 인과관계",
+            abstainedBody: "규칙 기반 위반 원인은 확인되었으며, 관련 없는 동시 상태 전이는 원인에서 분리했습니다."
+          };
+          selOpts.push({ value: hKey, label: hKey + " · " + ruleKo + " (정책 가설)" });
+        });
+      }
+
+      var totalDisplayCases = Object.keys(newMap).length;
+      var effectiveAbstained = Math.max(0, totalDisplayCases - effectiveGrounded);
+      syncRcaStatStripAttrs(totalDisplayCases, effectiveGrounded, effectiveAbstained, transCount, hypCount);
 
       RCA_CASES = newMap;
       var keys = Object.keys(newMap);

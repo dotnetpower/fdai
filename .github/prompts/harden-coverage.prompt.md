@@ -6,7 +6,7 @@ description: One coverage-driven hardening batch on an under-covered core module
 # /harden-coverage - one focused coverage-hardening batch
 
 Follow the [coverage-driven recipe](../skills/coding-hardening/SKILL.md#coverage-driven-recipe):
-pick one under-covered production module under `services/core-control-plane/src/fdai/core/`, add
+pick one under-covered production module under `crates/core/fdai-domain-core/src/`, add
 tests for its missing branches, verify, commit. **One batch = one commit.**
 
 ## Rules

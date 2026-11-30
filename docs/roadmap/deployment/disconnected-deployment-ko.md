@@ -1,8 +1,8 @@
 ---
 title: 폐쇄망 배포
 translation_of: disconnected-deployment.md
-translation_source_sha: 5df8655495189280d02c5ed018c022451fcae347
-translation_revised: 2026-10-27
+translation_source_sha: 05785c7a7a917c5ea7212da7f4af85a1faa74ae2
+translation_revised: 2026-11-30
 ---
 # 폐쇄망 배포
 
@@ -135,7 +135,7 @@ Offline 준비는 배포를 수행하지 않습니다. 공개 CLI에는 workflow
 서명된 지원 목록은 서비스 계약 배포판과 이 5개 배포판만 런타임 루트로 허용합니다.
 System Knowledge처럼 독립적으로 선택 배포되는 서비스는 제외하며, 공통 GitHub 인증
 라이브러리는 전이적 지원 패키지로만 포함될 수 있습니다.
-[CLI 설치 명령](../../../packages/deployment-cli/README.md)을 참조하세요.
+[CLI 설치 명령](../../../tools_rs/fdai-deployment-cli/src/)을 참조하세요.
 
 ### 설치 시 범용 Console 빌드에 설정 적용
 
@@ -159,7 +159,7 @@ fdaictl offline configure-console \
 `api_scope`만 포함합니다. API URL은 자격 증명과 쿼리 문자열이 없는 HTTPS를 사용하고,
 식별자는 UUID, 범위는 `api://<API-application-id>/<scope>` 형식입니다.
 이 값은 공개 설정이며 비밀이나 역할 부여가 아닙니다.
-[CLI README](../../../packages/deployment-cli/README.md)에 합성 예제가 있습니다.
+[CLI README](../../../tools_rs/fdai-deployment-cli/src/)에 합성 예제가 있습니다.
 
 명령은 배포된 `fdai-config.js` 자리표시자만 원자적으로 교체합니다. 동일 설정으로 반복하면
 변경하지 않으며, 테넌트나 엔드포인트를 바꾸려면 원본 빌드를 새로 복사해야 합니다.

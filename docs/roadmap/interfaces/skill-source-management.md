@@ -143,12 +143,12 @@ proposal operations or a production runtime composition.
 Use these focused checks while changing this subsystem:
 
 ```bash
-uv run pytest -q services/core-control-plane/tests/core/skills/test_source_registry.py
-uv run pytest -q services/core-control-plane/tests/core/supply_chain/test_skill_source_admin.py services/core-control-plane/tests/core/supply_chain/test_skill_source_pipeline.py services/core-control-plane/tests/core/supply_chain/test_skill_source_refresh.py
-uv run pytest -q services/core-control-plane/tests/persistence/test_postgres_skill_source.py services/core-control-plane/tests/persistence/test_postgres_skill_source_integration.py services/core-control-plane/tests/persistence/test_postgres_skill_quarantine.py
-uv run pytest -q services/operator-service/tests/test_operator_workflow_family.py
-uv run ruff check services/core-control-plane/src/fdai/core/supply_chain/skill_source_*.py services/core-control-plane/src/fdai/delivery/persistence/postgres_skill_*.py
-uv run mypy services/core-control-plane/src/fdai/core/supply_chain/skill_source_*.py services/core-control-plane/src/fdai/delivery/persistence/postgres_skill_*.py
+uv run pytest -q services_rs/core-control-plane/tests/core/skills/test_source_registry.py
+uv run pytest -q services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_admin.py services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_pipeline.py services_rs/core-control-plane/tests/core/supply_chain/test_skill_source_refresh.py
+uv run pytest -q services_rs/core-control-plane/tests/persistence/test_postgres_skill_source.py services_rs/core-control-plane/tests/persistence/test_postgres_skill_source_integration.py services_rs/core-control-plane/tests/persistence/test_postgres_skill_quarantine.py
+uv run pytest -q services_rs/operator-service/tests/test_operator_workflow_family.py
+uv run ruff check crates/core/fdai-domain-core/src/supply_chain/skill_source_*.py crates/adapters/fdai-adapter-postgres/src/postgres_skill_*.py
+uv run mypy crates/core/fdai-domain-core/src/supply_chain/skill_source_*.py crates/adapters/fdai-adapter-postgres/src/postgres_skill_*.py
 ```
 
 The live integration test runs when `FDAI_DATABASE_URL` is configured and otherwise reports an

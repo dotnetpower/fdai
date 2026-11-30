@@ -4,6 +4,7 @@ pub mod advisor;
 pub mod agents;
 pub mod changes;
 pub mod chat;
+pub mod code_security_enterprise;
 pub mod evidence;
 pub mod framework_i18n;
 pub mod governance;

@@ -1,8 +1,8 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: e71e0bc6055b64fb9fd8d98e21108ad46aefe855
-translation_revised: 2026-11-03
+translation_source_sha: 5b518f4e29c06761d304d51e5830eac096039893
+translation_revised: 2026-11-30
 ---
 # 에이전트 판테온
 
@@ -109,7 +109,7 @@ Saga의 PostgreSQL 복구 체크포인트는 감사 기록 512개를 매번 다�
   Core는 선택된 제품 프로필에 `policy-administration`이 있을 때만 Mimir의 정책 관리 포트를
   조립합니다. 그렇지 않으면 Mimir는 Operator 정책 개정 요청을 구독하지 않습니다.
 - **판테온은 업스트림에서 고정.** 15개 에이전트, 조직도, 역할 배정은 고정됩니다. 포크는 설정 가능한 경계 (§10)만 변경하며 에이전트를 추가, 제거하거나 이름을 바꾸지 않습니다.
-- **저장소 구조가 경계를 보존.** 이름이 있는 에이전트는 [`services/core-control-plane/src/fdai/agents/`](../../../services/core-control-plane/src/fdai/agents)에, 공통 런타임은 비공개 `_framework`에 둡니다. 외부 호출자는 `fdai.agents`만 가져오며 구조 테스트가 이 경계를 강제합니다. 런타임 조립은 소유 에이전트 모듈이 명시적으로 공개한 콜백 타입을 사용하며 타입 공개는 토픽, 관측, 승인 또는 실행 권한을 부여하지 않습니다. Heimdall의 작업 관측 중계와 Thor의 영속 `ActionRun` codec, verdict 검증, 감사로 통제된 실행 단계, 재생 및 게시 lifecycle, 효과 종결, 읽기 전용 대화 변환은 용도별 비공개 도우미에 둡니다. Thor는 이 도우미의 유일한 privileged 호출자이자 유일한 `ActionRun` 게시자로 유지됩니다. 도우미는 `AgentSpec`, topic, 판단, 승인, 감사, 복구 또는 실행 권한을 소유하지 않습니다. 영속 재생은 정확한 kinetic proposal이 없는 prospective lineage를 거부합니다.
+- **저장소 구조가 경계를 보존.** 이름이 있는 에이전트는 [`services/core-control-plane/src/fdai/agents/`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs)에, 공통 런타임은 비공개 `_framework`에 둡니다. 외부 호출자는 `fdai.agents`만 가져오며 구조 테스트가 이 경계를 강제합니다. 런타임 조립은 소유 에이전트 모듈이 명시적으로 공개한 콜백 타입을 사용하며 타입 공개는 토픽, 관측, 승인 또는 실행 권한을 부여하지 않습니다. Heimdall의 작업 관측 중계와 Thor의 영속 `ActionRun` codec, verdict 검증, 감사로 통제된 실행 단계, 재생 및 게시 lifecycle, 효과 종결, 읽기 전용 대화 변환은 용도별 비공개 도우미에 둡니다. Thor는 이 도우미의 유일한 privileged 호출자이자 유일한 `ActionRun` 게시자로 유지됩니다. 도우미는 `AgentSpec`, topic, 판단, 승인, 감사, 복구 또는 실행 권한을 소유하지 않습니다. 영속 재생은 정확한 kinetic proposal이 없는 prospective lineage를 거부합니다.
   Bragi의 post-turn review publisher는 typed `object.post-turn-review` 묶음만 계속 소유합니다. Norns는 비활성 초안을 평가하고 라우팅하는 learner로 남습니다.
 런타임 조립과 시나리오 재생은 `fdai.agents`에서 `ActionSemanticsCatalog`를 가져와
 카탈로그에 근거한 복구 가능 여부를 연결합니다. 타입 공개는 권한을 부여하지 않으며
@@ -257,10 +257,10 @@ Norns는 ID로 보존된 표본의 검토 상태를 갱신합니다. 재생과 �
 않으며, 검토 경로는 최초 정책 위반 탈출 사실을 변경할 수 없습니다.
 ## 4. 에이전트 카탈로그
 > **머신 판독용 원본 (single 정본)**: `PANTHEON_SPECS`
-> ([`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services/core-control-plane/src/fdai/agents/_framework/pantheon.py)).
+> ([`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs)).
 > 아래 표는 그 `AgentSpec` 항목들을 사람이 읽기 좋게 재구성한 것이다.
 > 표와 코드가 다르면 **코드가 이긴다**.
-> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](../../../services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
+> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](../../../_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
 > 는 영어/한국어 문서의 15개 이름, 카탈로그 계층, 소유권, 주요 동작, LLM 플래그,
 > 수명 주기 상태, 토픽 구독을 `PANTHEON_SPECS`와
 > exact 비교하여 CI에서 표류를 감지합니다.

@@ -32,7 +32,7 @@ use fdai_http_runtime::serde_json::{self, json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
@@ -317,6 +317,10 @@ pub struct PantheonControlLoopState {
     relay_rx: Arc<tokio::sync::Mutex<Option<mpsc::Receiver<RelayChangeNotification>>>>,
     snapshot: Arc<RwLock<PantheonControlLoopSnapshot>>,
     cycle_in_flight: Arc<AtomicBool>,
+    hot_calibration: Arc<
+        RwLock<BTreeMap<String, fdai_domain_core::higher_order_monitor::HotDomainCalibrationState>>,
+    >,
+    hot_seq: Arc<AtomicU64>,
 }
 
 struct InFlightGuard<'a>(&'a AtomicBool);
@@ -356,6 +360,8 @@ impl PantheonControlLoopState {
             relay_rx: Arc::new(tokio::sync::Mutex::new(Some(relay_rx))),
             snapshot: Arc::new(RwLock::new(snap)),
             cycle_in_flight: Arc::new(AtomicBool::new(false)),
+            hot_calibration: Arc::new(RwLock::new(BTreeMap::new())),
+            hot_seq: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -609,6 +615,29 @@ impl PantheonControlLoopState {
                         verdict_ev.gate_route,
                         current_unix_secs() / 300
                     ));
+                    let observed_fields = usize::from(!verdict_ev.observation.trim().is_empty())
+                        + usize::from(!verdict_ev.reason.trim().is_empty())
+                        + usize::from(!verdict_ev.resource_type.trim().is_empty());
+                    let domain_brier_ema = {
+                        let mut cal_map = self.hot_calibration.write().await;
+                        let cal = cal_map
+                            .entry(verdict_ev.rule_id.clone())
+                            .or_insert_with(|| {
+                                fdai_domain_core::higher_order_monitor::HotDomainCalibrationState::new(
+                                    &verdict_ev.rule_id,
+                                )
+                            });
+                        cal.rolling_brier_ema
+                    };
+                    let hot_seq = self.hot_seq.fetch_add(1, Ordering::Relaxed);
+                    let (hot_gate_route, hot_binding, hot_adj) = evaluate_forseti_verdict_hot(
+                        &verdict_ev.rule_id,
+                        &verdict_ev.resource_ref,
+                        &verdict_ev.gate_route,
+                        observed_fields,
+                        domain_brier_ema,
+                        hot_seq,
+                    );
                     let env = PantheonEnvelope {
                         event_id: ev_id,
                         correlation_id: correlation_id.to_string(),
@@ -627,7 +656,8 @@ impl PantheonControlLoopState {
                             "actor": "fdai.pantheon.forseti",
                             "producer_principal": "Forseti",
                             "tier": verdict_ev.tier,
-                            "gate_route": verdict_ev.gate_route,
+                            "gate_route": hot_gate_route,
+                            "base_gate_route": verdict_ev.gate_route,
                             "mode": "shadow",
                             "rule_id": verdict_ev.rule_id,
                             "severity": verdict_ev.severity,
@@ -639,6 +669,22 @@ impl PantheonControlLoopState {
                             "reason": verdict_ev.reason,
                             "observation": verdict_ev.observation,
                             "policy_engine": "opa-rego",
+                            "hot_meta": {
+                                "s1_state_id": hot_binding.s1_state_id,
+                                "h2_observation_id": hot_binding.h2_observation_id,
+                                "fok_score": hot_binding.fok_score,
+                                "edge_completeness": hot_binding.edge_completeness,
+                                "tot_active": hot_binding.tot_active,
+                                "recommended_sweeps": hot_binding.recommended_sweeps,
+                                "recurrent_convergence": hot_binding.recurrent_convergence,
+                                "live_state_drift_linf": hot_binding.live_state_drift_linf,
+                                "misrepresentation_blocked": hot_binding.misrepresentation_blocked,
+                                "calibrated_confidence": hot_adj.folded_confidence,
+                                "downgraded": hot_adj.downgraded,
+                                "receipt_digest": hot_binding.receipt_digest,
+                                "phenomenal_consciousness_proven": false,
+                                "execution_authority": false,
+                            },
                             "execution_authority": false,
                         }),
                     };
@@ -1848,6 +1894,75 @@ fn current_unix_secs() -> u64 {
         .as_secs()
 }
 
+/// Evaluate Forseti's T0/T1 verdict through the Zero-I/O HOT subtractive risk gate.
+/// Strictly subtractive: may only downgrade `auto -> hil -> abstain`, never upgrades or grants authority.
+#[must_use]
+pub fn evaluate_forseti_verdict_hot(
+    rule_id: &str,
+    resource_ref: &str,
+    base_gate_route: &str,
+    observed_fields: usize,
+    domain_brier_ema: f64,
+    h2_seq: u64,
+) -> (
+    String,
+    fdai_domain_core::higher_order_monitor::HotBindingContract,
+    fdai_domain_core::higher_order_monitor::HotRiskGateAdjustmentContract,
+) {
+    use fdai_domain_core::higher_order_monitor::{
+        apply_hot_subtractive_risk_gate, bind_higher_order_thought, compute_recurrent_convergence,
+        evaluate_pre_reasoning_meta, DEFAULT_IGNITION_THRESHOLD,
+    };
+    use fdai_domain_core::GateVerdict;
+
+    let base_verdict = match base_gate_route.trim().to_ascii_lowercase().as_str() {
+        "auto" | "allow" | "auto_approve" => GateVerdict::Auto,
+        "deny" | "block" => GateVerdict::Deny,
+        "abstain" | "unmeasured" => GateVerdict::Abstain,
+        _ => GateVerdict::Hil,
+    };
+    let s1_id = format!("s1-forseti-{}-{}", rule_id.trim(), h2_seq);
+    let pre = evaluate_pre_reasoning_meta(
+        &s1_id,
+        usize::from(!resource_ref.trim().is_empty()),
+        1,
+        observed_fields.min(4),
+        2,
+        domain_brier_ema,
+        1,
+    );
+    let claimed_conf = if observed_fields >= 2 { 0.85 } else { 0.70 };
+    let verify_rate = if observed_fields >= 2 { 0.95 } else { 0.45 };
+    let conv = compute_recurrent_convergence(
+        usize::from(pre.recommended_sweeps),
+        claimed_conf,
+        Some(verify_rate),
+        usize::from(pre.tot_active),
+        false,
+    );
+    let binding = bind_higher_order_thought(
+        &pre,
+        claimed_conf,
+        conv,
+        DEFAULT_IGNITION_THRESHOLD,
+        domain_brier_ema,
+        h2_seq,
+    );
+    let (adjusted, adj_contract) =
+        apply_hot_subtractive_risk_gate(base_verdict, claimed_conf, &binding, domain_brier_ema, false);
+    let route_out = if adj_contract.downgraded {
+        match adjusted {
+            GateVerdict::Auto => String::from("auto"),
+            GateVerdict::Hil => String::from("hil"),
+            GateVerdict::Abstain => String::from("abstain"),
+            GateVerdict::Deny => String::from("deny"),
+        }
+    } else {
+        base_gate_route.to_string()
+    };
+    (route_out, binding, adj_contract)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1861,6 +1976,21 @@ mod tests {
         assert!(assert_can_publish(PantheonAgent::Forseti, TOPIC_OBJECT_AUDIT).is_err());
         assert!(assert_can_publish(PantheonAgent::Huginn, TOPIC_OBJECT_VERDICT).is_err());
         assert!(assert_can_publish(PantheonAgent::Saga, TOPIC_OBJECT_CHANGE).is_err());
+    }
+
+    #[test]
+    fn forseti_hot_verdict_is_subtractive_and_preserves_no_authority() {
+        let (route_auto, bind_auto, adj_auto) =
+            evaluate_forseti_verdict_hot("rule-a", "res-1", "auto", 0, 0.32, 11);
+        assert!(matches!(route_auto.as_str(), "hil" | "abstain"));
+        assert!(adj_auto.downgraded);
+        assert!(!bind_auto.execution_authority);
+        assert!(!bind_auto.phenomenal_consciousness_proven);
+
+        let (route_deny, _, adj_deny) =
+            evaluate_forseti_verdict_hot("rule-b", "res-2", "deny", 4, 0.05, 12);
+        assert_eq!(route_deny, "deny");
+        assert!(!adj_deny.downgraded);
     }
 
     #[test]

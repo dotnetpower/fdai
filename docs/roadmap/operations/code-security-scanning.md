@@ -185,7 +185,7 @@ produced valid SARIF.
 
 ## Scan runner image
 
-`services/core-control-plane/docker/code-security-scanner.Dockerfile` packages the scan job with
+`services_rs/core-control-plane/docker/code-security-scanner.Dockerfile` packages the scan job with
 Opengrep, gitleaks, OSV-Scanner, and Trivy. Opengrep is pinned by version and SHA-256. The Go-based
 tools retain their scanner versions but rebuild authenticated, checksum-pinned upstream modules
 with digest-pinned Go 1.27.2 and patched dependencies. Builds reject compiler or embedded-module

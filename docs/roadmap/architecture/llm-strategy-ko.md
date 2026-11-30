@@ -1,8 +1,8 @@
 ---
 title: LLM 전략(LLM Strategy)
 translation_of: llm-strategy.md
-translation_source_sha: 27acc97519713641146e79bc9a276027c31df0cd
-translation_revised: 2026-09-18
+translation_source_sha: ac408e30d99f5c49edceb70fcc38238f14706598
+translation_revised: 2026-11-30
 ---
 # LLM 전략(LLM Strategy)
 이 설계는 LLM을 **덜 사용**합니다. 모델은 **T2** 대체 경로이며 T0와 T1이 사례를 해결하지 못했을 때만 사용합니다. 결정론적 검증이 승인하기 전에는 모델 출력을 실행에 사용하지 않습니다. 실행 자격은 검증이 부여하며 **모델은 부여하지 않습니다**. 이 문서는 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)의 tier 및 quality-gate 규칙과 [security-and-identity-ko.md](security-and-identity-ko.md)의 위협 모델을 확장합니다.
@@ -251,7 +251,7 @@ OpenAI/AIServices format을 매핑하며 두 값을 안정된 버전 키로 사�
 해석기는 프로비저닝 불가능한 기능을 `hil-only`로 강등시키고 계속하므로 **부분 배포가 별도 신호 없이 남을 수 있습니다**. 산출물에 T1 쌍과 primary reasoner만 있어도 레지스트리는 더 많은 기능을 선언할 수 있습니다.
 다이제스트 결속 정책이 T2 reasoner 중 하나를 명시적으로 보류하면 조립 루트는 강제 불일치 교차 검증으로 모든 T2 케이스를 사람 승인으로 보냅니다. `auto` 또는 `pinned` reasoner가 예기치 않게 누락되면 모드를 재해석하지 않고 런타임 조립을 차단하며, 배포 평가는 두 경우의 정족수 실패를 모두 드러냅니다.
 
-[`assess_provisioning`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/provisioning_assessment.py)
+[`assess_provisioning`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/provisioning_assessment.rs)
 이 그 공백을 닫는다. 권위 `llm-registry.yaml`(의도)과 `resolved-models.json`(실제)
 을 비교해 결정론적 `ProvisioningReport`를 반환한다:
 
@@ -295,9 +295,9 @@ return quorum_result(cand_a, cand_b)
 ### 에스컬레이션 단계 구조 정책
 
 위의 `if not agree(...): escalated = ...` 스텝은 하드코딩된 분기가 아니라
-**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](../../../services/core-control-plane/src/fdai/core/quality_gate/escalation_ladder.py)
+**정책 결정**이다. [`core/quality_gate/escalation_ladder.py`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/escalation_ladder.rs)
 (`decide_escalation`)에 순수·결정론 함수로 구현되며, 형제
-[`debate_router`](../../../services/core-control-plane/src/fdai/core/quality_gate/debate_router.py)를 그대로
+[`debate_router`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/debate_router.rs)를 그대로
 미러링한다: 고정된 `EscalationLadderConfig` + "더 강한 모델로 올라갈까,
 멈추고 HIL로 라우팅할까?"에 답하는 stateless 함수. 정책을 먼저 단독으로 -
 라이브 배선 전에 테스트·감사 가능하게 - 출하하는 것은 debate-router
@@ -579,7 +579,7 @@ catch-all이지 추론된 신호가 아님. TrustRouter와 T0는 같은 `applies
 
 ### ActionType 계약
 
-**ActionType** ([스키마](../../../services/core-control-plane/src/fdai/shared/contracts/ontology/action-type.json)) 는
+**ActionType** ([스키마](../../../crates/contracts/fdai-contracts/src/)) 는
 하나의 CSP-중립 변경 카테고리와 그 카테고리의 모든 인스턴스에 대한 안전 불변식을 선언.
 `preconditions` / `stop_conditions` / `blast_radius` / `description` 을 제외한 모든 필드는
 필수.

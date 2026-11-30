@@ -368,16 +368,16 @@ expiration itself does not require one.
 
 | Concern | Location |
 |---------|----------|
-| Token contract, validation, canonical bytes | `services/core-control-plane/src/fdai/core/licensing/token.py` (crypto-free) |
-| Installation entitlement contract | `services/core-control-plane/src/fdai/core/licensing/installation_entitlement.py` (crypto-free) |
-| Status, binding, current-time entitlement resolution | `services/core-control-plane/src/fdai/core/licensing/entitlement.py` |
-| Runtime signature and local issuer-key verification | `services/core-control-plane/src/fdai/delivery/trust/ed25519.py`, verifying against the packaged `upstream-signing-key.pub` |
-| Runtime Trial binding | `services/core-control-plane/src/fdai/runtime/licensing.py` |
-| Durable Trial store and anchored activation writer | `services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py`, `services/core-control-plane/src/fdai/runtime/licensing_trial_activation.py` |
-| Watermark notice, state publisher, and its writer | `services/core-control-plane/src/fdai/core/licensing/entitlement_notice.py`, `services/core-control-plane/src/fdai/runtime/licensing_state.py`, `services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_entitlement_state.py` |
-| Operator response stamp | `services/operator-service/src/fdai_operator_service/entitlement_stamp.py` |
+| Token contract, validation, canonical bytes | `crates/core/fdai-domain-core/src/licensing/token.py` (crypto-free) |
+| Installation entitlement contract | `crates/core/fdai-domain-core/src/licensing/installation_entitlement.py` (crypto-free) |
+| Status, binding, current-time entitlement resolution | `crates/core/fdai-domain-core/src/licensing/entitlement.py` |
+| Runtime signature and local issuer-key verification | `services_rs/core-control-plane/src/delivery/trust/ed25519.py`, verifying against the packaged `upstream-signing-key.pub` |
+| Runtime Trial binding | `services_rs/core-control-plane/src/runtime/licensing.py` |
+| Durable Trial store and anchored activation writer | `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_trial.py`, `services_rs/core-control-plane/src/runtime/licensing_trial_activation.py` |
+| Watermark notice, state publisher, and its writer | `crates/core/fdai-domain-core/src/licensing/entitlement_notice.py`, `services_rs/core-control-plane/src/runtime/licensing_state.py`, `crates/adapters/fdai-adapter-postgres/src/postgres_licensing_entitlement_state.py` |
+| Operator response stamp | `services_rs/operator-service/src/entitlement_stamp.py` |
 | Console watermark state and rendering | `console/src/entitlement-state.ts`, `console/src/components/entitlement-watermark.tsx`; mounted by `console/src/app.tsx` and fed by `console/src/api-transport.ts` |
-| Final shared execution ceiling | `services/core-control-plane/src/fdai/core/executor/licensing_gate.py` |
+| Final shared execution ceiling | `crates/core/fdai-domain-core/src/executor/licensing_gate.py` |
 | Issuing and self-verification (release-only) | `scripts/deployment/release/issue-license.py`, using Ed25519 from the pinned cryptography dependency and exclusive mode-`0600` output creation |
 | Offline verification for any operator | `fdaictl license inspect`, using the deployment CLI's independent Ed25519 verifier |
 | Manifest-only integrity verification | `scripts/integrity/check-integrity.sh`, which rejects any other signed document shape in every mode |
@@ -416,7 +416,7 @@ through a nonblocking, no-follow, 65536-byte boundary. Its defaults are the pack
 inspect` reports status and non-secret metadata only; it never echoes the token, the document, or
 the signature.
 
-Automated coverage lives in `services/core-control-plane/tests/core/licensing/` for the contract and degradation table, and in
+Automated coverage lives in `services_rs/core-control-plane/tests/core/licensing/` for the contract and degradation table, and in
 `tests/integration/scripts/test_issue_license.py` for a real issue-then-verify path including tampering, a wrong
 signer, and a wrong binding.
 

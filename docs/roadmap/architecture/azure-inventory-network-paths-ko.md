@@ -1,8 +1,8 @@
 ---
 title: 제한된 네트워크의 Azure 인벤토리
 translation_of: azure-inventory-network-paths.md
-translation_source_sha: 95448b3983339351d9f4c8fd06d649ed12e3a22b
-translation_revised: 2026-09-28
+translation_source_sha: 7c8288e2675bbd8d5bed358afc396d42dd0c5f12
+translation_revised: 2026-11-30
 ---
 # 제한된 네트워크의 Azure 인벤토리
 
@@ -92,7 +92,7 @@ Blob 영역을 연결하거나 그 안에 레코드를 쓰지 않습니다.
 전진시킵니다. 요청한 리소스 유형의 승격이 서비스 소유 컬럼을 읽기 때문입니다. 실행기는
 실패 시 자격 증명을 가리고 크기를 제한한 사유를 보고하므로, 관리되는 실행 하나가 별도의
 진단 실행을 다시 요구하지 않습니다. 스키마, 자격 증명 인코딩, 승격 결함은 로컬 하네스
-[`test_inventory_network_certification_local.py`](../../../tests/integration/services/test_inventory_network_certification_local.py)가
+[`test_inventory_network_certification_local.py`](../../../_archive/python/tests/integration/services/test_inventory_network_certification_local.py)가
 먼저 재현합니다. 이 하네스는 백분율 문자가 포함된 비밀번호를 쓰는 일회용 로컬 PostgreSQL
 역할에 대해 같은 마이그레이션 묶음과 범위가 제한된 승격을 실행합니다. 공급자 권한, 비공개
 DNS, 비공개 엔드포인트, 정책 표류, 역할 할당은 로컬 대체물이 없으므로 계속 관리되는 실행의

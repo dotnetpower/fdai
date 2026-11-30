@@ -513,6 +513,25 @@
     ["✓ 화면 구조", "✓ DOM structure"],
     ["근거 완료", "Evidence verified"],
     ["매칭 통과", "Match passed"],
+    // Shell explorer & navigation labels
+    ["세부 메뉴", "More menus"],
+    ["자주 쓰는 메뉴", "Quick Access"],
+    ["공용 컴포넌트 카탈로그", "Shared Component Catalog"],
+    ["전체 메뉴 보기 전환", "Toggle all menus"],
+    ["메뉴 닫기", "Close menu"],
+    ["개발 전용 실험실", "Developer Labs"],
+    ["시스템 설정", "System Settings"],
+    ["현재", "Current"],
+    ["할당 사유 (최소 10자 필수 ·", "Assignment reason (min 10 chars ·"],
+    ["직접 유출 관계가 관측되지 않음", "No direct outbound relationships observed"],
+    ["단계 추가 및 워크플로 순서", "Add Steps & Workflow Order"],
+    ["+ Forseti 가드", "+ Forseti Guard"],
+    ["+ Var 승인", "+ Var Approval"],
+    ["+ Vidar 검증", "+ Vidar Verify"],
+    ["알림 평가 기준 변경", "Alert Evaluation Threshold Change"],
+    ["없음 (읽기 전용 조회만 표시)", "None (Read-only view)"],
+    ["실제 운영 데이터 (읽기 전용 · 전체 연결 범위)", "Live operational data (Read-only · Full connected scope)"],
+    ["(미연동)", "(Not connected)"],
     ["완전 (결손 0건)", "Complete (0 missing)"],
     ["전체 기록 · 누락 링크 0건", "Full ledger · 0 missing links"],
     ["관측 엔트리", "Observed entries"],
@@ -1485,6 +1504,17 @@
   // Stage 2: Dynamic pattern translators for parameterized live/runtime strings.
   const MONTHS_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const PATTERN_RULES = [
+    [/^([▸▾])\s*세부\s*메뉴\s*\((\d+)\)$/, (_, arrow, n) => `${arrow} More menus (${n})`],
+    [/^전체\s*메뉴\s*\((\d+)\)$/, (_, n) => `All menus (${n})`],
+    [/^([0-9,]+)\s*\/\s*([0-9,]+)개\s*표시\s*중$/, (_, a, b) => `Showing ${a} / ${b}`],
+    [/^(\d{1,2}\/\d{1,2})\s+([일월화수목금토])$/, (_, md, dow) => `${md} ${{ 일: "Sun", 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat" }[dow] || dow}`],
+    [/^·\s*Live DB\s*([0-9,]+)\s*instances\s*\/\s*([0-9,]+)\s*links\s*·\s*중심\s*(\d+)\s*\+\s*직접\s*연결\s*([0-9,]+)건\s*전체\s*표시$/, (_, inst, lnk, c, d) => `· Live DB ${inst} instances / ${lnk} links · Center ${c} + all ${d} direct links shown`],
+    [/^템플릿\s*·\s*(.+?)\s*저장된\s*정의\s*로드\s*완료\s*·\s*Shadow\s*잠금\s*유지$/, (_, tpl) => `Template · ${translateKoToEn(tpl)} saved definition loaded · Shadow lock preserved`],
+    [/^\((\d{1,2})월\s*(\d{1,2})일\s*([0-9:]+)\)$/, (_, m, d, t) => `(${MONTHS_EN[Number(m)] || m} ${d} ${t})`],
+    [/^(\d{1,2})월\s*(\d{1,2})일\s*([0-9:]+)$/, (_, m, d, t) => `${MONTHS_EN[Number(m)] || m} ${d} ${t}`],
+    [/^최근\s+([A-Z][a-z]{2}\s+\d{1,2}\s+[0-9:]+)$/, (_, ts) => `Last ${ts}`],
+    [/^\(미연동\)$/, () => "(Not connected)"],
+    [/^실제\s*운영\s*데이터\s*\(읽기\s*전용\s*·\s*(.+)\)$/, (_, sc) => `Live operational data (Read-only · ${translateKoToEn(sc)})`],
     [/^FDAI\s*운영\s*콘솔\s*[—–\-·]\s*(.+)$/, (_, rest) => `FDAI Operations Console · ${translateKoToEn(rest)}`],
     [/^(.+?)\s+하위\s*메뉴\s*열기$/, (_, name) => `Open ${translateKoToEn(name)} submenu`],
     [/^(.+?)\s+메뉴\s*열기$/, (_, name) => `Open ${translateKoToEn(name)} menu`],
@@ -1496,6 +1526,7 @@
     [/^(\d+)분\s*전에\s*갱신(?:됨|되었습니다)\.?$/, (_, n) => `Updated ${n}m ago`],
     [/^(\d+)시간\s*전에\s*갱신(?:됨|되었습니다)\.?$/, (_, n) => `Updated ${n}h ago`],
     [/^최근\s*(\d+)초\s*SSE\s*(\d+)건\s*\(연결\s*핑\s*([^)]+)\)$/, (_, s, c, st) => `Last ${s}s SSE ${c} (ping ${translateKoToEn(st)})`],
+    [/^최근\s*(\d+)초\s*SSE\s*(\d+)건?$/, (_, s, c) => `Last ${s}s SSE ${c}`],
     [/^리소스\s*([0-9,]+)개?$/, (_, n) => `${n} resources`],
     [/^관측\s*리소스\s*([0-9,]+)건?$/, (_, n) => `${n} observed resources`],
     [/^응답\s*(\d+)ms$/, (_, n) => `Latency ${n}ms`],
@@ -2246,13 +2277,17 @@
   let pendingRoots = new Set();
   let flushScheduled = false;
 
-  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "CODE", "PRE"]);
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "PRE"]);
 
   function shouldSkipTextNode(node) {
     const parent = node.parentElement;
     if (!parent) return true;
     if (SKIP_TAGS.has(parent.tagName)) return true;
     if (parent.closest("[data-i18n-skip], pre, .cs-code-pre, .ed-hl, .sl-url-code")) {
+      return true;
+    }
+    // Skip inline <code> unless it holds Korean operator prose (e.g., drawer-tech-row values).
+    if (parent.tagName === "CODE" && !KO_RE.test(node.nodeValue || "") && !origTextMap.has(node)) {
       return true;
     }
     // Preserve language selector option names ("한국어" / "English") as endonyms.

@@ -800,8 +800,8 @@
         displayTitle,
         sessionObj.turn_count ? sessionObj.turn_count + "턴 · 실측 저장" : "실측 대화",
       );
-      if (!fromHistory && window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-        window.fdaiV4Selection.setSelectedItem(encodeSessionDeepId(id), { push: true });
+      if (!fromHistory) {
+        syncChatSessionPath(id, { push: true });
       }
       closeMobileOverlays(false);
       renderSessionList(state.sessions, true);
@@ -958,8 +958,8 @@
       }
       resetInspectorEvidence();
       syncSendButtonEmptyState();
-      if (!fromHistory && window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
-        window.fdaiV4Selection.clearSelectedItem({ push: !silent });
+      if (!fromHistory) {
+        syncChatSessionPath("", { push: !silent });
       }
       workspaceEl?.classList.remove("left-open-mobile");
       syncMobileScrim();
@@ -1440,9 +1440,7 @@
         if (res && res.sessionId) {
           state.activeSessionId = res.sessionId;
           syncInspectorSessionSummary(stageTitleEl?.textContent || "운영 대화", "실측 저장됨");
-          if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-            window.fdaiV4Selection.setSelectedItem(encodeSessionDeepId(res.sessionId), { push: false });
-          }
+          syncChatSessionPath(res.sessionId, { push: false });
         }
         const finalTrajectory = res && Array.isArray(res.trajectory) && res.trajectory.length
           ? res.trajectory

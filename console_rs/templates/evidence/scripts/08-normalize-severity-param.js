@@ -577,7 +577,16 @@
             (rc && rc.corr && String(rc.corr).toLowerCase() === rcaValLow) ||
             (rc && rc.incidentId && String(rc.incidentId).toLowerCase() === rcaValLow);
         });
+        function relaxRcaFiltersForDeepLink() {
+          if (rcaState.filter !== "all" || rcaState.q) {
+            rcaState.filter = "all";
+            rcaState.q = "";
+            var rsInput = document.getElementById("evRcaCaseSearch");
+            if (rsInput) rsInput.value = "";
+          }
+        }
         if (matchKey) {
+          relaxRcaFiltersForDeepLink();
           rcaState.caseId = matchKey;
           var rcObj = RCA_CASES[matchKey];
           var resolvedNodeId = "root";

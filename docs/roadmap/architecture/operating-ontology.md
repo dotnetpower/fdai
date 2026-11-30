@@ -160,7 +160,7 @@ These objects answer what is operated and why it matters.
 `BusinessCapability` is optional for an initial SRE deployment. `BusinessService`, `Workload`, and
 their resource mappings form the minimum operational spine. An unmapped resource remains visible
 as `unknown_service`; it is never silently assigned to a synthetic service. The marker is
-implemented by [`project_operating_scope`](../../../services/core-control-plane/src/fdai/core/operational_context/operating_scope.py), which grants no authority.
+implemented by [`project_operating_scope`](../../../crates/core/fdai-domain-core/src/migrated/operational_context/operating_scope.rs), which grants no authority.
 Provider-native type coverage is a separate axis. A row with no reviewed neutral mapping is retained
 as `unclassified-resource` and receives `unknown_service` until a reviewed mapping reaches it. A deployment may add bounded, normalized, case-insensitively unique aliases to `BusinessService` and `Workload`.
 Conversational resolution accepts only an exact id, name, or approved alias; Azure names, tags, Kubernetes labels, and fuzzy similarity never create or change business identity.

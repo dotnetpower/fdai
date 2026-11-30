@@ -1,8 +1,8 @@
 ---
 title: Operator Console - View Snapshot Contract
 translation_of: operator-console-view-snapshot.md
-translation_source_sha: b17b0cbf41ffbba78167e30485db7cf1719de94f
-translation_revised: 2026-08-28
+translation_source_sha: 50bbfd106be16527e355837bf36c47d0f4e3af93
+translation_revised: 2026-11-30
 ---
 
 # Operator Console - 화면 스냅샷 계약
@@ -403,7 +403,7 @@ policy-violation escape는 측정 기간, 기준선, 표본 수와 함께 통제
 |------|------|------|------|
 | ViewSnapshot 계약 및 결정론적 화면 답변 | implemented | `console/src/deck/context.tsx`; `console/src/deck/answerer.ts`; `console/src/deck/answerer.test.ts`; `console/src/routes/view-contract.test.ts` | Focused Console 테스트는 범위가 제한된 fact와 record, 경로 계약, 지원하지 않는 필드 및 결정론적 fallback을 다룹니다. |
 | 답변 계획 및 qualification | implemented | `services/core-control-plane/src/fdai/core/conversation/answer_plan.py`; `answer_planning.py`; `answer_planning_qualification.py`; `scripts/evaluation/answer-planning-qualification.py`; 집중 conversation 및 CLI 테스트 | 범위가 제한된 계획, shadow 레코드, 엄격한 측정 배치 수집 및 readiness-only 증적이 activation 권한 없이 존재합니다. CLI는 측정값을 생성하거나 planning을 활성화할 수 없습니다. |
-| Shadow contributor 수집 | in-progress | Answer-planning source 및 최종 메타데이터 경로; [`test_answer_planning_conflicts.py`](../../../services/core-control-plane/tests/core/conversation/test_answer_planning_conflicts.py) | Phase C shadow 레코드가 있고, 보존된 Phase E conflict 사례가 상충하는 contributor가 두 근거 집합을 보존하고 승자를 고르지 않으며 기본 agent를 바꾸지 못하고 권한 필드를 갖지 않음을 입증합니다. Phase D 선택적 activation은 승격되지 않았습니다. |
+| Shadow contributor 수집 | in-progress | Answer-planning source 및 최종 메타데이터 경로; [`test_answer_planning_conflicts.py`](../../../_archive/python/services/core-control-plane/tests/core/conversation/test_answer_planning_conflicts.py) | Phase C shadow 레코드가 있고, 보존된 Phase E conflict 사례가 상충하는 contributor가 두 근거 집합을 보존하고 승자를 고르지 않으며 기본 agent를 바꾸지 못하고 권한 필드를 갖지 않음을 입증합니다. Phase D 선택적 activation은 승격되지 않았습니다. |
 | Live 관찰 presentation | implemented | Console Live 모델, 경로 및 focused 테스트; [Live 관찰 계약](#1343-live-관찰-계약) | Queue 및 Flow presentation, source와 mode 처리, 재생 중복 제거, freeze, 보존 및 상세 이동 동작이 브라우저에 구현됐습니다. |
 | 관리되는 화면 간 런타임 증적 | in-progress | Console live E2E harness 및 경로 테스트 | Focused 테스트는 계약을 입증하지만 이 owner 문서는 snapshot hydration, 관찰 작업, 최종 검증 및 navigation을 묶는 현재 인증 증적을 보존하지 않습니다. |
 

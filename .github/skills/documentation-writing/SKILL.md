@@ -297,7 +297,7 @@ Before merging a PR that touches a `.md` file:
   [../../../docs/roadmap/README.md](../../../docs/roadmap/README.md).
 - Tier B canonical: any of the numbered reference docs 1-18 under
   [../../../docs/roadmap/](../../../docs/roadmap/README.md).
-- Tier C canonical: [../../../services/core-control-plane/src/fdai/core/README.md](../../../services/core-control-plane/src/fdai/core/README.md).
+- Tier C canonical: [../../../services/core-control-plane/src/fdai/core/README.md](../../../crates/core/fdai-domain-core/src/).
 - Tone reference: paired Microsoft Learn overview pages (Container Apps,
   AKS, Azure Monitor, Managed Identities, WAF Reliability) at
   [learn.microsoft.com](https://learn.microsoft.com/).

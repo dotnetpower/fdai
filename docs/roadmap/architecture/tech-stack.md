@@ -42,7 +42,7 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 
 | Concern | Recommendation | Rationale | Alternatives (neutral / OSS) |
 |---------|----------------|-----------|------------------------------|
-| Core engine runtime | **Python (3.12+)** - src-layout under `services/core-control-plane/src/fdai/` | mature LLM / OPA / IaC-scanner SDKs, strong typing via mypy, one language across every subsystem (see [OD-1](#od-1-core-runtime-language)) | TypeScript (Node), Go, .NET - reserved for a future perf-driven split behind the same interface |
+| Core engine runtime | **Rust (stable)** - 28-crate hexagonal Cargo workspace (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) with **Axum 0.8 + Tokio + hyper-rustls + ring + serde** | compile-time memory safety, strict hexagonal core isolation (`crates/core/fdai-domain-core` I/O-free), `unsafe_code = "forbid"`, single distroless binary packaging, and unified workspace verification ([ADR-0005](decisions/0005-pure-rust-runtime-cutover.md), [OD-1](#od-1-core-runtime-language)) | Go, .NET, TypeScript (Node) - legacy Python 3.12 prototype archived read-only under `_archive/python/` |
 | Policy engine | **OPA / Rego** | CSP-neutral policy-as-code; reused by T0 and the T2 verifier | Gatekeeper (K8s), Cloud Custodian |
 | IaC | **Terraform** (Azure targeting, HCL) | resolves the OD; Terraform is the entry-command target (`terraform apply`) and renders the eight CSP-neutral contracts in [csp-neutrality.md](csp-neutrality.md); Bicep and OpenTofu remain compatible fallbacks | **OpenTofu** (MPL-2.0 fork) if a strictly OSS toolchain is required; Bicep for Azure-only convenience; Pulumi if a general-purpose language is preferred |
 | Event bus | **Event Hubs** consumed **only via its Kafka endpoint on `:9093`** (Kafka wire protocol is the CSP-neutral contract - see [csp-neutrality.md](csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol)) | one wire protocol serves every managed target (MSK, GCP Managed Kafka, Confluent, Redpanda), so a non-Azure adapter is a config swap | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / self-hosted Strimzi - non-Azure options are TBD |
@@ -54,7 +54,8 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 | Vector search (T1) | pgvector (co-located with PostgreSQL) | keep embeddings next to audit/state; one datastore to operate | dedicated vector DB (Qdrant/Milvus) at higher scale - see [Vector Search Rationale](#vector-search-rationale) |
 | Secret store | **Container Apps native secret + Key Vault reference** on Azure; app reads env vars only via the injected `SecretProvider` - see [csp-neutrality.md](csp-neutrality.md#3-secret-contract--environment--k8s-secret) | app never imports a secret SDK; on non-Azure targets **External Secrets Operator (ESO)** bridges AWS Secrets Manager / GCP Secret Manager / HashiCorp Vault to the same env contract | ESO + Secrets Manager / GCP Secret Manager / Vault; SOPS + age for dev/local only |
 | Feature flags / shadow toggles | OSS flag service (OpenFeature + flagd) | gate shadow-vs-enforce promotion per action without redeploy | config-driven flags in the state store |
-| DB migrations | versioned migrations (Flyway / Alembic / Prisma Migrate) | schema changes are reviewed, ordered, and reversible | - |
+| DB migrations | ordered plain SQL files under `migrations/` tracked by `migrations/0000_execution_order.json` and verified by `fdai-xtask check-migrations` | schema changes are deterministic, reviewable, ordered, and free of interpreter runtime dependencies | Flyway / Prisma Migrate (if an external migration runner is preferred) |
+| Operator Console | **Pure-Rust `console_rs/` (`fdai-console-v4`)** - Axum SSR + embedded templates + modular vanilla JS/CSS + Typst PDF | zero Node runtime required for local/deployed Console operation, live PostgreSQL read projections, SSE chat streaming, and deterministic PDF reports | Legacy Vite/React SPA under `console/` (optional UI editing surface) |
 | CI/CD | GitHub Actions or Azure Pipelines | runs lint, tests, coverage gate, secret scan (gitleaks), dependency/SBOM audit | GitLab CI |
 | PR gate | **GitHub App** (Checks API) or Azure DevOps service hooks | audit/rollback/approval already live in git | remediation delivered as PRs regardless of host |
 | HIL channel | **Bot Framework / Teams** Adaptive Cards | reach operators where they are | Slack adapter; email/webhook fallback behind a notifier interface - see [channels-and-notifications.md](../interfaces/channels-and-notifications.md) |
@@ -109,12 +110,10 @@ These feed the rule catalog ([phase-1-rule-catalog-t0.md](../phases/phase-1-rule
 
 ## Supply-Chain and Quality Tooling
 
-- **Lockfiles** pin every dependency; CI installs from the lockfile only.
+- **Lockfiles** (`Cargo.lock`) pin every workspace dependency; CI and local builds default to `--locked` (`--offline` when air-gapped), and [`deny.toml`](../../../deny.toml) blocks forbidden crates (`pyo3`, `rustpython`, `inline-python`).
 - **Secret scanning** (gitleaks) and **dependency/vulnerability audit** run in CI and block on
   high-severity findings.
-- **Linters/formatters** (e.g., ESLint/Prettier or Ruff/Black) and the test framework are part
-  of the required CI gate, matching the testing rules in
-  [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md).
+- **Linters/formatters** (`cargo fmt`, `cargo check --workspace`, strict workspace Clippy rules forbidding `unsafe_code` and denying `unwrap_used`, `expect_used`, `panic`, and `todo`) and **architectural gates** (`cargo run -p fdai-xtask -- verify|check-migrations|check-hygiene`) plus `cargo test --workspace` are part of the required verification gate, matching [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md).
 - Generate an **SBOM** for released artifacts to support downstream fork audits.
 
 ## Local Development
@@ -127,12 +126,10 @@ These feed the rule catalog ([phase-1-rule-catalog-t0.md](../phases/phase-1-rule
   against the Event Hubs Kafka endpoint before promotion.
 - Deterministic engine and risk gate run fully offline (no cloud calls) for fast unit tests.
 - **LLM mode is independent from environment**: `llm.mode` defaults to `local-fake` and
-  binds deterministic in-memory fakes (`DeterministicEmbeddingModel`,
-  `MatchTypeCrossCheckModel`, `StaticVerifier`, `InMemoryGroundingSource`) without Azure
-  credentials or token cost. Local or deployed runtimes may explicitly select
-  `llm.mode == "azure"`; `runtime.env` never chooses the evidence/model profile. Azure
-  adapters live under `delivery/azure/llm/` and are imported only by the composition root.
-  Full parity
+  binds deterministic in-memory fakes without Azure credentials or token cost. Local or deployed
+  runtimes may explicitly select `llm.mode == "azure"`; `runtime.env` never chooses the
+  evidence/model profile. Azure adapters live under `crates/adapters/fdai-adapter-cloud/` and
+  `services_rs/core-control-plane/` and are wired only by service composition roots. Full parity
   contract + work plan: [dev-and-deploy-parity.md](../deployment/dev-and-deploy-parity.md).
 - Fixtures for rule-catalog entries and event payloads are English and secret-free.
 
@@ -144,28 +141,26 @@ land under the project structure defined in
 
 ### OD-1: Core runtime language
 
-- **Context**: adapters, LLM SDKs, and rule tooling drive the choice.
-- **Options**: TypeScript (Node) · Python · Go.
-- **Criteria**: adapter/SDK maturity, team familiarity, typing/perf headroom.
-- **Status**: **Decided - Python (3.12+) for the five independently packaged backend services and shared service-contract SDK.**
-  Rationale: (i) the richest ecosystem for OPA bindings, LLM providers, and IaC-scanner
-  toolchains (Checkov / tfsec / KICS / Trivy) is in Python; (ii) mypy provides sufficient
-  typing rigor for the safety core; (iii) one language across every subsystem simplifies the
-  ≥ 90% coverage gate on `core/tiers/t0_deterministic` and `core/risk_gate`. A future perf-
-  driven split (e.g. Go for `event_ingest`) is additive because subsystems already sit behind
-  the interfaces in `shared/`.
-- **Package layout**: Python "src layout" - Core subsystems live at
-  `services/core-control-plane/src/fdai/<subsystem>/`; the other four backend processes own their
-  service-local source roots under `services/*/src/`. The `core/`, `shared/`, `delivery/`, and `rule_catalog/`
-  Core subsystem folders in [project-structure.md](project-structure.md) map to
-  `services/core-control-plane/src/fdai/core/`, `services/core-control-plane/src/fdai/shared/`, `services/core-control-plane/src/fdai/delivery/`, and
-  `services/core-control-plane/src/fdai/rule_catalog/` respectively. Directory names use `snake_case` (Python
-  identifier rules); the logical `kebab-case` names remain the vocabulary in docs and rule
-  ids per [language.instructions.md](../../../.github/instructions/language.instructions.md).
-- **Workspace resolution**: one root `uv.lock` coordinates development and integration. Every
-  backend service and `packages/service-contracts/` owns a separate `pyproject.toml`, distribution,
-  tests, and image or SDK artifact. CI enforces both service package isolation and Core subsystem
-  import direction.
+- **Context**: compile-time safety, hexagonal core isolation, distroless single-binary packaging,
+  and unified governance across services, console, lifecycle hubs, extensions, and CLI tooling.
+- **Options**: Rust (Pure-Rust Cargo workspace) · Python 3.12+ (legacy prototype) · Go · TypeScript (Node).
+- **Criteria**: memory and type safety, hexagonal boundary enforcement, distroless CVE footprint,
+  runtime latency, and operational simplicity.
+- **Status**: **Decided - Pure-Rust (stable Cargo workspace) per [ADR-0005](decisions/0005-pure-rust-runtime-cutover.md), superseding the initial Python 3.12+ prototype.**
+  Rationale: (i) compile-time hexagonal isolation ensures `crates/core/fdai-domain-core` never
+  imports network, database, or process I/O crates; (ii) workspace lints enforce
+  `unsafe_code = "forbid"` and deny `unwrap_used`, `expect_used`, `panic`, and `todo`; (iii) all
+  six backend services, four lifecycle hubs/agents, four extensions, the operator console
+  (`console_rs/`), and `fdai-deployment-cli` ship from one locked workspace into distroless OCI
+  images (`deploy_rs/Dockerfile.distroless`) with zero Python runtime dependency. Legacy Python
+  code is retained read-only under `_archive/python/` for historical audit traceability only.
+- **Crate layout**: Hexagonal shared libraries live under `crates/{core,ports,contracts,adapters,domain}/`;
+  deployable binaries live under `services_rs/*`, `console_rs/`, `lifecycle_rs/*`, `extensions_rs/*`,
+  `tools_rs/*`, and `benchmarks_rs/*`. Rust crate and directory names follow ASCII kebab-case or
+  snake_case per [language.instructions.md](../../../.github/instructions/language.instructions.md).
+- **Workspace resolution**: one root [`Cargo.toml`](../../../Cargo.toml) and `Cargo.lock` coordinate
+  all 28 workspace crates, while [`deny.toml`](../../../deny.toml) and `tools_rs/fdai-xtask`
+  enforce Zero-Python active paths, hexagonal core isolation, and SQL migration parity.
 
 ### OD-2: Primary state store
 

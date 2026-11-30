@@ -21,6 +21,6 @@ drills, documents, and approvals; it does not replace those authoritative artifa
   concrete provider-neutral invariant and typed evidence path.
 
 The loader in
-[`best_practice_catalog.py`](../../services/core-control-plane/src/fdai/rule_catalog/schema/best_practice_catalog.py)
+[`best_practice_catalog.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/best_practice_catalog.rs)
 validates schema, duplicate ids, provenance, and cross-references. Follow
 [`../RULE_AUTHORING_GUIDE.md`](../RULE_AUTHORING_GUIDE.md) when adding or revising a control.

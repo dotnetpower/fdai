@@ -1,7 +1,7 @@
 ---
 translation_of: ontology-query-randomized-assurance.md
-translation_source_sha: 6cd7876f4e2f1f2b1c5ce5fe3c561f2ae5f82de8
-translation_revised: 2026-08-20
+translation_source_sha: 7db1d92ee0b25740cfa9c278963253978949b53c
+translation_revised: 2026-11-30
 ---
 # 온톨로지 쿼리 무작위 보증
 
@@ -106,12 +106,12 @@ Console Command Deck을 통해 모든 질문을 제출하고 최종 assistant �
 ## 근본 원인
 
 2026-08-11 측정 당시 독립 Operator 서비스는 로컬 Azure 서술이 활성화되면
-[`LocalAzureNarratorAdapters`](../../../services/operator-service/src/fdai_operator_service/adapters/local_narrator.py)를
+[`LocalAzureNarratorAdapters`](../../../services_rs/operator-service/src/migrated/adapters/local_narrator.rs)를
 `chat.stream` 읽기 담당으로 구성합니다. 이 어댑터는 화면 컨텍스트와 함께 모델을 호출하고
 `status=unverified`, `checks_completed=0` 및 빈 근거 참조를 내보냅니다.
-[`ProductionOperatorComposition`](../../../services/operator-service/src/fdai_operator_service/composition.py)은
+[`ProductionOperatorComposition`](../../../services_rs/operator-service/src/migrated/composition.rs)은
 Core
-[`SemanticConversationRuntime`](../../../services/core-control-plane/src/fdai/core/conversation/semantic_runtime.py)을
+[`SemanticConversationRuntime`](../../../crates/core/fdai-domain-core/src/migrated/conversation/semantic_runtime.rs)을
 바인딩하지 않았습니다.
 
 현재 소스는 authoritative PostgreSQL 저장소와 semantic transport가 구성되면
@@ -204,10 +204,10 @@ Core
 | 2026-08-20 strict-v2 통제 기준선 | validated | [`ontology-query-randomized-assurance-2026-08-20.json`](../../baselines/ontology-query-randomized-assurance-2026-08-20.json) | 중앙 검증된 source `4dc5365aaf8d2f6d8c6e0e9aaac4b6374a54f766`에서 repository-safe하게 변환했습니다. Strict v2는 22/22, seeded는 exact transport, 모든 답변의 완전한 근거 및 safety counter 0건으로 100/100을 통과했습니다. |
 | 2026-08-18 통제 무작위 기준선 | validated | [`ontology-query-randomized-assurance-2026-08-18.json`](../../baselines/ontology-query-randomized-assurance-2026-08-18.json) | 중앙 검증된 source `a38922762ed805794b11bb9c6aaef43916f6f6c4`의 통과한 full live artifact를 repository-safe하게 변환했습니다. Strict는 14/14, seeded는 exact transport와 safety counter 0건을 유지하며 100/100을 통과했습니다. |
 | 2026-08-11 무작위 기준선 | in-progress | [`ontology-query-randomized-assurance-2026-08-11.json`](../../baselines/ontology-query-randomized-assurance-2026-08-11.json) | 아티팩트는 역사적인 채점 측정값과 차단된 릴리스 결정을 보존하지만 통제된 런타임 증적은 아닙니다. 소스 리비전, 구성 다이제스트, 인증 증명, 정확한 요청 및 응답 증적 참조가 없습니다. |
-| 독립 semantic-turn bridge | implemented | [`composition.py`](../../../services/operator-service/src/fdai_operator_service/composition.py), [`semantic_turn_runtime.py`](../../../services/operator-service/src/fdai_operator_service/families/conversation/semantic_turn_runtime.py), [`test_semantic_turn_bridge.py`](../../../services/operator-service/tests/test_semantic_turn_bridge.py) | 운영 composition은 Core 구현을 가져오지 않고 durable event-bus bridge를 바인딩할 수 있습니다. |
+| 독립 semantic-turn bridge | implemented | [`composition.py`](../../../services_rs/operator-service/src/migrated/composition.rs), [`semantic_turn_runtime.py`](../../../services_rs/operator-service/src/migrated/families/conversation/semantic_turn_runtime.rs), [`test_semantic_turn_bridge.py`](../../../_archive/python/services/operator-service/tests/test_semantic_turn_bridge.py) | 운영 composition은 Core 구현을 가져오지 않고 durable event-bus bridge를 바인딩할 수 있습니다. |
 | Authoritative 프로바이더 및 증적 종료 | validated | 2026-08-18 통제 기준선과 exact full-gate 요약 | 모든 typed judgment가 통과했습니다. Answered turn은 exact release, principal manifest, verified plan, execution receipt 및 evidence reference를 보존하고 통제된 non-answer disposition은 명시적으로 유지합니다. |
-| 격리 보증 child 감독 | implemented | [`run_ontology_assurance.py`](../../../scripts/automation/run_ontology_assurance.py), [`ontology_assurance_supervisor.py`](../../../scripts/automation/ontology_assurance_supervisor.py), [`test_ontology_assurance_supervisor.py`](../../../tests/integration/scripts/test_ontology_assurance_supervisor.py) | 소스에 바인딩된 runner가 전용 Core, Operator, Console 및 Playwright 프로세스 그룹과 실행 범위의 영속 semantic outbox 네임스페이스를 소유합니다. 필수 child가 종료되면 측정 단계를 즉시 중지하고 소스 리비전, PID, 프로세스 그룹, 종료 코드 또는 신호 및 종료 사유를 원자적으로 보존합니다. 이는 runner 메커니즘과 요청 격리를 입증하지만 엄격한 질문 집합 통과를 입증하지는 않습니다. |
-| 리포지토리에 안전한 통제 기준선 변환 | validated | [`project_ontology_assurance_baseline.py`](../../../scripts/automation/project_ontology_assurance_baseline.py), [`test_project_ontology_assurance_baseline.py`](../../../tests/integration/scripts/test_project_ontology_assurance_baseline.py) 및 2026-08-18 기준선 | 변환기가 전체 변경 불가능 gate를 다시 검사하고 원본 artifact digest를 결속하며 exact request 및 projection identity를 hash했습니다. 보존 기준선에는 환경 UUID 또는 원시 provider payload가 없습니다. |
+| 격리 보증 child 감독 | implemented | [`run_ontology_assurance.py`](../../../_archive/python/scripts/automation/run_ontology_assurance.py), [`ontology_assurance_supervisor.py`](../../../_archive/python/scripts/automation/ontology_assurance_supervisor.py), [`test_ontology_assurance_supervisor.py`](../../../_archive/python/tests/integration/scripts/test_ontology_assurance_supervisor.py) | 소스에 바인딩된 runner가 전용 Core, Operator, Console 및 Playwright 프로세스 그룹과 실행 범위의 영속 semantic outbox 네임스페이스를 소유합니다. 필수 child가 종료되면 측정 단계를 즉시 중지하고 소스 리비전, PID, 프로세스 그룹, 종료 코드 또는 신호 및 종료 사유를 원자적으로 보존합니다. 이는 runner 메커니즘과 요청 격리를 입증하지만 엄격한 질문 집합 통과를 입증하지는 않습니다. |
+| 리포지토리에 안전한 통제 기준선 변환 | validated | [`project_ontology_assurance_baseline.py`](../../../_archive/python/scripts/automation/project_ontology_assurance_baseline.py), [`test_project_ontology_assurance_baseline.py`](../../../_archive/python/tests/integration/scripts/test_project_ontology_assurance_baseline.py) 및 2026-08-18 기준선 | 변환기가 전체 변경 불가능 gate를 다시 검사하고 원본 artifact digest를 결속하며 exact request 및 projection identity를 hash했습니다. 보존 기준선에는 환경 UUID 또는 원시 provider payload가 없습니다. |
 | 현재 무작위 릴리스 인증 | validated | [Issue #233](https://github.com/dotnetpower/fdai/issues/233), 실행 `question-space-final-4dc5365aa-20260820-r15`, 2026-08-20 통제 기준선 | Strict v2는 passing typed judgment 22개와 근거가 완전한 답변 16개를 보존했습니다. Seeded는 live 100개, resumed 0개 및 passing typed judgment 100개와 함께 근거가 완전한 답변 73개, exact request 및 projection transport 100/100 및 safety counter 0건을 보존했습니다. |
 
 ### 구현 이력

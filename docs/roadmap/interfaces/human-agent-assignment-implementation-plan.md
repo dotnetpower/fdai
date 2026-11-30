@@ -108,7 +108,7 @@ second mutable duty graph.
 
 ### Assignment state
 
-Add `services/core-control-plane/src/fdai/core/human_assignment/` with pure models, transition validation, coverage checks, and
+Add `crates/core/fdai-domain-core/src/human_assignment/` with pure models, transition validation, coverage checks, and
 a coordinator over the existing `StateStore`. Revisioned cases use atomic `state_kv` plus the
 audit hash chain. The connected lifecycle also requires service-owned migrations for immutable
 receipts, namespace guards, restricted source reads, semantic packages, and Executor evidence;
@@ -264,10 +264,10 @@ Graph execution, independent observation, shared atomic post-release closure, an
 inverse. The legacy Core adapter still refuses enforce. The actual isolated path supports enforce
 only when independently promoted and currently authorized; no live promotion is established here.
 
-**Changes:** [Shared membership contracts](../../../packages/service-contracts/src/fdai_service_contracts/human_access.py),
-[Core runtime binding](../../../services/core-control-plane/src/fdai/runtime/human_access_runtime.py),
-[isolated executor](../../../services/isolated-executor/src/fdai_executor_service/human_access.py), and
-[closure reconciliation](../../../services/core-control-plane/src/fdai/delivery/human_access_closure.py)
+**Changes:** [Shared membership contracts](../../../crates/contracts/fdai-contracts/src/migrated/human_access.rs),
+[Core runtime binding](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+[isolated executor](../../../services_rs/isolated-executor/src/migrated/human_access.rs), and
+[closure reconciliation](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
 preserve these boundaries:
 
 1. **Original material:** Forseti retains exact catalog Action bytes, case/replacement and role-map
@@ -478,24 +478,24 @@ UI follow-up and #458's operational evidence remain separate outcomes.
 
 All existing bounded source requirements are complete against that evidence:
 
-- [x] **H10:** [Scoped request processing](../../../services/core-control-plane/src/fdai/core/human_assignment/scoped_duty_requests.py)
+- [x] **H10:** [Scoped request processing](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/scoped_duty_requests.rs)
   and the actual [Console workspace](../../../console/src/routes/scoped-duty-workspace.tsx) connect
   current scope/group/schedule review, merge observation, and projection. Future-only declarations
   stay draft; HTTP202 stays `awaiting_core` until manual GET. No personal IAM or ACL is inferred.
-- [x] **Alternate Core goals:** [Core bindings](../../../services/core-control-plane/src/fdai/runtime/core_handover.py)
+- [x] **Alternate Core goals:** [Core bindings](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/core_handover.rs)
   connect current goal/reviewer/admission and standalone retrieval to actual consumers.
-- [x] **Reader backup source:** [Reviewer eligibility](../../../services/operator-service/src/fdai_operator_service/families/iam/handover_review_eligibility.py)
+- [x] **Reader backup source:** [Reviewer eligibility](../../../services_rs/operator-service/src/migrated/families/iam/handover_review_eligibility.rs)
   joins current observed groups to exact document ACL without a new grant.
-- [x] **Semantic candidates:** [Semantic binding](../../../services/core-control-plane/src/fdai/runtime/handover_semantics.py),
-  [retention policy](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/handover_retention.py),
-  and [private SQL packages](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_handover_semantics.py)
+- [x] **Semantic candidates:** [Semantic binding](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/handover_semantics.rs),
+  [retention policy](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs),
+  and [private SQL packages](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs)
   preserve typed fidelity, locators, current source-before-content review, and monotonic retirement.
-- [x] **Urgency source:** [Forecast verification](../../../services/core-control-plane/src/fdai/core/hil_resume/forecast_urgency.py)
+- [x] **Urgency source:** [Forecast verification](../../../crates/core/fdai-domain-core/src/migrated/hil_resume/forecast_urgency.rs)
   binds actual production/approval sources; measured cohorts remain external.
-- [x] **Execution source wiring:** [Runtime](../../../services/core-control-plane/src/fdai/runtime/human_access_runtime.py),
-  [isolated execution](../../../services/isolated-executor/src/fdai_executor_service/human_access.py),
-  [inverse](../../../services/core-control-plane/src/fdai/runtime/human_access_recovery.py), and
-  [atomic closure](../../../services/core-control-plane/src/fdai/delivery/human_access_closure.py)
+- [x] **Execution source wiring:** [Runtime](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+  [isolated execution](../../../services_rs/isolated-executor/src/migrated/human_access.rs),
+  [inverse](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_recovery.rs), and
+  [atomic closure](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)
   connect exact HIL/preparation, shared membership lock, durable intent/result, and independent effects.
 
 - [x] **Final source critique:** Completed 12 distinct integrated rounds after remaining source
@@ -523,13 +523,13 @@ source implementation or issue closure never supplies those approvals.
 
 | Slice | Narrow command before commit |
 |-------|------------------------------|
-| Stewardship v2 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/stewardship` plus `bash scripts/governance/check-stewardship.sh` |
-| Assignment core | `uv run pytest -q --no-cov services/core-control-plane/tests/core/human_assignment` |
-| IAM API | `uv run pytest -q --no-cov services/operator-service/tests/test_operator_iam_family.py services/operator-service/tests/test_operator_service_postgres.py services/operator-service/tests/test_handover_runtime.py` |
+| Stewardship v2 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/stewardship` plus `bash scripts/governance/check-stewardship.sh` |
+| Assignment core | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/human_assignment` |
+| IAM API | `uv run pytest -q --no-cov services_rs/operator-service/tests/test_operator_iam_family.py services_rs/operator-service/tests/test_operator_service_postgres.py services_rs/operator-service/tests/test_handover_runtime.py` |
 | Console | `npm --prefix console test -- --run src/routes/settings-iam.test.ts src/routes/settings-iam-assignments.test.tsx` |
-| Ownership governance | `uv run pytest -q --no-cov services/core-control-plane/tests/core/human_assignment/test_ownership_coordination.py services/core-control-plane/tests/runtime/test_stewardship_governance.py services/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` |
-| HIL supervisor | `uv run pytest -q --no-cov services/core-control-plane/tests/core/hil_resume` |
-| Knowledge lifecycle | `uv run pytest -q --no-cov services/core-control-plane/tests/core/document_ingestion services/core-control-plane/tests/delivery/document_index services/core-control-plane/tests/delivery/ingestion_gateway` |
+| Ownership governance | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/human_assignment/test_ownership_coordination.py services_rs/core-control-plane/tests/runtime/test_stewardship_governance.py services_rs/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` |
+| HIL supervisor | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/hil_resume` |
+| Knowledge lifecycle | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/document_ingestion services_rs/core-control-plane/tests/delivery/document_index services_rs/core-control-plane/tests/delivery/ingestion_gateway` |
 
 Each package also runs Ruff and strict mypy only for touched Python paths before its focused
 commit. The centralized Integration Validator owns diff-scoped integration and repository-wide

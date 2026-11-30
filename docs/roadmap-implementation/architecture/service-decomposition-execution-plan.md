@@ -18,6 +18,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
 | 2026-08-14 | validated | Adopted the required implementation ledger by summarizing the existing append-only SD and IS evidence without rewriting prior transitions. | `current change`; machine manifests and the retained local, remote, rollback, and attestation records cited above. | No remaining work for the bounded SD or IS programs; later service candidates use the separate graduation decision process. |
+| 2026-11-30 | implemented | Recorded Pure-Rust workspace cutover per [ADR-0005](../../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md); active implementation now lives in the Pure-Rust Cargo workspace (`Cargo.toml`, `crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`, `migrations/`) and pre-cutover Python files are archived read-only under `_archive/python/`. | `rust_cutover_manifest.json` (`cutover_complete: true`); `Cargo.toml` (28 crates); `fdai-xtask` (`verify`, `check-migrations`, `check-hygiene`). | None for bounded workspace cutover; live operational validation remains separately governed. |
 
 ### Remaining work
 

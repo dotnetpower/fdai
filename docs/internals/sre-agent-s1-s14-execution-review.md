@@ -51,10 +51,10 @@ The campaign artifacts are split by purpose:
 - **Private bundle:** Raw command output, cloud identifiers, detailed approval context, and the
   source document remain outside the repository with restricted local permissions.
 - **Canonical execution:** FDAI scenario execution remains owned by
-  [`scripts/catalog/run-catalog-scenario.py`](../../scripts/catalog/run-catalog-scenario.py).
+  [`scripts/catalog/run-catalog-scenario.py`](../../_archive/python/scripts/catalog/run-catalog-scenario.py).
   One-off campaign runners are not a second execution path and are not tracked.
 - **Validation:**
-  [`validate-sre-scenario-evidence.py`](../../scripts/quality/repository/validate-sre-scenario-evidence.py)
+  [`validate-sre-scenario-evidence.py`](../../_archive/python/scripts/quality/repository/validate-sre-scenario-evidence.py)
   validates the full ledger before producing the tracked summary.
 
 ## Reproduce the summary
@@ -78,4 +78,4 @@ and event payloads.
 |-----------|------|
 | Sanitized machine summary | [`sre-agent-s1-s14-validation-summary.json`](../../rule-catalog/chaos-scenarios/evidence/sre-agent-s1-s14-validation-summary.json) |
 | Chaos catalog retention rules | [`rule-catalog/chaos-scenarios/README.md`](../../rule-catalog/chaos-scenarios/README.md) |
-| Governed catalog runner | [`run-catalog-scenario.py`](../../scripts/catalog/run-catalog-scenario.py) |
+| Governed catalog runner | [`run-catalog-scenario.py`](../../_archive/python/scripts/catalog/run-catalog-scenario.py) |

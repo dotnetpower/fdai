@@ -97,6 +97,9 @@ async fn main() {
     let pantheon_state =
         fdai_core_control_plane::pantheon_control_loop::PantheonControlLoopState::from_env();
     pantheon_state.spawn_pantheon_agents();
+    let deliberation_state =
+        fdai_core_control_plane::pantheon_deliberation::PantheonDeliberationState::from_env();
+    deliberation_state.spawn_background_loop();
     // Mechanical relay: bridge Azure Inventory Observer delta notifications into Huginn ingress.
     {
         let mut obs_rx = observer_state.subscribe();
@@ -122,10 +125,11 @@ async fn main() {
         });
     }
     fdai_core_control_plane::telemetry_series_collector::spawn_background_compaction_loop();
-    let service_routes = fdai_core_control_plane::build_service_axum_routes_with_pantheon(
+    let service_routes = fdai_core_control_plane::build_service_axum_routes_with_deliberation(
         observer_state,
         log_observer_state,
         pantheon_state,
+        deliberation_state,
     );
     if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {
         eprintln!("axum server error ({}): {err}", desc.service_id);

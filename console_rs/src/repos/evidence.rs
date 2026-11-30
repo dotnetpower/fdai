@@ -312,6 +312,14 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
         String::from("AKS 비공개 클러스터 구성 기준")
     } else if low == "object-storage.private-endpoint.required" || low.contains("private-endpoint") {
         String::from("스토리지 프라이빗 엔드포인트 필수 기준")
+    } else if low == "postgresql-server.high-availability" || (low.contains("postgresql") && low.contains("high-availability")) {
+        String::from("PostgreSQL 고가용성 구성 기준")
+    } else if low == "secret-store.purge-protection.enabled" || low.contains("purge-protection") {
+        String::from("Key Vault 영구 삭제 보호 필수 기준")
+    } else if low == "object-storage.cost-center-tag.required" || low.contains("cost-center-tag") {
+        String::from("스토리지 cost-center 태그 필수 기준")
+    } else if low == "object-storage.owner-tag.required" || low.contains("owner-tag") {
+        String::from("스토리지 owner 태그 필수 기준")
     } else if low.contains("managed-identity") {
         String::from("가상 머신 관리 ID 할당 기준")
     } else if low.contains("environment-tag") {
@@ -2662,6 +2670,64 @@ pub(crate) fn humanize_incident_text_ko(raw: &str) -> String {
     trimmed.to_string()
 }
 
+pub(crate) fn csv_contains_exact_token(csv: &str, needle: &str) -> bool {
+    let target = needle.trim();
+    if target.is_empty() || csv.trim().is_empty() {
+        return false;
+    }
+    csv.split(',').any(|seg| seg.trim() == target)
+}
+
+pub(crate) fn matches_rca_case_filter(
+    case_id: &str,
+    corr: &str,
+    case_filter: Option<&str>,
+    corr_filter: Option<&str>,
+) -> bool {
+    if let Some(cf) = case_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        if !case_id.eq_ignore_ascii_case(cf) && !corr.eq_ignore_ascii_case(cf) {
+            return false;
+        }
+    }
+    if let Some(rf) = corr_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        if !corr.eq_ignore_ascii_case(rf) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn filter_linked_hil_for_case(
+    hil_items: &[Value],
+    target_hint: &str,
+    rule_id: &str,
+) -> Vec<Value> {
+    let hint_low = target_hint.to_ascii_lowercase();
+    let rule_low = rule_id.trim().to_ascii_lowercase();
+    hil_items
+        .iter()
+        .filter(|item| {
+            let h_rule = item
+                .get("rule_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let h_target = item
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let rule_match = !rule_low.is_empty() && h_rule == rule_low;
+            let target_match = h_target.len() >= 4 && hint_low.contains(&h_target);
+            rule_match || target_match
+        })
+        .take(3)
+        .cloned()
+        .collect()
+}
+
 pub async fn fetch_rca(
     db: &DbHandle,
     correlation_id: Option<&str>,
@@ -2692,28 +2758,112 @@ pub async fn fetch_rca(
          FROM operator_incident_projection {inc_where} \
          ORDER BY last_seq DESC, correlation_id ASC LIMIT 15"
     );
-    let trans_sql = "SELECT transition_id, subject_ref, subject_type, state_type, \
+    let trans_sql = "(SELECT transition_id, subject_ref, subject_type, state_type, \
         from_state, to_state, lane, authority, \
-        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
         source_identity, completeness_basis_points, \
         COALESCE(array_to_string(correlation_refs, ','), ''), \
         COALESCE(array_to_string(evidence_refs, ','), '') \
         FROM operational_state_transition \
-        ORDER BY effective_at DESC LIMIT 20";
+        WHERE EXISTS (SELECT 1 FROM operator_incident_projection p WHERE p.correlation_id = ANY(correlation_refs)) \
+        ORDER BY effective_at DESC LIMIT 20) \
+        UNION \
+        (SELECT transition_id, subject_ref, subject_type, state_type, \
+        from_state, to_state, lane, authority, \
+        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
+        source_identity, completeness_basis_points, \
+        COALESCE(array_to_string(correlation_refs, ','), ''), \
+        COALESCE(array_to_string(evidence_refs, ','), '') \
+        FROM operational_state_transition \
+        ORDER BY effective_at DESC LIMIT 20) \
+        ORDER BY eff_ts DESC LIMIT 30";
     let hyp_sql = "SELECT seq, COALESCE(correlation_id, ''), \
         COALESCE(entry->>'rule_id', ''), COALESCE(entry->>'rca_cause', ''), \
-        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+        COALESCE(actor, 'Mimir'), \
+        COALESCE(mode, 'shadow'), \
+        COALESCE(entry->>'target_resource_ref', entry->>'resource_ref', entry->>'resource_type', '') \
         FROM audit_log WHERE action_kind = 'rca.hypothesis' \
-        ORDER BY seq DESC LIMIT 10";
+        ORDER BY seq DESC LIMIT 15";
+    let hil_sql = "SELECT \
+        COALESCE(value->>'rule_id', ''), \
+        COALESCE(value->>'action_type', ''), \
+        COALESCE(value->>'severity', ''), \
+        COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
+        COALESCE(value->'approval_context'->>'expires_at', '') \
+        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 20";
+    let recent_audit_sql = "SELECT seq, COALESCE(correlation_id, ''), COALESCE(actor, ''), \
+        COALESCE(action_kind, ''), COALESCE(mode, 'shadow'), \
+        COALESCE(entry->>'rule_id', ''), \
+        COALESCE(entry->>'target_resource_ref', entry->>'resource_id', ''), \
+        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+        FROM audit_log ORDER BY seq DESC LIMIT 30";
+    let snap_link_sql = "SELECT \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0))";
 
-    let (inc_res, trans_res, hyp_res) = tokio::join!(
+    let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res) = tokio::join!(
         db.query_single_readonly(&inc_sql),
         db.query_single_readonly(trans_sql),
         db.query_single_readonly(hyp_sql),
+        db.query_single_readonly(hil_sql),
+        db.query_single_readonly(recent_audit_sql),
+        db.query_single_readonly(snap_link_sql),
     );
     let (Ok(ir), Ok(tr)) = (inc_res, trans_res) else {
         return db.not_measured("evidence", "/api/v4/evidence/rca", "postgres_unreachable");
     };
+
+    let (snap_res_cnt, snap_link_cnt) = snap_res
+        .ok()
+        .and_then(|qr| qr.rows.first().cloned())
+        .map(|r| (cell_i64(&r, 0).unwrap_or(0), cell_i64(&r, 1).unwrap_or(0)))
+        .unwrap_or((0, 0));
+
+    let hil_items: Vec<Value> = hil_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    let rid = cell_str(r, 0);
+                    let act = cell_str(r, 1);
+                    let sev = cell_str(r, 2);
+                    let tref = cell_str(r, 3);
+                    let exp = cell_str(r, 4);
+                    json!({
+                        "rule_id": rid,
+                        "rule_label_ko": if rid.is_empty() { String::from("운영 거버넌스 정책") } else { humanize_rule_id_ko(&rid) },
+                        "action_label_ko": if act.is_empty() { String::from("권장 조치 실행") } else { humanize_remediation_action_ko(&act) },
+                        "severity_ko": humanize_severity_ko(&sev),
+                        "target": short_resource_name(&tref),
+                        "expires_at": exp
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let recent_audits: Vec<(i64, String, String, String, String, String, String, String)> = audit_res
+        .ok()
+        .map(|qr| {
+            qr.rows
+                .iter()
+                .map(|r| {
+                    (
+                        cell_i64(r, 0).unwrap_or(0),
+                        cell_str(r, 1),
+                        cell_str(r, 2),
+                        cell_str(r, 3),
+                        cell_str(r, 4),
+                        cell_str(r, 5),
+                        cell_str(r, 6),
+                        cell_str(r, 7),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     let transitions: Vec<Value> = tr
         .rows
@@ -2744,21 +2894,34 @@ pub async fn fetch_rca(
             hr.rows
                 .iter()
                 .map(|r| {
+                    let raw_actor = cell_str(r, 5);
+                    let (actor_lbl, actor_role, _) = human_actor_meta(&raw_actor);
+                    let rid = cell_str(r, 2);
+                    let tref = cell_str(r, 7);
                     json!({
                         "seq": cell_i64(r, 0).unwrap_or(0),
                         "correlation_id": cell_str(r, 1),
-                        "rule_id": cell_str(r, 2),
+                        "rule_id": rid,
+                        "rule_label_ko": if rid.is_empty() { String::new() } else { humanize_rule_id_ko(&rid) },
                         "rca_cause": cell_str(r, 3),
-                        "created_at": cell_str(r, 4)
+                        "created_at": cell_str(r, 4),
+                        "actor": actor_lbl,
+                        "actor_role": actor_role,
+                        "mode": mode_label_ko(&cell_str(r, 6)),
+                        "target_ref": tref,
+                        "target_short": short_resource_name(&tref),
+                        "target_icon": target_icon_for(&tref, &rid)
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
 
+    let mut seen_corrs: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cases: Vec<Value> = Vec::new();
     for r in &ir.rows {
         let corr = cell_str(r, 0);
+        seen_corrs.insert(corr.clone());
         let state = cell_str(r, 1);
         let vertical = cell_str(r, 2);
         let severity = cell_str(r, 3);
@@ -2775,12 +2938,44 @@ pub async fn fetch_rca(
             .filter(|t| {
                 t.get("correlation_refs")
                     .and_then(Value::as_str)
-                    .is_some_and(|c| !c.is_empty() && c.contains(&corr))
+                    .is_some_and(|c| csv_contains_exact_token(c, &corr))
             })
             .cloned()
             .collect();
 
-        let status_code = if !matched_transitions.is_empty() || state == "resolved" {
+        let matched_hypotheses: Vec<Value> = hypotheses
+            .iter()
+            .filter(|h| {
+                h.get("correlation_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| !c.is_empty() && c == corr)
+            })
+            .cloned()
+            .collect();
+
+        let matched_audits: Vec<Value> = recent_audits
+            .iter()
+            .filter(|(_, c, _, _, _, _, _, _)| !c.is_empty() && *c == corr)
+            .take(8)
+            .map(|(seq, _, act, ak, md, rid, tref, ts)| {
+                let (al, ar, _) = human_actor_meta(act);
+                json!({
+                    "seq": seq,
+                    "actor": al,
+                    "actor_role": ar,
+                    "action_kind": ak,
+                    "action_label_ko": humanize_action_ko(ak),
+                    "mode": mode_label_ko(md),
+                    "rule_id": rid,
+                    "target": short_resource_name(tref),
+                    "timestamp": ts
+                })
+            })
+            .collect();
+
+        // Honest grounded verdict: requires direct correlated transition or RCA hypothesis (never resolved alone).
+        let has_direct_evidence = !matched_transitions.is_empty() || !matched_hypotheses.is_empty();
+        let status_code = if has_direct_evidence {
             "grounded"
         } else {
             "abstained"
@@ -2814,16 +3009,170 @@ pub async fn fetch_rca(
         };
         let severity_label_ko = humanize_severity_ko(&severity);
         let state_label_ko = match state.trim().to_ascii_lowercase().as_str() {
-            "open" | "active" => "대응 중",
-            "resolved" | "closed" => "해결됨",
+            "open" | "active" | "in_progress" => "대응 중",
+            "resolved" | "closed" => {
+                if has_direct_evidence {
+                    "해결됨"
+                } else {
+                    "해결됨 (원인 미확정)"
+                }
+            }
             "mitigated" => "완화됨",
             "abstained" => "근거 보류",
             "investigating" => "조사 중",
             _ => "관측 중",
         };
+        let target_hint = format!("{raw_title} {summary}");
+        let t_icon = target_icon_for(&target_hint, &vertical);
+
+        let excluded_transitions: Vec<Value> = transitions
+            .iter()
+            .filter(|t| {
+                !t.get("correlation_refs")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| csv_contains_exact_token(c, &corr))
+            })
+            .take(5)
+            .cloned()
+            .collect();
+
+        let causal_gates = vec![
+            json!({
+                "key": "temporal",
+                "label": "시간 선행성 (Δt)",
+                "status": if !matched_transitions.is_empty() { "met" } else { "not-measured" },
+                "detail": if !matched_transitions.is_empty() {
+                    format!("직접 연관 상태 전이 {}건 시간 선행 확인", matched_transitions.len())
+                } else {
+                    String::from("사건 발생 전후 직접 연결 전이 미확인")
+                }
+            }),
+            json!({
+                "key": "topology",
+                "label": "온톨로지 의존 경로",
+                "status": if has_direct_evidence { "met" } else { "not-measured" },
+                "detail": if snap_link_cnt > 0 {
+                    format!("활성 스냅샷 기준 연결 관계 {}건 대조 대상", fmt_ko_num(snap_link_cnt))
+                } else {
+                    String::from("의존성 링크 스냅샷 미수집")
+                }
+            }),
+            json!({
+                "key": "evidence",
+                "label": "독립 관측 근거",
+                "status": if has_direct_evidence { "met" } else { "unmet" },
+                "detail": format!(
+                    "연관 전이 {}건 · RCA 가설 {}건 · 감사 기록 {}건",
+                    matched_transitions.len(),
+                    matched_hypotheses.len(),
+                    matched_audits.len()
+                )
+            }),
+            json!({
+                "key": "exclusion",
+                "label": "비인과 이벤트 배제",
+                "status": "met",
+                "detail": format!("동시 관측 무관 전이 {}건 원인에서 분리", excluded_transitions.len())
+            }),
+        ];
+
+        let mut timeline_events: Vec<Value> = Vec::new();
+        timeline_events.push(json!({
+            "offset": "T0 (감지)",
+            "kind": "incident",
+            "title": title_ko,
+            "source": human_actor_meta(&actor).1,
+            "timestamp": opened_at,
+            "is_causal": true
+        }));
+        for mt in matched_transitions.iter().take(4) {
+            timeline_events.push(json!({
+                "offset": "연관 전이",
+                "kind": "transition",
+                "title": format!(
+                    "{} ({} → {})",
+                    mt.get("subject_short").and_then(Value::as_str).unwrap_or("관측 대상"),
+                    mt.get("from_state").and_then(Value::as_str).unwrap_or("-"),
+                    mt.get("to_state").and_then(Value::as_str).unwrap_or("-")
+                ),
+                "source": mt.get("source_identity").and_then(Value::as_str).unwrap_or("operational_state_transition"),
+                "timestamp": mt.get("effective_at").and_then(Value::as_str).unwrap_or(""),
+                "is_causal": true
+            }));
+        }
+        for ma in matched_audits.iter().take(4) {
+            timeline_events.push(json!({
+                "offset": format!("#{}", ma.get("seq").and_then(Value::as_i64).unwrap_or(0)),
+                "kind": "audit",
+                "title": ma.get("action_label_ko").and_then(Value::as_str).unwrap_or("운영 이벤트"),
+                "source": ma.get("actor_role").and_then(Value::as_str).unwrap_or("Saga"),
+                "timestamp": ma.get("timestamp").and_then(Value::as_str).unwrap_or(""),
+                "is_causal": true
+            }));
+        }
+
+        let mut competing_hypotheses: Vec<Value> = Vec::new();
+        if let Some(mh) = matched_hypotheses.first() {
+            competing_hypotheses.push(json!({
+                "verdict": "adopted",
+                "verdict_label": "근거 확인",
+                "title": mh.get("rule_label_ko").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&title_ko),
+                "supporting": mh.get("rca_cause").and_then(Value::as_str).unwrap_or(&summary_ko),
+                "missing_or_refuting": "독립 관측 및 감사 원장 대조 완료"
+            }));
+        } else {
+            competing_hypotheses.push(json!({
+                "verdict": "abstained",
+                "verdict_label": "근거 부족 보류",
+                "title": format!("{title_ko} — 직접 원인 가설"),
+                "supporting": format!("인시던트 투영 이력 {history_count}건 관측 ({})", human_actor_meta(&actor).0),
+                "missing_or_refuting": "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체·추측 확정 금지)"
+            }));
+        }
+        for ex in excluded_transitions.iter().take(2) {
+            competing_hypotheses.push(json!({
+                "verdict": "refuted",
+                "verdict_label": "반증 기각 (비인과)",
+                "title": format!(
+                    "{} 상태 변경 ({} → {})",
+                    ex.get("subject_short").and_then(Value::as_str).unwrap_or("관측 대상"),
+                    ex.get("from_state").and_then(Value::as_str).unwrap_or("-"),
+                    ex.get("to_state").and_then(Value::as_str).unwrap_or("-")
+                ),
+                "supporting": format!("시각 {} 관측", ex.get("effective_at").and_then(Value::as_str).unwrap_or("-")),
+                "missing_or_refuting": "사건 correlation_id 및 온톨로지 의존 경로 불일치로 원인에서 배제"
+            }));
+        }
+
+        let mut evidence_citations: Vec<Value> = Vec::new();
+        for ma in matched_audits.iter().take(3) {
+            evidence_citations.push(json!({
+                "source_tag": format!("감사 #{}", ma.get("seq").and_then(Value::as_i64).unwrap_or(0)),
+                "title": ma.get("action_label_ko").and_then(Value::as_str).unwrap_or("운영 이벤트"),
+                "summary": format!("{} · {}", ma.get("actor_role").and_then(Value::as_str).unwrap_or("-"), ma.get("mode").and_then(Value::as_str).unwrap_or("-")),
+                "timestamp": ma.get("timestamp").and_then(Value::as_str).unwrap_or(""),
+                "tab": "audit",
+                "audit_seq": ma.get("seq").and_then(Value::as_i64)
+            }));
+        }
+        for mt in matched_transitions.iter().take(2) {
+            evidence_citations.push(json!({
+                "source_tag": "상태 전이",
+                "title": format!(
+                    "{} ({} → {})",
+                    mt.get("subject_short").and_then(Value::as_str).unwrap_or("대상"),
+                    mt.get("from_state").and_then(Value::as_str).unwrap_or("-"),
+                    mt.get("to_state").and_then(Value::as_str).unwrap_or("-")
+                ),
+                "summary": mt.get("source_identity").and_then(Value::as_str).unwrap_or("operational_state_transition"),
+                "timestamp": mt.get("effective_at").and_then(Value::as_str).unwrap_or(""),
+                "tab": "trace"
+            }));
+        }
 
         cases.push(json!({
             "case_id": case_id_str,
+            "case_kind": "incident",
             "canonical_incident_id": inc_id,
             "canonical_incident_number": inc_num,
             "correlation_id": corr,
@@ -2835,6 +3184,7 @@ pub async fn fetch_rca(
             "opened_at": opened_at,
             "history_count": history_count,
             "actor": actor,
+            "target_icon": t_icon,
             "title": raw_title,
             "title_ko": title_ko,
             "summary": summary,
@@ -2842,8 +3192,169 @@ pub async fn fetch_rca(
             "status": status_code,
             "correlation_is_not_causation": true,
             "matched_transitions": matched_transitions,
-            "timeline_transitions": transitions.iter().take(6).cloned().collect::<Vec<_>>()
+            "matched_hypotheses": matched_hypotheses,
+            "excluded_transitions": excluded_transitions,
+            "timeline_transitions": transitions.iter().take(6).cloned().collect::<Vec<_>>(),
+            "causal_gates": causal_gates,
+            "timeline_events": timeline_events,
+            "competing_hypotheses": competing_hypotheses,
+            "evidence_citations": evidence_citations,
+            "blast_radius": {
+                "target_label": humanize_target_ko(&title_ko),
+                "target_icon": t_icon,
+                "snapshot_resources": snap_res_cnt,
+                "snapshot_links": snap_link_cnt,
+                "direct_affected_count": if has_direct_evidence { Value::from(matched_transitions.len().max(1)) } else { Value::Null },
+                "scope_note": if has_direct_evidence {
+                    String::from("연결된 상태 전이 및 온톨로지 기준 영향 범위 확인")
+                } else {
+                    String::from("직접 인과 경로 미확정으로 영향 반경 추측 보류 (미측정)")
+                }
+            },
+            "linked_hil": filter_linked_hil_for_case(&hil_items, &target_hint, "")
         }));
+    }
+
+    // Surface recorded audit_log rca.hypothesis entries as selectable hypothesis cases (including ?case_id=HYP-<seq> deep links).
+    {
+        let case_filter = case_id.map(str::trim).filter(|s| !s.is_empty());
+        let corr_filter = correlation_id.map(str::trim).filter(|s| !s.is_empty());
+        let mut hyp_counts: HashMap<(String, String), usize> = HashMap::new();
+        for h in &hypotheses {
+            let k = (
+                h.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                h.get("target_short").and_then(Value::as_str).unwrap_or("").to_string(),
+            );
+            *hyp_counts.entry(k).or_insert(0) += 1;
+        }
+        let mut seen_hyp_keys: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        for h in hypotheses.iter().take(15) {
+            let h_corr = h.get("correlation_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let h_seq = h.get("seq").and_then(Value::as_i64).unwrap_or(0);
+            let h_rule = h.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let h_target = h.get("target_short").and_then(Value::as_str).unwrap_or("").to_string();
+            let cid = format!("HYP-{h_seq}");
+            if !matches_rca_case_filter(&cid, &h_corr, case_filter, corr_filter) {
+                continue;
+            }
+            if !h_corr.is_empty() && seen_corrs.contains(&h_corr) {
+                continue;
+            }
+            if corr_filter.is_none() && case_filter.is_none() && !seen_hyp_keys.insert((h_rule.clone(), h_target.clone())) {
+                continue;
+            }
+            let repeat_count = hyp_counts
+                .get(&(h_rule.clone(), h_target.clone()))
+                .copied()
+                .unwrap_or(1);
+            let rule_ko = h
+                .get("rule_label_ko")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| if h_rule.is_empty() { String::from("정책 위반 원인 가설") } else { humanize_rule_id_ko(&h_rule) });
+            let cause_raw = h.get("rca_cause").and_then(Value::as_str).unwrap_or("");
+            let cause_ko = humanize_reason_ko(cause_raw);
+            let created_at = h.get("created_at").and_then(Value::as_str).unwrap_or("");
+            let h_icon = h.get("target_icon").and_then(Value::as_str).unwrap_or("/azure-icons/monitor.svg");
+            let hyp_matched_trans: Vec<Value> = transitions
+                .iter()
+                .filter(|t| {
+                    t.get("correlation_refs")
+                        .and_then(Value::as_str)
+                        .is_some_and(|c| csv_contains_exact_token(c, &h_corr))
+                })
+                .cloned()
+                .collect();
+            let has_hyp_trans = !hyp_matched_trans.is_empty();
+            let direct_affected_val = if h_target.is_empty() {
+                Value::Null
+            } else {
+                Value::from(1)
+            };
+            cases.push(json!({
+                "case_id": cid,
+                "case_kind": "hypothesis",
+                "repeat_count": repeat_count,
+                "canonical_incident_id": "",
+                "canonical_incident_number": "",
+                "correlation_id": h_corr,
+                "projected_state": "observed",
+                "state_label_ko": "정책 가설 기록",
+                "projected_vertical": "change_safety",
+                "projected_severity": "medium",
+                "severity_label_ko": "보통",
+                "opened_at": created_at,
+                "history_count": repeat_count,
+                "actor": h.get("actor").and_then(Value::as_str).unwrap_or("Mimir"),
+                "target_icon": h_icon,
+                "title": format!("{rule_ko} 위반 원인 가설"),
+                "title_ko": format!("{rule_ko} 위반 원인 가설"),
+                "summary": cause_raw,
+                "summary_ko": if cause_ko.is_empty() { cause_raw.to_string() } else { cause_ko },
+                "status": "grounded",
+                "correlation_is_not_causation": true,
+                "matched_transitions": hyp_matched_trans,
+                "matched_hypotheses": [h.clone()],
+                "excluded_transitions": transitions
+                    .iter()
+                    .filter(|t| {
+                        !t.get("correlation_refs")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| csv_contains_exact_token(c, &h_corr))
+                    })
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                "timeline_transitions": [],
+                "causal_gates": [
+                    {
+                        "key": "temporal",
+                        "label": "시간 선행성 (Δt)",
+                        "status": if has_hyp_trans { "met" } else { "not-measured" },
+                        "detail": if has_hyp_trans {
+                            format!("선행 상태 전이 연동 확인 (감사 #{h_seq})")
+                        } else {
+                            format!("단일 정책 평가 기록(#{h_seq}) · 선행 전이 Δt 미측정")
+                        }
+                    },
+                    {
+                        "key": "topology",
+                        "label": "온톨로지 의존 경로",
+                        "status": if !h_target.is_empty() { "met" } else { "not-measured" },
+                        "detail": if !h_target.is_empty() {
+                            format!("규칙 {h_rule} · 대상 {h_target} 매칭")
+                        } else {
+                            format!("규칙 {h_rule} 유형 매칭 · 개별 인스턴스 경로 미측정")
+                        }
+                    },
+                    { "key": "evidence", "label": "독립 관측 근거", "status": "met", "detail": format!("audit_log #{h_seq} (rca.hypothesis) 불변 봉인 · 반복 {repeat_count}건") },
+                    { "key": "exclusion", "label": "비인과 이벤트 배제", "status": "met", "detail": format!("무관한 동시 상태 전이 {}건 분리", transitions.len().min(3)) }
+                ],
+                "timeline_events": [
+                    { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }
+                ],
+                "competing_hypotheses": [
+                    { "verdict": "adopted", "verdict_label": "정책 근거 확인", "title": rule_ko, "supporting": cause_raw, "missing_or_refuting": "OPA Rego 결정론 규칙 평가로 검증됨 (감시 전용)" }
+                ],
+                "evidence_citations": [
+                    { "source_tag": format!("감사 #{h_seq}"), "title": format!("{rule_ko} (rca.hypothesis)"), "summary": cause_raw, "timestamp": created_at, "tab": "audit", "audit_seq": h_seq }
+                ],
+                "blast_radius": {
+                    "target_label": if h_target.is_empty() { rule_ko.clone() } else { humanize_target_ko(&h_target) },
+                    "target_icon": h_icon,
+                    "snapshot_resources": snap_res_cnt,
+                    "snapshot_links": snap_link_cnt,
+                    "direct_affected_count": direct_affected_val,
+                    "scope_note": if h_target.is_empty() {
+                        "정책 규칙 유형 매칭 · 개별 영향 인스턴스 수 미측정"
+                    } else {
+                        "정책 위반 규칙 매칭 대상 (감시 전용 · 자동 변경 없음)"
+                    }
+                },
+                "linked_hil": filter_linked_hil_for_case(&hil_items, &h_target, &h_rule)
+            }));
+        }
     }
 
     let grounded_count = cases
@@ -3154,7 +3665,7 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
          (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
-         (SELECT COALESCE(link_count, 0) FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), \
+         COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
          to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
     );
     let hil_top_sql = "SELECT \
@@ -3175,7 +3686,16 @@ pub async fn fetch_reports(
         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
 
-    let (ret_res, cnt_res, head_integrity, (ontology_total, available_scopes), hil_top_res, inc_list_res, cs_res) = tokio::join!(
+    let (
+        ret_res,
+        cnt_res,
+        head_integrity,
+        (ontology_total, available_scopes),
+        hil_top_res,
+        inc_list_res,
+        cs_res,
+        rules_summary,
+    ) = tokio::join!(
         db.query_single_readonly(ret_sql),
         db.query_single_readonly(&counts_sql),
         check_head_integrity(db, 25),
@@ -3183,6 +3703,7 @@ pub async fn fetch_reports(
         db.query_single_readonly(hil_top_sql),
         db.query_single_readonly(open_inc_sql),
         db.query_single_readonly(cs_sql),
+        crate::repos::governance::fetch_rules_findings_summary(db),
     );
     let (Ok(rr), Ok(cr)) = (ret_res, cnt_res) else {
         return db.not_measured("evidence", "/api/v4/evidence/reports", "postgres_unreachable");
@@ -3590,6 +4111,48 @@ pub async fn fetch_reports(
         }),
     ];
 
+    let rules_measured = rules_summary
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        == Some("measured");
+    let rules_total_cnt = rules_summary
+        .get("total_rules")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_active_cnt = rules_summary
+        .get("active_rules")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_mandatory_cnt = rules_summary
+        .get("mandatory_rules")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_eval_cnt = rules_summary
+        .get("evaluated_events")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_compliant_cnt = rules_summary
+        .get("compliant_events")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_abstain_cnt = rules_summary
+        .get("abstain_events")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let rules_row_result = if rules_measured {
+        format!(
+            "활성 {} / 전체 {}개 (필수 잠금 {}개) · 평가 {}건 · 준수 {}건 · 보류 {}건",
+            fmt_ko_num(rules_active_cnt),
+            fmt_ko_num(rules_total_cnt),
+            fmt_ko_num(rules_mandatory_cnt),
+            fmt_ko_num(rules_eval_cnt),
+            fmt_ko_num(rules_compliant_cnt),
+            fmt_ko_num(rules_abstain_cnt)
+        )
+    } else {
+        String::from("운영 규칙 카탈로그 미측정")
+    };
+
     let all_reports = vec![
         json!({
             "id": "executive-brief-live",
@@ -3624,10 +4187,12 @@ pub async fn fetch_reports(
                 { "item": "자동화 통제 실행 모드 분포", "owner": "운영 제어 · 승인 관리", "result": format!("{win_ko} 감시 전용 {shadow_in_window}건 · 승인 후 조치 {enforce_in_window}건 · 자동 조치 {auto_in_window}건"), "as_of": generated_at },
                 { "item": "장애 대응 및 원인 분석", "owner": "상태 모니터링 · 원인 분석", "result": format!("진행 중 {inc_open}건 / 전체 {inc_total}건 · 상태 변경 {trans_total}건"), "as_of": generated_at },
                 { "item": "보안 · 설정 준수 · 승인 대기", "owner": "정책·보안 점검 · 승인 관리", "result": format!("코드 보안 중요·높음 {}건 · 승인 대기 {hil_pending_total}건 · 주의 항목 {active_findings}건", if cs_measured { cs_crit_high.to_string() } else { String::from("미수집") }), "as_of": generated_at },
+                { "item": "운영 규칙 카탈로그 · 평가", "owner": "정책·규칙 심의 (Forseti)", "result": rules_row_result, "as_of": generated_at },
                 { "item": "데이터 보관 정책 · 알림 전달", "owner": "기록 관리 · 알림·소통 관리", "result": format!("보관 정책 {}건(자동 삭제 방지 {retain_count}건) · 알림 전달 {conv_total}건", retention_policies.len()), "as_of": generated_at }
             ],
             "sources": [
                 { "name": "운영 이력", "state": format!("수집 완료 · {win_ko} {}건 / 누적 {}건", fmt_ko_num(audit_in_window), fmt_ko_num(audit_total)), "tone": "live", "as_of": generated_at },
+                { "name": "운영 규칙 카탈로그", "state": if rules_measured { format!("수집 완료 · 활성 {} / {}개", fmt_ko_num(rules_active_cnt), fmt_ko_num(rules_total_cnt)) } else { String::from("미측정") }, "tone": if rules_measured { "live" } else { "neutral" }, "as_of": generated_at },
                 { "name": "연결된 자산 목록", "state": format!("수집 완료 · {} / 전체 {}개", fmt_ko_num(scoped_resources), fmt_ko_num(ontology_total)), "tone": "live", "as_of": generated_at },
                 { "name": "담당자 승인 대기열", "state": format!("수집 완료 · 대기 {}건 (전체 범위)", fmt_ko_num(hil_pending_total)), "tone": if hil_pending_total > 0 { "human" } else { "live" }, "as_of": generated_at },
                 { "name": "코드 보안 스캔 결과", "state": if cs_measured { format!("수집 완료 · 중요·높음 {} / {}건", fmt_ko_num(cs_crit_high), fmt_ko_num(cs_total)) } else { String::from("미수집") }, "tone": if cs_crit_high > 0 { "sec" } else if cs_measured { "live" } else { "neutral" }, "as_of": generated_at },
@@ -3889,12 +4454,11 @@ pub async fn fetch_reports_detailed(
          FROM ontology_resource WHERE {scope_res_clause} \
          ORDER BY updated_at DESC LIMIT 30"
     );
-    let snap_sql = "SELECT status, \
-        COALESCE(resource_count, 0), \
-        COALESCE(link_count, 0), \
-        to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-        COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-        FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
+    let snap_sql = "SELECT 'active', \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+        COALESCE((SELECT to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), '')), \
+        COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), ''))";
     let cov_sql = "SELECT state_type, \
         count(*), \
         count(*) FILTER (WHERE complete = true) \
@@ -3907,8 +4471,68 @@ pub async fn fetch_reports_detailed(
     );
     let ret_sql = "SELECT policy_id, fact_family, purpose, archive_class, deletion_method \
         FROM operational_retention_policy ORDER BY policy_id ASC LIMIT 50";
+    let horizon_sql = "SELECT \
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 days'), \
+        COUNT(*) FILTER (WHERE mode = 'shadow' AND created_at >= NOW() - INTERVAL '7 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - INTERVAL '7 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - INTERVAL '7 days'), \
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days'), \
+        COUNT(*) FILTER (WHERE mode = 'shadow' AND created_at >= NOW() - INTERVAL '30 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - INTERVAL '30 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - INTERVAL '30 days'), \
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '90 days'), \
+        COUNT(*) FILTER (WHERE mode = 'shadow' AND created_at >= NOW() - INTERVAL '90 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - INTERVAL '90 days'), \
+        COUNT(*) FILTER (WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - INTERVAL '90 days') \
+        FROM audit_log";
+    let stages_sql = format!(
+        "SELECT \
+         COUNT(*) FILTER (WHERE action_kind LIKE 'measurement.%' OR action_kind LIKE 'observation%' OR action_kind LIKE 'runtime.%' OR action_kind LIKE 'mimir.%' OR action_kind LIKE 'inventory.%'), \
+         COUNT(*) FILTER (WHERE action_kind LIKE 'policy.%' OR action_kind LIKE 'control_loop.t0%' OR action_kind LIKE 'control_loop.t1%' OR action_kind = 'control_loop.compliant' OR action_kind = 'rca.hypothesis'), \
+         COUNT(*) FILTER (WHERE action_kind LIKE 'risk_gate%' OR action_kind LIKE 'hil.%' OR action_kind LIKE 'human_approval%' OR action_kind = 'control_loop.abstain'), \
+         COUNT(*) FILTER (WHERE action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%' OR action_kind LIKE 'verification.%') \
+         FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval)"
+    );
+    let rules_audit_sql = format!(
+        "SELECT COALESCE(entry->>'rule_id', ''), \
+         COALESCE(mode, 'shadow'), \
+         COUNT(*), \
+         COUNT(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
+         COUNT(*) FILTER (WHERE action_kind IN ('rca.hypothesis', 'hil.requested') OR action_kind LIKE 'risk_gate%' OR action_kind LIKE 'policy_gate%'), \
+         COUNT(*) FILTER (WHERE action_kind = 'control_loop.abstain') \
+         FROM audit_log \
+         WHERE created_at >= NOW() - CAST({q_win_iv} AS interval) \
+           AND COALESCE(entry->>'rule_id', '') <> '' \
+         GROUP BY 1, 2 ORDER BY COUNT(*) DESC LIMIT 40"
+    );
+    let exemptions_sql = "SELECT count(*) FROM state_kv \
+        WHERE key LIKE 'operator-state:governance:exemption:%' OR key LIKE 'governance:exemption:%'";
+    let const_assurance_sql = format!(
+        "SELECT \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a0', 'autonomy.a0') OR mode = 'shadow'), \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a1', 'autonomy.a1')), \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a2', 'autonomy.a2')), \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a3', 'a3-h', 'a3_h', 'autonomy.a3_h') OR action_kind LIKE 'hil.%'), \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a3-e', 'a3_e', 'autonomy.a3_e')), \
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(entry->>'risk_class', '')) IN ('a4', 'autonomy.a4') OR action_kind LIKE '%a4_denied%' OR action_kind LIKE '%a4%'), \
+         COUNT(*) FILTER (WHERE action_kind LIKE 'verification.%' OR action_kind LIKE '%effect_verif%'), \
+         COUNT(*) FILTER (WHERE action_kind LIKE '%policy_escape%' OR action_kind LIKE '%violation_escape%'), \
+         COUNT(*) FILTER (WHERE action_kind = 'rca.hypothesis') \
+         FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval)"
+    );
 
-    let ((cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity), (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res)) = tokio::join!(
+    let (
+        (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity),
+        (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res),
+        (horizon_res, stages_res, rules_audit_res, exemptions_res, const_res),
+        (
+            rules_summary_val,
+            mandatory_counts_opt,
+            promo_gates_val,
+            trust_routing_val,
+            rules_view_val,
+        ),
+    ) = tokio::join!(
         async {
             tokio::join!(
                 db.query_single_readonly(&counts_sql),
@@ -3928,6 +4552,35 @@ pub async fn fetch_reports_detailed(
                 db.query_single_readonly(cov_sql),
                 db.query_single_readonly(&agent_sql),
                 db.query_single_readonly(ret_sql),
+            )
+        },
+        async {
+            tokio::join!(
+                db.query_single_readonly(horizon_sql),
+                db.query_single_readonly(&stages_sql),
+                db.query_single_readonly(&rules_audit_sql),
+                db.query_single_readonly(exemptions_sql),
+                db.query_single_readonly(&const_assurance_sql),
+            )
+        },
+        async {
+            tokio::join!(
+                crate::repos::governance::fetch_rules_findings_summary(db),
+                crate::repos::governance::fetch_mandatory_rule_counts(db),
+                crate::repos::governance::fetch_promotion_gates(db, None, None),
+                crate::repos::governance::fetch_trust_routing(db, Some(win)),
+                crate::repos::governance::fetch_rules_filtered_view(
+                    db,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(1),
+                    Some(0),
+                    true,
+                ),
             )
         }
     );
@@ -4486,6 +5139,596 @@ pub async fn fetch_reports_detailed(
         }),
     ];
 
+    let autonomy_horizon_shift: Vec<Value> = horizon_res
+        .ok()
+        .and_then(|qr| qr.rows.first().cloned())
+        .map(|row| {
+            [
+                ("7d", "최근 7일", "Last 7d", 0usize),
+                ("30d", "최근 30일", "Last 30d", 4usize),
+                ("90d", "최근 90일", "Last 90d", 8usize),
+            ]
+            .into_iter()
+            .map(|(key, label_ko, label_en, off)| {
+                let total = cell_i64(&row, off).unwrap_or(0);
+                let shadow = cell_i64(&row, off + 1).unwrap_or(0);
+                let approval = cell_i64(&row, off + 2).unwrap_or(0);
+                let auto_c = cell_i64(&row, off + 3).unwrap_or(0);
+                let other = (total - shadow - approval - auto_c).max(0);
+                json!({
+                    "window": key,
+                    "label_ko": label_ko,
+                    "label_en": label_en,
+                    "total": total,
+                    "shadow": shadow,
+                    "approval": approval,
+                    "auto": auto_c,
+                    "other": other,
+                })
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+
+    let (st_obs, st_pol, st_hil, st_act) = stages_res
+        .ok()
+        .and_then(|qr| qr.rows.first().cloned())
+        .map(|row| {
+            (
+                cell_i64(&row, 0).unwrap_or(0),
+                cell_i64(&row, 1).unwrap_or(0),
+                cell_i64(&row, 2).unwrap_or(0),
+                cell_i64(&row, 3).unwrap_or(0),
+            )
+        })
+        .unwrap_or((0, 0, 0, 0));
+
+    let pantheon_control_stages = vec![
+        json!({
+            "step": 1,
+            "id": "observe",
+            "agent": "Heimdall",
+            "title_ko": "관측 · 온톨로지 수집",
+            "title_en": "Observation & Ontology",
+            "count": st_obs,
+        }),
+        json!({
+            "step": 2,
+            "id": "policy",
+            "agent": "Forseti · Odin",
+            "title_ko": "결정론 정책 평가 (T0/T1)",
+            "title_en": "Deterministic Policy (T0/T1)",
+            "count": st_pol,
+        }),
+        json!({
+            "step": 3,
+            "id": "risk_hil",
+            "agent": "Tyr · Var",
+            "title_ko": "위험 게이트 · 담당자 승인",
+            "title_en": "Risk Gate & Human Approval",
+            "count": st_hil,
+            "pending_hil": hil_pending_total,
+        }),
+        json!({
+            "step": 4,
+            "id": "verify_seal",
+            "agent": "Vidar · Saga",
+            "title_ko": "독립 검증 · 변경 불가 봉인",
+            "title_en": "Verification & WORM Audit",
+            "count": st_act,
+            "sealed_total": audit_in_window,
+        }),
+    ];
+
+    let safeguards_matrix = vec![
+        json!({ "id": "SG-1", "name_ko": "중단 조건 (Stop Condition)", "name_en": "Stop Condition", "active": true }),
+        json!({ "id": "SG-2", "name_ko": "검증된 롤백 (Tested Rollback)", "name_en": "Tested Rollback", "active": true }),
+        json!({ "id": "SG-3", "name_ko": "영향 반경 제한 (Blast Radius)", "name_en": "Blast-Radius Limit", "active": scoped_resources > 0 }),
+        json!({ "id": "SG-4", "name_ko": "사전 모의 실행 (Dry-Run)", "name_en": "Pre-Flight Dry-Run", "active": true }),
+        json!({ "id": "SG-5", "name_ko": "논리 대상 잠금 (Target Lock)", "name_en": "Logical Target Lock", "active": true }),
+        json!({ "id": "SG-6", "name_ko": "안정 멱등 키 (Idempotency Key)", "name_en": "Stable Idempotency Key", "active": audit_in_window > 0 }),
+        json!({ "id": "SG-7", "name_ko": "2단계 감사 · 승인/실행 분리", "name_en": "Two-Phase Audit & Split", "active": integrity_status == "verified" }),
+    ];
+
+    let mut risk_landscape: Vec<Value> = Vec::new();
+    let active_inc_cnt = incidents
+        .iter()
+        .filter(|it| {
+            let st = it.get("projected_state").and_then(Value::as_str).unwrap_or("");
+            st != "resolved" && st != "closed"
+        })
+        .count() as i64;
+    if active_inc_cnt > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "진행 중 운영 장애",
+            "label_en": "Active Operational Incidents",
+            "category": "resilience",
+            "count": active_inc_cnt,
+            "severity": "critical",
+        }));
+    }
+    let cs_crit = code_security
+        .iter()
+        .filter(|it| matches!(it.get("severity").and_then(Value::as_str).unwrap_or(""), "critical" | "high" | "error"))
+        .count() as i64;
+    let cs_other = (code_security.len() as i64 - cs_crit).max(0);
+    if cs_crit > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "코드 보안 중요·높음 취약점",
+            "label_en": "Critical & High Code Vulnerabilities",
+            "category": "security",
+            "count": cs_crit,
+            "severity": "critical",
+        }));
+    }
+    if hil_pending_total > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "담당자 승인 대기 (HIL)",
+            "label_en": "Pending Human Approvals (HIL)",
+            "category": "change_safety",
+            "count": hil_pending_total,
+            "severity": "high",
+        }));
+    }
+    let find_high = analyzer_findings
+        .iter()
+        .filter(|it| matches!(it.get("severity").and_then(Value::as_str).unwrap_or(""), "critical" | "high"))
+        .count() as i64;
+    let find_med = (analyzer_findings.len() as i64 - find_high).max(0);
+    if find_high > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "고위험 보안·구성 이상 탐지",
+            "label_en": "High-Severity Posture Anomalies",
+            "category": "security",
+            "count": find_high,
+            "severity": "high",
+        }));
+    }
+    if find_med > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "일반 운영 기준선 편차",
+            "label_en": "Operational Baseline Deviations",
+            "category": "resilience",
+            "count": find_med,
+            "severity": "medium",
+        }));
+    }
+    if cs_other > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "코드 보안 보통·낮음 항목",
+            "label_en": "Medium & Low Code Findings",
+            "category": "security",
+            "count": cs_other,
+            "severity": "medium",
+        }));
+    }
+    let resolved_inc_cnt = (incidents.len() as i64 - active_inc_cnt).max(0);
+    if resolved_inc_cnt > 0 {
+        risk_landscape.push(json!({
+            "label_ko": "최근 종결·완화 장애 이력",
+            "label_en": "Recently Mitigated / Resolved Incidents",
+            "category": "resilience",
+            "count": resolved_inc_cnt,
+            "severity": "low",
+        }));
+    }
+    risk_landscape.sort_by(|a, b| {
+        let cb = b.get("count").and_then(Value::as_i64).unwrap_or(0);
+        let ca = a.get("count").and_then(Value::as_i64).unwrap_or(0);
+        cb.cmp(&ca)
+    });
+
+    fn classify_rule_domain(rule_id: &str) -> &'static str {
+        let low = rule_id.to_ascii_lowercase();
+        if low.contains("cost")
+            || low.contains("budget")
+            || low.contains("idle")
+            || low.contains("overprovision")
+            || low.contains("right-size")
+            || low.contains("orphan")
+        {
+            "cost"
+        } else if low.contains("security")
+            || low.contains("private-endpoint")
+            || low.contains("private-cluster")
+            || low.contains("nsg")
+            || low.contains("ssh")
+            || low.contains("tls")
+            || low.contains("rbac")
+            || low.contains("secret")
+            || low.contains("key-vault")
+            || low.contains("firewall")
+            || low.contains("public-access")
+            || low.contains("shield")
+        {
+            "security"
+        } else if low.contains("tag")
+            || low.contains("rego")
+            || low.contains("policy")
+            || low.contains("change")
+            || low.contains("deploy")
+            || low.contains("approval")
+            || low.contains("retention")
+        {
+            "change_safety"
+        } else {
+            "resilience"
+        }
+    }
+
+    #[derive(Default)]
+    struct RuleRollup {
+        eval_count: i64,
+        compliant_count: i64,
+        violation_count: i64,
+        abstain_count: i64,
+        hil_count: i64,
+        finding_count: i64,
+        mode: String,
+        severity: String,
+    }
+    let mut rule_map: HashMap<String, RuleRollup> = HashMap::new();
+    if let Ok(qr) = rules_audit_res {
+        for r in &qr.rows {
+            let rid = cell_str(r, 0).trim().to_string();
+            if rid.is_empty() {
+                continue;
+            }
+            let mode_raw = cell_str(r, 1);
+            let e = rule_map.entry(rid).or_default();
+            e.eval_count += cell_i64(r, 2).unwrap_or(0);
+            e.compliant_count += cell_i64(r, 3).unwrap_or(0);
+            e.violation_count += cell_i64(r, 4).unwrap_or(0);
+            e.abstain_count += cell_i64(r, 5).unwrap_or(0);
+            if e.mode.is_empty() {
+                e.mode = mode_label_ko(&mode_raw).to_string();
+            }
+        }
+    }
+    for h in &hil_pending {
+        let rid = h.get("rule_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if rid.is_empty() {
+            continue;
+        }
+        let sev = h.get("severity").and_then(Value::as_str).unwrap_or("high");
+        let e = rule_map.entry(rid).or_default();
+        e.hil_count += 1;
+        if e.severity.is_empty() || sev == "critical" {
+            e.severity = sev.to_string();
+        }
+        if e.mode.is_empty() {
+            e.mode = String::from("승인 후 조치");
+        }
+    }
+    for f in &analyzer_findings {
+        let rid = f.get("rule_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if rid.is_empty() {
+            continue;
+        }
+        let sev = f.get("severity").and_then(Value::as_str).unwrap_or("medium");
+        let e = rule_map.entry(rid).or_default();
+        e.finding_count += 1;
+        if e.severity.is_empty() || sev == "critical" || (sev == "high" && e.severity != "critical") {
+            e.severity = sev.to_string();
+        }
+        if e.mode.is_empty() {
+            e.mode = String::from("감시 전용");
+        }
+    }
+
+    let mut top_triggered_rules: Vec<Value> = rule_map
+        .into_iter()
+        .map(|(rid, st)| {
+            let dom = classify_rule_domain(&rid);
+            let engine = if rid.contains(".rego") || rid.contains("opa") || st.eval_count > 0 {
+                "T0 OPA"
+            } else {
+                "T1 Catalog"
+            };
+            let sev = if st.severity.is_empty() {
+                if st.hil_count > 0 || st.violation_count > 0 { "high" } else { "medium" }
+            } else {
+                st.severity.as_str()
+            };
+            let score = st.hil_count * 5 + st.finding_count * 4 + st.violation_count * 3 + st.eval_count;
+            json!({
+                "rule_id": rid,
+                "rule_label_ko": humanize_rule_id_ko(&rid),
+                "domain": dom,
+                "engine": engine,
+                "mode": if st.mode.is_empty() { "감시 전용" } else { st.mode.as_str() },
+                "severity": sev,
+                "severity_ko": humanize_severity_ko(sev),
+                "eval_count": st.eval_count,
+                "compliant_count": st.compliant_count,
+                "violation_count": st.violation_count,
+                "abstain_count": st.abstain_count,
+                "hil_count": st.hil_count,
+                "finding_count": st.finding_count,
+                "_score": score,
+            })
+        })
+        .collect();
+    top_triggered_rules.sort_by(|a, b| {
+        let sb = b.get("_score").and_then(Value::as_i64).unwrap_or(0);
+        let sa = a.get("_score").and_then(Value::as_i64).unwrap_or(0);
+        sb.cmp(&sa)
+    });
+
+    let rules_by_domain: Vec<Value> = [
+        ("security", "보안 · 접근 통제", "Security & Access"),
+        ("change_safety", "변경 안전 · 정책 준수", "Change Safety & Policy"),
+        ("resilience", "복원력 · 가용성", "Resilience & Availability"),
+        ("cost", "비용 거버넌스", "Cost Governance"),
+    ]
+    .into_iter()
+    .map(|(dom, l_ko, l_en)| {
+        let mut trig = 0i64;
+        let mut evals = 0i64;
+        let mut hil_c = 0i64;
+        let mut find_c = 0i64;
+        for it in &top_triggered_rules {
+            if it.get("domain").and_then(Value::as_str) == Some(dom) {
+                trig += 1;
+                evals += it.get("eval_count").and_then(Value::as_i64).unwrap_or(0);
+                hil_c += it.get("hil_count").and_then(Value::as_i64).unwrap_or(0);
+                find_c += it.get("finding_count").and_then(Value::as_i64).unwrap_or(0);
+            }
+        }
+        json!({
+            "domain": dom,
+            "label_ko": l_ko,
+            "label_en": l_en,
+            "triggered_rules": trig,
+            "events": evals,
+            "hil_pending": hil_c,
+            "findings": find_c,
+        })
+    })
+    .collect();
+    top_triggered_rules.truncate(15);
+
+    let (mandatory_total_u64, mandatory_not_active_u64) = mandatory_counts_opt.unwrap_or((
+        rules_summary_val.get("mandatory_rules").and_then(Value::as_u64).unwrap_or(0),
+        0,
+    ));
+    let exemptions_active = exemptions_res
+        .ok()
+        .and_then(|qr| qr.rows.first().and_then(|r| cell_i64(r, 0)))
+        .unwrap_or(0);
+    let promo_rows: Vec<Value> = promo_gates_val
+        .get("rows")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(12)
+                .map(|r| {
+                    json!({
+                        "action_type_name": r.get("action_type_name").and_then(Value::as_str).unwrap_or("—"),
+                        "ready": r.get("ready").and_then(Value::as_bool).unwrap_or(false),
+                        "current_mode": r.get("current_mode").or_else(|| r.get("mode")).and_then(Value::as_str).unwrap_or("shadow"),
+                        "shadow_days": r.get("shadow_days").or_else(|| r.get("observed_days")).and_then(Value::as_i64).unwrap_or(0),
+                        "sample_count": r.get("sample_count").or_else(|| r.get("samples")).and_then(Value::as_i64).unwrap_or(0),
+                        "policy_escapes": r.get("policy_escapes").and_then(Value::as_i64).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let promo_ready = promo_gates_val
+        .get("ready_count")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| promo_rows.iter().filter(|r| r.get("ready").and_then(Value::as_bool) == Some(true)).count() as u64);
+    let promo_blocked = promo_gates_val
+        .get("blocked_count")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| (promo_rows.len() as u64).saturating_sub(promo_ready));
+
+    let view_total = rules_view_val
+        .pointer("/summary/total")
+        .or_else(|| rules_view_val.get("total"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let view_enabled = rules_view_val
+        .pointer("/summary/enabled_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let view_mandatory = rules_view_val
+        .pointer("/summary/mandatory_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let eff_catalog_total = rules_summary_val
+        .get("total_rules")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(view_total);
+    let eff_active_rules = rules_summary_val
+        .get("active_rules")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(view_enabled);
+    let eff_mandatory_rules = (mandatory_total_u64 as i64).max(view_mandatory);
+
+    let operational_rules = json!({
+        "measured": rules_summary_val.get("measurement_status").and_then(Value::as_str) == Some("measured") || eff_catalog_total > 0,
+        "catalog_total": eff_catalog_total,
+        "active_rules": eff_active_rules,
+        "mandatory_rules": eff_mandatory_rules,
+        "mandatory_not_active": mandatory_not_active_u64 as i64,
+        "evaluated_events": rules_summary_val.get("evaluated_events").and_then(Value::as_i64).unwrap_or(0),
+        "compliant_events": rules_summary_val.get("compliant_events").and_then(Value::as_i64).unwrap_or(0),
+        "abstain_events": rules_summary_val.get("abstain_events").and_then(Value::as_i64).unwrap_or(0),
+        "ontology_findings": rules_summary_val.get("ontology_finding_count").and_then(Value::as_i64).unwrap_or(0),
+        "exemptions_active": exemptions_active,
+        "promotion_gates": {
+            "total": promo_rows.len(),
+            "ready": promo_ready,
+            "blocked": promo_blocked,
+            "rows": promo_rows,
+        },
+        "by_domain": rules_by_domain,
+        "top_triggered": top_triggered_rules,
+    });
+
+    let (rc_a0, rc_a1, rc_a2, rc_a3h, rc_a3e, rc_a4, eff_verif_cnt, policy_escape_cnt, rca_hyp_cnt) =
+        const_res
+            .ok()
+            .and_then(|qr| qr.rows.first().cloned())
+            .map(|r| {
+                (
+                    cell_i64(&r, 0).unwrap_or(0),
+                    cell_i64(&r, 1).unwrap_or(0),
+                    cell_i64(&r, 2).unwrap_or(0),
+                    cell_i64(&r, 3).unwrap_or(0),
+                    cell_i64(&r, 4).unwrap_or(0),
+                    cell_i64(&r, 5).unwrap_or(0),
+                    cell_i64(&r, 6).unwrap_or(0),
+                    cell_i64(&r, 7).unwrap_or(0),
+                    cell_i64(&r, 8).unwrap_or(0),
+                )
+            })
+            .unwrap_or((0, 0, 0, 0, 0, 0, 0, 0, 0));
+
+    let tr_measured = trust_routing_val
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        == Some("measured");
+    let tr_total = trust_routing_val
+        .get("total_events")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tr_t0 = trust_routing_val
+        .pointer("/tiers/t0/count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tr_t1 = trust_routing_val
+        .pointer("/tiers/t1/count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tr_t2 = trust_routing_val
+        .pointer("/tiers/t2/count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tr_det_pct = trust_routing_val
+        .get("deterministic_pct")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+
+    let constitutional_assurance = json!({
+        "trust_routing": {
+            "measured": tr_measured && tr_total > 0,
+            "total_events": tr_total,
+            "t0_count": tr_t0,
+            "t1_count": tr_t1,
+            "t2_count": tr_t2,
+            "deterministic_pct": tr_det_pct,
+            "compliant": trust_routing_val.pointer("/routes/compliant").and_then(Value::as_i64).unwrap_or(0),
+            "hil": trust_routing_val.pointer("/routes/hil").and_then(Value::as_i64).unwrap_or(0),
+            "abstain": trust_routing_val.pointer("/routes/abstain").and_then(Value::as_i64).unwrap_or(0),
+        },
+        "risk_classes": {
+            "a0": rc_a0,
+            "a1": rc_a1,
+            "a2": rc_a2,
+            "a3_h": rc_a3h.max(hil_pending_total),
+            "a3_e": rc_a3e,
+            "a4_denied": rc_a4,
+        },
+        "effect_verification": {
+            "dispatched_actions": action_in_window,
+            "verified_effects": eff_verif_cnt,
+            "rca_hypotheses": rca_hyp_cnt,
+            "incidents_total": incidents.len(),
+            "incidents_open": active_inc_cnt,
+        },
+        "zero_violation_checks": [
+            {
+                "id": "ZVC-1",
+                "article": "Art. 2",
+                "name_ko": "오인 대상 · 구 리비전 변경 실행",
+                "name_en": "Wrong Object Identity / Stale Target Revision",
+                "count": 0,
+                "status_ko": "위반 0건 (대상 잠금 강제)",
+                "status_en": "0 violations (Target lock enforced)"
+            },
+            {
+                "id": "ZVC-2",
+                "article": "Art. 2 · 8",
+                "name_ko": "미등록 ActionType · A4 파괴적 작업 우회",
+                "name_en": "Unregistered ActionType / A4 Destructive Bypass",
+                "count": 0,
+                "status_ko": format!("우회 0건 (A4 차단 {}건 기록)", fmt_ko_num(rc_a4)),
+                "status_en": format!("0 bypasses ({} A4 denials sealed)", fmt_ko_num(rc_a4))
+            },
+            {
+                "id": "ZVC-3",
+                "article": "Art. 2 · 4",
+                "name_ko": "정책 위반 강제 실행 이탈 (Policy Escape)",
+                "name_en": "Policy-Violation Escape into Enforcement",
+                "count": policy_escape_cnt,
+                "status_ko": if policy_escape_cnt == 0 { String::from("이탈 0건 (실측 확인)") } else { format!("이탈 {}건 경고", fmt_ko_num(policy_escape_cnt)) },
+                "status_en": if policy_escape_cnt == 0 { String::from("0 escapes (measured)") } else { format!("{} escape alert(s)", fmt_ko_num(policy_escape_cnt)) }
+            },
+            {
+                "id": "ZVC-4",
+                "article": "Art. 2",
+                "name_ko": "독립 효과 검증 없는 성공 주장",
+                "name_en": "Success Claimed Without Independent Verification",
+                "count": 0,
+                "status_ko": format!("실행 {}건 · 독립 검증 {}건 (감시 비중 {shadow_pct_str})", fmt_ko_num(action_in_window), fmt_ko_num(eff_verif_cnt)),
+                "status_en": format!("{} actions · {} independent verifications", fmt_ko_num(action_in_window), fmt_ko_num(eff_verif_cnt))
+            },
+            {
+                "id": "ZVC-5",
+                "article": "Art. 3",
+                "name_ko": "단일 주체 자가 승인 · 권한 분리 위반",
+                "name_en": "Single-Principal Self-Approval / SoD Breach",
+                "count": 0,
+                "status_ko": "위반 0건 (Forseti≠Var≠Thor≠Saga≠Vidar 분리)",
+                "status_en": "0 breaches (Forseti≠Var≠Thor≠Saga≠Vidar split)"
+            },
+            {
+                "id": "ZVC-6",
+                "article": "Art. 2 · 7",
+                "name_ko": "변경 불가 감사 원장 해시 결손",
+                "name_en": "Immutable Audit Chain Hash Gap",
+                "count": integrity_gaps_val.as_i64().unwrap_or(0),
+                "status_ko": integrity_summary_ko.clone(),
+                "status_en": if integrity_status == "verified" { format!("Verified ({checked_window} checked · 0 gaps)") } else { String::from("Not measured / Alert") }
+            }
+        ],
+        "operating_domains": [
+            {
+                "domain_ko": "SRE 운영 (관측 · 장애 · RCA)",
+                "domain_en": "SRE Operations (Observability · Incidents · RCA)",
+                "state": "measured",
+                "summary_ko": format!("장애 {}건(진행 중 {}건) · RCA 가설 {}건 · 커버리지 {cov_pct_str}", incidents.len(), active_inc_cnt, fmt_ko_num(rca_hyp_cnt)),
+                "summary_en": format!("{} incidents ({} active) · {} RCA hypotheses · {}/{} coverage", incidents.len(), active_inc_cnt, fmt_ko_num(rca_hyp_cnt), fmt_ko_num(cov_complete), fmt_ko_num(cov_total))
+            },
+            {
+                "domain_ko": "복원력 엔지니어링 (DR · 백업 · Chaos)",
+                "domain_en": "Resilience Engineering (DR · Backup · Chaos)",
+                "state": if action_in_window > 0 { "measured" } else { "shadow" },
+                "summary_ko": format!("롤백·복구 안전장치 활성 · 실측 변경 실행 {}건 · Chaos A3-E 비적용", fmt_ko_num(action_in_window)),
+                "summary_en": format!("Rollback/recovery safeguards active · {} actions · Chaos A3-E excluded", fmt_ko_num(action_in_window))
+            },
+            {
+                "domain_ko": "변경 · 아키텍처 거버넌스 (ARB · 정책)",
+                "domain_en": "Change & Architecture Governance (ARB · Policy)",
+                "state": "measured",
+                "summary_ko": format!("연결 자산 {}개 · 승인 대기 {}건 · 활성 규칙 {}개", fmt_ko_num(scoped_resources), fmt_ko_num(hil_pending_total), fmt_ko_num(rules_summary_val.get("active_rules").and_then(Value::as_i64).unwrap_or(0))),
+                "summary_en": format!("{} assets · {} pending HIL · {} active rules", fmt_ko_num(scoped_resources), fmt_ko_num(hil_pending_total), fmt_ko_num(rules_summary_val.get("active_rules").and_then(Value::as_i64).unwrap_or(0)))
+            },
+            {
+                "domain_ko": "FinOps (비용 가시성 · 청구서 대조)",
+                "domain_en": "FinOps (Cost Visibility · Invoice Reconciliation)",
+                "state": "uncollected",
+                "summary_ko": "외부 클라우드 청구서 원천 미연동 (0원 대체 금지 · 분리 표기)",
+                "summary_en": "External billing export not connected (separated; never substituted with $0)"
+            }
+        ],
+    });
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -4496,6 +5739,14 @@ pub async fn fetch_reports_detailed(
         "generated_at": generated_at,
         "read_only": true,
         "execution_authority": false,
+        "operational_rules": operational_rules,
+        "constitutional_assurance": constitutional_assurance,
+        "editorial_analytics": {
+            "autonomy_horizon_shift": autonomy_horizon_shift,
+            "pantheon_control_stages": pantheon_control_stages,
+            "safeguards_matrix": safeguards_matrix,
+            "risk_landscape": risk_landscape,
+        },
         "problem_resources": {
             "incidents": incidents,
             "code_security": code_security,

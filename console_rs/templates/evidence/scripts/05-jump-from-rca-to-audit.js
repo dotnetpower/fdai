@@ -21,44 +21,76 @@
       }
 
       var citeHost = document.getElementById("evRcaCitations");
-      citeHost.replaceChildren.apply(
-        citeHost,
-        (c.citations || []).map(function (ci) {
-          if (ci.href) {
-            return mk("a", { className: "insp-action-item", href: safeInternalHref(ci.href) }, [
-              mk("span", { text: ci.label }),
-              mk("span", { text: "→" })
-            ]);
-          }
-          var destUrl = ci.tab === "trace" && c.corr
-            ? buildPanelItemUrl("trace", "trace:" + c.corr)
-            : (ci.tab === "audit" && ci.auditSeq ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq) : buildPanelItemUrl(ci.tab || "audit", ""));
-          return mk("a", {
-            className: "insp-action-item",
-            href: destUrl,
-            "data-rca-cite-tab": ci.tab,
-            onClick: function (ev) {
-              ev.preventDefault();
-              if (ci.tab === "trace" && c.corr) {
-                jumpToTab("trace", { itemId: "trace:" + c.corr });
-                if (isEvidenceLiveMode()) hydrateEvidencePanel("trace", c.corr);
-                else applyDeepLinkForPanel("trace", "trace:" + c.corr);
-                return;
-              }
-              if (ci.tab === "audit") {
-                jumpFromRcaToAudit(c.corr, ci.auditSeq);
-                return;
-              }
-              jumpToTab(ci.tab);
+      var citeItems = Array.isArray(c.citations) ? c.citations : [];
+      if (citeItems.length === 0) {
+        citeHost.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "근거 인용 항목이 없습니다." })]));
+      } else {
+        citeHost.replaceChildren.apply(
+          citeHost,
+          citeItems.map(function (ci) {
+            var isHref = !!ci.href;
+            var destUrl = isHref
+              ? safeInternalHref(ci.href)
+              : (ci.tab === "trace" && c.corr
+                ? buildPanelItemUrl("trace", "trace:" + c.corr)
+                : (ci.tab === "audit" && ci.auditSeq ? buildPanelItemUrl("audit", "audit:" + ci.auditSeq) : buildPanelItemUrl(ci.tab || "audit", "")));
+            var tagTxt = ci.sourceTag || ci.source_tag || (ci.tab === "trace" ? "실행 추적" : (ci.tab === "audit" ? "감사 원장" : "온톨로지"));
+            var tsTxt = ci.timestamp ? hzLocalClock(ci.timestamp) : "→";
+            var cardChildren = [
+              mk("div", { className: "ev-rca-cite-top" }, [
+                mk("span", { text: tagTxt }),
+                mk("span", { text: tsTxt })
+              ]),
+              mk("div", { className: "ev-rca-cite-title", text: ci.title || ci.label || "근거 항목" })
+            ];
+            if (ci.summary) {
+              cardChildren.push(mk("div", { className: "ev-rca-cite-sub", text: ci.summary }));
             }
-          }, [
-            mk("span", { text: ci.label }),
-            mk("span", { text: "→" })
-          ]);
-        })
-      );
+            return mk("a", {
+              className: "ev-rca-cite-card",
+              href: destUrl,
+              "data-rca-cite-tab": isHref ? null : (ci.tab || "audit"),
+              onClick: isHref ? null : function (ev) {
+                ev.preventDefault();
+                if (ci.tab === "trace" && c.corr) {
+                  jumpToTab("trace", { itemId: "trace:" + c.corr });
+                  if (isEvidenceLiveMode()) hydrateEvidencePanel("trace", c.corr);
+                  else applyDeepLinkForPanel("trace", "trace:" + c.corr);
+                  return;
+                }
+                if (ci.tab === "audit") {
+                  jumpFromRcaToAudit(c.corr, ci.auditSeq || ci.audit_seq);
+                  return;
+                }
+                jumpToTab(ci.tab || "audit");
+              }
+            }, cardChildren);
+          })
+        );
+      }
 
       document.getElementById("evRcaActionNote").textContent = c.actionNote;
+      var linkedHilHost = document.getElementById("evRcaLinkedHil");
+      if (linkedHilHost) {
+        var hilList = Array.isArray(c.linkedHil) ? c.linkedHil : [];
+        if (hilList.length > 0 && c.statusRaw === "grounded") {
+          linkedHilHost.replaceChildren.apply(
+            linkedHilHost,
+            hilList.slice(0, 2).map(function (hl) {
+              return mk("div", { className: "ev-rca-hil-row" }, [
+                mk("div", { style: { display: "flex", justifyContent: "space-between", gap: "6px" } }, [
+                  mk("strong", { text: hl.ruleLabelKo || hl.rule_label_ko || "승인 대기 정책" }),
+                  makeStatusInlineEl("human", hl.severityKo || hl.severity_ko || "승인 대기")
+                ]),
+                mk("span", { className: "cell-muted", text: (hl.actionLabelKo || hl.action_label_ko || "권장 조치") + (hl.target ? (" · " + hl.target) : "") })
+              ]);
+            })
+          );
+        } else {
+          linkedHilHost.replaceChildren();
+        }
+      }
+
       var actHost = document.getElementById("evRcaActions");
       actHost.replaceChildren.apply(
         actHost,
@@ -81,7 +113,7 @@
             "data-rca-act-tab": ac.tab,
             onClick: function () {
               if (ac.tab === "audit") {
-                jumpFromRcaToAudit(c.corr, null);
+                jumpFromRcaToAudit(c.corr, ac.auditSeq || ac.audit_seq || null);
               } else {
                 jumpToTab(ac.tab);
               }
@@ -93,9 +125,20 @@
         })
       );
 
-      document.getElementById("evRcaAbstained").replaceChildren(
+      var abstainedChildren = [
         mk("strong", { text: c.abstainedTitle }),
         mk("span", { text: c.abstainedBody })
+      ];
+      if (Array.isArray(c.additionalChecks) && c.additionalChecks.length > 0) {
+        abstainedChildren.push(
+          mk("ul", { className: "ev-rca-checklist" }, c.additionalChecks.map(function (chk) {
+            return mk("li", { text: chk });
+          }))
+        );
+      }
+      document.getElementById("evRcaAbstained").replaceChildren.apply(
+        document.getElementById("evRcaAbstained"),
+        abstainedChildren
       );
     }
 
@@ -105,9 +148,107 @@
       if (rcaState.caseId) setUrlSelectedItem("rca:" + rcaState.caseId);
       renderRca();
     });
+    var rcaSearchEl = document.getElementById("evRcaCaseSearch");
+    if (rcaSearchEl) {
+      var onRcaSearchDebounced = debounce(function () { renderRca(); }, 180);
+      rcaSearchEl.addEventListener("input", function (e) {
+        rcaState.q = e.target.value;
+        onRcaSearchDebounced();
+      });
+      rcaSearchEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          rcaState.q = e.target.value;
+          renderRca();
+        }
+      });
+    }
+    document.querySelectorAll("#evRcaCaseChips [data-rca-filter]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        rcaState.filter = chip.getAttribute("data-rca-filter") || "all";
+        renderRca();
+      });
+    });
     document.getElementById("evRcaCopyLink").addEventListener("click", function () {
       copyPanelItemLink("rca", rcaState.caseId ? ("rca:" + rcaState.caseId) : "", "원인 분석", this);
     });
+    function mdTableCell(val) {
+      return String(val == null ? "" : val)
+        .replace(/[\x00-\x1f\x7f]/g, " ")
+        .replace(/\r?\n/g, " ")
+        .replace(/\|/g, "\\|")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .trim();
+    }
+
+    function computeRcaPostmortemHash(bodyText) {
+      if (window.crypto && window.crypto.subtle && typeof TextEncoder === "function") {
+        try {
+          var bytes = new TextEncoder().encode(String(bodyText || ""));
+          return window.crypto.subtle.digest("SHA-256", bytes).then(function (buf) {
+            return "sha256:" + Array.prototype.map.call(new Uint8Array(buf), function (b) {
+              return b.toString(16).padStart(2, "0");
+            }).join("");
+          }).catch(function () { return "미계산 (WebCrypto 제한)"; });
+        } catch (_e) {}
+      }
+      return Promise.resolve("미계산 (보안 컨텍스트 필요)");
+    }
+
+    var rcaExportMdBtn = document.getElementById("evRcaExportMd");
+    if (rcaExportMdBtn) {
+      rcaExportMdBtn.addEventListener("click", function () {
+        var btn = this;
+        var c = RCA_CASES[rcaState.caseId];
+        if (!c) { showToast("내보낼 원인 분석 사건이 없습니다."); return; }
+        var boundary = currentExportBoundaryMeta();
+        var bodyLines = [
+          "# " + mdTableCell(evTr(c.title || rcaState.caseId)),
+          "- Case ID: " + mdTableCell(rcaState.caseId),
+          "- Correlation ID: " + mdTableCell(c.corr || "—"),
+          "- Verdict: " + mdTableCell(evTr(c.badgeLabel || "")),
+          "- Data Mode: " + mdTableCell(boundary.export_mode) + " (sample_boundary=" + String(!!boundary.sample_boundary) + ")",
+          "- Exported At (UTC): " + mdTableCell(boundary.exported_at),
+          "- Read-Only RCA Postmortem Draft (execution_authority=false)",
+          "",
+          evTr("## 1. 핵심 요약"),
+          mdTableCell(evTr(c.sub || "")),
+          "",
+          evTr("## 2. 인과 검증 4대 게이트"),
+          "| Gate | Status | Detail |",
+          "|---|---|---|"
+        ];
+        (c.causalGates || []).forEach(function (g) {
+          bodyLines.push("| " + mdTableCell(evTr(g.label)) + " | " + mdTableCell(g.status) + " | " + mdTableCell(evTr(g.detail || "")) + " |");
+        });
+        bodyLines.push("", evTr("## 3. 인과 사슬"), "");
+        (c.nodes || []).forEach(function (n, i) {
+          bodyLines.push((i + 1) + ". **" + mdTableCell(evTr(n.role)) + " — " + mdTableCell(evTr(n.title)) + "** (" + mdTableCell(evTr(n.sub || "")) + "): " + mdTableCell(evTr(n.detail || "")));
+        });
+        bodyLines.push("", evTr("## 4. T0 기준 사건 타임라인"), "");
+        (c.timelineEvents || []).forEach(function (ev) {
+          bodyLines.push("- [" + mdTableCell(evTr(ev.offset || "T0")) + "] " + mdTableCell(evTr(ev.title || "")) + " (" + mdTableCell(evTr(ev.source || "")) + ")");
+        });
+        bodyLines.push("", evTr("## 5. 다중 가설 비교"), "| Verdict | Hypothesis | Supporting | Missing / Refuting |", "|---|---|---|---|");
+        (c.competingHypotheses || []).forEach(function (h) {
+          bodyLines.push("| " + mdTableCell(evTr(h.verdictLabel || h.verdict_label || "")) + " | " + mdTableCell(evTr(h.title || "")) + " | " + mdTableCell(evTr(h.supporting || "")) + " | " + mdTableCell(evTr(h.missingOrRefuting || h.missing_or_refuting || "")) + " |");
+        });
+        bodyLines.push("", evTr("## 6. 제외된 비인과 이벤트 (상관 ≠ 인과)"), "");
+        (c.excluded || []).forEach(function (ex) {
+          bodyLines.push("- " + mdTableCell(evTr(ex.title || "")) + ": " + mdTableCell(evTr(ex.reason || "")));
+        });
+        bodyLines.push("", evTr("## 7. 보류 가설 및 안전 경계"), "- " + mdTableCell(evTr(c.abstainedTitle || "")) + ": " + mdTableCell(evTr(c.abstainedBody || "")));
+        var rawDoc = bodyLines.join("\n") + "\n";
+        computeRcaPostmortemHash(rawDoc).then(function (digest) {
+          var finalDoc = rawDoc + "\n---\n- Content Integrity (SHA-256): `" + digest + "`\n";
+          var safeCase = String(rcaState.caseId || "case").replace(/[^A-Za-z0-9._-]/g, "-");
+          var fname = "fdai-rca-" + safeCase + "-postmortem-" + formatLocalIsoDate() + ".md";
+          downloadText(fname, finalDoc, "text/markdown;charset=utf-8", "RCA Postmortem(" + fname + ")을 내보냈습니다.");
+          flashButtonFeedback(btn, "저장됨 ✓", 1600);
+        });
+      });
+    }
     document.getElementById("evRcaToggleExcluded").addEventListener("click", function () { rcaState.showExcluded = !rcaState.showExcluded; renderRca(); });
 
     /* 4. BROWSER EVIDENCE */

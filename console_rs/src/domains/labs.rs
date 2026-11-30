@@ -7,11 +7,16 @@ use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
+};
+use fdai_domain_core::assurance_twin_core::{simulate_twin_branches, TwinBranchSpec};
+use fdai_domain_core::causal_ontology::{
+    CausalMechanismKind, CausalPolarity, DynamicalCausalEdge,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 use crate::{
     repos::labs as labs_repo,
@@ -50,6 +55,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/labs/aks-commerce", get(api_labs_aks_commerce))
         .route("/api/v4/labs/assurance-twin", get(api_labs_assurance_twin))
         .route(
+            "/api/v4/labs/assurance-twin/simulate",
+            post(api_labs_assurance_twin_simulate),
+        )
+        .route(
             "/api/v4/labs/forecast-learning",
             get(api_labs_forecast_learning),
         )
@@ -71,6 +80,45 @@ struct AksCommerceQuery {
 #[derive(Debug, Default, Deserialize)]
 struct AssuranceTwinQuery {
     review: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TwinSimulateBranchInput {
+    branch_id: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    action_type_id: Option<String>,
+    do_value: f64,
+    #[serde(default)]
+    cost_delta_hint: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TwinSimulateRequest {
+    target_resource: String,
+    #[serde(default = "default_sim_scenario_kind")]
+    scenario_kind: String,
+    #[serde(default)]
+    branches: Vec<TwinSimulateBranchInput>,
+    #[serde(default)]
+    inhibitors: BTreeMap<String, Option<bool>>,
+    #[serde(default = "default_sim_steps")]
+    steps: usize,
+    #[serde(default = "default_sim_damping")]
+    damping: f64,
+}
+
+fn default_sim_scenario_kind() -> String {
+    String::from("scale_capacity")
+}
+
+fn default_sim_steps() -> usize {
+    12
+}
+
+fn default_sim_damping() -> f64 {
+    0.6
 }
 
 fn lab_isolation_boundary() -> Value {
@@ -620,6 +668,441 @@ async fn api_labs_assurance_twin(
         "/assurance-twin/posture",
         &posture_up,
         vec![("review_key", json!(review_key))],
+    )
+}
+
+fn twin_scenario_model(
+    scenario_kind: &str,
+    blast_hops: usize,
+) -> Option<(
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    f64,
+    Vec<DynamicalCausalEdge>,
+    BTreeMap<String, f64>,
+)> {
+    let blast_factor = 1.0 + (blast_hops.min(12) as f64 * 0.04);
+    match scenario_kind {
+        "scale_capacity" => {
+            let edges = vec![
+                DynamicalCausalEdge {
+                    from: String::from("capacity_delta"),
+                    to: String::from("queue_pressure"),
+                    weight: 0.72,
+                    polarity: CausalPolarity::Inhibitory,
+                    mechanism: CausalMechanismKind::PiecewiseSaturation {
+                        threshold: 2.0,
+                        knee_gain: 0.35,
+                    },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("autoscaler_cap")],
+                },
+                DynamicalCausalEdge {
+                    from: String::from("queue_pressure"),
+                    to: String::from("p95_latency_ms"),
+                    weight: (0.85 * blast_factor).min(2.0),
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::QueueingKingman {
+                        capacity_ceiling: 3.5,
+                    },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("circuit_breaker")],
+                },
+                DynamicalCausalEdge {
+                    from: String::from("p95_latency_ms"),
+                    to: String::from("queue_pressure"),
+                    weight: 0.002,
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::Linear,
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("circuit_breaker")],
+                },
+            ];
+            let mut init = BTreeMap::new();
+            init.insert(String::from("capacity_delta"), 0.0);
+            init.insert(String::from("queue_pressure"), 0.45);
+            init.insert(String::from("p95_latency_ms"), 1.85);
+            Some((
+                "action.capacity.scale_pool",
+                "capacity_delta",
+                "p95_latency_ms",
+                "ms",
+                true,
+                14.0,
+                edges,
+                init,
+            ))
+        }
+        "network_policy" => {
+            let edges = vec![
+                DynamicalCausalEdge {
+                    from: String::from("egress_openness"),
+                    to: String::from("policy_exposure_score"),
+                    weight: (2.2 * blast_factor).min(9.5),
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::ThresholdBreaker { trip_point: 0.5 },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("policy_guard")],
+                },
+                DynamicalCausalEdge {
+                    from: String::from("policy_exposure_score"),
+                    to: String::from("blast_risk_index"),
+                    weight: 0.85,
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::Linear,
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("policy_guard")],
+                },
+            ];
+            let mut init = BTreeMap::new();
+            init.insert(String::from("egress_openness"), 0.0);
+            init.insert(String::from("policy_exposure_score"), 12.0);
+            init.insert(String::from("blast_risk_index"), 15.0);
+            Some((
+                "action.network.policy_change",
+                "egress_openness",
+                "blast_risk_index",
+                "pts",
+                true,
+                4.5,
+                edges,
+                init,
+            ))
+        }
+        "region_failover" => {
+            let edges = vec![
+                DynamicalCausalEdge {
+                    from: String::from("standby_readiness"),
+                    to: String::from("failover_rto_sec"),
+                    weight: (3.8 * blast_factor).min(9.5),
+                    polarity: CausalPolarity::Inhibitory,
+                    mechanism: CausalMechanismKind::PiecewiseSaturation {
+                        threshold: 2.5,
+                        knee_gain: 0.4,
+                    },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("circuit_breaker")],
+                },
+                DynamicalCausalEdge {
+                    from: String::from("failover_rto_sec"),
+                    to: String::from("standby_readiness"),
+                    weight: 0.001,
+                    polarity: CausalPolarity::Homeostatic,
+                    mechanism: CausalMechanismKind::Linear,
+                    lag_steps: 1,
+                    unless_inhibitors: vec![],
+                },
+            ];
+            let mut init = BTreeMap::new();
+            init.insert(String::from("standby_readiness"), 0.5);
+            init.insert(String::from("failover_rto_sec"), 240.0);
+            Some((
+                "action.dr.region_failover_rehearsal",
+                "standby_readiness",
+                "failover_rto_sec",
+                "s",
+                true,
+                18.0,
+                edges,
+                init,
+            ))
+        }
+        "cost_sku_rightsize" => {
+            let edges = vec![
+                DynamicalCausalEdge {
+                    from: String::from("sku_reduction_tier"),
+                    to: String::from("headroom_stress"),
+                    weight: 0.65 * blast_factor,
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::PiecewiseSaturation {
+                        threshold: 1.5,
+                        knee_gain: 1.8,
+                    },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("autoscaler_cap")],
+                },
+                DynamicalCausalEdge {
+                    from: String::from("headroom_stress"),
+                    to: String::from("p95_latency_ms"),
+                    weight: 4.2,
+                    polarity: CausalPolarity::Excitatory,
+                    mechanism: CausalMechanismKind::QueueingKingman {
+                        capacity_ceiling: 3.2,
+                    },
+                    lag_steps: 1,
+                    unless_inhibitors: vec![String::from("circuit_breaker")],
+                },
+            ];
+            let mut init = BTreeMap::new();
+            init.insert(String::from("sku_reduction_tier"), 0.0);
+            init.insert(String::from("headroom_stress"), 0.6);
+            init.insert(String::from("p95_latency_ms"), 120.0);
+            Some((
+                "action.cost.rightsize_sku",
+                "sku_reduction_tier",
+                "p95_latency_ms",
+                "ms",
+                true,
+                12.0,
+                edges,
+                init,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn validate_sim_target_id(raw: &str) -> Result<&str, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("target_resource must not be empty");
+    }
+    if trimmed.len() > 512 {
+        return Err("target_resource exceeds maximum length of 512 bytes");
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return Err("target_resource contains disallowed control characters");
+    }
+    if trimmed.contains("..") || trimmed.contains('\\') {
+        return Err("target_resource contains disallowed path traversal sequence");
+    }
+    Ok(trimmed)
+}
+
+async fn api_labs_assurance_twin_simulate(
+    State(state): State<AppState>,
+    Json(req): Json<TwinSimulateRequest>,
+) -> Response {
+    let target = match validate_sim_target_id(&req.target_resource) {
+        Ok(valid) => valid,
+        Err(msg) => {
+            return build_bad_request_response(
+                "assurance-twin",
+                "/api/v4/labs/assurance-twin/simulate",
+                msg,
+            );
+        }
+    };
+
+    if req.branches.is_empty() || req.branches.len() > 8 {
+        return build_bad_request_response(
+            "assurance-twin",
+            "/api/v4/labs/assurance-twin/simulate",
+            "branches must contain between 1 and 8 scenarios",
+        );
+    }
+    if !(1..=32).contains(&req.steps) || !req.damping.is_finite() || !(0.05..=0.95).contains(&req.damping) {
+        return build_bad_request_response(
+            "assurance-twin",
+            "/api/v4/labs/assurance-twin/simulate",
+            "steps must be 1..=32 and damping must be within 0.05..=0.95",
+        );
+    }
+
+    let blast = if state.db.is_configured() {
+        labs_repo::fetch_twin_target_blast_radius(&state.db, target).await
+    } else {
+        None
+    };
+    let blast_count = blast.as_ref().map_or(0, |b| b.two_hop_nodes.len());
+
+    let Some((
+        default_action_type,
+        treatment_node,
+        outcome_node,
+        outcome_unit,
+        minimize_outcome,
+        conformal_half_width,
+        edges,
+        initial_state,
+    )) = twin_scenario_model(req.scenario_kind.trim(), blast_count)
+    else {
+        return build_bad_request_response(
+            "assurance-twin",
+            "/api/v4/labs/assurance-twin/simulate",
+            "unsupported scenario_kind; allowed: scale_capacity, network_policy, region_failover, cost_sku_rightsize",
+        );
+    };
+
+    let mut specs = Vec::with_capacity(req.branches.len());
+    let mut branch_meta: BTreeMap<String, (String, f64, Option<String>)> = BTreeMap::new();
+    for b in &req.branches {
+        let bid = match validate_review_key(&b.branch_id) {
+            Ok(v) if !v.is_empty() => v.to_string(),
+            _ => {
+                return build_bad_request_response(
+                    "assurance-twin",
+                    "/api/v4/labs/assurance-twin/simulate",
+                    "each branch_id must be a safe non-empty identifier",
+                );
+            }
+        };
+        if !b.do_value.is_finite() || b.do_value.abs() > 100.0 {
+            return build_bad_request_response(
+                "assurance-twin",
+                "/api/v4/labs/assurance-twin/simulate",
+                "branch do_value must be finite and within -100..=100",
+            );
+        }
+        let action_id = b
+            .action_type_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 96)
+            .unwrap_or(default_action_type)
+            .to_string();
+        let label = b
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&bid)
+            .to_string();
+        branch_meta.insert(bid.clone(), (label, b.do_value, b.cost_delta_hint.clone()));
+        specs.push(TwinBranchSpec {
+            branch_id: bid,
+            action_type_id: action_id,
+            treatment_node: String::from(treatment_node),
+            do_value: b.do_value,
+            outcome_node: String::from(outcome_node),
+        });
+    }
+
+    let report = match simulate_twin_branches(
+        &edges,
+        &initial_state,
+        &specs,
+        &req.inhibitors,
+        req.steps,
+        req.damping,
+        conformal_half_width,
+        0.90,
+        minimize_outcome,
+    ) {
+        Ok(rep) => rep,
+        Err(err) => {
+            return build_bad_request_response(
+                "assurance-twin",
+                "/api/v4/labs/assurance-twin/simulate",
+                err,
+            );
+        }
+    };
+
+    let branches_json: Vec<Value> = report
+        .branches
+        .iter()
+        .map(|o| {
+            let (label, do_val, cost_hint) = branch_meta
+                .get(&o.branch_id)
+                .cloned()
+                .unwrap_or_else(|| (o.branch_id.clone(), 0.0, None));
+            let is_recommended = report
+                .recommended_branch_id
+                .as_deref()
+                .is_some_and(|rec| rec == o.branch_id);
+            let safety_status = if !o.converged {
+                "unstable"
+            } else if o.uncertain_edges > 0 {
+                "needs_review"
+            } else if is_recommended {
+                "recommended"
+            } else {
+                "evaluated"
+            };
+            json!({
+                "branch_id": o.branch_id,
+                "label": label,
+                "action_type_id": o.action_type_id,
+                "do_value": do_val,
+                "predicted_outcome": (o.predicted_outcome * 10.0).round() / 10.0,
+                "conformal_lower": (o.conformal_interval.lower * 10.0).round() / 10.0,
+                "conformal_upper": (o.conformal_interval.upper * 10.0).round() / 10.0,
+                "target_coverage": o.conformal_interval.target_coverage,
+                "outcome_unit": outcome_unit,
+                "converged": o.converged,
+                "steps_executed": o.steps_executed,
+                "inhibited_edges": o.inhibited_edges,
+                "uncertain_edges": o.uncertain_edges,
+                "safety_status": safety_status,
+                "cost_delta": cost_hint.unwrap_or_else(|| String::from("미측정 (단가 미수집)")),
+                "scenario_digest": o.scenario_digest
+            })
+        })
+        .collect();
+
+    let (ontology_grounding, ontology_rev, target_label, target_type, direct_links, blast_nodes_json) =
+        match blast {
+            Some(b) => {
+                let nodes: Vec<Value> = b
+                    .two_hop_nodes
+                    .iter()
+                    .map(|n| {
+                        json!({
+                            "id": n.id,
+                            "label": n.label,
+                            "resource_type": n.resource_type,
+                            "hop": n.hop,
+                            "via_link": n.via_link
+                        })
+                    })
+                    .collect();
+                (
+                    "measured_postgres_ontology",
+                    format!("ontology-rev-{}", b.ontology_revision),
+                    b.target_label,
+                    b.target_resource_type,
+                    Some(b.direct_links),
+                    nodes,
+                )
+            }
+            None => (
+                "sandbox_structural_model",
+                String::from("not-measured"),
+                target.to_string(),
+                String::from("SandboxTarget"),
+                None,
+                Vec::new(),
+            ),
+        };
+
+    let source = if ontology_grounding == "measured_postgres_ontology" {
+        "fdai-domain-core+postgres-ontology"
+    } else {
+        "fdai-domain-core"
+    };
+
+    build_measured_response_with_source(
+        source,
+        "assurance-twin",
+        "/api/v4/labs/assurance-twin/simulate",
+        json!({
+            "execution_authority": report.execution_authority,
+            "scenario_kind": req.scenario_kind,
+            "action_type_id": default_action_type,
+            "treatment_node": treatment_node,
+            "outcome_node": outcome_node,
+            "outcome_unit": outcome_unit,
+            "objective": report.objective,
+            "recommended_branch_id": report.recommended_branch_id,
+            "comparison_digest": report.comparison_digest,
+            "fidelity_status": "shadow_uncalibrated",
+            "ontology_grounding": ontology_grounding,
+            "ontology_revision": ontology_rev,
+            "target": {
+                "id": target,
+                "label": target_label,
+                "resource_type": target_type,
+                "direct_links": direct_links,
+                "blast_radius_count": blast_nodes_json.len()
+            },
+            "blast_radius_nodes": blast_nodes_json,
+            "branches": branches_json
+        }),
+        vec![("execution_authority", json!(false))],
     )
 }
 
@@ -1721,5 +2204,84 @@ mod tests {
             !style_block.contains("border-left:"),
             "labs template must never introduce left colored accent rails"
         );
+    }
+
+    #[tokio::test]
+    async fn labs_assurance_twin_simulate_executes_cow_branches_with_zero_authority() {
+        let app = build_router(test_state("http://127.0.0.1:1"));
+        let payload = json!({
+            "target_resource": "orders-api",
+            "scenario_kind": "scale_capacity",
+            "steps": 12,
+            "damping": 0.6,
+            "inhibitors": { "circuit_breaker": false, "autoscaler_cap": false },
+            "branches": [
+                { "branch_id": "noop", "label": "현상 유지", "do_value": 0.0 },
+                { "branch_id": "branch-a", "label": "보수안 (+1x)", "do_value": 1.0 },
+                { "branch_id": "branch-b", "label": "적극안 (+2x)", "do_value": 2.0 }
+            ]
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/labs/assurance-twin/simulate")
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .ok();
+        assert!(req.is_some());
+        if let Some(request) = req {
+            let resp = tower::ServiceExt::oneshot(app, request).await.ok();
+            assert!(resp.is_some());
+            if let Some(resp) = resp {
+                assert_eq!(resp.status(), StatusCode::OK);
+                assert_eq!(
+                    resp.headers()
+                        .get("x-fdai-sandbox-scope")
+                        .and_then(|v| v.to_str().ok()),
+                    Some("lab-sandbox")
+                );
+                let bytes = resp
+                    .into_body()
+                    .collect()
+                    .await
+                    .map(|c| c.to_bytes())
+                    .unwrap_or_default();
+                let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                assert_eq!(body["execution_authority"], false);
+                assert_eq!(body["data"]["execution_authority"], false);
+                assert_eq!(body["data"]["branches"].as_array().map(Vec::len), Some(3));
+                assert!(body["data"]["comparison_digest"].as_str().is_some());
+                assert!(body["data"]["recommended_branch_id"].as_str().is_some());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn labs_assurance_twin_simulate_rejects_invalid_payloads_with_400() {
+        let app = build_router(test_state("http://127.0.0.1:1"));
+        let bad = json!({
+            "target_resource": "../etc/passwd",
+            "scenario_kind": "scale_capacity",
+            "branches": [{ "branch_id": "noop", "do_value": 0.0 }]
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/labs/assurance-twin/simulate")
+            .header("content-type", "application/json")
+            .body(Body::from(bad.to_string()))
+            .ok();
+        assert!(req.is_some());
+        if let Some(request) = req {
+            let resp = tower::ServiceExt::oneshot(app, request).await.ok();
+            assert!(resp.is_some());
+            if let Some(resp) = resp {
+                assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+                assert_eq!(
+                    resp.headers()
+                        .get("x-fdai-sandbox-scope")
+                        .and_then(|v| v.to_str().ok()),
+                    Some("lab-sandbox")
+                );
+            }
+        }
     }
 }

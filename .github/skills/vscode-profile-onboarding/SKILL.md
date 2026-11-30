@@ -17,7 +17,7 @@ maintainer's local VS Code state.
   recommendation and unwanted-extension list.
 - [../../../.vscode/fdai.machine-settings.json](../../../.vscode/fdai.machine-settings.json)
   contains path-free WSL remote machine settings that VS Code Profile sync does not carry.
-- [../../../scripts/automation/configure-vscode-profile.py](../../../scripts/automation/configure-vscode-profile.py)
+- [../../../scripts/automation/configure-vscode-profile.py](../../../_archive/python/scripts/automation/configure-vscode-profile.py)
   validates drift and safely merges remote machine settings.
 - [../../../DEVELOPING.md](../../../DEVELOPING.md#1-vs-code-profile-recommended) is the human
   onboarding checklist.

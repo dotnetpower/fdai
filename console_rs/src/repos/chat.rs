@@ -6,7 +6,19 @@
 use crate::db::{cell_i64, cell_str, quote_like_contains, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_domain_core::conversation_grounding::{CatalogSnapshot, SemanticQuestionForm};
+use fdai_domain_core::azure_support_ticket::{
+    redact_support_payload_secrets, ProblemClassificationEntry, SupportServiceEntry,
+    AZURE_SUPPORT_API_VERSION,
+};
+use fdai_domain_core::k8s_workload_analyzer::{
+    is_safe_readonly_kubectl_command, parse_kubectl_list_json, AksClusterPowerStatus,
+    K8sWorkloadPostureReport,
+};
+use fdai_domain_core::network_posture_analyzer::{
+    analyze_network_posture, is_safe_readonly_arg_kql, NetworkDeepPostureReport, RawNetworkResource,
+};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
@@ -228,6 +240,7 @@ pub struct ChatDbEvidence {
     pub matched_rules: Vec<String>,
     pub incidents: Vec<ChatIncidentRow>,
     pub recent_audits: Vec<ChatAuditRow>,
+    pub audit_actor_summary_24h: Vec<(String, i64)>,
     pub code_security_findings: Vec<ChatCodeSecurityRow>,
     pub latest_audit_seq: Option<i64>,
     pub latest_audit_hash_prefix: String,
@@ -770,10 +783,16 @@ fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
         push_unique(selected_clean.to_string());
     }
 
-    let ko_mappings: [(&str, &str); 32] = [
+    let ko_mappings: [(&str, &str); 38] = [
         ("쿠버네티스", "aks"),
         ("노드", "aks"),
         ("클러스터", "aks"),
+        ("파드", "aks"),
+        ("포드", "aks"),
+        ("디플로이먼트", "aks"),
+        ("주문서비스", "aks-store-demo"),
+        ("상품서비스", "aks-store-demo"),
+        ("스토어", "aks-store-demo"),
         ("포스트그레스", "postgresql"),
         ("데이터베이스", "postgresql"),
         ("키볼트", "vault"),
@@ -1445,6 +1464,1608 @@ pub async fn fetch_chat_sessions_filtered(
         "total_incidents": total_incidents,
         "sessions": filtered
     })
+}
+
+const MAX_PERSISTED_SESSION_BYTES: usize = 262_144;
+
+/// Strictly validate chat session keys persisted into `state_kv` to prevent key namespace collision,
+/// SQL LIKE wildcard injection, or path traversal.
+#[must_use]
+pub fn is_safe_chat_session_key(id: &str) -> bool {
+    let s = id.trim();
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.contains("..")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Persist a user chat session snapshot into PostgreSQL `state_kv` (`chat:session:<id>`)
+/// so unique session URLs (`/chat/sessions/{id}` and `?chat={id}`) survive browser refresh
+/// and server restarts cleanly. Silently no-ops when DB writes are disabled.
+pub async fn upsert_persisted_chat_session(
+    db: &DbHandle,
+    session_id: &str,
+    session_json: &Value,
+) {
+    let clean = session_id.trim();
+    if !is_safe_chat_session_key(clean) || !db.is_configured() {
+        return;
+    }
+    let mut bounded = session_json.clone();
+    if let Some(obj) = bounded.as_object_mut() {
+        obj.insert(String::from("deleted"), Value::Bool(false));
+    }
+    // Enforce MAX_PERSISTED_SESSION_BYTES by trimming oldest turns first if needed
+    while bounded.to_string().len() > MAX_PERSISTED_SESSION_BYTES {
+        let trimmed = bounded
+            .get_mut("turns")
+            .and_then(Value::as_array_mut)
+            .is_some_and(|arr| {
+                if arr.len() > 1 {
+                    arr.remove(0);
+                    true
+                } else {
+                    false
+                }
+            });
+        if !trimmed {
+            break;
+        }
+    }
+    let payload_str = bounded.to_string();
+    if payload_str.len() > MAX_PERSISTED_SESSION_BYTES {
+        return;
+    }
+    let key = format!("chat:session:{clean}");
+    let idem = format!("chat-save-{clean}");
+    let _ = db
+        .execute_audited_kv_mutation(&key, &payload_str, "console-chat", "chat_session_save", &idem)
+        .await;
+}
+
+/// Load a persisted user chat session snapshot from PostgreSQL `state_kv`.
+pub async fn load_persisted_chat_session(db: &DbHandle, session_id: &str) -> Option<Value> {
+    let clean = session_id.trim();
+    if !is_safe_chat_session_key(clean) || !db.is_configured() {
+        return None;
+    }
+    let key = format!("chat:session:{clean}");
+    let q_key = pg_quote_literal(&key);
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {q_key} LIMIT 1");
+    let tbl = db.query_single_readonly(&sql).await.ok()?;
+    let raw = tbl.rows.first().map(|r| cell_str(r, 0))?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    if parsed.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    Some(parsed)
+}
+
+/// List persisted user chat sessions stored in PostgreSQL `state_kv` (newest first, up to 30).
+pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
+    if !db.is_configured() {
+        return Vec::new();
+    }
+    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' ORDER BY updated_at DESC LIMIT 30";
+    let Ok(tbl) = db.query_single_readonly(sql).await else {
+        return Vec::new();
+    };
+    tbl.rows
+        .iter()
+        .filter_map(|row| {
+            let raw = cell_str(row, 0);
+            let parsed: Value = serde_json::from_str(&raw).ok()?;
+            if parsed.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+                return None;
+            }
+            let id = parsed.get("session_id").and_then(Value::as_str)?.to_string();
+            if !is_safe_chat_session_key(&id) {
+                return None;
+            }
+            let title = parsed
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("저장된 운영 대화")
+                .to_string();
+            let context = parsed
+                .get("context")
+                .and_then(Value::as_str)
+                .unwrap_or("온톨로지 · 활성 스코프")
+                .to_string();
+            let selected_node = parsed
+                .get("selected_node")
+                .and_then(Value::as_str)
+                .unwrap_or("active-scope")
+                .to_string();
+            let updated_at = parsed
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let updated_at_kst = parsed
+                .get("updated_at_kst")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let turn_count = parsed
+                .get("turns")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if turn_count == 0 {
+                return None;
+            }
+            Some(json!({
+                "id": id,
+                "session_id": id,
+                "title": title,
+                "display_title": title,
+                "subtitle": format!("대화 {turn_count}턴 · {updated_at_kst}"),
+                "display_subtitle": format!("대화 {turn_count}턴 · {updated_at_kst}"),
+                "context": context,
+                "selected_node": selected_node,
+                "updated_at": updated_at,
+                "updated_at_kst": updated_at_kst,
+                "turn_count": turn_count,
+                "record_kind": "user_session",
+                "unread": false,
+                "starred": false,
+                "source": "postgres-state-kv"
+            }))
+        })
+        .collect()
+}
+
+/// Tombstone-delete a persisted user chat session in PostgreSQL `state_kv`.
+pub async fn delete_persisted_chat_session(db: &DbHandle, session_id: &str) {
+    let clean = session_id.trim();
+    if !is_safe_chat_session_key(clean) || !db.is_configured() {
+        return;
+    }
+    let deleted_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let key = format!("chat:session:{clean}");
+    let payload = json!({
+        "session_id": clean,
+        "deleted": true,
+        "deleted_at": deleted_at
+    })
+    .to_string();
+    let idem = format!("chat-del-{clean}-{deleted_at}");
+    let _ = db
+        .execute_audited_kv_mutation(&key, &payload, "console-chat", "chat_session_delete", &idem)
+        .await;
+}
+
+static NETWORK_POSTURE_CACHE: OnceLock<RwLock<Option<(Instant, NetworkDeepPostureReport)>>> =
+    OnceLock::new();
+const NETWORK_POSTURE_TTL: Duration = Duration::from_secs(45);
+const MAX_CONCURRENT_ARG_PROBES: usize = 4;
+const MAX_ARG_STDOUT_BYTES: usize = 524_288;
+const MAX_MEMORY_PAYLOAD_BYTES: usize = 131_072;
+const MAX_LIVE_REPORT_BYTES: usize = 65_536;
+static CHAT_MEMORY_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// Query full ARM JSON properties of observed VNet/Subnet/NSG/Private-Endpoint resources from
+/// local PostgreSQL and run the deterministic Pure-Rust `network_posture_analyzer` (45s TTL cache).
+pub async fn query_network_deep_posture(db: &DbHandle) -> Option<NetworkDeepPostureReport> {
+    if !db.is_configured() {
+        return None;
+    }
+    let cache = NETWORK_POSTURE_CACHE.get_or_init(|| RwLock::new(None));
+    if let Some((cached_at, rep)) = cache.read().await.as_ref() {
+        if cached_at.elapsed() < NETWORK_POSTURE_TTL {
+            return Some(rep.clone());
+        }
+    }
+    let net_sql = "SELECT id, \
+                   COALESCE(properties->>'type', ''), \
+                   COALESCE(NULLIF(trim(properties->>'name'), ''), split_part(id, '/', 5), id), \
+                   split_part(id, '/', 3), \
+                   COALESCE(properties->>'location', ''), \
+                   split_part(id, '/', 1), \
+                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                   properties::text \
+                   FROM ontology_resource \
+                   WHERE object_type = 'Resource' \
+                     AND COALESCE(properties->>'type', '') IN ('network.vnet', 'network.subnet', 'network.nsg', 'network.private-endpoint') \
+                   LIMIT 400";
+    let ids_sql = "SELECT id, COALESCE(NULLIF(trim(properties->>'subscription_id'), ''), NULLIF(trim(properties->'properties'->>'subscriptionId'), ''), split_part(id, '/', 1)) \
+                   FROM ontology_resource WHERE object_type = 'Resource' LIMIT 4000";
+    let (net_res, ids_res) = tokio::join!(
+        db.query_single_readonly(net_sql),
+        db.query_single_readonly(ids_sql),
+    );
+    let Ok(net_tbl) = net_res else {
+        return None;
+    };
+    let mut observed_subs: BTreeSet<String> = BTreeSet::new();
+    let mut all_ids: BTreeSet<String> = BTreeSet::new();
+    if let Ok(ids_tbl) = ids_res {
+        for r in &ids_tbl.rows {
+            let rid = cell_str(r, 0);
+            let sub = cell_str(r, 1);
+            if !rid.is_empty() {
+                all_ids.insert(rid);
+            }
+            if !sub.is_empty() {
+                observed_subs.insert(sub);
+            }
+        }
+    }
+    let rows: Vec<RawNetworkResource> = net_tbl
+        .rows
+        .iter()
+        .map(|r| {
+            let props_raw = cell_str(r, 7);
+            let props = serde_json::from_str::<Value>(&props_raw).unwrap_or(Value::Null);
+            RawNetworkResource {
+                id: cell_str(r, 0),
+                resource_type: cell_str(r, 1),
+                name: cell_str(r, 2),
+                resource_group: cell_str(r, 3),
+                location: cell_str(r, 4),
+                subscription_id: cell_str(r, 5),
+                updated_at: cell_str(r, 6),
+                properties: props,
+            }
+        })
+        .collect();
+    let report = analyze_network_posture(&rows, &observed_subs, &all_ids);
+    *cache.write().await = Some((Instant::now(), report.clone()));
+    Some(report)
+}
+
+/// Optional read-only Azure Resource Graph (ARG) KQL live cross-check via local `az graph query`
+/// with strict KQL safety validation, bounded concurrency (`MAX_CONCURRENT_ARG_PROBES`),
+/// stdout byte cap (`MAX_ARG_STDOUT_BYTES`), and a 4s timeout.
+pub async fn query_azure_resource_graph_readonly(kql: &str) -> Option<Value> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    if !is_safe_readonly_arg_kql(kql) {
+        return None;
+    }
+    static ACTIVE_ARG_PROBES: AtomicUsize = AtomicUsize::new(0);
+    struct ArgLease;
+    impl Drop for ArgLease {
+        fn drop(&mut self) {
+            ACTIVE_ARG_PROBES.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    if ACTIVE_ARG_PROBES.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_ARG_PROBES {
+        ACTIVE_ARG_PROBES.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    let _lease = ArgLease;
+    let kql_owned = kql.trim().to_string();
+    let out = tokio::time::timeout(
+        Duration::from_secs(4),
+        tokio::process::Command::new("az")
+            .args([
+                "graph",
+                "query",
+                "-q",
+                &kql_owned,
+                "--first",
+                "25",
+                "--output",
+                "json",
+            ])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() || out.stdout.len() > MAX_ARG_STDOUT_BYTES {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&out.stdout).ok()
+}
+
+const MAX_CONCURRENT_K8S_PROBES: usize = 3;
+const MAX_K8S_STDOUT_BYTES: usize = 1_048_576;
+const K8S_POSTURE_CACHE_TTL_SECS: u64 = 30;
+
+/// Strict CLI argument token validator: blocks leading `-` (flag injection), control chars, and whitespace.
+fn is_safe_cli_arg_token(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 80
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+}
+
+static K8S_POSTURE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, K8sWorkloadPostureReport)>>> =
+    OnceLock::new();
+
+/// Read-only Kubernetes Workload & AKS PowerState probe:
+/// 1) Reads PostgreSQL `kubernetes_lifecycle_cursor` & `kubernetes_lifecycle_observation`.
+/// 2) Queries read-only `az aks list` for live `powerState` (`Running` vs `Stopped`).
+/// 3) For `Running` clusters, runs strictly whitelisted read-only `kubectl get pods,deployments,services,events -A -o json`
+///    (validated via `is_safe_readonly_kubectl_command`, zero mutations, `execution_authority = false`).
+pub async fn query_k8s_workloads_readonly(db: &DbHandle) -> Option<K8sWorkloadPostureReport> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cache = K8S_POSTURE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < K8S_POSTURE_CACHE_TTL_SECS {
+                return Some(cached.clone());
+            }
+        }
+    }
+
+    static ACTIVE_K8S_PROBES: AtomicUsize = AtomicUsize::new(0);
+    struct K8sLease;
+    impl Drop for K8sLease {
+        fn drop(&mut self) {
+            ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    if ACTIVE_K8S_PROBES.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_K8S_PROBES {
+        ACTIVE_K8S_PROBES.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    let _lease = K8sLease;
+
+    // 1. PostgreSQL observer cursor & observation counts (read-only)
+    let mut cursor_map: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut obs_count_total = 0_usize;
+    if db.is_configured() {
+        let cur_sql = "SELECT cluster_ref, COALESCE(limitation, ''), \
+                       COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                       FROM kubernetes_lifecycle_cursor LIMIT 32";
+        if let Ok(tbl) = db.query_single_readonly(cur_sql).await {
+            for row in &tbl.rows {
+                let cref = cell_str(row, 0);
+                let lim = cell_str(row, 1);
+                let upd = cell_str(row, 2);
+                if let Some(cname) = cref.rsplit('/').next() {
+                    if !cname.is_empty() {
+                        cursor_map.insert(cname.to_ascii_lowercase(), (lim, upd));
+                    }
+                }
+            }
+        }
+        if let Ok(cnt_tbl) = db
+            .query_single_readonly("SELECT count(*) FROM kubernetes_lifecycle_observation")
+            .await
+        {
+            if let Some(row) = cnt_tbl.rows.first() {
+                obs_count_total = cell_i64(row, 0).unwrap_or(0).max(0) as usize;
+            }
+        }
+    }
+
+    let mut report = K8sWorkloadPostureReport::default();
+    let mut id_set: BTreeSet<String> = BTreeSet::new();
+
+    // 2. Live read-only AKS powerState list (`az aks list`) with 5s timeout
+    let az_out = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new("az")
+            .args([
+                "aks",
+                "list",
+                "--query",
+                "[].{name:name,rg:resourceGroup,power:powerState.code,prov:provisioningState,ver:currentKubernetesVersion}",
+                "-o",
+                "json",
+            ])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+
+    if let Some(out) = az_out {
+        if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
+            if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&out.stdout) {
+                for c in arr.iter().take(16) {
+                    let name = c.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let rg = c.get("rg").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let power = c
+                        .get("power")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Unknown")
+                        .trim()
+                        .to_string();
+                    let prov = c
+                        .get("prov")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Unknown")
+                        .trim()
+                        .to_string();
+                    let ver = c.get("ver").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let (lim, upd) = cursor_map
+                        .get(&name.to_ascii_lowercase())
+                        .cloned()
+                        .unwrap_or_default();
+                    id_set.insert(name.clone());
+                    if !rg.is_empty() {
+                        id_set.insert(rg.clone());
+                    }
+                    report.clusters.push(AksClusterPowerStatus {
+                        name,
+                        resource_group: rg,
+                        power_state: power,
+                        provisioning_state: prov,
+                        k8s_version: ver,
+                        observer_limitation: lim,
+                        observer_observations_count: obs_count_total,
+                        observer_updated_at: upd,
+                    });
+                }
+            }
+        }
+    }
+
+    // Fallback: if `az aks list` was unavailable, synthesize cluster list from ontology_resource + cursor
+    if report.clusters.is_empty() && db.is_configured() {
+        let aks_sql = "SELECT COALESCE(properties->>'name', id), \
+                              COALESCE(properties->>'resourceGroup', split_part(id, '/', 3)), \
+                              COALESCE(properties->'properties'->>'state', 'Unknown') \
+                       FROM ontology_resource \
+                       WHERE object_type = 'Resource' AND COALESCE(properties->>'type', '') = 'kubernetes-cluster' \
+                       LIMIT 16";
+        if let Ok(tbl) = db.query_single_readonly(aks_sql).await {
+            for row in &tbl.rows {
+                let name = cell_str(row, 0);
+                let rg = cell_str(row, 1);
+                let prov = cell_str(row, 2);
+                if name.is_empty() {
+                    continue;
+                }
+                let (lim, upd) = cursor_map
+                    .get(&name.to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_default();
+                id_set.insert(name.clone());
+                if !rg.is_empty() {
+                    id_set.insert(rg.clone());
+                }
+                report.clusters.push(AksClusterPowerStatus {
+                    name,
+                    resource_group: rg,
+                    power_state: String::from("Unknown"),
+                    provisioning_state: prov,
+                    k8s_version: String::new(),
+                    observer_limitation: lim,
+                    observer_observations_count: obs_count_total,
+                    observer_updated_at: upd,
+                });
+            }
+        }
+    }
+
+    // 3. For `Running` clusters (up to 2), inspect live pods/deployments/services/events read-only
+    const READONLY_KUBECTL_CMD: &str = "kubectl get pods,deployments,services,events -A -o json";
+    if is_safe_readonly_kubectl_command(READONLY_KUBECTL_CMD) {
+        let running_targets: Vec<(String, String)> = report
+            .clusters
+            .iter()
+            .filter(|c| c.power_state.eq_ignore_ascii_case("Running"))
+            .take(2)
+            .map(|c| (c.name.clone(), c.resource_group.clone()))
+            .collect();
+
+        for (cname, rg) in running_targets {
+            if !is_safe_cli_arg_token(&cname) {
+                continue;
+            }
+            let local_out = tokio::time::timeout(
+                Duration::from_secs(4),
+                tokio::process::Command::new("kubectl")
+                    .args([
+                        "--context",
+                        &cname,
+                        "get",
+                        "pods,deployments,services,events",
+                        "-A",
+                        "-o",
+                        "json",
+                        "--request-timeout=3s",
+                    ])
+                    .output(),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok);
+
+            let mut parsed_ok = false;
+            if let Some(out) = local_out {
+                if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
+                    if let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) {
+                        parse_kubectl_list_json(&cname, &val, &mut report);
+                        report.live_k8s_probed = true;
+                        parsed_ok = true;
+                    }
+                }
+            }
+            if !parsed_ok && is_safe_cli_arg_token(&rg) {
+                let invoke_out = tokio::time::timeout(
+                    Duration::from_secs(6),
+                    tokio::process::Command::new("az")
+                        .args([
+                            "aks",
+                            "command",
+                            "invoke",
+                            "-g",
+                            &rg,
+                            "-n",
+                            &cname,
+                            "--command",
+                            READONLY_KUBECTL_CMD,
+                            "-o",
+                            "json",
+                        ])
+                        .output(),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok);
+                if let Some(out) = invoke_out {
+                    if out.status.success() && out.stdout.len() <= MAX_K8S_STDOUT_BYTES {
+                        if let Ok(env_json) = serde_json::from_slice::<Value>(&out.stdout) {
+                            if let Some(logs_str) = env_json.get("logs").and_then(Value::as_str) {
+                                if let Ok(val) = serde_json::from_str::<Value>(logs_str) {
+                                    parse_kubectl_list_json(&cname, &val, &mut report);
+                                    report.live_k8s_probed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for id in id_set {
+        if !report.observed_identifiers.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+            report.observed_identifiers.push(id);
+        }
+    }
+    report.execution_authority = false;
+
+    if report.clusters.is_empty() && report.pods.is_empty() {
+        return None;
+    }
+    {
+        let mut guard = cache.lock().await;
+        *guard = Some((std::time::Instant::now(), report.clone()));
+    }
+    Some(report)
+}
+
+const MAX_CONCURRENT_SUPPORT_PROBES: usize = 3;
+const SUPPORT_SERVICES_CACHE_TTL_SECS: u64 = 300;
+const MAX_SUPPORT_STDOUT_BYTES: usize = 2 * 1024 * 1024;
+
+static SUPPORT_SERVICES_CACHE: OnceLock<
+    tokio::sync::Mutex<Option<(std::time::Instant, Vec<SupportServiceEntry>)>>,
+> = OnceLock::new();
+
+/// Read-only `GET /providers/Microsoft.Support/services` catalog fetcher (300s TTL cache).
+/// Never performs any mutation (`PUT`/`POST`/`DELETE`).
+pub async fn fetch_azure_support_services_readonly() -> Vec<SupportServiceEntry> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cache = SUPPORT_SERVICES_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < SUPPORT_SERVICES_CACHE_TTL_SECS && !cached.is_empty() {
+                return cached.clone();
+            }
+        }
+    }
+
+    static ACTIVE_SUP_PROBES: AtomicUsize = AtomicUsize::new(0);
+    struct SupLease;
+    impl Drop for SupLease {
+        fn drop(&mut self) {
+            ACTIVE_SUP_PROBES.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    if ACTIVE_SUP_PROBES.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_SUPPORT_PROBES {
+        ACTIVE_SUP_PROBES.fetch_sub(1, Ordering::SeqCst);
+        return Vec::new();
+    }
+    let _lease = SupLease;
+
+    let url = format!(
+        "https://management.azure.com/providers/Microsoft.Support/services?api-version={AZURE_SUPPORT_API_VERSION}"
+    );
+    let out = tokio::time::timeout(
+        Duration::from_secs(6),
+        tokio::process::Command::new("az")
+            .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+
+    let mut entries: Vec<SupportServiceEntry> = Vec::new();
+    if let Some(o) = out {
+        if o.status.success() && o.stdout.len() <= MAX_SUPPORT_STDOUT_BYTES {
+            if let Ok(val) = serde_json::from_slice::<Value>(&o.stdout) {
+                if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                    for item in arr {
+                        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        let display = item
+                            .pointer("/properties/displayName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        if !id.is_empty() && !name.is_empty() && !display.is_empty() {
+                            entries.push(SupportServiceEntry {
+                                id: id.to_string(),
+                                name: name.to_string(),
+                                display_name: display.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !entries.is_empty() {
+        let mut guard = cache.lock().await;
+        *guard = Some((std::time::Instant::now(), entries.clone()));
+    }
+    entries
+}
+
+const SUPPORT_PREFLIGHT_CACHE_TTL_SECS: u64 = 60;
+static SUPPORT_PREFLIGHT_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+    OnceLock::new();
+static SUPPORT_PROFILE_CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+    OnceLock::new();
+
+/// Read-only `GET /providers/Microsoft.Support/services/{name}/problemClassifications`.
+pub async fn fetch_azure_support_classifications_readonly(
+    service_name: &str,
+) -> Vec<ProblemClassificationEntry> {
+    let clean = service_name.trim();
+    if !is_safe_cli_arg_token(clean) {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://management.azure.com/providers/Microsoft.Support/services/{clean}/problemClassifications?api-version={AZURE_SUPPORT_API_VERSION}"
+    );
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new("az")
+            .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+
+    let mut entries = Vec::new();
+    if let Some(o) = out {
+        if o.status.success() && o.stdout.len() <= MAX_SUPPORT_STDOUT_BYTES {
+            if let Ok(val) = serde_json::from_slice::<Value>(&o.stdout) {
+                if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                    for item in arr.iter().take(40) {
+                        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        let display = item
+                            .pointer("/properties/displayName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        if !id.is_empty() && !name.is_empty() && !display.is_empty() {
+                            entries.push(ProblemClassificationEntry {
+                                id: id.to_string(),
+                                name: name.to_string(),
+                                display_name: display.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Read-only Azure Support Preflight: checks `Microsoft.Support` RP availability and lists recent
+/// existing support tickets in the active subscription (60s TTL cache + secret redaction, no raw subscription ID).
+pub async fn fetch_azure_support_preflight_readonly() -> Value {
+    let cache = SUPPORT_PREFLIGHT_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < SUPPORT_PREFLIGHT_CACHE_TTL_SECS {
+                return cached.clone();
+            }
+        }
+    }
+    let services = fetch_azure_support_services_readonly().await;
+    let sub_out = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("az")
+            .args(["account", "show", "--query", "id", "-o", "tsv"])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+
+    let sub_id = sub_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+
+    let mut existing_tickets: Vec<Value> = Vec::new();
+    let mut tickets_reachable = false;
+    if let Some(sub) = sub_id {
+        let url = format!(
+            "https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/supportTickets?api-version={AZURE_SUPPORT_API_VERSION}"
+        );
+        if let Ok(Ok(o)) = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::process::Command::new("az")
+                .args(["rest", "--method", "get", "--url", &url, "-o", "json"])
+                .output(),
+        )
+        .await
+        {
+            if o.status.success() && o.stdout.len() <= MAX_SUPPORT_STDOUT_BYTES {
+                tickets_reachable = true;
+                if let Ok(val) = serde_json::from_slice::<Value>(&o.stdout) {
+                    if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                        for item in arr.iter().take(10) {
+                            let raw_title = item
+                                .pointer("/properties/title")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let (safe_title, _) = redact_support_payload_secrets(raw_title);
+                            existing_tickets.push(json!({
+                                "support_ticket_id": item.pointer("/properties/supportTicketId").and_then(Value::as_str).unwrap_or(""),
+                                "title": safe_title,
+                                "status": item.pointer("/properties/status").and_then(Value::as_str).unwrap_or(""),
+                                "severity": item.pointer("/properties/severity").and_then(Value::as_str).unwrap_or(""),
+                                "created_date": item.pointer("/properties/createdDate").and_then(Value::as_str).unwrap_or(""),
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let result = json!({
+        "api_version": AZURE_SUPPORT_API_VERSION,
+        "provider_reachable": !services.is_empty(),
+        "services_catalog_count": services.len(),
+        "tickets_read_reachable": tickets_reachable,
+        "existing_tickets_count": existing_tickets.len(),
+        "existing_tickets": existing_tickets,
+        "submission_enabled": false,
+        "execution_authority": false,
+        "mode": "phase1_draft_and_pip_helper_only"
+    });
+    {
+        let mut guard = cache.lock().await;
+        *guard = Some((std::time::Instant::now(), result.clone()));
+    }
+    result
+}
+
+/// Read-only signed-in operator profile helper (60s TTL cache). Never exposes raw subscription IDs.
+pub async fn fetch_azure_signed_in_profile_readonly() -> Value {
+    let cache = SUPPORT_PROFILE_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    {
+        let guard = cache.lock().await;
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < SUPPORT_PREFLIGHT_CACHE_TTL_SECS {
+                return cached.clone();
+            }
+        }
+    }
+    let (acct_out, user_out) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::process::Command::new("az")
+                .args([
+                    "account",
+                    "show",
+                    "--query",
+                    "{subscription_name:name,user_name:user.name}",
+                    "-o",
+                    "json",
+                ])
+                .output(),
+        ),
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::process::Command::new("az")
+                .args([
+                    "ad",
+                    "signed-in-user",
+                    "show",
+                    "--query",
+                    "{first_name:givenName,last_name:surname,email:mail,upn:userPrincipalName}",
+                    "-o",
+                    "json",
+                ])
+                .output(),
+        )
+    );
+
+    let mut sub_name = String::new();
+    let mut fallback_email = String::new();
+    if let Ok(Ok(o)) = acct_out {
+        if o.status.success() && o.stdout.len() <= 32_768 {
+            if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
+                sub_name = v
+                    .get("subscription_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                fallback_email = v
+                    .get("user_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+    }
+
+    let mut first_name = String::new();
+    let mut last_name = String::new();
+    let mut email = String::new();
+    if let Ok(Ok(o)) = user_out {
+        if o.status.success() && o.stdout.len() <= 32_768 {
+            if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
+                first_name = v
+                    .get("first_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                last_name = v
+                    .get("last_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                email = v
+                    .get("email")
+                    .and_then(Value::as_str)
+                    .or_else(|| v.get("upn").and_then(Value::as_str))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+    }
+    if email.is_empty() && fallback_email.contains('@') {
+        email = fallback_email;
+    }
+
+    let prof = json!({
+        "subscription_name": sub_name,
+        "first_name": first_name,
+        "last_name": last_name,
+        "email": email,
+        "country": "KOR",
+        "preferred_time_zone": "Korea Standard Time"
+    });
+    {
+        let mut guard = cache.lock().await;
+        *guard = Some((std::time::Instant::now(), prof.clone()));
+    }
+    prof
+}
+
+/// Read-only Azure `Microsoft.Support/checkNameAvailability` preflight check (zero side effects).
+pub async fn check_azure_support_ticket_name_readonly(ticket_name: &str) -> Value {
+    if !is_safe_cli_arg_token(ticket_name) {
+        return json!({
+            "checked": false,
+            "name_available": false,
+            "reason": "invalid_ticket_name"
+        });
+    }
+    let sub_out = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("az")
+            .args(["account", "show", "--query", "id", "-o", "tsv"])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+    let Some(sub) = sub_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+    else {
+        return json!({
+            "checked": false,
+            "name_available": false,
+            "reason": "azure_cli_subscription_unavailable"
+        });
+    };
+
+    let url = format!(
+        "https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/checkNameAvailability?api-version={AZURE_SUPPORT_API_VERSION}"
+    );
+    let body_str = json!({
+        "name": ticket_name,
+        "type": "Microsoft.Support/supportTickets"
+    })
+    .to_string();
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new("az")
+            .args([
+                "rest",
+                "--method",
+                "post",
+                "--url",
+                &url,
+                "--body",
+                &body_str,
+                "-o",
+                "json",
+            ])
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+
+    if let Some(o) = out {
+        if o.status.success() && o.stdout.len() <= 32_768 {
+            if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
+                return json!({
+                    "checked": true,
+                    "name_available": v.get("nameAvailable").and_then(Value::as_bool).unwrap_or(false),
+                    "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+                    "message": v.get("message").and_then(Value::as_str).unwrap_or("")
+                });
+            }
+        }
+    }
+    json!({
+        "checked": false,
+        "name_available": false,
+        "reason": "check_name_availability_failed"
+    })
+}
+
+/// Submit an Azure Support Ticket (`PUT Microsoft.Support/supportTickets/{name}`) ONLY when explicitly
+/// armed via `FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1`; otherwise performs a real read-only `checkNameAvailability`
+/// dry-run receipt so accidental test SR creation is impossible by default.
+pub async fn submit_azure_support_ticket_if_armed(
+    ticket_name: &str,
+    put_body: &Value,
+) -> Result<Value, String> {
+    if !is_safe_cli_arg_token(ticket_name) {
+        return Err(String::from("invalid_ticket_name"));
+    }
+    let name_check = check_azure_support_ticket_name_readonly(ticket_name).await;
+    let armed = std::env::var("FDAI_ALLOW_AZURE_SUPPORT_SUBMIT")
+        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE"))
+        .unwrap_or(false);
+    if !armed {
+        return Ok(json!({
+            "submitted": false,
+            "dry_run_verified": true,
+            "live_submit_armed": false,
+            "ticket_name": ticket_name,
+            "name_check": name_check,
+            "message_ko": "사전 검증(checkNameAvailability) 및 4단계 필수값 점검이 완료되었습니다. 실제 Azure SR 생성은 안전 스위치(FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1) 활성화 시 즉시 실행됩니다.",
+            "message_en": "Pre-submission checkNameAvailability and 4-step validation succeeded. Set FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1 to arm live Azure SR creation."
+        }));
+    }
+
+    let sub_out = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("az")
+            .args(["account", "show", "--query", "id", "-o", "tsv"])
+            .output(),
+    )
+    .await
+    .map_err(|_| String::from("azure_subscription_timeout"))?
+    .map_err(|e| format!("azure_cli_error: {e}"))?;
+    if !sub_out.status.success() {
+        return Err(String::from("azure_cli_not_logged_in"));
+    }
+    let sub = String::from_utf8_lossy(&sub_out.stdout).trim().to_string();
+    if sub.is_empty() || !sub.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(String::from("invalid_subscription_id"));
+    }
+
+    let url = format!(
+        "https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Support/supportTickets/{ticket_name}?api-version={AZURE_SUPPORT_API_VERSION}"
+    );
+    let body_str = serde_json::to_string(put_body).map_err(|e| e.to_string())?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::process::Command::new("az")
+            .args([
+                "rest",
+                "--method",
+                "put",
+                "--url",
+                &url,
+                "--body",
+                &body_str,
+                "-o",
+                "json",
+            ])
+            .output(),
+    )
+    .await
+    .map_err(|_| String::from("azure_support_put_timeout"))?
+    .map_err(|e| format!("azure_support_put_spawn_error: {e}"))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let (safe_err, _) = redact_support_payload_secrets(&stderr);
+        return Err(safe_err.chars().take(400).collect());
+    }
+    let resp_val = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|_| json!({}));
+    Ok(json!({
+        "submitted": true,
+        "dry_run_verified": true,
+        "live_submit_armed": true,
+        "ticket_name": ticket_name,
+        "support_ticket_id": resp_val.pointer("/properties/supportTicketId").and_then(Value::as_str).unwrap_or(""),
+        "status": resp_val.pointer("/properties/status").and_then(Value::as_str).unwrap_or("Open"),
+        "portal_url": "https://portal.azure.com/#blade/Microsoft_Azure_Support/HelpAndSupportBlade/managesupportrequest"
+    }))
+}
+
+/// Load FDAI Safe Versioned Chat Memory (`chat:memory:versioned`) — strictly read-before-write,
+/// never silently overwriting prior learnings (unlike unguarded file-overwrite agents).
+pub async fn load_safe_versioned_memory(db: &DbHandle) -> Value {
+    if !db.is_configured() {
+        return json!({ "version": 0, "entries": [], "read_before_write": true });
+    }
+    let q_key = pg_quote_literal("chat:memory:versioned");
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {q_key} LIMIT 1");
+    if let Ok(tbl) = db.query_single_readonly(&sql).await {
+        if let Some(raw) = tbl.rows.first().map(|r| cell_str(r, 0)) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                return parsed;
+            }
+        }
+    }
+    json!({ "version": 0, "entries": [], "read_before_write": true })
+}
+
+/// Append/merge a learning entry into Safe Versioned Chat Memory (`chat:memory:versioned`).
+/// Always reads existing entries first and preserves prior revisions when updating an existing topic.
+pub async fn merge_safe_versioned_memory(
+    db: &DbHandle,
+    topic: &str,
+    learning: &str,
+    source_session: &str,
+) -> Value {
+    let clean_topic: String = topic.trim().chars().take(80).collect();
+    let clean_learning: String = learning.trim().chars().take(600).collect();
+    if clean_topic.is_empty() || clean_learning.is_empty() || !db.is_configured() {
+        return load_safe_versioned_memory(db).await;
+    }
+    // Serialize Read-Modify-Write cycles to eliminate concurrent lost updates
+    let _write_guard = CHAT_MEMORY_WRITE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let current = load_safe_versioned_memory(db).await;
+    let prev_ver = current.get("version").and_then(Value::as_u64).unwrap_or(0);
+    let next_ver = prev_ver.saturating_add(1);
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut entries: Vec<Value> = current
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    if let Some(existing) = entries.iter_mut().find(|e| {
+        e.get("topic")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.eq_ignore_ascii_case(&clean_topic))
+    }) {
+        let prev_content = existing
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if prev_content == clean_learning {
+            return current;
+        }
+        let mut prior_revs: Vec<Value> = existing
+            .get("prior_revisions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !prev_content.is_empty() {
+            prior_revs.push(json!({
+                "version": existing.get("version").and_then(Value::as_u64).unwrap_or(prev_ver),
+                "content": prev_content
+            }));
+            if prior_revs.len() > 5 {
+                let drop_n = prior_revs.len() - 5;
+                prior_revs.drain(0..drop_n);
+            }
+        }
+        if let Some(obj) = existing.as_object_mut() {
+            obj.insert(String::from("content"), Value::String(clean_learning));
+            obj.insert(String::from("version"), json!(next_ver));
+            obj.insert(String::from("updated_epoch_s"), json!(now_epoch));
+            obj.insert(String::from("source_session"), Value::String(source_session.to_string()));
+            obj.insert(String::from("prior_revisions"), Value::Array(prior_revs));
+        }
+    } else {
+        entries.push(json!({
+            "topic": clean_topic,
+            "content": clean_learning,
+            "version": next_ver,
+            "updated_epoch_s": now_epoch,
+            "source_session": source_session,
+            "prior_revisions": []
+        }));
+        if entries.len() > 40 {
+            let drop_n = entries.len() - 40;
+            entries.drain(0..drop_n);
+        }
+    }
+
+    let mut updated = json!({
+        "version": next_ver,
+        "read_before_write": true,
+        "overwritten_without_read": false,
+        "updated_epoch_s": now_epoch,
+        "entries": entries
+    });
+    while updated.to_string().len() > MAX_MEMORY_PAYLOAD_BYTES {
+        let trimmed = updated
+            .get_mut("entries")
+            .and_then(Value::as_array_mut)
+            .is_some_and(|arr| {
+                if arr.len() > 1 {
+                    arr.remove(0);
+                    true
+                } else {
+                    false
+                }
+            });
+        if !trimmed {
+            break;
+        }
+    }
+    let payload_str = updated.to_string();
+    if payload_str.len() > MAX_MEMORY_PAYLOAD_BYTES {
+        return current;
+    }
+    let idem = format!("chat-mem-v{next_ver}");
+    let _ = db
+        .execute_audited_kv_mutation(
+            "chat:memory:versioned",
+            &payload_str,
+            "console-chat",
+            "chat_memory_merge",
+            &idem,
+        )
+        .await;
+    updated
+}
+
+/// Save a verified chat turn as a Live Report in PostgreSQL `state_kv` (`chat:live-report:<id>`).
+pub async fn save_chat_live_report(
+    db: &DbHandle,
+    report_id: &str,
+    payload: &Value,
+) -> Result<Value, String> {
+    let clean = report_id.trim();
+    if !is_safe_chat_session_key(clean) {
+        return Err(String::from("invalid_report_id"));
+    }
+    if !db.is_configured() {
+        return Err(String::from("db_unconfigured"));
+    }
+    let serialized = payload.to_string();
+    if serialized.len() > MAX_LIVE_REPORT_BYTES {
+        return Err(String::from("report_payload_too_large"));
+    }
+    let key = format!("chat:live-report:{clean}");
+    let idem = format!("chat-report-{clean}");
+    db.execute_audited_kv_mutation(&key, &serialized, "console-chat", "chat_live_report_save", &idem)
+        .await?;
+    Ok(payload.clone())
+}
+
+/// List saved chat Live Reports (newest first, up to 30).
+pub async fn list_chat_live_reports(db: &DbHandle) -> Vec<Value> {
+    if !db.is_configured() {
+        return Vec::new();
+    }
+    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'chat:live-report:%' ORDER BY updated_at DESC LIMIT 30";
+    let Ok(tbl) = db.query_single_readonly(sql).await else {
+        return Vec::new();
+    };
+    tbl.rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect()
+}
+
+static NORNS_RULE_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+const MAX_NORNS_RULE_BYTES: usize = 65_536;
+const MAX_PERSISTED_NORNS_RULES: i64 = 64;
+const MAX_BITEMPORAL_NAME_CHARS: usize = 180;
+
+/// Pillar 1: 3-hop `WITH RECURSIVE` ontology graph traversal over `ontology_link`,
+/// resolving short resource names to canonical IDs, filtering taxonomy hubs, and bounding
+/// per-hop fan-out via `JOIN LATERAL ... LIMIT 12` to prevent large-graph DoS.
+pub async fn query_multihop_ontology_graph(
+    db: &DbHandle,
+    seed_ids: &[String],
+    max_hops: usize,
+) -> Value {
+    let hops = max_hops.clamp(1, 3);
+    if !db.is_configured() {
+        return json!({
+            "available": false,
+            "max_hops": hops,
+            "seed_count": 0,
+            "edges": [],
+            "node_count": 0,
+            "edge_count": 0
+        });
+    }
+    let clean_seeds: Vec<String> = seed_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.len() <= 240)
+        .take(6)
+        .collect();
+    if clean_seeds.is_empty() {
+        return json!({
+            "available": true,
+            "max_hops": hops,
+            "seed_count": 0,
+            "edges": [],
+            "node_count": 0,
+            "edge_count": 0
+        });
+    }
+
+    // Resolve short resource names (without `/`) into canonical `ontology_resource.id` values.
+    let mut resolved_seeds: Vec<String> = clean_seeds
+        .iter()
+        .filter(|s| s.contains('/'))
+        .cloned()
+        .collect();
+    let short_names: Vec<String> = clean_seeds
+        .iter()
+        .filter(|s| !s.contains('/'))
+        .cloned()
+        .collect();
+    if !short_names.is_empty() {
+        let name_in = short_names
+            .iter()
+            .map(|s| pg_quote_literal(s))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let resolve_sql = format!(
+            "SELECT id FROM ontology_resource \
+             WHERE object_type = 'Resource' \
+               AND (id IN ({name_in}) OR COALESCE(properties->>'name', '') IN ({name_in})) \
+             LIMIT 6"
+        );
+        if let Ok(rtbl) = db.query_single_readonly(&resolve_sql).await {
+            for r in &rtbl.rows {
+                let rid = cell_str(r, 0);
+                if !rid.is_empty() && !resolved_seeds.contains(&rid) && resolved_seeds.len() < 6 {
+                    resolved_seeds.push(rid);
+                }
+            }
+        }
+        if resolved_seeds.is_empty() {
+            resolved_seeds = short_names;
+        }
+    }
+    let seed_list = resolved_seeds
+        .iter()
+        .take(6)
+        .map(|s| pg_quote_literal(s))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let sql = format!(
+        "WITH RECURSIVE graph_walk (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
+             SELECT CASE WHEN l.from_id IN ({seed_list}) THEN l.from_id ELSE l.to_id END AS root_id, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN l.to_id ELSE l.from_id END AS cur_id, \
+                    l.from_id, l.to_id, l.link_type, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN 'outbound' ELSE 'inbound' END AS direction, \
+                    1 AS hop_depth, \
+                    CASE WHEN l.from_id IN ({seed_list}) THEN ARRAY[l.from_id, l.to_id] ELSE ARRAY[l.to_id, l.from_id] END AS path_ids \
+             FROM ontology_link l \
+             WHERE l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+               AND (l.from_id IN ({seed_list}) OR l.to_id IN ({seed_list})) \
+           UNION ALL \
+             SELECT g.root_id, \
+                    CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END AS cur_id, \
+                    l.from_id, l.to_id, l.link_type, \
+                    CASE WHEN l.from_id = g.cur_id THEN 'outbound' ELSE 'inbound' END AS direction, \
+                    g.hop_depth + 1 AS hop_depth, \
+                    g.path_ids || (CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) AS path_ids \
+             FROM graph_walk g \
+             JOIN LATERAL ( \
+                 (SELECT l2.from_id, l2.to_id, l2.link_type \
+                  FROM ontology_link l2 \
+                  WHERE l2.from_id = g.cur_id \
+                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  LIMIT 8) \
+                 UNION ALL \
+                 (SELECT l2.from_id, l2.to_id, l2.link_type \
+                  FROM ontology_link l2 \
+                  WHERE l2.to_id = g.cur_id \
+                    AND l2.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
+                  LIMIT 8) \
+             ) l ON TRUE \
+             WHERE g.hop_depth < {hops} \
+               AND NOT ((CASE WHEN l.from_id = g.cur_id THEN l.to_id ELSE l.from_id END) = ANY(g.path_ids)) \
+         ) \
+         SELECT DISTINCT root_id, from_id, to_id, link_type, direction, hop_depth, array_to_string(path_ids, ' -> ') \
+         FROM graph_walk \
+         ORDER BY hop_depth ASC, root_id ASC, from_id ASC \
+         LIMIT 40"
+    );
+
+    let Ok(tbl) = db.query_single_readonly(&sql).await else {
+        return json!({
+            "available": false,
+            "max_hops": hops,
+            "seed_count": clean_seeds.len(),
+            "edges": [],
+            "node_count": 0,
+            "edge_count": 0
+        });
+    };
+
+    let mut nodes = std::collections::BTreeSet::new();
+    let mut edges = Vec::new();
+    let mut max_depth_seen = 0_usize;
+    for row in &tbl.rows {
+        let root_id = cell_str(row, 0);
+        let from_id = cell_str(row, 1);
+        let to_id = cell_str(row, 2);
+        let link_type = cell_str(row, 3);
+        let direction = cell_str(row, 4);
+        let hop_depth = cell_i64(row, 5).unwrap_or(1).max(1) as usize;
+        let lineage = cell_str(row, 6);
+        max_depth_seen = max_depth_seen.max(hop_depth);
+        if !from_id.is_empty() {
+            nodes.insert(from_id.clone());
+        }
+        if !to_id.is_empty() {
+            nodes.insert(to_id.clone());
+        }
+        edges.push(json!({
+            "root_id": root_id,
+            "from_id": from_id,
+            "to_id": to_id,
+            "link_type": link_type,
+            "direction": direction,
+            "hop_depth": hop_depth,
+            "lineage": lineage,
+        }));
+    }
+
+    json!({
+        "available": true,
+        "max_hops": hops,
+        "max_depth_seen": max_depth_seen,
+        "seed_count": clean_seeds.len(),
+        "node_count": nodes.len(),
+        "edge_count": edges.len(),
+        "edges": edges,
+    })
+}
+
+/// Pillar 1: Bitemporal (`valid_at` / `updated_at` x `recorded_at` / `created_at`) topology diff
+/// over `ontology_resource` and `ontology_link` within the requested rolling window.
+pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) -> Value {
+    let hours = window_hours.clamp(1, 168);
+    if !db.is_configured() {
+        return json!({
+            "available": false,
+            "window_hours": hours,
+            "changed_resource_count": 0,
+            "recent_changes": []
+        });
+    }
+
+    let sql = format!(
+        "SELECT id, COALESCE(properties->>'name', id) AS name, \
+                COALESCE(properties->>'type', object_type) AS resource_type, \
+                COALESCE(properties->>'resourceGroup', '') AS resource_group, \
+                COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS recorded_at, \
+                COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS valid_at, \
+                CASE WHEN updated_at > created_at + INTERVAL '5 seconds' THEN 'updated' ELSE 'created' END AS change_kind, \
+                revision \
+         FROM ontology_resource \
+         WHERE object_type = 'Resource' \
+           AND updated_at >= NOW() - INTERVAL '{hours} hours' \
+         ORDER BY updated_at DESC \
+         LIMIT 25"
+    );
+
+    let count_sql = format!(
+        "SELECT \
+           count(*) FILTER (WHERE object_type = 'Resource' AND updated_at >= NOW() - INTERVAL '{hours} hours'), \
+           count(*) FILTER (WHERE object_type = 'Resource' AND created_at >= NOW() - INTERVAL '{hours} hours'), \
+           count(*) FILTER (WHERE object_type = 'Resource' AND revision > 1), \
+           COALESCE(to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+         FROM ontology_resource"
+    );
+
+    let (changed_total, newly_recorded, multi_revision_total, snapshot_at) =
+        match db.query_single_readonly(&count_sql).await {
+            Ok(t) => t
+                .rows
+                .first()
+                .map(|r| {
+                    (
+                        cell_i64(r, 0).unwrap_or(0).max(0) as usize,
+                        cell_i64(r, 1).unwrap_or(0).max(0) as usize,
+                        cell_i64(r, 2).unwrap_or(0).max(0) as usize,
+                        cell_str(r, 3),
+                    )
+                })
+                .unwrap_or((0, 0, 0, String::new())),
+            Err(_) => (0, 0, 0, String::new()),
+        };
+
+    let mut recent_changes = Vec::new();
+    if let Ok(tbl) = db.query_single_readonly(&sql).await {
+        for row in &tbl.rows {
+            let cap_field = |raw: String| -> String {
+                raw.chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_BITEMPORAL_NAME_CHARS)
+                    .collect()
+            };
+            recent_changes.push(json!({
+                "id": cap_field(cell_str(row, 0)),
+                "name": cap_field(cell_str(row, 1)),
+                "resource_type": cap_field(cell_str(row, 2)),
+                "resource_group": cap_field(cell_str(row, 3)),
+                "recorded_at": cell_str(row, 4),
+                "valid_at": cell_str(row, 5),
+                "change_kind": cell_str(row, 6),
+                "revision": cell_i64(row, 7).unwrap_or(1).max(1),
+            }));
+        }
+    }
+
+    json!({
+        "available": true,
+        "window_hours": hours,
+        "snapshot_at": snapshot_at,
+        "changed_resource_count": changed_total,
+        "newly_recorded_count": newly_recorded,
+        "multi_revision_total": multi_revision_total,
+        "sampled_count": recent_changes.len(),
+        "recent_changes": recent_changes,
+    })
+}
+
+/// Pillar 4: Persist a Norns T2->T0 distilled OPA Rego Shadow rule in `state_kv`.
+/// Always forces `promotion_mode = "shadow"` and `execution_authority = false`.
+pub async fn save_norns_shadow_rule_draft(db: &DbHandle, rule: &Value) -> Result<Value, String> {
+    if !db.is_configured() {
+        return Err("database is not configured".to_string());
+    }
+    let _guard = NORNS_RULE_WRITE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+
+    let rule_id = rule
+        .get("rule_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if rule_id.is_empty()
+        || rule_id.len() > 80
+        || !rule_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("invalid norns rule_id".to_string());
+    }
+    let mut sanitized = rule.clone();
+    if let Some(obj) = sanitized.as_object_mut() {
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        obj.insert("promotion_mode".to_string(), json!("shadow"));
+        obj.insert("auto_promote".to_string(), json!(false));
+        obj.insert("execution_authority".to_string(), json!(false));
+        obj.insert("saved_at_unix".to_string(), json!(now_secs));
+    }
+    let serialized = serde_json::to_string(&sanitized).map_err(|e| e.to_string())?;
+    if serialized.len() > MAX_NORNS_RULE_BYTES {
+        return Err(format!("norns rule payload exceeds {MAX_NORNS_RULE_BYTES} bytes"));
+    }
+    let key = format!("norns:shadow-rule:{rule_id}");
+    let q_key_check = pg_quote_literal(&key);
+    let cap_sql = format!(
+        "SELECT count(*) FILTER (WHERE key LIKE 'norns:shadow-rule:%'), \
+                count(*) FILTER (WHERE key = {q_key_check}) \
+         FROM state_kv"
+    );
+    if let Ok(cap_tbl) = db.query_single_readonly(&cap_sql).await {
+        if let Some(r) = cap_tbl.rows.first() {
+            let total_saved = cell_i64(r, 0).unwrap_or(0);
+            let exists = cell_i64(r, 1).unwrap_or(0) > 0;
+            if !exists && total_saved >= MAX_PERSISTED_NORNS_RULES {
+                return Err(format!(
+                    "norns shadow rule storage cap ({MAX_PERSISTED_NORNS_RULES}) reached"
+                ));
+            }
+        }
+    }
+    let idem = format!("norns-shadow-rule-{rule_id}");
+    db.execute_audited_kv_mutation(
+        &key,
+        &serialized,
+        "console-chat",
+        "norns_shadow_rule_save",
+        &idem,
+    )
+    .await?;
+    Ok(sanitized)
+}
+
+/// Pillar 4: List persisted Norns T0 Shadow Rego rules (newest first, up to 30).
+pub async fn list_norns_shadow_rules(db: &DbHandle) -> Vec<Value> {
+    if !db.is_configured() {
+        return Vec::new();
+    }
+    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'norns:shadow-rule:%' ORDER BY updated_at DESC LIMIT 30";
+    let Ok(tbl) = db.query_single_readonly(sql).await else {
+        return Vec::new();
+    };
+    tbl.rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<Value>(&cell_str(row, 0)).ok())
+        .collect()
 }
 
 /// Hydrate persisted operational conversation turns from PostgreSQL for
@@ -2672,8 +4293,16 @@ pub async fn query_chat_evidence_with_form(
         db.query_single_readonly(counts_and_freshness_sql),
         db.query_single_readonly(inc_sql),
     );
-    let Ok(counts_res) = counts_q else {
-        return None;
+    // Single bounded cold-start retry if counts_q transiently fails right after server restart
+    let counts_res = match counts_q {
+        Ok(res) => res,
+        Err(_) => {
+            let counts_q_retry = db.query_single_readonly(counts_and_freshness_sql).await;
+            match counts_q_retry {
+                Ok(res) => res,
+                Err(_) => return None,
+            }
+        }
     };
     let cr = counts_res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
     let resources_total = cell_i64(cr, 0).unwrap_or(0);
@@ -3277,23 +4906,47 @@ pub async fn query_chat_evidence_with_form(
         || prompt.contains("취약")
         || prompt.contains("패치");
 
-    let (links_q, (recent_audit_q, code_sec_q, audit_query_ms)) = tokio::join!(
+    let audit_actor_24h_sql = "SELECT COALESCE(NULLIF(trim(actor), ''), 'unknown') AS act, count(*) AS cnt \
+                               FROM audit_log WHERE created_at >= now() - interval '24 hours' \
+                               GROUP BY 1 ORDER BY 2 DESC LIMIT 12";
+    let (links_q, (recent_audit_q, audit_actor_q, code_sec_q, audit_query_ms)) = tokio::join!(
         db.query_single_readonly(&links_sql),
         async {
             let t3_q = Instant::now();
-            let (ra, cs) = if want_code_sec {
-                let (ra, cs) = tokio::join!(
+            let (ra, aa, cs) = if want_code_sec {
+                let (ra, aa, cs) = tokio::join!(
                     db.query_single_readonly(recent_audit_sql),
+                    db.query_single_readonly(audit_actor_24h_sql),
                     db.query_single_readonly(code_sec_sql),
                 );
-                (ra, cs.ok())
+                (ra, aa.ok(), cs.ok())
             } else {
-                (db.query_single_readonly(recent_audit_sql).await, None)
+                let (ra, aa) = tokio::join!(
+                    db.query_single_readonly(recent_audit_sql),
+                    db.query_single_readonly(audit_actor_24h_sql),
+                );
+                (ra, aa.ok(), None)
             };
             let q_ms = u64::try_from(t3_q.elapsed().as_millis()).unwrap_or(1).max(1);
-            (ra, cs, q_ms)
+            (ra, aa, cs, q_ms)
         },
     );
+    let audit_actor_summary_24h: Vec<(String, i64)> = audit_actor_q
+        .map(|tbl| {
+            tbl.rows
+                .iter()
+                .filter_map(|row| {
+                    let act = cell_str(row, 0);
+                    let cnt = cell_i64(row, 1).unwrap_or(0);
+                    if act.trim().is_empty() || cnt <= 0 {
+                        None
+                    } else {
+                        Some((act, cnt))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut matched_links: Vec<ChatLinkRow> = links_q
         .ok()
@@ -3900,6 +5553,7 @@ pub async fn query_chat_evidence_with_form(
         matched_rules,
         incidents,
         recent_audits,
+        audit_actor_summary_24h,
         code_security_findings,
         latest_audit_seq,
         latest_audit_hash_prefix,

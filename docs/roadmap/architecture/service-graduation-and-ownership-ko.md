@@ -1,7 +1,7 @@
 ---
 translation_of: service-graduation-and-ownership.md
-translation_source_sha: e5a789bd8b9e549aca70533579c6f3efbdb88131
-translation_revised: 2026-10-04
+translation_source_sha: e8073de6c59d347a926d4ac1be1ef3a2e122993c
+translation_revised: 2026-11-30
 ---
 # 서비스 승격과 데이터 소유권
 
@@ -56,9 +56,9 @@ CI `34928980843`이 통과한 보호된 main `91ff893cb` 병합 후의 카탈로
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
-| 2026-09-15 | implemented | 금지된 Operator 또는 격리 실행기 가져오기 경계는 유지하면서 알림 런타임 구성·중계 모듈 10개를 정확한 Core wheel 목록에 등록했습니다. | `current change`; [Core 패키징 테스트](../../../tests/integration/services/test_core_service_package.py). | wheel은 소스 패키징이며 런타임 승격이나 배포 근거가 아닙니다. |
-| 2026-09-15 | implemented | Operator 소유의 알림 PostgreSQL 통합 테스트를 추가하고 실제 드라이버에 맞게 발신함 네임스페이스를 매개변수화했습니다. | `current change`; [PostgreSQL 알림 검사](../../../services/operator-service/tests/test_alert_quality_postgres.py) 4개를 일회용 로컬 데이터베이스의 `fdai_operator` 역할로 실행하여 건너뛴 검사 없이 통과했습니다. | 최소 상태 저장 연산을 검증했으며 전체 서비스 마이그레이션이나 배포 신원은 검증하지 않았습니다. |
-| 2026-09-15 | implemented | 서명된 알림 결과의 선확정과 재생 테스트를 Operator 통합 테스트 그룹에 등록했습니다. 최종 수신함과 범위별 조회 결과의 작성자는 Operator 하나로 유지합니다. | `current change`; [브리지 테스트](../../../services/operator-service/tests/test_alert_quality_bridge.py) 3개 통과. | 데이터베이스 동시성과 운영 증적은 알림 조정 원장의 남은 작업이며 서비스나 권한은 변경하지 않았습니다. |
+| 2026-09-15 | implemented | 금지된 Operator 또는 격리 실행기 가져오기 경계는 유지하면서 알림 런타임 구성·중계 모듈 10개를 정확한 Core wheel 목록에 등록했습니다. | `current change`; [Core 패키징 테스트](../../../_archive/python/tests/integration/services/test_core_service_package.py). | wheel은 소스 패키징이며 런타임 승격이나 배포 근거가 아닙니다. |
+| 2026-09-15 | implemented | Operator 소유의 알림 PostgreSQL 통합 테스트를 추가하고 실제 드라이버에 맞게 발신함 네임스페이스를 매개변수화했습니다. | `current change`; [PostgreSQL 알림 검사](../../../_archive/python/services/operator-service/tests/test_alert_quality_postgres.py) 4개를 일회용 로컬 데이터베이스의 `fdai_operator` 역할로 실행하여 건너뛴 검사 없이 통과했습니다. | 최소 상태 저장 연산을 검증했으며 전체 서비스 마이그레이션이나 배포 신원은 검증하지 않았습니다. |
+| 2026-09-15 | implemented | 서명된 알림 결과의 선확정과 재생 테스트를 Operator 통합 테스트 그룹에 등록했습니다. 최종 수신함과 범위별 조회 결과의 작성자는 Operator 하나로 유지합니다. | `current change`; [브리지 테스트](../../../_archive/python/services/operator-service/tests/test_alert_quality_bridge.py) 3개 통과. | 데이터베이스 동시성과 운영 증적은 알림 조정 원장의 남은 작업이며 서비스나 권한은 변경하지 않았습니다. |
 | 2026-09-14 | implemented | 검토된 신원 안내를 최신 보호 출처 리비전에 rebase한 뒤 System Knowledge 카탈로그를 다시 생성했습니다. | `current change`, 생성된 카탈로그, 번역 동등성 및 파생 출처 게이트. | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
 | 2026-09-14 | implemented | 검토된 사람 신원 안내가 변경되어 파생된 System Knowledge 카탈로그를 새로 고쳤습니다. | `current change`, 생성된 카탈로그와 파생 출처 게이트. | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
 | 2026-09-13 | implemented | 자율성 측정 변환 결과 테스트를 Operator 단위 테스트 모음에 등록하고, 보존된 가용성 상태 회귀 검사를 검토된 공급자 기능 분류와 일치시켰습니다. | `current change`, `tests/integration/service-suites.json`, 집중 서비스 모음 및 기록 상태 검사 통과 | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
@@ -178,10 +178,10 @@ Logical 기록 또는 수명 주기 전이 하나에는 쓰기 담당 하나만 
 | Operator API 읽기 변환 결과 | 영속 쓰기 없음. Pure 변환 결과 코드는 request-local 값만 소유 | 이름이 지정된 권위 있는 저장소를 사용하는 인증된 경로 | 해당 없음 |
 | `operator_incident_projection` | 각 Saga/Executor 감사 insert에서 파생 transition을 만드는 Core 소유 database trigger. Runtime 역할에는 직접 쓰기 권한이 없음 | 인증된 Operator 인시던트 roster 및 attention projection | Core service migration, Operator service 읽기 grant |
 | Operator API SSE 스트리밍 | 영속 쓰기 없음. Connection-local 커서/backpressure 상태만 소유 | Authorized 단계/활동 스트림과 영속 재생 변환 결과 | 해당 없음 |
-| `conversation_record`, `conversation_turn`, `conversation_policy` ([이행 0019](../../../alembic/versions/20260716_0019_user_context_automation.py)) | Owning principal의 user-context/대화 애플리케이션 서비스 | Operator API 대화/이력 변환 결과 | Alembic 이행 작업 |
+| `conversation_record`, `conversation_turn`, `conversation_policy` ([이행 0019](../../../migrations/alembic/)) | Owning principal의 user-context/대화 애플리케이션 서비스 | Operator API 대화/이력 변환 결과 | Alembic 이행 작업 |
 | `conversation_image` | principal 범위로 한정된 Operator API 이미지 저장소 | 인증된 owning-principal 이력 경로 | Alembic 이행 작업 |
 | `conversation_outbound_delivery*`, `conversation_adapter_breaker`, `conversation_channel_message_claim` | Operator 영속 conversation-delivery 조정기 | Operator API 전달 상태와 claimed 작업의 Operator edge adapter | Operator service migration branch |
-| `background_task_attempt`, `background_task_progress`, `background_task_completion`, `background_task_projection_outbox` ([이행 0040/0051/0088](../../../alembic/versions/20260720_0040_background_task.py)) | Background-task 조정기/저장소 | Owner-scoped Operator API 변환 결과와 완료 전달 | Alembic 이행 작업 |
+| `background_task_attempt`, `background_task_progress`, `background_task_completion`, `background_task_projection_outbox` ([이행 0040/0051/0088](../../../migrations/alembic/)) | Background-task 조정기/저장소 | Owner-scoped Operator API 변환 결과와 완료 전달 | Alembic 이행 작업 |
 | `read_investigation_run`, `read_investigation_run_progress`, `read_investigation_run_completion` | Core 대화형 읽기 조사 조정기/저장소 | 소유자 범위 Operator API 재생 및 완료 전달 | Core 서비스 migration, Operator 서비스 읽기 권한 |
 | `scheduled_task`, `schedule_dispatch_run`, `scheduled_conversation_anchor` | 정의와 CAS-claimed 전달 실행의 스케줄러 서비스/저장소 | Operator API 스케줄러/실행 변환 결과와 이어가기 전달 | Alembic 이행 작업 |
 | `inventory_snapshot*`, `inventory_active` | Full-snapshot 승격의 인벤토리 synchronization 작업 | Core 인벤토리 프로바이더와 authorized Operator API 인벤토리 변환 결과 | Alembic 이행 작업 |
@@ -215,17 +215,17 @@ Direct 및 streamed 읽기 실행은 기존 Core distribution 안에 유지됩�
 
 | 계약 | 스키마 소유자 | 생산자 | 소비자 | 파티션 키 | 호환성 | 재시도, DLQ, 멱등성, 보존 |
 |----------|--------------|----------|----------|---------------|---------------|------------------------------------|
-| 문서 Saga 감사 이벤트 `1.0.0` | [문서 감사 스키마](../../../services/core-control-plane/src/fdai/shared/contracts/document-worker-audit/schema.json) | Saga | 인제스트 audit-gated 워커 | `upload_id` | 가산 필드, old/new producer-consumer 테스트 | At-least-once, 잘못된 기록은 형제 DLQ, [단계 점유](../../../alembic/versions/20260806_0075_document_worker_claims.py)이 멱등성 fence, 이벤트 1일/DLQ 7일 |
-| 문서 Muninn 인덱스 명령 `1.0.0` | [문서 인덱스 스키마](../../../services/core-control-plane/src/fdai/shared/contracts/document-worker-index/schema.json) | Muninn | 인제스트 인덱스 워커 | `upload_id` | 가산 필드, 지원하지 않는 버전은 실패 시 차단 | At-least-once, 잘못된 기록은 형제 DLQ, completed 인덱스 점유는 최종 dedupe, 이벤트 1일/DLQ 7일 |
+| 문서 Saga 감사 이벤트 `1.0.0` | [문서 감사 스키마](../../../crates/contracts/fdai-contracts/src/) | Saga | 인제스트 audit-gated 워커 | `upload_id` | 가산 필드, old/new producer-consumer 테스트 | At-least-once, 잘못된 기록은 형제 DLQ, [단계 점유](../../../migrations/alembic/)이 멱등성 fence, 이벤트 1일/DLQ 7일 |
+| 문서 Muninn 인덱스 명령 `1.0.0` | [문서 인덱스 스키마](../../../crates/contracts/fdai-contracts/src/) | Muninn | 인제스트 인덱스 워커 | `upload_id` | 가산 필드, 지원하지 않는 버전은 실패 시 차단 | At-least-once, 잘못된 기록은 형제 DLQ, completed 인덱스 점유는 최종 dedupe, 이벤트 1일/DLQ 7일 |
 | 문서 deletion 요청 `1.0.0` | `fdai-service-contracts` packaged JSON 스키마 | 문서 인제스트 API | 문서 처리 워커 | `document_id` | 가산 필드, 지원하지 않는 버전은 실패 시 차단 | Transactional API 발신함, exact 업로드/버전 개정 번호 fence, 워커 stage-claim dedupe, 잘못된 기록은 형제 DLQ |
-| 문서 수명 주기 활동 | [문서 서비스 계약](../../../packages/service-contracts/src/fdai_service_contracts/document.py) | Owned 전이의 인제스트 API 또는 워커 | 감사/진행 상황 소비자와 Huginn 유입 브리지 | `document_id` | 내용이 없는 가산 이벤트 묶음 | 고정된 액션/버전 멱등성, 조정이 저장된 사실 재발행, 이벤트 1일/DLQ 7일 |
+| 문서 수명 주기 활동 | [문서 서비스 계약](../../../crates/contracts/fdai-contracts/src/migrated/document.rs) | Owned 전이의 인제스트 API 또는 워커 | 감사/진행 상황 소비자와 Huginn 유입 브리지 | `document_id` | 내용이 없는 가산 이벤트 묶음 | 고정된 액션/버전 멱등성, 조정이 저장된 사실 재발행, 이벤트 1일/DLQ 7일 |
 | 배정 요청과 수신 결과 `1.0.0` | `fdai-service-contracts`의 형식화된 배정 기록 | Operator의 불변 제안 발신함, Core 수신 결과와 Saga가 봉인한 사례 관찰 | Huginn/Forseti/Var/Saga/Muninn, 검토용 문서 전달, 정본 효과를 읽는 Operator | 불변 Operator 사례 ID | 첫 버전만 지원하며 알 수 없는 버전은 차단 | 임대 점유로 제한한 최소 한 번 전달, 원본 유효 시간 5분, 사례 CAS에 전체 명령 증적 보존, 내용을 제거한 오류 격리, 일반/DLQ 보존 1일/7일, 보존된 감사 증적은 현재 승인이 아님 |
-| Operator 명령/제안 이벤트 | [Event](../../../services/core-control-plane/src/fdai/shared/contracts/event/schema.json)와 [액션](../../../services/core-control-plane/src/fdai/shared/contracts/action/schema.json) 계약 | Operator API 명령 신원 | Huginn/Forseti 타입이 지정된 파이프라인 | 정규화된 `resource_id` | 레지스트리 semver와 가산 호환성 | At-least-once, 카탈로그 멱등성 키, normal 이벤트/DLQ 보존 1일/7일 |
+| Operator 명령/제안 이벤트 | [Event](../../../crates/contracts/fdai-contracts/src/)와 [액션](../../../crates/contracts/fdai-contracts/src/) 계약 | Operator API 명령 신원 | Huginn/Forseti 타입이 지정된 파이프라인 | 정규화된 `resource_id` | 레지스트리 semver와 가산 호환성 | At-least-once, 카탈로그 멱등성 키, normal 이벤트/DLQ 보존 1일/7일 |
 | Operator 의미 턴 `1.2.0` | `fdai-service-contracts` 의미 요청 및 변환 결과 codec | Operator API 영속 발신함 / Core 의미 런타임 | Core 의미 소비자 / Operator 변환 결과 소비자 | `request_id` | N은 `1.0.0`, `1.1.0`, `1.2.0`을 수락하며 `1.2.0` 페이로드를 downgrade하지 않음 | At-least-once, 멱등적 생산자, 변환 결과 영속성 이후 수동 커밋, malformed JSON은 형제 DLQ, 영속 요청/변환 결과 dedupe |
 | 읽기 조사 요청 `1.0.0` | `fdai-service-contracts` 요청 코덱 | Operator API 영속 제안 발신함 | Core 읽기 조사 소비자와 Core 소유 background-task 조정기 | 소유자와 생성 멱등성 키에서 파생한 정본 `task_id` | 정확한 `1.0.0`, 지원하지 않는 버전은 실패 시 차단, 가산 후속 버전은 N/N-1 코덱 검사 필요 | At-least-once, 한 작업의 시작 및 취소가 같은 partition을 사용, Operator CAS 점유는 브로커 수락 뒤에만 닫힘, malformed 기록은 형제 DLQ로 이동, Core는 partition identity를 다시 검증하고 소유자와 멱등성 키로 중복 제거하며 영속 작업 또는 최종 실행 원장을 저장한 뒤에만 전송을 커밋, 일반/DLQ 보존 1일/7일 |
 | 읽기 조사 완료 `1.0.0` | `fdai-service-contracts` 완료 codec | Core 소유 background-task 완료 발신함 | Operator 완료 consumer, inbox, conversation writer 및 영속 outbound delivery | 정본 `task_id` | 정확한 `1.0.0`, 가산 후속 버전은 N/N-1 decoder를 유지하며 새 payload를 downgrade하지 않음 | At-least-once, Core는 broker 수락 뒤에만 완료를 닫음, malformed 기록은 sibling DLQ로 이동, 일치하지 않는 기록은 범위가 제한된 retry 뒤 quarantine, 하나의 Operator transaction이 inbox, turn 및 outbound enqueue를 dedupe, 일반/DLQ 보존 1일/7일 및 영속 purge는 계약 기한을 따름, rollback은 양쪽 발신함과 수락된 모든 Operator 기록을 보존 |
-| 에이전트 introspection 요청/회신 | [Agent-introspection 전송 계층](../../../services/core-control-plane/src/fdai/delivery/agent_introspection_bus.py) | Bragi/Operator API 브리지 | Addressed 에이전트와 범위가 제한된 회신 소비자 | 상관관계 id | 프로세스 분리 전 versioned 요청/회신 묶음 | 범위가 제한된 시간 초과/재시도, 권한 없음, content-redacted 실패, 브로커 보존 1일 |
-| 실행기 명령 `1.0.0` 및 증적 `1.0.0` / `1.1.0` | [실행기 전송 계층](../../../services/core-control-plane/src/fdai/shared/contracts/models/executor_transport.py) | Core Thor 실행 포트 | Isolated 실행기와 Core 증적 클라이언트 | exact 대상 리소스 참조 | `1.0.0` 증적은 효과가 없고 가산 `1.1.0`은 전달을 보고하지만 독립적인 검증을 주장할 수 없음 | At-least-once, poison DLQ, 고정된 Core 소비자 그룹, 프로바이더와 실행기 멱등성, normal/DLQ 보존 1일/7일 |
+| 에이전트 introspection 요청/회신 | [Agent-introspection 전송 계층](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/agent_introspection_bus.rs) | Bragi/Operator API 브리지 | Addressed 에이전트와 범위가 제한된 회신 소비자 | 상관관계 id | 프로세스 분리 전 versioned 요청/회신 묶음 | 범위가 제한된 시간 초과/재시도, 권한 없음, content-redacted 실패, 브로커 보존 1일 |
+| 실행기 명령 `1.0.0` 및 증적 `1.0.0` / `1.1.0` | [실행기 전송 계층](../../../crates/contracts/fdai-contracts/src/) | Core Thor 실행 포트 | Isolated 실행기와 Core 증적 클라이언트 | exact 대상 리소스 참조 | `1.0.0` 증적은 효과가 없고 가산 `1.1.0`은 전달을 보고하지만 독립적인 검증을 주장할 수 없음 | At-least-once, poison DLQ, 고정된 Core 소비자 그룹, 프로바이더와 실행기 멱등성, normal/DLQ 보존 1일/7일 |
 
 계약 보존은 감사 보존이 아닙니다. Event Hubs는 현재 normal 개체를 1일, 형제
 DLQ를 [Event Hubs 모듈](../../../infra/modules/event-bus/event-hubs-kafka/main.tf)에서 7일 보존합니다. 영속 상태와 감사는 각각의 통제된 보존 정책을 따릅니다.

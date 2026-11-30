@@ -14,7 +14,7 @@ The ontology has four distinct layers:
 
 | Layer | Responsibility | Location or artifact |
 |-------|----------------|----------------------|
-| Metamodel and schema | Defines which declaration shapes, property types, cardinalities, lifecycle fields, and provenance fields are valid. | [`services/core-control-plane/src/fdai/shared/contracts/ontology/`](../../services/core-control-plane/src/fdai/shared/contracts/ontology/) and [`models/ontology.py`](../../services/core-control-plane/src/fdai/shared/contracts/models/ontology.py) |
+| Metamodel and schema | Defines which declaration shapes, property types, cardinalities, lifecycle fields, and provenance fields are valid. | [`services/core-control-plane/src/fdai/shared/contracts/ontology/`](../../crates/contracts/fdai-contracts/src/) and [`models/ontology.py`](../../crates/contracts/fdai-contracts/src/) |
 | Canonical vocabulary | Declares which standard concepts FDAI recognizes and what their relationships mean. | This directory |
 | Ontology release | Validates and content-addresses one exact set of declarations for compatibility and replay. | `OntologyRelease` produced by the catalog and ontology-platform loaders |
 | Runtime instances | Records actual resources, observations, changes, findings, and links from a deployment. | Deployment-owned ontology projections and instance stores |

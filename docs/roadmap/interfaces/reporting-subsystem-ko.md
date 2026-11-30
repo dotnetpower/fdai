@@ -1,8 +1,8 @@
 ---
 title: 리포팅 서브시스템
 translation_of: reporting-subsystem.md
-translation_source_sha: 23682f217746eeedc2642438ee0ec66cbe799454
-translation_revised: 2026-11-01
+translation_source_sha: 620fd8e01ac52c6918e5ac95fd2314202b997fcd
+translation_revised: 2026-11-30
 ---
 # 리포팅 서브시스템
 
@@ -88,10 +88,10 @@ Outcome Assurance 읽기 패널도 리포팅 서브시스템 밖에 있습니다
 
 코드 지도 ([project-structure.md](../architecture/project-structure.md) 참조):
 
-- `services/core-control-plane/src/fdai/core/reporting/` - 엔진 전체 (framework-neutral).
-- `services/core-control-plane/src/fdai/core/reporting/composition.py` - 포크 조립
+- `crates/core/fdai-domain-core/src/reporting/` - 엔진 전체 (framework-neutral).
+- `crates/core/fdai-domain-core/src/reporting/composition.py` - 포크 조립
   루트용 `default_reporting_engine` factory.
-- `services/operator-service/src/fdai_operator_service/` - 여덟 개의 `GET` 라우트.
+- `services_rs/operator-service/src/` - 여덟 개의 `GET` 라우트.
 - `rule-catalog/reports/` - YAML 카탈로그 + JSON 스키마.
 
 ### Console SPA 구현 상태
@@ -280,7 +280,7 @@ Office 인코더를 등록합니다. Core 기본 형식은 바뀌지 않습니�
 줄이지 않고 명시적인 오류를 반환합니다. 독립 Operator 대상은 지원하는 HTTP 형식을 별도로 등록합니다.
 
 검토된 대상 어댑터는 다른 서비스 구현을 가져오지 않고 `core/` 밖의
-`services/operator-service/src/fdai_operator_service/reporting/pdf_format.py`에 위치합니다.
+`services_rs/operator-service/src/reporting/pdf_format.py`에 위치합니다.
 Operator 경로는 JSON presentation과 같은 materialized report 묶음을 읽고, 어댑터는 기록된 값만
 배치합니다. 모든 값을 escape하고 정본 source-envelope 다이제스트를 연결하며 사용 불가 및 오류
 섹션을 보존하고 새로운 RCA 또는 권장 사항 분석을 수행하지 않습니다. 조립은 `pdf-report` package
@@ -399,7 +399,7 @@ widgets:
         projection: count_by_mode
 ```
 
-로더 ([`core.reporting.catalog.load_report_catalog`](../../../services/core-control-plane/src/fdai/core/reporting/catalog.py)):
+로더 ([`core.reporting.catalog.load_report_catalog`](../../../crates/core/fdai-domain-core/src/migrated/reporting/catalog.rs)):
 
 - 모든 파일을 JSON 스키마에 대해 validate
   (모든 레벨에서 `additionalProperties: false` - 오타는 첫 렌더가
@@ -422,7 +422,7 @@ widgets:
 ## Operator API 라우트
 
 여덟 개의 GET을 설정 가능한 접두사(기본 `/reports`) 아래에서
-[`build_reporting_routes`](../../../services/operator-service/src/fdai_operator_service/)가
+[`build_reporting_routes`](../../../services_rs/operator-service/src/)가
 마운트:
 
 | 경로 | 용도 |
@@ -549,13 +549,13 @@ validate합니다.
   ([`scripts/quality/architecture/check-core-imports.sh`](../../../scripts/quality/architecture/check-core-imports.sh)가 강제).
 - **ASCII-only markdown / 감사 표면**. Markdown encoder는 smart
   quotes / em-dash / NBSP를 방출하지 않으며;
-  [`scripts/quality/repository/check-punctuation.sh`](../../../scripts/quality/repository/check-punctuation.sh)가 강제.
+  [`scripts/quality/repository/check-punctuation.sh`](../../../_archive/python/scripts/quality/repository/check-punctuation.sh)가 강제.
 
 ### 강화 (batch-5 비평 기반 통과)
 
 shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 비평해 10개의 안전장치를 추가했습니다. 각 항목은
-[`services/core-control-plane/tests/core/reporting/`](../../../services/core-control-plane/tests/core/reporting/)의
+[`services/core-control-plane/tests/core/reporting/`](../../../_archive/python/services/core-control-plane/tests/core/reporting)의
 전용 테스트로 커버됩니다:
 
 1. **CSV formula 주입** - `=` / `+` / `-` / `@` / 탭 / CR로
@@ -589,7 +589,7 @@ shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 두 번째 비평은 확장된 위젯 빌더 카탈로그를 겨냥했다: 빌더는 신뢰할 수
 없는 데이터소스 값을 변환하므로, 악의적/버그성 값이 직렬화를 깨거나 차트
 순서를 뒤엎어서는 안 된다. 각 항목은
-[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../services/core-control-plane/tests/core/reporting/test_widgets_hardening.py)
+[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py)
 가 커버한다:
 
 1. **JSON 비유한 안전성** - `JsonFormatEncoder`가 `NaN` / `+-Inf`를

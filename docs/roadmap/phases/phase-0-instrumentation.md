@@ -3,6 +3,8 @@ title: Phase 0 - Instrumentation and Unblocking
 ---
 # Phase 0 - Instrumentation and Unblocking
 
+> **Pure-Rust workspace cutover:** Per [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover.md), Phase 0 instrumentation, SQL migrations (`migrations/`), and workspace checks (`cargo test --workspace`, `fdai-xtask`) now run on the Pure-Rust Cargo workspace.
+
 **Goal**: establish measurement and remove the blockers that would stop any autonomy from
 shipping. No autonomy is built in P0 - this phase makes autonomy *measurable* and
 *policy-compliant*. P0 **establishes** the reference baseline against which later phases prove
@@ -32,7 +34,7 @@ Each deliverable is a committed, versioned artifact with an acceptance check. De
 | 3 | **Baseline report** - the pinned reference agent measured on the frozen scenario set, recorded as a committed artifact with methodology and raw counts. | Reproducible: re-running the pinned agent on the same scenario-set version yields figures within the reported confidence interval. |
 | 4 | **Identity mapping** - provisioned external IdP ↔ Entra ↔ Managed Identity path ([security-and-identity.md#authorization-model](../architecture/security-and-identity.md#authorization-model)). | End-to-end path passes an automated least-privilege probe; deny-by-default verified; access recertification scheduled. |
 | 5 | **Policy-exemption workflow** - a requestable, time-boxed, audited, owner-approved exemption path for compliant autonomous deploys. | Workflow is documented with an owner and SLA; a dry-run request is granted and expires under audit, bypassing no control. |
-| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `services/core-control-plane/src/fdai/shared/providers/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure.md § Injectable Seams](../architecture/project-structure.md#injectable-seams). | `pytest` runs green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
+| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `crates/ports/fdai-ports/src/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure.md § Injectable Seams](../architecture/project-structure.md#injectable-seams). | `pytest` runs green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
 
 ### KPI dependency decision
 
@@ -114,10 +116,10 @@ distinct N and N-1 producer schema in `compatibility-manifest.json` into these r
 
 | Language | Consumers | Generated artifact |
 |----------|-----------|--------------------|
-| Python | Core control plane, Operator service, Document Ingestion API, Document Processing Worker, and Isolated Executor | `packages/service-contracts/src/fdai_service_contracts/generated/contracts.py` |
+| Python | Core control plane, Operator service, Document Ingestion API, Document Processing Worker, and Isolated Executor | `crates/contracts/fdai-contracts/src/generated/contracts.py` |
 | TypeScript | FDAI Console | `console/src/generated/service-contracts.ts` |
 
-`packages/service-contracts/contract-generation.json` pins the generator version, source checksum,
+`crates/contracts/fdai-contracts/contract-generation.json` pins the generator version, source checksum,
 schema selection, outputs, and consumers. CI runs the offline `--check` command and fails if a clean
 regeneration differs, so generated files are never hand-edited. The existing N/N-1 manifest gate
 continues to reject a same-major breaking schema change and requires every producer-consumer pair
@@ -129,21 +131,21 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 |------|-------|------|-------------|------------|------|
 | **W1.1** | Multi-service workspace skeleton | - | Five service-owned Python distributions, the shared service-contract SDK, root workspace lockfile, `infra/`, `policies/`, and `.github/` from [Multi-Service Repository Layout](../architecture/multi-service-repository-layout.md) | Service and module dependency direction enforced by CI | S |
 | **W1.2** | Ontology + event contracts | W1.1 | Canonical Draft 2020-12 schemas; generated Python types for all five services; generated TypeScript types for Console | CI rejects generated drift and same-major breaking N/N-1 changes; a new major requires explicit compatibility and migration evidence | M |
-| **W1.3** | Config schema + fail-fast loader | W1.1 | `services/core-control-plane/src/fdai/shared/config/schema.json` + Python loader; env + file provider | Invalid or missing required field aborts startup with a structured error | S |
-| **W1.4** | OpenTelemetry wiring | W1.1 | `services/core-control-plane/src/fdai/shared/telemetry/` traces, metrics, logs; JSON-structured logs with `correlation_id`; collector config in `infra/` | A synthetic event traces end-to-end (ingest → tier → gate → audit) with one correlation id | M |
+| **W1.3** | Config schema + fail-fast loader | W1.1 | `services_rs/core-control-plane/src/shared/config/schema.json` + Python loader; env + file provider | Invalid or missing required field aborts startup with a structured error | S |
+| **W1.4** | OpenTelemetry wiring | W1.1 | `services_rs/core-control-plane/src/shared/telemetry/` traces, metrics, logs; JSON-structured logs with `correlation_id`; collector config in `infra/` | A synthetic event traces end-to-end (ingest → tier → gate → audit) with one correlation id | M |
 | **W1.5** | PostgreSQL DDL - instance + audit | W1.2 | Migration for `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log` (hash-chained) | `flyway`/`alembic` migration runs clean on empty DB; DDL matches [llm-strategy.md § Ontology Storage Layout](../architecture/llm-strategy.md#ontology-storage-layout) | M |
 | **W1.6** | PostgreSQL DDL - layered cache | W1.5 | Migration for `learned_action`, `ontology_embedding` (pgvector), and explicit `t2_cache` partitions with TTL, catalog state, registry, and rotation receipts | pgvector and HNSW remain enabled; promotion, expiry, rollback, duplicate, failure, concurrency, and bounded indexed hit/miss checks pass against local PostgreSQL | S |
 | **W1.7** | CI baseline pipeline | W1.1 | `.github/workflows/`: format, lint, ASCII identifier/path and punctuation checks, translation/catalog parity, secret scan, coverage gate, dependency audit | A failing check blocks merge; English and Korean natural-language text are both allowed | M |
-| **W1.8** | Golden-fixture metrics test | W1.4, W1.5 | `services/core-control-plane/tests/telemetry/` - a recorded synthetic-event trace + fixture asserting every dashboard metric reproduces from telemetry | Test runs green in CI; removing a trace attribute fails a specific metric assertion | M |
+| **W1.8** | Golden-fixture metrics test | W1.4, W1.5 | `services_rs/core-control-plane/tests/telemetry/` - a recorded synthetic-event trace + fixture asserting every dashboard metric reproduces from telemetry | Test runs green in CI; removing a trace attribute fails a specific metric assertion | M |
 | **W1.9** | KPI dashboard | W1.4, W1.5, W1.8 | Panels for success 1-4, guard metrics, leading indicators - each with its telemetry-source annotation | No panel is manually populated; a source rename fails the panel's build check | M |
 
 ### WI2 - Scenario Set (freeze)
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W2.1** | Scenario schema | W1.2 | `services/core-control-plane/tests/scenarios/schema.json` - event input, expected verdict, domain, tags | Schema validates in CI; unknown domain / verdict values are rejected | S |
-| **W2.2** | Author balanced scenarios | W2.1 | `services/core-control-plane/tests/scenarios/v2026.07/` - Change / DR / FinOps balanced synthetic events (target ≥ N per domain, `N` decided at authoring time) | Balance check in CI: no domain deviates > 10% from the mean count | M |
-| **W2.3** | Freeze + version | W2.2 | Directory `services/core-control-plane/tests/scenarios/v2026.07/` is **immutable** via branch protection; a new set is a new version directory | CI rejects any modification to an existing versioned directory | S |
+| **W2.1** | Scenario schema | W1.2 | `services_rs/core-control-plane/tests/scenarios/schema.json` - event input, expected verdict, domain, tags | Schema validates in CI; unknown domain / verdict values are rejected | S |
+| **W2.2** | Author balanced scenarios | W2.1 | `services_rs/core-control-plane/tests/scenarios/v2026.07/` - Change / DR / FinOps balanced synthetic events (target ≥ N per domain, `N` decided at authoring time) | Balance check in CI: no domain deviates > 10% from the mean count | M |
+| **W2.3** | Freeze + version | W2.2 | Directory `services_rs/core-control-plane/tests/scenarios/v2026.07/` is **immutable** via branch protection; a new set is a new version directory | CI rejects any modification to an existing versioned directory | S |
 | **W2.4** | Scenario coverage tests | W2.2 | Property tests: no customer values, ASCII identifiers/paths, every scenario has both success and guard expectations | A customer GUID or non-ASCII identifier/path fails; natural-language values may be English or Korean | S |
 
 ### WI3 - Baseline Measurement (blocked by WI2 freeze)
@@ -151,7 +153,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
 | **W3.1** | Pinned reference agent | W1.2, W2.3 | `tools/reference_agent/` - deterministic no-tiering wrapper with a pinned implementation version | Two runs on the same scenario version produce identical outputs (deterministic) | M |
-| **W3.2** | Baseline runner CLI | W3.1, W1.5 | `python -m tools.baseline_run --scenarios services/core-control-plane/tests/scenarios/v2026.07` - records success metrics + guard metrics + sample size + confidence interval | CLI exit code non-zero on any missing metric | S |
+| **W3.2** | Baseline runner CLI | W3.1, W1.5 | `python -m tools.baseline_run --scenarios services_rs/core-control-plane/tests/scenarios/v2026.07` - records success metrics + guard metrics + sample size + confidence interval | CLI exit code non-zero on any missing metric | S |
 | **W3.3** | Baseline report artifact | W3.2 | `docs/baselines/v2026.07.md` - methodology, raw counts, environment, CI, sample size | Report is committed and links back to the scenario-set version | S |
 | **W3.4** | Reproducibility CI | W3.3 | CI job re-runs the pinned agent on `v2026.07` and asserts figures within reported CI | Job fails if the re-run drifts outside the CI band | M |
 
@@ -172,7 +174,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W5.1** | Exemption artifact schema | W1.2 | `services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json`; PR template in `.github/PULL_REQUEST_TEMPLATE/exemption.md` | Missing `justification` / `expires_at` fails CI | S |
+| **W5.1** | Exemption artifact schema | W1.2 | `services_rs/core-control-plane/src/rule_catalog/schema/exemption.schema.json`; PR template in `.github/PULL_REQUEST_TEMPLATE/exemption.md` | Missing `justification` / `expires_at` fails CI | S |
 | **W5.2** | Requester ≠ approver CI check | W5.1, W4.5 | CI parses PR trailer Entra OID against reviewer OID; blocks self-approval | Author-approves-own-PR test case blocks the merge | S |
 | **W5.3** | Auto-expiry Container Apps Job | W5.1, W4.1 | Daily cron job that emits an audit `expired` entry when `expires_at` passes and re-applies the underlying assignment | Dry-run: create → wait → expire → audit entry present; assignment re-applied | M |
 | **W5.4** | Ahead-of-expiry alert | W5.3 | 14-day lookahead digest ([channels-and-notifications.md § routing](../interfaces/channels-and-notifications.md#6-routing-policy-config-driven)) `exemption_expiry_lookahead_weekly` wired | Monday morning post lists each expiring exemption with `@mention` to the requester | S |
@@ -204,8 +206,8 @@ Redpanda host `127.0.0.1:19092`, and Redpanda Compose-network `redpanda:29092`.
 
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
-| **W6.1** | Storage / bus / secret / identity provider interfaces | W1.2 | Protocol classes in `services/core-control-plane/src/fdai/shared/providers/` for `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` - each mapping to one of the four CSP-neutral contracts | `mypy --strict` passes; every core module that touches infra imports **only** these protocols (import-lint rule W1.7 enforces the ban on cloud SDKs in `core/`) | S |
-| **W6.2** | In-memory fake adapters + shared contract-test suite | W6.1 | Lifecycle fixtures register fake, PostgreSQL, and Redpanda against the same assertions in `services/core-control-plane/tests/providers/test_contracts.py` | Default pytest stays Docker-free; the real-provider database integration shard proves state, audit chain, duplicate delivery, pgvector, Kafka order, group resume, DLQ, loopback-only access, and exact cleanup | M |
+| **W6.1** | Storage / bus / secret / identity provider interfaces | W1.2 | Protocol classes in `crates/ports/fdai-ports/src/` for `StateStore`, `EventBus`, `SecretProvider`, `WorkloadIdentity` - each mapping to one of the four CSP-neutral contracts | `mypy --strict` passes; every core module that touches infra imports **only** these protocols (import-lint rule W1.7 enforces the ban on cloud SDKs in `core/`) | S |
+| **W6.2** | In-memory fake adapters + shared contract-test suite | W6.1 | Lifecycle fixtures register fake, PostgreSQL, and Redpanda against the same assertions in `services_rs/core-control-plane/tests/providers/test_contracts.py` | Default pytest stays Docker-free; the real-provider database integration shard proves state, audit chain, duplicate delivery, pgvector, Kafka order, group resume, DLQ, loopback-only access, and exact cleanup | M |
 | **W6.3** | Docker Compose dev preset + wrapper scripts | W6.1 | `infra/local/docker-compose.yml` running pgvector/PostgreSQL and single-node Redpanda with health checks and wrapper scripts | Runtime PostgreSQL `5432`, validation PostgreSQL `5433`, Redpanda host `19092`, and Redpanda container `29092` stay consistent across Compose, scripts, docs, tests, and CI; no Azure or cloud calls occur | M |
 
 ### Sequenced Task Timeline

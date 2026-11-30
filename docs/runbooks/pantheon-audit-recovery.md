@@ -3,6 +3,8 @@ title: Recover a legacy Pantheon audit checkpoint
 ---
 # Recover a legacy Pantheon audit checkpoint
 
+> **Pure-Rust workspace note:** Per [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover.md), active FDAI services and checks run on the Pure-Rust Cargo workspace (`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`). Legacy `uv run` / `pytest` helper commands below reference pre-cutover scripts archived under `_archive/python/`.
+
 Use this runbook when Saga repeatedly reports `AuditChainError` after an upgrade and its durable
 checkpoint still uses schema `1.0.0`. Recovery verifies the existing history without deleting
 records, resetting the chain, replaying actions, or changing execution authority.

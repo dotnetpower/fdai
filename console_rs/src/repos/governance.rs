@@ -1521,6 +1521,239 @@ pub async fn fetch_ontology_instances(
     })
 }
 
+fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let push_kv = |dest: &mut Vec<Value>, k_ko: &str, k_en: &str, v: String, tone: &str| {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() && dest.len() < 8 {
+            let (masked_val, _) = mask_sensitive_text(trimmed);
+            dest.push(json!({
+                "key_ko": k_ko,
+                "key_en": k_en,
+                "value": utf8_truncate(&masked_val, 72),
+                "tone": tone
+            }));
+        }
+    };
+    let inner1 = props.get("properties");
+    let inner2 = inner1.and_then(|p| p.get("properties"));
+    let find_str = |keys: &[&str]| -> Option<String> {
+        for &k in keys {
+            for container in [Some(props), inner1, inner2].into_iter().flatten() {
+                if let Some(s) = container.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    return Some(s.to_string());
+                }
+            }
+        }
+        None
+    };
+    let find_bool = |keys: &[&str]| -> Option<bool> {
+        for &k in keys {
+            for container in [Some(props), inner1, inner2].into_iter().flatten() {
+                if let Some(b) = container.get(k).and_then(Value::as_bool) {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    };
+
+    let sku_val = [Some(props), inner1, inner2]
+        .into_iter()
+        .flatten()
+        .find_map(|c| c.get("sku"))
+        .and_then(|s| {
+            let name = s.get("name").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            let tier = s.get("tier").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            match (name, tier) {
+                (Some(n), Some(t)) if !n.eq_ignore_ascii_case(t) => Some(format!("{n} / {t}")),
+                (Some(n), _) => Some(n.to_string()),
+                (None, Some(t)) => Some(t.to_string()),
+                (None, None) => s.as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from),
+            }
+        });
+    if let Some(sku) = sku_val {
+        push_kv(&mut out, "SKU / 티어", "SKU / Tier", sku, "neutral");
+    }
+    if let Some(kver) = find_str(&["currentKubernetesVersion", "kubernetesVersion", "kubernetes_version", "version"]) {
+        push_kv(&mut out, "런타임 버전", "Runtime Version", kver, "live");
+    }
+    let priv_cl = find_bool(&["private_cluster_enabled", "enablePrivateCluster"]).or_else(|| {
+        inner2
+            .and_then(|p| p.pointer("/apiServerAccessProfile/enablePrivateCluster"))
+            .and_then(Value::as_bool)
+    });
+    if let Some(priv_cl) = priv_cl {
+        push_kv(
+            &mut out,
+            "프라이빗 클러스터",
+            "Private Cluster",
+            if priv_cl { "활성 (Private)" } else { "비활성 (공용 API)" }.to_string(),
+            if priv_cl { "live" } else { "sec" },
+        );
+    }
+    if let Some(pub_acc) = find_bool(&["public_network_access_enabled", "public_access", "allowBlobPublicAccess"]) {
+        push_kv(
+            &mut out,
+            "공용 네트워크 접근",
+            "Public Network Access",
+            if pub_acc { "허용 (주의)" } else { "차단 (안전)" }.to_string(),
+            if pub_acc { "sec" } else { "live" },
+        );
+    } else if let Some(pna) = find_str(&["publicNetworkAccess", "publicNetworkAccessForIngestion"]) {
+        let is_dis = pna.eq_ignore_ascii_case("disabled");
+        push_kv(&mut out, "공용 네트워크 접근", "Public Network Access", pna, if is_dis { "live" } else { "sec" });
+    }
+    if let Some(rbac) = find_bool(&["azure_rbac_enabled", "enableRBAC"]) {
+        push_kv(&mut out, "Azure RBAC", "Azure RBAC", if rbac { "활성" } else { "비활성" }.to_string(), if rbac { "live" } else { "sre" });
+    }
+    if let Some(ident) = find_str(&["identity_type"]) {
+        push_kv(&mut out, "관리 ID 유형", "Identity Type", ident, "neutral");
+    }
+    if let Some(tls) = find_str(&["min_tls_version", "minimumTlsVersion"]) {
+        let ok = tls.contains("1_2") || tls.contains("1.2") || tls.contains("1_3") || tls.contains("1.3");
+        push_kv(&mut out, "최소 TLS 버전", "Min TLS Version", tls, if ok { "live" } else { "sec" });
+    }
+    let np = find_str(&["network_policy", "networkPolicy", "networkPlugin"]).or_else(|| {
+        inner2
+            .and_then(|p| p.pointer("/networkProfile/networkPlugin").or_else(|| p.pointer("/networkProfile/networkPolicy")))
+            .and_then(Value::as_str)
+            .map(String::from)
+    });
+    if let Some(np) = np {
+        push_kv(&mut out, "네트워크 정책", "Network Policy", np, "neutral");
+    }
+    if let Some(zones) = [Some(props), inner1, inner2].into_iter().flatten().find_map(|c| c.get("zones").and_then(Value::as_array)) {
+        if !zones.is_empty() {
+            push_kv(&mut out, "가용 영역 (AZ)", "Availability Zones", format!("{}개 영역", zones.len()), if zones.len() >= 2 { "live" } else { "sre" });
+        }
+    }
+    if let Some(tags) = [Some(props), inner1, inner2].into_iter().flatten().find_map(|c| c.get("tags").and_then(Value::as_object)) {
+        if let Some(owner) = tags.get("owner").or_else(|| tags.get("Owner")).and_then(Value::as_str) {
+            push_kv(&mut out, "소유자 태그", "Owner Tag", owner.to_string(), "neutral");
+        }
+        if let Some(env) = tags.get("environment").or_else(|| tags.get("env")).and_then(Value::as_str) {
+            push_kv(&mut out, "환경 태그", "Environment", env.to_string(), "neutral");
+        }
+    }
+    if out.is_empty() {
+        let low = rt.to_ascii_lowercase();
+        if let Some(loc) = find_str(&["location", "region"]) {
+            push_kv(&mut out, "리전", "Location", loc, "neutral");
+        }
+        if !low.is_empty() {
+            push_kv(&mut out, "원본 타입", "Provider Type", rt.to_string(), "neutral");
+        }
+    }
+    out
+}
+
+fn extract_recorded_state_3axis(props: &Value, updated_at_secs: u64, source_identity: &str) -> Value {
+    let inner1 = props.get("properties");
+    let inner2 = inner1.and_then(|p| p.get("properties"));
+    let pick = |keys: &[&str]| -> Option<String> {
+        for &k in keys {
+            for container in [Some(props), inner1, inner2].into_iter().flatten() {
+                if let Some(val) = container.get(k) {
+                    if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        return Some(s.to_string());
+                    }
+                    if let Some(code) = val
+                        .get("code")
+                        .or_else(|| val.get("status"))
+                        .or_else(|| val.get("state"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        return Some(code.to_string());
+                    }
+                }
+            }
+        }
+        None
+    };
+    let op_state = pick(&["operational_state", "powerState", "power_state"]);
+    let avail_state = pick(&["availability_state", "availabilityState", "healthState", "health_state"]);
+    let prov_state = pick(&["provisioning_state", "provisioningState", "status", "state"]);
+    let op_has = op_state.is_some();
+    let av_has = avail_state.is_some();
+    let pr_has = prov_state.is_some();
+    let now_secs = now_unix_secs();
+    let freshness_seconds = if updated_at_secs > 0 {
+        Some(now_secs.saturating_sub(updated_at_secs))
+    } else {
+        None
+    };
+    let stale = freshness_seconds.is_some_and(|s| s > 3600);
+    json!({
+        "operational": {
+            "value": op_state,
+            "reason": if op_has { Value::Null } else { json!("provider_operational_state_not_exposed") }
+        },
+        "availability": {
+            "value": avail_state,
+            "reason": if av_has { Value::Null } else { json!("provider_availability_state_not_exposed") }
+        },
+        "provisioning": {
+            "value": prov_state,
+            "reason": if pr_has { Value::Null } else { json!("provider_provisioning_state_not_exposed") }
+        },
+        "observed_at": format_unix_secs_iso(updated_at_secs),
+        "freshness_seconds": freshness_seconds,
+        "stale": stale,
+        "evidence_lane": "observed",
+        "source_identity": if source_identity.trim().is_empty() { "fdai.pantheon.huginn" } else { source_identity },
+        "execution_authority": false
+    })
+}
+
+fn resolve_applicable_actions_for_resource_type(rt: &str) -> Vec<Value> {
+    let low = rt.to_ascii_lowercase();
+    let mut actions: Vec<(&str, &str, &str)> = Vec::new();
+    if low.contains("kubernetes") || low.contains("managedclusters") || low.contains("aks") {
+        actions.push(("remediate.restrict-network-access", "프라이빗 클러스터·네트워크 접근 제한", "A3"));
+        actions.push(("remediate.enable-rbac", "Azure RBAC 클러스터 인가 활성화", "A2"));
+        actions.push(("remediate.enable-diagnostic-settings", "컨트롤 플레인 감사 로그 진단 설정", "A1"));
+        actions.push(("remediate.enable-zone-redundancy", "노드 풀 다중 가용 영역 확장", "A3"));
+    } else if low.contains("storage") || low.contains("object-storage") {
+        actions.push(("remediate.disable-public-access", "익명 공용 Blob 접근 차단", "A2"));
+        actions.push(("remediate.restrict-network-access", "프라이빗 엔드포인트 격리 구성", "A3"));
+        actions.push(("remediate.set-tls-policy", "HTTPS 전용 · 최소 TLS 1.2 강제", "A2"));
+        actions.push(("remediate.enable-backup-protection", "Blob 소프트 삭제·버전 보호 활성화", "A1"));
+    } else if low.contains("postgres") || low.contains("sql") || low.contains("cosmos") || low.contains("database") {
+        actions.push(("remediate.restrict-network-access", "데이터베이스 공용 접근 차단 · 사설 연결", "A3"));
+        actions.push(("remediate.set-tls-policy", "강제 SSL/TLS 1.2 이상 정책 적용", "A2"));
+        actions.push(("remediate.enable-backup-protection", "지역 중복 백업·PITR 보존 정책 강화", "A2"));
+    } else if low.contains("keyvault") || low.contains("secret-store") {
+        actions.push(("remediate.enable-rbac", "Key Vault RBAC 권한 모델 전환", "A2"));
+        actions.push(("remediate.restrict-network-access", "방화벽·프라이빗 엔드포인트 경계 강화", "A3"));
+        actions.push(("remediate.enable-backup-protection", "일시 삭제·영구 삭제 보호(Purge Protection)", "A2"));
+    } else if low.contains("managedidentity") || low.contains("roleassignment") || low.contains("authorization") {
+        actions.push(("remediate.right-size-role", "과도 권한 회수 · 최소 권한 역할 조정", "A3"));
+    } else if low.contains("network") || low.contains("nsg") || low.contains("vnet") || low.contains("subnet") || low.contains("firewall") {
+        actions.push(("remediate.restrict-network-access", "고위험 인바운드 포트 차단 · NSG 경계 강화", "A3"));
+        actions.push(("remediate.enable-diagnostic-settings", "네트워크 흐름·방화벽 로그 수집 활성화", "A1"));
+    } else {
+        actions.push(("remediate.tag-add", "필수 거버넌스 태그(owner/environment) 표준화", "A1"));
+        actions.push(("remediate.enable-diagnostic-settings", "진단 설정·감사 로그 수집 연결", "A1"));
+    }
+    actions
+        .into_iter()
+        .map(|(act_id, title_ko, risk)| {
+            json!({
+                "action_type": act_id,
+                "title_ko": title_ko,
+                "risk_class": risk,
+                "mode": "Shadow",
+                "requires_hil_approval": true,
+                "safeguards_required": 7,
+                "execution_authority": false
+            })
+        })
+        .collect()
+}
+
 pub async fn fetch_ontology_instances_explore(
     db: &DbHandle,
     root: Option<&str>,
@@ -1530,13 +1763,14 @@ pub async fn fetch_ontology_instances_explore(
     let max_depth = depth.unwrap_or(2).clamp(1, 3);
     let lim = clamp_limit(limit, 80, 200);
 
+    let is_explicit_root = clean_opt(root).is_some();
     let root_sql = match clean_opt(root) {
         Some(r) => {
             let exact = pg_quote_literal(r);
             let pat = quote_like_contains(r);
             format!(
                 "SELECT id, object_type, COALESCE(properties->>'name', id), \
-                 COALESCE(properties->>'type', object_type), revision \
+                 COALESCE(properties->>'type', properties->>'resource_type', object_type), revision \
                  FROM ontology_resource \
                  WHERE id = {exact} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' \
                  ORDER BY CASE WHEN id = {exact} THEN 0 WHEN COALESCE(properties->>'name','') = {exact} THEN 1 ELSE 2 END \
@@ -1544,17 +1778,45 @@ pub async fn fetch_ontology_instances_explore(
             )
         }
         None => "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), \
-                 COALESCE(r.properties->>'type', r.object_type), r.revision \
+                 COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type), r.revision \
                  FROM ontology_resource r \
                  LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
                  WHERE r.object_type = 'Resource' \
-                 GROUP BY r.id, r.object_type, r.properties, r.revision \
-                 ORDER BY count(l.id) DESC, r.updated_at DESC \
+                 GROUP BY r.id, r.object_type, r.properties, r.revision, r.updated_at \
+                 ORDER BY \
+                   CASE \
+                     WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(resourcegroup|resource-group|subscription|roleassignment|role-assignment)' THEN 3 \
+                     WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(managedclusters|kubernetes|containerapps|postgresql|sql|cosmos|applicationgateways|apimanagement|frontdoor|loadbalancer|keyvault|secret-store|virtualmachines|vm-scale-set|cache/redis|redis|storageaccounts|object-storage)' THEN 0 \
+                     WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(virtualnetworks|vnet|networksecuritygroups|nsg|privateendpoint|firewall|containerregistry|managedidentity)' THEN 1 \
+                     ELSE 2 \
+                   END ASC, \
+                   count(l.id) DESC, \
+                   r.updated_at DESC \
                  LIMIT 1"
             .to_string(),
     };
 
-    let Ok(root_res) = db.query_single_readonly(&root_sql).await else {
+    let hubs_sql = "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
+                    COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type), \
+                    COALESCE(NULLIF(r.properties->>'resourceGroup',''), NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), ''), \
+                    count(l.id) AS link_cnt, \
+                    CASE \
+                      WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(resourcegroup|resource-group|subscription)' THEN 1 \
+                      ELSE 0 \
+                    END AS is_container \
+                    FROM ontology_resource r \
+                    LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
+                    WHERE r.object_type = 'Resource' \
+                      AND lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) !~ '(roleassignment|role-assignment)' \
+                    GROUP BY r.id, r.object_type, r.properties, r.updated_at \
+                    ORDER BY is_container ASC, count(l.id) DESC, r.updated_at DESC \
+                    LIMIT 24";
+
+    let (root_res, hubs_res) = tokio::join!(
+        db.query_single_readonly(&root_sql),
+        db.query_single_readonly(hubs_sql),
+    );
+    let Ok(root_res) = root_res else {
         return db.not_measured(
             "governance",
             "/api/v4/governance/ontology/instances/explore",
@@ -1593,19 +1855,21 @@ pub async fn fetch_ontology_instances_explore(
          ) \
          SELECT d.node_id, d.hop, COALESCE(r.object_type, 'Unknown'), \
                 COALESCE(r.properties->>'name', d.node_id), \
-                COALESCE(r.properties->>'type', r.object_type, 'Unknown'), \
-                COALESCE(r.properties->>'location', ''), \
+                COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, 'Unknown'), \
+                COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->'properties'->>'location',''), NULLIF(r.properties->'properties'->>'region',''), ''), \
                 jsonb_build_object( \
                     'name', r.properties->>'name', \
                     'type', r.properties->>'type', \
-                    'resource_type', r.properties->>'resource_type', \
-                    'provider_type', r.properties->>'provider_type', \
-                    'resource_group', r.properties->>'resource_group', \
-                    'subscription', r.properties->>'subscription', \
-                    'location', r.properties->>'location', \
-                    'operational_state', r.properties->>'operational_state', \
-                    'updated_at', r.properties->>'updated_at', \
-                    'revision', r.properties->>'revision' \
+                    'resource_type', COALESCE(r.properties->>'type', r.properties->>'resource_type'), \
+                    'provider_type', COALESCE(r.properties->>'provider_type', r.properties->'properties'->>'providerType'), \
+                    'resource_group', COALESCE(NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), NULLIF(r.properties->'properties'->>'resourceGroup','')), \
+                    'subscription', COALESCE(NULLIF(r.properties->>'subscription',''), NULLIF(r.properties->'properties'->>'subscriptionId','')), \
+                    'location', COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->'properties'->>'location','')), \
+                    'operational_state', COALESCE(NULLIF(r.properties->'properties'->'properties'->'powerState'->>'code',''), NULLIF(r.properties->'properties'->>'operational_state',''), NULLIF(r.properties->>'operational_state','')), \
+                    'availability_state', COALESCE(NULLIF(r.properties->'properties'->>'availabilityState',''), NULLIF(r.properties->>'availability_state','')), \
+                    'provisioning_state', COALESCE(NULLIF(r.properties->'properties'->'properties'->>'provisioningState',''), NULLIF(r.properties->'properties'->>'provisioningState',''), NULLIF(r.properties->'properties'->>'status',''), NULLIF(r.properties->'properties'->>'state',''), NULLIF(r.properties->>'status','')), \
+                    'updated_at', to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                    'revision', r.revision \
                 )::text \
          FROM dedup d \
          LEFT JOIN ontology_resource r ON r.id = d.node_id \
@@ -1627,10 +1891,35 @@ pub async fn fetch_ontology_instances_explore(
          ORDER BY watermark DESC LIMIT 20"
     );
 
-    let (nodes_res, edges_res, act_res) = tokio::join!(
+    let root_props_sql = format!(
+        "SELECT left(COALESCE(properties::text, '{{}}'), 65536), \
+         COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0) \
+         FROM ontology_resource WHERE id = {q_root} LIMIT 1"
+    );
+
+    let root_rules_sql = format!(
+        "SELECT value->>'rule_ref', value->>'outcome' \
+         FROM state_kv \
+         WHERE key LIKE 'baseline-evaluation:outcomes:%' \
+           AND (value->>'resource_ref' = {q_root} OR value->>'resource_ref' = {}) \
+         LIMIT 100",
+        pg_quote_literal(&cell_str(root_row, 2))
+    );
+
+    let root_findings_sql = format!(
+        "SELECT rule_id, severity, state, COALESCE(details->>'observation', '') \
+         FROM ontology_finding \
+         WHERE resource_ref = {q_root} \
+         ORDER BY detected_at DESC LIMIT 100"
+    );
+
+    let (nodes_res, edges_res, act_res, root_props_res, root_rules_res, root_findings_res) = tokio::join!(
         db.query_single_readonly(&bfs_nodes_sql),
         db.query_single_readonly(&edges_sql),
         db.query_single_readonly(&act_sql),
+        db.query_single_readonly(&root_props_sql),
+        db.query_single_readonly(&root_rules_sql),
+        db.query_single_readonly(&root_findings_sql),
     );
 
     let nodes: Vec<Value> = nodes_res
@@ -1646,6 +1935,17 @@ pub async fn fetch_ontology_instances_explore(
                     let dname = resolve_ontology_display_name(&nid, &ot, &props);
                     let (sub, rg) = extract_sub_and_rg(&nid, &props);
                     let rt_ko = resource_type_label_ko(&rt);
+                    let op_st = props.get("operational_state").and_then(Value::as_str).unwrap_or("");
+                    let av_st = props.get("availability_state").and_then(Value::as_str).unwrap_or("");
+                    let pr_st = props.get("provisioning_state").and_then(Value::as_str).unwrap_or("");
+                    let primary_st = if !op_st.is_empty() {
+                        op_st
+                    } else if !av_st.is_empty() && !av_st.eq_ignore_ascii_case("unknown") {
+                        av_st
+                    } else {
+                        pr_st
+                    };
+                    let upd = props.get("updated_at").and_then(Value::as_str).unwrap_or("");
                     json!({
                         "id": nid,
                         "hop": cell_i64(row, 1),
@@ -1658,6 +1958,11 @@ pub async fn fetch_ontology_instances_explore(
                         "subscription": sub,
                         "resource_group": rg,
                         "location": cell_str(row, 5),
+                        "status": if primary_st.is_empty() { Value::Null } else { json!(primary_st) },
+                        "operational_state": if op_st.is_empty() { Value::Null } else { json!(op_st) },
+                        "availability_state": if av_st.is_empty() { Value::Null } else { json!(av_st) },
+                        "provisioning_state": if pr_st.is_empty() { Value::Null } else { json!(pr_st) },
+                        "updated_at": upd,
                     })
                 })
                 .collect()
@@ -1696,15 +2001,174 @@ pub async fn fetch_ontology_instances_explore(
         })
         .unwrap_or_default();
 
+    let suggested_hubs: Vec<Value> = hubs_res
+        .map(|r| {
+            let mut workloads: Vec<Value> = Vec::new();
+            let mut containers: Vec<Value> = Vec::new();
+            for row in &r.rows {
+                let hid = cell_str(row, 0);
+                let hname = cell_str(row, 1);
+                let hrt = cell_str(row, 2);
+                let hrg = cell_str(row, 3);
+                let lcnt = cell_i64(row, 4).unwrap_or(0);
+                let is_cont = cell_i64(row, 5).unwrap_or(0) != 0;
+                let rt_ko = resource_type_label_ko(&hrt);
+                let item = json!({
+                    "id": hid,
+                    "name": hname,
+                    "resource_type": hrt,
+                    "resource_type_ko": if rt_ko.is_empty() { hrt.clone() } else { rt_ko.to_string() },
+                    "resource_group": if hrg.is_empty() { extract_resource_group_from_id(&hid, &json!({})) } else { hrg },
+                    "link_count": lcnt,
+                    "is_container": is_cont
+                });
+                if is_cont {
+                    if containers.len() < 8 {
+                        containers.push(item);
+                    }
+                } else if workloads.len() < 10 {
+                    workloads.push(item);
+                }
+            }
+            workloads.extend(containers);
+            workloads
+        })
+        .unwrap_or_default();
+
+    let (root_props_val, root_updated_secs) = root_props_res
+        .ok()
+        .and_then(|r| r.rows.first().cloned())
+        .map(|row| {
+            let p: Value = serde_json::from_str(&cell_str(&row, 0)).unwrap_or_else(|_| json!({}));
+            let ts = cell_i64(&row, 1).unwrap_or(0).max(0) as u64;
+            (p, ts)
+        })
+        .unwrap_or_else(|| (json!({}), 0));
+
+    let latest_src = recent_activity
+        .first()
+        .and_then(|v| v.get("source_identity"))
+        .and_then(Value::as_str)
+        .unwrap_or("fdai.pantheon.huginn");
+    let root_rt_str = cell_str(root_row, 3);
+    let key_properties = extract_key_ontology_properties(&root_props_val, &root_rt_str);
+    let recorded_state = extract_recorded_state_3axis(&root_props_val, root_updated_secs, latest_src);
+    let applicable_actions = resolve_applicable_actions_for_resource_type(&root_rt_str);
+
+    let mut rule_violated_cnt = 0usize;
+    let mut rule_compliant_cnt = 0usize;
+    let mut rule_abstained_cnt = 0usize;
+    let mut violated_rules: Vec<String> = Vec::new();
+    let mut rules_evaluated = false;
+    let mut rules_truncated = false;
+    if let Ok(fr) = root_findings_res {
+        if fr.rows.len() >= 100 {
+            rules_truncated = true;
+        }
+        for row in &fr.rows {
+            let rid = cell_str(row, 0);
+            let f_state = cell_str(row, 2).to_ascii_lowercase();
+            if rid.is_empty() {
+                continue;
+            }
+            rules_evaluated = true;
+            if matches!(f_state.as_str(), "open" | "active" | "violated" | "failed") {
+                if !violated_rules.contains(&rid) {
+                    rule_violated_cnt += 1;
+                    if violated_rules.len() < 12 {
+                        violated_rules.push(rid);
+                    }
+                }
+            } else if matches!(f_state.as_str(), "resolved" | "compliant" | "closed") {
+                rule_compliant_cnt += 1;
+            }
+        }
+    }
+    if let Ok(rr) = root_rules_res {
+        if rr.rows.len() >= 100 {
+            rules_truncated = true;
+        }
+        for row in &rr.rows {
+            let rref = cell_str(row, 0);
+            let rid = rref.strip_prefix("rule:").unwrap_or(&rref).to_string();
+            let outc = cell_str(row, 1).to_ascii_lowercase();
+            if rid.is_empty() {
+                continue;
+            }
+            rules_evaluated = true;
+            match outc.as_str() {
+                "violated" => {
+                    if !violated_rules.contains(&rid) {
+                        rule_violated_cnt += 1;
+                        if violated_rules.len() < 12 {
+                            violated_rules.push(rid);
+                        }
+                    }
+                }
+                "compliant" => rule_compliant_cnt += 1,
+                "abstained" => rule_abstained_cnt += 1,
+                _ => {}
+            }
+        }
+    }
+    let governance_context = json!({
+        "evaluated": rules_evaluated,
+        "violated_count": rule_violated_cnt,
+        "compliant_count": rule_compliant_cnt,
+        "abstained_count": rule_abstained_cnt,
+        "violated_rules": violated_rules,
+        "rules_truncated": rules_truncated,
+        "execution_authority": false
+    });
+
+    let root_rt_low = root_rt_str.to_ascii_lowercase();
+    let root_selection_reason = if is_explicit_root {
+        "explicit"
+    } else if root_rt_low.contains("resourcegroup") || root_rt_low.contains("resource-group") || root_rt_low.contains("subscription") {
+        "auto_fallback_container"
+    } else {
+        "auto_core_workload"
+    };
+
+    let root_loc = root_props_val
+        .get("location")
+        .or_else(|| root_props_val.pointer("/properties/location"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let (_, root_rg) = extract_sub_and_rg(&root_id, &root_props_val);
+    let root_op = recorded_state.pointer("/operational/value").cloned().unwrap_or(Value::Null);
+    let root_av = recorded_state.pointer("/availability/value").cloned().unwrap_or(Value::Null);
+    let root_pr = recorded_state.pointer("/provisioning/value").cloned().unwrap_or(Value::Null);
+    let root_status = if !root_op.is_null() {
+        root_op.clone()
+    } else if !root_av.is_null() {
+        root_av.clone()
+    } else {
+        root_pr.clone()
+    };
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "depth": max_depth,
+        "root_selection_reason": root_selection_reason,
+        "suggested_hubs": suggested_hubs,
+        "key_properties": key_properties,
+        "recorded_state": recorded_state,
+        "governance_context": governance_context,
+        "applicable_actions": applicable_actions,
+        "execution_authority": false,
         "root": {
             "id": root_id,
             "object_type": cell_str(root_row, 1),
             "name": cell_str(root_row, 2),
-            "resource_type": cell_str(root_row, 3),
+            "resource_type": root_rt_str,
+            "location": root_loc,
+            "resource_group": root_rg,
+            "status": root_status,
+            "operational_state": root_op,
+            "availability_state": root_av,
+            "provisioning_state": root_pr,
             "revision": cell_i64(root_row, 4),
         },
         "total_nodes": nodes.len(),
@@ -2832,9 +3296,21 @@ struct GovernanceOntologyIndex {
     db_measured: bool,
 }
 
+const ONTOLOGY_INDEX_CACHE_TTL_SECS: u64 = 30;
+static ONTOLOGY_INDEX_CACHE: OnceLock<RwLock<Option<(Instant, GovernanceOntologyIndex)>>> =
+    OnceLock::new();
+
 async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyIndex {
     if !db.is_configured() {
         return GovernanceOntologyIndex::default();
+    }
+    let cache = ONTOLOGY_INDEX_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read() {
+        if let Some((ts, idx)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < ONTOLOGY_INDEX_CACHE_TTL_SECS {
+                return idx.clone();
+            }
+        }
     }
     let sql = "SELECT id, COALESCE(properties->>'name', id), \
                COALESCE(NULLIF(properties->>'type', ''), NULLIF(resource_type, ''), object_type, ''), \
@@ -2846,7 +3322,7 @@ async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyInde
     let Ok(qr) = db.query_single_readonly(sql).await else {
         return GovernanceOntologyIndex::default();
     };
-    let mut out = GovernanceOntologyIndex {
+    let mut fresh = GovernanceOntologyIndex {
         resources: Vec::with_capacity(qr.rows.len()),
         latest_updated_secs: 0,
         db_measured: true,
@@ -2861,8 +3337,8 @@ async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyInde
         let resource_type_low = resource_type.trim().to_ascii_lowercase();
         let rg_prop = cell_str(row, 3);
         let updated_at_secs = cell_i64(row, 4).unwrap_or(0).max(0) as u64;
-        if updated_at_secs > out.latest_updated_secs {
-            out.latest_updated_secs = updated_at_secs;
+        if updated_at_secs > fresh.latest_updated_secs {
+            fresh.latest_updated_secs = updated_at_secs;
         }
         let sub_id = extract_subscription_scope_from_id(&id, &json!({}));
         let resource_group = if !rg_prop.trim().is_empty() {
@@ -2870,7 +3346,7 @@ async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyInde
         } else {
             extract_resource_group_from_id(&id, &json!({}))
         };
-        out.resources.push(ObservedOntologyResource {
+        fresh.resources.push(ObservedOntologyResource {
             id,
             name,
             resource_type,
@@ -2879,7 +3355,12 @@ async fn load_governance_ontology_index(db: &DbHandle) -> GovernanceOntologyInde
             subscription_id: sub_id,
         });
     }
-    out
+    if fresh.db_measured {
+        if let Ok(mut w) = cache.write() {
+            *w = Some((Instant::now(), fresh.clone()));
+        }
+    }
+    fresh
 }
 
 fn is_high_or_critical_severity(sev: &str) -> bool {
@@ -4694,6 +5175,12 @@ pub async fn request_rule_agent_verification(
         ));
     }
     let detail = fetch_rule_detail(db, rid).await;
+    if detail.get("rule").is_none_or(Value::is_null) {
+        return Err((
+            404,
+            json!({ "code": "rule_not_found", "message": "요청한 운영 규칙을 찾을 수 없습니다." }),
+        ));
+    }
     let obs_ev = detail
         .pointer("/rule/observation_evidence")
         .cloned()
@@ -6807,6 +7294,688 @@ pub async fn fetch_promotion_gates(
     })
 }
 
+const WORKFLOW_DRAFTS_KV_KEY: &str = "operator-state:governance:workflow-drafts";
+const MAX_WORKFLOW_DRAFTS: usize = 128;
+const MAX_WORKFLOW_STEPS: usize = 16;
+
+static WORKFLOW_DRAFTS_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn is_valid_workflow_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 96
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !s.contains("..")
+}
+
+fn is_valid_workflow_version(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 32
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !s.contains("..")
+}
+
+fn is_valid_workflow_step_kind(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "gate" | "approval" | "action" | "verify" | "audit"
+    )
+}
+
+fn is_safe_workflow_ref(raw: &str) -> bool {
+    let s = raw.trim();
+    !s.is_empty()
+        && s.len() <= 200
+        && !s.contains('*')
+        && !s.contains("..")
+        && !s.chars().any(|c| c.is_control())
+}
+
+fn sanitize_workflow_trigger(raw: Option<&Value>) -> Value {
+    let kind_raw = raw
+        .and_then(|v| v.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("signal")
+        .trim()
+        .to_ascii_lowercase();
+    let kind = match kind_raw.as_str() {
+        "signal" | "schedule" | "metric" => kind_raw,
+        _ => "signal".to_string(),
+    };
+    let sig_raw = raw
+        .and_then(|v| {
+            v.get("signal_type")
+                .or_else(|| v.get("condition"))
+                .or_else(|| v.get("schedule"))
+        })
+        .and_then(Value::as_str)
+        .unwrap_or("change.request.submitted")
+        .trim();
+    let cleaned_sig: String = sig_raw.chars().filter(|c| !c.is_control()).collect();
+    let (masked_sig, _) = mask_sensitive_text(&cleaned_sig);
+    let final_sig = utf8_truncate(masked_sig.trim(), 240);
+    json!({
+        "kind": kind,
+        "signal_type": if final_sig.is_empty() { "change.request.submitted" } else { final_sig.as_str() }
+    })
+}
+
+fn sanitize_workflow_promotion_gate(raw: Option<&Value>) -> Value {
+    let min_shadow_days = raw
+        .and_then(|v| v.get("min_shadow_days"))
+        .and_then(Value::as_u64)
+        .unwrap_or(21)
+        .clamp(14, 365);
+    let min_samples = raw
+        .and_then(|v| v.get("min_samples"))
+        .and_then(Value::as_u64)
+        .unwrap_or(40)
+        .clamp(20, 10_000);
+    let acc_raw = raw
+        .and_then(|v| v.get("min_accuracy"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.98)
+        .clamp(0.90, 1.0);
+    let min_accuracy = (acc_raw * 1000.0).round() / 1000.0;
+    json!({
+        "min_shadow_days": min_shadow_days,
+        "min_samples": min_samples,
+        "min_accuracy": min_accuracy,
+        "max_policy_escapes": 0
+    })
+}
+
+pub async fn load_workflow_drafts_map(db: &DbHandle) -> Map<String, Value> {
+    if !db.is_configured() {
+        return Map::new();
+    }
+    let sql = format!(
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(WORKFLOW_DRAFTS_KV_KEY)
+    );
+    let Ok(qr) = db.query_single_readonly(&sql).await else {
+        return Map::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .map(|row| cell_str(row, 0))
+        .filter(|s| !s.is_empty())
+    else {
+        return Map::new();
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("drafts").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+/// Deterministic static schema & 7-safeguard validator for workflow drafts.
+/// Strictly read-only (`live_dry_run_executed: false`, `execution_authority: false`).
+pub fn validate_workflow_draft_static(doc: &Value) -> Value {
+    let mut checks: Vec<Value> = Vec::with_capacity(7);
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    let mode = doc
+        .get("default_mode")
+        .or_else(|| doc.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("shadow")
+        .trim()
+        .to_ascii_lowercase();
+    let mode_ok = mode == "shadow";
+    if !mode_ok {
+        errors.push("신규 및 편집 초안은 헌법 원칙에 따라 반드시 'shadow' 모드여야 합니다 (직접 enforce 불가).".to_string());
+    }
+    checks.push(json!({
+        "id": "shadow_mode_lock",
+        "title_ko": "1. 관찰 전용(Shadow) 기본 잠금",
+        "title_en": "1. Shadow Mode Default Lock",
+        "passed": mode_ok,
+        "detail_ko": if mode_ok { "mode=shadow 확인됨" } else { "shadow 이외 모드는 저장·승격 전 차단됩니다." },
+        "detail_en": if mode_ok { "mode=shadow verified" } else { "Non-shadow modes are blocked prior to promotion." }
+    }));
+
+    let trig_kind = doc.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("").trim();
+    let trig_sig = doc
+        .pointer("/trigger/signal_type")
+        .or_else(|| doc.pointer("/trigger/condition"))
+        .or_else(|| doc.get("trigger").filter(|v| v.is_string()))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let trigger_ok = !trig_sig.is_empty()
+        && trig_sig.len() <= 240
+        && !trig_sig.chars().any(|c| c.is_control());
+    if !trigger_ok {
+        errors.push("결정론적 트리거 신호(trigger.signal_type 또는 조건)가 비어 있거나 허용 길이를 초과했습니다.".to_string());
+    }
+    let trig_kind_disp = if trig_kind.is_empty() { "signal" } else { trig_kind };
+    checks.push(json!({
+        "id": "deterministic_trigger",
+        "title_ko": "2. 결정론적 트리거(Heimdall) 조건",
+        "title_en": "2. Deterministic Trigger (Heimdall)",
+        "passed": trigger_ok,
+        "detail_ko": if trigger_ok { format!("{trig_sig} ({trig_kind_disp})") } else { "트리거 신호를 입력하세요.".to_string() },
+        "detail_en": if trigger_ok { format!("{trig_sig} ({trig_kind_disp})") } else { "Provide a deterministic trigger signal.".to_string() }
+    }));
+
+    let raw_steps = doc.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+    let steps_bounded = !raw_steps.is_empty() && raw_steps.len() <= MAX_WORKFLOW_STEPS;
+    if raw_steps.len() > MAX_WORKFLOW_STEPS {
+        errors.push(format!("워크플로 단계는 최대 {MAX_WORKFLOW_STEPS}개까지만 허용됩니다."));
+    }
+    let steps: Vec<Value> = raw_steps.into_iter().take(MAX_WORKFLOW_STEPS).collect();
+
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dup_ids: Vec<String> = Vec::new();
+    let mut invalid_kinds: Vec<String> = Vec::new();
+    let mut first_gate_idx: Option<usize> = None;
+    let mut first_approval_idx: Option<usize> = None;
+    let mut first_action_idx: Option<usize> = None;
+    for (idx, s) in steps.iter().enumerate() {
+        let sid = s.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if sid.is_empty() || !seen_ids.insert(sid.to_ascii_lowercase()) {
+            dup_ids.push(if sid.is_empty() { format!("step#{}", idx + 1) } else { sid.to_string() });
+        }
+        let kind = s.get("kind").and_then(Value::as_str).unwrap_or("").trim();
+        if !is_valid_workflow_step_kind(kind) {
+            invalid_kinds.push(kind.to_string());
+        } else if kind.eq_ignore_ascii_case("gate") && first_gate_idx.is_none() {
+            first_gate_idx = Some(idx);
+        } else if kind.eq_ignore_ascii_case("approval") && first_approval_idx.is_none() {
+            first_approval_idx = Some(idx);
+        } else if kind.eq_ignore_ascii_case("action") && first_action_idx.is_none() {
+            first_action_idx = Some(idx);
+        }
+    }
+    if !dup_ids.is_empty() {
+        errors.push(format!("중복되었거나 비어 있는 단계 ID(duplicate_step_id): {}", dup_ids.join(", ")));
+    }
+    if !invalid_kinds.is_empty() {
+        errors.push(format!("허용되지 않은 단계 유형(kind): {}", invalid_kinds.join(", ")));
+    }
+
+    let order_ok = match first_action_idx {
+        Some(a_idx) => {
+            first_gate_idx.is_some_and(|g_idx| g_idx < a_idx)
+                && first_approval_idx.is_some_and(|p_idx| p_idx < a_idx)
+        }
+        None => false,
+    };
+    if first_action_idx.is_some() && !order_ok {
+        errors.push("승인·가드 선행 순서 위반(approval_before_action): 모든 실행(action) 단계 앞에 정책 가드(gate)와 담당자 승인(approval) 단계가 배치되어야 합니다.".to_string());
+    }
+
+    let has_gate = steps.iter().any(|s| {
+        s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("gate"))
+            && s.get("gate_ref").and_then(Value::as_str).is_some_and(is_safe_workflow_ref)
+    });
+    let gate_ok = has_gate
+        && steps_bounded
+        && (first_action_idx.is_none()
+            || first_gate_idx.is_some_and(|g| first_action_idx.is_some_and(|a| g < a)));
+    if !gate_ok {
+        errors.push("2단계 정책·영향반경 가드(Forseti gate 단계 + 안전 gate_ref, action 선행)가 필요합니다.".to_string());
+    }
+    checks.push(json!({
+        "id": "policy_risk_guard",
+        "title_ko": "3. 정책·영향반경 가드(Forseti)",
+        "title_en": "3. Policy & Risk Guard (Forseti)",
+        "passed": gate_ok,
+        "detail_ko": if gate_ok { "정책/영향반경 게이트 선행 배치 확인됨" } else { "action 앞에 유효한 gate 단계 및 gate_ref를 배치하세요." },
+        "detail_en": if gate_ok { "Policy/blast-radius gate precedes action" } else { "Place a valid gate step before action steps." }
+    }));
+
+    let approval_step = steps.iter().find(|s| {
+        s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("approval"))
+    });
+    let approval_ok = approval_step.is_some_and(|s| {
+        let no_self = s.get("no_self_approval").and_then(Value::as_bool).unwrap_or(false);
+        let quorum = s.get("quorum").and_then(Value::as_u64).unwrap_or(0);
+        let timeout = s.get("timeout_seconds").and_then(Value::as_u64).unwrap_or(0);
+        no_self && quorum >= 1 && (60..=86_400).contains(&timeout)
+    }) && (first_action_idx.is_none()
+        || first_approval_idx.is_some_and(|p| first_action_idx.is_some_and(|a| p < a)));
+    if !approval_ok {
+        errors.push("3단계 Var 담당자 승인 관문(action 선행, no_self_approval=true, quorum>=1, timeout 60~86400초)이 필요합니다.".to_string());
+    }
+    checks.push(json!({
+        "id": "human_approval_gate",
+        "title_ko": "4. 담당자 승인(Var) · 자가승인 금지",
+        "title_en": "4. Human Approval (Var) · No Self-Approval",
+        "passed": approval_ok,
+        "detail_ko": if approval_ok { "action 선행 · no_self_approval=true · 정족수/타임아웃 준수" } else { "action 앞에 approval 단계(자가승인 금지·정족수·60~86400s)를 배치하세요." },
+        "detail_en": if approval_ok { "Precedes action · no_self_approval=true · quorum/timeout ok" } else { "Place approval step before action with no_self_approval & valid timeout." }
+    }));
+
+    let action_steps: Vec<&Value> = steps
+        .iter()
+        .filter(|s| s.get("kind").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case("action")))
+        .collect();
+    let action_ok = !action_steps.is_empty()
+        && dup_ids.is_empty()
+        && invalid_kinds.is_empty()
+        && action_steps.iter().all(|s| {
+            let aref = s.get("action_type_ref").and_then(Value::as_str).unwrap_or("").trim();
+            let tref = s
+                .get("target_resource_ref")
+                .and_then(Value::as_str)
+                .unwrap_or("${event.resource_ref}")
+                .trim();
+            is_safe_workflow_ref(aref) && aref.len() <= 120 && is_safe_workflow_ref(tref)
+        });
+    if !action_ok {
+        errors.push("4단계 격리 실행(Thor action 단계 + 와일드카드/경로순회 없는 action_type_ref 및 고유 단계 ID)이 필요합니다.".to_string());
+    }
+    checks.push(json!({
+        "id": "bounded_action_type",
+        "title_ko": "5. 등록 ActionType 경계(Thor)",
+        "title_en": "5. Bounded ActionType (Thor)",
+        "passed": action_ok,
+        "detail_ko": if action_ok { format!("action 단계 {}건 유효 · 고유 ID 확인됨", action_steps.len()) } else { "유효한 action_type_ref(와일드카드·경로순회 금지) 및 고유 ID를 지정하세요.".to_string() },
+        "detail_en": if action_ok { format!("{} valid bounded action step(s)", action_steps.len()) } else { "Provide safe action_type_ref (no wildcards/traversal) and unique step IDs.".to_string() }
+    }));
+
+    let anti_scope = doc.get("anti_scope").and_then(Value::as_str).unwrap_or("").trim();
+    let pg_days = doc.pointer("/promotion_gate/min_shadow_days").and_then(Value::as_u64).unwrap_or(0);
+    let pg_samples = doc.pointer("/promotion_gate/min_samples").and_then(Value::as_u64).unwrap_or(0);
+    let pg_escapes = doc.pointer("/promotion_gate/max_policy_escapes").and_then(Value::as_u64).unwrap_or(1);
+    let stop_ok = anti_scope.chars().count() >= 12 && pg_days >= 14 && pg_samples >= 20 && pg_escapes == 0;
+    if !stop_ok {
+        errors.push("중지 조건·금지 범위(anti_scope >= 12자) 및 승격 게이트(min_shadow_days>=14, min_samples>=20, max_policy_escapes=0)를 충족해야 합니다.".to_string());
+    }
+    checks.push(json!({
+        "id": "stop_condition_and_promotion_gate",
+        "title_ko": "6. 중지 조건(anti_scope) · 승격 바닥",
+        "title_en": "6. Stop Condition (anti_scope) & Promotion Floor",
+        "passed": stop_ok,
+        "detail_ko": if stop_ok { format!("Shadow {}일 · 표본 {}건 · 이탈 0건", pg_days, pg_samples) } else { "anti_scope 및 승격 게이트 최소 기준을 보강하세요.".to_string() },
+        "detail_en": if stop_ok { format!("Shadow {pg_days}d · {pg_samples} samples · 0 escapes") } else { "Strengthen anti_scope (12+ chars) and promotion floor.".to_string() }
+    }));
+
+    let has_verify = steps.iter().any(|s| {
+        s.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| matches!(k.to_ascii_lowercase().as_str(), "verify" | "audit"))
+    });
+    if !has_verify {
+        warnings.push("5단계 독립 검증(Vidar/Saga verify 단계)을 명시적으로 추가하는 것을 권장합니다.".to_string());
+    }
+    checks.push(json!({
+        "id": "independent_verify_audit",
+        "title_ko": "7. 독립 효과 검증(Vidar) · 2단계 감사(Saga)",
+        "title_en": "7. Independent Verify (Vidar) & Two-Phase Audit (Saga)",
+        "passed": has_verify,
+        "detail_ko": if has_verify { "독립 검증·감사 봉인 단계 포함됨" } else { "verify 단계를 추가해 독립 관측 검증을 명시하세요." },
+        "detail_en": if has_verify { "Independent verify & audit seal included" } else { "Add a verify step to declare independent observation checks." }
+    }));
+
+    let passed_count = checks
+        .iter()
+        .filter(|c| c.get("passed").and_then(Value::as_bool) == Some(true))
+        .count();
+    let static_ok = errors.is_empty() && passed_count >= 6;
+    json!({
+        "schema_version": "1.0.0",
+        "static_validation_passed": static_ok,
+        "approval_before_action": order_ok,
+        "duplicate_step_ids": dup_ids,
+        "passed_count": passed_count,
+        "total_checks": checks.len(),
+        "checks": checks,
+        "errors": errors,
+        "warnings": warnings,
+        "live_dry_run_executed": false,
+        "execution_authority": false
+    })
+}
+
+pub async fn save_workflow_draft(
+    db: &DbHandle,
+    body: &Value,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let raw_name = body
+        .get("workflow_name")
+        .or_else(|| body.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !is_valid_workflow_slug(raw_name) {
+        return Err((
+            400,
+            json!({ "code": "invalid_workflow_name", "message": "워크플로 이름은 영문·숫자·하이픈·밑줄·점(최대 96자)만 허용됩니다." }),
+        ));
+    }
+    let raw_version = body
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("1.0.0")
+        .trim();
+    if !is_valid_workflow_version(raw_version) {
+        return Err((
+            400,
+            json!({ "code": "invalid_workflow_version", "message": "워크플로 버전은 영문·숫자·점·하이픈·밑줄(최대 32자)만 허용됩니다." }),
+        ));
+    }
+    let req_mode = body
+        .get("default_mode")
+        .or_else(|| body.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("shadow")
+        .trim()
+        .to_ascii_lowercase();
+    if req_mode != "shadow" {
+        return Err((
+            409,
+            json!({ "code": "shadow_mode_locked_for_drafts", "message": "헌법 원칙에 따라 편집기에서 저장하는 모든 초안은 'shadow' 모드로 잠금되어야 합니다." }),
+        ));
+    }
+    let steps = body
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if steps.is_empty() || steps.len() > MAX_WORKFLOW_STEPS {
+        return Err((
+            400,
+            json!({ "code": "invalid_steps_count", "message": "워크플로 단계는 1개 이상 16개 이하로 구성해야 합니다." }),
+        ));
+    }
+    let desc_raw = body.get("description").and_then(Value::as_str).unwrap_or("");
+    let (desc_masked, _) = mask_sensitive_text(desc_raw);
+    let anti_raw = body.get("anti_scope").and_then(Value::as_str).unwrap_or("");
+    let (anti_masked, _) = mask_sensitive_text(anti_raw);
+
+    let mut seen_step_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut sanitized_steps: Vec<Value> = Vec::with_capacity(steps.len());
+    for (i, s) in steps.into_iter().take(MAX_WORKFLOW_STEPS).enumerate() {
+        let sid_raw = s.get("id").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if sid_raw.is_empty() || !is_valid_workflow_slug(sid_raw) {
+            return Err((
+                400,
+                json!({ "code": "invalid_step_id", "message": format!("{}번 단계 ID가 비어 있거나 허용되지 않은 문자를 포함합니다.", i + 1) }),
+            ));
+        }
+        let sid_norm = utf8_truncate(sid_raw, 64);
+        if !seen_step_ids.insert(sid_norm.to_ascii_lowercase()) {
+            return Err((
+                400,
+                json!({ "code": "duplicate_step_id", "message": format!("중복된 단계 ID '{}'는 허용되지 않습니다.", sid_norm) }),
+            ));
+        }
+        let kind_raw = s.get("kind").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if !is_valid_workflow_step_kind(kind_raw) {
+            return Err((
+                400,
+                json!({ "code": "invalid_workflow_step_kind", "message": format!("허용되지 않은 단계 유형 '{}'입니다 (gate, approval, action, verify, audit만 허용).", kind_raw) }),
+            ));
+        }
+        let kind = kind_raw.to_ascii_lowercase();
+        let title_raw = s.get("title").and_then(Value::as_str).unwrap_or("");
+        let (title_m, _) = mask_sensitive_text(title_raw);
+        let mut obj = Map::new();
+        obj.insert("id".to_string(), json!(sid_norm));
+        obj.insert("order".to_string(), json!(i + 1));
+        obj.insert("kind".to_string(), json!(&kind));
+        obj.insert("title".to_string(), json!(utf8_truncate(&title_m, 120)));
+
+        for strict_ref_k in ["gate_ref", "action_type_ref", "verify_ref", "target_resource_ref"] {
+            if let Some(v) = s.get(strict_ref_k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+                if !is_safe_workflow_ref(v) {
+                    return Err((
+                        400,
+                        json!({ "code": "invalid_workflow_ref", "message": format!("단계 '{}'의 {} 값에 와일드카드('*'), 경로 순회('..') 또는 제어문자는 허용되지 않습니다.", sid_raw, strict_ref_k) }),
+                    ));
+                }
+                let (vm, _) = mask_sensitive_text(v);
+                obj.insert(strict_ref_k.to_string(), json!(utf8_truncate(&vm, 200)));
+            }
+        }
+        for opt_k in ["approval_role", "notes"] {
+            if let Some(v) = s.get(opt_k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+                let cleaned: String = v.chars().filter(|c| !c.is_control()).collect();
+                let (vm, _) = mask_sensitive_text(&cleaned);
+                obj.insert(opt_k.to_string(), json!(utf8_truncate(&vm, 200)));
+            }
+        }
+        if let Some(q) = s.get("quorum").and_then(Value::as_u64) {
+            obj.insert("quorum".to_string(), json!(q.clamp(1, 5)));
+        }
+        if let Some(t) = s.get("timeout_seconds").and_then(Value::as_u64) {
+            obj.insert("timeout_seconds".to_string(), json!(t.clamp(60, 86_400)));
+        }
+        if kind == "approval" {
+            obj.insert("no_self_approval".to_string(), json!(true));
+        }
+        sanitized_steps.push(Value::Object(obj));
+    }
+
+    let trigger_val = sanitize_workflow_trigger(body.get("trigger"));
+    let promo_val = sanitize_workflow_promotion_gate(body.get("promotion_gate"));
+
+    let step_ids: Vec<String> = sanitized_steps
+        .iter()
+        .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
+        .collect();
+    let wf_doc = json!({
+        "schema_version": "1.0.0",
+        "name": raw_name,
+        "version": raw_version,
+        "description": utf8_truncate(&desc_masked, 500),
+        "default_mode": "shadow",
+        "trigger": trigger_val,
+        "promotion_gate": promo_val,
+        "steps": sanitized_steps,
+        "anti_scope": utf8_truncate(&anti_masked, 600)
+    });
+    let validation = validate_workflow_draft_static(&wf_doc);
+    let validation_passed = validation
+        .get("static_validation_passed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let order_passed = validation
+        .get("approval_before_action")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !validation_passed || !order_passed {
+        return Err((
+            422,
+            json!({
+                "code": "workflow_safety_invariant_failed",
+                "message": "7대 안전장치 또는 승인·가드 선행 순서 불변식을 충족하지 않아 Shadow 초안을 저장할 수 없습니다.",
+                "validation": validation
+            }),
+        ));
+    }
+
+    if !db.is_configured() {
+        return Err((
+            503,
+            json!({ "code": "postgres_unconfigured", "message": "PostgreSQL 원장이 구성되지 않았습니다." }),
+        ));
+    }
+    if !db.mutations_allowed() {
+        return Err((
+            403,
+            json!({ "code": "db_writes_disabled", "message": "읽기 전용 모드에서는 워크플로 초안을 저장할 수 없습니다." }),
+        ));
+    }
+
+    let draft_id = body
+        .get("draft_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_valid_workflow_slug(s))
+        .map(String::from)
+        .unwrap_or_else(|| format!("draft-{raw_name}"));
+
+    let _guard = WORKFLOW_DRAFTS_WRITE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let mut drafts = load_workflow_drafts_map(db).await;
+    if !drafts.contains_key(&draft_id) && drafts.len() >= MAX_WORKFLOW_DRAFTS {
+        return Err((
+            400,
+            json!({ "code": "workflow_draft_limit_reached", "message": "사용자 워크플로 초안 최대 개수(128건)에 도달했습니다." }),
+        ));
+    }
+    let prev_rev = drafts
+        .get(&draft_id)
+        .and_then(|d| d.get("revision"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if let Some(expected_rev) = body.get("expected_revision").and_then(Value::as_u64) {
+        if expected_rev != prev_rev {
+            return Err((
+                409,
+                json!({
+                    "code": "workflow_draft_revision_conflict",
+                    "message": format!("다른 세션에서 초안이 이미 갱신되었습니다 (기대 Rev #{expected_rev}, 현재 Rev #{prev_rev}). 새로고침 후 다시 저장하세요."),
+                    "current_revision": prev_rev
+                }),
+            ));
+        }
+    }
+    let next_rev = prev_rev + 1;
+    let now_iso = format_utc_now_iso();
+    let created_at_val = drafts
+        .get(&draft_id)
+        .and_then(|d| d.get("created_at"))
+        .cloned()
+        .unwrap_or_else(|| json!(&now_iso));
+    let record = json!({
+        "definition_id": draft_id,
+        "draft_id": draft_id,
+        "workflow_name": raw_name,
+        "workflow_version": raw_version,
+        "revision": next_rev,
+        "origin": "operator-draft",
+        "visibility": "workspace",
+        "lifecycle": "shadow",
+        "shadow_locked": true,
+        "editable": true,
+        "owner_ref": utf8_truncate(actor.trim(), 96),
+        "step_count": step_ids.len(),
+        "step_ids": step_ids,
+        "workflow_document": wf_doc,
+        "static_validation": validation.clone(),
+        "updated_at": &now_iso,
+        "created_at": created_at_val,
+        "execution_authority": false
+    });
+    drafts.insert(draft_id.clone(), record.clone());
+    let payload = json!({
+        "schema_version": "1.0.0",
+        "updated_at": &now_iso,
+        "draft_count": drafts.len(),
+        "drafts": drafts
+    });
+    db.execute_audited_kv_mutation(
+        WORKFLOW_DRAFTS_KV_KEY,
+        &payload.to_string(),
+        actor,
+        "governance.workflow.draft.save",
+        idempotency_key,
+    )
+    .await
+    .map_err(|_| {
+        (
+            500,
+            json!({ "code": "workflow_draft_persist_failed", "message": "워크플로 초안 저장 중 오류가 발생했습니다." }),
+        )
+    })?;
+    Ok(json!({
+        "persisted": true,
+        "execution_authority": false,
+        "draft": record,
+        "validation": validation
+    }))
+}
+
+pub async fn delete_workflow_draft(
+    db: &DbHandle,
+    draft_id: &str,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    let clean_id = draft_id.trim();
+    if !is_valid_workflow_slug(clean_id) {
+        return Err((
+            400,
+            json!({ "code": "invalid_draft_id", "message": "유효하지 않은 워크플로 초안 ID입니다." }),
+        ));
+    }
+    if !db.is_configured() {
+        return Err((
+            503,
+            json!({ "code": "postgres_unconfigured", "message": "PostgreSQL 원장이 구성되지 않았습니다." }),
+        ));
+    }
+    if !db.mutations_allowed() {
+        return Err((
+            403,
+            json!({ "code": "db_writes_disabled", "message": "읽기 전용 모드에서는 초안을 삭제할 수 없습니다." }),
+        ));
+    }
+    let _guard = WORKFLOW_DRAFTS_WRITE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let mut drafts = load_workflow_drafts_map(db).await;
+    let Some(existing) = drafts.get(clean_id) else {
+        return Err((
+            404,
+            json!({ "code": "workflow_draft_not_found", "message": "삭제할 워크플로 초안을 찾을 수 없습니다." }),
+        ));
+    };
+    let origin = existing
+        .get("origin")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if origin != "operator-draft" {
+        return Err((
+            403,
+            json!({ "code": "workflow_draft_not_deletable", "message": "사용자 초안(operator-draft)만 삭제할 수 있습니다." }),
+        ));
+    }
+    drafts.remove(clean_id);
+    let now_iso = format_utc_now_iso();
+    let payload = json!({
+        "schema_version": "1.0.0",
+        "updated_at": now_iso,
+        "draft_count": drafts.len(),
+        "drafts": drafts
+    });
+    db.execute_audited_kv_mutation(
+        WORKFLOW_DRAFTS_KV_KEY,
+        &payload.to_string(),
+        actor,
+        "governance.workflow.draft.delete",
+        idempotency_key,
+    )
+    .await
+    .map_err(|_| {
+        (
+            500,
+            json!({ "code": "workflow_draft_delete_failed", "message": "워크플로 초안 삭제 중 오류가 발생했습니다." }),
+        )
+    })?;
+    Ok(json!({
+        "deleted": true,
+        "draft_id": clean_id,
+        "execution_authority": false
+    }))
+}
+
 pub async fn fetch_workflows(
     db: &DbHandle,
     mode_filter: Option<&str>,
@@ -6834,57 +8003,98 @@ pub async fn fetch_workflows(
          FROM workflow_definition {where_sql} \
          ORDER BY workflow_name ASC LIMIT 100"
     );
-    let Ok(res) = db.query_single_readonly(&sql).await else {
-        return db.not_measured(
-            "governance",
-            "/api/v4/governance/workflows",
-            "postgres_unreachable",
-        );
-    };
-
-    let mut workflows = Vec::with_capacity(res.rows.len());
-    for row in &res.rows {
-        let def_id = cell_str(row, 0);
-        let name = cell_str(row, 1);
-        let version = cell_str(row, 2);
-        let origin = cell_str(row, 3);
-        let visibility = cell_str(row, 4);
-        let lifecycle = cell_str(row, 5);
-        let owner_ref = cell_str(row, 6);
-        let doc_raw = cell_str(row, 7);
-        let created_at = cell_str(row, 8);
-        let doc_val: Value = serde_json::from_str(&doc_raw).unwrap_or_else(|_| json!({}));
-        let steps = doc_val
-            .get("steps")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let step_names: Vec<String> = steps
-            .iter()
-            .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
-            .collect();
-        workflows.push(json!({
-            "definition_id": def_id,
-            "workflow_name": name,
-            "workflow_version": version,
-            "origin": origin,
-            "visibility": visibility,
-            "lifecycle": lifecycle,
-            "shadow_locked": lifecycle.eq_ignore_ascii_case("shadow"),
-            "owner_ref": owner_ref,
-            "step_count": steps.len(),
-            "step_ids": step_names,
-            "workflow_document": doc_val,
-            "created_at": created_at
-        }));
+    let (res, drafts_map) = tokio::join!(
+        db.query_single_readonly(&sql),
+        load_workflow_drafts_map(db),
+    );
+    let mode_low = clean_opt(mode_filter).map(str::to_ascii_lowercase);
+    let tmpl_low = clean_opt(template_filter).map(str::to_ascii_lowercase);
+    let mut workflows = Vec::with_capacity(drafts_map.len() + res.as_ref().map_or(0, |r| r.rows.len()));
+    let mut user_drafts_count = 0usize;
+    for draft in drafts_map.values() {
+        let lc = draft.get("lifecycle").and_then(Value::as_str).unwrap_or("shadow").to_ascii_lowercase();
+        let nm = draft.get("workflow_name").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let did = draft.get("definition_id").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        if let Some(ref mf) = mode_low {
+            if lc != *mf {
+                continue;
+            }
+        }
+        if let Some(ref tf) = tmpl_low {
+            if !nm.contains(tf.as_str()) && !did.contains(tf.as_str()) {
+                continue;
+            }
+        }
+        user_drafts_count += 1;
+        workflows.push(draft.clone());
     }
+    let (upstream_catalog_measured, catalog_workflows_count) = match res {
+        Ok(res) => {
+            let mut cat_cnt = 0usize;
+            for row in &res.rows {
+                let def_id = cell_str(row, 0);
+                let name = cell_str(row, 1);
+                let version = cell_str(row, 2);
+                let origin = cell_str(row, 3);
+                let visibility = cell_str(row, 4);
+                let lifecycle = cell_str(row, 5);
+                let owner_ref = cell_str(row, 6);
+                let doc_raw = cell_str(row, 7);
+                let created_at = cell_str(row, 8);
+                let doc_val: Value = serde_json::from_str(&doc_raw).unwrap_or_else(|_| json!({}));
+                let steps = doc_val
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let step_names: Vec<String> = steps
+                    .iter()
+                    .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
+                    .collect();
+                let static_val = validate_workflow_draft_static(&doc_val);
+                cat_cnt += 1;
+                workflows.push(json!({
+                    "definition_id": def_id,
+                    "workflow_name": name,
+                    "workflow_version": version,
+                    "origin": origin,
+                    "visibility": visibility,
+                    "lifecycle": lifecycle,
+                    "shadow_locked": lifecycle.eq_ignore_ascii_case("shadow"),
+                    "editable": false,
+                    "owner_ref": owner_ref,
+                    "step_count": steps.len(),
+                    "step_ids": step_names,
+                    "workflow_document": doc_val,
+                    "static_validation": static_val,
+                    "created_at": created_at,
+                    "execution_authority": false
+                }));
+            }
+            (true, cat_cnt)
+        }
+        Err(_) => {
+            if workflows.is_empty() {
+                return db.not_measured(
+                    "governance",
+                    "/api/v4/governance/workflows",
+                    "postgres_unreachable",
+                );
+            }
+            (false, 0)
+        }
+    };
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "upstream_catalog_measured": upstream_catalog_measured,
         "total": workflows.len(),
+        "user_drafts_count": user_drafts_count,
+        "catalog_workflows_count": catalog_workflows_count,
         "workflows": workflows,
-        "items": workflows
+        "items": workflows,
+        "execution_authority": false
     })
 }
 
@@ -7265,6 +8475,31 @@ pub fn is_unified_interview_scope_key(raw: &str) -> Option<&'static str> {
     }
 }
 
+const MAX_ASSESSMENT_INTERVIEWS: usize = 2048;
+
+fn sanitize_optional_evidence_ref(raw: &str) -> Result<String, (u16, Value)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 300 || trimmed.chars().any(char::is_control) || trimmed.contains("..") {
+        return Err((
+            400,
+            json!({ "code": "invalid_evidence_ref", "message": "유효한 https:// URL 또는 내부 경로(/) 형식의 증적 링크만 허용됩니다." }),
+        ));
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let is_safe = low.starts_with("https://")
+        || (trimmed.starts_with('/') && !trimmed.starts_with("//"));
+    if !is_safe {
+        return Err((
+            400,
+            json!({ "code": "invalid_evidence_ref", "message": "증적 링크는 https:// 또는 내부 경로(/)만 허용됩니다." }),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn save_assessment_interview(
     db: &DbHandle,
@@ -7296,6 +8531,7 @@ pub async fn save_assessment_interview(
             json!({ "code": "unknown_control_id", "message": "선택한 공식 평가 카탈로그에 존재하지 않는 문항 코드입니다." }),
         ));
     }
+    let clean_evidence_ref = sanitize_optional_evidence_ref(evidence_ref)?;
     if !db.is_configured() {
         return Err((
             503,
@@ -7310,6 +8546,13 @@ pub async fn save_assessment_interview(
     }
     let _write_guard = assessment_interviews_write_lock().lock().await;
     let mut responses = load_assessment_interviews(db).await;
+    let entry_key = format!("{canon_key}:{cid_norm}");
+    if !responses.contains_key(&entry_key) && responses.len() >= MAX_ASSESSMENT_INTERVIEWS {
+        return Err((
+            400,
+            json!({ "code": "interview_limit_reached", "message": "인터뷰 원장 최대 보관 한도(2,048건)에 도달했습니다." }),
+        ));
+    }
     let now_iso = format_utc_now_iso();
     let clean_choices: Vec<String> = selected_choices
         .iter()
@@ -7317,13 +8560,12 @@ pub async fn save_assessment_interview(
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
         .take(24)
         .collect();
-    let entry_key = format!("{canon_key}:{cid_norm}");
     let record = json!({
         "assessment_key": canon_key,
         "control_id": cid_norm,
         "selected_choices": clean_choices,
         "note": utf8_truncate(note.trim(), 1200),
-        "evidence_ref": utf8_truncate(evidence_ref.trim(), 300),
+        "evidence_ref": clean_evidence_ref,
         "responder": utf8_truncate(responder.trim(), 96),
         "source": "operator-interview",
         "execution_authority": false,
@@ -7808,7 +9050,16 @@ pub async fn fetch_frameworks(
     let (msrc_proj_cnt, runtime_cves, _rt_db_ok) =
         fetch_msrc_projection_and_runtime_cves(db).await;
     let catalog_cve_cnt = msrc_catalog.cves.len() as i64;
-    let msrc_cnt = msrc_proj_cnt.max(catalog_cve_cnt).max(rule_list_msrc_cnt);
+    let msrc_urgent_cnt = msrc_catalog
+        .cves
+        .iter()
+        .filter(|c| is_urgent_msrc_advisory(c, &runtime_cves))
+        .count() as i64;
+    let msrc_cnt = if msrc_urgent_cnt > 0 {
+        msrc_urgent_cnt
+    } else {
+        msrc_proj_cnt.max(rule_list_msrc_cnt)
+    };
     let msrc_eval_source = if msrc_proj_cnt > 0 {
         "msrc-csaf-shadow-assessment"
     } else if catalog_cve_cnt > 0 {
@@ -7834,7 +9085,7 @@ pub async fn fetch_frameworks(
             &runtime_cves,
             search,
             None,
-            None,
+            Some("urgent"),
             None,
             false,
             lim,
@@ -8184,6 +9435,7 @@ pub async fn fetch_frameworks(
         "msrc_summary": {
             "total_cves": msrc_catalog.cves.len(),
             "total_advisories": msrc_catalog.total_advisories,
+            "urgent_advisories_count": msrc_urgent_cnt,
             "exploited_count": msrc_catalog.exploited_count,
             "publicly_disclosed_count": msrc_catalog.publicly_disclosed_count,
             "product_mapping_count": msrc_catalog.product_mapping_count,
@@ -9730,6 +10982,10 @@ fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Value {
     })
 }
 
+fn is_urgent_msrc_advisory(c: &MsrcCveEntry, runtime_cves: &HashSet<String>) -> bool {
+    c.exploit_status == "exploited" || c.publicly_disclosed || runtime_cves.contains(&c.cve_id)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn query_msrc_cves_from_cache(
     catalog: &MsrcCsafCatalogCache,
@@ -9760,7 +11016,11 @@ fn query_msrc_cves_from_cache(
         }
         if let Some(ref e) = exp_low {
             if e != "all" {
-                if e == "publicly_disclosed" {
+                if e == "urgent" {
+                    if !is_urgent_msrc_advisory(c, runtime_cves) {
+                        continue;
+                    }
+                } else if e == "publicly_disclosed" {
                     if !c.publicly_disclosed {
                         continue;
                     }
@@ -10633,6 +11893,7 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "source_revision": msrc.source_revision,
             "total_cves": msrc.cves.len(),
             "total_advisories": msrc.total_advisories,
+            "urgent_advisories_count": msrc.cves.iter().filter(|c| is_urgent_msrc_advisory(c, &runtime_cves)).count(),
             "exploited_count": msrc.exploited_count,
             "publicly_disclosed_count": msrc.publicly_disclosed_count,
             "critical_count": msrc.critical_count,

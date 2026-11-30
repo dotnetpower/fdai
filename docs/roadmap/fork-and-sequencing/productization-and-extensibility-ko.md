@@ -1,8 +1,8 @@
 ---
 title: 제품화 및 확장성 계획
 translation_of: productization-and-extensibility.md
-translation_source_sha: 5ee9714c36c37b5be6c9170377e40a3abfc58e0d
-translation_revised: 2026-10-02
+translation_source_sha: 3ab81bc047b9cbe61c81dd88e3d454d16ab08eef
+translation_revised: 2026-11-30
 ---
 # 제품화 및 확장성 계획
 
@@ -112,7 +112,7 @@ fdaictl extension validate \
 자격 증명, direct 실행기 접근, 네트워크 installer, default-enforce 행동은 schema-level
 실패입니다.
 
-선택적 `extensions/code-assurance/` workspace 패키지는 FDAI 휠 밖에 유지됩니다. `Pull
+선택적 `extensions_rs/code-assurance/` workspace 패키지는 FDAI 휠 밖에 유지됩니다. `Pull
 requests: 읽기` 근거만 사용하고 파일 및 patch character를 제한하며 페이지 나누기 뒤 변경할 수 없는 base 및
 헤드 SHA를 다시 확인하고 omitted patch를 불완전한 커버리지로 보고합니다. 두 도구와 스킬은
 shadow 모드에서 시작합니다. Digest-bound `ExtensionPackage`는 비활성화된 상태로 설치되고 atomic

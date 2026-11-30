@@ -1,11 +1,13 @@
 ---
 title: Phase 1 - 규칙 카탈로그와 T0 결정론적 엔진
 translation_of: phase-1-rule-catalog-t0.md
-translation_source_sha: e8218f27cec3ea341477145c2c591bf8052a0c85
-translation_revised: 2026-09-12
+translation_source_sha: 16dc8451ea0788727a1e2fd2a9c74d1d50f52666
+translation_revised: 2026-11-30
 ---
 
 # 단계 1 - 규칙 카탈로그와 T0 결정론적 엔진
+
+> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 T0 결정론적 엔진과 규칙 카탈로그 파이프라인은 `rule-catalog/` 및 `policies/` 위에서 `crates/core/fdai-domain-core/`와 `services_rs/core-control-plane/`으로 실행합니다.
 
 **목표**: LLM 없이 이벤트의 다수를 해결하는 결정론적 코어(T0) 를 세우고, 첫 자율 버티컬 -
 변경 안전성 - 를 완전히 **shadow 모드**(판정자와 로그, 실행 없음) 로 딜리버리. 이 단계는
@@ -39,7 +41,7 @@ translation_revised: 2026-09-12
   Rego 정책, 수정 템플릿, `remediate.right-size` 연결은 선택적 Cost Governance 확장이
   소유합니다. 비용 동작이 범위에 포함될 때 Phase 1 기본 재생은 해당 패키지를 명시적으로
   조립합니다. 패키지가 없거나 비활성화되면 비용 자산이 추가되지 않습니다. 로더
-  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/rule.py)
+  [`services/core-control-plane/src/fdai/rule_catalog/schema/rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs)
   가 부하 시점에 모든 규칙의 `remediates` / `alternatives` 를 ActionType 카탈로그와,
   `resource_type` 을 CSP-중립 어휘와 교차 검증, **그리고** `policies_root` 가 주어지면
   `policies/` 로 시작하는 모든 `check_logic.reference` 를 디스크에 실제로 존재하는 Rego 파일과
@@ -59,7 +61,7 @@ translation_revised: 2026-09-12
 명시적으로 조립하도록 요구합니다.
 - **정본 `resource_type` 어휘** - [`rule-catalog/vocabulary/resource-types.yaml`](../../../rule-catalog/vocabulary/resource-types.yaml)
   가 3개 버티컬 을 커버하는 초기 CSP-중립 식별자 집합을 열거; 로더 + JSON 스키마 는
-  `services/core-control-plane/src/fdai/rule_catalog/schema/`.
+  `services_rs/core-control-plane/src/rule_catalog/schema/`.
 - **초기 ActionType 카탈로그** - [`rule-catalog/action-types/`](../../../rule-catalog/action-types)
   아래 5 개 shadow-mode `ActionType` 인스턴스: `remediate.disable-public-access`,
   `remediate.tag-add`, `remediate.right-size`, `remediate.rotate-secret`,
@@ -70,11 +72,11 @@ translation_revised: 2026-09-12
   이벤트에 대해 판정과 인용 규칙 id 발행.
   사전 권한 근거는 control loop에 주입된 clock을 사용하므로 고정 replay는 host wall clock이
   아니라 작업 생성 및 감사와 동일한 시간축에서 최신성을 평가합니다.
-  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](../../../services/core-control-plane/src/fdai/core/tiers/t0_deterministic)
+  [`services/core-control-plane/src/fdai/core/tiers/t0_deterministic/`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/)
   는 `resource_type` 으로 키잉된 `RuleIndex` (severity-desc 정렬), `T0Engine` 오케스트레이터,
   그리고 `PolicyEvaluator` DI 심을 배송. P1 에 평가기 두 개가 랜딩:
   실패 시 차단 `AbstainEvaluator` (OPA 미설치 환경 대응 대체 경로) 와
-  [`OpaRegoEvaluator`](../../../services/core-control-plane/src/fdai/core/tiers/t0_deterministic/opa_evaluator.py)
+  [`OpaRegoEvaluator`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t0_deterministic/opa_evaluator.rs)
   - 범위가 제한된 타임아웃 하에 `opa eval --stdin-input --format json` 을 subprocess 로 호출,
   `data.fdai.<derived-path>` 를 조회 해서 `deny` + `deny_reason` 을 해석하는 어댑터.
   바이너리 부재는 fail-fast, 타임아웃/비정상 종료/non-JSON 은 룰 단위 fail-close 라서
@@ -85,7 +87,7 @@ translation_revised: 2026-09-12
   [`rule-catalog/remediation/`](../../../rule-catalog/remediation) 아래 shipped 룰
   하나당 하나씩 배송; 로더 는 부하 시점에 모든 `remediation.template_ref` 가 디스크에
   존재하는지 교차 검증 (실패 시 차단, `check_logic.reference` 게이트 와 대칭). 실행기
-  ([`services/core-control-plane/src/fdai/core/executor/`](../../../services/core-control-plane/src/fdai/core/executor))
+  ([`services/core-control-plane/src/fdai/core/executor/`](../../../crates/core/fdai-domain-core/src/migrated/executor/))
   가 나갈 때 모든 안전성 불변식 를 강제:
   `ResourceLockManager` 로 per-resource 직렬화, `Action.idempotency_key` 로 프로세스 내
   dedup, blast-radius 상한 (`ExecutorConfig.max_affected_resources` /
@@ -93,25 +95,25 @@ translation_revised: 2026-09-12
   거부), 그리고 모든 최종 경로 에 추가 전용 감사 항목 -
   `PUBLISHED` / `ALREADY_EXISTED` / `ABSTAINED_BLAST_RADIUS` /
   `ABSTAINED_RENDER_ERROR` / `REJECTED_MODE` / `REJECTED_INVARIANT`. 딜리버리 레이어는
-  [`GitOpsPrAdapter`](../../../services/core-control-plane/src/fdai/delivery/gitops_pr/adapter.py) 를 배송 -
+  [`GitOpsPrAdapter`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/gitops_pr/adapter.rs) 를 배송 -
   CSP-중립
-  [`RemediationPrPublisher`](../../../services/core-control-plane/src/fdai/shared/providers/remediation_pr.py)
+  [`RemediationPrPublisher`](../../../crates/ports/fdai-ports/src/migrated/providers/remediation_pr.rs)
   프로토콜 의 GitHub REST 구현: Bearer 인증, 쓰기 전 열림 PR 존재 탐색, shadow 가지
   생성 + Contents API 로 patch 커밋, PR 을 **초안** 로 열림 + `shadow` 라벨 +
   `rule:<id>` + `action:<type>`. 머지 안 함, `shadow` 라벨 제거 안 함; 그 경로는 단계 2
   승격 영역.
 - **파이프라인 오케스트레이터** -
-  [`ControlLoop`](../../../services/core-control-plane/src/fdai/core/control_loop/orchestrator.py) 이 P1 스테이지를 종단 간
-  로 배선: [`EventIngest`](../../../services/core-control-plane/src/fdai/core/event_ingest/__init__.py)
+  [`ControlLoop`](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs) 이 P1 스테이지를 종단 간
+  로 배선: [`EventIngest`](../../../crates/core/fdai-domain-core/src/)
   (`idempotency_key` 로 normalize + dedup) →
-  [`TrustRouter`](../../../services/core-control-plane/src/fdai/core/trust_router/__init__.py) (이벤트 의
+  [`TrustRouter`](../../../crates/core/fdai-domain-core/src/) (이벤트 의
   `resource_type` 이 룰 과 매칭되면 T0 로 경로, 아니면 abstain) → `T0Engine` →
-  [`ActionBuilder`](../../../services/core-control-plane/src/fdai/core/executor/action_builder.py) (발견 사항 →
+  [`ActionBuilder`](../../../crates/core/fdai-domain-core/src/migrated/executor/action_builder.rs) (발견 사항 →
   `Action`, 안전성 invariants 는 ActionType 에서 파생) → `ShadowExecutor`. 모든 최종
   결과 (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED` /
   `ABSTAINED_ACTION_BUILD`) 이 추가 전용 감사 기록 를 쓰기; 배송된 룰 + Rego +
   IaC 템플릿이
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
+  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
   에서 실제 OPA 로 e2e fire (opa 없으면 우아하게 건너뜀).
 - **Out-of-band 변경 감지** - 콘솔/수동 변경, 명시적 false-positive 억제 전략과 함께.
 - **인벤토리 어댑터 (Azure)** -
@@ -120,12 +122,12 @@ translation_revised: 2026-09-12
   동시성) + 이벤트 버스에서 소비하는 **Activity-Log 구동 delta**. `ontology_resource` +
   `ontology_link` (`contains`, `attached_to`, `depends_on`) 을 채워서 T0 가 CSP-중립 리소스
   id 를 인용하고 risk-gate 가 그래프 위에서 실제 영향 범위 를 계산할 수 있게 함. 프로토콜
-  스캐폴드는 [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](../../../services/core-control-plane/src/fdai/shared/providers/inventory.py)
+  스캐폴드는 [`services/core-control-plane/src/fdai/shared/providers/inventory.py`](../../../crates/ports/fdai-ports/src/migrated/providers/inventory.rs)
   에 존재; Azure 어댑터
-  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](../../../services/core-control-plane/src/fdai/delivery/azure/inventory.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/inventory.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/inventory.rs)
   는 bounded-concurrency 병렬 샤드 구조, `final=True` atomic-promote 펜스, 그리고
   idempotent-upsert dedup 사전 조건을 제공하고, 실제 Kusto-over-ARG REST 배선은
-  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](../../../services/core-control-plane/src/fdai/delivery/azure/arg_query.py)
+  [`services/core-control-plane/src/fdai/delivery/azure/arg_query.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/arg_query.rs)
   의 `AzureArgQueryFactory` 가 담당 - CSP-중립 `resource_type` 을 vocabulary 의 `azure_arm_type`
   으로 해석, 주입된 `WorkloadIdentity` 로부터 받은 OIDC 토큰으로
   `POST /providers/Microsoft.ResourceGraph/resources` 호출, 범위가 제한된 페이지 상한 하에서
@@ -137,11 +139,11 @@ translation_revised: 2026-09-12
   제공합니다.
 - **픽스처와 회귀 스위트** - 초기 규칙 세트와 감지 경로 커버.
 - **프로즌 시나리오 재생 실행 장치** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
-  가 [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../services/core-control-plane/tests/scenarios/v2026.07) 아래의 모든
+  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
+  가 [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/v2026.07) 아래의 모든
   시나리오를 실제 `ControlLoop.process(...)` 로 shipped 카탈로그 + Rego + IaC 템플릿과
   함께 파라미터화 재생 실행. 각 프로즌 시나리오는
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../services/core-control-plane/tests/scenarios/enrichment/v2026.07)
+  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
   아래의 concrete-payload 오버레이와 페어(P1-replayable) 이거나, 코드 안에 사유
   기재된 `xfail` (T1/T2 또는 risk-gate 미배선). 가드 테스트가 사유 없이 조용히
   스킵되는 시나리오가 없도록 강제.

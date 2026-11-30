@@ -1,8 +1,8 @@
 ---
 title: Hub 수명 주기 운영자 가이드
 translation_of: hub-lifecycle-operator-guide.md
-translation_source_sha: cefc26e4eae2737b98135d6b018543188ed61692
-translation_revised: 2026-10-26
+translation_source_sha: f80813bc1a3f2c7ee24382c6cc14b5af7760a2b7
+translation_revised: 2026-11-30
 ---
 # Hub 수명 주기 운영자 가이드
 
@@ -147,7 +147,7 @@ AI가 비밀값을 만들거나 알고 보관해야 운영할 수 있는 구조�
 경로로 대조한 뒤 승인합니다.
 
 1. 설치본 초기 설정 담당자에게 설치 경계 안에서 `fdai-lifecycle-agent enroll`을 실행해 달라고
-   요청합니다([Agent README](../../lifecycle/agent/README.md#enrolling-this-installation) 참고).
+   요청합니다([Agent README](../../lifecycle_rs/agent/src/) 참고).
    Agent는 자기 클러스터에서 Entity와 상태를 읽고, 고객의 선언 파일에서 설정과 구성을 읽고,
    기존 설치 키로 서명해 **승인 대기** 요청을 제출합니다. 설치본 키 ID와 제출 기한을
    출력하며 개인 키는 출력하지 않습니다.
@@ -438,7 +438,7 @@ Entra 애플리케이션 등록에 그 Hub의 리디렉션 URI가 있어야 합�
 계산을 수행합니다. Plan 계산은 적용이 아닙니다. 에이전트 `poll`은 실행 횟수와 시간이
 제한된 명령이며, 신뢰 설정과 입력 경로도 명시해야 합니다. 설치된 상시 스케줄러가 아닙니다.
 처음에는 `--apply` 없이 실행합니다. 정확한 옵션과 별도 적용 및 복구 조건은
-[에이전트 가이드](../../lifecycle/agent/README.md)를 확인하세요.
+[에이전트 가이드](../../lifecycle_rs/agent/src/)를 확인하세요.
 
 성공은 에이전트가 실제 효과를 관찰하고 결과를 영구 보관해야 인정할 수 있습니다.
 요청 접수, Plan 발급, HTTP 성공, Pod 실행, Plan 없음 응답 몇 번만으로는 부족합니다.
@@ -529,4 +529,4 @@ release마다 공급자와 고객이 설치본 자격 증명을 서로 붙여 �
 | 공급자 발행과 신뢰 검증 한계 | [Release Hub](../../lifecycle/release-hub/README.md) |
 | 고객 등록과 계획 | [Lifecycle Hub](../../lifecycle/hub/README.md) |
 | 설정 키 보관의 선행 조건 | [설정 키 온보딩](lifecycle-configuration-key-onboarding-ko.md) |
-| 에이전트 검증과 복구 | [수명 주기 에이전트](../../lifecycle/agent/README.md) |
+| 에이전트 검증과 복구 | [수명 주기 에이전트](../../lifecycle_rs/agent/src/) |

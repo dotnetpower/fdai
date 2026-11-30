@@ -1,8 +1,8 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: bb6d489d06ff1606da28effabc73cc87fc04e679
-translation_revised: 2026-11-04
+translation_source_sha: 6f01d507b6949cdafbd431746733aafadc94daee
+translation_revised: 2026-11-30
 ---
 # AKS 역방향 커넥터
 
@@ -198,7 +198,7 @@ resize 조건, 그리고 모든 차이는 계속 거부합니다. 서버가 반�
 생략하므로, 수집기는 목록 자체의 kind를 확인한 뒤 이를 채우고 다른 타입을 가리키는 항목은 거부합니다.
 
 로컬 스키마 검증은 고정된 선택적 검증기로 기존 설치 테스트를 실행합니다.
-`uv run --no-sync --with kubernetes-validate==1.36.0 pytest -q --no-cov services/core-control-plane/tests/delivery/test_kubernetes_connector_installation.py -k strict_kubernetes_schemas`를 사용합니다.
+`uv run --no-sync --with kubernetes-validate==1.36.0 pytest -q --no-cov services_rs/core-control-plane/tests/delivery/test_kubernetes_connector_installation.py -k strict_kubernetes_schemas`를 사용합니다.
 생성한 리소스 형태 일곱 개는 Kubernetes 1.30, 1.34, 1.36의 엄격한 스키마 검사를 통과하며
 알 수 없는 필드를 넣은 대조 검사는 거부됩니다. 구조만 검증할 뿐 admission webhook,
 실효 RBAC, 네트워크 적용이나 선택한 클러스터 버전을 검증하지 않습니다. 선택적 검사 세 개는

@@ -1,8 +1,8 @@
 ---
 title: FinOps 패키지 전달 계획
 translation_of: finops-package-delivery-plan.md
-translation_source_sha: 0a8cb010bd27bcdf0ea21841e53cb1d16832e50f
-translation_revised: 2026-10-30
+translation_source_sha: 221e815a4eca3fc0662e5cd13442668d5e4850cd
+translation_revised: 2026-11-30
 ---
 
 # FinOps 패키지 전달 계획
@@ -36,7 +36,7 @@ release, 자산 inventory 및 안정적인 식별자 집합으로 수렴한 뒤�
 
 | 영역 | 현재 근거 | 전달 미비점 |
 |------|-----------|-------------|
-| FinOps 패키지 | `extensions/cost-governance/`, 패키지 빌드, 리소스, 이미지, 수명 주기 테스트 및 이슈 #902 live dev 증적 | 기본 전용 프로필은 패키지 자산을 제외하며, 새 독립 계획이 보존된 N-1 롤백과 exact casefold 복원을 입증했습니다. 적격 campaign과 검토는 W7 작업으로 남습니다. |
+| FinOps 패키지 | `extensions_rs/cost-governance/`, 패키지 빌드, 리소스, 이미지, 수명 주기 테스트 및 이슈 #902 live dev 증적 | 기본 전용 프로필은 패키지 자산을 제외하며, 새 독립 계획이 보존된 N-1 롤백과 exact casefold 복원을 입증했습니다. 적격 campaign과 검토는 W7 작업으로 남습니다. |
 | 비용 자문 | 주입된 Njord 자문 프로바이더, 활성화 gate가 적용된 수집, 분리된 signed 효과 추정 및 복원 collector 실행 `caj-fdai-dev-cost-collect-kbom2sn` | 하나의 live-authoritative 완결 수집을 보존했습니다. 이는 30일 및 표본 100개의 정산 cohort가 아닙니다. |
 | 온톨로지 | 정확한 의미 프로파일, 추가 선언, F1-F8 긍정과 부정 고정본, 그리고 완전한 Identifiable 인터페이스 커버리지 | 프로파일은 활성 온톨로지 release를 핀으로 고정하며 실제 근거는 같은 release에 연결되어야 합니다. |
 | 에이전트 런타임 | 고정 판테온, 소유 topic, 전체 책임 replay, 복구, 정산 및 학습 테스트 | 출처와 합성 근거는 운영 자율성을 입증하지 않습니다. |
@@ -104,13 +104,13 @@ release, 자산 inventory 및 안정적인 식별자 집합으로 수렴한 뒤�
 
 ## W2 - 독립 패키지 기반
 
-`extensions/cost-governance/`를 네임스페이스 `fdai_cost_governance`를 사용하는
+`extensions_rs/cost-governance/`를 네임스페이스 `fdai_cost_governance`를 사용하는
 `fdai-cost-governance` 배포판으로 만듭니다. 빌드와 리소스 동등성을 입증하기 전에는 런타임
 동작을 이동하지 않습니다.
 
 전달 항목:
 
-- `pyproject.toml`, 패키지 버전, 타입이 지정된 공개 facade, `py.typed`, README 및 집중 테스트
+- `Cargo.toml`, 패키지 버전, 타입이 지정된 공개 facade, `py.typed`, README 및 집중 테스트
 - 쿼리 프로필과 패키지 소유 카탈로그 자산의 패키지 리소스 매니페스트와 로더
 - Core의 변경할 수 없는 `VerticalPackageManifest`와 `VerticalPackageBundle` 계약
 - 비활성 우선 trust, digest, host, ontology, provider, duplicate-id 및 cross-reference 검사

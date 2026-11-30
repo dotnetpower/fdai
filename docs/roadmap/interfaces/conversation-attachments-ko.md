@@ -1,7 +1,7 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: 84d506a12f527bc68918b7165e0ae9c4c1aa3aba
-translation_revised: 2026-11-01
+translation_source_sha: dfb8527e7ec71f5dabcdf7bd36a78de6909e495f
+translation_revised: 2026-11-30
 title: 대화 첨부파일
 ---
 # 대화 첨부파일
@@ -31,9 +31,9 @@ title: 대화 첨부파일
 
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
-| 벤더 중립 첨부 메타데이터 | implemented | [`conversation_channel.py`](../../../services/core-control-plane/src/fdai/shared/providers/conversation_channel.py), [`test_channel_gateway.py`](../../../services/core-control-plane/tests/conversation/test_channel_gateway.py) | `ChannelAttachment`와 `InboundTurn`은 범위가 제한된 opaque 메타데이터를 강제합니다. 이 계약이 벤더 어댑터 구현을 의미하지는 않습니다. |
-| 명시적 첨부 용도 | implemented | [`attachment_directive.py`](../../../services/core-control-plane/src/fdai/core/conversation/attachment_directive.py), [`test_attachment_directive.py`](../../../services/core-control-plane/tests/core/conversation/test_attachment_directive.py) | 정확한 선행 directive만 담당 체계 인수인계 의도를 선택하며 일반 문장과 파일 이름은 선택하지 않습니다. 조직도 가져오기는 `report_line_bootstrap`을 사용하는 전용 Console 업로드를 통해 처리하며 일반 채널 첨부에서 추론하지 않습니다. |
-| 채널 인제스트 gateway seam | implemented | [`channel_gateway.py`](../../../services/core-control-plane/src/fdai/core/conversation/channel_gateway.py), [`test_channel_gateway.py`](../../../services/core-control-plane/tests/conversation/test_channel_gateway.py) | Gateway는 주입된 ingestor를 받고 없으면 실패 시 차단합니다. 구체적인 protected-ingestion 구현은 아닙니다. |
+| 벤더 중립 첨부 메타데이터 | implemented | [`conversation_channel.py`](../../../crates/ports/fdai-ports/src/migrated/providers/conversation_channel.rs), [`test_channel_gateway.py`](../../../_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | `ChannelAttachment`와 `InboundTurn`은 범위가 제한된 opaque 메타데이터를 강제합니다. 이 계약이 벤더 어댑터 구현을 의미하지는 않습니다. |
+| 명시적 첨부 용도 | implemented | [`attachment_directive.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/attachment_directive.rs), [`test_attachment_directive.py`](../../../_archive/python/services/core-control-plane/tests/core/conversation/test_attachment_directive.py) | 정확한 선행 directive만 담당 체계 인수인계 의도를 선택하며 일반 문장과 파일 이름은 선택하지 않습니다. 조직도 가져오기는 `report_line_bootstrap`을 사용하는 전용 Console 업로드를 통해 처리하며 일반 채널 첨부에서 추론하지 않습니다. |
+| 채널 인제스트 gateway seam | implemented | [`channel_gateway.py`](../../../crates/core/fdai-domain-core/src/migrated/conversation/channel_gateway.rs), [`test_channel_gateway.py`](../../../_archive/python/services/core-control-plane/tests/conversation/test_channel_gateway.py) | Gateway는 주입된 ingestor를 받고 없으면 실패 시 차단합니다. 구체적인 protected-ingestion 구현은 아닙니다. |
 | Slack 첨부 전달 | implemented | Operator `channel_edge/{slack_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 서명된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 고정 HTTPS 호스트를 통해 `files.info`를 해석하고 비공개 바이트를 이름이 없는 범위 제한 스풀로 스트리밍합니다. |
 | Teams 첨부 전달 | implemented | Operator `channel_edge/{teams_ingress,attachment_handoff}.py`, 집중 전달, 환경 및 파이프라인 검사 | 인증된 어댑터는 범위가 제한된 불투명 메타데이터를 유지하고 페이로드 URL을 버립니다. 구성된 HTTPS 해석기, 호스트 허용 목록 및 토큰 대상 허용 목록만 사용합니다. |
 | 보호된 채널 인제스트 조립 | implemented | `fdai_ingestion_api_service/channel_attachment*.py`, Operator `channel_edge/{composition,pipeline}.py`, 인제스트 집중 테스트 28개와 Operator 집중 테스트 236개 | 별도 내부 인제스트 워크로드가 허용, 정본 업로드, 영속 재생, 최종 상태 관측 및 인용 반환을 담당합니다. 프로바이더 바이트는 Kafka에 들어가지 않습니다. |
@@ -41,8 +41,8 @@ title: 대화 첨부파일
 | Core 정확한 문서 조회 | implemented | `governed_document_reader.py`, `postgres_governed_document_read.py`, `semantic_turn_processor.py`, Core 및 담당 체계 집중 테스트 377개 | Core는 요청에 결속된 모든 버전을 다시 권한 확인하고 정확한 식별자 집합만 검색합니다. 최종 결과는 문서 맥락 다이제스트와 실제 반환된 정확한 인용 집합을 되돌려야 합니다. |
 | 공유 의미 최종 전달 | implemented | Core 의미 턴 처리기, Operator 의미 턴 런타임 및 presentation, 집중 Core 및 Operator 테스트 | 공유 묶음은 유효한 `held` assurance 평가를 수락하고 답변 생성 출처를 보존하며 assurance 런타임 실패와 결과 저장소 실패를 구분합니다. 첨부 인용과 권한은 바뀌지 않습니다. |
 | Web 채팅 문서 참조 | implemented | Operator `document_refs.py`, `postgres_document_refs.py`, `factory.py`, Operator 이행 `20260914_operator_conversation_document_refs.py`, 집중 Operator 및 이행 검사 | Operator는 영속 semantic 게시 전에 원시 참조를 서버 소유 `web_reference` 맥락으로 바꿉니다. 범위가 제한된 `SECURITY DEFINER` 함수는 원시 테이블 읽기 권한을 부여하지 않으면서 문서 테이블 소유권을 보존하고 업로더 또는 읽기 그룹 접근을 권한 확인합니다. |
-| Web 채팅 인라인 이미지 해석 경로 | in-progress | [`composer-attachments.view.tsx`](../../../console/src/deck/composer-attachments.view.tsx), [`backend-context.ts`](../../../console/src/deck/backend-context.ts), [`conversation_images.py`](../../../services/core-control-plane/src/fdai/delivery/conversation_images.py), [`postgres_conversation_images.py`](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_conversation_images.py) | Console 캡처, 요청 직렬화, 범위가 제한된 이미지 저장소, 이행 및 과거 이미지 렌더링은 존재합니다. 서버의 이미지 해석, 의미 요청 전달 및 운영 저장소 연결은 미완료입니다. 지원하지 않는 이미지는 거부해야 하며, 이미지를 버린 뒤 텍스트만으로 답해서는 안 됩니다. |
-| 문서 이미지 OCR | implemented | [`processing.py`](../../../services/document-processing-worker/src/fdai_document_worker_service/adapters/processing.py), [`production.py`](../../../services/document-processing-worker/src/fdai_document_worker_service/production.py), [`test_ingestion_adapter_readiness.py`](../../../services/document-processing-worker/tests/test_ingestion_adapter_readiness.py) | Document worker는 OCR endpoint가 설정되면 범위가 제한된 Document Intelligence `prebuilt-read`를 연결하고 그렇지 않으면 실패 시 차단합니다. 이 구현만으로 채널 또는 inline 채팅 인제스트가 완성되지는 않습니다. |
+| Web 채팅 인라인 이미지 해석 경로 | in-progress | [`composer-attachments.view.tsx`](../../../console/src/deck/composer-attachments.view.tsx), [`backend-context.ts`](../../../console/src/deck/backend-context.ts), [`conversation_images.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/conversation_images.rs), [`postgres_conversation_images.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_conversation_images.rs) | Console 캡처, 요청 직렬화, 범위가 제한된 이미지 저장소, 이행 및 과거 이미지 렌더링은 존재합니다. 서버의 이미지 해석, 의미 요청 전달 및 운영 저장소 연결은 미완료입니다. 지원하지 않는 이미지는 거부해야 하며, 이미지를 버린 뒤 텍스트만으로 답해서는 안 됩니다. |
+| 문서 이미지 OCR | implemented | [`processing.py`](../../../services_rs/document-processing-worker/src/migrated/adapters/processing.rs), [`production.py`](../../../services_rs/document-processing-worker/src/migrated/production.rs), [`test_ingestion_adapter_readiness.py`](../../../_archive/python/services/document-processing-worker/tests/test_ingestion_adapter_readiness.py) | Document worker는 OCR endpoint가 설정되면 범위가 제한된 Document Intelligence `prebuilt-read`를 연결하고 그렇지 않으면 실패 시 차단합니다. 이 구현만으로 채널 또는 inline 채팅 인제스트가 완성되지는 않습니다. |
 
 ### 구현 이력
 

@@ -286,7 +286,7 @@ then starts the catalog Job only after `caj-<workload>-migrate` succeeds. Both J
 managed identity and PostgreSQL secret reference, but catalog materialization creates reference
 projections only; it does not create detected runtime issues, readiness, or execution authority.
 
-After Core state ownership moves to `services/core-control-plane/<environment>.tfstate`, the
+After Core state ownership moves to `services_rs/core-control-plane/<environment>.tfstate`, the
 legacy platform root retains the shared Container Apps environment and scheduled Jobs but no
 longer declares the Core Container App resource. Its deterministic Core name remains available for
 health and effect checks, and monitoring constructs the live ARM id from that name. The historical

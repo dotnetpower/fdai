@@ -211,8 +211,8 @@ Use a local Chromium context for repeatable dimensions and inspect a full-size s
 Run `npm --prefix tools/manual-studio run check` from the repository root. The opening contracts in
 [test/prototype.test.mjs](test/prototype.test.mjs) protect its content boundaries and stylesheet scope.
 When adding a runtime-loaded asset, update the
-[static artifact allowlist](../../scripts/deployment/azure/build_manual_studio_artifact.py) and its
-[integration test](../../tests/integration/scripts/test_build_manual_studio_artifact.py).
+[static artifact allowlist](../../_archive/python/scripts/deployment/azure/build_manual_studio_artifact.py) and its
+[integration test](../../_archive/python/tests/integration/scripts/test_build_manual_studio_artifact.py).
 
 Store screenshots and PDFs outside the repository. Record only performed checks, their slide scope,
 and the tested content revision; retain older evidence as history rather than silently relabeling it.

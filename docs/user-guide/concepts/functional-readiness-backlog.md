@@ -39,9 +39,9 @@ However, an owner's explicit required operational gate cannot be excluded merely
 "installation qualification." Optional expansion remains separate from the accepted support scope.
 
 Concrete source cross-checks include the
-[protected-download denial](../../../services/document-ingestion-api/src/fdai_ingestion_api_service/download.py),
-[independent activation readback](../../../services/document-processing-worker/src/fdai_document_worker_service/cloud_activation.py),
-[whole-tuple retained-Pattern qualification contract](../../../services/core-control-plane/src/fdai/core/tiers/t1_lightweight/retained_pattern_bindings.py),
+[protected-download denial](../../../services_rs/document-ingestion-api/src/migrated/download.rs),
+[independent activation readback](../../../services_rs/document-processing-worker/src/migrated/cloud_activation.rs),
+[whole-tuple retained-Pattern qualification contract](../../../crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/retained_pattern_bindings.rs),
 and the Release maximum and CLI paths linked below. These support bounded conclusions, not a
 claim that every source file was reviewed.
 
@@ -183,7 +183,7 @@ The [governance](../../roadmap-implementation/decisioning/operator-governance-pr
   [F07 measurement work](functional-readiness.md#f07-installation-activation-and-measurement)
   for cost settlement rather than counting it twice.
 - [ ] **A01, Release ceilings:** Replace the interim
-  [shadow-only source](../../../services/core-control-plane/src/fdai/runtime/policy_administration.py)
+  [shadow-only source](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/policy_administration.rs)
   with production Release `capabilities` maximums under
   [#1822](https://github.com/dotnetpower/fdai/issues/1822). Prove trusted exact-release admission,
   missing/mismatched input denial, and rejection above the ceiling without weakening recall.

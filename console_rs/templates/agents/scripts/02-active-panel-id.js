@@ -1026,12 +1026,13 @@
               orgCntText.setAttribute("text-anchor", "end");
               orgCntText.setAttribute("fill", "var(--cs-text-soft)");
               orgCntText.setAttribute("pointer-events", "none");
-              const ox = Number(orgRect.getAttribute("x") || 0) + Number(orgRect.getAttribute("width") || 124) - 8;
-              const oy = Number(orgRect.getAttribute("y") || 0) + Number(orgRect.getAttribute("height") || 48) - 8;
-              orgCntText.setAttribute("x", String(ox));
-              orgCntText.setAttribute("y", String(oy));
               orgNode.appendChild(orgCntText);
             }
+            // Place count on Row 1 immediately left of status dot so Row 2 role text owns full width
+            const ox = Number(orgRect.getAttribute("x") || 0) + Number(orgRect.getAttribute("width") || 176) - 20;
+            const oy = Number(orgRect.getAttribute("y") || 0) + 23;
+            orgCntText.setAttribute("x", String(ox));
+            orgCntText.setAttribute("y", String(oy));
             const ov = Number(a.liveEventCount);
             orgCntText.textContent = ov >= 1000 ? `${(ov / 1000).toFixed(1)}k` : String(ov);
           } else if (orgCntText) {
@@ -1045,9 +1046,9 @@
               orgRing.setAttribute("class", "fdai-svg-live-ring");
               orgRing.setAttribute("x", String(Number(orgRect.getAttribute("x") || 0) - 3));
               orgRing.setAttribute("y", String(Number(orgRect.getAttribute("y") || 0) - 3));
-              orgRing.setAttribute("width", String(Number(orgRect.getAttribute("width") || 124) + 6));
-              orgRing.setAttribute("height", String(Number(orgRect.getAttribute("height") || 48) + 6));
-              orgRing.setAttribute("rx", "9");
+              orgRing.setAttribute("width", String(Number(orgRect.getAttribute("width") || 176) + 6));
+              orgRing.setAttribute("height", String(Number(orgRect.getAttribute("height") || 54) + 6));
+              orgRing.setAttribute("rx", "6");
               orgRing.setAttribute("pointer-events", "none");
               orgNode.insertBefore(orgRing, orgRect);
             }
@@ -1068,7 +1069,7 @@
           const isIdle = a.status === "idle" || a.status === "unobserved";
           node.classList.toggle("is-idle-node", isIdle);
 
-          // Compact live event count inside node box (>=12px, guaranteed gap from 4-char Korean subtitle)
+          // Live event count on Row 1 immediately left of status dot (Row 2 role label owns full box width in KO/EN)
           let cntText = node.querySelector("text[data-ag-count]");
           const showCnt = typeof a.liveEventCount === "number" && a.liveEventCount > 0;
           if (showCnt && rect) {
@@ -1080,12 +1081,12 @@
               cntText.setAttribute("text-anchor", "end");
               cntText.setAttribute("fill", "var(--cs-text-soft)");
               cntText.setAttribute("pointer-events", "none");
-              const rx = Number(rect.getAttribute("x") || 0) + Number(rect.getAttribute("width") || 140) - 8;
-              const ry = Number(rect.getAttribute("y") || 0) + Number(rect.getAttribute("height") || 52) - 11;
-              cntText.setAttribute("x", String(rx));
-              cntText.setAttribute("y", String(ry));
               node.appendChild(cntText);
             }
+            const rx = Number(rect.getAttribute("x") || 0) + Number(rect.getAttribute("width") || 192) - 20;
+            const ry = Number(rect.getAttribute("y") || 0) + 24;
+            cntText.setAttribute("x", String(rx));
+            cntText.setAttribute("y", String(ry));
             const nVal = Number(a.liveEventCount);
             cntText.textContent = nVal >= 1000 ? `${(nVal / 1000).toFixed(1)}k` : String(nVal);
           } else if (cntText) {
@@ -1100,9 +1101,9 @@
               ring.setAttribute("class", "fdai-svg-live-ring");
               ring.setAttribute("x", String(Number(rect.getAttribute("x") || 0) - 3));
               ring.setAttribute("y", String(Number(rect.getAttribute("y") || 0) - 3));
-              ring.setAttribute("width", String(Number(rect.getAttribute("width") || 120) + 6));
-              ring.setAttribute("height", String(Number(rect.getAttribute("height") || 44) + 6));
-              ring.setAttribute("rx", "7");
+              ring.setAttribute("width", String(Number(rect.getAttribute("width") || 192) + 6));
+              ring.setAttribute("height", String(Number(rect.getAttribute("height") || 56) + 6));
+              ring.setAttribute("rx", "6");
               ring.setAttribute("pointer-events", "none");
               node.insertBefore(ring, rect);
             }

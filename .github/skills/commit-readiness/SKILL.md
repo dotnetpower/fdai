@@ -13,7 +13,7 @@ scope: repository
 Load this skill only after the normal commit path fails or when one task-owned file also contains
 unrelated edits. It does not authorize a commit, replace focused validation, or permit hook bypasses.
 The executable sources of truth are [`.githooks/pre-commit`](../../../.githooks/pre-commit) and
-[`.pre-commit-config.yaml`](../../../.pre-commit-config.yaml).
+[`.pre-commit-config.yaml`](../../../.githooks/pre-commit).
 
 ## Normal path
 

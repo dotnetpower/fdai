@@ -417,24 +417,24 @@ using the existing
 entry point and these selectors (no repository-wide suite):
 
 ```text
-services/core-control-plane/tests/core/mscp_profile/test_control_loop_shadow.py
-services/core-control-plane/tests/assurance_twin/test_prediction_feedback_contract.py
-services/core-control-plane/tests/assurance_twin/test_model_registry.py
-services/core-control-plane/tests/assurance_twin/test_feedback_rebuild.py
-services/core-control-plane/tests/delivery/measurement/test_feedback_revision_source.py
-services/core-control-plane/tests/assurance_twin/test_feedback_reliability.py
-services/core-control-plane/tests/assurance_twin/test_feedback_registry_boundaries.py
-services/core-control-plane/tests/assurance_twin/test_runtime.py
-services/core-control-plane/tests/scenarios/test_v2026_07_replay.py::test_sre_successful_full_loop_closes_only_on_independent_effect_observation
-services/core-control-plane/tests/core/test_control_loop_t1_wire.py
+services_rs/core-control-plane/tests/core/mscp_profile/test_control_loop_shadow.py
+services_rs/core-control-plane/tests/assurance_twin/test_prediction_feedback_contract.py
+services_rs/core-control-plane/tests/assurance_twin/test_model_registry.py
+services_rs/core-control-plane/tests/assurance_twin/test_feedback_rebuild.py
+services_rs/core-control-plane/tests/delivery/measurement/test_feedback_revision_source.py
+services_rs/core-control-plane/tests/assurance_twin/test_feedback_reliability.py
+services_rs/core-control-plane/tests/assurance_twin/test_feedback_registry_boundaries.py
+services_rs/core-control-plane/tests/assurance_twin/test_runtime.py
+services_rs/core-control-plane/tests/scenarios/test_v2026_07_replay.py::test_sre_successful_full_loop_closes_only_on_independent_effect_observation
+services_rs/core-control-plane/tests/core/test_control_loop_t1_wire.py
 tests/integration/scripts/test_decision_boundary_coverage.py
-services/core-control-plane/tests/core/tiers/t1_lightweight/test_retained_patterns.py
-services/core-control-plane/tests/core/tiers/t1_lightweight/test_retained_pattern_audit.py
-services/core-control-plane/tests/core/tiers/t1_lightweight/test_eligibility_comparison.py
-services/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py
-services/core-control-plane/tests/persistence/test_local_pattern_withdrawal.py
-services/core-control-plane/tests/persistence/test_local_pattern_qualification.py
-services/core-control-plane/tests/persistence/test_scalar_feedback_transaction.py
+services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_retained_patterns.py
+services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_retained_pattern_audit.py
+services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_eligibility_comparison.py
+services_rs/core-control-plane/tests/core/tiers/t1_lightweight/test_contextual_reuse.py
+services_rs/core-control-plane/tests/persistence/test_local_pattern_withdrawal.py
+services_rs/core-control-plane/tests/persistence/test_local_pattern_qualification.py
+services_rs/core-control-plane/tests/persistence/test_scalar_feedback_transaction.py
 ```
 
 The final round-three selection passed all 539 tests in 100.67 seconds (exit 0).

@@ -7,6 +7,7 @@ pub mod db;
 pub mod domains;
 pub mod governance_security_policy;
 pub mod lineage_graph_layout;
+pub mod pdf_engine;
 pub mod repos;
 pub mod shell;
 pub mod stencil;
@@ -180,6 +181,7 @@ pub struct AppState {
     pub azure_icons_dir: PathBuf,
     pub agent_icons_dir: PathBuf,
     pub stencil: Arc<stencil::StencilPolicy>,
+    pub self_knowledge: fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore,
 }
 
 impl AppState {
@@ -195,6 +197,10 @@ impl AppState {
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
+        let self_knowledge =
+            fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(
+                repo_root.clone(),
+            );
         Self {
             workspace_root: repo_root,
             operator_url,
@@ -207,6 +213,7 @@ impl AppState {
             azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
+            self_knowledge,
         }
     }
 
@@ -222,6 +229,10 @@ impl AppState {
             if rust_owned.is_dir() { rust_owned } else { repo_root.join("console/public/agent-icons") }
         };
         let azure_icons_dir = repo_root.join("tools/architecture-diagrams/assets/azure");
+        let self_knowledge =
+            fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore::new(
+                repo_root.clone(),
+            );
         Self {
             workspace_root: repo_root,
             operator_url,
@@ -234,6 +245,7 @@ impl AppState {
             azure_icons_dir,
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
+            self_knowledge,
         }
     }
 

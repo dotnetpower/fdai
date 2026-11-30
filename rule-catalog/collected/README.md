@@ -63,7 +63,7 @@ is already present.
 - [../catalog/](../catalog/) - hand-authored T0-ready rules.
 - [../profiles/](../profiles/) - named bundles that reference rules
   from either tree.
-- [../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/](../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/)
+- [../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/](../../services_rs/core-control-plane/src/)
   - parser plugins (`rule-yaml`, `rego`, `azure-policy-json`, ...).
-- [../../services/core-control-plane/src/fdai/rule_catalog/pipeline/collect/](../../services/core-control-plane/src/fdai/rule_catalog/pipeline/collect/)
+- [../../services/core-control-plane/src/fdai/rule_catalog/pipeline/collect/](../../services_rs/core-control-plane/src/)
   - collector + fetch adapters.

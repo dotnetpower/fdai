@@ -294,7 +294,7 @@ the hold duration or its own read time, and the `detected` verdict keeps its cur
 ### Scenario-lab provider package design
 
 The scenario-lab binding is an optional installable extension package, `fdai-governed-chaos-provider`,
-under `extensions/governed-chaos-provider/`. It registers exactly one Python entry point:
+under `extensions_rs/governed-chaos-provider/`. It registers exactly one Python entry point:
 
 ```toml
 [project.entry-points."fdai.governed_chaos"]

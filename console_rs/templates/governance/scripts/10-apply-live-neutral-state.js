@@ -280,15 +280,17 @@
         set("wfActiveName", isNotMeasured ? "미측정" : "실측 워크플로 불러오는 중...");
         setBadgeEl(document.getElementById("wfModeBadge"), "neutral", "Shadow 잠금", true);
         setBadgeEl(document.getElementById("wfDryRunBadge"), "neutral", val, true);
-        set("wfNode1Sub", val);
-        set("wfNode2Sub", val);
-        set("wfNode3Sub", val);
-        set("wfNode4Sub", val);
         set("wfYamlPreview", `# ${msg}`);
         showWfValidation("");
+        const stepList = document.getElementById("wfStepTreeList");
+        if (stepList) { clearEl(stepList); stepList.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
+        const wfSvg = document.getElementById("wfDynamicSvg");
+        if (wfSvg) {
+          clearEl(wfSvg);
+          wfSvg.setAttribute("viewBox", "0 0 960 220");
+          wfSvg.appendChild(mkSvgEl("text", { x: "480", y: "114", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
+        }
         const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
-        const tree = panel?.querySelector(".graph-tree");
-        if (tree) { clearEl(tree); tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
         ["[data-ginsp-name]", "[data-ginsp-type]", "[data-ginsp-status]", "[data-ginsp-lineage]"].forEach((s) => {
           const el = panel?.querySelector(s);
           if (el) el.textContent = val;
@@ -454,10 +456,11 @@
       restoreSel("promo:list", "#govPromoList");
       restoreSel("promo:history", "#promoAuditHistory");
       restoreSel("wf:select", "#wfTemplateSelect");
-      restoreSel("wf:tree", '.panel-view[data-panel-id="workflow-builder"] .graph-tree');
-      restoreSel("wf:aside", '.panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector');
       restoreAttr("wf:dryRunBtn", "#wfDryRunBtn");
       restoreAttr("wf:prGuideBtn", "#wfPrGuideBtn");
+      if (typeof applyWfTemplate === "function") {
+        applyWfTemplate(document.getElementById("wfTemplateSelect")?.value || "pg-pool");
+      }
       restoreSel("knowledge:sourceGrid", '.panel-view[data-panel-id="knowledge"] .gov-source-grid');
       restoreSel("knowledge:tbody", '.panel-view[data-panel-id="knowledge"] table.cs-table tbody');
       restoreSel("github:listHead", '.panel-view[data-panel-id="github"] .wb-list-head strong');

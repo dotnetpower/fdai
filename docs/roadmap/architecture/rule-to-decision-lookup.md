@@ -184,7 +184,7 @@ microseconds to milliseconds.
 
 ### ActionType Contract
 
-An **ActionType** ([schema](../../../services/core-control-plane/src/fdai/shared/contracts/ontology/action-type.json))
+An **ActionType** ([schema](../../../crates/contracts/fdai-contracts/src/))
 declares one CSP-neutral mutation category and the safety invariants for every instance
 of it. All fields except `preconditions` / `stop_conditions` / `blast_radius` /
 `description` are required.

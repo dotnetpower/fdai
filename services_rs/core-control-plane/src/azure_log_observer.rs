@@ -47,6 +47,7 @@ const MAX_LOG_OBSERVER_INTERVAL_SECS: u64 = 600;
 const HTTP_TIMEOUT_SECS: u64 = 15;
 const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
 const TOKEN_CACHE_TTL: Duration = Duration::from_secs(25 * 60);
+const TOKEN_EXPIRY_SAFETY_MARGIN_SECS: u64 = 120;
 
 #[derive(Debug, Clone)]
 pub struct LogObserverConfig {
@@ -140,7 +141,7 @@ pub struct LogObserverSnapshot {
 #[derive(Debug, Clone)]
 struct CachedToken {
     token: String,
-    acquired_at: Instant,
+    expires_at: Instant,
 }
 
 #[derive(Clone)]
@@ -252,11 +253,11 @@ impl AzureLogObserverState {
         scope: &str,
         force_refresh: bool,
     ) -> Result<String, String> {
-        if !force_refresh {
-            if let Some(cached) = cache.read().await.as_ref() {
-                if cached.acquired_at.elapsed() < TOKEN_CACHE_TTL {
-                    return Ok(cached.token.clone());
-                }
+        if force_refresh {
+            *cache.write().await = None;
+        } else if let Some(cached) = cache.read().await.as_ref() {
+            if Instant::now() < cached.expires_at {
+                return Ok(cached.token.clone());
             }
         }
         let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
@@ -264,10 +265,13 @@ impl AzureLogObserverState {
         let token = adapter
             .acquire_bearer_token(scope, imds_override.as_deref())
             .await?;
-        *cache.write().await = Some(CachedToken {
-            token: token.clone(),
-            acquired_at: Instant::now(),
-        });
+        let ttl = compute_token_cache_ttl(&token, current_unix_secs());
+        if !ttl.is_zero() {
+            *cache.write().await = Some(CachedToken {
+                token: token.clone(),
+                expires_at: Instant::now() + ttl,
+            });
+        }
         Ok(token)
     }
 
@@ -371,7 +375,16 @@ impl AzureLogObserverState {
         })
         .to_string();
 
-        let resp = http_json_request(Method::POST, &url, &token, Some(body)).await;
+        let mut resp = http_json_request(Method::POST, &url, &token, Some(body.clone())).await;
+        if let Err(ref err) = resp {
+            if is_auth_token_error(err) {
+                if let Ok(refreshed) =
+                    Self::acquire_cached_token(&self.log_token_cache, LOG_ANALYTICS_SCOPE, true).await
+                {
+                    resp = http_json_request(Method::POST, &url, &refreshed, Some(body)).await;
+                }
+            }
+        }
         let duration_ms = started.elapsed().as_millis() as u64;
         match resp {
             Ok(val) => {
@@ -426,7 +439,16 @@ impl AzureLogObserverState {
         let url = format!(
             "{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={encoded_filter}&$top=15"
         );
-        let resp = http_json_request(Method::GET, &url, &token, None).await;
+        let mut resp = http_json_request(Method::GET, &url, &token, None).await;
+        if let Err(ref err) = resp {
+            if is_auth_token_error(err) {
+                if let Ok(refreshed) =
+                    Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await
+                {
+                    resp = http_json_request(Method::GET, &url, &refreshed, None).await;
+                }
+            }
+        }
         let duration_ms = started.elapsed().as_millis() as u64;
         match resp {
             Ok(val) => {
@@ -490,21 +512,35 @@ impl AzureLogObserverState {
             });
         }
 
-        let futs = targets.into_iter().map(|t| {
-            let tok = token.clone();
-            async move {
-                let encoded_metric = t.metric_name.replace(' ', "%20");
-                let url = format!(
-                    "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average",
-                    t.arm_id
-                );
-                match http_json_request(Method::GET, &url, &tok, None).await {
-                    Ok(val) => Ok((t, parse_azure_metric_sample(&val))),
-                    Err(err) => Err((t, err)),
+        let probe_with_token = |targets_in: &[MetricTarget], tok_in: &str| {
+            let futs = targets_in.iter().cloned().map(|t| {
+                let tok = tok_in.to_string();
+                async move {
+                    let encoded_metric = t.metric_name.replace(' ', "%20");
+                    let url = format!(
+                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average",
+                        t.arm_id
+                    );
+                    match http_json_request(Method::GET, &url, &tok, None).await {
+                        Ok(val) => Ok((t, parse_azure_metric_sample(&val))),
+                        Err(err) => Err((t, err)),
+                    }
                 }
+            });
+            futures_util::future::join_all(futs)
+        };
+        let mut results = probe_with_token(&targets, &token).await;
+        let all_auth_failed = !results.is_empty()
+            && results
+                .iter()
+                .all(|r| matches!(r, Err((_, err)) if is_auth_token_error(err)));
+        if all_auth_failed {
+            if let Ok(refreshed) =
+                Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await
+            {
+                results = probe_with_token(&targets, &refreshed).await;
             }
-        });
-        let results = futures_util::future::join_all(futs).await;
+        }
         let duration_ms = started.elapsed().as_millis() as u64;
         let targets_probed = results.len();
         let mut targets_succeeded = 0usize;
@@ -658,9 +694,72 @@ pub fn build_log_observer_routes(state: AzureLogObserverState) -> Router {
         .with_state(state)
 }
 
+/// Compute Higher-Order Thought (HOT) coverage, freshness, and lineage health for the
+/// Azure Log/Activity/Metrics Observer (`Heimdall`, `execution_authority = false`).
+#[must_use]
+pub fn compute_log_observer_hot_health(
+    snap: &LogObserverSnapshot,
+    now_epoch_secs: i64,
+) -> fdai_domain_core::higher_order_monitor::HotObserverHealthContract {
+    let poll_secs = snap.interval_secs.max(30) as f64;
+    let elapsed_secs = (snap.total_cycles as f64) * poll_secs;
+    let healthy_subsystems = [
+        snap.logs_status.as_str(),
+        snap.activity_status.as_str(),
+        snap.metrics_status.as_str(),
+    ]
+    .iter()
+    .filter(|s| {
+        s.eq_ignore_ascii_case("healthy")
+            || s.eq_ignore_ascii_case("ok")
+            || s.eq_ignore_ascii_case("unconfigured")
+    })
+    .count() as f64;
+    let covered_secs = if elapsed_secs > 0.0 {
+        elapsed_secs * (healthy_subsystems / 3.0)
+    } else {
+        0.0
+    };
+    let has_error = snap.logs_error.is_some()
+        || snap.activity_error.is_some()
+        || snap.metrics_error.is_some();
+    let last_age_secs = snap.last_synced_at.as_deref().and_then(|ts| {
+        fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(ts)
+            .map(|synced| (now_epoch_secs - synced) as f64)
+    });
+    let unique_events = snap
+        .logs_rows_observed
+        .saturating_add(snap.activity_events_observed)
+        .saturating_add(snap.metrics_points_collected as u64);
+    fdai_domain_core::higher_order_monitor::evaluate_observer_hot_health(
+        "azure-log-observer",
+        elapsed_secs,
+        covered_secs,
+        last_age_secs,
+        poll_secs,
+        has_error,
+        unique_events,
+        1,
+        !snap.execution_authority,
+        !snap.enabled,
+    )
+}
+
 async fn handle_log_status(State(state): State<AzureLogObserverState>) -> impl IntoResponse {
     let snap = state.snapshot.read().await.clone();
-    (StatusCode::OK, Json(snap))
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let hot_health = compute_log_observer_hot_health(&snap, now_secs);
+    let mut payload = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            String::from("hot_health"),
+            serde_json::to_value(&hot_health).unwrap_or_else(|_| json!({})),
+        );
+    }
+    (StatusCode::OK, Json(payload))
 }
 
 async fn handle_log_sync(State(state): State<AzureLogObserverState>) -> impl IntoResponse {
@@ -674,6 +773,59 @@ fn is_valid_azure_guid_or_slug(raw: &str) -> bool {
         && s.len() <= 64
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_auth_token_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.starts_with("http 401:")
+        || low.contains("expiredauthenticationtoken")
+        || low.contains("invalidtokenerror")
+        || (low.starts_with("http 403:") && low.contains("authentication"))
+}
+
+fn decode_base64url_segment(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn parse_jwt_exp_unix_secs(token: &str) -> Option<u64> {
+    let payload_b64 = token.split('.').nth(1)?;
+    let decoded = decode_base64url_segment(payload_b64)?;
+    let payload: Value = serde_json::from_slice(&decoded).ok()?;
+    payload.get("exp").and_then(Value::as_u64)
+}
+
+fn compute_token_cache_ttl(token: &str, now_unix_secs: u64) -> Duration {
+    match parse_jwt_exp_unix_secs(token) {
+        Some(exp) => {
+            let safe_until = exp.saturating_sub(TOKEN_EXPIRY_SAFETY_MARGIN_SECS);
+            if safe_until <= now_unix_secs {
+                Duration::ZERO
+            } else {
+                Duration::from_secs((safe_until - now_unix_secs).min(TOKEN_CACHE_TTL.as_secs()))
+            }
+        }
+        None => TOKEN_CACHE_TTL,
+    }
 }
 
 fn is_allowed_azure_url(url: &str) -> bool {
@@ -1382,5 +1534,36 @@ mod tests {
         assert_eq!(parsed.points, 2);
         assert_eq!(parsed.latest_value, Some(22.25));
         assert_eq!(parsed.latest_timestamp, "2026-11-29T00:45:00Z");
+    }
+
+    #[test]
+    fn jwt_exp_parser_and_auth_error_classifier_prevent_stale_token_loops() {
+        assert!(is_auth_token_error(
+            r#"http 401: {"error":{"code":"ExpiredAuthenticationToken"}}"#
+        ));
+        assert!(is_auth_token_error(
+            r#"http 403: {"error":{"code":"InvalidTokenError","message":"The provided authentication is not valid"}}"#
+        ));
+        assert!(!is_auth_token_error("http 429: too many requests"));
+        assert!(!is_auth_token_error("http request timed out"));
+
+        // {"exp":1800000600} -> base64url = eyJleHAiOjE4MDAwMDA2MDB9
+        let jwt = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE4MDAwMDA2MDB9.sig";
+        assert_eq!(parse_jwt_exp_unix_secs(jwt), Some(1_800_000_600));
+        // 600s remaining minus 120s safety margin = 480s (< 25m cap)
+        assert_eq!(
+            compute_token_cache_ttl(jwt, 1_800_000_000),
+            Duration::from_secs(480)
+        );
+        // Already within 120s of expiry -> do not cache
+        assert_eq!(
+            compute_token_cache_ttl(jwt, 1_800_000_500),
+            Duration::ZERO
+        );
+        // Far-future exp -> capped at TOKEN_CACHE_TTL
+        assert_eq!(
+            compute_token_cache_ttl(jwt, 1_799_990_000),
+            TOKEN_CACHE_TTL
+        );
     }
 }

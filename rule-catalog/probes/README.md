@@ -18,7 +18,7 @@ and
 | `blast_radius_classifier` | External-path versus internal-path health | Requires a fork-supplied `probe-adapters/blast-radius-http` binding. |
 
 [`probe.schema.json`](probe.schema.json) defines the authored shape. The loader in
-[`probe.py`](../../services/core-control-plane/src/fdai/rule_catalog/schema/probe.py) validates
+[`probe.py`](../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/probe.rs) validates
 every manifest and the ActionType loader rejects an unresolved `live_probe_ref`.
 
 ## Contract

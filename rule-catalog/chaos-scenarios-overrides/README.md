@@ -13,6 +13,6 @@ This fork-owned directory narrows parameters on scenarios declared under
 - A new scenario belongs in [`../chaos-scenarios-custom/`](../chaos-scenarios-custom/), not here.
 
 The merge and validation rules live in
-[`scenario_catalog.py`](../../services/core-control-plane/src/fdai/core/chaos/scenario_catalog.py).
+[`scenario_catalog.py`](../../crates/core/fdai-domain-core/src/migrated/chaos/scenario_catalog.rs).
 See [`../chaos-scenarios/README.md`](../chaos-scenarios/README.md) for the canonical scenario
 contract.

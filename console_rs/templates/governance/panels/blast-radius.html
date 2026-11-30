@@ -22,7 +22,7 @@
         <button type="button" class="tree-node-btn" data-gnode-name="kv-prod-kr 예외 회수" data-gnode-type="A3 보안 정책 회수" data-gnode-status="영향 서비스 0건" data-gnode-lineage="만료된 임시 IP 2건 제거" data-gnode-note="내부 Private Endpoint 통신에 영향 없음 확인."><span>kv-prod-kr 예외 회수</span><span class="cs-dot" style="background:var(--sig-sec)"></span></button>
       </aside>
       <div class="graph-canvas-wrap">
-        <div class="graph-canvas-stage">
+        <div class="graph-canvas-stage cs-canvas-stage">
           <svg class="graph-canvas-svg" style="width:100%;height:auto;max-height:360px" viewBox="0 0 760 340" role="img" aria-label="공식 Azure 아이콘 포함 동심원 변경 영향 반경 그래프">
             <circle cx="380" cy="170" r="148" fill="none" stroke="var(--cs-hairline)" stroke-dasharray="5 4" data-hop-ring="2"/>
             <circle cx="380" cy="170" r="92" fill="none" stroke="var(--sig-sre)" stroke-opacity="0.5" stroke-dasharray="4 3" data-hop-ring="1"/>
@@ -60,6 +60,13 @@
               <rect x="510" y="206" width="164" height="52" rx="8" fill="var(--cs-card)" stroke="var(--cs-hairline)"/><image href="/azure-icons/monitor.svg" x="520" y="219" width="26" height="26"/><text x="552" y="231" font-size="12.5" font-weight="600" fill="var(--cs-text)">law-monitor</text><text x="552" y="249" font-size="12" fill="var(--cs-text-soft)">2-Hop 간접 영향</text>
             </g>
           </svg>
+          <div class="cs-canvas-hud cs-canvas-hud--bl">
+            <div class="cs-canvas-hud-pill onto-kg-footer-legend" aria-label="영향 반경 범례">
+              <span><i style="background:var(--sig-human)"></i>변경 중심</span>
+              <span><i style="background:var(--sig-sre)"></i>1-Hop 직접 영향</span>
+              <span><i style="background:var(--sig-auto)"></i>2-Hop 간접 영향</span>
+            </div>
+          </div>
         </div>
         <div class="graph-canvas-foot"><span id="blastCanvasFoot">7대 안전장치: 중지 조건 · 롤백 18초 · 영향 반경 한도 · 드라이런 · 잠금 · 멱등키 · 2단계 감사</span><span>시뮬레이션 전용</span></div>
       </div>
@@ -80,6 +87,15 @@
       </aside>
     </div>
   </section>
+  <details class="cs-disclosure gov-blast-shield-dock" id="govBlastShieldDock">
+    <summary>
+      <span class="cs-status-inline"><span class="cs-dot" id="blastShieldSummaryDot" style="background:var(--sig-live)"></span><strong>구독 보안 가드 · 공격 경로 및 핵심 차단점</strong></span>
+      <span class="cell-muted" id="blastShieldSummaryBadge" style="font-size:12px">실측 상태 확인 · 펼쳐서 차단점 보기</span>
+    </summary>
+    <div class="disc-body" style="padding:10px 0 0">
+      <section class="fdai-shield-card" data-fdai-subscription-shield="blast-radius" aria-label="구독 보안 가드 공격 경로 및 핵심 차단점"></section>
+    </div>
+  </details>
   <section class="gov-blast-list" aria-label="영향 리소스별 상세 목록 (Hop 필터 연동)">
     <div class="card-head" style="margin:0">
       <div>

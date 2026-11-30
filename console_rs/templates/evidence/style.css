@@ -1827,6 +1827,300 @@
       font-variant-numeric: tabular-nums;
     }
 
+    /* RCA Phase 1-3 SRE Workbench (Control Plane v3: 4px/3px/2px, hairline dividers, 0 colored rails, >=12px) */
+    .ev-rca-layout {
+      display: grid;
+      grid-template-columns: 272px minmax(0, 1fr) 316px;
+      gap: 14px;
+      align-items: start;
+      min-width: 0;
+    }
+    .ev-rca-queue {
+      position: sticky;
+      top: 12px;
+      display: grid;
+      gap: 0;
+      padding: 0;
+      overflow: hidden;
+      min-width: 0;
+      max-height: calc(100vh - 210px);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .ev-rca-queue-head {
+      padding: 12px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      display: grid;
+      gap: 8px;
+    }
+    .ev-rca-queue-list {
+      overflow-y: auto;
+      display: grid;
+      align-content: start;
+      overscroll-behavior: contain;
+    }
+    .ev-rca-case-item {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      border-radius: 0;
+      background: transparent;
+      padding: 10px 12px;
+      display: grid;
+      gap: 4px;
+      cursor: pointer;
+      font-family: var(--cs-font);
+      color: var(--cs-text);
+      transition: background-color 140ms ease;
+    }
+    .ev-rca-case-item:hover {
+      background: var(--cs-hover-tint);
+    }
+    .ev-rca-case-item.is-active {
+      background: var(--cs-shade);
+      box-shadow: inset 0 0 0 1px var(--cs-hairline);
+    }
+    .ev-rca-case-item:focus-visible {
+      outline: 2px solid var(--cs-accent, #5b4ee6);
+      outline-offset: -2px;
+    }
+    .ev-rca-case-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .ev-rca-case-title {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .ev-rca-case-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ev-rca-main {
+      display: grid;
+      gap: 14px;
+      min-width: 0;
+    }
+    .ev-rca-gates {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--cs-hairline-soft);
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: transparent;
+    }
+    .ev-rca-gate-cell {
+      padding: 9px 10px;
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+      border-right: 1px solid var(--cs-hairline-soft);
+    }
+    .ev-rca-gate-cell:last-child {
+      border-right: 0;
+    }
+    .ev-rca-gate-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text);
+    }
+    .ev-rca-gate-detail {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--cs-text-soft);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .ev-rca-subsec {
+      display: grid;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+    }
+    .ev-rca-subsec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .ev-rca-subsec-meta {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ev-rca-timeline-list {
+      display: grid;
+      gap: 0;
+    }
+    .ev-rca-tl-row {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: baseline;
+      padding: 7px 6px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      transition: background-color 140ms ease;
+    }
+    .ev-rca-tl-row:hover {
+      background: var(--cs-hover-tint);
+    }
+    .ev-rca-tl-offset {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ev-rca-tl-copy {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+    .ev-rca-tl-title {
+      font-weight: 600;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .ev-rca-tl-src {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ev-rca-tl-time {
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ev-rca-hyp-table th,
+    .ev-rca-hyp-table td {
+      font-size: 12.5px;
+      vertical-align: top;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .ev-rca-blast-body {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      padding: 8px 0 2px;
+    }
+    .ev-rca-blast-cell {
+      padding: 8px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius, 4px);
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
+    .ev-rca-blast-k {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .ev-rca-blast-v {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--cs-text);
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .ev-rca-cite-card {
+      display: grid;
+      gap: 3px;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      text-decoration: none;
+      color: var(--cs-text);
+      transition: background-color 140ms ease;
+    }
+    .ev-rca-cite-card:hover {
+      background: var(--cs-hover-tint);
+    }
+    .ev-rca-cite-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .ev-rca-cite-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--cs-text);
+      line-height: 1.4;
+    }
+    .ev-rca-cite-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .ev-rca-hil-row {
+      padding: 7px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm, 3px);
+      display: grid;
+      gap: 2px;
+      font-size: 12px;
+    }
+    .ev-rca-checklist {
+      margin: 6px 0 0;
+      padding-left: 16px;
+      display: grid;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    @media (max-width: 1320px) {
+      .ev-rca-layout {
+        grid-template-columns: 240px minmax(0, 1fr);
+      }
+      .ev-rca-layout > aside.cs-sticky-inspector {
+        grid-column: 1 / -1;
+      }
+    }
+    @media (max-width: 960px) {
+      .ev-rca-layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .ev-rca-queue {
+        max-height: 260px;
+      }
+      .ev-rca-gates {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .ev-rca-blast-body {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
     /* Dedicated Executive A4 Vector Print / Save-as-PDF Stylesheet (Gartner Editorial Standard) */
     @page {
       size: A4 portrait;

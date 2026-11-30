@@ -10,11 +10,11 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
     },
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use futures_util::stream::{self, Stream, StreamExt};
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Bytes;
 use hyper::Request as HyperRequest;
 use hyper_util::client::legacy::{connect::HttpConnector, Client as HyperClient};
@@ -347,6 +347,27 @@ pub fn router() -> Router<AppState> {
         .route("/api/v4/agents/stream", get(api_agents_stream))
         .route("/api/v4/agents/skills", get(api_agents_skills))
         .route("/api/v4/agents/capabilities", get(api_agents_capabilities))
+        .route("/api/v4/agents/deliberations", get(api_agents_deliberations))
+        .route(
+            "/api/v4/agents/deliberations/policy",
+            get(api_agents_deliberation_policy_get).put(api_agents_deliberation_policy_put),
+        )
+        .route(
+            "/api/v4/agents/deliberations/run",
+            post(api_agents_deliberation_run),
+        )
+        .route(
+            "/api/v4/agents/deliberations/calibrate",
+            post(api_agents_deliberation_calibrate),
+        )
+        .route(
+            "/api/v4/agents/deliberations/{id}",
+            get(api_agents_deliberation_one),
+        )
+        .route(
+            "/api/v4/agents/deliberations/{id}/feedback",
+            post(api_agents_deliberation_feedback),
+        )
 }
 
 fn json_no_store(status: StatusCode, body: Value) -> Response {
@@ -1714,6 +1735,411 @@ async fn api_agents_capabilities(State(state): State<AppState>, headers: HeaderM
     json_no_store(StatusCode::OK, env)
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct DeliberationsListQuery {
+    category: Option<String>,
+    cadence: Option<String>,
+    limit: Option<u16>,
+}
+
+fn resolve_core_base_url(operator_url: &str) -> Option<String> {
+    if let Ok(raw) = std::env::var("FDAI_CORE_URL") {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return Some(trimmed.to_string());
+        }
+    }
+    #[cfg(not(test))]
+    if crate::upstream::is_loopback_base_url(operator_url) {
+        return Some(String::from("http://127.0.0.1:8014"));
+    }
+    #[cfg(test)]
+    let _ = operator_url;
+    None
+}
+
+const MAX_CORE_DELIB_RESP_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DELIB_REQ_JSON_BYTES: usize = 16 * 1024;
+
+static CORE_DELIB_HTTP_CLIENT: OnceLock<HyperClient<HttpConnector, Full<Bytes>>> = OnceLock::new();
+
+fn core_delib_http_client() -> &'static HyperClient<HttpConnector, Full<Bytes>> {
+    CORE_DELIB_HTTP_CLIENT.get_or_init(|| {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(Duration::from_millis(800)));
+        HyperClient::builder(TokioExecutor::new()).build(connector)
+    })
+}
+
+fn is_loopback_origin(raw: &str) -> bool {
+    let low = raw.trim().to_ascii_lowercase();
+    low.starts_with("http://127.0.0.1")
+        || low.starts_with("http://localhost")
+        || low.starts_with("http://[::1]")
+        || low.starts_with("https://127.0.0.1")
+        || low.starts_with("https://localhost")
+}
+
+fn require_deliberation_write_guard(
+    headers: &HeaderMap,
+    operator_url: &str,
+) -> Result<(), Response> {
+    if let Some(auth_val) = headers.get(header::AUTHORIZATION) {
+        let Ok(auth_str) = auth_val.to_str() else {
+            return Err(json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_authorization_header" }),
+            ));
+        };
+        if auth_str.len() > MAX_AUTH_HEADER_LEN || auth_str.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_authorization_header" }),
+            ));
+        }
+    }
+    if let Some(origin_val) = headers.get(header::ORIGIN) {
+        let Ok(origin_str) = origin_val.to_str() else {
+            return Err(json_no_store(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "cross_origin_deliberation_write_denied" }),
+            ));
+        };
+        if origin_str.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_origin_header" }),
+            ));
+        }
+        let has_bearer = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+        if !is_loopback_origin(origin_str) && !has_bearer {
+            return Err(json_no_store(
+                StatusCode::FORBIDDEN,
+                json!({ "ok": false, "error": "cross_origin_deliberation_write_denied" }),
+            ));
+        }
+    }
+    if !crate::upstream::is_loopback_base_url(operator_url) {
+        let has_bearer = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.trim_start().len() > 7 && s.trim_start()[..7].eq_ignore_ascii_case("bearer "));
+        if !has_bearer {
+            return Err(json_no_store(
+                StatusCode::UNAUTHORIZED,
+                json!({ "ok": false, "error": "deliberation_write_requires_authorization" }),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn core_json_request(
+    operator_url: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    timeout_secs: u64,
+) -> Option<(u16, Value)> {
+    let base = resolve_core_base_url(operator_url)?;
+    let url = format!("{base}{path}");
+    let client = core_delib_http_client();
+    let bytes = match body {
+        Some(v) => Bytes::from(serde_json::to_vec(&v).unwrap_or_default()),
+        None => Bytes::new(),
+    };
+    let mut builder = HyperRequest::builder()
+        .method(method)
+        .uri(&url)
+        .header(header::ACCEPT, "application/json");
+    if !bytes.is_empty() {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+    }
+    let req = builder.body(Full::new(bytes)).ok()?;
+    let resp = tokio::time::timeout(Duration::from_secs(timeout_secs), client.request(req))
+        .await
+        .ok()?
+        .ok()?;
+    let status = resp.status().as_u16();
+    let collected = tokio::time::timeout(
+        Duration::from_secs(timeout_secs),
+        resp.into_body().collect(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let raw_bytes = collected.to_bytes();
+    if raw_bytes.len() > MAX_CORE_DELIB_RESP_BYTES {
+        return Some((
+            StatusCode::BAD_GATEWAY.as_u16(),
+            json!({ "ok": false, "error": "upstream_deliberation_response_too_large" }),
+        ));
+    }
+    let parsed = serde_json::from_slice::<Value>(&raw_bytes).unwrap_or(Value::Null);
+    Some((status, parsed))
+}
+
+async fn api_agents_deliberations(
+    State(state): State<AppState>,
+    Query(q): Query<DeliberationsListQuery>,
+) -> Response {
+    let mut path = format!("/internal/deliberations?limit={}", q.limit.unwrap_or(24).clamp(1, 100));
+    if let Some(cat) = q.category.as_deref().map(sanitize_query_token).filter(|s| !s.is_empty()) {
+        path.push_str("&category=");
+        path.push_str(&cat);
+    }
+    if let Some(cad) = q.cadence.as_deref().map(sanitize_query_token).filter(|s| !s.is_empty()) {
+        path.push_str("&cadence=");
+        path.push_str(&cad);
+    }
+    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+        if status == 200 {
+            return json_no_store(
+                StatusCode::OK,
+                json!({
+                    "source": "core-control-plane",
+                    "domain": "agents",
+                    "panel": "agent-activity",
+                    "measurement_status": payload.get("measurement_status").and_then(Value::as_str).unwrap_or("measured"),
+                    "read_only_surface": true,
+                    "grants_execution_authority": false,
+                    "observed_at_unix": unix_epoch_secs(),
+                    "data": payload
+                }),
+            );
+        }
+    }
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "source": "console-v4-rust",
+            "domain": "agents",
+            "panel": "agent-activity",
+            "measurement_status": "not-measured",
+            "reason": "core_deliberation_unavailable",
+            "read_only_surface": true,
+            "grants_execution_authority": false,
+            "observed_at_unix": unix_epoch_secs(),
+            "data": Value::Null
+        }),
+    )
+}
+
+async fn api_agents_deliberation_one(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_deliberation_id" }),
+        );
+    }
+    let path = format!("/internal/deliberations/{trimmed}");
+    if let Some((status, payload)) = core_json_request(&state.operator_url, "GET", &path, None, 10).await {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(
+            code,
+            json!({
+                "source": "core-control-plane",
+                "domain": "agents",
+                "panel": "agent-activity",
+                "measurement_status": if status == 200 { "measured" } else { "not-measured" },
+                "read_only_surface": true,
+                "grants_execution_authority": false,
+                "data": payload
+            }),
+        );
+    }
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "source": "console-v4-rust",
+            "measurement_status": "not-measured",
+            "reason": "core_deliberation_unavailable",
+            "data": Value::Null
+        }),
+    )
+}
+
+async fn api_agents_deliberation_feedback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+        return resp;
+    }
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_deliberation_id" }),
+        );
+    }
+    if body.len() > 16_384 {
+        return json_no_store(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "error": "payload_too_large" }),
+        );
+    }
+    let payload_val: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return json_no_store(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "invalid_json" }),
+            );
+        }
+    };
+    let path = format!("/internal/deliberations/{trimmed}/feedback");
+    if let Some((status, payload)) =
+        core_json_request(&state.operator_url, "POST", &path, Some(payload_val), 15).await
+    {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(
+            code,
+            json!({
+                "source": "core-control-plane",
+                "measurement_status": if status == 200 { "measured" } else { "not-measured" },
+                "data": payload
+            }),
+        );
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "error": "core_deliberation_unavailable" }),
+    )
+}
+
+async fn api_agents_deliberation_policy_get(State(state): State<AppState>) -> Response {
+    if let Some((200, payload)) =
+        core_json_request(&state.operator_url, "GET", "/internal/deliberations/policy", None, 8).await
+    {
+        return json_no_store(
+            StatusCode::OK,
+            json!({
+                "source": "core-control-plane",
+                "measurement_status": "measured",
+                "data": payload
+            }),
+        );
+    }
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "source": "console-v4-rust",
+            "measurement_status": "not-measured",
+            "reason": "core_deliberation_unavailable",
+            "data": Value::Null
+        }),
+    )
+}
+
+async fn api_agents_deliberation_policy_put(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+        return resp;
+    }
+    if serde_json::to_vec(&body).map_or(true, |v| v.len() > MAX_DELIB_REQ_JSON_BYTES) {
+        return json_no_store(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "ok": false, "error": "deliberation_payload_too_large" }),
+        );
+    }
+    if let Some((status, payload)) = core_json_request(
+        &state.operator_url,
+        "PUT",
+        "/internal/deliberations/policy",
+        Some(body),
+        10,
+    )
+    .await
+    {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(code, payload);
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "ok": false, "error": "core_deliberation_unavailable" }),
+    )
+}
+
+async fn api_agents_deliberation_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+        return resp;
+    }
+    if serde_json::to_vec(&body).map_or(true, |v| v.len() > MAX_DELIB_REQ_JSON_BYTES) {
+        return json_no_store(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({ "ok": false, "error": "deliberation_payload_too_large" }),
+        );
+    }
+    if let Some((status, payload)) = core_json_request(
+        &state.operator_url,
+        "POST",
+        "/internal/deliberations/run",
+        Some(body),
+        90,
+    )
+    .await
+    {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(code, payload);
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "ok": false, "error": "core_deliberation_unavailable" }),
+    )
+}
+
+async fn api_agents_deliberation_calibrate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = require_deliberation_write_guard(&headers, &state.operator_url) {
+        return resp;
+    }
+    if let Some((status, payload)) = core_json_request(
+        &state.operator_url,
+        "POST",
+        "/internal/deliberations/calibrate",
+        Some(json!({})),
+        120,
+    )
+    .await
+    {
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+        return json_no_store(code, payload);
+    }
+    json_no_store(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "ok": false, "error": "core_deliberation_unavailable" }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2581,6 +3007,73 @@ mod tests {
             ),
             "watching"
         );
+    }
+
+    #[tokio::test]
+    async fn agents_deliberations_endpoints_and_ui_invariants_when_offline(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let app = build_router(offline_state());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v4/agents/deliberations")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await?.to_bytes())?;
+        assert_eq!(body["measurement_status"], json!("not-measured"));
+        assert_eq!(body["grants_execution_authority"], json!(false));
+        assert_eq!(body["read_only_surface"], json!(true));
+
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v4/agents/deliberations/..%2Fbad")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Cross-origin unauthenticated deliberation write must be rejected (403)
+        let evil_post = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v4/agents/deliberations/run")
+                    .header(header::ORIGIN, "https://evil.example")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))?,
+            )
+            .await?;
+        assert_eq!(evil_post.status(), StatusCode::FORBIDDEN);
+
+        let html_resp = app
+            .oneshot(Request::builder().uri("/agents").body(Body::empty())?)
+            .await?;
+        assert_eq!(html_resp.status(), StatusCode::OK);
+        let html = String::from_utf8_lossy(&html_resp.into_body().collect().await?.to_bytes())
+            .into_owned();
+        for needle in [
+            "data-act-view=\"deliberations\"",
+            "id=\"actPaneDeliberations\"",
+            "id=\"delibPolicyPanel\"",
+            "id=\"delibCalibrateBtn\"",
+            "id=\"delibRunConfirmBtn\"",
+            "cs-delib-turn",
+            "cs-mention-chip",
+            "const delibState =",
+        ] {
+            assert!(
+                html.contains(needle),
+                "missing deliberation UI primitive `{needle}` in /agents HTML"
+            );
+        }
+        Ok(())
     }
 }
 

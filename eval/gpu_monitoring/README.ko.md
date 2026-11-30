@@ -26,26 +26,26 @@ A10, T4, H100 라벨과 두 수집원 매핑, 아홉 시나리오를 조합한 5
 
 | 위치 | 이번 테스트와 관련된 역할 |
 |------|---------------------------|
-| `services/core-control-plane/src/fdai/` | 제어 루프, 탐지, trust routing, 안전성 검토(`risk-gate`), Agent, delivery adapter |
-| `services/operator-service/` | 인증된 운영자 API. 실행 권한을 소유하지 않음 |
-| `services/isolated-executor/` | 권한이 분리된 실행 서비스 |
-| `services/document-ingestion-api/`, `services/document-processing-worker/` | 문서 증거 처리 |
-| `services/system-knowledge-service/` | 독립 패키지인 지식 서비스 후보 |
-| `packages/service-contracts/` | 서비스 간 공통 계약 |
+| `services_rs/core-control-plane/src/` | 제어 루프, 탐지, trust routing, 안전성 검토(`risk-gate`), Agent, delivery adapter |
+| `services_rs/operator-service/` | 인증된 운영자 API. 실행 권한을 소유하지 않음 |
+| `services_rs/isolated-executor/` | 권한이 분리된 실행 서비스 |
+| `services_rs/document-ingestion-api/`, `services_rs/document-processing-worker/` | 문서 증거 처리 |
+| `services_rs/system-knowledge-service/` | 독립 패키지인 지식 서비스 후보 |
+| `crates/contracts/fdai-contracts/` | 서비스 간 공통 계약 |
 | `rule-catalog/`, `policies/` | 규칙, Workflow, ActionType, 정책 |
 | `console/`, `cli/` | 운영자 인터페이스 |
 | `infra/` | 로컬 및 Azure 배포 인프라 |
 | `eval/gpu_monitoring/` | 이번 오프라인 평가. 운영 composition에는 연결하지 않음 |
 
 GPU 신호는 이미
-[signals.py](../../services/core-control-plane/src/fdai/core/detection/signals.py)에
+[signals.py](../../crates/core/fdai-domain-core/src/migrated/detection/signals.rs)에
 정의되어 있습니다.
 [GPU chaos 시나리오](../../rule-catalog/chaos-scenarios/collected/gpu/)도 존재하지만,
 파일이 있다는 사실만으로 실제 탐지기나 모니터링 연동이 구현되었다고 판단하지 않습니다.
 
 Azure push 경계에는
-[Common Alert Schema와 diagnostic 정규화](../../services/core-control-plane/src/fdai/delivery/azure/monitor_events.py),
-[diagnostic stream bridge](../../services/core-control-plane/src/fdai/delivery/azure/diagnostic_event_ingest.py)가
+[Common Alert Schema와 diagnostic 정규화](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/monitor_events.rs),
+[diagnostic stream bridge](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/diagnostic_event_ingest.rs)가
 있습니다. GPU guest 지표는 VM platform의 `AllMetrics`에 자동으로 들어오는 지표가
 아닙니다. GPU exporter 또는 GPU 수집 기능이 있는 Agent가 필요합니다.
 
@@ -128,12 +128,12 @@ p99, queue, restart/OOM log, driver 버전, 최근 배포 변경 등이 필요�
 
 | 파일 | 역할 |
 |------|------|
-| [models.py](models.py) | 엄격한 입력 검증, 논리적 identity, 범위가 제한된 정책 |
-| [providers.py](providers.py) | 시간과 GPU가 정렬된 지표 snapshot. percent/MiB/Celsius 사용 |
-| [pipeline.py](pipeline.py) | window 탐지, evidence/policy digest, replay-stable FDAI Event |
-| [reporting.py](reporting.py) | 알람형 권고 리포트와 후속 관측 비교 |
-| [demo.py](demo.py) | 54개 합성 시나리오와 JSON 출력 |
-| [tests/test_pipeline.py](tests/test_pipeline.py) | threshold, 입력, replay, publish, follow-up 검증 |
+| [models.py](../../_archive/python/eval/gpu_monitoring/models.py) | 엄격한 입력 검증, 논리적 identity, 범위가 제한된 정책 |
+| [providers.py](../../_archive/python/eval/gpu_monitoring/providers.py) | 시간과 GPU가 정렬된 지표 snapshot. percent/MiB/Celsius 사용 |
+| [pipeline.py](../../_archive/python/eval/gpu_monitoring/pipeline.py) | window 탐지, evidence/policy digest, replay-stable FDAI Event |
+| [reporting.py](../../_archive/python/eval/gpu_monitoring/reporting.py) | 알람형 권고 리포트와 후속 관측 비교 |
+| [demo.py](../../_archive/python/eval/gpu_monitoring/demo.py) | 54개 합성 시나리오와 JSON 출력 |
+| [tests/test_pipeline.py](../../_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | threshold, 입력, replay, publish, follow-up 검증 |
 
 Normalizer는 raw Prometheus query response나 Datadog webhook parser가 아닙니다.
 시간, GPU, 논리적 리소스가 정렬되고 단위가 확인된 point를 받습니다. 정수 값인

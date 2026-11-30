@@ -1,8 +1,8 @@
 ---
 title: Recovery 및 chaos enforcement
 translation_of: recovery-and-chaos-enforcement.md
-translation_source_sha: 59b5dff8ecb3af31d6b27d70b9ffb53c6e0bffb8
-translation_revised: 2026-10-02
+translation_source_sha: a5123165697e9004c1d74cb5b7cff045afb10abf
+translation_revised: 2026-11-30
 ---
 # 복구 및 chaos 적용
 
@@ -298,7 +298,7 @@ chaos 도구의 `GovernedChaosExecution` 연결 지점을 구현한 `GovernedCha
 
 ### 시나리오 랩 프로바이더 패키지 설계
 
-시나리오 랩 바인딩은 `extensions/governed-chaos-provider/` 아래의 선택 설치형 확장 패키지
+시나리오 랩 바인딩은 `extensions_rs/governed-chaos-provider/` 아래의 선택 설치형 확장 패키지
 `fdai-governed-chaos-provider`입니다. 이 패키지는 Python 진입점 하나만 등록합니다.
 
 ```toml

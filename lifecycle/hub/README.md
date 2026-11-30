@@ -43,7 +43,7 @@ its own passwordless PostgreSQL identity, a separately provisioned development s
 and explicit schema revision 1 migration. It never trusts ACA principal headers.
 The existing enrollment approval API binds the approver to the verified operator OID.
 Without explicit installation Agent bindings, enrollment/state/report/Plan transport remains
-closed. The opt-in [Agent preparation](../agent/README.md#remote-development-preparation) opens
+closed. The opt-in [Agent preparation](../../lifecycle_rs/agent/src/) opens
 only an installation-bound Agent's Plan/state/report routes.
 
 For a bound installation, an authenticated operator can submit a signed enrollment through
@@ -278,7 +278,7 @@ The Hub has its own lock file, like `packages/deployment-cli`, so `uv run` insta
 request for one installation on 1.4.0 whose maintenance window is open all day, ownership evidence,
 and Entity settings. SQLite needs no setup.
 
-Run these from `lifecycle/hub/`. `migrate` refuses a database that an earlier Hub created, because
+Run these from `lifecycle_rs/hub/`. `migrate` refuses a database that an earlier Hub created, because
 Lifecycle I0 has no migrations, so start from a new database file:
 
 ```bash
@@ -351,7 +351,7 @@ curl -s -o /dev/null -w "%{http_code}\n" localhost:8090/v1/installations/example
 
 `recompute` prints `"up-to-date"`, and the API answers `204`. Execution reports come from the
 lifecycle agent (#1951), and `show` lists every report on the installation's Plans with its reason
-code. [`test_lifecycle_loop.py`](../tests/test_lifecycle_loop.py) runs the agent against this API
+code. [`test_lifecycle_loop.py`](../../_archive/python/lifecycle/tests/test_lifecycle_loop.py) runs the agent against this API
 end to end.
 
 The database URL comes only from `FDAI_LIFECYCLE_HUB_DATABASE_URL`, so credentials stay out of

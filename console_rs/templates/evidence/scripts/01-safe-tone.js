@@ -1169,8 +1169,47 @@
       return s.slice(0, Math.max(1, lo)).trimEnd() + ell;
     }
 
+    var PDF_HANGUL_RE = /[\uAC00-\uD7A3]/;
+    function isPdfEn() {
+      return !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    }
+    function pdfT(raw) {
+      var s = String(raw == null ? "" : raw);
+      if (!s || !isPdfEn() || !PDF_HANGUL_RE.test(s)) return s;
+      var out = evTr(s);
+      if (!PDF_HANGUL_RE.test(out)) return out;
+      if (out.indexOf("\n") !== -1) {
+        out = out.split("\n").map(function (ln) { return pdfT(ln); }).join("\n");
+        if (!PDF_HANGUL_RE.test(out)) return out;
+      }
+      var seps = ["   ·   ", "  ·  ", " · ", " / "];
+      for (var si = 0; si < seps.length; si++) {
+        var sep = seps[si];
+        if (out.indexOf(sep) !== -1) {
+          var parts = out.split(sep).map(function (seg) {
+            var trimmed = seg.trim();
+            if (!trimmed || !PDF_HANGUL_RE.test(trimmed)) return seg;
+            var trSeg = evTr(trimmed);
+            if (PDF_HANGUL_RE.test(trSeg) && trSeg.indexOf(" / ") !== -1 && sep !== " / ") {
+              trSeg = trSeg.split(" / ").map(function (sub) {
+                var st = sub.trim();
+                return st && PDF_HANGUL_RE.test(st) ? evTr(st) : sub;
+              }).join(" / ");
+            }
+            return trSeg;
+          });
+          var joined = parts.join(sep);
+          if (joined !== out) {
+            out = evTr(joined);
+            if (!PDF_HANGUL_RE.test(out)) return out;
+          }
+        }
+      }
+      return evTr(out);
+    }
+
     function wrapCanvasLines(ctx, text, maxWidth) {
-      var raw = evTr(String(text == null ? "" : text));
+      var raw = pdfT(String(text == null ? "" : text));
       if (!raw) return [""];
       var lines = [];
       function pushBrokenToken(tokenStr) {

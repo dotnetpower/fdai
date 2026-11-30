@@ -74,11 +74,11 @@ consumers, Python files outside a known source layout, and mapped test paths
 that don't exist select the full suite. The focused runner doesn't collect
 coverage and doesn't replace `make test` or `bash scripts/verify.sh --all` at
 a merge or release boundary.
-Non-Python fixtures under `services/core-control-plane/tests/` and package resources under `src/` also
+Non-Python fixtures under `services_rs/core-control-plane/tests/` and package resources under `src/` also
 select the full suite because their consumers can't be inferred from imports.
 
 Known repository inputs can declare a narrower owner before that fail-safe. For
-example, `config/service-decomposition.json` maps to `services/core-control-plane/tests/scripts`.
+example, `config/service-decomposition.json` maps to `services_rs/core-control-plane/tests/scripts`.
 The static import graph retains exact impacted test files instead of replacing a broad result with
 whole service-owned suites, so unrelated tests do not re-enter the focused development loop.
 

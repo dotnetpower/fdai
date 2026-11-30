@@ -1246,6 +1246,14 @@
     "비용 거버넌스 (Njord)": "Cost Governance (Njord)",
     "사전 용량 예측 (Freyr)": "Proactive Capacity Forecast (Freyr)",
     "카오스 복원력 검증 (Loki)": "Chaos Resilience Verification (Loki)",
+    "Live 실측 연동": "Live Connected",
+    "1. 안전 정책 위반 차단": "1. Safety Policy Escape Blocking",
+    "2. 벤치마크·롤백 검증 현황": "2. Benchmark & Rollback Verification",
+    "3. 독립 효과·증거 사후 검증": "3. Independent Post-Effect & Evidence Verification",
+    "검증 통과 추적": "Tracking verification passes",
+    "임계치: 검증 통과 추적": "Threshold: Tracking verification passes",
+    "SRE·보류": "SRE · Deferred",
+    "보안·위험관문": "Security · Risk Gate",
   };
 
   const OVERVIEW_RULES = [
@@ -1591,6 +1599,13 @@
     [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*관측값:\s*(.+?)\s*\(임계치:\s*(.+)\)$/, (_m, num, title, obs, th) => `${num}. ${tr(title)} evaluation result. Observed: ${tr(obs)} (Threshold: ${tr(th)})`],
     [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*(.+?)\s*\(([^)]+)\)$/, (_m, num, title, detail, th) => `${num}. ${tr(title)} evaluation result. ${tr(detail)} (${tr(th)})`],
     [/^반복 운영 이벤트는 T0 결정론 규칙\(현재 실측 ([0-9.]+%), 토큰 0\)으로 먼저 해결하고, 분류는 T1, 잔여 모호성만 T2 모델을 호출해 AI 비용을 최소화합니다\.?$/, (_m, pct) => `Repeatable operational events are resolved first by T0 deterministic rules (currently ${pct} live, 0 tokens); T1 handles classification and T2 is invoked only for residual ambiguity to minimize AI cost.`],
+    [/^([\d,]+)\s*\/\s*([\d,]+)개 표시 중$/, (_m, shown, total) => `Showing ${shown} / ${total}`],
+    [/^([0-9:]+)\s*·\s*SRE·보류\s*\(([^)]+)\)$/, (_m, ts, mode) => `${ts} · SRE · Deferred (${tr(mode)})`],
+    [/^([0-9:]+)\s*·\s*보안·위험관문\s*\(([^)]+)\)$/, (_m, ts, mode) => `${ts} · Security · Risk Gate (${tr(mode)})`],
+    [/^Live 실측 연동\s*·\s*(.+)$/, (_m, src) => `Live Connected · ${tr(src)}`],
+    [/^통과\s*·\s*([\d.]+%)$/, (_m, pct) => `Passed · ${pct}`],
+    [/^관찰 모드\s+([\d.]+%)\s*\(([\d,]+)건\)$/, (_m, pct, n) => `Shadow mode ${pct} (${n})`],
+    [/^실행 모드\s+([\d.]+%)\s*\(([\d,]+)건\)$/, (_m, pct, n) => `Enforce mode ${pct} (${n})`],
   ];
 
   // Register immediately if engine is already present, and also queue for load-order independence.

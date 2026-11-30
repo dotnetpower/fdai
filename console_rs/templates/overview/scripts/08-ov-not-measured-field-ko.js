@@ -286,6 +286,15 @@
           banner.setAttribute("data-hydration-state", "ready");
           banner.setAttribute("data-hydrated-panel", panelId);
         }
+        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
+          const applyFn = typeof window.fdaiV4I18n.applyLocale === "function"
+            ? window.fdaiV4I18n.applyLocale
+            : (typeof window.fdaiV4I18n.apply === "function" ? window.fdaiV4I18n.apply : null);
+          if (applyFn) {
+            if (banner) applyFn("en", banner);
+            if (panelEl) applyFn("en", panelEl);
+          }
+        }
       }
 
       /* 8. Real-Time Live Pulse Subscription & Shimmer Emphasis (/api/v4/live/pulse) */

@@ -1,8 +1,8 @@
 ---
 title: 운영과 검증(Operating and Verification)
 translation_of: operating-and-verification.md
-translation_source_sha: 2357a57df6b18051494a21d086dd889533ad5b8e
-translation_revised: 2026-10-22
+translation_source_sha: aa1b2474a28713a9db904f287840d196e91b7ea7
+translation_revised: 2026-11-30
 ---
 
 # 운영과 검증(Operating and Verification)
@@ -255,19 +255,19 @@ unavailable로 유지합니다. 새 연결은 이전 인스턴스의 결과를 �
 | 예약 생성 의도의 재시도 | implemented | `creation.py`; 공통 예약 저장소의 중복 오류; PostgreSQL 어댑터; 생성, 청사진 및 재시도 검사 108개 통과, 생성 모듈의 줄 및 분기 커버리지 100% | 실행 진행 상태와 저장된 예약 종류 표현은 보존하면서, JSON이나 정책 의도가 바뀌면 같은 등록으로 처리하지 않습니다. 새 격리 PostgreSQL 사례 4개와 검토된 구체화의 체크포인트 실패를 포함합니다. 일일 작업 등록이나 H02 운영 결정을 완료한 것은 아닙니다. |
 | 실제 결정론적 T2 검증기 비율 | implemented | `delivery/self_health_verifier.py`, 기본 게이트 및 준비 상태와 자원 소유 경계, 집중 검사 20개, 분기 포함 수집원 커버리지 100% | 정책에 따른 완전한 프로세스 관측 구간과 실제 반환 결과를 사용합니다. 분모나 학습 결과를 만들지 않고 게이트 판정을 유지하며 타입 지정 저장 결과와 종료를 검증합니다. 배포나 운영 품질 개선을 주장하지 않습니다. |
 | 안정화 스케줄러 숫자 입력 검증 | implemented | #2254, 공통 예약 모델, 호환 도구 및 실제 생성 명령 검사, 집중 검사 110개, 모델 및 도구 분기 포함 커버리지 92.62%/97.63% | 유한하지 않은 잘못된 간격은 저장하거나 유효한 작업을 교체하지 못합니다. 기존 주기와 정상 실행 요청은 유지합니다. 선행 조건의 하드닝이며 일일 작업 등록이나 안정화 검증 완료를 뜻하지 않습니다. |
-| 런타임 `/live` 및 `/ready` 엔드포인트와 시작 준비 상태 평가, 저장, 전이, 보호된 새로 고침 | implemented | [`runtime/health.py`](../../../services/core-control-plane/src/fdai/runtime/health.py), [`runtime/readiness.py`](../../../services/core-control-plane/src/fdai/runtime/readiness.py), [`test_readiness.py`](../../../services/core-control-plane/tests/runtime/test_readiness.py), [`test_startup_coordinator.py`](../../../services/core-control-plane/tests/core/readiness/test_startup_coordinator.py) | 프로세스 핵심 실패는 준비 상태를 닫고, 저하된 기능은 권한을 낮추며 복구 시 권한을 높이지 않습니다. |
-| 범위가 제한된 전이 구간과 메트릭 및 안전한 OTLP 구성 | implemented | [`transitions.py`](../../../services/core-control-plane/src/fdai/shared/telemetry/transitions.py), [`test_transition_telemetry.py`](../../../services/core-control-plane/tests/shared/test_transition_telemetry.py) | 안정적인 허용 목록 속성은 페이로드와 프로바이더 오류가 텔레메트리 레이블이 되지 않도록 합니다. |
-| 합성 카나리 발행기, 정규 소비자, no-op 감사 경로, 예약된 Container Apps 작업 | implemented | [`canary_cli.py`](../../../services/core-control-plane/src/fdai/delivery/canary_cli.py), [`_canary.py`](../../../services/core-control-plane/src/fdai/core/control_loop/_canary.py), [`canary_job.tf`](../../../infra/modules/compute/container-apps/canary_job.tf), 카나리 집중 테스트 | 카나리는 T0/T1/T2, risk, 실행, 인시던트, 학습 경로와 격리됩니다. |
+| 런타임 `/live` 및 `/ready` 엔드포인트와 시작 준비 상태 평가, 저장, 전이, 보호된 새로 고침 | implemented | [`runtime/health.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/health.rs), [`runtime/readiness.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/readiness.rs), [`test_readiness.py`](../../../_archive/python/services/core-control-plane/tests/runtime/test_readiness.py), [`test_startup_coordinator.py`](../../../_archive/python/services/core-control-plane/tests/core/readiness/test_startup_coordinator.py) | 프로세스 핵심 실패는 준비 상태를 닫고, 저하된 기능은 권한을 낮추며 복구 시 권한을 높이지 않습니다. |
+| 범위가 제한된 전이 구간과 메트릭 및 안전한 OTLP 구성 | implemented | [`transitions.py`](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/transitions.rs), [`test_transition_telemetry.py`](../../../_archive/python/services/core-control-plane/tests/shared/test_transition_telemetry.py) | 안정적인 허용 목록 속성은 페이로드와 프로바이더 오류가 텔레메트리 레이블이 되지 않도록 합니다. |
+| 합성 카나리 발행기, 정규 소비자, no-op 감사 경로, 예약된 Container Apps 작업 | implemented | [`canary_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/canary_cli.rs), [`_canary.py`](../../../crates/core/fdai-domain-core/src/), [`canary_job.tf`](../../../infra/modules/compute/container-apps/canary_job.tf), 카나리 집중 테스트 | 카나리는 T0/T1/T2, risk, 실행, 인시던트, 학습 경로와 격리됩니다. |
 | 배포 후 승격 smoke | in-progress | [`deploy-dev.yml`](../../../.github/workflows/deploy-dev.yml), `scripts/deployment/azure/verify_canary_audit.py`, 집중 검증기 테스트 | 작업 흐름은 발행기에 결정론적 slot을 지정한 뒤 30초 안에 하나의 정확한 Core 감사 행을 요구합니다. 검증기는 데이터베이스 자격 증명을 노출하지 않고 모호하거나 잘못되거나 종결되지 않았거나 미래 시점이거나 예산을 넘은 행을 거부합니다. 보존된 실제 증적, 고정본 재생, 비상 정지 주기 및 사람 승인 예행 실행은 남아 있습니다. |
 | 전체 자체 상태 신호 정책 및 라우팅 매핑 | implemented | `config/self-health-signals.yaml`, `core/readiness/self_health.py`, 운영 시작 연결, 집중 자체 상태 및 준비 상태 테스트 | 필수 신호 15개를 각각 하나의 메트릭, 임계값 방향, 신선도 한도, 일반 담당 경로, 알림 route, 실패 시 안전한 대체 경로에 연결합니다. 범위 누락이나 route 불일치는 시작을 차단하며 어떤 결정도 실행 권한을 부여하지 않습니다. |
 | 감사로 확인한 카나리 경과 시간 수집원 | implemented | #2250, `delivery/self_health_canary.py`, `delivery/persistence/postgres_canary.py`, 동시 부분 인덱스 Core 마이그레이션, 실제 격리 PostgreSQL 사례 4개를 포함한 집중 검사 99개 | 최신 소비 성공 감사, 선택 행의 해시와 시각 및 신원 검사, 정확한 600초 및 8192/8193바이트 경계, 오래된 512행 구간을 벗어난 인덱스 조회, 기본 준비 상태 구성, 데이터 보존 인덱스 롤백을 로컬에서 검증했습니다. 호출자의 Decimal 정밀도가 임계값 위반을 반올림해 숨기지 않습니다. 보수적인 경과 시간이며 최신 시도 결과나 운영 검증을 뜻하지 않습니다. |
 | 전체 자체 상태 exporter 레지스트리, 경보 전달, 운영 훈련 | in-progress | 전체 신호 정책, 정확한 15개 신호 및 8개 필드 exporter 레지스트리, 런타임 수집원, 타입 지정 모델 역할 등록 및 범위, 영속 운영 상태 스냅숏, 인증된 Operator 읽기 route | 조건을 충족한 AKS에서는 최대 신호 9개와 필드 4개이며 그 외에는 8개와 3개입니다. 신호 6개와 필드 4개, 추가 기본 스케줄러 관측, 설치 환경의 전달과 훈련 증적은 미완료입니다. 이벤트 지연은 현재 프로세스 측정이며 비교에는 적격 생산자 집합과 완전한 구간이 필요합니다. 경과 시간만으로 카나리 결과를 알 수 없고 모델 API 관측도 전체 어댑터 상태가 아닙니다. |
-| 상관관계 기반 감사 조사와 통합 버전 및 구성 노출 | implemented | [`rule_fire_trace.py`](../../../services/core-control-plane/src/fdai/core/audit/rule_fire_trace.py), [`audit_rca.py`](../../../services/core-control-plane/src/fdai/core/reporting/datasources/audit_rca.py), `core/readiness/self_health_runtime.py`, 인증된 `GET /operations/runtime-state` | 비식별화된 계약 하나가 버전, 구성, 규칙 효과, 재정의, 발견, 카나리, 비상 정지, 긴급 액세스, 모든 자체 상태를 제공합니다. 각 필드는 출처, 신선도, 명시적인 unavailable 상태를 포함하며, route는 승인 또는 실행 권한을 부여하지 않습니다. |
-| 출시 전 지연 측정과 고정 시나리오 재생 | implemented | [`latency_budget.py`](../../../services/core-control-plane/src/fdai/core/measurement/latency_budget.py), [`baseline_run.py`](../../../tools/baseline_run.py), 집중 테스트 | 기본 기능은 범위가 제한된 측정과 릴리스 게이트 결과를 만듭니다. 외부 부하 생성기와 배포별 예산은 운영자 입력으로 남습니다. |
+| 상관관계 기반 감사 조사와 통합 버전 및 구성 노출 | implemented | [`rule_fire_trace.py`](../../../crates/core/fdai-domain-core/src/migrated/audit/rule_fire_trace.rs), [`audit_rca.py`](../../../crates/core/fdai-domain-core/src/migrated/reporting/datasources/audit_rca.rs), `core/readiness/self_health_runtime.py`, 인증된 `GET /operations/runtime-state` | 비식별화된 계약 하나가 버전, 구성, 규칙 효과, 재정의, 발견, 카나리, 비상 정지, 긴급 액세스, 모든 자체 상태를 제공합니다. 각 필드는 출처, 신선도, 명시적인 unavailable 상태를 포함하며, route는 승인 또는 실행 권한을 부여하지 않습니다. |
+| 출시 전 지연 측정과 고정 시나리오 재생 | implemented | [`latency_budget.py`](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs), [`baseline_run.py`](../../../_archive/python/tools/baseline_run.py), 집중 테스트 | 기본 기능은 범위가 제한된 측정과 릴리스 게이트 결과를 만듭니다. 외부 부하 생성기와 배포별 예산은 운영자 입력으로 남습니다. |
 | 라이브 Azure 읽기 조사 시나리오 | in-progress | [Azure 읽기 조사](../interfaces/azure-read-investigations-ko.md#검증-및-release-근거) | 범위가 제한된 읽기 전용 시나리오 4개는 통과했지만 게스트 이벤트 일치, 실제 프로바이더 `429`, 서비스 간 동등성 증적은 릴리스 근거로 남아 있습니다. |
-| ActionType 운영자 런북 스키마와 커버리지 | implemented | [`check-action-runbooks.py`](../../../scripts/quality/documentation/check-action-runbooks.py), [`incident-mitigation-and-rollback-ko.md`](../../runbooks/incident-mitigation-and-rollback-ko.md), [`test_check_action_runbooks.py`](../../../tests/integration/scripts/test_check_action_runbooks.py) | 제공되는 모든 ActionType은 선언된 전제조건, 절차, 검증, 롤백, 감사 섹션이 존재하는 제네릭 업스트림 런북 하나와 정확히 일치합니다. 배포별 명령은 포크가 소유합니다. |
+| ActionType 운영자 런북 스키마와 커버리지 | implemented | [`check-action-runbooks.py`](../../../_archive/python/scripts/quality/documentation/check-action-runbooks.py), [`incident-mitigation-and-rollback-ko.md`](../../runbooks/incident-mitigation-and-rollback-ko.md), [`test_check_action_runbooks.py`](../../../_archive/python/tests/integration/scripts/test_check_action_runbooks.py) | 제공되는 모든 ActionType은 선언된 전제조건, 절차, 검증, 롤백, 감사 섹션이 존재하는 제네릭 업스트림 런북 하나와 정확히 일치합니다. 배포별 명령은 포크가 소유합니다. |
 | 근거에 기반한 반복 질의 입력 | implemented | #2271 / PR #2273; `post_turn_procedure.py`; `norns_recurrent_queries.py`; 격리 PostgreSQL 시나리오 4개를 포함한 집중 회귀 검사 571개 통과 | 타입이 지정된 실제 사람 질의의 실행 형태를 Operator 검증과 Bragi 메타데이터 전송을 거쳐 Norns에 전달합니다. 서로 다른 principal을 영속 집계하고 기존 Mimir 비활성 입력만 생성하며, 원문 공유 동의와 현재 게시 게이트는 그대로 유지합니다. |
-| 출시 후 안정화 조합 | in-progress | [`core/scheduler/`](../../../services/core-control-plane/src/fdai/core/scheduler), 측정 기본 기능과 등록된 반복 질의 입력 | 수락된 구성 검토 청사진은 승인된 캠페인, 기준선, 범위, 실행, cron, 시간대를 구체화까지 보존합니다. 일일 상태, 드리프트, 배포 기준선 작업은 여전히 미등록입니다. 설치 환경의 집단 및 전송, 운영 정책, 안정화 시작 및 권한 하향과 종료 근거도 미완료이며 이 선행 조건만으로 H02를 완료하지 않습니다. |
+| 출시 후 안정화 조합 | in-progress | [`core/scheduler/`](../../../crates/core/fdai-domain-core/src/migrated/scheduler/), 측정 기본 기능과 등록된 반복 질의 입력 | 수락된 구성 검토 청사진은 승인된 캠페인, 기준선, 범위, 실행, cron, 시간대를 구체화까지 보존합니다. 일일 상태, 드리프트, 배포 기준선 작업은 여전히 미등록입니다. 설치 환경의 집단 및 전송, 운영 정책, 안정화 시작 및 권한 하향과 종료 근거도 미완료이며 이 선행 조건만으로 H02를 완료하지 않습니다. |
 
 ### 구현 이력
 
@@ -507,7 +507,7 @@ JMeter)가 트래픽을 만듭니다. 트래픽이 흐르는 동안 컨트롤 �
   부하 테스트로 결정론적 계층과 T2 quality gate를 검증할 수 있습니다. 모든 판정은
   기록하지만 실행하지 않습니다.
 - **예산 대비 감지 지연 측정.** 부하가 만든 이벤트가 계층 별 `LatencyBudgetMonitor`
-  ([`core/measurement/latency_budget.py`](../../../services/core-control-plane/src/fdai/core/measurement/latency_budget.py))
+  ([`core/measurement/latency_budget.py`](../../../crates/core/fdai-domain-core/src/migrated/measurement/latency_budget.rs))
   에 공급되므로, 부하가 있을 때 p95 예산을 초과하는 계층을 실제 가동 이후가 아니라 이전에 확인할 수 있습니다.
 - **canary + smoke 왕복.** [합성 canary](#합성-카나리-이벤트synthetic-canary-event)와
   [배포 후 smoke 테스트 계약](#post-deploy-smoke-테스트-계약)으로 부하가 있는 환경에서 전체
@@ -554,7 +554,7 @@ release 근거로 남습니다. Dedicated 검증 환경이 Azure 변경 없이 �
 - **Shadow-first를 기본으로 유지합니다.** 새로 도입한 액션은 구간 동안 shadow로 유지하고,
   아래 안정화 신호에 문제가 없어질 때까지 강제 적용 승격을 미룹니다. 불안정한 서비스 공개
   기간에 자동 실행하지 않습니다.
-- **기준선 대비 스케줄 비교.** 스케줄 태스크([`core/scheduler`](../../../services/core-control-plane/src/fdai/core/scheduler))
+- **기준선 대비 스케줄 비교.** 스케줄 태스크([`core/scheduler`](../../../crates/core/fdai-domain-core/src/migrated/scheduler/))
   가 일일 상태 검사, 구성 드리프트 비교, 배포 검증을 문서화된 기준선(지식
   베이스에 업로드한 **리소스 플랜** 포함)과 비교해 수행합니다. 서비스 공개 직후 운영자에게
   필요한 "기준선과 비교" 검사입니다.

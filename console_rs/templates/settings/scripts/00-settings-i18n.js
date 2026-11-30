@@ -536,6 +536,9 @@
     "담당자 이메일 · ID": "Steward Email · ID",
     "연계 역할": "Linked Role",
     "배정 사유 (최소 10자 필수)": "Assignment Rationale (Min 10 chars)",
+    "할당 사유 (최소 10자 필수 ·": "Assignment reason (min 10 chars ·",
+    "배정 사유 (최소 10자 필수 ·": "Assignment rationale (min 10 chars ·",
+    "0 / 10자": "0 / 10 chars",
     "주 담당과 예비 담당을 모두 지정하면 단일 장애 지점(Bus Factor 1)을 해소할 수 있습니다.":
       "Assigning both primary and backup stewards eliminates single points of failure (Bus Factor 1).",
     "담당자 배정 저장": "Save Steward Assignment",

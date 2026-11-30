@@ -1,8 +1,8 @@
 ---
 title: "Phase 2 - 지속적 규칙 업데이트, Quality Gate, T1"
 translation_of: phase-2-quality-and-t1.md
-translation_source_sha: 15d5bca5a1d67bbe7316571fb2bab67bf248c9a8
-translation_revised: 2026-10-19
+translation_source_sha: db40af31c72ee37fde2918dc58f9132fec5e2a1e
+translation_revised: 2026-11-30
 ---
 
 # 단계 2 - 지속적 규칙 업데이트, Quality 게이트, T1
@@ -19,7 +19,7 @@ translation_revised: 2026-10-19
 
 - **지속적 규칙-업데이트 파이프라인**(living 룰), catalog-as-code PR로 딜리버리.
   결정론 프로세스 내 스테이지는
-  [`services/core-control-plane/src/fdai/rule_catalog/pipeline/`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline)
+  [`services/core-control-plane/src/fdai/rule_catalog/pipeline/`](../../../crates/core/fdai-domain-core/src/migrated/pipeline/)
   에 랜딩: `ShadowEvaluator` 는 후보 룰 집합 을 시나리오 세트에 judge-and-log 로 재생,
   `RegressionGate` 는 policy-violation escape 0 + 커버리지 ratio 하한 + missing-expected-rules
   상한 을 강제, `RulePromotionController` 는 promote/롤백 을 hash-chained 감사 기록,
@@ -27,26 +27,26 @@ translation_revised: 2026-10-19
   PR 전달)은 `core/` 편집 없이 이 스테이지에 꽂힘.
 - T2를 방어하는 **LLM quality 게이트**: mixed-model 교차 검사, 결정론 검증기, grounding. 실행
   자격은 검증기가 부여, **절대 모델이 아님**.
-  [`services/core-control-plane/src/fdai/core/quality_gate/`](../../../services/core-control-plane/src/fdai/core/quality_gate) 에 세 DI
+  [`services/core-control-plane/src/fdai/core/quality_gate/`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/) 에 세 DI
   프로토콜(`CrossCheckModel`, `VerifierPolicy`, `GroundingSource`) + `QualityGate`
   오케스트레이터 배송(`eligible | abstain | disagree | deny` 발행). 모든 심의 in-memory
   가짜 는
-  [`quality_gate/testing.py`](../../../services/core-control-plane/src/fdai/core/quality_gate/testing.py)
+  [`quality_gate/testing.py`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/testing.rs)
   에 있어 포크 가 실제 운영 LLM 없이 조립 루트 를 smoke.
 - **평가 기준 hallucination 필터** (subtractive): 선택적
-  [`RubricEvaluator`](../../../services/core-control-plane/src/fdai/core/quality_gate/rubric.py)가 T2 후보의
+  [`RubricEvaluator`](../../../crates/core/fdai-domain-core/src/migrated/quality_gate/rubric.rs)가 T2 후보의
   `reasoning_trace`를 고정 criterion으로 채점하고 게이트는 최저 점수를 `min()`으로 확신도에
   반영합니다(가산하지 않음). Shadow-first, 실패 시 차단이며 판정자는 제안자와 구별됩니다.
   `SelfConsistencySampler`는 `action_stability` 신호를 추가합니다. 전체 설계는
   [hallucination-rubric-gate-ko.md](../decisioning/hallucination-rubric-gate-ko.md)에 있습니다.
 - **T1 경량 티어**: 임베딩 유사도 + 안전 재검증된 학습된-액션 재사용.
-  [`services/core-control-plane/src/fdai/core/tiers/t1_lightweight/`](../../../services/core-control-plane/src/fdai/core/tiers/t1_lightweight)
+  [`services/core-control-plane/src/fdai/core/tiers/t1_lightweight/`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/)
   가 `T1Tier` 오케스트레이터 + `EmbeddingModel` / `PatternLibrary` 심을 배송; 페이크
   `DeterministicEmbeddingModel` + `InMemoryPatternLibrary` 는
-  [`t1_lightweight/testing.py`](../../../services/core-control-plane/src/fdai/core/tiers/t1_lightweight/testing.py)
+  [`t1_lightweight/testing.py`](../../../crates/core/fdai-domain-core/src/migrated/tiers/t1_lightweight/testing.rs)
   에 있어 real 임베딩 모델 / pgvector 없이 재현 가능한 유닛 테스트 가능.
 - **Shadow → 강제 적용 승격**, 액션별, 정책 escape 0으로 측정된 메트릭에 게이팅.
-  [`services/core-control-plane/src/fdai/core/risk_gate/`](../../../services/core-control-plane/src/fdai/core/risk_gate) 가
+  [`services/core-control-plane/src/fdai/core/risk_gate/`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/) 가
   `ActionPromotionRegistry.consider_promotion(metrics)` 를 구현 -
   ActionType 의 `promotion_gate` (min_shadow_days / min_samples / min_accuracy /
   max_policy_escapes) 를 측정된 `PromotionMetrics` 에 대해 평가하고 결정된 모드 를 기록.

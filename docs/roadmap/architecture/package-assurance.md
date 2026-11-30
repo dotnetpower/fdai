@@ -6,9 +6,18 @@ title: Package Assurance
 
 > **Deployment distribution:** The [constitution](fdai-constitution.md#article-1-purpose-and-scope) defines three installation paths: the one-command source deployment, the signed offline package, and the [Hub-managed lifecycle](../deployment/hub-managed-lifecycle.md), which is designed but not yet implemented. Any installation gate in this document that the constitution does not list is superseded and no longer applies.
 
-This document defines the minimal distribution contract for an FDAI Python package. An offline
-package should install like an ordinary local pip wheelhouse, with one detached private-key
-signature added before installation.
+> **Pure-Rust cutover notice:** Per [ADR-0005](decisions/0005-pure-rust-runtime-cutover.md),
+> active FDAI runtime services, `fdai-deployment-cli` (`tools_rs/fdai-deployment-cli/`), Console v4
+> (`console_rs/`), and lifecycle hubs (`lifecycle_rs/`) are built as Pure-Rust crates pinned by
+> `Cargo.toml`, `Cargo.lock`, and `deny.toml` and packaged into distroless OCI images
+> (`deploy_rs/Dockerfile.distroless`). The signed offline package checksum contract (`SHA256SUMS` +
+> detached Ed25519 `SHA256SUMS.sig`) continues to govern signed offline distribution kits; the
+> legacy Python wheelhouse procedure below is retained as historical/compatibility packaging
+> reference for archived wheel bundles (`_archive/python/`).
+
+This document defines the minimal distribution contract for signed FDAI offline packages. An offline
+package should install with minimal local tooling and one detached Ed25519 private-key signature
+verified before installation.
 
 > **Scope:** This contract covers the Python package and the offline deployment package. Azure
 > identity, database migration, service health, and deployment recovery belong to their deployment
@@ -116,7 +125,7 @@ distributions that currently publish this signed wheelhouse. It is not an exhaus
 inventory. Internal packages need no entry.
 
 The checker validates the Ed25519 signature format selection and confirms that each listed
-distribution path matches its `pyproject.toml` name. Pip and the package manager own everything
+distribution path matches its `Cargo.toml` name. Pip and the package manager own everything
 else.
 
 ## Related docs

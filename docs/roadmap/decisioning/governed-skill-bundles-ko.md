@@ -1,7 +1,7 @@
 ---
 translation_of: governed-skill-bundles.md
-translation_source_sha: 9f7c00475e660cfa771dcffe17fd6f15d489267c
-translation_revised: 2026-09-29
+translation_source_sha: c3110a9fe323dc36436b5143247dc5c7785cac7c
+translation_revised: 2026-11-30
 ---
 # 통제된 스킬 Bundles
 
@@ -26,7 +26,7 @@ instruction, 출처 이력, self-digest를 선언합니다. Detached 서명은 s
 공개 스키마는
 [`rule-catalog/schema/skill-bundle.schema.json`](../../../rule-catalog/schema/skill-bundle.schema.json)입니다.
 정본 파서와 도메인 모델은
-[`core/skills/bundle_manifest.py`](../../../services/core-control-plane/src/fdai/core/skills/bundle_manifest.py)에 있습니다.
+[`core/skills/bundle_manifest.py`](../../../crates/core/fdai-domain-core/src/migrated/skills/bundle_manifest.rs)에 있습니다.
 
 | 필드 | 계약 |
 |-------|----------|

@@ -145,7 +145,7 @@ The installation Agent submits its own request, so you do not carry a signed fil
 the key ID out of band, then accept.
 
 1. Ask the installation setup operator to run `fdai-lifecycle-agent enroll` inside the
-   installation boundary (see the [Agent README](../../lifecycle/agent/README.md#enrolling-this-installation)).
+   installation boundary (see the [Agent README](../../lifecycle_rs/agent/src/)).
    The Agent reads the installation's Entities and state from its own cluster, reads the settings
    and configuration from the customer's declaration file, signs with the existing installation
    key and submits a **pending** request. It prints the installation key ID and a submit-before
@@ -445,7 +445,7 @@ healthy state, artifact mirror, receipt, Terraform digest or rollback journal.
 **Catalog import** provides independent pin approval, one explicit import and explicit Plan
 computation. Computing a Plan does not apply it. The Agent's `poll` command is finite and
 requires explicit limits and trust/input paths; it is not a permanently installed scheduler.
-Start without `--apply`. See the [Agent guide](../../lifecycle/agent/README.md) for exact
+Start without `--apply`. See the [Agent guide](../../lifecycle_rs/agent/src/) for exact
 options and the separate apply/rollback requirements.
 
 Success requires the Agent's observed effect and durable result, not a submitted request,
@@ -539,4 +539,4 @@ Do not treat this guide or a checklist as authorization or a claim of production
 | Vendor publication and trust limits | [Release Hub](../../lifecycle/release-hub/README.md) |
 | Customer enrollment and planning | [Lifecycle Hub](../../lifecycle/hub/README.md) |
 | Configuration custody prerequisites | [Configuration key onboarding](lifecycle-configuration-key-onboarding.md) |
-| Agent verification and recovery | [Lifecycle agent](../../lifecycle/agent/README.md) |
+| Agent verification and recovery | [Lifecycle agent](../../lifecycle_rs/agent/src/) |

@@ -133,6 +133,77 @@ pub fn simulate_twin_branches(
     })
 }
 
+/// Build a two-phase HOT pre-registration forecast ticket from an Assurance Twin branch outcome
+/// BEFORE physical change execution (`execution_authority = false`).
+#[must_use]
+pub fn build_twin_preregistration_ticket(
+    ticket_id: u64,
+    domain_slug: &str,
+    target_scope: &str,
+    outcome: &TwinBranchOutcome,
+    baseline_metric: f64,
+    minimize_outcome: bool,
+    now_unix_ms: u64,
+) -> crate::higher_order_monitor::HotPreRegistrationTicketContract {
+    if !outcome.predicted_outcome.is_finite()
+        || !outcome.conformal_interval.lower.is_finite()
+        || !outcome.conformal_interval.upper.is_finite()
+        || !outcome.conformal_interval.target_coverage.is_finite()
+        || outcome.conformal_interval.upper < outcome.conformal_interval.lower
+    {
+        return crate::higher_order_monitor::HotPreRegistrationTicketContract {
+            ticket_id: 0,
+            domain_slug: domain_slug.trim().to_string(),
+            target_scope: target_scope.trim().to_string(),
+            action_type_id: outcome.action_type_id.clone(),
+            pre_registered_s1_conf: 0.05,
+            predicted_rel_gain: 0.0,
+            scenario_digest: outcome.scenario_digest.clone(),
+            registered_unix_ms: now_unix_ms,
+            ttl_ms: crate::higher_order_monitor::DEFAULT_TICKET_TTL_MS,
+            execution_authority: false,
+        };
+    }
+    let half_width = ((outcome.conformal_interval.upper - outcome.conformal_interval.lower) / 2.0)
+        .abs();
+    let uncertainty_penalty = if baseline_metric.is_finite() && baseline_metric.abs() > 1e-6 {
+        (half_width / baseline_metric.abs()).clamp(0.0, 0.55)
+    } else {
+        half_width.clamp(0.0, 0.55)
+    };
+    let edge_penalty = (outcome.uncertain_edges as f64 * 0.12).min(0.45);
+    let base_conf = if outcome.converged {
+        outcome.conformal_interval.target_coverage
+    } else {
+        0.35
+    };
+    let pre_conf = (base_conf - uncertainty_penalty - edge_penalty).clamp(0.05, 0.99);
+
+    let predicted_rel_gain = if !baseline_metric.is_finite() || baseline_metric.abs() <= 1e-9 {
+        0.0
+    } else {
+        let improvement = if minimize_outcome {
+            baseline_metric - outcome.predicted_outcome
+        } else {
+            outcome.predicted_outcome - baseline_metric
+        };
+        (improvement / baseline_metric.abs()).clamp(0.0, 1.0)
+    };
+
+    crate::higher_order_monitor::HotPreRegistrationTicketContract {
+        ticket_id,
+        domain_slug: domain_slug.trim().to_string(),
+        target_scope: target_scope.trim().to_string(),
+        action_type_id: outcome.action_type_id.clone(),
+        pre_registered_s1_conf: crate::higher_order_monitor::round4(pre_conf),
+        predicted_rel_gain: crate::higher_order_monitor::round4(predicted_rel_gain),
+        scenario_digest: outcome.scenario_digest.clone(),
+        registered_unix_ms: now_unix_ms,
+        ttl_ms: crate::higher_order_monitor::DEFAULT_TICKET_TTL_MS,
+        execution_authority: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

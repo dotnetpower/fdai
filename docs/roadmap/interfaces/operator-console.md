@@ -695,11 +695,11 @@ design defines.
 ## 14. MCP delivery and managed catalog
 
 FDAI's only shipped MCP integration is a single fixed-transport, read-only Azure MCP client
-(`services/core-control-plane/src/fdai/delivery/azure/mcp_read_investigation.py`) for optional read
+(`crates/adapters/fdai-adapter-cloud/src/mcp_read_investigation.py`) for optional read
 investigations, with typed provider fallback when unavailable. It is not an outbound catalog: there
 is no per-server install/enable lifecycle, `tools/list` discovery, health monitor, or admin audit
 record for externally hosted MCP servers today. A managed outbound catalog under
-`services/core-control-plane/src/fdai/delivery/mcp/` - disabled-by-default install, non-invoking
+`services_rs/core-control-plane/src/delivery/mcp/` - disabled-by-default install, non-invoking
 discovery, allowlist verification, a durable revision-CAS snapshot, health monitoring, and endpoint
 validation - remains a design target, not shipped behavior. Like publishing FDAI as an MCP server,
 this is also unshipped: no inbound MCP server process, `list_tools`/`call_tool` wire endpoint, or

@@ -18,6 +18,41 @@
       lastRxAt: 0,
       lastCycleKey: ""
     };
+    const delibState = {
+      loaded: false,
+      loading: false,
+      cadFilter: "all",
+      searchQ: "",
+      showCalibration: false,
+      focusAgent: "",
+      briefOpen: true,
+      sessions: [],
+      pendingNewCount: 0,
+      selectedId: "",
+      renderedSessionId: "",
+      lastListSig: "",
+      lastDetailSig: "",
+      detailCache: new Map(),
+      policy: null,
+      usage: null,
+      roi: null,
+      presets: null,
+      calibration: null,
+      escalating: false,
+      escalateArmedUntil: 0,
+      selectedPreset: "recommended",
+      selectedSessionCap: 6000,
+      selectedMaxMentions: 4,
+      policyDirty: false,
+      detailReqSeq: 0,
+      lastPulseRefreshAt: 0,
+      drawerMode: "",
+      runProgressTimer: null,
+      running: false,
+      calibrating: false,
+      saving: false
+    };
+    let delibDetailAbortCtrl = null;
 
     const AGENTS = [
       {

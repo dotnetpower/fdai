@@ -9,10 +9,22 @@
                 <option value="payments-gateway">payments-gateway (main · 외부 노출)</option>
               </select>
               <input type="text" class="cs-input" id="codeSecRefInput" placeholder="브랜치 또는 커밋 SHA (기본: HEAD)" aria-label="스캔 대상 참조">
-              <button type="submit" class="cs-btn cs-btn-accent" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
+              <button type="button" class="cs-btn cs-btn-accent" id="csRunLiveScanBtn" data-ut-title="결정론적 읽기 전용 스캔 실행" data-ut-body="등록된 로컬 저장소의 현재 HEAD 커밋을 읽기 전용으로 스캔하고 커버리지 영수증·SBOM·온톨로지 도달성을 PostgreSQL에 기록합니다.">즉시 스캔 실행</button>
+              <button type="submit" class="cs-btn" data-ut-title="스캔 요청 초안 검토" data-ut-body="채팅 입력창에 스캔 요청 초안을 준비합니다. 스캔 큐 등록이나 저장소 변경은 수행하지 않습니다.">스캔 요청 초안 채팅 검토</button>
               <span class="cs-badge tone-live" id="codeSecWorkerBadge"><span class="cs-dot"></span>워커 정상 · 다음 정기 점검 20:00</span>
             </form>
 
+            <div class="cs-ent-bar" id="csEntToolbar" data-no-float-open="1">
+              <div class="seg-group" id="csEntSubtabs" role="tablist" aria-label="코드 보안 엔터프라이즈 보기">
+                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cs-ent-tab="issues">취약점 인박스 · 도달성</button>
+                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="repos-scans">저장소 · 스캔 이력</button>
+                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="supply-chain">공급망 (SBOM · 라이선스)</button>
+                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cs-ent-tab="governance">정책 · SLA · 수정 팩</button>
+              </div>
+              <div class="cs-ent-kpi-strip" id="csEntReachStrip" aria-label="코드-클라우드 도달성 요약"></div>
+            </div>
+
+            <div id="csEntViewIssues">
             <section class="ops-facet-3col" aria-label="코드 보안 패싯 필터 및 Diff 인스펙터">
               <aside class="facet-rail wb-col-rail" data-no-float-open="1" aria-label="심각도 및 언어 패싯">
                 <div class="tree-group-lbl">심각도 스코어카드</div>
@@ -64,4 +76,9 @@
 
               <aside class="wb-col-inspector" id="csInspectorPane" aria-label="선택 취약점 코드 Diff 인스펙터"></aside>
             </section>
+            </div>
+
+            <div id="csEntViewReposScans" class="cs-ent-view" hidden></div>
+            <div id="csEntViewSupplyChain" class="cs-ent-view" hidden></div>
+            <div id="csEntViewGovernance" class="cs-ent-view" hidden></div>
           </section>

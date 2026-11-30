@@ -27,7 +27,7 @@ collector shipped by upstream, per the strategic decisions in
 ## 1. Profiles
 
 Design contract: [scope-expansion.md § 3](../fork-and-sequencing/scope-expansion.md), profile
-schema: [`shared/contracts/profile/schema.json`](../../../services/core-control-plane/src/fdai/shared/contracts/profile/schema.json).
+schema: [`shared/contracts/profile/schema.json`](../../../crates/contracts/fdai-contracts/src/).
 
 - **Upstream ships three canonical profiles**:
   - `baseline` - the minimum-safe posture, 10 rules, ships to any
@@ -79,9 +79,9 @@ resolutions is byte-stable.
 Every source is declared under
 [`rule-catalog/sources/<id>/manifest.yaml`](../../../rule-catalog/sources)
 per the shape in
-[`source_manifest.schema.json`](../../../services/core-control-plane/src/fdai/rule_catalog/schema/source_manifest.schema.json).
+[`source_manifest.schema.json`](../../../services_rs/core-control-plane/src/).
 The `parser` field names one of the parser plugins registered under
-[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse).
+[`services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/`](../../../services_rs/core-control-plane/src/).
 
 ### Shipped upstream collectors
 
@@ -94,7 +94,7 @@ The `parser` field names one of the parser plugins registered under
 
 ### Reserved-but-unimplemented parsers
 
-Declared in [`ParserName`](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/parse/parser.py)
+Declared in [`ParserName`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/parse/parser.rs)
 so a manifest referencing them fails at collect time with a clear
 `ParserNotImplementedError`:
 
@@ -157,9 +157,9 @@ the result into the rule tuple the T0 index carries, so the deterministic tier a
 that evaluates an indexed `Rule` read the same immutable result.
 
 > **Wiring status (2026-08):** the `ProfileRegistry` library
-> (`services/core-control-plane/src/fdai/core/rule_catalog_profiles/`) is shipped and covered by
+> (`crates/core/fdai-domain-core/src/rule_catalog_profiles/`) is shipped and covered by
 > tests, and the runtime composition root now reads `FDAI_PROFILE_ID` in
-> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services/core-control-plane/src/fdai/runtime/rule_profile.py).
+> [`services/core-control-plane/src/fdai/runtime/rule_profile.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/rule_profile.rs).
 > An absent or blank knob keeps the unprofiled default of loading the whole catalog. Any other
 > resolution failure is fail-closed, so startup never silently widens the selected posture.
 > A profile selects and grades rules only: a profile-declared mode is reported in the startup

@@ -1,7 +1,7 @@
 ---
 translation_of: human-agent-assignment-implementation-plan.md
-translation_source_sha: 7c56aa6418b52160c6f6d957242fbdd0436124a7
-translation_revised: 2026-09-16
+translation_source_sha: efc25389980077954bd6bbb706f5cf342f9d2365
+translation_revised: 2026-11-30
 ---
 # 사용자-에이전트 할당 구현 계획
 
@@ -108,7 +108,7 @@ Pantheon 에이전트, 목표, 세션, 담당 체계 리비전에 연결합니�
 ### 할당 상태
 
 순수 모델, 전환 검증, 커버리지 점검, 기존 `StateStore` 기반 조정자를 포함하는
-`services/core-control-plane/src/fdai/core/human_assignment/`를 추가합니다. 리비전이 있는 사례는
+`crates/core/fdai-domain-core/src/human_assignment/`를 추가합니다. 리비전이 있는 사례는
 원자적 `state_kv`와 감사 해시 체인을 사용합니다. 연결된 수명 주기에는 불변 증적, 이름 공간
 방어, 제한된 원본 읽기, 의미 패키지, Executor 근거를 위한 서비스 소유 마이그레이션도 필요합니다.
 마이그레이션이 없던 초기 사례 시제품은 현재 릴리스 경계가 아닙니다.
@@ -260,10 +260,10 @@ GitHub 병합 경로는 PR 참조와 렌더링된 내용 다이제스트가 일�
 차단합니다. 실제 격리 경로는 독립 승격과 현재 승인을 충족해야 적용 모드를 지원합니다.
 이 기록은 실제 승격을 입증하지 않습니다.
 
-**변경:** [공유 멤버십 계약](../../../packages/service-contracts/src/fdai_service_contracts/human_access.py),
-[Core 런타임 연결](../../../services/core-control-plane/src/fdai/runtime/human_access_runtime.py),
-[격리 실행기](../../../services/isolated-executor/src/fdai_executor_service/human_access.py),
-[종료 재조정](../../../services/core-control-plane/src/fdai/delivery/human_access_closure.py)은 다음
+**변경:** [공유 멤버십 계약](../../../crates/contracts/fdai-contracts/src/migrated/human_access.rs),
+[Core 런타임 연결](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+[격리 실행기](../../../services_rs/isolated-executor/src/migrated/human_access.rs),
+[종료 재조정](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)은 다음
 경계를 유지합니다.
 
 1. **원래 실행 자료:** Forseti는 사람 승인 전에 정확한 카탈로그 Action 바이트, 사례/대체 사례와
@@ -468,24 +468,24 @@ ActionType을 선택하며 빈 값은 기존 승인 라우팅을 보존합니다
 
 기존의 한정된 소스 요건은 이 근거에 따라 모두 완료되었습니다.
 
-- [x] **H10:** [범위별 요청 처리](../../../services/core-control-plane/src/fdai/core/human_assignment/scoped_duty_requests.py)와
+- [x] **H10:** [범위별 요청 처리](../../../crates/core/fdai-domain-core/src/migrated/human_assignment/scoped_duty_requests.rs)와
   실제 [Console 작업 공간](../../../console/src/routes/scoped-duty-workspace.tsx)이 현재 범위/그룹/일정
   검토, 병합 관찰, 읽기 결과를 연결합니다. 미래 전용 선언은 초안이며 HTTP202는 수동 GET까지
   `awaiting_core`입니다. 개인 IAM이나 ACL을 추론하지 않습니다.
-- [x] **대체 Core 목표:** [Core 연결](../../../services/core-control-plane/src/fdai/runtime/core_handover.py)이
+- [x] **대체 Core 목표:** [Core 연결](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/core_handover.rs)이
   현재 목표/검토자/원본 허용과 독립 검색을 실제 소비 경로에 연결합니다.
-- [x] **Reader 백업 소스:** [검토자 적격성](../../../services/operator-service/src/fdai_operator_service/families/iam/handover_review_eligibility.py)은
+- [x] **Reader 백업 소스:** [검토자 적격성](../../../services_rs/operator-service/src/migrated/families/iam/handover_review_eligibility.rs)은
   새 권한 부여 없이 현재 관찰한 그룹과 정확한 문서 ACL을 대조합니다.
-- [x] **의미 후보:** [의미 처리 연결](../../../services/core-control-plane/src/fdai/runtime/handover_semantics.py),
-  [보존 정책](../../../services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/handover_retention.py),
-  [비공개 SQL 패키지](../../../services/core-control-plane/src/fdai/delivery/persistence/postgres_handover_semantics.py)는
+- [x] **의미 후보:** [의미 처리 연결](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/handover_semantics.rs),
+  [보존 정책](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/pipeline/distill/handover_retention.rs),
+  [비공개 SQL 패키지](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/persistence/postgres_handover_semantics.rs)는
   타입 지정 내용의 충실도, 출처 위치, 내용 접근 전 현재 원본의 독립 검토, 되돌릴 수 없는 사용 중단을 유지합니다.
-- [x] **긴급도 소스:** [예측 검증](../../../services/core-control-plane/src/fdai/core/hil_resume/forecast_urgency.py)은
+- [x] **긴급도 소스:** [예측 검증](../../../crates/core/fdai-domain-core/src/migrated/hil_resume/forecast_urgency.rs)은
   실제 생산/승인 원본을 연결합니다. 실측 코호트는 외부 요건입니다.
-- [x] **실행 소스 연결:** [런타임](../../../services/core-control-plane/src/fdai/runtime/human_access_runtime.py),
-  [격리 실행](../../../services/isolated-executor/src/fdai_executor_service/human_access.py),
-  [역방향 복구](../../../services/core-control-plane/src/fdai/runtime/human_access_recovery.py),
-  [원자적 종료](../../../services/core-control-plane/src/fdai/delivery/human_access_closure.py)는
+- [x] **실행 소스 연결:** [런타임](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_runtime.rs),
+  [격리 실행](../../../services_rs/isolated-executor/src/migrated/human_access.rs),
+  [역방향 복구](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/human_access_recovery.rs),
+  [원자적 종료](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/human_access_closure.rs)는
   정확한 HIL/준비, 공통 멤버십 잠금, 영속 의도/결과, 독립 결과를 연결합니다.
 
 - [x] **최종 소스 비판 검토:** 잔여 소스 구현 이후 서로 다른 통합 검토 12회를 완료했습니다.
@@ -513,13 +513,13 @@ GitHub Actions는 테넌트 배포 전송 경로가 아닙니다. [선행 조건
 
 | 작업 | 커밋 전 좁은 명령 |
 |------|-------------------|
-| 담당 체계 v2 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/stewardship` 및 `bash scripts/governance/check-stewardship.sh` |
-| 할당 코어 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/human_assignment` |
-| IAM API | `uv run pytest -q --no-cov services/operator-service/tests/test_operator_iam_family.py services/operator-service/tests/test_operator_service_postgres.py services/operator-service/tests/test_handover_runtime.py` |
+| 담당 체계 v2 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/stewardship` 및 `bash scripts/governance/check-stewardship.sh` |
+| 할당 코어 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/human_assignment` |
+| IAM API | `uv run pytest -q --no-cov services_rs/operator-service/tests/test_operator_iam_family.py services_rs/operator-service/tests/test_operator_service_postgres.py services_rs/operator-service/tests/test_handover_runtime.py` |
 | 콘솔 | `npm --prefix console test -- --run src/routes/settings-iam.test.ts src/routes/settings-iam-assignments.test.tsx` |
-| 담당 체계 거버넌스 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/human_assignment/test_ownership_coordination.py services/core-control-plane/tests/runtime/test_stewardship_governance.py services/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` |
-| 승인 감독자 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/hil_resume` |
-| 지식 수명주기 | `uv run pytest -q --no-cov services/core-control-plane/tests/core/document_ingestion services/core-control-plane/tests/delivery/document_index services/core-control-plane/tests/delivery/ingestion_gateway` |
+| 담당 체계 거버넌스 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/human_assignment/test_ownership_coordination.py services_rs/core-control-plane/tests/runtime/test_stewardship_governance.py services_rs/core-control-plane/tests/runtime/test_stewardship_merge_effects.py` |
+| 승인 감독자 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/hil_resume` |
+| 지식 수명주기 | `uv run pytest -q --no-cov services_rs/core-control-plane/tests/core/document_ingestion services_rs/core-control-plane/tests/delivery/document_index services_rs/core-control-plane/tests/delivery/ingestion_gateway` |
 
 각 묶음은 집중 커밋 전에 변경한 Python 경로에 대해서만 Ruff와 strict mypy도 실행합니다.
 중앙 통합 검증기가 변경 범위의 통합과 저장소 전체 검증 증적을 소유합니다.

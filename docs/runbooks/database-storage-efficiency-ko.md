@@ -1,9 +1,11 @@
 ---
 translation_of: database-storage-efficiency.md
-translation_source_sha: 6afbe6fafd049d2ddd497672c9cfca933bc11da6
-translation_revised: 2026-11-05
+translation_source_sha: 800ccb3fa49a43762570cf6dfd3b8d2a730195d3
+translation_revised: 2026-11-30
 ---
 # 데이터베이스 저장 공간 증가 진단
+
+> **Pure-Rust 워크스페이스 안내:** [ADR-0005](../roadmap/architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 활성 FDAI 서비스와 검증은 Pure-Rust Cargo 워크스페이스(`make check`, `cargo test --workspace`, `cargo run -p fdai-xtask -- verify`)에서 실행합니다. 아래의 기존 `uv run` / `pytest` 보조 명령은 `_archive/python/`에 보관된 전환 이전 스크립트를 참조합니다.
 
 PostgreSQL 집계 지표를 사용해 보존해야 할 근거와 불필요한 저장·조회 비용을 구분합니다.
 테이블 개수만으로 저장 공간 낭비를 판단하지 않습니다.
@@ -163,8 +165,8 @@ Resource를 보냅니다. 이벤트 식별자, 형태, 관찰 모드(`shadow-mod
 
 ## 인벤토리 공유 저장소의 런타임 전환 조율
 
-기존 런타임 스키마에 서비스 마이그레이션 코디네이터(`service-migrations/migrate.py`)로 세 가지 저장 효율
-마이그레이션(`service-migrations/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
+기존 런타임 스키마에 서비스 마이그레이션 코디네이터(`migrations/services/migrate.py`)로 세 가지 저장 효율
+마이그레이션(`migrations/services/branches/core-control-plane/versions/20261030_core_cache_storage_efficiency.py`,
 `20261030_core_inventory_storage_efficiency.py`, `20261030_core_state_storage_efficiency.py`)을
 적용하기 전에 모든 `fdai-core-service` 및 `fdai-inventory-job` 판독기·기록기를 중지해 전환 중 활성
 스냅샷이나 관측 기록기가 테이블 잠금을 보유하지 않게 합니다. 대상 스키마에 현재 세션 외의 잠금이
