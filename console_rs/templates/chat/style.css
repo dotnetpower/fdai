@@ -888,13 +888,18 @@
 
     .cd-stage .chat-inline-code {
       font-family: var(--cs-font-mono);
-      font-size: 12.5px;
-      line-height: 1.4;
-      padding: 1px 6px;
-      border-radius: var(--cs-radius-badge);
-      background: var(--cs-shade);
-      border: 1px solid var(--cs-edge);
-      color: var(--cs-text);
+      font-size: max(12px, 0.88em);
+      font-weight: 500;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      padding: 0.08em 0.42em;
+      margin: 0 0.08em;
+      border-radius: var(--cs-radius-badge, 3px);
+      background: var(--cs-code-inline-bg, var(--cs-shade));
+      border: 1px solid var(--cs-code-inline-border, var(--cs-edge));
+      color: var(--cs-code-inline-fg, var(--cs-text));
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
       overflow-wrap: anywhere;
       word-break: normal;
       vertical-align: baseline;

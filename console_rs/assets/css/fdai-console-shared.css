@@ -17,6 +17,10 @@
   --cs-ctl-shadow: 0 1px 1px rgba(16, 24, 40, 0.04);
   --cs-text: #111827;
   --cs-text-soft: #4b5563;
+  --cs-code-inline-bg: color-mix(in srgb, var(--cs-text) 4.8%, var(--cs-card));
+  --cs-code-inline-bg-on-shade: color-mix(in srgb, var(--cs-card) 72%, var(--cs-shade));
+  --cs-code-inline-border: color-mix(in srgb, var(--cs-text) 12%, transparent);
+  --cs-code-inline-fg: color-mix(in srgb, var(--sig-live-text) 32%, var(--cs-text));
   --sig-live: #0f766e;
   --sig-live-text: #0f5f59;
   --sig-live-soft: rgba(15, 118, 110, 0.11);
@@ -65,6 +69,10 @@
   --cs-ctl-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   --cs-text: #f1f3f5;
   --cs-text-soft: #a1aab6;
+  --cs-code-inline-bg: color-mix(in srgb, #ffffff 6.5%, var(--cs-card));
+  --cs-code-inline-bg-on-shade: color-mix(in srgb, #ffffff 9.5%, var(--cs-card));
+  --cs-code-inline-border: color-mix(in srgb, #ffffff 13%, transparent);
+  --cs-code-inline-fg: color-mix(in srgb, var(--sig-live-text) 34%, var(--cs-text));
   --sig-live: #2dd4bf;
   --sig-live-text: #5eead4;
   --sig-live-soft: rgba(45, 212, 191, 0.16);
@@ -1118,19 +1126,70 @@ svg.kpi-spark line {
 .cs-badge.tone-human .cs-dot { background: var(--sig-human); }
 .cs-badge.tone-neutral { color: var(--cs-text-soft); background: var(--cs-shade); border-color: var(--cs-hairline); }
 .cs-badge.tone-neutral .cs-dot { background: var(--cs-text-soft); }
+/* Canonical Inline Code / Backtick Primitive (Calm Slate Light & Dark, >=12px, 3px corner, 0 colored rails) */
+:where(:not(pre) > code:not(.cell-mono):not([class*="hl-"])),
+.inline-code,
+.chat-inline-code,
+.chat-md-inline-code,
 .cs-inline-code {
   display: inline;
-  padding: 1px 5px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 4px;
-  background: var(--cs-shade);
-  color: var(--cs-text);
+  padding: 0.08em 0.42em;
+  margin: 0 0.08em;
+  border: 1px solid var(--cs-code-inline-border);
+  border-radius: var(--cs-radius-badge, 3px);
+  background: var(--cs-code-inline-bg);
+  color: var(--cs-code-inline-fg);
   font-family: var(--cs-font-mono);
-  font-size: 12px;
+  font-size: max(12px, 0.88em);
+  font-weight: 500;
   line-height: 1.45;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   white-space: normal;
   word-break: break-word;
   overflow-wrap: anywhere;
+  vertical-align: baseline;
+}
+strong > :is(code, .cs-inline-code, .chat-inline-code, .inline-code),
+b > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
+  font-weight: 600;
+}
+a > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
+  color: inherit;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
+  border-color: color-mix(in srgb, var(--sig-live) 34%, var(--cs-code-inline-border));
+}
+:is(.chat-msg-user, .ed-q, .chat-md-quote) :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
+  background: var(--cs-code-inline-bg-on-shade);
+}
+:where(
+  pre code,
+  .cs-code-pre code,
+  .ed-hl code,
+  .ed-code-pre code,
+  .drawer-tech-row > code,
+  .aud-crypto-kv code,
+  .ev-hash-row code,
+  .chat-evidence-strip code,
+  .cat-api-chip > code,
+  .gov-code-box code,
+  .ag-tj-record-bar code,
+  .ag-tj-eyebrow code,
+  .ag-tj-item-foot code,
+  .ag-tj-step-foot code
+):not(.cs-inline-code):not(.chat-inline-code):not(.inline-code) {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
 }
 
 /* Surface Cards, Charts, Domain Visuals */
@@ -5946,11 +6005,16 @@ a.ov-ticker-pop-item:hover .ov-ticker-pop-action {
 
 .chat-md-inline-code {
   font-family: var(--cs-font-mono);
-  font-size: 0.88em;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--cs-shade);
-  border: 1px solid var(--cs-hairline-soft);
+  font-size: max(12px, 0.88em);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  padding: 0.08em 0.42em;
+  margin: 0 0.08em;
+  border-radius: var(--cs-radius-badge, 3px);
+  background: var(--cs-code-inline-bg);
+  border: 1px solid var(--cs-code-inline-border);
+  color: var(--cs-code-inline-fg);
 }
 
 .chat-md-code-wrap {
@@ -9779,12 +9843,24 @@ details[open] > summary > .ed-chev {
 .ed-prose .chat-md-list li::marker { color: var(--ed-ink-3); font-variant-numeric: tabular-nums; }
 
 .ed-prose .chat-inline-code {
-  padding: 1px 5px;
-  border: 1px solid var(--ed-line);
-  border-radius: 5px;
-  background: var(--ed-wash);
-  font: 0.86em/1.5 var(--cs-font-mono);
+  padding: 0.08em 0.42em;
+  margin: 0 0.08em;
+  border: 1px solid var(--cs-code-inline-border);
+  border-radius: var(--cs-radius-badge, 3px);
+  background: var(--cs-code-inline-bg);
+  color: var(--cs-code-inline-fg);
+  font-family: var(--cs-font-mono);
+  font-size: max(12px, 0.88em);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   overflow-wrap: anywhere;
+}
+.ed-prose :is(.chat-md-quote, .ed-q) .chat-inline-code {
+  background: var(--cs-code-inline-bg-on-shade);
 }
 
 .ed-prose .chat-md-hr {

@@ -1150,6 +1150,11 @@ mod tests {
         let shared_css = String::from_utf8(css_resp.into_body().collect().await?.to_bytes().to_vec())?;
         assert!(shared_css.contains(".cs-badge.tone-neutral {"));
         assert!(shared_css.contains(".cs-inline-code {"));
+        assert!(shared_css.contains("--cs-code-inline-bg:"));
+        assert!(shared_css.contains("--cs-code-inline-border:"));
+        assert!(shared_css.contains("--cs-code-inline-fg:"));
+        assert!(shared_css.contains(".chat-inline-code,"));
+        assert!(shared_css.contains(".inline-code,"));
         assert!(shared_css.contains(r#"[data-float-inspector="panel"] .cell-mono"#));
         assert!(shared_css.contains(".insp-card > details.cs-disclosure {"));
 
