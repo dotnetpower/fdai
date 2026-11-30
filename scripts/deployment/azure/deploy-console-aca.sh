@@ -180,6 +180,7 @@ fi
 # 4. Managed Identities (strict role separation: console/operator = AcrPull only; core = AcrPull + Reader)
 UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" --query id -o tsv)"
 UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
+UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
 UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" --query id -o tsv)"
 UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
 UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
@@ -187,6 +188,44 @@ UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientI
 az role assignment create --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
 az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role AcrPull --scope "$ACR_ID" -o none 2>/dev/null || true
 az role assignment create --assignee-object-id "$UAMI_CORE_PRINCIPAL" --assignee-principal-type ServicePrincipal --role Reader --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null || true
+
+# 4b. Auto-discover existing Azure OpenAI / AI Services account in this subscription for keyless chat narration
+OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
+OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
+OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
+if [[ -z "$OAI_ENDPOINT" ]]; then
+  OAI_ROW="$(az cognitiveservices account list \
+    --query "[?kind=='OpenAI' || kind=='AIServices'] | [0].[resourceGroup, name, id, properties.endpoint]" \
+    -o tsv 2>/dev/null || true)"
+  if [[ -n "$OAI_ROW" ]]; then
+    OAI_RG="$(echo "$OAI_ROW" | awk 'NR==1{print $1}')"
+    OAI_NAME="$(echo "$OAI_ROW" | awk 'NR==1{print $2}')"
+    OAI_ID="$(echo "$OAI_ROW" | awk 'NR==1{print $3}')"
+    OAI_ENDPOINT="$(echo "$OAI_ROW" | awk 'NR==1{print $4}' | sed 's|/$||')"
+    if [[ -n "$OAI_ID" ]]; then
+      az role assignment create \
+        --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
+        --assignee-principal-type ServicePrincipal \
+        --role "Cognitive Services OpenAI User" \
+        --scope "$OAI_ID" -o none 2>/dev/null || true
+    fi
+    if [[ -z "$OAI_DEPLOYMENT" && -n "$OAI_RG" && -n "$OAI_NAME" ]]; then
+      OAI_DEPLOYMENT="$(az cognitiveservices account deployment list -g "$OAI_RG" -n "$OAI_NAME" \
+        --query "[?!contains(properties.model.name,'embedding')].name | [0]" -o tsv 2>/dev/null || true)"
+    fi
+  fi
+fi
+LLM_ENV_ARGS=("AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}")
+if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
+  echo "[deploy-console-aca] Keyless Azure OpenAI bound: endpoint=${OAI_ENDPOINT} deployment=${OAI_DEPLOYMENT}"
+  LLM_ENV_ARGS+=(
+    "AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}"
+    "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}"
+    "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
+    "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}"
+    "LLM_MODE=azure"
+  )
+fi
 
 # 5. Co-located PostgreSQL Flexible Server + SQL Migrations (unless reusing existing server)
 PG_HOST="${PG_SERVER}.postgres.database.azure.com"
@@ -293,6 +332,7 @@ az containerapp create -g "$RG" -n ca-fdai-operator \
     FDAI_API_AUDIENCE="api://${APP_ID}" \
     FDAI_DATABASE_URL=secretref:fdai-database-url \
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
+    "${LLM_ENV_ARGS[@]}" \
   -o none
 
 CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
@@ -309,6 +349,7 @@ CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
     FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
     FDAI_DATABASE_URL=secretref:fdai-database-url \
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
+    "${LLM_ENV_ARGS[@]}" \
   --query properties.configuration.ingress.fqdn -o tsv)"
 
 CORS_ORIGINS="https://${CONSOLE_FQDN}"
