@@ -594,16 +594,21 @@
       return matched;
     }
 
+    const opsAppliedDeepLinkKeys = new Set();
+    const opsPanelDataSig = new Map();
     function hydrateOperationsPanel(panelId, envelope) {
+      const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!isLiveDataMode()) return;
       if (!envelope || typeof envelope !== "object") {
-        clearPanelForLive(panelId, "운영 API 응답 없음 (미측정)");
+        if (!opts.fromPulse) clearPanelForLive(panelId, "운영 API 응답 없음 (미측정)");
         return;
       }
       const st = envelope.measurement_status || envelope.measurement_state || "not-measured";
       if (st !== "measured" && st !== "partial") {
-        hydratedPanels.delete(panelId);
-        clearPanelForLive(panelId, "미측정 (0 대체 금지)");
+        if (!opts.fromPulse) {
+          hydratedPanels.delete(panelId);
+          clearPanelForLive(panelId, "미측정 (0 대체 금지)");
+        }
         return;
       }
       const d = (panelId === "change-requests" || panelId === "change-calendar")
@@ -642,11 +647,18 @@
         default: break;
       }
       const deepItem = getUrlSelectedItem();
-      if (deepItem && panelId === activePanelId() && Date.now() - opsDrawerDismissedAt > 3000) {
+      const deepKey = deepItem ? `${panelId}::${deepItem}` : "";
+      const suppressDeepOpen =
+        Boolean(opts && opts.fromPulse) ||
+        Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen()) ||
+        Boolean(window.fdaiIsDeepLinkInspectorSuppressed && window.fdaiIsDeepLinkInspectorSuppressed(panelId, deepItem)) ||
+        Boolean(deepKey && opsAppliedDeepLinkKeys.has(deepKey));
+      if (deepItem && panelId === activePanelId() && !suppressDeepOpen) {
+        opsAppliedDeepLinkKeys.add(deepKey);
         applyDeepLinkSelection(panelId, deepItem);
       }
       if (OPS_QUERY_PANELS.has(panelId)) syncOpsFilterControls(panelId);
-      triggerActivePanelShimmer(panelId, false);
+      if (!opts || !opts.fromPulse) triggerActivePanelShimmer(panelId, false);
       window.fdaiTip?.enhance?.(document);
     }
 
@@ -1001,7 +1013,7 @@
       const url = PANEL_API_MAP[panelId] || "/api/v4/operations/summary";
       const panelEl = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
       if (panelEl) panelEl.setAttribute("aria-busy", "true");
-      if (!hydratedPanels.has(panelId) || opts.force) {
+      if (!opts.fromPulse && (!hydratedPanels.has(panelId) || opts.force)) {
         updateLiveMeasurementBar("loading", url, "실측 운영 데이터를 조회하는 중입니다…", "neutral", "", panelId);
       }
       try {
@@ -1012,16 +1024,34 @@
           opsPanelFetchedAt.set(panelId, Date.now());
           const st = res.data.measurement_status || res.data.measurement_state || "not-measured";
           const src = res.data.source || "";
+          if (opts.fromPulse && hydratedPanels.has(panelId) && (st === "measured" || st === "partial")) {
+            let nextSig = "";
+            try {
+              const bodyPayload = res.data.data && typeof res.data.data === "object" ? res.data.data : res.data;
+              nextSig = JSON.stringify([st, src, bodyPayload]);
+            } catch (_e) {
+              nextSig = "";
+            }
+            if (nextSig && opsPanelDataSig.get(panelId) === nextSig) {
+              return;
+            }
+            if (nextSig) opsPanelDataSig.set(panelId, nextSig);
+          } else if (st === "measured" || st === "partial") {
+            try {
+              const bodyPayload = res.data.data && typeof res.data.data === "object" ? res.data.data : res.data;
+              opsPanelDataSig.set(panelId, JSON.stringify([st, src, bodyPayload]));
+            } catch (_e) {}
+          }
           if (st === "measured") {
             const msg = src === "postgres-direct"
               ? "실측 운영 데이터베이스 직접 조회 완료. 미수집 값은 0으로 대체하지 않습니다."
               : "권위 관측 데이터 연결됨.";
-            hydrateOperationsPanel(panelId, res.data);
-            if (typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
+            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId);
           } else if (st === "partial") {
-            hydrateOperationsPanel(panelId, res.data);
-            if (typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
+            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             const sh = Array.isArray(res.data.source_health) ? res.data.source_health : [];
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
@@ -1248,21 +1278,33 @@
         }
       }
 
-      /* Stabilized auto-refresh & active-panel shimmer across all 18 operations panels */
+      const OPS_CATALOG_SLOW_PANELS = new Set([
+        "code-security",
+        "vulnerability-risk",
+        "configuration-baselines",
+        "automation-blueprints",
+        "provision",
+        "onboarding",
+        "change-calendar",
+      ]);
+      const curPanel = activePanelId();
       const deltaAudit = Number(payload.delta_audit) || 0;
       const deltaWm = Number(payload.delta_watermark) || 0;
       const hasDelta = deltaAudit > 0 || deltaWm > 0;
-      if (activePanelId() !== "live") {
-        triggerActivePanelShimmer(activePanelId(), hasDelta);
-      }
       const nowMs = Date.now();
       const activeTag = (document.activeElement?.tagName || "").toUpperCase();
       const isEditing = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
-      const modalOpen = Boolean(document.getElementById("incCreateModal") && !document.getElementById("incCreateModal").hidden);
+      const chatActive = Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen());
+      const overlayOpen = Boolean(
+        (document.getElementById("incCreateModal") && !document.getElementById("incCreateModal").hidden) ||
+        document.querySelector('[data-float-inspector="panel"].is-float-open') ||
+        document.querySelector("#fdaiFloatDrawer:not([hidden]), #fdaiDrawerBackdrop:not([hidden])")
+      );
       const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
-      if (hasDelta && !isEditing && !modalOpen && !hoveringChart && nowMs - lastDeltaRefreshAt >= 10000) {
+      const cooldownMs = OPS_CATALOG_SLOW_PANELS.has(curPanel) ? 60000 : 15000;
+      if (hasDelta && !chatActive && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
         lastDeltaRefreshAt = nowMs;
-        probeActivePanelApi();
+        probeActivePanelApi(curPanel, { fromPulse: true });
       }
     }
 
@@ -1325,6 +1367,7 @@
         return;
       }
       if (ev.detail.source !== "popstate") return;
+      opsAppliedDeepLinkKeys.clear();
       ensurePanelRendered(pid);
       applyDeepLinkSelection(pid, nextId);
     });

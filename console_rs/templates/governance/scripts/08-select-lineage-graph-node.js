@@ -922,7 +922,7 @@
             "data-gnode-lineage": n.resource_group || n.subscription || "—",
             "data-gnode-note": `${dname} · ${rtypeKo}`
           });
-          const left = mkEl("span", { style: "display:inline-flex;align-items:center;gap:6px;min-width:0" });
+          const left = mkEl("span", { className: "tree-node-label-wrap" });
           left.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "15", height: "15", alt: "" }));
           left.appendChild(mkEl("span", null, truncateAsciiEllipsis(dname, 22)));
           btn.appendChild(left);

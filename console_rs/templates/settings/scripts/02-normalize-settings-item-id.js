@@ -22,28 +22,35 @@
       return unique(matches);
     }
 
-    function applyDeepLinkSelection(rawItemId) {
+    function applyDeepLinkSelection(rawItemId, opts = {}) {
+      if (opts?.fromPulse) return false;
       let targetId = String(rawItemId || "").trim().toLowerCase();
       if (!targetId) return false;
       if (targetId === "general:display") targetId = "general:theme";
       else if (targetId === "general:preferences") targetId = "general:answer-detail";
       const activePanel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
       if (!activePanel) return false;
+      const activePanelId = activePanel.getAttribute("data-panel-id") || getActivePanelId();
+      const dedupeKey = `${activePanelId}::${targetId}`;
+      if (!opts?.force && appliedDeepLinkKeys.has(dedupeKey)) {
+        pendingDeepLinkItemId = null;
+        return true;
+      }
       const el = findSettingsDeepLinkItem(activePanel, targetId);
       if (!el) return false;
       const subpanel = el.closest("[data-iam-subpanel]");
       if (subpanel) {
-        activateIamSubtab(subpanel.getAttribute("data-iam-subpanel"), { skipPersist: true });
+        activateIamSubtab(subpanel.getAttribute("data-iam-subpanel"), { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("actor:") || targetId.startsWith("user:")) {
-        activateIamSubtab("iam-actors", { skipPersist: true });
+        activateIamSubtab("iam-actors", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("steward:")) {
-        activateIamSubtab("iam-assignments", { skipPersist: true });
+        activateIamSubtab("iam-assignments", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-req:")) {
-        activateIamSubtab("iam-requests", { skipPersist: true });
+        activateIamSubtab("iam-requests", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("azure-group:") || targetId.startsWith("human-role:")) {
-        activateIamSubtab("iam-azure", { skipPersist: true });
+        activateIamSubtab("iam-azure", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-policy:")) {
-        activateIamSubtab("iam-matrix", { skipPersist: true });
+        activateIamSubtab("iam-matrix", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("service:")) {
         const disc = document.getElementById("slDiagServicesDisclosure");
         if (disc) disc.open = true;
@@ -54,7 +61,19 @@
         anc.open = true;
         anc = anc.parentElement ? anc.parentElement.closest("details") : null;
       }
-      openSettingsItemDrawer(el, { focus: true, push: false });
+      // Consume once so background re-hydrations never re-open the drawer
+      appliedDeepLinkKeys.add(dedupeKey);
+      pendingDeepLinkItemId = null;
+      const rawItemExact = (el.getAttribute("data-sl-item-id") || targetId).trim();
+      const suppressed = isSettingsChatOpen()
+        || (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+          && (window.fdaiIsDeepLinkInspectorSuppressed(activePanelId, rawItemExact)
+            || window.fdaiIsDeepLinkInspectorSuppressed(activePanelId, targetId)));
+      if (suppressed) {
+        markSelectedElement(el);
+        return true;
+      }
+      openSettingsItemDrawer(el, { focus: true, push: false, auto: true, source: "deeplink" });
       return true;
     }
 
@@ -69,7 +88,7 @@
       // never when the selectable rows themselves live inside a <details><div class="disc-body"> (e.g., diagnostics 6-service table, IAM human-role table).
       const discBody = ev.target?.closest?.(".disc-body");
       if (discBody && itemEl.contains(discBody)) return;
-      openSettingsItemDrawer(itemEl, { focus: false, push: true });
+      openSettingsItemDrawer(itemEl, { focus: false, push: true, userGesture: true, source: "user" });
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -78,7 +97,7 @@
       const itemEl = ev.target?.closest?.(".panel-view[data-panel-id] .sl-selectable[data-sl-item-id]");
       if (!itemEl || ev.target !== itemEl) return;
       ev.preventDefault();
-      openSettingsItemDrawer(itemEl, { focus: false, push: true });
+      openSettingsItemDrawer(itemEl, { focus: false, push: true, userGesture: true, source: "user" });
     });
 
     function getHashTab() {

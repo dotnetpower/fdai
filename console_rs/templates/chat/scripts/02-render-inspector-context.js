@@ -6,32 +6,8 @@
       const ctxTime = document.getElementById("inspCtxTime");
       const readySummary = document.getElementById("inspReadySummary");
       const techMetaPre = document.getElementById("inspTechMetaPre");
-
-      if (ctxModeBadge) {
-        ctxModeBadge.textContent = isLiveMode() ? (measured ? "Live · 실측" : "Live · 미측정") : "Sample";
-      }
-      if (inspCtxSourceEl) {
-        inspCtxSourceEl.textContent = formatSourceScopeKo(ctxData.source, measured);
-      }
-      // A context response may describe an earlier scope or the global inventory.
-      setChatScope(state.selectedNode, state.selectedScopeLabel, false);
-      if (ctxTime) ctxTime.textContent = formatKstTime(ctxData.observed_at || ctxData.server_time || ctxData.latest_audit_at);
-      if (techMetaPre) {
-        techMetaPre.replaceChildren(createChatCodeBlock(
-          JSON.stringify(
-            {
-              session_id: state.activeSessionId,
-              selected_node: state.selectedNode,
-              source: ctxData.source || "unmeasured",
-              measurement_state: ctxData.measurement_state || "not_measured",
-            },
-            null,
-            2,
-          ),
-          "json",
-          "연결 메타데이터",
-        ));
-      }
+      const inspBodyEl = document.querySelector(".cd-insp-body");
+      const prevInspScrollTop = inspBodyEl ? inspBodyEl.scrollTop : 0;
 
       const normalizedSummary = ctxData.summary || (ctxData.counts && typeof ctxData.counts === "object"
         ? {
@@ -43,7 +19,7 @@
           }
         : null);
       if (normalizedSummary) {
-        applyMetricsToWelcome(normalizedSummary);
+        applyMetricsToWelcome(normalizedSummary, { silent: Boolean(welcomeHeroEl?.hidden || isUserInteractingInChat()) });
       }
 
       const isSourceHealthy = (s) => {
@@ -67,14 +43,44 @@
         : [];
       const audits = Array.isArray(ctxData.recent_audits) ? ctxData.recent_audits : [];
       const nextCtxSig = JSON.stringify([
+        chatIsEn(),
+        isLiveMode(),
         measured,
+        state.selectedNode,
         ctxData.source || "",
         sources.map((s) => [s.label || s.name || "", s.status || s.state || "", Boolean(s.healthy)]),
         lineageNodes.map((n) => n.id || n.name || ""),
         audits.slice(0, 6).map((a) => a.seq || a.id || a.created_at || ""),
       ]);
+      const nextTimeText = formatKstTime(ctxData.observed_at || ctxData.server_time || ctxData.latest_audit_at);
+      if (ctxTime && ctxTime.textContent !== nextTimeText) ctxTime.textContent = nextTimeText;
       if (nextCtxSig === state.contextSignature) return;
       state.contextSignature = nextCtxSig;
+
+      if (ctxModeBadge) {
+        const nextModeText = isLiveMode() ? (measured ? "Live · 실측" : "Live · 미측정") : "Sample";
+        if (ctxModeBadge.textContent !== nextModeText) ctxModeBadge.textContent = nextModeText;
+      }
+      if (inspCtxSourceEl) {
+        const nextSrcText = formatSourceScopeKo(ctxData.source, measured);
+        if (inspCtxSourceEl.textContent !== nextSrcText) inspCtxSourceEl.textContent = nextSrcText;
+      }
+      if (techMetaPre) {
+        techMetaPre.replaceChildren(createChatCodeBlock(
+          JSON.stringify(
+            {
+              session_id: state.activeSessionId,
+              selected_node: state.selectedNode,
+              source: ctxData.source || "unmeasured",
+              measurement_state: ctxData.measurement_state || "not_measured",
+            },
+            null,
+            2,
+          ),
+          "json",
+          "연결 메타데이터",
+        ));
+      }
 
       const okCount = sources.filter(isSourceHealthy).length;
       if (readySummary) {
@@ -204,6 +210,9 @@
           });
         }
         auditListEl.replaceChildren(frag);
+      }
+      if (inspBodyEl && prevInspScrollTop > 0) {
+        inspBodyEl.scrollTop = prevInspScrollTop;
       }
     }
 
@@ -562,6 +571,7 @@
 
     function renderSessionList(items, live) {
       if (!sessionListEl) return;
+      const prevListScrollTop = sessionListEl.scrollTop || 0;
       const ordered = sortSessionsConsistent(items);
       const frag = document.createDocumentFragment();
       if (!ordered.length) {
@@ -617,11 +627,13 @@
           }
         }
         sessionListEl.replaceChildren(frag);
+        if (prevListScrollTop > 0) sessionListEl.scrollTop = prevListScrollTop;
         return;
       }
 
       ordered.forEach((s) => frag.appendChild(buildSessionRowNode(s, live)));
       sessionListEl.replaceChildren(frag);
+      if (prevListScrollTop > 0) sessionListEl.scrollTop = prevListScrollTop;
     }
 
     // Event delegation for entire left session list (zero per-row listeners)

@@ -569,6 +569,15 @@
     "전체 프롬프트 →": "Full Prompts →",
     "전체 프롬프트 복사": "Copy All Prompts",
     "⬆ 상위 모델로 심화 재토론": "⬆ Escalate to Frontier Model",
+    "토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요...":
+      "Join the roundtable or @Njord / @Muninn / @Vidar to ask a live researched question...",
+    "운영자 실시간 토론 참여 및 @멘션 질문": "Operator Live Roundtable Intervention & @Mention",
+    "운영자 토론 참여 메시지": "Operator roundtable message",
+    "토론 참여 · 전송": "Send to Roundtable",
+    "자율 리서치 그룹챗 v3": "Autonomous Research v3",
+    "인과 · RAG · HOT v4": "Causal · RAG · HOT v4",
+    "HOT 메타인지 · 인과 검증 영수증": "HOT Metacognition & Causal Receipt",
+    "운영자 · Var 중재": "Operator · Var Mediated",
     "현재 토론 주제를 상위 모델(Frontier/혼합 교차 검증)로 심화 재토론합니다":
       "Re-run this topic with Frontier & Mixed-Model cross-verification",
     "토론 실효성 · 누적 성과 (ROI)": "Deliberation Effectiveness & ROI",

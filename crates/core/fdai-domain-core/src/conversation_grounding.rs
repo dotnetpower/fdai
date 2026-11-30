@@ -785,7 +785,12 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         if !has_absence_statement {
             violations.push(String::from("absence_contradiction:missing_explicit_zero_match_statement"));
         }
-        if has_unnegated_presence_claim(trimmed) {
+        if has_unnegated_presence_claim_for_concepts(
+            trimmed,
+            &input.requested_concepts,
+            &whitelist,
+            has_absence_statement,
+        ) {
             violations.push(String::from("absence_contradiction:unnegated_presence_claim"));
         }
     }
@@ -946,9 +951,21 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
     let retry_guidance = if passed {
         String::new()
     } else {
+        let allowed_sample: Vec<&str> = input
+            .allowed_identifiers
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .take(12)
+            .collect();
+        let allowed_hint = if allowed_sample.is_empty() {
+            String::new()
+        } else {
+            format!(" Allowed observed identifiers include: [{}].", allowed_sample.join(", "))
+        };
         format!(
-            "V-CLAIM verification failed with violations [{}]. Rewrite strictly from Measured Evidence: \
-             (1) cite ONLY identifiers present in Measured Evidence, \
+            "Grounding check failed with issues [{}]. Rewrite strictly from Measured Evidence: \
+             (1) cite ONLY identifiers present in Measured Evidence,{allowed_hint} \
              (2) if direct matches are 0, state 0 matches explicitly without substituting unrelated resources, \
              (3) for inference/forecast questions, provide ontology-grounded reasoning AND explicitly state that it is an inference/forecast, \
              (4) never substitute unmeasured axes with 0.",
@@ -965,8 +982,139 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
     }
 }
 
+/// Returns true when a violation code is a soft disclosure omission (e.g. missing
+/// inference/forecast disclaimer) that can be deterministically annotated rather than
+/// causing a hard fail-closed abstention.
+#[must_use]
+pub fn is_soft_disclosure_violation(violation: &str) -> bool {
+    matches!(
+        violation.trim(),
+        "missing_inference_disclosure" | "missing_forecast_disclosure"
+    )
+}
+
+/// If a verdict failed ONLY due to soft disclosure violations (zero hard hallucinations,
+/// zero numeric mismatches, zero absence contradictions, zero unmeasured-zero fabrications),
+/// deterministically append a clear Korean or English disclaimer line so the valid grounded
+/// answer is preserved without unnecessary abstention.
+#[must_use]
+pub fn apply_soft_disclosure_annotation(
+    _input: &VClaimInput,
+    answer_text: &str,
+    verdict: &VClaimVerdict,
+) -> Option<String> {
+    if verdict.passed
+        || verdict.violations.is_empty()
+        || !verdict
+            .violations
+            .iter()
+            .all(|v| is_soft_disclosure_violation(v))
+    {
+        return None;
+    }
+    let trimmed = answer_text.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("> 안내:") || trimmed.contains("> Note:") {
+        return Some(trimmed.to_string());
+    }
+    let has_hangul = trimmed
+        .chars()
+        .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+    let needs_forecast = verdict
+        .violations
+        .iter()
+        .any(|v| v == "missing_forecast_disclosure");
+    let note = match (needs_forecast, has_hangul) {
+        (true, true) => {
+            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터와 추세를 바탕으로 한 예상·전망이 포함되어 있습니다."
+        }
+        (true, false) => {
+            "\n\n> Note: The forecast above is a projection based on currently observed operational data and trends."
+        }
+        (false, true) => {
+            "\n\n> 안내: 위 설명에는 현재 관측된 운영 데이터를 바탕으로 한 추론이 포함되어 있습니다."
+        }
+        (false, false) => {
+            "\n\n> Note: The analysis above includes ontology-grounded inference based on currently observed operational data."
+        }
+    };
+    Some(format!("{trimmed}{note}"))
+}
+
+/// Translate internal grounding violation codes into plain operator-facing Korean or English
+/// without exposing internal engine abbreviations (`v_claim_guard`, `V-CLAIM`, snake_case codes).
+#[must_use]
+pub fn humanize_grounding_violation(violation: &str, english: bool) -> String {
+    let raw = violation.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("v_claim_guard") {
+        return if english {
+            String::from("some details could not be directly confirmed against current operational data")
+        } else {
+            String::from("일부 설명을 현재 운영 데이터로 바로 확인할 수 없음")
+        };
+    }
+    if let Some(id) = raw.strip_prefix("hallucinated_identifier:") {
+        let clean = id.trim();
+        return if english {
+            format!("an unconfirmed reference (`{clean}`)")
+        } else {
+            format!("현재 환경에서 확인되지 않은 항목(`{clean}`)")
+        };
+    }
+    if raw.starts_with("numeric_") && raw.contains("_mismatch") {
+        return if english {
+            String::from("a count mismatch against the latest observed summary")
+        } else {
+            String::from("최신 운영 집계 수치와 다른 표기")
+        };
+    }
+    if raw.starts_with("unmeasured_zero_fabrication") {
+        return if english {
+            String::from("an uncollected cost or metric represented as zero")
+        } else {
+            String::from("아직 수집되지 않은 비용·지표의 0 표기")
+        };
+    }
+    if raw.starts_with("absence_contradiction") {
+        return if english {
+            String::from("an item absent in this environment described as present")
+        } else {
+            String::from("현재 환경에 없는 항목을 존재하는 것으로 표현")
+        };
+    }
+    if raw == "missing_inference_disclosure" || raw == "missing_forecast_disclosure" {
+        return if english {
+            String::from("a missing inference or forecast disclaimer")
+        } else {
+            String::from("추론·전망 안내 문구 누락")
+        };
+    }
+    if raw == "inference_refusal_not_allowed" || raw == "forecast_refusal_not_allowed" {
+        return if english {
+            String::from("an unsupported refusal without citing observed data")
+        } else {
+            String::from("확인된 데이터를 인용하지 않은 응답 보류")
+        };
+    }
+    if raw == "empty_answer" {
+        return if english {
+            String::from("an empty draft response")
+        } else {
+            String::from("응답 초안이 비어 있음")
+        };
+    }
+    if english {
+        String::from("an unconfirmed statement in the draft answer")
+    } else {
+        String::from("응답 초안의 미확인 표현")
+    }
+}
+
 /// Deterministic Fail-Closed verified-evidence answer rendered when both initial generation
-/// and 1 repair attempt fail V-CLAIM verification. Guarantees 0% hallucination exposure.
+/// and 1 repair attempt fail hard verification. Guarantees 0% hallucination exposure while
+/// presenting plain operator-friendly language instead of raw internal engine codes.
 #[must_use]
 pub fn build_fail_closed_evidence_answer(
     mode: EpistemicMode,
@@ -975,40 +1123,106 @@ pub fn build_fail_closed_evidence_answer(
     verified_summary_rows: &[(String, String)],
     violations: &[String],
 ) -> String {
-    let mut out = format!(
-        "### {} (V-CLAIM 결정론적 검증 보류 · 실측 근거만 표시)\n\n",
-        mode.label_ko()
-    );
+    build_fail_closed_evidence_answer_localized(
+        mode,
+        absence,
+        snapshot_kst,
+        verified_summary_rows,
+        violations,
+        false,
+    )
+}
+
+/// Localized (Korean or English) deterministic Fail-Closed verified-evidence answer.
+#[must_use]
+pub fn build_fail_closed_evidence_answer_localized(
+    mode: EpistemicMode,
+    absence: Option<&AbsenceProofReceipt>,
+    snapshot_kst: &str,
+    verified_summary_rows: &[(String, String)],
+    violations: &[String],
+    english: bool,
+) -> String {
+    let mut out = if english {
+        format!("### Confirmed operational data summary ({})\n\n", mode.slug())
+    } else {
+        format!(
+            "### {} · 확인된 운영 데이터 기준 안내\n\n",
+            mode.label_ko()
+        )
+    };
     if let Some(abs) = absence {
         let rel_names: Vec<String> = abs
             .related_observed_types
             .iter()
-            .map(|(t, c)| format!("`{t}` {c}건"))
+            .map(|(t, c)| if english { format!("`{t}` ({c})") } else { format!("`{t}` {c}건") })
             .collect();
-        out.push_str(&build_absence_proof_summary(
-            &abs.requested_concepts,
-            abs.scanned_total_resources,
-            &rel_names,
-            &abs.snapshot_kst,
-        ));
+        if english {
+            let req_str = abs
+                .requested_concepts
+                .iter()
+                .map(|c| format!("`{c}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "As of **{}**, scanning all **{}** observed resources found **0 matches** for {}.",
+                abs.snapshot_kst, abs.scanned_total_resources, req_str
+            ));
+            if !rel_names.is_empty() {
+                out.push_str(&format!(" Related observed types: {}.", rel_names.join(", ")));
+            }
+        } else {
+            out.push_str(&build_absence_proof_summary(
+                &abs.requested_concepts,
+                abs.scanned_total_resources,
+                &rel_names,
+                &abs.snapshot_kst,
+            ));
+        }
         out.push_str("\n\n");
     }
     if !verified_summary_rows.is_empty() {
-        out.push_str("| 항목 | 실측 확인 값 |\n| --- | --- |\n");
+        if english {
+            out.push_str("| Item | Confirmed value |\n| --- | --- |\n");
+        } else {
+            out.push_str("| 항목 | 확인된 값 |\n| --- | --- |\n");
+        }
         for (k, v) in verified_summary_rows {
             out.push_str(&format!("| {k} | {v} |\n"));
         }
         out.push('\n');
     }
-    out.push_str(&format!(
-        "> 검증 경계: AI 응답 초안에서 미검증 항목(`{}`)이 감지되어 자동 차단했습니다. \
-         위 표는 **{snapshot_kst}** 기준 로컬 PostgreSQL 운영 원장에서 직접 확인된 실측 사실만 포함합니다.",
-        if violations.is_empty() {
-            String::from("v_claim_guard")
-        } else {
-            violations.join(", ")
+    let mut humanized: Vec<String> = Vec::new();
+    for v in violations {
+        let h = humanize_grounding_violation(v, english);
+        if !humanized.iter().any(|x| x == &h) {
+            humanized.push(h);
         }
-    ));
+        if humanized.len() >= 3 {
+            break;
+        }
+    }
+    if english {
+        if humanized.is_empty() {
+            out.push_str(&format!(
+                "> Note: Some details could not be directly confirmed against current data, so only confirmed facts as of **{snapshot_kst}** are shown."
+            ));
+        } else {
+            out.push_str(&format!(
+                "> Note: Detected {} in the draft answer, so only confirmed facts from operational data as of **{snapshot_kst}** are shown.",
+                humanized.join(", ")
+            ));
+        }
+    } else if humanized.is_empty() {
+        out.push_str(&format!(
+            "> 안내: 일부 설명을 현재 데이터로 바로 확인할 수 없어, **{snapshot_kst}** 기준 현재 운영 데이터에서 직접 확인된 내용만 먼저 정리했습니다."
+        ));
+    } else {
+        out.push_str(&format!(
+            "> 안내: 응답 초안에서 {}이(가) 감지되어, **{snapshot_kst}** 기준 현재 운영 데이터에서 직접 확인된 내용만 안전하게 정리했습니다.",
+            humanized.join(", ")
+        ));
+    }
     out
 }
 
@@ -1114,8 +1328,18 @@ fn extract_candidate_identifiers(text: &str) -> Vec<String> {
 }
 
 /// Detect unnegated presence assertions in verified-absence mode (guards against answers that
-/// contain an unrelated negation word in another sentence while claiming a resource exists).
-fn has_unnegated_presence_claim(text: &str) -> bool {
+/// contain an unrelated negation word in another sentence while claiming an absent concept exists),
+/// while allowing honest alternative-control explanations ONLY when:
+/// 1) the answer already states absence (`has_absence_statement`),
+/// 2) the line uses an explicit alternative marker (`대신`, `instead`, ...),
+/// 3) the line cites a concrete observed whitelist identifier (`mentions_observed_alternative`), and
+/// 4) the line does not mention any requested absent concept.
+fn has_unnegated_presence_claim_for_concepts(
+    text: &str,
+    requested_concepts: &[String],
+    whitelist: &BTreeSet<String>,
+    has_absence_statement: bool,
+) -> bool {
     let presence_markers = [
         "구성되어 있습니다",
         "배치되어 있습니다",
@@ -1129,6 +1353,49 @@ fn has_unnegated_presence_claim(text: &str) -> bool {
     let negation_markers = [
         "않", "없", "미관측", "0건", "0개", "not ", "no ", "never ", "absent",
     ];
+    let alternative_markers = [
+        "대신",
+        "대체로",
+        "대안으로",
+        "반면",
+        "instead",
+        "alternatively",
+        "however",
+    ];
+    let concept_needles: Vec<String> = requested_concepts
+        .iter()
+        .flat_map(|c| {
+            let low = c.trim().to_ascii_lowercase();
+            let mut needles = Vec::new();
+            if !low.is_empty() {
+                needles.push(low.clone());
+                if let Some(leaf) = low.rsplit('.').next() {
+                    if leaf.len() >= 3 {
+                        needles.push(leaf.to_string());
+                    }
+                }
+                if low.contains("firewall") {
+                    needles.push(String::from("방화벽"));
+                } else if low.contains("redis") || low.contains("cache") {
+                    needles.push(String::from("캐시"));
+                } else if low.contains("bastion") {
+                    needles.push(String::from("배스천"));
+                } else if low.contains("vpn") {
+                    needles.push(String::from("vpn"));
+                } else if low.contains("cosmos") {
+                    needles.push(String::from("코스모스"));
+                } else if low.contains("front-door") {
+                    needles.push(String::from("프론트 도어"));
+                } else if low.contains("sentinel") {
+                    needles.push(String::from("센티널"));
+                } else if low.contains("waf") {
+                    needles.push(String::from("웹 방화벽"));
+                }
+            }
+            needles
+        })
+        .collect();
+
     for line in text.lines() {
         let low = line.to_ascii_lowercase();
         let has_presence = presence_markers
@@ -1139,6 +1406,26 @@ fn has_unnegated_presence_claim(text: &str) -> bool {
                 .iter()
                 .any(|n| line.contains(n) || low.contains(n));
             if !has_neg {
+                let is_alternative_line = has_absence_statement
+                    && alternative_markers
+                        .iter()
+                        .any(|m| line.contains(m) || low.contains(m));
+                let mentions_absent_concept = !concept_needles.is_empty()
+                    && concept_needles
+                        .iter()
+                        .any(|c| line.contains(c.as_str()) || low.contains(c.as_str()));
+                let mentions_observed_alternative = whitelist.iter().any(|id| {
+                    id.len() >= 3
+                        && !concept_needles.iter().any(|c| c == id)
+                        && low.contains(id.as_str())
+                });
+                if is_alternative_line
+                    && !concept_needles.is_empty()
+                    && !mentions_absent_concept
+                    && mentions_observed_alternative
+                {
+                    continue;
+                }
                 return true;
             }
         }
@@ -1163,10 +1450,11 @@ fn has_grounded_evidence_anchor(text: &str, whitelist: &BTreeSet<String>) -> boo
 
 /// Distinguish concrete resource/incident/rule instance IDs (e.g. `avatar-worker-01`,
 /// `aks-fdai-dev-wus3`, `INC-1001`, `rg-prod-01`) from UI routes (`/settings/iam`),
-/// slash commands (`/risks`), ISO dates (`2026-11-30`), or plain prose/SQL snippets.
+/// slash commands (`/risks`), ISO dates (`2026-11-30`), technical standards/versions
+/// (`tls-1.2`, `cvss-3.1`, `python-3.12`, `utf-8`, `p0-p1`, `d-14`), or plain prose/CLI snippets.
 fn is_concrete_instance_identifier(tok: &str) -> bool {
     let t = tok.trim();
-    if t.len() < 4 || t.contains(' ') || t.starts_with('/') {
+    if t.len() < 4 || t.contains(' ') || t.starts_with('/') || t.starts_with("--") {
         return false;
     }
     // Ignore ISO dates/timestamps like 2026-11-30 or 2026-11-30T00:49:41Z
@@ -1176,8 +1464,38 @@ fn is_concrete_instance_identifier(tok: &str) -> bool {
     {
         return false;
     }
-    // Ignore obvious CLI/SQL/HTTP/model tokens
     let low = t.to_ascii_lowercase();
+    let ascii_id = t
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
+    if !ascii_id || !t.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let hyphen_count = t.bytes().filter(|&b| b == b'-').count();
+    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
+
+    // Always strictly verify unmistakable cloud / operational instance prefixes first
+    let strict_known_prefix = [
+        "inc-", "rg-", "aks-", "vm-", "kv-", "pg-", "fw-", "afw-", "nsg-", "vnet-", "acr-",
+        "aca-", "fdai-", "avatar-", "corr-", "cs-sec-", "cs-trivy-", "cve-", "ghsa-",
+    ]
+    .iter()
+    .any(|p| low.starts_with(p));
+    if strict_known_prefix {
+        return true;
+    }
+
+    // Short prefixes that can collide with ordinary English compounds (`ci-cd`, `ca-cert`,
+    // `app-service`, `sub-domain`, `pod-security`) require either a digit or 2+ hyphens
+    // (e.g. `ca-fdai-operator`, `ci-fdai-console-v4`, `pod-web-01`, `sub-001`).
+    let compound_known_prefix = ["ca-", "ci-", "sub-", "pod-", "app-", "func-"]
+        .iter()
+        .any(|p| low.starts_with(p));
+    if compound_known_prefix {
+        return has_digit || hyphen_count >= 2;
+    }
+
+    // Ignore obvious CLI/SQL/HTTP/model/standard/version/duration tokens
     if matches!(
         low.as_str(),
         "read-only"
@@ -1193,31 +1511,83 @@ fn is_concrete_instance_identifier(tok: &str) -> bool {
             | "zero-hallucination"
             | "fail-closed"
             | "non-exhaustive"
-    ) || low.starts_with("gpt-")
-        || low.starts_with("sha256")
-        || low.starts_with("http-")
-    {
+            | "x86-64"
+            | "arm-64"
+            | "aarch-64"
+            | "utf-8"
+            | "utf-16"
+            | "base-64"
+            | "sha-256"
+            | "sha-512"
+            | "http-1"
+            | "http-1.1"
+            | "http-2"
+            | "http-3"
+            | "tls-1.2"
+            | "tls-1.3"
+            | "oauth-2"
+            | "oauth-2.0"
+            | "a3-h"
+            | "a3-e"
+            | "t0-t1"
+            | "t0-t2"
+            | "t1-t2"
+            | "p0-p1"
+            | "p0-p2"
+            | "p0-p3"
+            | "p1-p2"
+            | "p1-p3"
+            | "p2-p3"
+    ) {
         return false;
     }
-    let ascii_id = t
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
-    if !ascii_id {
+
+    let non_instance_prefixes = [
+        "gpt-", "sha256", "sha-", "md5-", "http-", "https-", "tls-", "ssl-", "oauth-", "oidc-",
+        "utf-", "iso-", "rfc-", "nist-", "owasp-", "cis-", "soc-", "cvss-", "epss-", "cwe-",
+        "python-", "py-", "node-", "nodejs-", "rust-", "rustc-", "go-", "java-", "jdk-",
+        "dotnet-", "k8s-", "kube-", "ubuntu-", "debian-", "alpine-", "linux-", "rhel-",
+        "windows-", "arm-", "x86-", "amd-", "aes-", "rsa-", "ecdsa-", "base-", "d-", "v1-",
+        "v2-", "v3-", "v4-", "p0-", "p1-", "p2-", "p3-", "a0-", "a1-", "a2-", "a3-", "a4-",
+        "t0-", "t1-", "t2-", "fg-", "cargo-", "pip-", "npm-", "pnpm-", "yarn-", "uv-", "trivy-",
+        "semgrep-", "codeql-", "gitleaks-", "sarif-", "sbom-", "spdx-", "cyclonedx-", "idna-",
+        "pillow-", "urllib-", "urllib3-", "requests-", "openssl-", "zlib-", "curl-", "nginx-",
+        "envoy-", "coredns-", "containerd-", "runc-", "helm-", "terraform-", "bicep-", "az-",
+        "kubectl-", "docker-", "podman-", "systemd-", "step-", "tier-", "phase-", "stage-",
+        "err-", "rc-", "beta-", "alpha-", "es-", "env-",
+    ];
+    if non_instance_prefixes.iter().any(|p| low.starts_with(p)) {
         return false;
     }
-    let has_hyphen = t.contains('-');
-    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
-    let has_alpha = t.bytes().any(|b| b.is_ascii_alphabetic());
-    if !has_alpha {
+
+    let non_instance_suffixes = [
+        "-day", "-days", "-hour", "-hours", "-min", "-mins", "-sec", "-secs", "-ms", "-bit",
+        "-bits", "-tier", "-level", "-stage", "-phase", "-step", "-mode", "-only", "-free",
+        "-based", "-safe", "-first", "-ready", "-check", "-guard", "-pack", "-group",
+    ];
+    if non_instance_suffixes.iter().any(|s| low.ends_with(s)) {
         return false;
     }
-    let known_prefix = [
-        "inc-", "rg-", "aks-", "vm-", "kv-", "pg-", "fw-", "afw-", "nsg-", "vnet-", "acr-",
-        "aca-", "app-", "func-", "fdai-", "avatar-", "corr-",
-    ]
-    .iter()
-    .any(|p| low.starts_with(p));
-    (has_hyphen && has_digit) || known_prefix
+
+    let has_hyphen = hyphen_count > 0;
+    if !(has_hyphen && has_digit) {
+        return false;
+    }
+
+    // Exclude `<word>-<major>.<minor>[.<patch>]` semver-like package/protocol version strings
+    // (e.g. `serde-1.0.210`, `fastapi-0.115`) when not a known cloud/operational prefix.
+    if let Some((head, tail)) = low.rsplit_once('-') {
+        if !head.is_empty()
+            && tail.contains('.')
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// Extract an explicitly stated total resource count (supports Korean, English case-insensitive,
@@ -1693,5 +2063,133 @@ mod tests {
             extract_markdown_table_metric("| 실패 리소스 | rg-vm-wus2 (6건) |", &["실패 리소스"]),
             Some(6)
         );
+    }
+
+    #[test]
+    fn technical_standards_soft_disclosure_alternative_absence_and_plain_fallback_avoid_false_abstains() {
+        // 1. Technical standards, versions, severities, durations, and ordinary English compounds
+        // must NOT trigger hallucinated_identifier
+        let tech_answer = "실측 확인 결과 `aks-fdai-dev-wus3`에서는 `tls-1.2`, `http-2`, `oauth-2.0`, `utf-8`, \
+                           `cvss-3.1`, `cwe-79`, `python-3.12`, `node-22`, `idna-3.7`, `serde-1.0.210`, \
+                           `p0-p1`, `d-14`, `a3-h`, `t0-t2`, `30-day`, `sha-256`, `x86-64`, \
+                           `ci-cd`, `ca-cert`, `app-service`, `sub-domain`, `pod-security` 기준을 점검하세요.";
+        let v_tech = verify_answer_claims(
+            "observed_fact",
+            false,
+            &[String::from("aks-fdai-dev-wus3")],
+            tech_answer,
+        );
+        assert!(
+            v_tech.passed,
+            "Standard technical/version/severity/compound tokens must not false-positive: {:?}",
+            v_tech.violations
+        );
+
+        // Real hallucinated cloud/code-sec identifiers MUST still be blocked
+        let bad_cloud = "실측 결과 `aks-ghost-99`, `ca-ghost-worker`, `CVE-2099-99999`가 확인되었습니다.";
+        let v_bad = verify_answer_claims(
+            "observed_fact",
+            false,
+            &[String::from("aks-fdai-dev-wus3")],
+            bad_cloud,
+        );
+        assert!(!v_bad.passed);
+        assert!(v_bad.violations.iter().any(|v| v.contains("aks-ghost-99")));
+        assert!(v_bad.violations.iter().any(|v| v.contains("ca-ghost-worker")));
+        assert!(v_bad.violations.iter().any(|v| v.contains("CVE-2099-99999")));
+
+        // 2. Soft disclosure omission can be auto-annotated without abstention, while hard violations return None
+        let vin = VClaimInput {
+            epistemic_mode: String::from("ontology_inference"),
+            allowed_identifiers: vec![String::from("aks-fdai-dev-wus3")],
+            ..Default::default()
+        };
+        let draft_no_disc = "실측 확인 결과 `aks-fdai-dev-wus3` 노드 풀 변경이 장애 원인입니다.";
+        let v_soft = verify_answer_claims_full(&vin, draft_no_disc);
+        assert!(!v_soft.passed);
+        assert!(v_soft.violations.iter().all(|v| is_soft_disclosure_violation(v)));
+        let annotated = apply_soft_disclosure_annotation(&vin, draft_no_disc, &v_soft)
+            .expect("soft-only violation should be auto-annotated");
+        let v_after = verify_answer_claims_full(&vin, &annotated);
+        assert!(v_after.passed, "auto-annotated answer must pass verification: {:?}", v_after.violations);
+
+        let v_hard = verify_answer_claims_full(&vin, "`vm-ghost-99`가 원인입니다.");
+        assert!(apply_soft_disclosure_annotation(&vin, "`vm-ghost-99`가 원인입니다.", &v_hard).is_none());
+
+        // 3. Honest absence + alternative control explanation must NOT false-positive V2
+        let alt_abs = "현재 환경에서 `network.firewall`은 관측되지 않았습니다(0건).\n대신 네트워크 경계 제어로 `network.nsg`가 구성되어 있습니다.";
+        let v_alt = verify_answer_claims_full(
+            &VClaimInput {
+                epistemic_mode: String::from("verified_absence"),
+                absence_verified: true,
+                requested_concepts: vec![String::from("network.firewall")],
+                allowed_identifiers: vec![String::from("network.nsg")],
+                ..Default::default()
+            },
+            alt_abs,
+        );
+        assert!(v_alt.passed, "alternative control explanation must not trigger absence contradiction: {:?}", v_alt.violations);
+
+        // 4. Fail-closed fallback text uses plain Korean language with zero raw v_claim_guard / V-CLAIM jargon
+        let fc = build_fail_closed_evidence_answer(
+            EpistemicMode::ObservedFact,
+            None,
+            "2026-12-01 07:50:00 KST",
+            &[(String::from("전체 리소스"), String::from("2,292건"))],
+            &[String::from("hallucinated_identifier:aks-ghost-99")],
+        );
+        assert!(!fc.contains("v_claim_guard"));
+        assert!(!fc.contains("V-CLAIM"));
+        assert!(fc.contains("확인된 운영 데이터 기준 안내"));
+        assert!(fc.contains("aks-ghost-99"));
+
+        let fc_empty = build_fail_closed_evidence_answer(
+            EpistemicMode::ObservedFact,
+            None,
+            "2026-12-01 07:50:00 KST",
+            &[],
+            &[],
+        );
+        assert!(!fc_empty.contains("v_claim_guard"));
+        assert!(!fc_empty.contains("V-CLAIM"));
+
+        // 5. VCG-RT-04: Alternative-control bypass without observed whitelist anchor MUST be blocked
+        let fake_alt = "현재 환경에서 `database.cosmosdb`는 관측되지 않았습니다(0건).\n대신 코스모스 계정이 구성되어 있습니다.";
+        let v_fake_alt = verify_answer_claims_full(
+            &VClaimInput {
+                epistemic_mode: String::from("verified_absence"),
+                absence_verified: true,
+                requested_concepts: vec![String::from("database.cosmosdb")],
+                allowed_identifiers: vec![String::from("network.nsg")],
+                ..Default::default()
+            },
+            fake_alt,
+        );
+        assert!(!v_fake_alt.passed);
+        assert!(v_fake_alt.violations.iter().any(|v| v == "absence_contradiction:unnegated_presence_claim"));
+
+        // 6. VCG-RT-06/08/18/23: Prose step/tier/err/release tokens pass, English fallback localized,
+        // retry_guidance includes allowed ID hints without V-CLAIM jargon, soft annotation is idempotent
+        let prose_ok = verify_answer_claims(
+            "observed_fact",
+            false,
+            &[String::from("aks-fdai-dev-wus3")],
+            "`aks-fdai-dev-wus3`의 `step-1`, `tier-2`, `phase-1`, `err-500`, `rc-1`, `beta-2` 항목을 검토하세요.",
+        );
+        assert!(prose_ok.passed, "prose tokens must not false-positive: {:?}", prose_ok.violations);
+        let en_fc = build_fail_closed_evidence_answer_localized(
+            EpistemicMode::ObservedFact,
+            None,
+            "2026-12-01 08:20:00 KST",
+            &[(String::from("Total resources"), String::from("2,292"))],
+            &[String::from("hallucinated_identifier:aks-ghost-99")],
+            true,
+        );
+        assert!(en_fc.contains("Confirmed operational data summary"));
+        assert!(!en_fc.contains("확인된 운영 데이터"));
+        assert!(!v_bad.retry_guidance.contains("V-CLAIM verification failed"));
+        assert!(v_bad.retry_guidance.contains("aks-fdai-dev-wus3"));
+        let annotated_twice = apply_soft_disclosure_annotation(&vin, &annotated, &v_soft).unwrap();
+        assert_eq!(annotated_twice.matches("> 안내:").count(), 1);
     }
 }

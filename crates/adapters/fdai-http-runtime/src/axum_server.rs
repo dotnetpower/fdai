@@ -890,7 +890,18 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let vctx = parsed_req.get("verification_context");
+            let vctx = parsed_req
+                .get("v_claim_input")
+                .or_else(|| parsed_req.get("verification_context"));
+            let is_console_repair_attempt = parsed_req
+                .get("v_claim_repair_attempt")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let console_retry_guidance = parsed_req
+                .get("v_claim_retry_guidance")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
             fn sanitize_history_content(raw: &str) -> String {
                 let cleaned: String = raw
                     .trim()
@@ -1006,7 +1017,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         requested_concepts: str_vec("requested_concepts", 12),
-                        allowed_identifiers: str_vec("allowed_identifiers", 450),
+                        allowed_identifiers: str_vec("allowed_identifiers", 768),
                         authoritative_total_resources: vc
                             .get("authoritative_total_resources")
                             .and_then(serde_json::Value::as_i64),
@@ -1055,13 +1066,27 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                     if let Some(rgs) = vin.authoritative_resource_groups {
                         rows.push((String::from("관측 리소스 그룹"), format!("{rgs}개")));
                     }
-                    fdai_domain_core::conversation_grounding::build_fail_closed_evidence_answer(
+                    if let Some(incs) = vin.authoritative_incidents {
+                        rows.push((String::from("활성 인시던트"), format!("{incs}건")));
+                    }
+                    let is_en_prompt = !prompt_text.is_empty()
+                        && prompt_text.is_ascii()
+                        && !prompt_text.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
+                    fdai_domain_core::conversation_grounding::build_fail_closed_evidence_answer_localized(
                         mode,
                         abs.as_ref(),
                         &vin.snapshot_kst,
                         &rows,
                         viols,
+                        is_en_prompt,
                     )
+                };
+
+                let effective_prompt = if is_console_repair_attempt && !console_retry_guidance.is_empty() {
+                    let bounded_g: String = console_retry_guidance.chars().take(1200).collect();
+                    format!("{prompt_text}\n\n[AUTOMATIC GROUNDING REPAIR REQUIREMENT]\n{bounded_g}")
+                } else {
+                    prompt_text.to_string()
                 };
 
                 match adapter
@@ -1069,7 +1094,7 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                         &az_cfg,
                         &sys_prompt,
                         &conv_history,
-                        prompt_text,
+                        &effective_prompt,
                         false,
                     )
                     .await
@@ -1089,7 +1114,15 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                             if verdict.passed {
                                 v_claim_status = String::from("v_claim_passed");
                                 v_claim_reason = String::from("deterministic_v_claim_verified");
-                            } else {
+                            } else if let Some(annotated) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
+                                vin,
+                                &final_text,
+                                &verdict,
+                            ) {
+                                final_text = annotated;
+                                v_claim_status = String::from("v_claim_passed");
+                                v_claim_reason = String::from("soft_disclosure_annotated");
+                            } else if !is_console_repair_attempt {
                                 v_claim_violations = verdict.violations.clone();
                                 v_claim_retries = 1;
                                 let repair_prompt = format!(
@@ -1124,6 +1157,17 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                             comp.model = comp2.model;
                                             v_claim_status = String::from("v_claim_retried_passed");
                                             v_claim_reason = String::from("v_claim_repaired_on_retry");
+                                            v_claim_violations.clear();
+                                        } else if let Some(annotated2) = fdai_domain_core::conversation_grounding::apply_soft_disclosure_annotation(
+                                            vin,
+                                            &comp2.text,
+                                            &verdict2,
+                                        ) {
+                                            final_text = annotated2;
+                                            comp.model = comp2.model;
+                                            v_claim_status = String::from("v_claim_retried_passed");
+                                            v_claim_reason = String::from("v_claim_repaired_with_soft_annotation");
+                                            v_claim_violations.clear();
                                         } else {
                                             v_claim_violations = verdict2.violations.clone();
                                             v_claim_status = String::from("fail_closed_verified_evidence");
@@ -1137,6 +1181,11 @@ async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> R
                                         final_text = build_server_fail_closed(vin, &v_claim_violations);
                                     }
                                 }
+                            } else {
+                                v_claim_violations = verdict.violations.clone();
+                                v_claim_status = String::from("fail_closed_verified_evidence");
+                                v_claim_reason = String::from("v_claim_fail_closed_after_retry");
+                                final_text = build_server_fail_closed(vin, &verdict.violations);
                             }
                         } else {
                             v_claim_status = String::from("verified");

@@ -507,7 +507,11 @@
         }
         if (Number.isFinite(deepLinkSeq) && deepLinkSeq > 0 && AUDIT_RECORDS.some(function (r) { return r.seq === deepLinkSeq; })) {
           auditState.selectedSeq = deepLinkSeq;
-          setAuditDrawerOpen(true);
+          var dlAuditItem = getUrlSelectedItem() || ("audit:" + deepLinkSeq);
+          if (!fromPulse && isEvidenceDeepLinkAutoOpenAllowed("audit", dlAuditItem, { fromPulse: false })) {
+            setAuditDrawerOpen(true, { autoDeepLink: true, itemId: dlAuditItem });
+            markEvidenceDeepLinkApplied("audit", dlAuditItem);
+          }
         } else if (fromPulse && prevSelected && AUDIT_RECORDS.some(function (r) { return r.seq === prevSelected; })) {
           auditState.selectedSeq = prevSelected;
         } else if (mapped.length > 0) {

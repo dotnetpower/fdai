@@ -4352,6 +4352,8 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   flex: 0 0 15px;
 }
 .aud-res-chip span {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7839,9 +7841,7 @@ th[data-sort-key][aria-sort="descending"]::after {
   font-variant-numeric: tabular-nums;
 }
 .cs-delib-reply-quote {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   max-width: 100%;
   padding: 4px 10px;
   border: 1px solid var(--cs-hairline-soft);
@@ -10541,6 +10541,42 @@ details[open] > summary > .ed-chev {
 
 .ed-verify-panel-inner > :first-child { margin-top: 10px; }
 .ed-verify-panel-inner > :last-child { margin-bottom: 12px; }
+
+.ed-verify-tech {
+  margin: 4px 0;
+  border-top: 1px solid var(--ed-line);
+  padding-top: 6px;
+}
+
+.ed-verify-tech > summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ed-ink-3);
+  user-select: none;
+  border-radius: 4px;
+}
+
+.ed-verify-tech > summary:focus-visible {
+  outline: 2px solid var(--cs-focus, #3b82f6);
+  outline-offset: 2px;
+}
+
+.ed-verify-tech > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ed-verify-tech > summary::before {
+  content: "▸ ";
+}
+
+.ed-verify-tech[open] > summary::before {
+  content: "▾ ";
+}
+
+.ed-verify-tech[open] > .ed-verify-refs {
+  margin-top: 6px;
+}
 
 .ed-verify-refs {
   display: flex;

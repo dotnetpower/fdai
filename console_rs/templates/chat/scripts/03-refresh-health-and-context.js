@@ -25,10 +25,26 @@
         return;
       }
 
+      const nowMs = Date.now();
+      if (
+        !forceRefresh &&
+        state.lastContext &&
+        state.contextSignature &&
+        nowMs - state.lastHealthRefreshAt < LIVE_PULSE_COOLDOWN_MS &&
+        state.lastHealthNode === state.selectedNode
+      ) {
+        return;
+      }
+      state.lastHealthRefreshAt = nowMs;
+      state.lastHealthNode = state.selectedNode;
+
       const myCtxSeq = ++state.contextLoadSeq;
       if (sampleBarEl) sampleBarEl.hidden = true;
-      if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
-      if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
+      const showBusyChrome = Boolean(forceRefresh || !state.lastContext);
+      if (showBusyChrome) {
+        if (readinessGridEl) readinessGridEl.setAttribute("aria-busy", "true");
+        if (inspRefreshCtxBtnEl) inspRefreshCtxBtnEl.disabled = true;
+      }
       try {
         const fetchOpt = { force: Boolean(forceRefresh) };
         const requestedNode = state.selectedNode;
@@ -291,31 +307,39 @@
       if (!options.some((s) => s.id === state.selectedNode)) {
         options.push({ id: state.selectedNode, label: state.selectedScopeLabel || state.selectedNode });
       }
-      select.replaceChildren(...options.map((s) => {
-        const option = el("option", "", s.label);
-        option.value = s.id;
-        return option;
-      }));
-      select.value = state.selectedNode;
+      const nextSig = JSON.stringify(options.map((s) => [s.id, s.label]));
+      if (nextSig !== state.scopeSelectSig || select.options.length !== options.length) {
+        state.scopeSelectSig = nextSig;
+        select.replaceChildren(...options.map((s) => {
+          const option = el("option", "", s.label);
+          option.value = s.id;
+          return option;
+        }));
+      }
+      if (select.value !== state.selectedNode) select.value = state.selectedNode;
     }
 
     function setChatScope(scopeValue, labelOverride, syncUrl) {
       const clean = String(scopeValue || "").trim();
       const isAll = !clean || ["active-scope", "all"].includes(clean.toLowerCase());
       const resolved = isAll ? { id: "active-scope", label: "" } : resolveChatScope(clean);
+      const prevNode = state.selectedNode;
+      const prevLabel = state.selectedScopeLabel;
       state.selectedNode = resolved.id;
       state.selectedScopeLabel = isAll ? "" : labelOverride || resolved.label;
+      const scopeChanged = prevNode !== state.selectedNode || prevLabel !== state.selectedScopeLabel;
       const friendlyLabel = isAll
         ? "전체 관측 범위"
         : shortResourceId(state.selectedScopeLabel);
       state.contextLabel = "AI 채팅 · " + friendlyLabel;
-      if (scopeLabelEl) scopeLabelEl.textContent = friendlyLabel;
+      if (scopeLabelEl && scopeLabelEl.textContent !== friendlyLabel) scopeLabelEl.textContent = friendlyLabel;
       if (inboundContextBarEl && inboundContextTextEl) {
         if (isAll) {
-          inboundContextBarEl.hidden = true;
+          if (!inboundContextBarEl.hidden) inboundContextBarEl.hidden = true;
         } else {
-          inboundContextTextEl.textContent = "연결된 조회 범위: " + friendlyLabel;
-          inboundContextBarEl.hidden = false;
+          const nextInboundText = "연결된 조회 범위: " + friendlyLabel;
+          if (inboundContextTextEl.textContent !== nextInboundText) inboundContextTextEl.textContent = nextInboundText;
+          if (inboundContextBarEl.hidden) inboundContextBarEl.hidden = false;
         }
       }
       if (syncUrl) {
@@ -336,8 +360,10 @@
           showMicroToast("조회 범위 주소를 갱신하지 못했습니다");
         }
       }
-      state.contextSignature = "";
-      syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      if (scopeChanged) {
+        state.contextSignature = "";
+        syncQuickCrossLinks(state.lastEvidence?.citations || []);
+      }
       syncChatScopeSelect();
     }
 
@@ -462,10 +488,13 @@
       const params = src.params && typeof src.params === "object" ? src.params : src;
       const nextScope =
         params.context || params.scope || params.subscription || params.node || params.resourceId || params.id || "";
+      const hasExplicitScopeKey =
+        "context" in params || "scope" in params || "subscription" in params || "node" in params || "resourceId" in params || "id" in params;
+      if (!nextScope && !hasExplicitScopeKey && state.selectedNode === "active-scope") return;
       if (!nextScope && !src.params) return;
       const previous = state.selectedNode;
       setChatScope(nextScope, params.context_label || params.label || params.name || "", false);
-      if (previous !== state.selectedNode && isLiveMode()) refreshHealthAndContext();
+      if (previous !== state.selectedNode && isLiveMode() && !isUserInteractingInChat()) refreshHealthAndContext();
     }
 
     document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
@@ -862,13 +891,38 @@
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (!isLiveMode() || document.visibilityState === "hidden") return;
       const pulse = ev.detail || (window.fdaiV4Live && window.fdaiV4Live.getLastPulse && window.fdaiV4Live.getLastPulse());
-      if (pulse && pulse.measurement_status === "measured") {
-        if (state.streaming || welcomeHeroEl?.hidden) {
-          state.lastWelcomeSummary = pulse;
-          return;
-        }
-        applyMetricsToWelcome(pulse, { silent: true });
+      if (!pulse || pulse.measurement_status !== "measured") return;
+
+      // Always merge finite KPI metrics into memory without clobbering existing measured values
+      // (delta-only pulses such as { delta_audit: 5, delta_watermark: 3 } have no KPI counts).
+      const merged = mergeWelcomeMetrics(state.lastWelcomeSummary, pulse);
+      state.lastWelcomeSummary = merged;
+
+      const kpiSig = JSON.stringify([
+        merged.ontology_resources_total ?? null,
+        merged.incidents_total ?? merged.open_incidents ?? null,
+        merged.hil_pending ?? null,
+        merged.audits_total ?? null,
+      ]);
+
+      // Never disrupt active session view (/chat/sessions/<id>), turns, scroll, inspector,
+      // typing/streaming, open drawers/modals, or slash popover on background SSE pulses.
+      const onActiveThread = Boolean(
+        (turnsContainerEl && turnsContainerEl.children.length > 0) ||
+        welcomeHeroEl?.hidden ||
+        /^\/chat\/sessions\//.test(window.location.pathname || ""),
+      );
+      if (onActiveThread || isUserInteractingInChat()) {
+        return;
       }
+
+      // Data-signature dedup + cooldown guard for idle /chat welcome KPI pills only.
+      const nowMs = Date.now();
+      if (kpiSig === state.lastLivePulseSig) return;
+      if (nowMs - state.lastLivePulseAt < LIVE_PULSE_COOLDOWN_MS) return;
+      state.lastLivePulseSig = kpiSig;
+      state.lastLivePulseAt = nowMs;
+      applyMetricsToWelcome(merged, { silent: true });
     });
 
     function cleanupActiveResources() {
@@ -997,6 +1051,13 @@
     }
 
     function handleHistoryRestore() {
+      const nowMs = Date.now();
+      const curHref = String(window.location.href || "");
+      if (curHref === state.lastHistoryRestoreUrl && nowMs - state.lastHistoryRestoreAt < 150) {
+        return;
+      }
+      state.lastHistoryRestoreUrl = curHref;
+      state.lastHistoryRestoreAt = nowMs;
       const previousScope = state.selectedNode;
       const delta = applyInboundQueryParams({ fromHistory: true }) || {};
       syncActiveFilterBar();

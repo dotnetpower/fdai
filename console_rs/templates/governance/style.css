@@ -1258,6 +1258,26 @@
     }
     .graph-tree .tree-node-btn > span:first-child {
       min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .graph-tree .tree-node-btn > span.tree-node-label-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: visible;
+      text-overflow: clip;
+    }
+    .graph-tree .tree-node-btn > span.tree-node-label-wrap > img {
+      flex: 0 0 15px;
+    }
+    .graph-tree .tree-node-btn > span.tree-node-label-wrap > span {
+      display: block;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;

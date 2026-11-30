@@ -223,6 +223,8 @@
           techFacts,
           itemId: itemId || undefined,
           footerLinks,
+          focusContext: opts.focusContext || undefined,
+          rawReason: opts.rawReason || "",
           askChatPrompt: opts.askChatPrompt || `${title} 항목의 현재 상태와 권장 조치를 쉽게 설명해 줘.`,
         });
         return;
@@ -768,11 +770,29 @@
           const tone = safeTone(t.tone);
           const tileTitle = t.humanTitle || t.title;
           clearDeepLinkNotFound("live");
+          const inferredKind = t.entityKind
+            || (t.filter === "hil"
+              ? "hil_approval"
+              : (String(t.status || "").includes("삭제")
+                ? "deleted_resource"
+                : (t.kind === "source"
+                  ? "observer_source"
+                  : (String(t.id || "").startsWith("inc:") ? "incident" : "audit_event"))));
           const jumpLinks = t.filter === "hil"
             ? [{ label: "승인 요청에서 보기 →", href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
-            : t.kind === "control"
-              ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }]
-              : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
+            : inferredKind === "policy_evaluation"
+              ? [
+                  { label: "운영 규칙에서 보기 →", href: buildPanelItemUrl("rules", "") },
+                  { label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) },
+                ]
+              : t.kind === "control" && String(t.id || "").startsWith("inc:")
+                ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }]
+                : [{ label: "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", t.rawId || t.id) }];
+          const tileAskPrompt = inferredKind === "policy_evaluation"
+            ? `${tileTitle} 결과의 주요 위반 규칙·신규 위반(+1) 내용과 보류 사유, 권장 조치를 쉽게 설명해 줘.`
+            : (inferredKind === "deleted_resource"
+              ? `${tileTitle} 삭제 감지 이력과 직전 리소스 구성·영향 범위를 쉽게 설명해 줘.`
+              : `${tileTitle} 항목의 현재 상태와 권장 조치를 쉽게 설명해 줘.`);
           openDetailDrawer(
             tileTitle,
             `담당 ${hActor(t.agent)} · ${hCleanParens(t.mode)}`,
@@ -789,11 +809,26 @@
               itemId: t.id,
               badgeText: t.status,
               badgeTone: tone,
+              rawReason: t.rawReason || "",
+              askChatPrompt: tileAskPrompt,
+              focusContext: {
+                source_domain: "operations",
+                source_panel: "live",
+                entity_kind: inferredKind,
+                entity_id: String(t.rawTarget || t.rawId || t.id || ""),
+                audit_seq: Number.isFinite(Number(t.auditSeq)) ? Number(t.auditSeq) : null,
+                event_type: String(t.eventType || t.rawAction || ""),
+                actor: String(t.agent || ""),
+                display_title: tileTitle,
+                observed_at: String(t.eventAt || ""),
+                raw_reason: String(t.rawReason || ""),
+              },
               techFacts: [
                 ["항목 ID", t.id],
                 ["원본 식별자", t.rawId || t.id],
                 ["원본 조치/유형", t.rawAction || t.title],
                 ["원본 대상", t.rawTarget || t.target],
+                ...(t.rawReason ? [["원본 판정 사유", t.rawReason]] : []),
               ],
               footerLinks: jumpLinks,
             }
@@ -1093,7 +1128,18 @@
             type: "button",
             className: "cs-btn",
             text: "이 GPU 노드 추세 AI 질문하기 →",
-            on: { click: () => openChatWithPrompt(`${selectedGpuId} GPU 노드의 실측 추세와 이상 징후를 설명해 줘.`) },
+            on: {
+              click: () => openChatWithPrompt(
+                `${selectedGpuId} GPU 노드의 실측 추세와 이상 징후를 설명해 줘.`,
+                {
+                  source_domain: "operations",
+                  source_panel: "gpu",
+                  entity_kind: "azure_resource",
+                  entity_id: String(selectedGpuId || ""),
+                  display_title: `${selectedGpuId} GPU 노드`,
+                }
+              ),
+            },
           })
         );
       }

@@ -302,6 +302,10 @@ pub fn router() -> Router<AppState> {
             get(api_settings_iam_azure_groups_get).patch(api_settings_iam_azure_groups_patch),
         )
         .route(
+            "/api/v4/settings/telemetry-governance",
+            get(api_settings_telemetry_governance_get),
+        )
+        .route(
             "/api/v4/settings/iam/users",
             post(api_settings_iam_user_assign),
         )
@@ -3123,6 +3127,145 @@ fn render_azure_iam_tfvars_preview(sel: &Value) -> String {
          fdai_iam_binding_mode = \"{binding_mode}\"\n\
          dev_gateway_executor_iam_group = \"{devgw_group}\"\n\
          {scope_line}"
+    )
+}
+
+async fn api_settings_telemetry_governance_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let policy = fdai_domain_core::telemetry_governance::load_embedded_telemetry_privacy_policy();
+    let has_auth = extract_auth(&headers).is_some();
+    if state.db.is_configured() && !has_auth {
+        return settings_json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "error": "authentication_required",
+                "direct_infra_mutation_blocked": true,
+                "execution_authority": false
+            }),
+        );
+    }
+
+    let mut active_denials: Vec<Value> = Vec::new();
+    let mut enrolled_oss: Vec<Value> = Vec::new();
+    let mut recipe_candidates: Vec<Value> = Vec::new();
+    let mut diagnostic_bindings_total: i64 = 0;
+    let mut cached_tables_total: i64 = 0;
+    let mut receipts_24h_total: i64 = 0;
+
+    if state.db.is_configured() {
+        let tenant_id = std::env::var("AZURE_TENANT_ID")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let tenant_lit = fdai_http_runtime::pg_adapter::pg_quote_literal(&tenant_id);
+        let denials_sql = format!(
+            "SELECT permission_fingerprint, scope_arm_id, target_backend, disposition, \
+                    COALESCE(downgraded_mode, ''), decided_by, reason \
+             FROM telemetry_permission_decision_ledger \
+             WHERE LOWER(tenant_id) = LOWER({tenant_lit}) \
+               AND disposition IN ('deny_permanent','deny_until_ttl','deny_with_downgrade','deny_once') \
+             ORDER BY updated_at DESC LIMIT 50"
+        );
+        let oss_sql = format!(
+            "SELECT backend_id, backend_kind, pinned_origin, display_name, default_privacy_level \
+             FROM telemetry_enrolled_oss_backend \
+             WHERE LOWER(tenant_id) = LOWER({tenant_lit}) AND active = TRUE \
+             ORDER BY enrolled_at DESC LIMIT 32"
+        );
+        let cand_sql = format!(
+            "SELECT candidate_id, workspace_id, table_name, autonomy_mode, privacy_level, backtest_samples \
+             FROM telemetry_recipe_candidate \
+             WHERE LOWER(tenant_id) = LOWER({tenant_lit}) \
+             ORDER BY updated_at DESC LIMIT 32"
+        );
+        let counts_sql = format!(
+            "SELECT \
+               (SELECT COUNT(*) FROM telemetry_diagnostic_binding), \
+               (SELECT COUNT(*) FROM telemetry_workspace_schema_cache WHERE expires_at > NOW()), \
+               (SELECT COUNT(*) FROM telemetry_query_receipt WHERE LOWER(tenant_id) = LOWER({tenant_lit}) AND recorded_at >= NOW() - INTERVAL '24 hours')"
+        );
+        let (d_res, o_res, c_res, cnt_res) = tokio::join!(
+            state.db.query_single_readonly(&denials_sql),
+            state.db.query_single_readonly(&oss_sql),
+            state.db.query_single_readonly(&cand_sql),
+            state.db.query_single_readonly(&counts_sql),
+        );
+        if let Ok(tbl) = d_res {
+            for row in &tbl.rows {
+                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+                let safe_reason = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&g(6)).sanitized;
+                active_denials.push(json!({
+                    "permission_fingerprint": g(0),
+                    "scope_arm_id": g(1),
+                    "target_backend": g(2),
+                    "disposition": g(3),
+                    "downgraded_mode": g(4),
+                    "decided_by": g(5),
+                    "reason": safe_reason,
+                }));
+            }
+        }
+        if let Ok(tbl) = o_res {
+            for row in &tbl.rows {
+                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+                enrolled_oss.push(json!({
+                    "backend_id": g(0),
+                    "backend_kind": g(1),
+                    "pinned_origin": g(2),
+                    "display_name": g(3),
+                    "default_privacy_level": g(4),
+                }));
+            }
+        }
+        if let Ok(tbl) = c_res {
+            for row in &tbl.rows {
+                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+                recipe_candidates.push(json!({
+                    "candidate_id": g(0),
+                    "workspace_id": g(1),
+                    "table_name": g(2),
+                    "autonomy_mode": g(3),
+                    "privacy_level": g(4),
+                    "backtest_samples": g(5).parse::<u32>().unwrap_or(0),
+                }));
+            }
+        }
+        if let Ok(tbl) = cnt_res {
+            if let Some(row) = tbl.rows.first() {
+                diagnostic_bindings_total = row.first().and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
+                cached_tables_total = row.get(1).and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
+                receipts_24h_total = row.get(2).and_then(|v| v.as_deref()).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+        }
+    }
+
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "source": "embedded-policy-and-live-db",
+            "domain": "settings",
+            "panel": "settings-iam",
+            "direct_infra_mutation_blocked": true,
+            "execution_authority": false,
+            "privacy_policy": {
+                "policy_id": policy.policy_id,
+                "policy_revision": policy.policy_revision,
+                "default_unknown_source_level": "L3",
+                "denied_tables": policy.denied_tables.iter().collect::<Vec<_>>(),
+                "l1_approved_tables": policy.l1_approved_table_columns.keys().collect::<Vec<_>>(),
+                "l2_approved_dimensions": policy.l2_approved_dimensions.iter().collect::<Vec<_>>(),
+            },
+            "coverage": {
+                "diagnostic_bindings_total": diagnostic_bindings_total,
+                "cached_schema_tables_total": cached_tables_total,
+                "receipts_24h_total": receipts_24h_total,
+            },
+            "active_permission_denials": active_denials,
+            "enrolled_oss_backends": enrolled_oss,
+            "recipe_candidates": recipe_candidates,
+        }),
     )
 }
 
@@ -6089,6 +6232,28 @@ mod tests {
                     .and_then(|v| v.pointer("/azure_iam_groups/human_admin_groups/0/entra_group"))
                     .and_then(Value::as_str),
                 Some("fdai-readers")
+            );
+        }
+
+        let get_tel = HttpRequest::builder()
+            .uri("/api/v4/settings/telemetry-governance")
+            .body(Body::empty());
+        assert!(get_tel.is_ok());
+        if let Ok(req) = get_tel {
+            let Ok(resp) = app.clone().oneshot(req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = read_json(resp).await;
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.pointer("/privacy_policy/policy_id"))
+                    .and_then(Value::as_str),
+                Some("fdai.telemetry-privacy-policy.v1")
+            );
+            assert_eq!(
+                body.as_ref()
+                    .and_then(|v| v.pointer("/direct_infra_mutation_blocked"))
+                    .and_then(Value::as_bool),
+                Some(true)
             );
         }
 

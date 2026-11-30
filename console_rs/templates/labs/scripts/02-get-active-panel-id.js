@@ -278,7 +278,8 @@
           let nextDigest = "";
           try { nextDigest = JSON.stringify(res.data.data); } catch (_e) { nextDigest = String(Date.now()); }
           const unchanged = !(opts && opts.force) && !(opts && opts.skipRebuild) && lastHydratedDigest[digestKey] === nextDigest;
-          if (!unchanged && typeof LAB_HYDRATORS[pid] === "function") {
+          const suppressPulseDom = Boolean(opts && opts.fromPulse) && isLabInteractiveSurfaceBusy();
+          if (!unchanged && !suppressPulseDom && typeof LAB_HYDRATORS[pid] === "function") {
             const preservedItem = requestedLabItem(pid)
               || (pid === "assurance-twin" ? activeTwinPrKey : null)
               || (pid === "forecast-learning" ? activeForecastItemId : null)
@@ -290,7 +291,9 @@
             if (pid === getActivePanelId() && !(opts && opts.skipDeepLink)) {
               restoreLabDeepLink(pid, {
                 fallbackItem: preservedItem,
-                skipFocus: Boolean(opts && opts.fromPulse)
+                fromPulse: Boolean(opts && opts.fromPulse),
+                skipFocus: Boolean(opts && opts.fromPulse),
+                skipAutoOpen: Boolean(opts && opts.fromPulse)
               });
             }
             if (opts && opts.fromPulse) {
@@ -301,7 +304,9 @@
           if (activeSection) activeSection.setAttribute("data-live-hydrated", src);
           badge.setAttribute("data-hydrated-panel", pid);
           badge.setAttribute("data-hydrated-source", src);
-          enhancePanelTips(pid);
+          if (!unchanged && !suppressPulseDom) {
+            enhancePanelTips(pid);
+          }
         } else {
           syncStreamingIndicators(false);
           const isDbDown = reasonCode === "postgres_unreachable" || reasonCode === "db_unreachable";
@@ -592,17 +597,19 @@
           : `관측 리소스 ${resTxt} · lab-sandbox · 운영 승격 분리`;
         setTxt("slLivePulseMeta", rightMeta);
         syncStreamingIndicators(true);
-        if (hasDelta) {
-          Shim.pulse(bar);
-          Shim.pulse(badge);
-        } else {
-          Shim.border(bar);
-          Shim.border(badge);
+        const busySurface = isLabInteractiveSurfaceBusy();
+        if (!busySurface) {
+          if (hasDelta) {
+            Shim.pulse(bar);
+            Shim.pulse(badge);
+          } else {
+            Shim.border(bar);
+            Shim.border(badge);
+          }
         }
-        shimmerActivePanelOnPulse(hasDelta);
-        if (hasDelta) {
+        if (hasDelta && !busySurface) {
           const now = Date.now();
-          if (now - lastLabPulseRefreshMs >= 3000) {
+          if (now - lastLabPulseRefreshMs >= 60000) {
             lastLabPulseRefreshMs = now;
             const pid = getActivePanelId();
             probePanelApi(pid, buildActiveLabQuery(pid), { skipDeepLink: true, fromPulse: true });
@@ -628,6 +635,7 @@
       panelObserver.observe(el, { attributes: true, attributeFilter: ["hidden"] });
     });
 
+    let lastLabUrlItemSig = "";
     const syncLabFromUrl = (ev) => {
       if (isWritingLabUrlState) return;
       const scopeRefreshed = syncGlobalSubscriptionScope(true);
@@ -643,6 +651,7 @@
       }
       const resolved = LAB_IDS.has(pid) ? pid : "labs";
       if (ev && ev.type === "popstate") {
+        if (typeof resetAutoOpenedDeepLinkForPanel === "function") resetAutoOpenedDeepLinkForPanel(resolved);
         applyLabUrlFiltersToDom(resolved);
         if (resolved === "labs" && typeof filterSummaryRuns === "function") filterSummaryRuns();
         if (resolved === "assurance-twin" && typeof filterTwinRows === "function") filterTwinRows();
@@ -657,6 +666,9 @@
           ? currentHydrated !== "sample"
           : (!currentHydrated || currentHydrated === "sample"));
       const deepItem = requestedLabItem(resolved);
+      const urlItemSig = `${resolved}|${deepItem}|${labUrlParam("q")}`;
+      const itemOrQueryChanged = urlItemSig !== lastLabUrlItemSig;
+      lastLabUrlItemSig = urlItemSig;
       const alreadySelectedInPanel = Boolean(deepItem) && (
         (resolved === "assurance-twin" && (deepItem === activeTwinPrKey || deepItem === activeTwinPrMap[activeTwinPrKey]?.reviewKey))
         || (resolved === "conversation-assurance" && deepItem === activeConvId)
@@ -666,13 +678,20 @@
       );
       if (resolved === lastActivatedLabPanel && resolved === getActivePanelId() && !needsHydration) {
         if (deepItem || labUrlParam("q")) {
-          if (ev && ev.type === "fdai:urlstatechange" && alreadySelectedInPanel && !scopeRefreshed) {
+          if (ev && ev.type === "fdai:urlstatechange" && !scopeRefreshed && (!itemOrQueryChanged || alreadySelectedInPanel)) {
             return;
           }
           if (isLabLiveMode() && !scopeRefreshed) {
-            probePanelApi(resolved, buildActiveLabQuery(resolved), { force: true });
+            const needsTwinServerFetch = resolved === "assurance-twin" && deepItem && !activeTwinPrMap[deepItem];
+            if (needsTwinServerFetch) {
+              probePanelApi(resolved, buildActiveLabQuery(resolved), { force: true });
+            } else if (itemOrQueryChanged || (ev && ev.type === "popstate")) {
+              restoreLabDeepLink(resolved, {
+                skipAutoOpen: isLabChatOpen() || (ev && ev.type !== "popstate" && alreadySelectedInPanel)
+              });
+            }
           } else if (!isLabLiveMode()) {
-            restoreLabDeepLink(resolved);
+            restoreLabDeepLink(resolved, { skipAutoOpen: isLabChatOpen() });
           }
         } else {
           const bd = document.getElementById("fdaiDrawerBackdrop");

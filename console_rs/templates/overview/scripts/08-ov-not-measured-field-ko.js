@@ -26,9 +26,11 @@
         if (confirmBar) confirmBar.hidden = true;
       }
 
-      function applyLivePanelData(panelId, envelope) {
+      function applyLivePanelData(panelId, envelope, opts) {
         const data = envelope && envelope.data;
         if (!data || typeof data !== "object") return false;
+        const prevFromPulse = currentHydrationFromPulse;
+        currentHydrationFromPulse = Boolean(opts && opts.fromPulse);
         try {
           switch (panelId) {
             case "dashboard":
@@ -66,6 +68,8 @@
             "응답 구조 이상으로 화면을 안전하게 미측정 상태로 격리했습니다. [다시 시도]를 눌러 재조회하세요."
           );
           return false;
+        } finally {
+          currentHydrationFromPulse = prevFromPulse;
         }
       }
 
@@ -114,9 +118,36 @@
       let inFlightHydrateUrl = "";
       let lastHydratedUrl = "";
       let lastHydratedAt = 0;
+      const lastPanelDataSig = new Map();
+
+      function computeOverviewDataSig(panelId, mState, env) {
+        try {
+          return `${panelId}|${mState}|${JSON.stringify(env && env.data ? env.data : null)}`;
+        } catch (_e) {
+          return `${panelId}|${mState}|${Date.now()}`;
+        }
+      }
+
+      function isOverviewOverlayOrInputActive() {
+        if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return true;
+        const resInsp = document.getElementById("ovResInspector");
+        if (resInsp && resInsp.classList.contains("is-float-open")) return true;
+        const drawerBd = document.getElementById("fdaiDrawerBackdrop");
+        if (drawerBd && !drawerBd.hidden) return true;
+        const floatDr = document.getElementById("fdaiFloatDrawer");
+        if (floatDr && !floatDr.hidden) return true;
+        if (document.querySelector('[role="dialog"]:not([hidden])')) return true;
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) {
+          return true;
+        }
+        return false;
+      }
 
       async function hydrateActivePanel(forcedPanelId, opts) {
         const forceFetch = Boolean(opts && opts.force);
+        const silent = Boolean(opts && opts.silent);
+        const fromPulse = Boolean(opts && opts.fromPulse);
         const banner = document.getElementById("ovLiveHydrationBanner");
         const badge = document.getElementById("ovLiveStateBadge");
         const isLive = isLiveModeActive();
@@ -160,36 +191,43 @@
         liveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
 
         const panelEl = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
-        if (panelEl) panelEl.setAttribute("aria-busy", "true");
-        if (panelId === "dashboard") {
-          const wKo = ovPeriodLabelKo(activeDashWindow || "15m").replace(/^최근\s*/, "");
-          setScatterGlLoading(true, `${wKo} 실시간 관측 데이터를 불러오는 중...`);
-        }
         const refreshBtn = document.getElementById("ovLiveRefreshBtn");
-        if (refreshBtn) {
-          refreshBtn.disabled = true;
-          refreshBtn.textContent = "갱신 중…";
-        }
-        if (banner) {
-          banner.setAttribute("data-hydration-state", "loading");
-          banner.setAttribute("data-hydrated-panel", "");
+        if (!silent) {
+          if (panelEl) panelEl.setAttribute("aria-busy", "true");
+          if (panelId === "dashboard") {
+            const wKo = ovPeriodLabelKo(activeDashWindow || "15m").replace(/^최근\s*/, "");
+            setScatterGlLoading(true, `${wKo} 실시간 관측 데이터를 불러오는 중...`);
+          }
+          if (refreshBtn) {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = "갱신 중…";
+          }
+          if (banner) {
+            banner.setAttribute("data-hydration-state", "loading");
+            banner.setAttribute("data-hydrated-panel", "");
+          }
         }
 
         const res = await fetchOverviewJson(url, liveAbortCtrl ? liveAbortCtrl.signal : undefined);
         if (inFlightHydrateUrl === url) inFlightHydrateUrl = "";
         if (reqId !== liveReqSeq) {
-          if (panelEl) panelEl.setAttribute("aria-busy", "false");
-          if (panelId === "dashboard") setScatterGlLoading(false);
+          if (!silent) {
+            if (panelEl) panelEl.setAttribute("aria-busy", "false");
+            if (panelId === "dashboard") setScatterGlLoading(false);
+          }
           return;
         }
-        if (panelEl) panelEl.setAttribute("aria-busy", "false");
-        if (panelId === "dashboard") setScatterGlLoading(false);
-        if (refreshBtn) {
-          refreshBtn.disabled = false;
-          refreshBtn.textContent = "새로고침";
+        if (!silent) {
+          if (panelEl) panelEl.setAttribute("aria-busy", "false");
+          if (panelId === "dashboard") setScatterGlLoading(false);
+          if (refreshBtn) {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = "새로고침";
+          }
         }
 
         if (!res.ok || !res.data) {
+          if (silent) return;
           lastHydratedUrl = "";
           lastHydratedAt = 0;
           const isTimeout = Boolean(res && (res.timedOut || res.status === 408));
@@ -216,11 +254,17 @@
         const env = res.data;
         lastHydratedUrl = url;
         lastHydratedAt = Date.now();
+        lastAutoRefreshAt = lastHydratedAt;
         const mState = env.measurement_status || env.measurement_state || "not-measured";
         const srcName = env.source === "postgres-direct" ? "실시간 운영 기록" : (env.source || "운영 서비스");
+        const nextSig = (mState === "measured" || mState === "partial") ? computeOverviewDataSig(panelId, mState, env) : "";
+        const unchangedSilent = Boolean((silent || fromPulse) && nextSig && lastPanelDataSig.get(panelId) === nextSig);
         if (mState === "measured") {
           hideOvErrorCallout();
-          if (applyLivePanelData(panelId, env)) {
+          if (unchangedSilent) {
+            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+          } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
+            lastPanelDataSig.set(panelId, nextSig);
             setBadgeWithDot(badge, "cs-badge tone-live", `Live 실측 연동 · ${srcName}`);
             setBottomTickerMessage(
               "실시간 운영 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다.",
@@ -228,11 +272,14 @@
               "cs-badge tone-live"
             );
             syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
-            triggerActivePanelLiveShimmer(panelId, true);
+            if (!silent && !fromPulse) triggerActivePanelLiveShimmer(panelId, true);
           }
         } else if (mState === "partial") {
           hideOvErrorCallout();
-          if (applyLivePanelData(panelId, env)) {
+          if (unchangedSilent) {
+            syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
+          } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
+            lastPanelDataSig.set(panelId, nextSig);
             const missingKo = Array.isArray(env.not_measured_fields) && env.not_measured_fields.length
               ? env.not_measured_fields.map(ovNotMeasuredFieldKo).filter(Boolean).slice(0, 3).join(", ")
               : "";
@@ -249,7 +296,7 @@
               "cs-badge tone-sre"
             );
             syncStreamingContainers(isLiveModeActive() && !dashPulsePaused);
-            triggerActivePanelLiveShimmer(panelId, false);
+            if (!silent && !fromPulse) triggerActivePanelLiveShimmer(panelId, false);
           }
         } else if (env.auth_required === true) {
           const st = env.upstream_status ? `HTTP ${env.upstream_status}` : "401/403";
@@ -856,14 +903,31 @@
         applyLivePulseToDashboard(payload);
 
         const changed = Number(payload.delta_audit || 0) > 0 || Number(payload.delta_watermark || 0) > 0;
-        triggerActivePanelLiveShimmer(resolveActivePanelId(), changed);
+        const activePanel = resolveActivePanelId();
 
+        // Never trigger full panel re-fetch/re-render while chat, inspector, drawer, modal, or input focus is active.
+        if (isOverviewOverlayOrInputActive()) {
+          return;
+        }
+
+        // Dashboard scatter already receives incremental SSE points via pushLivePulse + applyLivePulseToDashboard.
+        // Static/aggregate panels use >= 60s cooldown so background pulses never cause periodic visual flicker.
         const now = Date.now();
-        if (changed && now - lastAutoRefreshAt >= 2500) {
-          dashTimelineUserChoice = "live";
-          dashTimelineMode = "live";
+        const cooldownMs = activePanel === "dashboard" ? 30000 : 60000;
+        if (changed && now - lastAutoRefreshAt >= cooldownMs) {
+          if (activePanel === "dashboard" && liveDashData) {
+            const glStats = (typeof ovScatterGl !== "undefined" && ovScatterGl && typeof ovScatterGl.getStats === "function")
+              ? ovScatterGl.getStats()
+              : null;
+            if (glStats && (glStats.userPinnedArchive || glStats.zoom > 1.02)) {
+              return;
+            }
+          }
+          if (activePanel === "dashboard-v2" && (resState.query || liveResState.offset > 0)) {
+            return;
+          }
           lastAutoRefreshAt = now;
-          hydrateActivePanel(undefined, { force: true });
+          hydrateActivePanel(undefined, { force: true, silent: true, fromPulse: true });
         }
       }
 
@@ -881,7 +945,7 @@
           const wasDown = ovSseDisconnected;
           ovSseDisconnected = false;
           renderLivePulseMeta();
-          if (wasDown) hydrateActivePanel(undefined, { force: true });
+          if (wasDown) hydrateActivePanel(undefined, { force: true, silent: Boolean(liveDashData) });
         }
       });
       window.addEventListener("offline", () => {
@@ -913,7 +977,7 @@
             renderLivePulseMeta();
             if (ovMissedPulseWhileHidden) {
               ovMissedPulseWhileHidden = false;
-              hydrateActivePanel(undefined, { force: true });
+              hydrateActivePanel(undefined, { force: true, silent: Boolean(liveDashData) });
             } else if (resolveActivePanelId() === "dashboard" && liveDashData) {
               if (ovScatterGl.canSlide()) {
                 renderLiveDashboardScatter(liveDashData);

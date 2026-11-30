@@ -601,10 +601,53 @@
       );
     }
 
+    function isInteractiveOverlayOrInputBusy() {
+      if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+      const chatSb = document.getElementById("fdaiChatSidebar");
+      if (chatSb && !chatSb.hidden) return true;
+      const dr = document.getElementById("fdaiDrawerBackdrop");
+      if (dr && !dr.hidden) return true;
+      const ddr = document.getElementById("delibDrawerBackdrop");
+      if (ddr && !ddr.hidden) return true;
+      const fdr = document.getElementById("fdaiFloatDrawer");
+      if (fdr && !fdr.hidden) return true;
+      if (document.querySelector(".wb-col-inspector.is-float-open")) return true;
+      const dwb = document.getElementById("delibWorkbench");
+      if (dwb && dwb.classList.contains("is-brief-force-open")) return true;
+      const ae = document.activeElement;
+      if (ae && ae instanceof HTMLElement) {
+        const tag = ae.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ae.isContentEditable) return true;
+      }
+      return false;
+    }
+
+    function shouldSuppressAutoInspector(panelId, itemId, opts) {
+      if (opts && (opts.fromPulse === true || opts.source === "background")) return true;
+      if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+      const chatSb = document.getElementById("fdaiChatSidebar");
+      if (chatSb && !chatSb.hidden) return true;
+      try {
+        const sp = new URLSearchParams(location.search || "");
+        if (sp.has("chat")) return true;
+      } catch (_e) {}
+      if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+          && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
+        return true;
+      }
+      return false;
+    }
+
     let lastAgentDrawerTrigger = null;
     function closeSafeAgentDrawer(opts) {
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (!bd || bd.hidden) return;
+      const closedAgent = bd.getAttribute("data-drawer-agent") || "";
+      const closedObj = closedAgent ? AGENT_MAP[closedAgent] : null;
+      if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
+        const tok = (closedObj && closedObj.id) || Sel.get() || closedAgent;
+        if (tok) window.fdaiMarkDeepLinkInspectorDismissed("agents", tok);
+      }
       bd.hidden = true;
       bd.removeAttribute("data-drawer-agent");
       if (!opts || opts.clearSelection !== false) {
@@ -623,6 +666,9 @@
 
     function openSafeAgentDrawer(a, opts) {
       if (!a) return;
+      if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
+        if (shouldSuppressAutoInspector("agents", a.id || a.name, opts)) return;
+      }
       lastAgentDrawerTrigger = (opts && opts.triggerEl instanceof HTMLElement)
         ? opts.triggerEl
         : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -872,10 +918,14 @@
       return body;
     }
 
-    function openDomainInspector(inspId, triggerEl) {
+    function openDomainInspector(inspId, triggerEl, opts) {
       const aside = document.getElementById(inspId);
-      if (aside && typeof window.fdaiOpenInlineInspector === "function") {
-        window.fdaiOpenInlineInspector(aside, triggerEl);
+      if (!aside) return;
+      if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
+        if (shouldSuppressAutoInspector(opts.panel || activePanelId(), opts.item, opts)) return;
+      }
+      if (typeof window.fdaiOpenInlineInspector === "function") {
+        window.fdaiOpenInlineInspector(aside, triggerEl, opts);
       }
     }
 

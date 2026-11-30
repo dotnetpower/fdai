@@ -437,27 +437,37 @@
           : (String(ev.actor || "").toLowerCase().includes("saga")
             ? "saga"
             : (String(ev.actor || "").toLowerCase().includes("heimdall") ? "heimdall" : "odin"));
+        const isDeletedEv = ak.toLowerCase().includes("delete") || String(parsed.badge || "").includes("삭제");
+        const entityKind = parsed.isPolicyBundle
+          ? "policy_evaluation"
+          : (isDeletedEv
+            ? "deleted_resource"
+            : (isHilEv ? "hil_approval" : "audit_event"));
         tiles.push({
           id: `audit:${ev.seq != null ? ev.seq : parsed.id}`,
           rawId: parsed.rawId,
+          auditSeq: ev.seq != null ? Number(ev.seq) : null,
+          rawReason: parsed.rawReason || "",
+          eventType: parsed.eventType || ak,
+          entityKind,
           rawAction: ev.action_kind || "control_loop",
           rawTarget: ev.target || ev.resource_type || "—",
           kind: "control",
           filter: isDenyEv ? "deny" : (isHilEv ? "hil" : "control"),
           sub: defaultSub,
-          tier: isT0Ev ? "T0" : (String(ev.mode || "").toLowerCase() === "shadow" ? "관찰" : "T1"),
+          tier: isT0Ev || parsed.isPolicyBundle ? "T0" : (String(ev.mode || "").toLowerCase() === "shadow" ? "관찰" : "T1"),
           mode: hMode(ev.mode || "shadow"),
           tone: parsed.tone,
           status: parsed.badge,
           title: parsed.title,
           humanTitle: parsed.title,
-          target: ev.resource_name || hRes(ev.resource_type || "제어 루프"),
-          targetHuman: ev.resource_name || hRes(ev.resource_type || "제어 루프"),
+          target: parsed.isPolicyBundle ? "정책 규칙 번들 (OPA/Rego)" : (ev.resource_name || hRes(ev.resource_type || "제어 루프")),
+          targetHuman: parsed.isPolicyBundle ? "정책 규칙 번들 (OPA/Rego)" : (ev.resource_name || hRes(ev.resource_type || "제어 루프")),
           icon: iconForResourceType(ev.resource_type || ev.rule_id),
           agent: actorName,
           agentIcon: `/agent-icons/${actorSlug}.svg`,
           stage: isDenyEv ? 4 : (isHilEv ? 3 : 5),
-          reason: parsed.detail,
+          reason: parsed.description || parsed.detail,
           eventAt: ev.created_at || "",
           eventMs: parsed.eventMs || 0,
         });
@@ -475,9 +485,14 @@
         const sevKo = hSev(h.severity || "low");
         const approvalId = String(h.approval_id || "");
         const ts = h.updated_at || "";
+        const rawHilStatus = String(h.status || "pending").trim().toLowerCase();
+        const hilStatusKo = rawHilStatus === "approved_ready_to_execute"
+          ? "승인 완료 · 실행 대기"
+          : (rawHilStatus === "pending_approval" ? "승인 대기 중" : hMode(h.status || "pending"));
         tiles.push({
           id: `hil:${approvalId || String(h.rule_id || "req").slice(0, 8)}`,
           rawId: approvalId,
+          entityKind: "hil_approval",
           rawAction: h.action_type || h.rule_id || "hil.approval",
           rawTarget: h.target || h.rule_id || "—",
           kind: "control",
@@ -486,7 +501,7 @@
           tier: "T1",
           mode: "승인 필수",
           tone: "human",
-          status: hMode(h.status || "pending"),
+          status: hilStatusKo,
           title: `${leaf} · ${ruleKo}`,
           humanTitle: `${leaf} · ${ruleKo}`,
           target: leaf,
@@ -502,6 +517,11 @@
       });
 
       (payload.realtime_resources || []).slice(0, 6).forEach((r) => {
+        const rTypeLow = String(r.resource_type || "resource").toLowerCase();
+        const chgLow = String(r.change_kind || "upsert").toLowerCase();
+        const isObsSrc = rTypeLow === "metrics" || rTypeLow === "logs" || rTypeLow === "activity-log" || rTypeLow === "guest-logs" || rTypeLow === "cost" || String(r.resource_id || "").toLowerCase().includes("azure-monitor-metrics");
+        const isDeleted = chgLow.includes("delete") || chgLow.includes("remove");
+        const realtimeTileEntityKind = isObsSrc ? "observer_source" : (isDeleted ? "deleted_resource" : "azure_resource");
         const rTypeKo = hRes(r.resource_type || "resource");
         const chgKo = hAct(r.change_kind || "upsert");
         const leaf = leafResourceName(r.resource_id) || shortRef(r.resource_id);
@@ -510,6 +530,7 @@
         tiles.push({
           id: `rt:${stableKey}`,
           rawId: r.resource_id || stableKey,
+          entityKind: realtimeTileEntityKind,
           rawAction: r.change_kind || "upsert",
           rawTarget: r.resource_id || "—",
           kind: "source",
@@ -981,23 +1002,27 @@
         const lang = it.language || it.ecosystem || "Container/Deps";
         const ruleId = String(it.rule_id || it.weakness_class || "vulnerable_dependency");
         const cat = csCategoryInfo(ruleId, it.weakness_class, prodList);
-        const pkgName = it.package ? String(it.package) : "";
+        const pkgName = String(it.package || it.package_name || "").trim();
         const cvss = typeof it.cvss_score === "number" && Number.isFinite(it.cvss_score) ? it.cvss_score : null;
-        const locShort = filePath ? (startLine ? `${filePath}:${startLine}` : filePath) : (pkgName || advPrimary || it.issue_id || `SEC-${idx + 1}`);
-        const fileBase = filePath ? filePath.split("/").pop() : locShort;
+        const cleanFp = typeof normalizeCodeSecDisplayPath === "function" ? normalizeCodeSecDisplayPath(filePath) : filePath;
+        const locShort = cleanFp ? (startLine ? `${cleanFp}:${startLine}` : cleanFp) : (pkgName || advPrimary || it.issue_id || `SEC-${idx + 1}`);
+        const fileBase = cleanFp ? cleanFp.split("/").pop() : locShort;
 
+        const explicitTitle = typeof it.title === "string"
+          ? (typeof sanitizeCodeSecTitle === "function" ? sanitizeCodeSecTitle(it.title) : it.title.trim())
+          : "";
         let humanTitle;
         if (cat.kind === "secret") {
           const ruleLeaf = ruleId.includes(":") ? ruleId.split(":").pop() : "민감 자격 증명";
-          humanTitle = `시크릿 노출 의심 · ${fileBase} (${ruleLeaf})`;
+          humanTitle = explicitTitle || `시크릿 노출 의심 · ${fileBase} (${ruleLeaf})`;
         } else if (cat.kind === "config") {
-          humanTitle = `${fileBase} 보안 설정 기준 위반`;
+          humanTitle = explicitTitle || `${fileBase} 보안 설정 기준 위반`;
         } else if (advPrimary) {
           humanTitle = pkgName
             ? `${advPrimary} · ${pkgName} 취약한 패키지 의존성`
             : `${advPrimary} · ${cat.heading}`;
         } else {
-          humanTitle = `${cat.heading} · ${fileBase}`;
+          humanTitle = explicitTitle || `${cat.heading} · ${fileBase}`;
         }
 
         let reasonText;

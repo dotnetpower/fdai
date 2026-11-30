@@ -245,6 +245,7 @@ pub struct ChatDbEvidence {
     pub latest_audit_seq: Option<i64>,
     pub latest_audit_hash_prefix: String,
     pub latest_audit_at: String,
+    pub telemetry_observability_summary: Option<String>,
     pub executed_queries: Vec<ChatExecutedQuery>,
 }
 
@@ -691,6 +692,61 @@ pub fn is_rule_prompt(prompt: &str) -> bool {
 }
 
 #[must_use]
+fn is_code_security_evidence_prompt(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    lower.contains("cve-")
+        || lower.contains("cve")
+        || lower.contains("cs-sec-")
+        || lower.contains("cwe-")
+        || lower.contains("ghsa-")
+        || lower.contains("sarif")
+        || lower.contains("sbom")
+        || lower.contains("trivy")
+        || lower.contains("semgrep")
+        || lower.contains("codeql")
+        || lower.contains("code-security")
+        || lower.contains("cargo.toml")
+        || lower.contains("cargo.lock")
+        || lower.contains("package.json")
+        || lower.contains("package-lock.json")
+        || lower.contains("requirements.txt")
+        || lower.contains("uv.lock")
+        || lower.contains("pillow")
+        || lower.contains("package")
+        || prompt.contains("취약")
+        || prompt.contains("패치")
+        || prompt.contains("의존성")
+        || prompt.contains("코드 보안")
+        || prompt.contains("시크릿")
+        || prompt.contains("보안 검사")
+}
+
+fn extract_code_sec_advisory_tokens(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | '`' | '|' | '/'
+            )
+    }) {
+        let clean = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+        if clean.len() < 5 {
+            continue;
+        }
+        let up = clean.to_ascii_uppercase();
+        if (up.starts_with("CVE-")
+            || up.starts_with("CWE-")
+            || up.starts_with("CS-SEC-")
+            || up.starts_with("GHSA-"))
+            && !out.iter().any(|x| x.eq_ignore_ascii_case(clean))
+        {
+            out.push(clean.to_string());
+        }
+    }
+    out
+}
+
 pub fn is_security_prompt(prompt: &str) -> bool {
     let trimmed = prompt.trim();
     if trimmed.is_empty() {
@@ -4899,38 +4955,125 @@ pub async fn query_chat_evidence_with_form(
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
                         AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 8";
-    let want_code_sec = is_security_prompt(prompt)
-        || prompt.to_ascii_lowercase().contains("cve")
-        || prompt.to_ascii_lowercase().contains("sarif")
-        || prompt.to_ascii_lowercase().contains("package")
-        || prompt.contains("취약")
-        || prompt.contains("패치");
+    let code_sec_art_sql = "SELECT key, value::jsonb->>'sarif', \
+                            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                            FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%:artifacts%' \
+                            ORDER BY updated_at DESC LIMIT 8";
+    let want_code_sec = is_security_prompt(prompt) || is_code_security_evidence_prompt(prompt);
 
     let audit_actor_24h_sql = "SELECT COALESCE(NULLIF(trim(actor), ''), 'unknown') AS act, count(*) AS cnt \
                                FROM audit_log WHERE created_at >= now() - interval '24 hours' \
                                GROUP BY 1 ORDER BY 2 DESC LIMIT 12";
-    let (links_q, (recent_audit_q, audit_actor_q, code_sec_q, audit_query_ms)) = tokio::join!(
+    let telemetry_logs_kv_sql = "SELECT value::text FROM state_kv WHERE key = 'observation-campaign:source:logs' LIMIT 1";
+    let telemetry_denials_sql = "SELECT disposition, COUNT(*) FROM telemetry_permission_decision_ledger \
+                                 WHERE disposition IN ('deny_permanent','deny_until_ttl','deny_with_downgrade','deny_once') \
+                                 GROUP BY disposition ORDER BY COUNT(*) DESC LIMIT 6";
+    let telemetry_receipts_sql = "SELECT outcome_code, privacy_level, COUNT(*) \
+                                  FROM telemetry_query_receipt \
+                                  WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
+                                  GROUP BY outcome_code, privacy_level ORDER BY COUNT(*) DESC LIMIT 6";
+    let telemetry_schema_sql = "SELECT privacy_level, COUNT(*) FROM telemetry_workspace_schema_cache \
+                                WHERE expires_at > NOW() GROUP BY privacy_level ORDER BY COUNT(*) DESC LIMIT 6";
+    let (links_q, (recent_audit_q, audit_actor_q, code_sec_q, code_sec_art_q, telemetry_logs_q, telemetry_denials_q, telemetry_receipts_q, telemetry_schema_q, audit_query_ms)) = tokio::join!(
         db.query_single_readonly(&links_sql),
         async {
             let t3_q = Instant::now();
-            let (ra, aa, cs) = if want_code_sec {
-                let (ra, aa, cs) = tokio::join!(
+            let (ra, aa, cs, csa, tl, td, tr, ts) = if want_code_sec {
+                let (ra, aa, cs, csa, tl, td, tr, ts) = tokio::join!(
                     db.query_single_readonly(recent_audit_sql),
                     db.query_single_readonly(audit_actor_24h_sql),
                     db.query_single_readonly(code_sec_sql),
+                    db.query_single_readonly(code_sec_art_sql),
+                    db.query_single_readonly(telemetry_logs_kv_sql),
+                    db.query_single_readonly(telemetry_denials_sql),
+                    db.query_single_readonly(telemetry_receipts_sql),
+                    db.query_single_readonly(telemetry_schema_sql),
                 );
-                (ra, aa.ok(), cs.ok())
+                (ra, aa.ok(), cs.ok(), csa.ok(), tl.ok(), td.ok(), tr.ok(), ts.ok())
             } else {
-                let (ra, aa) = tokio::join!(
+                let (ra, aa, tl, td, tr, ts) = tokio::join!(
                     db.query_single_readonly(recent_audit_sql),
                     db.query_single_readonly(audit_actor_24h_sql),
+                    db.query_single_readonly(telemetry_logs_kv_sql),
+                    db.query_single_readonly(telemetry_denials_sql),
+                    db.query_single_readonly(telemetry_receipts_sql),
+                    db.query_single_readonly(telemetry_schema_sql),
                 );
-                (ra, aa.ok(), None)
+                (ra, aa.ok(), None, None, tl.ok(), td.ok(), tr.ok(), ts.ok())
             };
             let q_ms = u64::try_from(t3_q.elapsed().as_millis()).unwrap_or(1).max(1);
-            (ra, aa, cs, q_ms)
+            (ra, aa, cs, csa, tl, td, tr, ts, q_ms)
         },
     );
+    let telemetry_observability_summary = {
+        fn sanitize_telemetry_prompt_token(raw: &str) -> String {
+            raw.trim()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+                .take(48)
+                .collect()
+        }
+        let mut parts = Vec::new();
+        if let Some(tbl) = telemetry_logs_q {
+            if let Some(raw) = tbl.rows.first().map(|r| cell_str(r, 0)) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    let st = sanitize_telemetry_prompt_token(
+                        v.get("status").and_then(|x| x.as_str()).unwrap_or("unknown"),
+                    );
+                    let cov = sanitize_telemetry_prompt_token(
+                        v.get("coverage").and_then(|x| x.as_str()).unwrap_or("unknown"),
+                    );
+                    let rows = v.get("row_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let errs = v.get("error_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                    parts.push(format!("logs_observer(status={st}, coverage={cov}, rows_30m={rows}, errors_30m={errs})"));
+                }
+            }
+        }
+        if let Some(tbl) = telemetry_schema_q {
+            let s_parts: Vec<String> = tbl
+                .rows
+                .iter()
+                .filter_map(|r| {
+                    let lvl = sanitize_telemetry_prompt_token(&cell_str(r, 0));
+                    let cnt = cell_i64(r, 1).unwrap_or(0);
+                    if lvl.is_empty() || cnt <= 0 { None } else { Some(format!("{lvl}={cnt}")) }
+                })
+                .collect();
+            if !s_parts.is_empty() {
+                parts.push(format!("cached_schema_tables({})", s_parts.join(", ")));
+            }
+        }
+        if let Some(tbl) = telemetry_denials_q {
+            let d_parts: Vec<String> = tbl
+                .rows
+                .iter()
+                .filter_map(|r| {
+                    let disp = sanitize_telemetry_prompt_token(&cell_str(r, 0));
+                    let cnt = cell_i64(r, 1).unwrap_or(0);
+                    if disp.is_empty() || cnt <= 0 { None } else { Some(format!("{disp}={cnt}")) }
+                })
+                .collect();
+            if !d_parts.is_empty() {
+                parts.push(format!("suppressed_operator_denials({})", d_parts.join(", ")));
+            }
+        }
+        if let Some(tbl) = telemetry_receipts_q {
+            let r_parts: Vec<String> = tbl
+                .rows
+                .iter()
+                .filter_map(|r| {
+                    let out = sanitize_telemetry_prompt_token(&cell_str(r, 0));
+                    let lvl = sanitize_telemetry_prompt_token(&cell_str(r, 1));
+                    let cnt = cell_i64(r, 2).unwrap_or(0);
+                    if out.is_empty() || cnt <= 0 { None } else { Some(format!("{out}[{lvl}]={cnt}")) }
+                })
+                .collect();
+            if !r_parts.is_empty() {
+                parts.push(format!("query_receipts_24h({})", r_parts.join(", ")));
+            }
+        }
+        if parts.is_empty() { None } else { Some(parts.join(" | ")) }
+    };
     let audit_actor_summary_24h: Vec<(String, i64)> = audit_actor_q
         .map(|tbl| {
             tbl.rows
@@ -5040,9 +5183,191 @@ pub async fn query_chat_evidence_with_form(
         .map(|a| hash_prefix(&a.entry_hash))
         .unwrap_or_else(|| String::from("unhashed"));
 
-    // Stage 3b: Match real code-security scan findings (CVE / package / file / repo)
+    // Stage 3b: Match real code-security scan findings (summary + SARIF artifact enrichment/fallback)
     let prompt_lc = prompt.to_ascii_lowercase();
+    let wants_cs = is_code_security_evidence_prompt(prompt);
     let code_security_findings = {
+        let mut sarif_by_id: std::collections::BTreeMap<String, ChatCodeSecurityRow> =
+            std::collections::BTreeMap::new();
+        if let Some(art_res) = code_sec_art_q {
+            for row in &art_res.rows {
+                let key = cell_str(row, 0);
+                let sarif_raw = cell_str(row, 1);
+                let updated_at = cell_str(row, 2);
+                if sarif_raw.trim().is_empty() {
+                    continue;
+                }
+                let Ok(sarif) = serde_json::from_str::<Value>(&sarif_raw) else {
+                    continue;
+                };
+                let repo_name = key
+                    .split(':')
+                    .nth(2)
+                    .unwrap_or("repository")
+                    .to_string();
+                let Some(results) = sarif.pointer("/runs/0/results").and_then(Value::as_array) else {
+                    continue;
+                };
+                for res in results.iter().take(400) {
+                    let props = res.get("properties").and_then(Value::as_object);
+                    let prop_str = |keys: &[&str]| -> String {
+                        if let Some(p) = props {
+                            for k in keys {
+                                if let Some(s) = p.get(*k).and_then(Value::as_str) {
+                                    let t = s.trim();
+                                    if !t.is_empty() {
+                                        return t.to_string();
+                                    }
+                                }
+                            }
+                        }
+                        String::new()
+                    };
+                    let prop_arr = |key: &str| -> Vec<String> {
+                        props
+                            .and_then(|p| p.get(key))
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    };
+                    let issue_id = prop_str(&["issue_id", "id"]);
+                    let rule_id = res
+                        .get("ruleId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    let file_path = res
+                        .pointer("/locations/0/physicalLocation/artifactLocation/uri")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().trim_start_matches("./").trim_start_matches('/').to_string())
+                        .unwrap_or_default();
+                    let line = res
+                        .pointer("/locations/0/physicalLocation/region/startLine")
+                        .and_then(Value::as_i64);
+                    let title = res
+                        .pointer("/message/text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| prop_str(&["title", "summary", "description"]));
+                    let remediation = prop_str(&[
+                        "remediation",
+                        "recommendation",
+                        "fix",
+                        "patch_guidance",
+                        "severity_rationale",
+                    ]);
+                    let mut advisory_ids = prop_arr("advisory_ids");
+                    for cwe in prop_arr("cwe_ids") {
+                        if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&cwe)) {
+                            advisory_ids.push(cwe);
+                        }
+                    }
+                    for tok in extract_code_sec_advisory_tokens(&title)
+                        .into_iter()
+                        .chain(extract_code_sec_advisory_tokens(&remediation))
+                        .chain(extract_code_sec_advisory_tokens(&rule_id))
+                    {
+                        if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&tok)) {
+                            advisory_ids.push(tok);
+                        }
+                    }
+                    let dedup_key = if !issue_id.is_empty() {
+                        issue_id.clone()
+                    } else if let Some(first_adv) = advisory_ids.first() {
+                        format!("{first_adv}@{file_path}")
+                    } else if !rule_id.is_empty() {
+                        format!("{rule_id}@{file_path}")
+                    } else {
+                        continue;
+                    };
+                    sarif_by_id.entry(dedup_key).or_insert_with(|| ChatCodeSecurityRow {
+                        repo: repo_name.clone(),
+                        issue_id,
+                        rule_id,
+                        severity: prop_str(&["severity", "level"]),
+                        priority: prop_str(&["priority", "priority_tier"]),
+                        package_name: prop_str(&["package", "package_name", "dependency", "component"]),
+                        package_version: prop_str(&[
+                            "package_version",
+                            "installed_version",
+                            "version",
+                            "current_version",
+                        ]),
+                        fixed_version: prop_str(&[
+                            "fixed_version",
+                            "patched_version",
+                            "recommended_version",
+                        ]),
+                        file_path,
+                        line,
+                        advisory_ids,
+                        title,
+                        remediation,
+                        updated_at: updated_at.clone(),
+                    });
+                }
+            }
+        }
+
+        let score_finding = |row: &ChatCodeSecurityRow| -> i32 {
+            let mut score = 0_i32;
+            let repo_lc = row.repo.to_ascii_lowercase();
+            let issue_lc = row.issue_id.to_ascii_lowercase();
+            let rule_lc = row.rule_id.to_ascii_lowercase();
+            let title_lc = row.title.to_ascii_lowercase();
+            for adv in &row.advisory_ids {
+                let adv_lc = adv.to_ascii_lowercase();
+                if !adv_lc.is_empty() && prompt_lc.contains(&adv_lc) {
+                    score += 150;
+                }
+            }
+            if !issue_lc.is_empty() && prompt_lc.contains(&issue_lc) {
+                score += 150;
+            }
+            if !rule_lc.is_empty() && prompt_lc.contains(&rule_lc) {
+                score += 70;
+            }
+            if !row.package_name.is_empty() && prompt_lc.contains(&row.package_name.to_ascii_lowercase()) {
+                score += 50;
+            }
+            if !row.file_path.is_empty() {
+                let fp_lc = row.file_path.to_ascii_lowercase();
+                let base_lc = fp_lc.rsplit('/').next().unwrap_or(&fp_lc);
+                if prompt_lc.contains(&fp_lc) {
+                    score += 45;
+                } else if !base_lc.is_empty() && prompt_lc.contains(base_lc) {
+                    score += 25;
+                }
+            }
+            if !repo_lc.is_empty() && prompt_lc.contains(&repo_lc) {
+                score += 20;
+            }
+            for kw in &keywords {
+                let kw_lc = kw.to_ascii_lowercase();
+                if kw_lc.len() < 3 {
+                    continue;
+                }
+                if row.advisory_ids.iter().any(|a| a.to_ascii_lowercase().contains(&kw_lc)) {
+                    score += 35;
+                } else if !row.package_name.is_empty() && row.package_name.to_ascii_lowercase().contains(&kw_lc) {
+                    score += 25;
+                } else if title_lc.contains(&kw_lc) || rule_lc.contains(&kw_lc) {
+                    score += 10;
+                }
+            }
+            score
+        };
+
+        let mut seen_issue_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut scored: Vec<(i32, ChatCodeSecurityRow)> = Vec::new();
         if let Some(cs_res) = code_sec_q {
             for row in &cs_res.rows {
@@ -5057,7 +5382,6 @@ pub async fn query_chat_evidence_with_form(
                     .nth(2)
                     .unwrap_or("repository")
                     .to_string();
-                let repo_lc = repo_name.to_ascii_lowercase();
                 let Some(issues) = parsed.get("issues").and_then(Value::as_array) else {
                     continue;
                 };
@@ -5077,13 +5401,21 @@ pub async fn query_chat_evidence_with_form(
                         String::new()
                     };
                     let issue_id = get_str(&["issue_id", "id"]);
-                    let rule_id = get_str(&["rule_id", "rule"]);
-                    let severity = get_str(&["severity", "level"]);
-                    let priority = get_str(&["priority", "priority_tier"]);
-                    let package_name = get_str(&["package_name", "package", "dependency", "component"]);
-                    let package_version = get_str(&["package_version", "installed_version", "version", "current_version"]);
-                    let fixed_version = get_str(&["fixed_version", "patched_version", "recommended_version"]);
-                    let file_path = {
+                    if !issue_id.is_empty() && !seen_issue_ids.insert(issue_id.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let sarif_opt = if issue_id.is_empty() {
+                        None
+                    } else {
+                        sarif_by_id.get(&issue_id)
+                    };
+                    let mut rule_id = get_str(&["rule_id", "rule"]);
+                    let mut severity = get_str(&["severity", "level"]);
+                    let mut priority = get_str(&["priority", "priority_tier"]);
+                    let mut package_name = get_str(&["package_name", "package", "dependency", "component"]);
+                    let mut package_version = get_str(&["package_version", "installed_version", "version", "current_version"]);
+                    let mut fixed_version = get_str(&["fixed_version", "patched_version", "recommended_version"]);
+                    let mut file_path = {
                         let direct = get_str(&["file_path", "path", "file", "artifact_uri"]);
                         if !direct.is_empty() {
                             direct
@@ -5096,13 +5428,13 @@ pub async fn query_chat_evidence_with_form(
                                 .to_string()
                         }
                     };
-                    let line = obj
+                    let mut line = obj
                         .get("line")
                         .or_else(|| obj.get("start_line"))
                         .or_else(|| iss.pointer("/location/line"))
                         .or_else(|| iss.pointer("/location/start_line"))
                         .and_then(Value::as_i64);
-                    let advisory_ids: Vec<String> = obj
+                    let mut advisory_ids: Vec<String> = obj
                         .get("advisory_ids")
                         .and_then(Value::as_array)
                         .map(|arr| {
@@ -5113,85 +5445,106 @@ pub async fn query_chat_evidence_with_form(
                                 .collect()
                         })
                         .unwrap_or_default();
-                    let title = get_str(&["title", "summary", "message", "description"]);
-                    let remediation = get_str(&["remediation", "recommendation", "fix", "patch_guidance"]);
+                    if let Some(cwe_arr) = obj.get("cwe_ids").and_then(Value::as_array) {
+                        for cwe in cwe_arr.iter().filter_map(Value::as_str).map(str::trim) {
+                            if !cwe.is_empty() && !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(cwe)) {
+                                advisory_ids.push(cwe.to_string());
+                            }
+                        }
+                    }
+                    let mut title = get_str(&["title", "summary", "message", "description"]);
+                    let mut remediation = get_str(&["remediation", "recommendation", "fix", "patch_guidance"]);
 
-                    let mut score = 0_i32;
-                    for adv in &advisory_ids {
-                        let adv_lc = adv.to_ascii_lowercase();
-                        if prompt_lc.contains(&adv_lc) {
-                            score += 100;
+                    if let Some(s) = sarif_opt {
+                        if rule_id.is_empty() {
+                            rule_id = s.rule_id.clone();
+                        }
+                        if severity.is_empty() {
+                            severity = s.severity.clone();
+                        }
+                        if priority.is_empty() {
+                            priority = s.priority.clone();
+                        }
+                        if package_name.is_empty() {
+                            package_name = s.package_name.clone();
+                        }
+                        if package_version.is_empty() {
+                            package_version = s.package_version.clone();
+                        }
+                        if fixed_version.is_empty() {
+                            fixed_version = s.fixed_version.clone();
+                        }
+                        if file_path.is_empty() {
+                            file_path = s.file_path.clone();
+                        }
+                        if line.is_none() {
+                            line = s.line;
+                        }
+                        if title.is_empty() {
+                            title = s.title.clone();
+                        }
+                        if remediation.is_empty() {
+                            remediation = s.remediation.clone();
+                        }
+                        for adv in &s.advisory_ids {
+                            if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(adv)) {
+                                advisory_ids.push(adv.clone());
+                            }
                         }
                     }
-                    if !issue_id.is_empty() && prompt_lc.contains(&issue_id.to_ascii_lowercase()) {
-                        score += 80;
-                    }
-                    if !package_name.is_empty() && prompt_lc.contains(&package_name.to_ascii_lowercase()) {
-                        score += 50;
-                    }
-                    if !file_path.is_empty() {
-                        let fp_lc = file_path.to_ascii_lowercase();
-                        let base_lc = fp_lc.rsplit('/').next().unwrap_or(&fp_lc);
-                        if prompt_lc.contains(&fp_lc) {
-                            score += 45;
-                        } else if !base_lc.is_empty() && prompt_lc.contains(base_lc) {
-                            score += 25;
+                    for tok in extract_code_sec_advisory_tokens(&title)
+                        .into_iter()
+                        .chain(extract_code_sec_advisory_tokens(&remediation))
+                    {
+                        if !advisory_ids.iter().any(|x| x.eq_ignore_ascii_case(&tok)) {
+                            advisory_ids.push(tok);
                         }
                     }
-                    if !repo_lc.is_empty() && prompt_lc.contains(&repo_lc) {
-                        score += 20;
-                    }
-                    let title_lc = title.to_ascii_lowercase();
-                    for kw in &keywords {
-                        let kw_lc = kw.to_ascii_lowercase();
-                        if kw_lc.len() < 3 {
-                            continue;
-                        }
-                        if advisory_ids.iter().any(|a| a.to_ascii_lowercase().contains(&kw_lc)) {
-                            score += 35;
-                        } else if !package_name.is_empty() && package_name.to_ascii_lowercase().contains(&kw_lc) {
-                            score += 25;
-                        } else if title_lc.contains(&kw_lc) || rule_id.to_ascii_lowercase().contains(&kw_lc) {
-                            score += 10;
-                        }
-                    }
-                    let wants_cs = prompt_lc.contains("cve-")
-                        || prompt_lc.contains("pillow")
-                        || prompt_lc.contains("requirements.txt")
-                        || prompt_lc.contains("package.json")
-                        || prompt_lc.contains("cargo.toml")
-                        || prompt_lc.contains("code-security")
-                        || prompt.contains("취약")
-                        || prompt.contains("패치")
-                        || prompt.contains("의존성")
-                        || prompt.contains("코드 보안");
+
+                    let candidate = ChatCodeSecurityRow {
+                        repo: repo_name.clone(),
+                        issue_id,
+                        rule_id,
+                        severity,
+                        priority,
+                        package_name,
+                        package_version,
+                        fixed_version,
+                        file_path,
+                        line,
+                        advisory_ids,
+                        title,
+                        remediation,
+                        updated_at: updated_at.clone(),
+                    };
+                    let mut score = score_finding(&candidate);
                     if score > 0 || wants_cs {
-                        if matches!(severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                        if matches!(candidate.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
                             score += 5;
-                        } else if matches!(severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                        } else if matches!(candidate.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
                             score += 3;
                         }
-                        scored.push((
-                            score,
-                            ChatCodeSecurityRow {
-                                repo: repo_name.clone(),
-                                issue_id,
-                                rule_id,
-                                severity,
-                                priority,
-                                package_name,
-                                package_version,
-                                fixed_version,
-                                file_path,
-                                line,
-                                advisory_ids,
-                                title,
-                                remediation,
-                                updated_at: updated_at.clone(),
-                            },
-                        ));
+                        scored.push((score, candidate));
                     }
                 }
+            }
+        }
+
+        // SARIF artifact fallback for issues missing from summary state_kv rows
+        for sarif_row in sarif_by_id.into_values() {
+            if !sarif_row.issue_id.is_empty()
+                && !seen_issue_ids.insert(sarif_row.issue_id.to_ascii_lowercase())
+            {
+                continue;
+            }
+            let mut score = score_finding(&sarif_row);
+            if score > 0 || wants_cs {
+                if matches!(sarif_row.severity.to_ascii_lowercase().as_str(), "critical" | "p0") {
+                    score += 5;
+                } else if matches!(sarif_row.severity.to_ascii_lowercase().as_str(), "high" | "p1") {
+                    score += 3;
+                }
+                scored.push((score, sarif_row));
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
@@ -5558,6 +5911,7 @@ pub async fn query_chat_evidence_with_form(
         latest_audit_seq,
         latest_audit_hash_prefix,
         latest_audit_at,
+        telemetry_observability_summary,
         executed_queries,
     })
 }

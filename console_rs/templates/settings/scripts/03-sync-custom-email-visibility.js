@@ -107,7 +107,8 @@
     let lastDiagnosticsPayload = null;
     let diagProbeSeq = 0;
     let diagAbortController = null;
-    async function refreshDiagnosticsProbe(silent, externalSignal) {
+    async function refreshDiagnosticsProbe(silent, externalSignal, opts) {
+      const fromPulse = Boolean(opts?.fromPulse);
       const seq = ++diagProbeSeq;
       if (diagAbortController) {
         try { diagAbortController.abort(); } catch (_e) {}
@@ -123,7 +124,7 @@
       const ts = nowTime();
       const diagBody = document.querySelector('[data-panel-id="settings-diagnostics"] .settings-body');
       clearPanelRecoveryError(diagBody);
-      if (diagBody) diagBody.setAttribute("aria-busy", "true");
+      if (diagBody && !fromPulse) diagBody.setAttribute("aria-busy", "true");
       const ctrl = new AbortController();
       diagAbortController = ctrl;
       const onExternalAbort = () => { try { ctrl.abort(); } catch (_e) {} };
@@ -142,6 +143,7 @@
       if (res?.aborted) return null;
       if (!isLiveMode() || seq !== diagProbeSeq) return null;
       if (!res.ok || !res.data) {
+        if (fromPulse) return null;
         lastDiagnosticsPayload = null;
         renderDiagnosticsUnmeasured("진단 API 미연결 (미수집)");
         showPanelRecoveryError(
@@ -152,6 +154,12 @@
         if (!silent) toast(`진단 프로브 미연결 · ${ts}`);
         return;
       }
+      const nextSig = computeStablePayloadSignature(res.data);
+      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-diagnostics") === nextSig) {
+        lastDiagnosticsPayload = res.data;
+        return res.data;
+      }
+      if (nextSig) panelPayloadSignatures.set("settings-diagnostics", nextSig);
       lastDiagnosticsPayload = res.data;
       const tsEl = document.getElementById("slDiagTimestamp");
       if (tsEl) tsEl.textContent = ts;
@@ -365,10 +373,10 @@
           offlineBadge.textContent = `부분 실측: 핵심 인프라 ${measuredInfraCnt}/${totalInfraCnt} 연결 · 로컬 서비스 0/6 미기동 (인프라 우선 표시)`;
         }
       }
-      if (svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
+      if (!fromPulse && svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
         svcDisc.open = !infraFirst;
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       if (!silent) {
         const tsElNow = document.getElementById("slDiagTimestamp");
         if (tsElNow) tsElNow.textContent = `${ts} KST · 방금 확인`;
@@ -1145,19 +1153,26 @@
       applyBrowserPrefsToControls();
       const panel = document.querySelector('[data-sl-form-panel="settings-general"]');
       if (panel) evaluateFormPanel(panel);
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 
-    async function hydrateEnvironmentPanel() {
+    async function hydrateEnvironmentPanel(opts) {
+      const fromPulse = Boolean(opts?.fromPulse);
       if (!isLiveMode()) return null;
       const res = await callSettingsApi("/api/v4/settings/environment", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
+        if (fromPulse) return null;
         renderEnvironmentUnmeasured(res.data?.reason || "데이터 소스 미연결");
         return res.data;
       }
+      const nextSig = computeStablePayloadSignature(res.data.data);
+      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-environment") === nextSig) {
+        return res.data;
+      }
+      if (nextSig) panelPayloadSignatures.set("settings-environment", nextSig);
       const d = res.data.data;
       const venueEl = document.getElementById("slEnvVenue");
       if (venueEl) venueEl.textContent = slHumanize.env(d.venue);
@@ -1312,7 +1327,7 @@
         });
         lifeBody.replaceChildren(frag);
       }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId);
+      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
 

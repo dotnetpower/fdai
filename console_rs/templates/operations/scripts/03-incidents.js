@@ -1033,7 +1033,18 @@
               type: "button",
               className: "cs-btn cs-btn-sm cs-btn-accent",
               text: "AI 채팅으로 이어서 질문 →",
-              on: { click: () => openChatWithPrompt(`${cur.id} (${cur.title}) 장애의 원인 근거와 권장 대응 절차를 요약해 줘.`) },
+              on: {
+                click: () => openChatWithPrompt(
+                  `${cur.id} (${cur.title}) 장애의 원인 근거와 권장 대응 절차를 요약해 줘.`,
+                  {
+                    source_domain: "operations",
+                    source_panel: "incidents",
+                    entity_kind: "incident",
+                    entity_id: String(cur.correlationId || cur.id || ""),
+                    display_title: `${cur.id} · ${cur.title}`,
+                  }
+                ),
+              },
             }),
             domEl("button", {
               type: "button",

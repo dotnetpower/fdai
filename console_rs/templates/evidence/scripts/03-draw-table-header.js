@@ -876,7 +876,14 @@
       return rows;
     }
 
-    function setAuditDrawerOpen(open) {
+    function setAuditDrawerOpen(open, opts) {
+      opts = opts || {};
+      if (open && opts.autoDeepLink) {
+        var checkItem = opts.itemId || getUrlSelectedItem() || (auditState.selectedSeq ? ("audit:" + auditState.selectedSeq) : "");
+        if (!isEvidenceDeepLinkAutoOpenAllowed("audit", checkItem, opts)) {
+          return false;
+        }
+      }
       var wasOpen = !!auditState.drawerOpen;
       auditState.drawerOpen = !!open;
       var dr = document.getElementById("evAuditDrawer");
@@ -1371,7 +1378,7 @@
               "data-ut-tone": "neutral"
             }, [
               mk("img", { src: safeAssetSrc(r.targetIcon || "/azure-icons/monitor.svg"), alt: "", "aria-hidden": "true" }),
-              targetDisplay
+              mk("span", { text: targetDisplay })
             ])
           ]),
           mk("td", null, [mk("span", { className: "aud-auth-pill", text: r.mode })]),
@@ -1394,6 +1401,7 @@
         var seq = Number(tr.getAttribute("data-audit-seq"));
         if (!Number.isFinite(seq)) return;
         auditState.selectedSeq = seq;
+        clearEvidenceDeepLinkDismissed("audit", "audit:" + seq);
         setAuditDrawerOpen(true);
         setUrlSelectedItem("audit:" + seq);
         renderAuditList();

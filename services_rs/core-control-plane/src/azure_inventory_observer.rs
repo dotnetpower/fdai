@@ -84,6 +84,16 @@ const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
     "| project id, name, type, subscriptionId, resourceGroup, properties"
 );
 
+#[allow(dead_code)]
+pub const RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
+    "resourcechanges ",
+    "| extend changeTime = todatetime(properties.changeAttributes.timestamp), ",
+    "targetResourceId = tostring(properties.targetResourceId), ",
+    "changeType = tostring(properties.changeType) ",
+    "| where changeTime > ago(20m) ",
+    "| project changeTime, targetResourceId, changeType, subscriptionId, resourceGroup"
+);
+
 /// Resource types that are nested sub-resources or populated by specialized collectors
 /// rather than the top-level ARG `Resources` table. Never tombstone these from a
 /// `Resources`-only completeness pass.
@@ -998,12 +1008,187 @@ fn extract_observed_state(props: &Value) -> Option<String> {
     None
 }
 
+const MAX_HIDDEN_LINKS_PER_RESOURCE: usize = 8;
+const MAX_HINT_STR_LEN: usize = 256;
+
+fn sanitize_bounded_hint_str(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_HINT_STR_LEN)
+        .collect()
+}
+
+/// Extract secret-free implicit telemetry linkage hints (hidden-link tags, App Insights
+/// workspace link, Container Apps log workspace, AKS omsagent workspace, and LAW query posture).
+/// Discovery != Authority: these are always stored under `unverified_telemetry_hints` and never
+/// bypass the approved envelope or host allowlist.
+fn extract_unverified_telemetry_hints(row: &Value, raw_props: &Value) -> Option<Value> {
+    let mut hints = serde_json::Map::new();
+
+    if let Some(tags) = row.get("tags").and_then(Value::as_object) {
+        let mut hidden_links = Vec::new();
+        for (k, v) in tags {
+            if hidden_links.len() >= MAX_HIDDEN_LINKS_PER_RESOURCE {
+                break;
+            }
+            if let Some(target) = k.strip_prefix("hidden-link:") {
+                let target_clean = sanitize_bounded_hint_str(target);
+                if !target_clean.is_empty() {
+                    let rel = sanitize_bounded_hint_str(v.as_str().unwrap_or("Resource"));
+                    hidden_links.push(json!({
+                        "target_arm_id": target_clean,
+                        "relation": if rel.is_empty() { String::from("Resource") } else { rel },
+                    }));
+                }
+            }
+        }
+        if !hidden_links.is_empty() {
+            hints.insert(String::from("hidden_links"), Value::Array(hidden_links));
+        }
+    }
+
+    // Application Insights Workspace-based vs Classic mode hint
+    if let Some(ws_rid) = raw_props
+        .get("WorkspaceResourceId")
+        .or_else(|| raw_props.get("workspaceResourceId"))
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("app_insights_mode"),
+            Value::String(String::from("workspace_based")),
+        );
+        hints.insert(
+            String::from("linked_workspace_arm_id"),
+            Value::String(ws_rid),
+        );
+    } else if raw_props.get("InstrumentationKey").is_some()
+        || raw_props.get("Application_Type").is_some()
+    {
+        hints.insert(
+            String::from("app_insights_mode"),
+            Value::String(String::from("classic")),
+        );
+    }
+
+    // Container Apps Environment Log Analytics customerId
+    if let Some(cid) = raw_props
+        .get("appLogsConfiguration")
+        .and_then(|c| c.get("logAnalyticsConfiguration"))
+        .and_then(|l| l.get("customerId"))
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("container_app_log_workspace_id"),
+            Value::String(cid),
+        );
+    }
+
+    // AKS Container Insights omsagent workspace resource ID
+    if let Some(aks_ws) = raw_props
+        .get("addonProfiles")
+        .and_then(|a| a.get("omsagent"))
+        .and_then(|o| o.get("config"))
+        .and_then(|c| c.get("logAnalyticsWorkspaceResourceID"))
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("aks_omsagent_workspace_arm_id"),
+            Value::String(aks_ws),
+        );
+    }
+
+    // Log Analytics Workspace query posture & access control mode
+    if let Some(pub_q) = raw_props
+        .get("publicNetworkAccessForQuery")
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("public_network_access_for_query"),
+            Value::String(pub_q),
+        );
+    }
+    if let Some(res_perm) = raw_props
+        .get("features")
+        .and_then(|f| f.get("enableLogAccessUsingOnlyResourcePermissions"))
+        .and_then(Value::as_bool)
+    {
+        hints.insert(
+            String::from("allow_resource_centric_query"),
+            Value::Bool(res_perm),
+        );
+    }
+
+    // AMPLS (Azure Monitor Private Link Scope) query access mode posture
+    if let Some(ampls_mode) = raw_props
+        .get("accessModeSettings")
+        .and_then(|a| a.get("queryAccessMode"))
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("ampls_query_access_mode"),
+            Value::String(ampls_mode),
+        );
+    }
+
+    // Data Collection Rule (DCR) transformKql drop/filtering awareness & custom *_CL targets
+    let dcr_analysis = fdai_domain_core::telemetry_governance::analyze_dcr_transform_kql(raw_props);
+    if dcr_analysis.has_transform_kql || !dcr_analysis.custom_output_tables.is_empty() {
+        hints.insert(
+            String::from("dcr_has_transform_kql"),
+            Value::Bool(dcr_analysis.has_transform_kql),
+        );
+        hints.insert(
+            String::from("dcr_may_filter_logs"),
+            Value::Bool(dcr_analysis.may_filter_logs),
+        );
+        if !dcr_analysis.custom_output_tables.is_empty() {
+            hints.insert(
+                String::from("dcr_custom_output_tables"),
+                json!(dcr_analysis.custom_output_tables),
+            );
+        }
+    }
+
+    // Azure Monitor Workspace (Managed Prometheus) PromQL endpoint hint (unverified until enrolled)
+    if let Some(prom_ep) = raw_props
+        .get("metrics")
+        .and_then(|m| m.get("prometheusQueryEndpoint"))
+        .and_then(Value::as_str)
+        .map(sanitize_bounded_hint_str)
+        .filter(|s| !s.is_empty())
+    {
+        hints.insert(
+            String::from("managed_prometheus_query_endpoint_hint"),
+            Value::String(prom_ep),
+        );
+    }
+
+    if hints.is_empty() {
+        None
+    } else {
+        hints.insert(String::from("unverified_hint"), Value::Bool(true));
+        Some(Value::Object(hints))
+    }
+}
+
 fn truncate_inner_props(mut inner: serde_json::Map<String, Value>) -> Value {
     let full = Value::Object(inner.clone());
     if serde_json::to_vec(&full).map_or(usize::MAX, |b| b.len()) <= MAX_PROPS_BYTES {
         return full;
     }
-    for key in ["properties", "tags"] {
+    // Always evict non-authoritative hints first so security-critical ARM properties/tags survive.
+    for key in ["unverified_telemetry_hints", "properties", "tags"] {
         inner.remove(key);
         let candidate = Value::Object(inner.clone());
         if serde_json::to_vec(&candidate).map_or(usize::MAX, |b| b.len()) <= MAX_PROPS_BYTES {
@@ -1123,6 +1308,12 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         String::from("providerType"),
         Value::String(canonical_provider_type),
     );
+    if !raw_id.trim().is_empty() {
+        inner.insert(
+            String::from("providerRef"),
+            Value::String(String::from(raw_id)),
+        );
+    }
     if !rg_lower.is_empty() {
         inner.insert(String::from("resourceGroup"), Value::String(rg_lower.clone()));
         inner.insert(String::from("resource_group"), Value::String(rg_lower.clone()));
@@ -1147,6 +1338,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     if let Some(st) = &observed_state {
         inner.insert(String::from("state"), Value::String(st.clone()));
         inner.insert(String::from("status"), Value::String(st.clone()));
+    }
+    if let Some(hints) = extract_unverified_telemetry_hints(row, &raw_props) {
+        inner.insert(String::from("unverified_telemetry_hints"), hints);
     }
 
     let bounded_inner = truncate_inner_props(inner);

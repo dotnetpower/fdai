@@ -636,17 +636,19 @@
     });
   }
 
+  let lastLiveMenuBadgesSig = "";
   window.addEventListener("fdai:live-pulse", (ev) => {
     const p = ev && ev.detail;
     if (!p || typeof p !== "object") return;
+    const next = {};
     if (p.measurement_status === "measured") {
-      const next = {};
       if (typeof p.open_incidents === "number" && p.open_incidents > 0) next.incidents = String(p.open_incidents);
       if (typeof p.hil_pending === "number" && p.hil_pending > 0) next["hil-queue"] = String(p.hil_pending);
-      liveMenuBadges = next;
-    } else {
-      liveMenuBadges = {};
     }
+    const nextSig = JSON.stringify(next);
+    if (nextSig === lastLiveMenuBadgesSig) return;
+    lastLiveMenuBadgesSig = nextSig;
+    liveMenuBadges = next;
     if (isShellLiveMode()) renderExplorerContents();
   });
 
@@ -1199,6 +1201,21 @@
     if (inspPane) {
       const surfaceMode = chatFullscreen ? "fullscreen" : "sidebar";
       const visOn = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surfaceMode) : chatFullscreen;
+      const pulseForSig = liveMode && window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+      const nextInspSig = JSON.stringify([
+        liveMode,
+        surfaceMode,
+        visOn,
+        currentPanelTitle,
+        pulseForSig ? pulseForSig.measurement_status : "",
+        pulseForSig ? pulseForSig.ontology_resources_total : null,
+        pulseForSig ? pulseForSig.open_incidents : null,
+        pulseForSig ? pulseForSig.hil_pending : null,
+      ]);
+      if (o.fromPulse && inspPane.dataset.fdaiInspSig === nextInspSig) {
+        return;
+      }
+      inspPane.dataset.fdaiInspSig = nextInspSig;
       const visToggleRow = `
             <div class="insp-kv insp-kv-toggle">
               <span>시각화 응답</span>
@@ -1616,11 +1633,60 @@
   let shellStreamAbortController = null;
   const shellPromptQueue = [];
 
-  function appendUserAndAgentTurn(text) {
+  function inferFocusEntityKind(panelId, title, itemId) {
+    const p = String(panelId || "").toLowerCase();
+    const t = String(title || "").toLowerCase();
+    const id = String(itemId || "").toLowerCase();
+    if (p === "rules" || p === "change-policies" || t.includes("t0_opa_eval") || t.includes("*.rego") || t.includes("정책·보안 일괄 점검")) return "policy_evaluation";
+    if (t.includes("삭제 감지") || t.includes("resource_deleted")) return "deleted_resource";
+    if (p === "hil-queue" || id.startsWith("hil:") || id.startsWith("hil-")) return "hil_approval";
+    if (p === "incidents" || id.startsWith("inc:") || id.startsWith("inc-")) return "incident";
+    if (p === "code-security" || p === "vulnerability-risk" || id.startsWith("cve-") || id.startsWith("cs-")) return "code_finding";
+    if (p === "audit" || p === "trace" || p === "rca" || id.startsWith("audit:") || id.startsWith("audit-")) return "audit_event";
+    if (t.includes("azure-monitor-metrics") || t.includes("관측 소스")) return "observer_source";
+    return "azure_resource";
+  }
+
+  function sanitizeClientFocusContext(fc) {
+    if (!fc || typeof fc !== "object") return null;
+    const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+    const seqNum = Number(fc.audit_seq);
+    return {
+      source_domain: clean(fc.source_domain, 48),
+      source_panel: clean(fc.source_panel, 64),
+      entity_kind: clean(fc.entity_kind, 48),
+      entity_id: clean(fc.entity_id, 180),
+      audit_seq: Number.isFinite(seqNum) && seqNum > 0 ? Math.floor(seqNum) : null,
+      event_type: clean(fc.event_type, 96),
+      actor: clean(fc.actor, 80),
+      display_title: clean(fc.display_title, 180),
+      observed_at: clean(fc.observed_at, 64),
+      raw_reason: clean(fc.raw_reason, 260),
+    };
+  }
+
+  function setChatFocusIndicator(focusContext) {
+    const host = document.getElementById("chatContextBadge") || document.querySelector(".chat-sidebar-head .cs-badge, .chat-ctx-pill");
+    if (!host) return;
+    if (focusContext && focusContext.display_title) {
+      if (!host.dataset.origLabel) host.dataset.origLabel = host.textContent || "";
+      const shortTitle = focusContext.display_title.slice(0, 34);
+      const seqTxt = focusContext.audit_seq ? ` #${focusContext.audit_seq}` : "";
+      host.textContent = `참조: ${shortTitle}${seqTxt}`;
+      host.setAttribute("title", `${focusContext.entity_kind || "context"} · ${focusContext.display_title}`);
+    } else if (host.dataset.origLabel) {
+      host.textContent = host.dataset.origLabel;
+      delete host.dataset.origLabel;
+    }
+  }
+
+  function appendUserAndAgentTurn(text, extraOpts) {
     const inner = document.getElementById("chatTranscriptInner");
     const scroller = document.getElementById("chatTranscript");
     const busy = document.getElementById("chatBusyControls");
     if (!inner) return;
+    const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
+    setChatFocusIndicator(focusContext);
     const attachedFiles = stagedFile ? [stagedFile] : [];
     stagedFile = null;
     const chip = document.getElementById("chatAttachmentChip");
@@ -1631,7 +1697,7 @@
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
         if (busyModeVal === "queue") {
-          shellPromptQueue.push(text);
+          shellPromptQueue.push({ text, focusContext });
           showToast(`대기열에 질의를 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
@@ -1661,6 +1727,7 @@
           selectedNode: currentPanelId || "active-scope",
           busyMode: busyModeVal,
           attachments: attachedFiles,
+          focusContext,
           includeVisuals: window.fdaiChatVisuals
             ? window.fdaiChatVisuals.isEnabled(chatFullscreen ? "fullscreen" : "sidebar")
             : chatFullscreen,
@@ -1683,8 +1750,12 @@
             if (busy) busy.hidden = true;
             if (sendBtn) sendBtn.hidden = false;
             if (shellPromptQueue.length > 0) {
-              const nextQ = shellPromptQueue.shift();
-              if (nextQ) window.setTimeout(() => appendUserAndAgentTurn(nextQ), 60);
+              const nextItem = shellPromptQueue.shift();
+              if (nextItem) {
+                const nextText = typeof nextItem === "string" ? nextItem : nextItem.text;
+                const nextFocus = typeof nextItem === "object" ? nextItem.focusContext : null;
+                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus }), 60);
+              }
             }
           }
         });
@@ -3597,10 +3668,52 @@
     asideEl.removeAttribute("data-float-portaled");
   }
 
+  function isShellChatOpen() {
+    if (activeDomain === "chat") return true;
+    const sb = document.getElementById("fdaiChatSidebar");
+    return Boolean(chatOpen || (sb && !sb.hidden));
+  }
+  window.fdaiIsChatOpen = isShellChatOpen;
+
+  let lastShellUserGestureAt = 0;
+  document.addEventListener("pointerdown", () => { lastShellUserGestureAt = Date.now(); }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") lastShellUserGestureAt = Date.now();
+  }, true);
+  const dismissedDeepLinkInspectorKeys = new Set();
+  function currentDeepLinkSuppressKey() {
+    const pid = panelFromLocation() || currentPanelId || "";
+    const item = getSelectedItemFromUrl() || "";
+    return pid && item ? `${pid}::${item}` : "";
+  }
+  function isRecentUserGesture(opts) {
+    if (opts && opts.userGesture === true) return true;
+    if (opts && (opts.auto === true || opts.source === "background" || opts.source === "deeplink" || opts.fromPulse === true)) {
+      return false;
+    }
+    return Date.now() - lastShellUserGestureAt < 800;
+  }
+  window.fdaiIsDeepLinkInspectorSuppressed = (panelId, itemId) => {
+    if (isShellChatOpen()) return true;
+    const pid = panelId || panelFromLocation() || currentPanelId || "";
+    const item = itemId != null ? String(itemId).trim() : (getSelectedItemFromUrl() || "");
+    if (!pid || !item) return false;
+    return dismissedDeepLinkInspectorKeys.has(`${pid}::${item}`);
+  };
+  window.fdaiMarkDeepLinkInspectorDismissed = (panelId, itemId) => {
+    const pid = panelId || panelFromLocation() || currentPanelId || "";
+    const item = itemId != null ? String(itemId).trim() : (getSelectedItemFromUrl() || "");
+    if (pid && item) dismissedDeepLinkInspectorKeys.add(`${pid}::${item}`);
+  };
+
   function closeFloatingDrawer(skipRelease) {
     const scrim = document.getElementById("fdaiFloatDrawerScrim");
     const drawer = document.getElementById("fdaiFloatDrawer");
     const wasOpen = Boolean((drawer && !drawer.hidden) || activeInlineInspector);
+    if (wasOpen) {
+      const suppressKey = currentDeepLinkSuppressKey();
+      if (suppressKey) dismissedDeepLinkInspectorKeys.add(suppressKey);
+    }
     if (activeFloatItemId) {
       activeFloatItemId = null;
       setSelectedItemInUrl(null, { clearCompat: false });
@@ -3625,8 +3738,18 @@
     lastFloatDrawerTrigger?.focus?.();
     lastFloatDrawerTrigger = null;
   }
-  function openInlineInspector(asideEl, triggerEl) {
-    if (!asideEl) return;
+  function openInlineInspector(asideEl, triggerEl, opts) {
+    if (!asideEl) return false;
+    const userGesture = isRecentUserGesture(opts);
+    const suppressKey = currentDeepLinkSuppressKey();
+    // Never let background hydration, SSE live-pulse, or deep-link auto-open steal focus from an open chat sidebar
+    // or reopen an inspector the operator already dismissed.
+    if (!userGesture) {
+      if (isShellChatOpen()) return false;
+      if (suppressKey && dismissedDeepLinkInspectorKeys.has(suppressKey)) return false;
+    } else if (suppressKey) {
+      dismissedDeepLinkInspectorKeys.delete(suppressKey);
+    }
     if (chatOpen) toggleChatSidebar(false);
     if (activeInlineInspector && activeInlineInspector !== asideEl) {
       activeInlineInspector.classList.remove("is-float-open");
@@ -3643,6 +3766,7 @@
     asideEl.classList.add("is-float-open");
     asideEl.scrollTop = 0;
     syncInspectorPinState();
+    return true;
   }
   window.fdaiOpenInlineInspector = openInlineInspector;
   window.fdaiToggleInspectorPin = toggleInspectorPin;
@@ -3812,6 +3936,14 @@
   let activeFloatItemId = null;
 
   function openFloatingDrawer(opts = {}) {
+    const userGesture = isRecentUserGesture(opts);
+    const suppressKey = currentDeepLinkSuppressKey();
+    if (!userGesture) {
+      if (isShellChatOpen()) return false;
+      if (suppressKey && dismissedDeepLinkInspectorKeys.has(suppressKey)) return false;
+    } else if (suppressKey) {
+      dismissedDeepLinkInspectorKeys.delete(suppressKey);
+    }
     if (chatOpen) toggleChatSidebar(false);
     lastFloatDrawerTrigger = opts.triggerEl || document.activeElement;
     if (opts.itemId) {
@@ -3865,9 +3997,19 @@
       });
       document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false));
       document.getElementById("fdaiFloatDrawerAsk")?.addEventListener("click", () => {
+        const focusContext = opts.focusContext && typeof opts.focusContext === "object"
+          ? opts.focusContext
+          : {
+              source_domain: activeDomain || "",
+              source_panel: currentPanelId || "",
+              entity_kind: inferFocusEntityKind(currentPanelId, opts.title, activeFloatItemId),
+              entity_id: activeFloatItemId || "",
+              display_title: opts.title || "",
+              raw_reason: opts.rawReason || "",
+            };
         closeFloatingDrawer(false);
         toggleChatSidebar(true);
-        appendUserAndAgentTurn(askPrompt);
+        appendUserAndAgentTurn(askPrompt, { focusContext });
       });
     }
     scrim.hidden = false;
@@ -3886,6 +4028,10 @@
     }
   }
   window.fdaiSetInlineInspectorContent = setInlineInspectorContent;
+  window.fdaiAskChatWithContext = (promptText, focusContext) => {
+    toggleChatSidebar(true);
+    appendUserAndAgentTurn(promptText, { focusContext });
+  };
 
   // Shared Table Sorting & Formula-Safe UTF-8 BOM CSV Export
   function csvSafeCell(raw) {
@@ -4086,6 +4232,7 @@
 
 
   window.addEventListener("popstate", () => {
+    dismissedDeepLinkInspectorKeys.clear();
     closeFloatingDrawer();
     const pid = panelFromLocation();
     if (pid && document.querySelector(`.panel-view[data-panel-id="${pid}"]`)) {

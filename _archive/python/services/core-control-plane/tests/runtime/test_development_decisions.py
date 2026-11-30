@@ -21,7 +21,7 @@ _SECRET_TEXT = (
     "컨테이너 앱",
     "rg-fdai-dev-krc",
     "Here are your apps",
-    "aks-bori-dev",
+    "aks-alpha-dev",
     "draft text",
 )
 
@@ -96,7 +96,7 @@ def _observations() -> list[_Observation]:
         "confidence": 0.94,
         "ambiguous": False,
         "alternatives": [],
-        "unresolved_terms": ["aks-bori-dev"],
+        "unresolved_terms": ["aks-alpha-dev"],
         "clarification": None,
         "direct_response": None,
         "discourse_mode": "direct",
@@ -146,7 +146,7 @@ def _semantic_result() -> dict[str, Any]:
                                 {
                                     "property": "type",
                                     "operator": "equals",
-                                    "equals": "aks-bori-dev",
+                                    "equals": "aks-alpha-dev",
                                 },
                             ]
                         }

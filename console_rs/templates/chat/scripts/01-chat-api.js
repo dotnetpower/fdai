@@ -295,6 +295,12 @@
       scopesLoadSeq: 0,
       contextLoadSeq: 0,
       welcomeMetricsSig: "",
+      lastLivePulseAt: 0,
+      lastLivePulseSig: "",
+      lastHealthRefreshAt: 0,
+      lastHistoryRestoreUrl: "",
+      lastHistoryRestoreAt: 0,
+      scopeSelectSig: "",
       contextLabel: "AI 채팅 · 전체 관측 범위",
       sessions: [],
       sessionsSignature: "",
@@ -1104,23 +1110,68 @@
       }
     }
 
+    const LIVE_PULSE_COOLDOWN_MS = 10000;
+
+    function isUserInteractingInChat() {
+      if (state.streaming || state.pendingDelete || state.renamingSessionId) return true;
+      if (drawerBackdropEl && !drawerBackdropEl.hidden) return true;
+      if (slashPopoverEl && !slashPopoverEl.hidden) return true;
+      if (
+        document.querySelector(
+          ".fdai-agui-lightbox:not([hidden]), .fdai-support-modal:not([hidden]), .fdai-support-backdrop:not([hidden]), [role='dialog']:not([hidden])",
+        )
+      ) {
+        return true;
+      }
+      const active = document.activeElement;
+      if (active && (active === inputEl || active === sessionSearchEl)) return true;
+      if (active && active instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) {
+        if (workspaceEl && workspaceEl.contains(active)) return true;
+      }
+      if (inputEl && String(inputEl.value || "").trim().length > 0) return true;
+      return false;
+    }
+
+    function mergeWelcomeMetrics(base, patch) {
+      const merged = base && typeof base === "object" ? Object.assign({}, base) : {};
+      if (!patch || typeof patch !== "object") return merged;
+      const pickFinite = (val) => (val != null && val !== "" && Number.isFinite(Number(val)) ? Number(val) : null);
+      const res = pickFinite(patch.ontology_resources_total);
+      const incs = pickFinite(patch.incidents_total ?? patch.open_incidents);
+      const hil = pickFinite(patch.hil_pending);
+      const audits = pickFinite(patch.audits_total);
+      if (res != null) merged.ontology_resources_total = res;
+      if (incs != null) {
+        merged.incidents_total = incs;
+        merged.open_incidents = incs;
+      }
+      if (hil != null) merged.hil_pending = hil;
+      if (audits != null) merged.audits_total = audits;
+      if (patch.measurement_status) merged.measurement_status = patch.measurement_status;
+      return merged;
+    }
+
     function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
-      state.lastWelcomeSummary = summary;
+      const merged = mergeWelcomeMetrics(state.lastWelcomeSummary, summary);
+      state.lastWelcomeSummary = merged;
       const silent = Boolean(opts && opts.silent);
       const loc = chatNumberLocale();
       const en = chatIsEn();
-      const res = summary.ontology_resources_total;
-      const incs = summary.incidents_total ?? summary.open_incidents;
-      const hil = summary.hil_pending;
-      const audits = summary.audits_total;
+      const res = merged.ontology_resources_total;
+      const incs = merged.incidents_total ?? merged.open_incidents;
+      const hil = merged.hil_pending;
+      const audits = merged.audits_total;
+      if (res == null && incs == null && hil == null && audits == null) return;
       const nextSig = JSON.stringify([en, res ?? null, incs ?? null, hil ?? null, audits ?? null]);
       if (nextSig === state.welcomeMetricsSig) return;
       state.welcomeMetricsSig = nextSig;
 
       const setVal = (valId, valText) => {
         const vEl = document.getElementById(valId);
-        if (vEl && valText != null) vEl.textContent = String(valText);
+        if (vEl && valText != null && vEl.textContent !== String(valText)) {
+          vEl.textContent = String(valText);
+        }
       };
 
       if (res != null && Number.isFinite(Number(res))) {

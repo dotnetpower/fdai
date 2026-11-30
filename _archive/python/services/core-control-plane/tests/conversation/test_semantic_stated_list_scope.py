@@ -98,11 +98,11 @@ def test_signal_term_inside_a_stated_type_states_only_the_type(
 def test_only_stated_name_fragment_builds_a_name_filtered_resource_list(
     registry: InventoryQueryLanguageRegistry,
 ) -> None:
-    utterance = "이름에 bori가 들어간 리소스 찾아줘"
+    utterance = "이름에 alpha가 들어간 리소스 찾아줘"
 
     result = build_stated_resource_filter_frame(
         semantic_judgment=_judgment(
-            {"kind": "resource_name_filter", "value": "bori", "canonical_value": None},
+            {"kind": "resource_name_filter", "value": "alpha", "canonical_value": None},
             facets=("resource_collection", "list", "name_filter"),
         ),
         utterance=utterance,
@@ -113,7 +113,7 @@ def test_only_stated_name_fragment_builds_a_name_filtered_resource_list(
 
     assert result is not None
     proposal, frame = result
-    assert proposal.subject_constraints == ("Resource", "bori")
+    assert proposal.subject_constraints == ("Resource", "alpha")
     assert frame.output_shape == SemanticOutputShape.PROPERTY_FILTERED_RESOURCES
 
 

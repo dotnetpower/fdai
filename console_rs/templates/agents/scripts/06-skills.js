@@ -927,8 +927,13 @@
       const panel = options.panel || activePanelId();
       const rawItem = options.item != null ? String(options.item).trim() : Sel.get();
       if (!rawItem) return false;
+      const fromPulse = Boolean(options.fromPulse);
+      if (fromPulse) return false;
       const shouldFocus = options.focus !== false;
       const shouldOpenDrawer = Boolean(options.openDrawer);
+      const dlKey = `${panel}::${rawItem.toLowerCase()}`;
+      const suppressed = shouldSuppressAutoInspector(panel, rawItem, { fromPulse, auto: options.userGesture !== true, source: "deeplink" });
+      const canAutoOpen = shouldFocus && !suppressed && (options.forceOpen === true || !autoOpenedDeepLinkKeys.has(dlKey));
       if (pendingDeepLinkItem !== rawItem || pendingDeepLinkPanel !== panel) pendingDeepLinkNeedsFocus = true;
       pendingDeepLinkItem = rawItem;
       pendingDeepLinkPanel = panel;
@@ -950,10 +955,15 @@
             || document.querySelector(`#agTableBody [data-ag-row="${CSS.escape(found.name)}"]`);
           Sel.focus(targetEl);
         }
-        if (shouldOpenDrawer) {
-          openSafeAgentDrawer(found);
-        } else if (shouldFocus) {
-          openDomainInspector("agInspector", document.querySelector("#agRosterList .is-selected"));
+        if (canAutoOpen) {
+          autoOpenedDeepLinkKeys.add(dlKey);
+          if (shouldOpenDrawer) {
+            openSafeAgentDrawer(found, { auto: true, source: "deeplink" });
+          } else {
+            openDomainInspector("agInspector", document.querySelector("#agRosterList .is-selected"), {
+              auto: true, source: "deeplink", panel: "agents", item: rawItem
+            });
+          }
         }
         pendingDeepLinkNeedsFocus = false;
         return true;
@@ -971,7 +981,12 @@
         if (shouldFocus) {
           const node = document.querySelector(`#agOrgSvg [data-org-node="${CSS.escape(found.name)}"]`);
           Sel.focus(node);
-          openDomainInspector("agOrgInspector", node);
+          if (canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openDomainInspector("agOrgInspector", node, {
+              auto: true, source: "deeplink", panel: "pantheon", item: rawItem
+            });
+          }
         }
         pendingDeepLinkNeedsFocus = false;
         return true;
@@ -1023,9 +1038,17 @@
           renderActivityPanel();
           const selected = markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
           if (match) renderPayloadInspector(match.steps.find((s) => s.id === actState.selectedStepId), match);
-          else openSafeAgentDrawer(agMatch);
+          else if (canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openSafeAgentDrawer(agMatch, { auto: true, source: "deeplink" });
+          }
           if (shouldFocus) Sel.focus(selected);
-          if (shouldFocus && match) openDomainInspector("actPayloadInspector", selected);
+          if (canAutoOpen && match) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openDomainInspector("actPayloadInspector", selected, {
+              auto: true, source: "deeplink", panel: "agent-activity", item: rawItem
+            });
+          }
           if (match) pendingDeepLinkNeedsFocus = false;
           return true;
         }
@@ -1076,8 +1099,11 @@
             || document.querySelector(`#actTrajList [data-pick-traj="${CSS.escape(matchedTraj.id)}"]`);
           Sel.focus(el);
           // Only open the floating step payload inspector when deep-linking directly to a specific step (cid::step)
-          if (targetStep && matchedStep) {
-            openDomainInspector("actPayloadInspector", el);
+          if (canAutoOpen && targetStep && matchedStep) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openDomainInspector("actPayloadInspector", el, {
+              auto: true, source: "deeplink", panel: "agent-activity", item: rawItem
+            });
           }
         }
         pendingDeepLinkNeedsFocus = false;
@@ -1099,7 +1125,10 @@
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "skills";
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
-          if (agent) openSafeAgentDrawer(agent);
+          if (agent && canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openSafeAgentDrawer(agent, { auto: true, source: "deeplink" });
+          }
           return false;
         }
         if (!agent) {
@@ -1122,7 +1151,12 @@
         if (shouldFocus) {
           const el = document.querySelector(`#skillListBody [data-pick-skill="${CSS.escape(hit.id)}"]`);
           Sel.focus(el);
-          openDomainInspector("skillDetailInspector", el);
+          if (canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openDomainInspector("skillDetailInspector", el, {
+              auto: true, source: "deeplink", panel: "skills", item: rawItem
+            });
+          }
         }
         pendingDeepLinkNeedsFocus = false;
         return true;
@@ -1143,7 +1177,10 @@
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "capabilities";
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
-          if (agent) openSafeAgentDrawer(agent);
+          if (agent && canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openSafeAgentDrawer(agent, { auto: true, source: "deeplink" });
+          }
           return false;
         }
         if (!agent) {
@@ -1163,7 +1200,12 @@
         if (shouldFocus) {
           const el = document.querySelector(`#capListBody [data-pick-cap="${CSS.escape(hit.id)}"]`);
           Sel.focus(el);
-          openDomainInspector("capDetailInspector", el);
+          if (canAutoOpen) {
+            autoOpenedDeepLinkKeys.add(dlKey);
+            openDomainInspector("capDetailInspector", el, {
+              auto: true, source: "deeplink", panel: "capabilities", item: rawItem
+            });
+          }
         }
         pendingDeepLinkNeedsFocus = false;
         return true;
@@ -1172,15 +1214,23 @@
       return false;
     }
 
-    function tryResolvePendingDeepLink(panelId) {
+    function tryResolvePendingDeepLink(panelId, opts) {
+      if (opts && opts.fromPulse) return;
       const targetPanel = activePanelId();
-      if (pendingDeepLinkItem && pendingDeepLinkPanel === panelId && targetPanel === panelId) {
-        applyDeepLinkFromUrl({ panel: panelId, item: pendingDeepLinkItem, focus: pendingDeepLinkNeedsFocus, openDrawer: pendingDeepLinkOpenDrawer });
+      if (targetPanel !== panelId) return;
+      if (pendingDeepLinkItem && pendingDeepLinkPanel === panelId && pendingDeepLinkNeedsFocus) {
+        applyDeepLinkFromUrl({
+          panel: panelId,
+          item: pendingDeepLinkItem,
+          focus: true,
+          openDrawer: pendingDeepLinkOpenDrawer
+        });
         return;
       }
-      if (targetPanel === panelId) {
-        const currentUrlItem = Sel.get();
-        if (currentUrlItem) {
+      const currentUrlItem = Sel.get();
+      if (currentUrlItem) {
+        const dlKey = `${panelId}::${currentUrlItem.toLowerCase()}`;
+        if (!autoOpenedDeepLinkKeys.has(dlKey) && !shouldSuppressAutoInspector(panelId, currentUrlItem, opts)) {
           applyDeepLinkFromUrl({ panel: panelId, item: currentUrlItem, focus: true, openDrawer: false });
         }
       }

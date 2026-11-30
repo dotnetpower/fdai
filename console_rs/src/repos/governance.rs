@@ -11129,7 +11129,7 @@ pub async fn fetch_security_cves(
                 .and_then(Value::as_array)
                 .and_then(|arr| arr.first())
                 .and_then(Value::as_str)
-                .unwrap_or("Trivy")
+                .unwrap_or("unattributed")
                 .to_string();
             let cve_list: Vec<String> = iss
                 .get("advisory_ids")

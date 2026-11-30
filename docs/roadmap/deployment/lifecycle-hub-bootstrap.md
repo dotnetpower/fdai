@@ -30,30 +30,28 @@ state handoff remain separate governed operations.
 
 ## Start the local interface
 
-The distribution requires Python 3.12 or later on Linux and a local browser. Install a reviewed Hub wheel and its declared dependencies from your approved package source.
-Provide the independently trusted Release public key to the launcher, then run:
+The Pure-Rust `fdai-hub` binary serves the local Bootstrap UI (`/setup`) and API (`/setup/api/*`)
+without requiring Python or Node.js. For quick test onboarding from the single global Release Hub
+(`https://hub.msfdai.com`), operators can install the verified binary with one command:
 
 ```bash
-fdai-lifecycle-hub start \
-  --hub-public-key /trusted/release-hub-public.pem
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub
+fdai-hub start \
+  --runtime aks \
+  --database managed \
+  --region <azure-region> \
+  --release-hub https://hub.msfdai.com
 ```
 
-The launcher binds the default region (`westus3`) and monthly planning ceiling (`1500` USD)
-outside the browser. Use `--region` and `--monthly-cost-ceiling` when an installation owner has
-approved different values. The public key can also come from the `FDAI_HUB_PUBLIC_KEY` file-path
-environment variable. The launcher validates and privately retains the public key before opening
-the browser; catalog content never supplies or replaces this trust.
+The installer verifies each binary's SHA-256 checksum against both the `X-FDAI-SHA256` response
+header and `/v1/downloads/manifest` before placing it in `$HOME/.local/bin`. For production
+installations, supply your independently trusted Ed25519 Release public key via
+`--hub-public-key /trusted/release-hub-public.pem` (or `FDAI_HUB_PUBLIC_KEY`); catalog content
+never replaces that trust root.
 
-The command selects a free IPv4 loopback port (or falls back to a free port when a requested
-`--port` is busy unless `--strict-port` is passed) and opens `/setup` in the browser. On WSL hosts
-without `wslview`, the launcher opens the Windows default browser via `powershell.exe`. On headless
-or SSH terminals without a browser, the server stays running and saves the owner-only `launch.url`
-(`0600`, or prints it when `--print-launch-url` is passed). `fdai-lifecycle-hub status` and
-`fdai-lifecycle-hub stop` inspect or stop the local session. Remote Hub configuration cannot enable
-this local mode.
-
-This source change does not publish to PyPI. A package name or a locally built wheel alone does
-not prove that all required dependency versions are available from an external package index.
+The launcher accepts `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
+and `--mode production|test`, keeping compute and PostgreSQL co-located in the same Azure region.
+`/setup` and `/setup/api/*` remain fail-closed when remote Hub mode is active.
 
 ## Complete installation
 
@@ -66,13 +64,14 @@ not prove that all required dependency versions are available from an external p
    mode. These values are read-only in the browser. To change the subscription, stop Bootstrap,
    select the intended subscription with Azure CLI, and restart. To change a launcher-bound value,
    reset an unapplied setup and restart with the reviewed option.
-3. Choose only **AKS** or **Azure Container Apps (ACA)**, then select **Deploy FDAI Console**.
-   The executor automatically selects a non-colliding workload name. Both choices use signed
-   Release Hub images and the independently supplied Ed25519 public key. The executor retrieves
-   the exact support checkout identified by the verified Release. Fetching Terraform and migration
-   support does not authorize service image builds. Explicit source installation remains available
-   through the existing deployment CLI and is not a browser option. A keyless ACA installation
-   remains observation-only because ACA Trial bindings are not yet supplied.
+3. Choose **AKS** or **Azure Container Apps (ACA)** and the same-region PostgreSQL hosting model
+   (**Managed PostgreSQL Flexible Server** `postgres-flex` or **Self-hosted PostgreSQL 16**
+   `postgres-aks`/`postgres-aca`), then select **Deploy FDAI Console**. The server rejects
+   cross-runtime database mismatches (`aks` + `postgres-aca`, `container-apps` + `postgres-aks`),
+   creates an exact digest-bound review with a 15-minute expiry, and requires CSRF + confirmation
+   before approval. Both runtimes use signed Release Hub images and the independently supplied
+   Ed25519 public key. Explicit source installation remains available through the existing
+   deployment CLI and is not a browser option.
 4. The 15-stage ordered lifecycle panel and progress bar track real-time
    checkpoint and sub-phase progress from the customer executor.
 5. Review required checkpoints. In default `continuous` mode, non-destructive checkpoints advance

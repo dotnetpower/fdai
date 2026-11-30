@@ -308,13 +308,23 @@
       min-width: 116px;
       white-space: nowrap;
     }
-    #evAuditTable .aud-auth-pill,
-    #evAuditTable .aud-res-chip {
+    #evAuditTable .aud-auth-pill {
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       vertical-align: middle;
+    }
+    #evAuditTable .aud-res-chip {
+      max-width: 100%;
+      vertical-align: middle;
+    }
+    #evAuditTable .aud-res-chip > span {
+      display: block;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     #evAuditDrawer.aud-drawer:not(.is-open) {
       display: none;
@@ -452,12 +462,10 @@
       border-color: var(--sig-live) !important;
       color: var(--sig-live-text) !important;
     }
-    /* R059: Sticky inspector & scroll containment across 2/3-pane workbenches and audit drawer */
+    /* R059: Scroll containment ONLY on true bounded overlay/drawer scroll containers (never on page-scrolling reports/browser-evidence bodies) */
     .aud-drawer-body,
     #evConvWb .wb-col-inspector,
-    #evRcaWb .cs-sticky-inspector,
-    #evBrowserWb .wb-col-center,
-    #evReportsWb .wb-col-center {
+    #evRcaWb .cs-sticky-inspector {
       overscroll-behavior: contain;
     }
     .ev-cross-links-row {
@@ -878,8 +886,8 @@
       align-content: start;
       flex: 1 1 auto;
       min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
+      overflow-y: visible;
+      overscroll-behavior: auto;
     }
     .ev-art-card {
       width: 100%;
@@ -1130,13 +1138,30 @@
       min-height: 0;
       max-width: 100%;
     }
-    #evConvWb .wb-center-body,
-    #evBrowserWb .wb-center-body,
-    #evReportsWb .wb-center-body {
+    #evConvWb .wb-center-body {
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
-      overscroll-behavior: contain;
+      overscroll-behavior: auto;
+    }
+    /* Reports & Browser-Evidence scroll on the main page canvas (#fdaiMain): never create inner overflow/overscroll wheel traps over text, charts, or tables */
+    #evBrowserWb .wb-col-center,
+    #evBrowserWb .wb-center-body,
+    #evReportsWb .wb-col-center,
+    #evReportsWb .wb-center-body {
+      overflow-y: visible;
+      overflow-x: visible;
+      overscroll-behavior: auto;
+    }
+    #evReportsWb .table-wrap,
+    #evBrowserWb .table-wrap {
+      overflow-y: visible;
+      overflow-x: auto;
+      overscroll-behavior: auto;
+    }
+    #evReportsWb .wb-list-body {
+      overflow-y: visible;
+      overscroll-behavior: auto;
     }
     #evConvWb .wb-list-head,
     #evConvWb .wb-list-body,
@@ -1145,11 +1170,16 @@
       max-width: 100%;
       overflow-x: hidden;
     }
-    #evConvWb .wb-list-body,
-    #evReportsWb .wb-list-body {
+    #evConvWb .wb-list-body {
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #evReportsWb .wb-list-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: visible;
       grid-template-columns: minmax(0, 1fr);
     }
     #evConvWb .wb-item,

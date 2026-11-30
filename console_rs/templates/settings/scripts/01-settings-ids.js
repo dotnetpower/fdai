@@ -700,6 +700,42 @@
     const slItemRegistry = new Map();
     let lastLivePulsePayload = null;
     let pendingDeepLinkItemId = null;
+    const appliedDeepLinkKeys = new Set();
+    const panelPayloadSignatures = new Map();
+    const PULSE_REFRESHABLE_PANELS = new Set(["settings-diagnostics", "settings-environment", "settings-memory"]);
+    const PANEL_PULSE_COOLDOWN_MS = 60000;
+
+    function isSettingsChatOpen() {
+      if (typeof window.fdaiIsChatOpen === "function") {
+        try { return Boolean(window.fdaiIsChatOpen()); } catch (_e) {}
+      }
+      const sb = document.getElementById("fdaiChatSidebar");
+      return Boolean(sb && !sb.hidden && sb.getBoundingClientRect().width > 0);
+    }
+
+    function isAnySettingsOverlayOrDrawerOpen() {
+      const dr = document.getElementById("fdaiFloatDrawer");
+      if (dr && !dr.hidden && dr.getBoundingClientRect().width > 0) return true;
+      const modal = document.getElementById("slMemoryConfirmModal");
+      if (modal && !modal.hidden) return true;
+      const backdrop = document.getElementById("fdaiDrawerBackdrop");
+      if (backdrop && !backdrop.hidden) return true;
+      return false;
+    }
+
+    function computeStablePayloadSignature(data) {
+      if (!data || typeof data !== "object") return "";
+      const VOLATILE_KEYS = new Set([
+        "latency_ms", "db_latency_ms", "checked_at", "timestamp", "observed_epoch_ms",
+        "observed_at", "recorded_at", "uptime", "uptime_seconds", "rss_mb", "tick",
+        "generated_at", "server_time"
+      ]);
+      try {
+        return JSON.stringify(data, (k, v) => (VOLATILE_KEYS.has(k) ? undefined : v));
+      } catch (_e) {
+        return "";
+      }
+    }
     let currentSelectedItemId = null;
 
     function shimmerApi() {
@@ -957,6 +993,7 @@
     }
 
     let lastDrawerTriggerEl = null;
+    let lastOpenedDrawerItemId = "";
     let floatDrawerCloseObserverBound = false;
 
     function closeOpenFloatDrawerSilently() {
@@ -979,7 +1016,12 @@
       const obs = new MutationObserver(() => {
         const isOpen = !dr.hidden;
         if (wasOpen && !isOpen) {
-          // R056: Clear ?item= selection & restore focus to trigger row when floating drawer closes
+          // R056 + P0: Suppress deep-link auto-reopen, clear ?item= selection & restore focus
+          pendingDeepLinkItemId = null;
+          if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function" && lastOpenedDrawerItemId) {
+            window.fdaiMarkDeepLinkInspectorDismissed(getActivePanelId(), lastOpenedDrawerItemId);
+          }
+          lastOpenedDrawerItemId = "";
           markSelectedElement(null);
           if (window.fdaiV4Selection?.clearSelectedItem) {
             window.fdaiV4Selection.clearSelectedItem();
@@ -1001,10 +1043,20 @@
     }
 
     function openSettingsItemDrawer(el, opts = {}) {
-      if (!el) return;
+      if (!el) return false;
       const itemId = (el.getAttribute("data-sl-item-id") || "").trim();
-      if (!itemId) return;
+      if (!itemId) return false;
+      const panelId = inferPanelFromItemId(itemId) || getActivePanelId();
+      const isAuto = Boolean(opts.auto || opts.fromPulse || opts.source === "deeplink" || opts.source === "background");
+      if (isAuto) {
+        if (opts.fromPulse) return false;
+        if (isSettingsChatOpen()) return false;
+        if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function" && window.fdaiIsDeepLinkInspectorSuppressed(panelId, itemId)) {
+          return false;
+        }
+      }
       lastDrawerTriggerEl = el;
+      lastOpenedDrawerItemId = itemId;
       markSelectedElement(el);
       if (window.fdaiV4Selection?.setSelectedItem) {
         window.fdaiV4Selection.setSelectedItem(itemId, { push: Boolean(opts.push) });
@@ -1012,7 +1064,6 @@
       if (opts.focus && window.fdaiV4Selection?.focusItemElement) {
         window.fdaiV4Selection.focusItemElement(el);
       }
-      const panelId = inferPanelFromItemId(itemId) || getActivePanelId();
       const panelTitle = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`)?.getAttribute("data-panel-title") || "설정";
       const base = slItemRegistry.get(itemId) || buildFallbackDrawerOpts(el, itemId);
       // R052 + R054 + R057: Normalize every settings item into the uniform 5-block drawer structure
@@ -1032,6 +1083,10 @@
       const drawerOpts = Object.assign({}, base, {
         itemId,
         triggerEl: el,
+        auto: isAuto,
+        source: opts.source || (isAuto ? "deeplink" : "user"),
+        userGesture: opts.userGesture === true,
+        fromPulse: Boolean(opts.fromPulse),
         body: slHumanize.cleanParens(base.body || ""),
         facts,
         techFacts,
@@ -1054,6 +1109,7 @@
         window.fdaiOpenFloatingDrawer(drawerOpts);
         ensureFloatDrawerCloseObserver();
       }
+      return true;
     }
 
     let dbWritesAllowed = null;

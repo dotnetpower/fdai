@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 # Generic, customer-agnostic Azure deployment script for the Pure-Rust FDAI Management Console
 # 3-service stack (fdai-console-v4 + fdai-operator-service + fdai-core-control-plane).
+# Zero-Python implementation (Bash + Azure CLI + jq + openssl + sha1sum/sha256sum + awk).
 #
 # Supports a 2x2 same-region deployment matrix (compute and database are ALWAYS co-located):
 #   --runtime  aca | aks                    (default: aca; aliases: container-apps -> aca)
 #   --database managed | self-hosted        (default: managed; aliases: postgres-flex -> managed,
 #                                            postgres-aks / postgres-aca -> self-hosted)
-#
-# Matrix summary:
-#   1. --runtime aca --database managed     : Co-located Azure PostgreSQL Flexible Server (SSL) + ACA 3 apps
-#   2. --runtime aca --database self-hosted : Same-region ACA internal TCP PostgreSQL 16 (pgvector) + ACA 3 apps
-#   3. --runtime aks --database managed     : Co-located Azure PostgreSQL Flexible Server (SSL) + AKS 3 deployments
-#   4. --runtime aks --database self-hosted : Same-region AKS PostgreSQL 16 StatefulSet (Managed Disk PVC) + AKS 3 deployments
 #
 # Usage:
 #   scripts/deployment/azure/deploy-console-azure.sh \
@@ -23,13 +18,15 @@
 #     [--image-tag <tag>] \
 #     [--skip-build] \
 #     [--pg-server <existing-pg-name> --pg-rg <rg>] \
+#     [--no-allow-azure-services] \
 #     [--storage-account <sa> --storage-share <share>] \
-#     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --k8s-namespace <ns>] \
+#     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
 #     [--dry-run]
 
 set -euo pipefail
 set +x
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 RUNTIME="aca"
@@ -42,15 +39,86 @@ DNS_RG=""
 DNS_ZONE=""
 EXISTING_PG_SERVER=""
 EXISTING_PG_RG=""
+ALLOW_AZURE_SERVICES_FIREWALL=1
 STORAGE_ACCOUNT=""
 STORAGE_SHARE=""
 AKS_CLUSTER=""
 AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
+AKS_SERVICE_TYPE="ClusterIP"
 K8S_NAMESPACE="fdai"
 IMAGE_TAG="latest"
 SKIP_BUILD=0
 DRY_RUN=0
+
+WORK=""
+TEMP_FILES=()
+TEMP_FW_PG_RG=""
+TEMP_FW_PG_SERVER=""
+
+cleanup_resources() {
+  if [[ -n "$TEMP_FW_PG_RG" && -n "$TEMP_FW_PG_SERVER" ]]; then
+    az postgres flexible-server firewall-rule delete \
+      -g "$TEMP_FW_PG_RG" -s "$TEMP_FW_PG_SERVER" -n temp-migrate --yes >/dev/null 2>&1 || true
+  fi
+  for tf in "${TEMP_FILES[@]}"; do
+    [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
+  done
+  if [[ -n "$WORK" && -d "$WORK" ]]; then
+    rm -rf "$WORK"
+  fi
+}
+trap cleanup_resources EXIT
+
+validate_safe_slug() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,89}$ ]]; then
+    echo "ERROR: invalid ${label} '${val}' (allowed: [A-Za-z0-9._-], 1..90 chars)" >&2
+    exit 2
+  fi
+}
+
+validate_azure_region() {
+  local val="$1"
+  if [[ ! "$val" =~ ^[a-z0-9]{3,40}$ ]]; then
+    echo "ERROR: invalid --region '${val}' (expected lowercase Azure region slug)" >&2
+    exit 2
+  fi
+}
+
+validate_positive_int() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: invalid ${label} '${val}' (expected positive integer)" >&2
+    exit 2
+  fi
+}
+
+validate_k8s_namespace() {
+  local val="$1"
+  if [[ ! "$val" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    echo "ERROR: invalid --k8s-namespace '${val}' (expected DNS-1123 lowercase label)" >&2
+    exit 2
+  fi
+}
+
+# Pure-shell RFC 4122 UUIDv5 (DNS namespace 6ba7b810-9dad-11d1-80b4-00c04fd430c8)
+uuid5_dns() {
+  local name="$1"
+  local ns_bin
+  ns_bin="$(printf '\x6b\xa7\xb8\x10\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8')"
+  local h
+  h="$( (printf '%s' "$ns_bin"; printf '%s' "$name") | sha1sum | awk '{print $1}' )"
+  local time_low="${h:0:8}"
+  local time_mid="${h:8:4}"
+  local time_hi="5${h:13:3}"
+  local clk_hi_hex=$(( (0x${h:16:2} & 0x3f) | 0x80 ))
+  local clk_hi
+  clk_hi="$(printf '%02x' "$clk_hi_hex")"
+  local clk_low="${h:18:2}"
+  local node="${h:20:12}"
+  printf '%s-%s-%s-%s%s-%s\n' "$time_low" "$time_mid" "$time_hi" "$clk_hi" "$clk_low" "$node"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -64,24 +132,25 @@ while [[ $# -gt 0 ]]; do
     --dns-zone) DNS_ZONE="$2"; shift 2 ;;
     --pg-server) EXISTING_PG_SERVER="$2"; shift 2 ;;
     --pg-rg) EXISTING_PG_RG="$2"; shift 2 ;;
+    --no-allow-azure-services) ALLOW_AZURE_SERVICES_FIREWALL=0; shift ;;
     --storage-account) STORAGE_ACCOUNT="$2"; shift 2 ;;
     --storage-share) STORAGE_SHARE="$2"; shift 2 ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
     --aks-node-count) AKS_NODE_COUNT="$2"; shift 2 ;;
     --aks-vm-size) AKS_VM_SIZE="$2"; shift 2 ;;
+    --aks-service-type) AKS_SERVICE_TYPE="$2"; shift 2 ;;
     --k8s-namespace) K8S_NAMESPACE="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,32p' "$0"
+      sed -n '2,28p' "$0"
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-# Normalize aliases to canonical values
 case "$RUNTIME" in
   aca|container-apps) RUNTIME="aca" ;;
   aks) RUNTIME="aks" ;;
@@ -100,10 +169,32 @@ case "$DATABASE_MODE" in
     ;;
 esac
 
+case "$AKS_SERVICE_TYPE" in
+  ClusterIP|LoadBalancer) ;;
+  *)
+    echo "ERROR: --aks-service-type must be 'ClusterIP' (default) or 'LoadBalancer', got '${AKS_SERVICE_TYPE}'" >&2
+    exit 2
+    ;;
+esac
+
 if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
   echo "ERROR: --pg-server can only be used with --database managed" >&2
   exit 2
 fi
+
+[[ -n "$REGION" ]] && validate_azure_region "$REGION"
+[[ -n "$RG" ]] && validate_safe_slug "--resource-group" "$RG"
+[[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
+[[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"
+[[ -n "$DNS_RG" ]] && validate_safe_slug "--dns-rg" "$DNS_RG"
+[[ -n "$DNS_ZONE" ]] && validate_safe_slug "--dns-zone" "$DNS_ZONE"
+[[ -n "$EXISTING_PG_SERVER" ]] && validate_safe_slug "--pg-server" "$EXISTING_PG_SERVER"
+[[ -n "$EXISTING_PG_RG" ]] && validate_safe_slug "--pg-rg" "$EXISTING_PG_RG"
+[[ -n "$AKS_CLUSTER" ]] && validate_safe_slug "--aks-cluster" "$AKS_CLUSTER"
+[[ -n "$AKS_VM_SIZE" ]] && validate_safe_slug "--aks-vm-size" "$AKS_VM_SIZE"
+validate_positive_int "--aks-node-count" "$AKS_NODE_COUNT"
+validate_k8s_namespace "$K8S_NAMESPACE"
+validate_safe_slug "--image-tag" "$IMAGE_TAG"
 
 if [[ "$RUNTIME" == "aks" ]]; then
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aks" )"
@@ -123,20 +214,27 @@ if [[ "$DRY_RUN" == "1" ]]; then
   if [[ "$RUNTIME" == "aca" ]]; then
     echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-      echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pgvector/pgvector:pg16; mount=${STORAGE_ACCOUNT:-ephemeral-dev})"
+      echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; mount=${STORAGE_ACCOUNT:-ephemeral-dev})"
     else
-      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required)"
+      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
     fi
   else
-    echo "  compute_topology : AKS cluster (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} + deploy_rs/k8s-{core,operator,console-v4}-deployment.yaml"
+    echo "  compute_topology : AKS cluster (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} service_type=${AKS_SERVICE_TYPE} + split secrets (fdai-db-secret / fdai-easy-auth-secret)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-      echo "  database_target  : AKS StatefulSet deploy_rs/k8s-postgres-statefulset.yaml (pgvector/pgvector:pg16, 32Gi managed-csi-premium PVC, ClusterIP fdai-postgres:5432)"
+      echo "  database_target  : AKS StatefulSet deploy_rs/k8s-postgres-statefulset.yaml (pinned pgvector:pg16@sha256, 32Gi managed-csi-premium PVC, NetworkPolicy, ClusterIP fdai-postgres:5432)"
     else
-      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required)"
+      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
     fi
   fi
   exit 0
 fi
+
+for req_bin in az jq openssl sha1sum sha256sum awk; do
+  if ! command -v "$req_bin" >/dev/null 2>&1; then
+    echo "ERROR: required tool '${req_bin}' not found on PATH" >&2
+    exit 1
+  fi
+done
 
 SUB_ID="$(az account show --query id -o tsv)"
 TENANT_ID="$(az account show --query tenantId -o tsv)"
@@ -158,7 +256,6 @@ if [[ -z "$REGION" ]]; then
     done
     REGION="${REGION:-westus3}"
   else
-    # Self-hosted PostgreSQL does not depend on Microsoft.DBforPostgreSQL regional SKU availability.
     REGION="koreacentral"
   fi
 fi
@@ -176,7 +273,6 @@ PG_DB="fdai"
 
 echo "[deploy-console-azure] subscription=${SUB_ID} runtime=${RUNTIME} database=${DATABASE_MODE}(${DB_PROFILE_LABEL}) region=${REGION} rg=${RG} acr=${ACR_NAME}"
 
-# Register required providers idempotently
 PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
 if [[ "$RUNTIME" == "aca" ]]; then
   PROVIDERS+=(Microsoft.App)
@@ -210,7 +306,6 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
     -p fdai-core-control-plane --bin fdai-core-control-plane
 
   WORK="$(mktemp -d /tmp/fdai-console-stack-XXXXXX)"
-  trap 'rm -rf "$WORK"' EXIT
   mkdir -p "$WORK/console_rs" "$WORK/tools/architecture-diagrams/assets" "$WORK/docs"
   cp "$ROOT/target/release/fdai-console-v4" "$WORK/fdai-console-v4"
   cp "$ROOT/target/release/fdai-operator-service" "$WORK/fdai-operator-service"
@@ -222,7 +317,7 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   cp -a "$ROOT/policies" "$WORK/policies"
   cp -a "$ROOT/docs/roadmap" "$WORK/docs/roadmap"
 
-  cat > "$WORK/Dockerfile.stack" <<'EOF'
+  cat > "$WORK/Dockerfile.stack" <<'DOCKER_EOF'
 FROM gcr.io/distroless/cc-debian12:nonroot AS base
 WORKDIR /app
 COPY rule-catalog /app/rule-catalog
@@ -256,7 +351,7 @@ ENV HOST=0.0.0.0
 ENV FDAI_CORE_CONTROL_PLANE_PORT=8014
 EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]
-EOF
+DOCKER_EOF
 
   az acr login -n "$ACR_NAME" >/dev/null
   docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" "$WORK"
@@ -306,21 +401,26 @@ if [[ -z "$OAI_ENDPOINT" ]]; then
   fi
 fi
 
-# Helper: build concatenated SQL migration bundle from repository migrations/
+# Helper: emit ordered migration SQL stream using pure Bash + jq
+list_migration_files() {
+  local mdir="$ROOT/migrations"
+  {
+    jq -r '.files[]' "$mdir/0000_execution_order.json"
+    find "$mdir" -maxdepth 1 -type f -name '000[2-9]_*.sql' -printf '%f\n' | sort
+  } | awk '!seen[$0]++'
+}
+
 build_migration_sql() {
-  python3 - "$ROOT/migrations" <<'PY'
-import json, pathlib, sys
-mdir = pathlib.Path(sys.argv[1])
-order = json.loads((mdir / "0000_execution_order.json").read_text())["files"]
-extra = sorted(str(p.relative_to(mdir)) for p in mdir.glob("000[2-9]_*.sql"))
-seen, files = set(), []
-for f in order + extra:
-    if f not in seen and (mdir / f).is_file():
-        seen.add(f); files.append(f)
-sys.stdout.write('CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\n')
-for f in files:
-    sys.stdout.write(f"\n-- {f}\n" + (mdir / f).read_text(encoding="utf-8") + "\n")
-PY
+  local mdir="$ROOT/migrations"
+  printf 'CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\n'
+  local rel
+  while IFS= read -r rel; do
+    if [[ -f "$mdir/$rel" ]]; then
+      printf '\n-- %s\n' "$rel"
+      cat "$mdir/$rel"
+      printf '\n'
+    fi
+  done < <(list_migration_files)
 }
 
 # 5. Provision Managed PostgreSQL Flexible Server when --database managed
@@ -340,14 +440,28 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
       fi
     done
     az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
-    az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+    if [[ "$ALLOW_AZURE_SERVICES_FIREWALL" == "1" ]]; then
+      echo "[deploy-console-azure] NOTE: Enabling AllowAzureServices firewall rule (pass --no-allow-azure-services when using Private Endpoints)."
+      az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+    fi
 
-    MY_IP="$(curl -fsS -m 10 https://api.ipify.org)"
+    MY_IP="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 https://api.ipify.org)"
     az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --start-ip-address "$MY_IP" --end-ip-address "$MY_IP" -o none
-    trap 'az postgres flexible-server firewall-rule delete -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --yes >/dev/null 2>&1 || true' EXIT
+    TEMP_FW_PG_RG="$PG_RG"
+    TEMP_FW_PG_SERVER="$PG_SERVER"
 
-    build_migration_sql | PGPASSWORD="$PG_PW" PGSSLMODE=require psql -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >/dev/null
-    echo "[deploy-console-azure] Managed PostgreSQL Flexible Server migrations applied (${PG_HOST})"
+    PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.log)"
+    TEMP_FILES+=("$PG_MIGRATE_LOG")
+    set +e
+    build_migration_sql | PGPASSWORD="$PG_PW" PGSSLMODE=require psql -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >"$PG_MIGRATE_LOG" 2>&1
+    PG_EXIT=$?
+    set -e
+    if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect|password authentication failed" "$PG_MIGRATE_LOG"; then
+      echo "ERROR: PostgreSQL migration failed (exit=${PG_EXIT}); inspect redacted tail:" >&2
+      tail -n 20 "$PG_MIGRATE_LOG" >&2
+      exit 1
+    fi
+    echo "[deploy-console-azure] Managed PostgreSQL Flexible Server migrations verified (${PG_HOST})"
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
     unset PG_PW
   else
@@ -359,7 +473,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
   fi
 fi
 
-# 6. Shared Entra ID v2 App Registration
+# 6. Shared Entra ID v2 App Registration (pure-shell RFC 4122 UUIDv5)
 ASSERT_KEY="$(openssl rand -hex 32)"
 ENTRA_APP_NAME="fdai-console-${RUNTIME}-${SUB_HASH}"
 APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
@@ -367,17 +481,18 @@ if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)"
 fi
 OBJ_ID="$(az ad app show --id "$APP_ID" --query id -o tsv)"
-SCOPE_ID="$(python3 -c "import uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, '${APP_ID}.access'))")"
-ROLE_OWNER="$(python3 -c "import uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, '${APP_ID}.role.Owner'))")"
-ROLE_APPROVER="$(python3 -c "import uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, '${APP_ID}.role.Approver'))")"
-ROLE_CONTRIB="$(python3 -c "import uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, '${APP_ID}.role.Contributor'))")"
-ROLE_READER="$(python3 -c "import uuid; print(uuid.uuid5(uuid.NAMESPACE_DNS, '${APP_ID}.role.Reader'))")"
+SCOPE_ID="$(uuid5_dns "${APP_ID}.access")"
+ROLE_OWNER="$(uuid5_dns "${APP_ID}.role.Owner")"
+ROLE_APPROVER="$(uuid5_dns "${APP_ID}.role.Approver")"
+ROLE_CONTRIB="$(uuid5_dns "${APP_ID}.role.Contributor")"
+ROLE_READER="$(uuid5_dns "${APP_ID}.role.Reader")"
 
 patch_entra_app() {
   local redirects_json="$1"
   local entra_patch
   entra_patch="$(mktemp /tmp/.fdai-entra-XXXXXX.json)"
-  cat > "$entra_patch" <<EOF
+  TEMP_FILES+=("$entra_patch")
+  cat > "$entra_patch" <<ENTRA_EOF
 {
   "identifierUris": ["api://${APP_ID}"],
   "web": { "redirectUris": ${redirects_json} },
@@ -405,7 +520,7 @@ patch_entra_app() {
     "accessToken": [{"name": "idtyp", "essential": false}]
   }
 }
-EOF
+ENTRA_EOF
   az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
     --headers "Content-Type=application/json" --body "@${entra_patch}" -o none
   rm -f "$entra_patch"
@@ -438,7 +553,6 @@ if [[ "$RUNTIME" == "aca" ]]; then
     az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" -o none
   fi
 
-  # Optional self-hosted PostgreSQL inside the same ACA Environment (internal TCP :5432)
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
     PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
     STORAGE_MOUNTED=0
@@ -454,12 +568,12 @@ if [[ "$RUNTIME" == "aca" ]]; then
         unset SA_KEY
       fi
     else
-      echo "[deploy-console-azure] NOTE: ACA self-hosted PostgreSQL without --storage-account/--storage-share uses ephemeral storage (suitable for dev/test; use --database managed or AKS StatefulSet PVC for durable production data)."
+      echo "[deploy-console-azure] NOTE: ACA self-hosted PostgreSQL without --storage-account/--storage-share uses ephemeral storage (dev/test only; use --database managed or AKS StatefulSet PVC for durable production data)."
     fi
 
     az containerapp create -g "$RG" -n ca-fdai-postgres \
       --environment "$ENV_NAME" \
-      --image "pgvector/pgvector:pg16" \
+      --image "pgvector/pgvector:pg16@sha256:3f0a88823465866f5f48e3c91edd273fb883a8715367e80b0d314b68fa592989" \
       --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 \
       --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 2.0Gi \
       --secrets "pg-password=${PG_PW}" \
@@ -472,26 +586,30 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
     if [[ "$STORAGE_MOUNTED" == "1" ]]; then
       PG_YAML="$(mktemp /tmp/.fdai-aca-pg-XXXXXX.yaml)"
+      PG_YAML_NEW="$(mktemp /tmp/.fdai-aca-pg-new-XXXXXX.yaml)"
+      TEMP_FILES+=("$PG_YAML" "$PG_YAML_NEW")
       az containerapp show -g "$RG" -n ca-fdai-postgres -o yaml > "$PG_YAML"
-      python3 - "$PG_YAML" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-txt = p.read_text(encoding="utf-8")
-if "storageName: pgdata" not in txt:
-    txt = txt.replace(
-        "      containers:\n",
-        "      volumes:\n      - name: pgdata-vol\n        storageName: pgdata\n        storageType: AzureFile\n      containers:\n",
-        1,
-    )
-    txt = txt.replace(
-        "      - env:\n",
-        "      - volumeMounts:\n        - volumeName: pgdata-vol\n          mountPath: /var/lib/postgresql/data\n        env:\n",
-        1,
-    )
-    p.write_text(txt, encoding="utf-8")
-PY
-      az containerapp update -g "$RG" -n ca-fdai-postgres --yaml "$PG_YAML" -o none
-      rm -f "$PG_YAML"
+      if ! grep -q "storageName: pgdata" "$PG_YAML"; then
+        awk '
+          !vol_done && /^      containers:$/ {
+            print "      volumes:"
+            print "      - name: pgdata-vol"
+            print "        storageName: pgdata"
+            print "        storageType: AzureFile"
+            vol_done=1
+          }
+          !mnt_done && /^      - env:$/ {
+            print "      - volumeMounts:"
+            print "        - volumeName: pgdata-vol"
+            print "          mountPath: /var/lib/postgresql/data"
+            print "        env:"
+            mnt_done=1
+            next
+          }
+          { print }
+        ' "$PG_YAML" > "$PG_YAML_NEW"
+        az containerapp update -g "$RG" -n ca-fdai-postgres --yaml "$PG_YAML_NEW" -o none
+      fi
     fi
 
     for _ in $(seq 1 30); do
@@ -501,13 +619,13 @@ PY
       sleep 3
     done
 
-    MIG_B64="$(build_migration_sql | gzip -c | base64 -w0)"
+    echo "[deploy-console-azure] Applying repository SQL migrations to ca-fdai-postgres:5432 via stdin..."
     az containerapp exec -g "$RG" -n ca-fdai-postgres --command \
-      "sh -c 'printf %s \"${MIG_B64}\" | base64 -d | gunzip | psql -U ${PG_USER} -d ${PG_DB} -q -v ON_ERROR_STOP=0'" >/dev/null
+      "psql -U ${PG_USER} -d ${PG_DB} -q -v ON_ERROR_STOP=0" < <(build_migration_sql)
     echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations applied (ca-fdai-postgres:5432)"
 
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@ca-fdai-postgres:5432/${PG_DB}?sslmode=disable"
-    unset PG_PW MIG_B64
+    unset PG_PW
   fi
 
   az containerapp create -g "$RG" -n ca-fdai-core \
@@ -591,7 +709,8 @@ PY
   unset ENTRA_SECRET ASSERT_KEY FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
-  cat > "$AUTH_CFG" <<EOF
+  TEMP_FILES+=("$AUTH_CFG")
+  cat > "$AUTH_CFG" <<AUTH_EOF
 {
   "properties": {
     "platform": { "enabled": true },
@@ -618,7 +737,7 @@ PY
     "login": { "tokenStore": { "enabled": false }, "preserveUrlFragmentsForLogins": true }
   }
 }
-EOF
+AUTH_EOF
   az rest --method PUT \
     --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-console-v4/authConfigs/current?api-version=2025-01-01" \
     --headers "Content-Type=application/json" --body "@${AUTH_CFG}" -o none
@@ -664,6 +783,8 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --node-vm-size "$AKS_VM_SIZE" \
     --enable-oidc-issuer \
     --enable-workload-identity \
+    --network-plugin azure \
+    --network-policy azure \
     --attach-acr "$ACR_ID" \
     --generate-ssh-keys \
     -o none
@@ -674,7 +795,6 @@ AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProf
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-# Bind Azure Workload Identity federated credentials for separate Console/Operator and Core ServiceAccounts
 az identity federated-credential create -g "$RG" --identity-name "$UAMI_CONSOLE" \
   --name "aks-${K8S_NAMESPACE}-console" \
   --issuer "$AKS_OIDC_ISSUER" \
@@ -687,7 +807,7 @@ az identity federated-credential create -g "$RG" --identity-name "$UAMI_CORE" \
   --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" \
   --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
 
-kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+kubectl -n "$K8S_NAMESPACE" apply -f - <<SA_EOF
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -701,41 +821,71 @@ metadata:
   name: fdai-core-sa
   annotations:
     azure.workload.identity/client-id: "${UAMI_CORE_CLIENT_ID}"
-EOF
+SA_EOF
 
-# Optional self-hosted PostgreSQL 16 StatefulSet (Managed Disk PVC, internal ClusterIP)
 if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
   PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
-  kubectl -n "$K8S_NAMESPACE" create secret generic fdai-postgres-auth \
-    --from-literal="POSTGRES_USER=${PG_USER}" \
-    --from-literal="POSTGRES_PASSWORD=${PG_PW}" \
-    --from-literal="POSTGRES_DB=${PG_DB}" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<PGSEC_EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-postgres-auth
+type: Opaque
+stringData:
+  POSTGRES_USER: "${PG_USER}"
+  POSTGRES_PASSWORD: "${PG_PW}"
+  POSTGRES_DB: "${PG_DB}"
+PGSEC_EOF
 
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" >/dev/null
   echo "[deploy-console-azure] Waiting for AKS self-hosted PostgreSQL StatefulSet fdai-postgres-0..."
   kubectl -n "$K8S_NAMESPACE" rollout status statefulset/fdai-postgres --timeout=300s
 
+  PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-aks-pg-migrate-XXXXXX.log)"
+  TEMP_FILES+=("$PG_MIGRATE_LOG")
+  set +e
   build_migration_sql | kubectl -n "$K8S_NAMESPACE" exec -i fdai-postgres-0 -- \
-    psql -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >/dev/null
-  echo "[deploy-console-azure] AKS self-hosted PostgreSQL migrations applied (fdai-postgres:5432)"
+    psql -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >"$PG_MIGRATE_LOG" 2>&1
+  PG_EXIT=$?
+  set -e
+  if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect" "$PG_MIGRATE_LOG"; then
+    echo "ERROR: AKS PostgreSQL migration failed (exit=${PG_EXIT})" >&2
+    tail -n 20 "$PG_MIGRATE_LOG" >&2
+    exit 1
+  fi
+  echo "[deploy-console-azure] AKS self-hosted PostgreSQL migrations verified (fdai-postgres:5432)"
 
   FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
   unset PG_PW
 fi
 
-kubectl -n "$K8S_NAMESPACE" create secret generic fdai-runtime-secrets \
-  --from-literal="FDAI_DATABASE_URL=${FDAI_DB_DSN}" \
-  --from-literal="FDAI_EASY_AUTH_ASSERTION_KEY=${ASSERT_KEY}" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Least-privilege split Secrets via stdin YAML:
+# - fdai-db-secret: Core, Operator, Console
+# - fdai-easy-auth-secret: Operator and Console ONLY (NEVER Core)
+kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<RTSEC_EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-db-secret
+type: Opaque
+stringData:
+  FDAI_DATABASE_URL: "${FDAI_DB_DSN}"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-easy-auth-secret
+type: Opaque
+stringData:
+  FDAI_EASY_AUTH_ASSERTION_KEY: "${ASSERT_KEY}"
+RTSEC_EOF
 unset FDAI_DB_DSN ASSERT_KEY
 
-# Apply base manifests + internal Services + external LoadBalancer Service for Console v4
 kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
 kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
 kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v4-deployment.yaml" >/dev/null
 
-kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+kubectl -n "$K8S_NAMESPACE" apply -f - <<SVC_EOF
 apiVersion: v1
 kind: Service
 metadata:
@@ -765,15 +915,14 @@ kind: Service
 metadata:
   name: fdai-console-v4
 spec:
-  type: LoadBalancer
+  type: ${AKS_SERVICE_TYPE}
   selector:
     app: fdai-console-v4
   ports:
     - port: 80
       targetPort: 5290
-EOF
+SVC_EOF
 
-# Bind images, ServiceAccounts, Workload Identity labels, secrets, and runtime env
 kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-core-control-plane \
   "core-control-plane=${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" >/dev/null
 kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-operator-service \
@@ -789,7 +938,7 @@ kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v4 --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-console-sa"}}}}' >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
-  --from=secret/fdai-runtime-secrets \
+  --from=secret/fdai-db-secret \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
   AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
@@ -813,7 +962,8 @@ if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
 fi
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
-  --from=secret/fdai-runtime-secrets \
+  --from=secret/fdai-db-secret \
+  --from=secret/fdai-easy-auth-secret \
   FDAI_REPO_ROOT=/app \
   FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
   HOST=0.0.0.0 \
@@ -823,7 +973,8 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
-  --from=secret/fdai-runtime-secrets \
+  --from=secret/fdai-db-secret \
+  --from=secret/fdai-easy-auth-secret \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
@@ -839,6 +990,5 @@ else
   patch_entra_app "[]"
 fi
 
-LB_IP="$(kubectl -n "$K8S_NAMESPACE" get svc fdai-console-v4 -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
-echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION} service_ip=${LB_IP:-pending}"
-echo "[deploy-console-azure] NOTE: Attach an HTTPS Ingress/Gateway (e.g., Application Gateway for Containers or NGINX + cert-manager + oauth2-proxy) before public browser access."
+echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
+echo "[deploy-console-azure] NOTE: Expose fdai-console-v4 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

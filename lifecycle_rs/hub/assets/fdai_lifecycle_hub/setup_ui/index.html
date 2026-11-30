@@ -179,10 +179,31 @@
                     </label>
                   </div>
                 </div>
+                <div class="field">
+                  <span class="field-label" data-i18n="databaseModeLabel">Same-region PostgreSQL hosting</span>
+                  <div class="segmented-cards" role="radiogroup" aria-label="Same-region PostgreSQL hosting" data-i18n-aria-label="databaseModeAria">
+                    <label class="seg-card is-selected" id="card-db-managed">
+                      <input type="radio" name="database-mode" value="managed" checked>
+                      <span class="seg-card-head">
+                        <strong data-i18n="dbManagedTitle">Managed PostgreSQL Flexible Server</strong>
+                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="dbManagedDesc">Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).</span>
+                    </label>
+                    <label class="seg-card" id="card-db-self-hosted">
+                      <input type="radio" name="database-mode" value="self-hosted">
+                      <span class="seg-card-head">
+                        <strong data-i18n="dbSelfHostedTitle">Self-hosted PostgreSQL 16 (pgvector)</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="selfHostedTag">In-region</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="dbSelfHostedDesc">AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.</span>
+                    </label>
+                  </div>
+                </div>
                 <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
                   <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
                   <div><dt data-i18n="region">Azure region</dt><dd id="guided-region">westus3</dd></div>
-                  <div><dt data-i18n="databasePlacement">Database</dt><dd data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
+                  <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
                   <div><dt data-i18n="artifacts">Artifacts</dt><dd data-i18n="hubMode">Signed prebuilt images</dd></div>
                   <div><dt data-i18n="cost">Monthly planning ceiling</dt><dd id="guided-cost">1500 USD</dd></div>
                   <div><dt data-i18n="approvalMode">Approval</dt><dd data-i18n="approvalContinuous">Continuous non-destructive</dd></div>

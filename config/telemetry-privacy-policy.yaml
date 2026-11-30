@@ -1,0 +1,164 @@
+schema_version: "1.0.0"
+policy_id: "fdai.telemetry-privacy-policy.v1"
+policy_revision: "2026-12-01.1"
+default_unknown_source_level: "L3"
+default_denial_disposition: "deny_permanent"
+
+approved_hosts:
+  azure_arm:
+    - "https://management.azure.com"
+  azure_log_analytics:
+    - "https://api.loganalytics.io"
+  azure_app_insights:
+    - "https://api.applicationinsights.io"
+  allow_discovered_arbitrary_urls: false
+
+l1_positive_projection:
+  forbid_project_away_blacklist: true
+  forbid_dynamic_columns_by_default: true
+  pseudonymization_mode: "gateway_ephemeral_session_hmac_sha256"
+  approved_table_columns:
+    AzureActivity:
+      - TimeGenerated
+      - OperationNameValue
+      - ActivityStatusValue
+      - Level
+      - ResourceGroup
+      - _ResourceId
+      - CategoryValue
+    AzureDiagnostics:
+      - TimeGenerated
+      - ResourceProvider
+      - Category
+      - OperationName
+      - ResultType
+      - ResultSignature
+      - Level
+      - DurationMs
+      - _ResourceId
+    AppRequests:
+      - TimeGenerated
+      - AppRoleName
+      - Name
+      - ResultCode
+      - Success
+      - DurationMs
+      - OperationId
+      - _ResourceId
+    AppExceptions:
+      - TimeGenerated
+      - AppRoleName
+      - ProblemId
+      - ExceptionType
+      - OuterType
+      - SeverityLevel
+      - OperationId
+      - _ResourceId
+    AppDependencies:
+      - TimeGenerated
+      - AppRoleName
+      - DependencyType
+      - Target
+      - ResultCode
+      - Success
+      - DurationMs
+      - OperationId
+      - _ResourceId
+    AppTraces:
+      - TimeGenerated
+      - AppRoleName
+      - SeverityLevel
+      - OperationId
+      - _ResourceId
+    ContainerLogV2:
+      - TimeGenerated
+      - ContainerName
+      - PodName
+      - PodNamespace
+      - LogLevel
+      - LogSource
+      - _ResourceId
+    KubeEvents:
+      - TimeGenerated
+      - Namespace
+      - Name
+      - ObjectKind
+      - Reason
+      - Type
+      - Count
+      - _ResourceId
+
+l2_aggregate_only:
+  min_cohort_size: 5
+  min_time_bin_minutes: 5
+  max_queries_per_investigation: 4
+  approved_dimensions:
+    - Type
+    - Category
+    - Level
+    - SeverityLevel
+    - ResultCode
+    - ResultType
+    - Success
+    - ActivityStatusValue
+    - AppRoleName
+    - PodNamespace
+    - ObjectKind
+    - Reason
+    - ResourceProvider
+    - HttpStatusClass
+    - Region
+
+l3_deny_governance_pii:
+  zero_network_calls: true
+  forbid_loki_label_value_enumeration: true
+  denied_resource_tags:
+    - key: "data-classification"
+      values: ["pii", "pci", "phi", "restricted", "confidential-pii"]
+    - key: "fdai-log-access"
+      values: ["deny", "blocked"]
+  denied_tables:
+    - "SigninLogs"
+    - "NonInteractiveUserSignInLogs"
+    - "AuditLogs"
+    - "AADUserRiskEvents"
+  pii_column_name_heuristics:
+    - "email"
+    - "phone"
+    - "mobile"
+    - "ssn"
+    - "rrn"
+    - "jumin"
+    - "resident"
+    - "passport"
+    - "cardnumber"
+    - "creditcard"
+    - "accountnumber"
+    - "address"
+    - "birthdate"
+    - "patient"
+    - "userprincipalname"
+    - "callerip"
+    - "clientip"
+    - "requestbody"
+    - "querystring"
+    - "authorization"
+    - "cookie"
+
+l4_hil_breakglass_only:
+  max_session_ttl_seconds: 900
+  forbid_external_llm: true
+  forbid_local_llm: true
+  forbid_chat_history_persistence: true
+  forbid_cache: true
+  forbid_file_export: true
+  require_approver_or_dpo_role: true
+
+query_budgets:
+  default_timespan_hours: 24
+  max_timespan_days: 7
+  max_rows: 500
+  max_response_bytes: 2000000
+  chat_deadline_ms: 4000
+  max_queries_per_chat_turn: 2
+  max_concurrent_queries_per_workspace: 4

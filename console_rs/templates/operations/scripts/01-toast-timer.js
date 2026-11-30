@@ -241,8 +241,12 @@
         "current_evidence": "최신 근거 기준 반영",
       };
       const hit = map[k];
-      const reasonKey = String(reason || "").trim().toLowerCase();
-      const reasonKo = reasonMap[reasonKey] || (reason ? hRes(reason) : "");
+      const rawReasonStr = String(reason || "").trim();
+      const opaMatch = rawReasonStr.match(/t0_opa_eval:resources=(\d+),open=(\d+),\+(\d+),-(\d+),compliant=(\d+),abstained=(\d+)/i);
+      const reasonKey = rawReasonStr.toLowerCase();
+      const reasonKo = opaMatch
+        ? `${opaMatch[1]}개 평가 · 위반 ${opaMatch[2]}건 (신규 +${opaMatch[3]} · 준수 ${opaMatch[5]} · 보류 ${opaMatch[6]})`
+        : (reasonMap[reasonKey] || (rawReasonStr ? hRes(rawReasonStr) : ""));
       if (hit) {
         return { badge: hit.badge, verb: hit.verb, tone: hit.tone, reasonKo };
       }
@@ -263,9 +267,15 @@
       const id = seq != null ? `audit-${seq}` : `audit-${ev.created_at || Math.random()}`;
       const actInfo = humanizeAuditAction(ev.action_kind, ev.reason);
       const rawResName = ev.resource_name || leafResourceName(ev.target) || "";
+      const isPolicyBundle = rawResName === "*.rego"
+        || String(ev.target || "").includes("policies/**/*.rego")
+        || String(ev.resource_type || "").toLowerCase().includes("policy-bundle")
+        || String(ev.reason || "").toLowerCase().includes("t0_opa_eval");
       const isRawTypeKey = Boolean(rawResName && /^[a-z0-9_]+\.[a-z0-9._-]+$/i.test(rawResName));
-      const resLeaf = rawResName && !isRawTypeKey ? rawResName : "";
-      const resTypeKo = ev.resource_type ? hRes(ev.resource_type) : (isRawTypeKey ? hRes(rawResName) : "");
+      const resLeaf = isPolicyBundle ? "" : (rawResName && !isRawTypeKey ? rawResName : "");
+      const resTypeKo = isPolicyBundle
+        ? "정책·보안 일괄 점검"
+        : (ev.resource_type ? hRes(ev.resource_type) : (isRawTypeKey ? hRes(rawResName) : ""));
       const ruleKo = ev.rule_id ? hRule(ev.rule_id) : "";
       const remActKo = ev.action_type ? hAct(ev.action_type) : "";
       const sevKo = ev.severity ? hSev(ev.severity) : "";
@@ -273,8 +283,14 @@
       const isDenyEv = String(ev.action_kind || "").includes("deny") || String(ev.action_kind || "").includes("block");
 
       const subjectLabel = resLeaf || resTypeKo || "운영 제어 루프";
+      const opaMatch = String(ev.reason || "").match(/t0_opa_eval:resources=(\d+),open=(\d+),\+(\d+),-(\d+),compliant=(\d+),abstained=(\d+)/i);
       let titleText;
-      if (resLeaf && ruleKo) {
+      if (opaMatch) {
+        const deltaTxt = (Number(opaMatch[3]) > 0 || Number(opaMatch[4]) > 0)
+          ? ` · 신규 +${opaMatch[3]}/해소 -${opaMatch[4]}`
+          : "";
+        titleText = `정책·보안 일괄 점검 · ${opaMatch[1]}개 평가 (위반 ${opaMatch[2]}${deltaTxt})`;
+      } else if (resLeaf && ruleKo) {
         titleText = `${resLeaf} · ${ruleKo}`;
       } else if (actInfo.reasonKo && actInfo.reasonKo !== subjectLabel) {
         titleText = `${subjectLabel} · ${actInfo.reasonKo}`;
@@ -285,18 +301,26 @@
       }
 
       const detailParts = [];
+      if (opaMatch) {
+        detailParts.push(`준수 ${opaMatch[5]}건 · 근거 부족 보류 ${opaMatch[6]}건`);
+      }
       if (remActKo) detailParts.push(`제안 조치: ${remActKo}`);
       if (sevKo && sevKo !== "미측정") detailParts.push(`심각도 ${sevKo}`);
       detailParts.push(evSum.actorKo || hActor(ev.actor));
 
-      const descText = resLeaf && ruleKo
-        ? `${resLeaf} 리소스에서 '${ruleKo}' 기준 위반이 감지되었습니다.${remActKo ? ` 제안 조치: ${remActKo}.` : ""}${sevKo && sevKo !== "미측정" ? ` 심각도: ${sevKo}.` : ""}`
-        : `${subjectLabel}에서 '${actInfo.verb}' 단계가 기록되었습니다.${actInfo.reasonKo ? ` 사유: ${actInfo.reasonKo}.` : ""}`;
+      const descText = opaMatch
+        ? `정책 규칙 번들(OPA/Rego)로 ${opaMatch[1]}개 리소스를 일괄 점검해 준수 ${opaMatch[5]}건, 위반 ${opaMatch[2]}건(신규 +${opaMatch[3]}, 해소 -${opaMatch[4]}), 근거 부족 보류 ${opaMatch[6]}건을 기록했습니다.`
+        : (resLeaf && ruleKo
+          ? `${resLeaf} 리소스에서 '${ruleKo}' 기준 위반이 감지되었습니다.${remActKo ? ` 제안 조치: ${remActKo}.` : ""}${sevKo && sevKo !== "미측정" ? ` 심각도: ${sevKo}.` : ""}`
+          : `${subjectLabel}에서 '${actInfo.verb}' 단계가 기록되었습니다.${actInfo.reasonKo ? ` 사유: ${actInfo.reasonKo}.` : ""}`);
 
       return {
         id,
         rawId: ev.approval_id || id,
         auditSeq: seq,
+        rawReason: ev.reason || "",
+        eventType: ev.event_type || ev.action_kind || "",
+        isPolicyBundle,
         rawBadge: ev.action_kind || "event",
         rawTitle: ev.target || ev.resource_type || ev.action_kind || "—",
         eventMs: Date.parse(String(ev.created_at || "")) || 0,

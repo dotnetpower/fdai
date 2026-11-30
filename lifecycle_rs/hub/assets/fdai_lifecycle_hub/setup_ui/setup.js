@@ -98,6 +98,13 @@
     runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "Managed",
     runtimeAcaDesc: "Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.",
     databasePlacement: "Database placement",
+    databaseModeLabel: "Same-region PostgreSQL hosting",
+    databaseModeAria: "Same-region PostgreSQL hosting",
+    dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedDesc: "Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).",
+    dbSelfHostedTitle: "Self-hosted PostgreSQL 16 (pgvector)",
+    dbSelfHostedDesc: "AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.",
+    selfHostedTag: "In-region",
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)",
     dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
@@ -198,6 +205,13 @@
     runtimeAcaTitle: "ACA (Azure Container Apps)", managedTag: "관리형",
     runtimeAcaDesc: "Kubernetes 클러스터 운영 없이 사용하는 관리형 Container Apps 런타임입니다. 키 없이 설치한 ACA는 관찰 전용으로 유지됩니다.",
     databasePlacement: "데이터베이스 배치",
+    databaseModeLabel: "동일 리전 PostgreSQL 호스팅",
+    databaseModeAria: "동일 리전 PostgreSQL 호스팅",
+    dbManagedTitle: "Managed PostgreSQL Flexible Server",
+    dbManagedDesc: "동일 리전에 배치되는 관리형 Azure PostgreSQL Flexible Server(SSL, 자동 백업, PITR)입니다.",
+    dbSelfHostedTitle: "설치형 PostgreSQL 16 (pgvector)",
+    dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 AKS StatefulSet(Managed Disk PVC) 또는 ACA 내부 TCP 컨테이너입니다.",
+    selfHostedTag: "동일 리전",
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)",
     dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
@@ -402,12 +416,21 @@
     const profile = status?.guided_profile || null;
     const formEditable = !$("configuration-fields")?.disabled;
     const checkedRuntime = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
+    const checkedDbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
     const runtimeVal = formEditable ? checkedRuntime : (tel?.runtime_platform || checkedRuntime);
     const regionVal = tel?.region || profile?.region || "westus3";
     const account = status?.accounts?.[0] || null;
     const subscriptionLabel = account?.name || text("notConnected");
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
-    const dbLabel = "Postgres Flex";
+    const activeDbPlacement = formEditable
+      ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
+      : (profile?.database_placement || "postgres-flex");
+    const dbLabel = activeDbPlacement === "postgres-aks"
+      ? "Self-hosted PG (AKS)"
+      : (activeDbPlacement === "postgres-aca" ? "Self-hosted PG (ACA)" : "Postgres Flex");
+    if ($("guided-database")) {
+      setText("guided-database", activeDbPlacement === "postgres-flex" ? text("dbPostgresFlex") : dbLabel);
+    }
     if ($("header-arch-tag")) setText("header-arch-tag", `${runtimeLabel} · ${dbLabel}`);
     if ($("rail-runtime-val")) setText("rail-runtime-val", runtimeLabel);
     if ($("rail-subscription-val")) setText("rail-subscription-val", subscriptionLabel);
@@ -736,9 +759,10 @@
       typeof value.deployment_ready !== "boolean" || !Array.isArray(value.accounts) ||
       !value.accounts.every(item => item && ["id", "name", "tenant_id"].every(key => typeof item[key] === "string"))) return false;
     const profile = value.guided_profile;
+    const allowedDb = ["postgres-flex", "postgres-aks", "postgres-aca"];
     if (!profile || typeof profile.region !== "string" ||
       !Number.isSafeInteger(profile.monthly_cost_ceiling) ||
-      profile.artifact_source !== "hub" || profile.database_placement !== "postgres-flex" ||
+      profile.artifact_source !== "hub" || !allowedDb.includes(profile.database_placement) ||
       profile.approval_mode !== "continuous" || profile.trust_configured !== true) return false;
     const review = value.review;
     return review === null || (review && ["id", "digest", "title", "confirmation_required", "expires_at"]
@@ -815,9 +839,14 @@
   $("install-form").addEventListener("submit", event => {
     event.preventDefault();
     const runtimePlatform = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
+    const dbMode = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
-    action("install", { runtime_platform: runtimePlatform, subscription_id: subscriptionId });
+    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId };
+    if (dbMode === "self-hosted") {
+      payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
+    }
+    action("install", payload);
   });
   if ($("copy-console-url")) {
     $("copy-console-url").addEventListener("click", async () => {
@@ -865,6 +894,14 @@
       const val = document.querySelector('input[name="runtime-platform"]:checked')?.value || "aks";
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", val === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", val === "container-apps");
+      renderTelemetryAndArch();
+    });
+  });
+  document.querySelectorAll('input[name="database-mode"]').forEach(node => {
+    node.addEventListener("change", () => {
+      const val = document.querySelector('input[name="database-mode"]:checked')?.value || "managed";
+      if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", val === "managed");
+      if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", val === "self-hosted");
       renderTelemetryAndArch();
     });
   });

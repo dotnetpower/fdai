@@ -629,13 +629,16 @@
         window.requestAnimationFrame(() => enhanceDashboardDrawer(trigger));
       });
 
-      /* R056: When inline inspector (#ovResInspector) closes via close button or Escape, clear ?item= and restore trigger focus */
+      /* R056: When inline inspector (#ovResInspector) closes via close button or Escape, mark dismissed and restore trigger focus */
       function handleResInspectorClosed() {
         const aside = document.getElementById("ovResInspector");
         if (!aside) return;
+        const curItem = ovGetSelectedItem();
+        if (curItem && typeof markOverviewDeepLinkDismissed === "function") {
+          markOverviewDeepLinkDismissed("dashboard-v2", curItem);
+        }
         window.requestAnimationFrame(() => {
           if (!aside.classList.contains("is-float-open") && resolveActivePanelId() === "dashboard-v2") {
-            if (ovGetSelectedItem()) ovClearSelectedItem();
             if (lastResTriggerEl && typeof lastResTriggerEl.focus === "function" && document.contains(lastResTriggerEl)) {
               lastResTriggerEl.focus();
             }
@@ -648,13 +651,18 @@
           handleResInspectorClosed();
         }
         if (ev.target.closest("#fdaiDrawerClose, #fdaiDrawerDismiss") || ev.target.id === "fdaiDrawerBackdrop") {
-          lastAppliedDeepLinkKey = "";
+          if (typeof markOverviewDeepLinkDismissed === "function") {
+            markOverviewDeepLinkDismissed(resolveActivePanelId(), ovGetSelectedItem());
+          }
           highlightDashboardItem("");
         }
       });
       document.addEventListener("keydown", (ev) => {
         if (ev.key !== "Escape") return;
-        lastAppliedDeepLinkKey = "";
+        const bd = document.getElementById("fdaiDrawerBackdrop");
+        if (bd && !bd.hidden && typeof markOverviewDeepLinkDismissed === "function") {
+          markOverviewDeepLinkDismissed(resolveActivePanelId(), ovGetSelectedItem());
+        }
         highlightDashboardItem("");
         const aside = document.getElementById("ovResInspector");
         if (aside && aside.classList.contains("is-float-open")) {
@@ -906,6 +914,7 @@
           liveResState.items = [];
           liveResState.offset = 0;
           liveHydratedPanels.clear();
+          if (typeof lastPanelDataSig !== "undefined" && lastPanelDataSig) lastPanelDataSig.clear();
           lastAppliedDeepLinkKey = "";
           lastHydratedUrl = "";
           lastHydratedAt = 0;

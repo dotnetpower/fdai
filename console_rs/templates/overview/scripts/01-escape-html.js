@@ -991,7 +991,7 @@
                 updateResourceInspector(r, true);
                 tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                 tr.classList.add("is-active");
-                openResourceInspectorFloat(tr);
+                openResourceInspectorFloat(tr, { userGesture: true });
               });
               tr.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {
@@ -999,7 +999,7 @@
                   updateResourceInspector(r, true);
                   tbody.querySelectorAll("tr.is-active").forEach((row) => row.classList.remove("is-active"));
                   tr.classList.add("is-active");
-                  openResourceInspectorFloat(tr);
+                  openResourceInspectorFloat(tr, { userGesture: true });
                 }
               });
 
@@ -1039,13 +1039,25 @@
 
       let lastResInspectorOpenAt = 0;
 
-      function openResourceInspectorFloat(triggerEl) {
+      function openResourceInspectorFloat(triggerEl, opts) {
         const aside = document.getElementById("ovResInspector");
-        if (!aside) return;
+        if (!aside) return false;
+        const o = opts || {};
+        const curItem = ovGetSelectedItem();
+        if (!o.userGesture) {
+          if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return false;
+          if (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
+            && window.fdaiIsDeepLinkInspectorSuppressed("dashboard-v2", curItem)) {
+            return false;
+          }
+        } else if (curItem && typeof dismissedOverviewDeepLinks !== "undefined") {
+          dismissedOverviewDeepLinks.delete(`dashboard-v2::${curItem}`);
+        }
         lastResInspectorOpenAt = Date.now();
         if (typeof window.fdaiOpenInlineInspector === "function") {
-          window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined);
+          return window.fdaiOpenInlineInspector(aside, triggerEl || lastResTriggerEl || undefined, o) !== false;
         }
+        return false;
       }
 
       document.getElementById("ovInspOpenDrawerBtn")?.addEventListener("click", () => {
@@ -1083,7 +1095,7 @@
           const liveBtn = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select]"))
             .find((el) => el.getAttribute("data-res-select") === id) || btn;
           lastResTriggerEl = liveBtn;
-          openResourceInspectorFloat(liveBtn);
+          openResourceInspectorFloat(liveBtn, { userGesture: true });
         }
       });
 

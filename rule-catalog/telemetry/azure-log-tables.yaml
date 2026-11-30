@@ -1,0 +1,201 @@
+schema_version: "1.0.0"
+catalog_id: "fdai.azure-log-tables.v1"
+description: "Canonical Azure Monitor Log Analytics, Application Insights, and Resource-Specific table catalog (T0 baseline)."
+
+services:
+  - resource_type: "application-insights"
+    azure_arm_type: "Microsoft.Insights/components"
+    default_privacy_level: "L1"
+    workspace_tables:
+      - name: "AppRequests"
+        classic_name: "requests"
+        category: "requests"
+      - name: "AppExceptions"
+        classic_name: "exceptions"
+        category: "exceptions"
+      - name: "AppDependencies"
+        classic_name: "dependencies"
+        category: "dependencies"
+      - name: "AppTraces"
+        classic_name: "traces"
+        category: "traces"
+      - name: "AppAvailabilityResults"
+        classic_name: "availabilityResults"
+        category: "availability"
+      - name: "AppMetrics"
+        classic_name: "customMetrics"
+        category: "metrics"
+      - name: "AppPageViews"
+        classic_name: "pageViews"
+        category: "pageviews"
+
+  - resource_type: "kubernetes-cluster"
+    azure_arm_type: "Microsoft.ContainerService/managedClusters"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "ContainerLogV2"
+      - "KubeEvents"
+      - "KubePodInventory"
+      - "KubeNodeInventory"
+      - "AKSAudit"
+      - "AKSAuditAdmin"
+      - "AKSControlPlane"
+      - "InsightsMetrics"
+
+  - resource_type: "container-app"
+    azure_arm_type: "Microsoft.App/containerApps"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "ContainerAppConsoleLogs_CL"
+      - "ContainerAppSystemLogs_CL"
+      - "ContainerAppConsoleLogs"
+      - "ContainerAppSystemLogs"
+
+  - resource_type: "web-app"
+    azure_arm_type: "Microsoft.Web/sites"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AppServiceHTTPLogs"
+      - "AppServiceConsoleLogs"
+      - "AppServiceAppLogs"
+      - "AppServiceAuditLogs"
+      - "AppServicePlatformLogs"
+      - "FunctionAppLogs"
+
+  - resource_type: "compute.vm"
+    azure_arm_type: "Microsoft.Compute/virtualMachines"
+    default_privacy_level: "L1"
+    dedicated_tables:
+      - "Heartbeat"
+      - "Perf"
+      - "Syslog"
+      - "Event"
+      - "VMConnection"
+      - "InsightsMetrics"
+
+  - resource_type: "secret-store"
+    azure_arm_type: "Microsoft.KeyVault/vaults"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "KeyVaultAuditEvents"
+
+  - resource_type: "object-storage"
+    azure_arm_type: "Microsoft.Storage/storageAccounts"
+    default_privacy_level: "L1"
+    dedicated_tables:
+      - "StorageBlobLogs"
+      - "StorageQueueLogs"
+      - "StorageTableLogs"
+      - "StorageFileLogs"
+
+  - resource_type: "postgresql-server"
+    azure_arm_type: "Microsoft.DBforPostgreSQL/flexibleServers"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "PGSQLPgBouncer"
+      - "PGSQLServerLogs"
+      - "PGSQLQueryStoreRuntime"
+
+  - resource_type: "sql-database"
+    azure_arm_type: "Microsoft.Sql/servers/databases"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "SQLSecurityAuditEvents"
+      - "SQLInsights"
+      - "AzureMetrics"
+
+  - resource_type: "cosmos-db"
+    azure_arm_type: "Microsoft.DocumentDB/databaseAccounts"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "CDBDataPlaneRequests"
+      - "CDBControlPlaneRequests"
+      - "CDBQueryRuntimeStatistics"
+
+  - resource_type: "network.firewall"
+    azure_arm_type: "Microsoft.Network/azureFirewalls"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AZFWNetworkRule"
+      - "AZFWApplicationRule"
+      - "AZFWThreatIntel"
+      - "AZFWNatRule"
+      - "AZFWDnsQuery"
+
+  - resource_type: "network.application-gateway"
+    azure_arm_type: "Microsoft.Network/applicationGateways"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AGWAccessLogs"
+      - "AGWPerformanceLogs"
+      - "AGWFirewallLogs"
+
+  - resource_type: "network.nsg"
+    azure_arm_type: "Microsoft.Network/networkSecurityGroups"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "NTANetAnalytics"
+      - "AzureNetworkAnalytics_CL"
+
+  - resource_type: "api-management"
+    azure_arm_type: "Microsoft.ApiManagement/service"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "ApiManagementGatewayLogs"
+      - "ApiManagementWebSocketConnectionLogs"
+
+  - resource_type: "llm-endpoint"
+    azure_arm_type: "Microsoft.CognitiveServices/accounts"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AzureDiagnostics"
+
+  - resource_type: "messaging.service-bus"
+    azure_arm_type: "Microsoft.ServiceBus/namespaces"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AzureDiagnostics"
+
+  - resource_type: "messaging.event-hub"
+    azure_arm_type: "Microsoft.EventHub/namespaces"
+    default_privacy_level: "L1"
+    legacy_table: "AzureDiagnostics"
+    dedicated_tables:
+      - "AzureDiagnostics"
+
+  - resource_type: "subscription"
+    azure_arm_type: "Microsoft.Resources/subscriptions"
+    default_privacy_level: "L1"
+    dedicated_tables:
+      - "AzureActivity"
+
+  - resource_type: "security.defender"
+    azure_arm_type: "Microsoft.Security/alerts"
+    default_privacy_level: "L1"
+    dedicated_tables:
+      - "SecurityAlert"
+      - "SecurityIncident"
+
+  - resource_type: "identity.entra-id"
+    azure_arm_type: "Microsoft.AzureActiveDirectory/tenants"
+    default_privacy_level: "L3"
+    dedicated_tables:
+      - "SigninLogs"
+      - "NonInteractiveUserSignInLogs"
+      - "ServicePrincipalSignInLogs"
+      - "ManagedIdentitySignInLogs"
+      - "AuditLogs"
+      - "AADUserRiskEvents"

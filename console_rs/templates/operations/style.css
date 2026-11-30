@@ -1346,15 +1346,144 @@
     }
     .cs-mini-tag.is-kev { border-color: color-mix(in srgb, var(--sig-sec) 42%, transparent); color: var(--sig-sec); background: color-mix(in srgb, var(--sig-sec) 10%, transparent); }
     .cs-mini-tag.is-corroborated { border-color: color-mix(in srgb, var(--sig-live) 38%, transparent); color: var(--sig-live); background: color-mix(in srgb, var(--sig-live) 10%, transparent); }
-    .cs-hero-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cs-hero-card { gap: 10px; }
+    .cs-hero-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .cs-hero-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
     .cs-hero-meta {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      padding: 7px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
       font-size: 12px;
       color: var(--cs-text-soft);
+      min-width: 0;
+    }
+    .cs-hero-path {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--cs-text);
+      overflow-wrap: anywhere;
+      word-break: normal;
+    }
+    .cs-hero-copy-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .cs-hero-summary {
+      margin: 0;
+      padding-top: 8px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--cs-text-soft);
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    .cs-reach-card { gap: 12px; }
+    .cs-reach-section {
+      display: grid;
+      gap: 7px;
+      padding-top: 10px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+    }
+    .cs-reach-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .cs-reach-sec-lbl {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cs-text-soft);
+    }
+    .cs-wl-list {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+    .cs-wl-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 9px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      text-decoration: none;
+      font-size: 12px;
+      min-width: 0;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .cs-wl-chip:hover {
+      background: var(--cs-hover-tint);
+      border-color: var(--cs-edge);
+    }
+    .cs-wl-chip-icon {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      object-fit: contain;
+    }
+    .cs-wl-chip-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cs-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cs-wl-chip-type {
+      flex: 0 0 auto;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      white-space: nowrap;
+    }
+    .cs-wl-toggle-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .cs-guard-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+    .cs-guard-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-badge);
+      background: var(--cs-shade);
+      color: var(--cs-text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cs-guard-empty {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--cs-text-soft);
+      padding: 2px 0;
     }
     .cs-sla-wrap { display: grid; gap: 5px; margin-top: 2px; }
     .cs-sla-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--cs-text-soft); }

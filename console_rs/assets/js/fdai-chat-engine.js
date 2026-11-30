@@ -1375,15 +1375,30 @@
     srcOpen: "Open original",
     followTitle: "Continue with",
     vfVerified: "Verified",
+    vfPassed: "Verified",
+    vfRetriedPassed: "Reviewed & verified",
+    vfSafeSummary: "Showing confirmed data only",
+    vfL0Offline: "Built-in docs · live offline",
+    vfSoftNoteBadge: "Verified · note added",
+    vfEpObserved: "Observed data",
+    vfEpAbsence: "Verified absent",
+    vfEpInference: "Data-based inference",
+    vfEpForecast: "Trend forecast",
+    vfEpUnmeasured: "Uncollected scope",
+    vfReasonPassed: "Confirmed against current operational data",
+    vfReasonSoft: "Confirmed with an automatic inference or forecast note",
+    vfReasonRetried: "Confirmed after one automatic review",
+    vfReasonFallback: "Some details could not be confirmed; showing confirmed data only",
+    vfTechDetails: "Technical details",
     vfDenied: "Change blocked · read-only",
     vfMeasured: "Evidence measured",
     vfClaims: "{n} claims",
     vfSources: "{n} sources",
     vfChecks: "checks {d}/{t}",
     vfChecksLabel: "Checks",
-    vfStatus: "Verification status",
+    vfStatus: "Answer check",
     vfAuthority: "Authority",
-    vfReason: "Reason code",
+    vfReason: "Details",
     vfRefs: "Evidence references",
     vfFailed: "Failed claims",
     vfNoRecord: "No verification record was delivered with this answer.",
@@ -1415,16 +1430,31 @@
     srcCount: "{n}건",
     srcOpen: "원본 보기",
     followTitle: "이어서 묻기",
-    vfVerified: "검증됨",
+    vfVerified: "근거 확인됨",
+    vfPassed: "근거 확인됨",
+    vfRetriedPassed: "자동 보완 완료",
+    vfSafeSummary: "확인된 데이터만 표시",
+    vfL0Offline: "내장 문서 기준 · 실시간 미연결",
+    vfSoftNoteBadge: "근거 확인됨 · 안내 보완",
+    vfEpObserved: "운영 데이터",
+    vfEpAbsence: "미구성 확인",
+    vfEpInference: "운영 데이터 추론",
+    vfEpForecast: "추세 전망",
+    vfEpUnmeasured: "미수집 경계",
+    vfReasonPassed: "현재 운영 데이터와 대조해 확인했습니다",
+    vfReasonSoft: "추론·전망 안내 문구를 자동 보완해 확인했습니다",
+    vfReasonRetried: "1회 자동 보완 후 운영 데이터와 일치함을 확인했습니다",
+    vfReasonFallback: "일부 내용을 바로 확인할 수 없어 확인된 데이터만 표시했습니다",
+    vfTechDetails: "기술 상세",
     vfDenied: "변경 차단 · 조회 전용",
     vfMeasured: "실측 확인",
     vfClaims: "주장 {n}",
     vfSources: "출처 {n}",
     vfChecks: "검사 {d}/{t}",
     vfChecksLabel: "검사",
-    vfStatus: "검증 상태",
+    vfStatus: "답변 확인 상태",
     vfAuthority: "검증 주체",
-    vfReason: "사유 코드",
+    vfReason: "확인 사유",
     vfRefs: "참고 자료",
     vfFailed: "실패한 주장",
     vfNoRecord: "이 응답에는 검증 기록이 전달되지 않았습니다.",
@@ -2029,18 +2059,116 @@
       return el("div", { className: "ed-src-detail-inner" }, children);
     };
 
+    const humanizeVerifyStatus = (rawStatus) => {
+      if (rawStatus === "v_claim_passed" || rawStatus === "verified") return tx("vfPassed");
+      if (rawStatus === "v_claim_retried_passed") return tx("vfRetriedPassed");
+      if (rawStatus === "fail_closed_verified_evidence") return tx("vfSafeSummary");
+      if (rawStatus === "denied_read_only") return tx("vfDenied");
+      if (rawStatus === "not-measured" || rawStatus === "not_measured") return tx("notMeasured");
+      if (rawStatus === "l0_meta_grounded_ops_unavailable") return tx("vfL0Offline");
+      return rawStatus ? tx("vfMeasured") : tx("notRecorded");
+    };
+
+    const humanizeVerifyAuthority = (rawAuth) => {
+      const a = String(rawAuth || "").trim().toLowerCase();
+      const isEn = uiLocale() === "en";
+      if (!a) return tx("notRecorded");
+      if (a === "azure-openai-keyless" || a === "azure-openai") {
+        return isEn ? "Azure OpenAI (keyless auth)" : "Azure OpenAI (키리스 인증)";
+      }
+      if (a === "fdai-t0-self-knowledge" || a === "fdai-l0-meta-self-knowledge") {
+        return isEn ? "FDAI built-in knowledge (T0)" : "FDAI 내장 지식 (T0)";
+      }
+      if (a === "rust-axum-runtime" || a === "server-clock") {
+        return isEn ? "FDAI operations runtime" : "FDAI 운영 런타임";
+      }
+      if (a === "postgres-direct") {
+        return isEn ? "Local operational ledger" : "로컬 운영 원장";
+      }
+      return isEn ? "FDAI verification service" : "FDAI 검증 서비스";
+    };
+
+    const humanizeVerifyReason = (rawStatus, rawReason, violations) => {
+      if (rawReason === "soft_disclosure_annotated") return tx("vfReasonSoft");
+      if (
+        rawStatus === "v_claim_retried_passed"
+        || rawReason === "v_claim_repaired_on_retry"
+        || rawReason === "v_claim_repaired_with_soft_annotation"
+        || rawReason === "console_secondary_v_claim_repaired"
+      ) {
+        return tx("vfReasonRetried");
+      }
+      if (rawStatus === "fail_closed_verified_evidence") {
+        if (Array.isArray(violations) && violations.length) {
+          const isEn = uiLocale() === "en";
+          const first = String(violations[0] || "");
+          const extra = violations.length > 1
+            ? (isEn ? ` (+${violations.length - 1} more)` : ` 외 ${violations.length - 1}건`)
+            : "";
+          if (first.startsWith("hallucinated_identifier:")) {
+            const id = first.slice("hallucinated_identifier:".length).trim();
+            return isEn
+              ? `Excluded an unconfirmed reference (${id})${extra} and showed confirmed data only`
+              : `현재 환경에서 확인되지 않은 항목(${id})${extra}이 있어 확인된 데이터만 표시했습니다`;
+          }
+          if (first.startsWith("numeric_") && first.includes("_mismatch")) {
+            return isEn
+              ? `Aligned counts to the latest observed summary${extra}`
+              : `최신 운영 집계 수치와 다른 표기${extra}가 있어 확인된 수치만 표시했습니다`;
+          }
+          if (first.startsWith("unmeasured_zero_fabrication")) {
+            return isEn
+              ? `Avoided showing uncollected cost or metrics as zero${extra}`
+              : `아직 수집되지 않은 비용·지표가 0으로 표시되지 않도록 보호했습니다${extra}`;
+          }
+          if (first.startsWith("absence_contradiction")) {
+            return isEn
+              ? `Corrected a contradiction about an absent resource${extra} and showed confirmed data only`
+              : `현재 환경에 없는 항목을 존재하는 것으로 표현한 부분${extra}이 있어 확인된 데이터만 표시했습니다`;
+          }
+          if (first.includes("refusal_not_allowed")) {
+            return isEn
+              ? `Replaced an ungrounded refusal${extra} with confirmed operational data`
+              : `확인된 데이터를 인용하지 않은 응답 보류${extra}를 확인된 데이터 요약으로 대체했습니다`;
+          }
+          if (first === "empty_answer") {
+            return isEn
+              ? `Replaced an empty draft${extra} with confirmed operational data`
+              : `비어 있는 응답 초안${extra}을 확인된 데이터 요약으로 대체했습니다`;
+          }
+        }
+        return tx("vfReasonFallback");
+      }
+      if (rawStatus === "l0_meta_grounded_ops_unavailable") {
+        return uiLocale() === "en"
+          ? "Answered from built-in documentation while live operational data is offline"
+          : "실시간 운영 데이터가 연결되지 않아 내장 문서 기준으로 안내했습니다";
+      }
+      if (
+        rawStatus === "v_claim_passed"
+        || rawStatus === "verified"
+        || rawReason === "deterministic_v_claim_verified"
+        || rawReason === "azure_openai_grounded"
+      ) {
+        return tx("vfReasonPassed");
+      }
+      return rawReason ? tx("vfReasonPassed") : tx("notRecorded");
+    };
+
     const renderBadge = () => {
       const badge = evidenceWrap.querySelector("[data-verify-badge]");
       if (!badge) return;
       const v = verification && typeof verification === "object" ? verification : null;
       const status = v ? publicText(v.status) : "";
       const epistemic = v ? publicText(v.epistemic_mode) : "";
+      const reasonCode = v ? publicText(v.reason_code) : "";
+      const violations = v && Array.isArray(v.violations_caught) ? v.violations_caught : [];
       const epistemicLabels = {
-        observed_fact: "실측 관측",
-        verified_absence: "실측 부재 확인",
-        ontology_inference: "온톨로지 기반 추론",
-        ontology_forecast: "온톨로지 · 추세 예측",
-        unmeasured_boundary: "미측정 경계",
+        observed_fact: tx("vfEpObserved"),
+        verified_absence: tx("vfEpAbsence"),
+        ontology_inference: tx("vfEpInference"),
+        ontology_forecast: tx("vfEpForecast"),
+        unmeasured_boundary: tx("vfEpUnmeasured"),
       };
       let tone = "neutral";
       let glyphState = "unknown";
@@ -2048,19 +2176,24 @@
       if (status === "v_claim_passed") {
         tone = "verified";
         glyphState = "done";
+        const basePassed = reasonCode === "soft_disclosure_annotated" ? tx("vfSoftNoteBadge") : tx("vfPassed");
         label = epistemic && epistemicLabels[epistemic]
-          ? `V-CLAIM 통과 · ${epistemicLabels[epistemic]}`
-          : "V-CLAIM 검증 통과";
+          ? `${basePassed} · ${epistemicLabels[epistemic]}`
+          : basePassed;
       } else if (status === "v_claim_retried_passed") {
         tone = "verified";
         glyphState = "done";
         label = epistemic && epistemicLabels[epistemic]
-          ? `V-CLAIM 보정 통과 · ${epistemicLabels[epistemic]}`
-          : "V-CLAIM 자동 보정 통과";
+          ? `${tx("vfRetriedPassed")} · ${epistemicLabels[epistemic]}`
+          : tx("vfRetriedPassed");
       } else if (status === "fail_closed_verified_evidence") {
         tone = "guard";
         glyphState = "done";
-        label = "V-CLAIM 보류 · 실측 표만 표시";
+        label = tx("vfSafeSummary");
+      } else if (status === "l0_meta_grounded_ops_unavailable") {
+        tone = "neutral";
+        glyphState = "done";
+        label = tx("vfL0Offline");
       } else if (status === "verified") {
         tone = "verified";
         glyphState = "done";
@@ -2071,7 +2204,7 @@
       } else if (status === "not-measured" || status === "not_measured") {
         label = tx("notMeasured");
       } else if (status) {
-        label = status;
+        label = humanizeVerifyStatus(status);
       } else if (measurement === "measured") {
         tone = "measured";
         label = tx("vfMeasured");
@@ -2094,10 +2227,10 @@
       const facts = [[tx("evState"), measurement === "measured" ? tx("evMeasured") : tx("notMeasured")]];
       const nodes = [];
       if (v) {
-        facts.unshift([tx("vfStatus"), status || tx("notRecorded")]);
-        facts.push([tx("vfAuthority"), publicText(v.authority) || tx("notRecorded")]);
+        facts.unshift([tx("vfStatus"), humanizeVerifyStatus(status)]);
+        facts.push([tx("vfAuthority"), humanizeVerifyAuthority(v.authority)]);
         if (done !== null && total !== null) facts.push([tx("vfChecksLabel"), `${done}/${total}`]);
-        facts.push([tx("vfReason"), publicText(v.reason_code) || tx("notRecorded")]);
+        facts.push([tx("vfReason"), humanizeVerifyReason(status, reasonCode, violations)]);
         if (Array.isArray(v.failed_claim_ids) && v.failed_claim_ids.length) {
           facts.push([tx("vfFailed"), String(v.failed_claim_ids.length)]);
         }
@@ -2110,9 +2243,25 @@
         )
       );
       const refs = v && Array.isArray(v.evidence_refs) ? v.evidence_refs.map(publicText).filter(Boolean) : [];
-      if (refs.length) {
-        nodes.push(el("div", { className: "ed-eyebrow" }, tx("vfRefs")));
-        nodes.push(el("ul", { className: "ed-verify-refs" }, refs.map((r) => el("li", null, el("code", null, r)))));
+      if (v || refs.length) {
+        const techChildren = [];
+        if (status) techChildren.push(el("li", null, el("code", null, `status=${status}`)));
+        if (reasonCode) techChildren.push(el("li", null, el("code", null, `reason=${reasonCode}`)));
+        if (v && publicText(v.authority)) {
+          techChildren.push(el("li", null, el("code", null, `authority=${publicText(v.authority)}`)));
+        }
+        if (violations.length) {
+          techChildren.push(el("li", null, el("code", null, `checks=${violations.join(", ")}`)));
+        }
+        refs.forEach((r) => techChildren.push(el("li", null, el("code", null, r))));
+        if (techChildren.length) {
+          nodes.push(
+            el("details", { className: "ed-verify-tech" }, [
+              el("summary", { className: "ed-eyebrow" }, tx("vfTechDetails")),
+              el("ul", { className: "ed-verify-refs" }, techChildren),
+            ])
+          );
+        }
       }
       if (!v) {
         nodes.push(el("p", { className: "ed-src-empty" }, measurement === "measured" ? tx("vfMeasuredSummary") : tx("vfNoRecord")));
@@ -2996,8 +3145,14 @@
       payload.followups.forEach((q) => {
         const txt = String(q || "").trim();
         if (!txt) return;
+        const followTextEl = el("span", { className: "ed-follow-text" });
+        if (typeof window.fdaiRenderInlineCodeText === "function") {
+          window.fdaiRenderInlineCodeText(followTextEl, txt);
+        } else {
+          followTextEl.textContent = txt.replace(/`([^`\n]+)`/g, "$1");
+        }
         const chip = el("button", { type: "button", className: "ed-follow-chip", "data-quick-ask": txt }, [
-          el("span", { className: "ed-follow-text" }, txt),
+          followTextEl,
           el("span", { className: "ed-follow-arrow", "aria-hidden": "true" }, "↗"),
         ]);
         chip.style.setProperty("--i", String(shown));
@@ -4386,16 +4541,23 @@
         [t("멱등성 키", "Idempotency Key"), sg.idempotency_key],
         [t("2단계 감사", "Two-Phase Audit"), sg.two_phase_audit],
       ];
-      const sgRows = sgItems.map(([k, v]) =>
-        el("div", { className: "ed-const-row" }, [
+      const sgRows = sgItems.map(([k, v]) => {
+        const valEl = el("span", { className: "ed-const-row-val" });
+        const rawVal = String(v || "");
+        if (typeof window.fdaiRenderInlineCodeText === "function") {
+          window.fdaiRenderInlineCodeText(valEl, rawVal);
+        } else {
+          valEl.textContent = rawVal.replace(/`([^`\n]+)`/g, "$1");
+        }
+        return el("div", { className: "ed-const-row" }, [
           el("span", { className: "ed-const-row-key" }, k),
-          el("span", { className: "ed-const-row-val" }, String(v || "")),
-        ])
-      );
+          valEl,
+        ]);
+      });
       const pipe = Array.isArray(proposal.closed_loop_pipeline) ? proposal.closed_loop_pipeline.join(" → ") : "";
       const deniedTag = proposal.constitutional_denied
         ? t("A4 헌법적 거부(자동 차단)", "A4 Constitutional Deny")
-        : `${proposal.risk_class || "A2"} · HIL`;
+        : t(`${proposal.risk_class || "A2"} · 담당자 승인`, `${proposal.risk_class || "A2"} · Approval Required`);
       sections.push(
         el("div", { className: "ed-const-section" }, [
           el("div", { className: "ed-const-sec-title" }, `${t("4. 7대 안전장치 폐루프 ActionProposal", "4. 7-Safeguard Closed-Loop ActionProposal")} (${deniedTag} · execution_authority=false)`),
@@ -5497,6 +5659,7 @@
       busy_mode: p.busyMode || "queue",
       attachments: Array.isArray(p.attachments) ? p.attachments : [],
       include_visuals: p.includeVisuals !== undefined ? !!p.includeVisuals : readVisualsEnabled(),
+      ...(p.focusContext && typeof p.focusContext === "object" ? { focus_context: p.focusContext } : {}),
     };
 
     let lastMeta = {};

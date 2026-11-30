@@ -426,23 +426,25 @@
     async function refreshOnAuditDelta() {
       const live = window.fdaiV4Live;
       if (!live || !isLiveModeNow() || document.hidden) return;
+      // Suppress background DOM refreshes while Chat, Inspector/Drawer, or an Input is active
+      if (isInteractiveOverlayOrInputBusy()) return;
       const now = Date.now();
-      if (pulseRefreshInFlight || now - lastPulseRefreshAt < 2000) return;
+      if (pulseRefreshInFlight || now - lastPulseRefreshAt < 8000) return;
       const curPid = activePanelId();
+      // Catalog panels (pantheon/handover/skills/capabilities) must NOT refetch on every 10s delta_audit
+      if (CATALOG_PANEL_IDS.has(curPid)) return;
+      if (curPid === "agent-activity" && actState.view === "deliberations") return;
       const tasks = [];
-      if (curPid === "agents" || curPid === "pantheon") {
-        tasks.push(probePanelEndpoint("agents", { force: true }));
+      if (curPid === "agents") {
+        tasks.push(probePanelEndpoint("agents", { force: true, fromPulse: true }));
       } else if (curPid === "agent-activity" && !actState.logPaused) {
-        tasks.push(probeActivityWithFilters({ shimmerDelta: true }));
+        tasks.push(probeActivityWithFilters({ shimmerDelta: false, fromPulse: true }));
       }
       if (tasks.length === 0) return;
       pulseRefreshInFlight = true;
       lastPulseRefreshAt = now;
       try {
         await Promise.all(tasks);
-        if (isLiveModeNow() && !document.hidden && curPid === "pantheon") {
-          await fetchPantheonAgentLive(orgState.selected);
-        }
       } finally {
         pulseRefreshInFlight = false;
       }
@@ -953,15 +955,14 @@
       renderLiveSyncClockMeta();
 
       syncConstellationSvgModeAndDots();
-      if (isNewDelta) {
+      const overlayBusy = isInteractiveOverlayOrInputBusy();
+      if (isNewDelta && !overlayBusy) {
         Shimmer.bg(document.getElementById("agLiveBoundaryBadge"), 900);
-        shimmerActivitySurface(true);
       }
-
-      if (isNewDelta && canonAgent && ev) {
+      if (isNewDelta && !overlayBusy && canonAgent && ev && activePanelId() === "agents") {
         pulseAgentSurface(canonAgent, ev);
       }
-      if (isNewDelta) {
+      if (isNewDelta && !overlayBusy) {
         refreshOnAuditDelta();
       }
     }
@@ -1136,12 +1137,13 @@
               renderLiveSyncClockMeta();
             }
             syncConstellationSvgModeAndDots();
-            Shimmer.bg(document.getElementById("agLiveBoundaryBadge"), 900);
-            shimmerActivitySurface(isNewDelta);
-            if (isNewDelta) {
-              refreshOnAuditDelta();
-            } else if (!actState.logPaused && activePanelId() === "agent-activity" && TRAJECTORIES.length === 0 && Array.isArray(active.recent) && active.recent.length > 0) {
-              probeActivityWithFilters({ shimmerDelta: true });
+            if (!isInteractiveOverlayOrInputBusy()) {
+              if (isNewDelta) {
+                Shimmer.bg(document.getElementById("agLiveBoundaryBadge"), 900);
+                refreshOnAuditDelta();
+              } else if (!actState.logPaused && activePanelId() === "agent-activity" && actState.view !== "deliberations" && TRAJECTORIES.length === 0 && Array.isArray(active.recent) && active.recent.length > 0) {
+                probeActivityWithFilters({ shimmerDelta: false, fromPulse: true });
+              }
             }
           }
         } catch (_e) {}
@@ -1313,13 +1315,19 @@
       applyDeepLinkFromUrl({ focus: true });
     }
 
-    function applyLiveAgentsSummary(payload) {
+    function applyLiveAgentsSummary(payload, opts) {
       if (!isLiveModeNow()) return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && (payload.data || payload.live_activity);
       if (!data || typeof data !== "object") {
         applyNotMeasuredPanel("agents", "empty_summary");
         return;
       }
+      const nextSig = `${data.audit_total || 0}|${data.latest_audit_at || ""}|${JSON.stringify(data.status_counts || {})}|${Array.isArray(data.agents) ? data.agents.map((a) => `${a.name}:${a.status}:${a.event_count_7d || 0}:${a.last_seen_at || ""}`).join(",") : ""}`;
+      if (fromPulse && panelLastDataSig.get("agents") === nextSig) {
+        return;
+      }
+      panelLastDataSig.set("agents", nextSig);
       panelMeasurementState.agents = "measured";
       panelMeasurementState.pantheon = "measured";
       liveSummaryCache = data;
@@ -1438,9 +1446,11 @@
           pushLiveBriefing(x.name, x.incidentLabel || x.work);
         });
       }
-      Shimmer.bg(document.getElementById("agLivePulseBanner"), 950);
-      tryResolvePendingDeepLink("agents");
-      tryResolvePendingDeepLink("pantheon");
+      if (!fromPulse) {
+        Shimmer.bg(document.getElementById("agLivePulseBanner"), 950);
+        tryResolvePendingDeepLink("agents", opts);
+        tryResolvePendingDeepLink("pantheon", opts);
+      }
     }
 
     let pantheonReqSeq = 0;
@@ -1491,13 +1501,17 @@
       }
     }
 
-    function applyLiveHandover(payload) {
+    function applyLiveHandover(payload, opts) {
       if (!isLiveModeNow()) return;
+      const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;
       if (!data || typeof data !== "object" || !data.map || !Array.isArray(data.map.agents)) {
         applyNotMeasuredPanel("handover", "stewardship_projection_missing");
         return;
       }
+      const nextSig = `${data.updated_at || ""}|${data.map.agents.length}|${(data.coverage && Array.isArray(data.coverage.findings)) ? data.coverage.findings.length : 0}`;
+      if (fromPulse && panelLastDataSig.get("handover") === nextSig) return;
+      panelLastDataSig.set("handover", nextSig);
       const findings = Array.isArray(data.coverage && data.coverage.findings) ? data.coverage.findings : [];
       const findingByAgent = new Map();
       findings.forEach((f) => {
@@ -1587,8 +1601,10 @@
       renderHandoverChecklist();
       renderOrgInspector(orgState.selected);
       hydrateAgentNodeTooltips();
-      Shimmer.bg(document.getElementById("hoFilterSummary"), 950);
-      tryResolvePendingDeepLink("handover");
+      if (!fromPulse) {
+        Shimmer.bg(document.getElementById("hoFilterSummary"), 950);
+        tryResolvePendingDeepLink("handover", opts);
+      }
     }
 
     function buildLiveHeatmap(data) {

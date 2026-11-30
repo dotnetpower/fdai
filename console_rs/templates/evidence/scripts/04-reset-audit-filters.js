@@ -150,11 +150,15 @@
       });
     }
     function closeAuditDrawerAndClearUrl() {
+      var dismissedItem = getUrlSelectedItem() || (auditState.selectedSeq ? ("audit:" + auditState.selectedSeq) : "");
+      if (dismissedItem) {
+        markEvidenceDeepLinkDismissed("audit", dismissedItem);
+      }
       pinnedDeepLinkAuditRecord = null;
       setAuditDrawerOpen(false);
       clearUrlSelectedItem();
       renderAuditList();
-      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading) {
+      if (isEvidenceLiveMode() && stalePanels.audit && !auditLiveMeta.loading && !isEvidenceChatOpen()) {
         stalePanels.audit = false;
         fetchLiveAudit({ append: false, fromPulse: true });
       }

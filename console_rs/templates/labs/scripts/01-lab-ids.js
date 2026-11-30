@@ -966,6 +966,29 @@
       return s !== "all" ? s : "";
     }
 
+    function isLabChatOpen() {
+      if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
+      const sb = document.getElementById("fdaiChatSidebar");
+      if (sb && !sb.hidden) return true;
+      return Boolean(labUrlParam("chat"));
+    }
+
+    function isLabInteractiveSurfaceBusy() {
+      if (isLabChatOpen()) return true;
+      if (document.querySelector('[data-float-inspector="panel"].is-float-open')) return true;
+      const bd = document.getElementById("fdaiDrawerBackdrop");
+      if (bd && !bd.hidden) return true;
+      if (document.querySelector('[role="dialog"]:not([hidden])')) {
+        const dlg = document.querySelector('[role="dialog"]:not([hidden])');
+        if (dlg && !dlg.closest("[hidden]")) return true;
+      }
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) {
+        return true;
+      }
+      return false;
+    }
+
     function labUrlParam(key) {
       return String(window.FdaiUrlState && typeof window.FdaiUrlState.getParam === "function"
         ? window.FdaiUrlState.getParam(key, "")
@@ -1262,6 +1285,9 @@
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (bd) bd.hidden = true;
       if (labDrawerItemId) {
+        if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
+          window.fdaiMarkDeepLinkInspectorDismissed(getActivePanelId(), labDrawerItemId);
+        }
         labDrawerItemId = null;
         Sel.clear({ clearCompat: false });
       }

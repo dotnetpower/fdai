@@ -249,6 +249,11 @@
           <ol class="delib-turn-list" id="delibTurnList"></ol>
         </div>
 
+        <form class="delib-intervene-bar" id="delibInterveneForm" aria-label="운영자 실시간 토론 참여 및 @멘션 질문">
+          <input type="text" class="cs-input delib-intervene-input" id="delibInterveneInput" maxlength="320" placeholder="토론에 직접 참여하거나 @Njord · @Muninn · @Vidar 등으로 특정 에이전트에게 리서치 질문하세요..." aria-label="운영자 토론 참여 메시지">
+          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="delibInterveneBtn">토론 참여 · 전송</button>
+        </form>
+
         <footer class="delib-room-foot">
           <span class="cs-badge tone-neutral" id="delibReadOnlyChip"><span class="cs-dot"></span>읽기 전용 · 자동 실행 0건</span>
           <div class="delib-foot-actions">
@@ -277,6 +282,10 @@
               <button type="button" class="cs-btn cs-btn-sm" id="delibBriefPromptBtn">전체 프롬프트 →</button>
             </div>
             <div class="delib-detail-stats" id="delibDetailStats"></div>
+          </div>
+          <div class="delib-brief-block" id="delibHotBlock" hidden>
+            <h4 class="delib-subhead">HOT 메타인지 · 인과 검증 영수증</h4>
+            <div class="delib-hot-grid" id="delibHotCard"></div>
           </div>
           <div class="delib-brief-block" id="delibRoiBlock" hidden>
             <h4 class="delib-subhead">토론 실효성 · 누적 성과 (ROI)</h4>

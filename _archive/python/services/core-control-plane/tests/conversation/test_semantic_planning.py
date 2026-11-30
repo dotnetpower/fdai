@@ -1867,7 +1867,7 @@ def test_resource_group_name_fragment_filters_group_objects_not_members() -> Non
 
 
 def test_name_fragment_without_a_type_compiles_a_model_free_object_only_list() -> None:
-    utterance = "이름에 bori가 들어간 리소스 찾아줘"
+    utterance = "이름에 alpha가 들어간 리소스 찾아줘"
     manifest, _definition = _typed_fixture(
         groups=(_RESOURCE_GROUP_GROUP, _AKS_GROUP),
         include_parent_id=True,
@@ -1877,9 +1877,9 @@ def test_name_fragment_without_a_type_compiles_a_model_free_object_only_list() -
         targets=(
             SemanticTarget(
                 kind="resource_name_filter",
-                value="bori",
-                source_start=utterance.index("bori"),
-                source_end=utterance.index("bori") + len("bori"),
+                value="alpha",
+                source_start=utterance.index("alpha"),
+                source_end=utterance.index("alpha") + len("alpha"),
             ),
         ),
         requested_facets=("resource_collection", "list", "name_filter"),
@@ -1900,7 +1900,7 @@ def test_name_fragment_without_a_type_compiles_a_model_free_object_only_list() -
         require_object_only=True,
     )
 
-    assert {"property": "name", "operator": "contains", "equals": "bori"} in predicates
+    assert {"property": "name", "operator": "contains", "equals": "alpha"} in predicates
     assert not any(
         predicate.get("property") == "type" and predicate.get("operator") == "equals"
         for predicate in predicates

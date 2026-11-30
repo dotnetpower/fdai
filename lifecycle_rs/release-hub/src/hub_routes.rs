@@ -7,6 +7,7 @@ use crate::hub_state::{
     ReleaseHubState, StoredRelease, CANDIDATE_DOCKER_TAGS, MAX_BODY_BYTES, MAX_STENCIL_BODY_BYTES,
     OCI_IMAGE_MANIFEST_MEDIA_TYPE,
 };
+use crate::hub_downloads::build_downloads_routes;
 use crate::hub_stencil_routes::{build_stencil_and_customer_routes, require_customer_grant};
 use fdai_http_runtime::axum::body::{to_bytes, Body};
 use fdai_http_runtime::axum::extract::{Path as AxPath, Request, State};
@@ -987,6 +988,7 @@ pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Route
         .route("/v1/catalog/metadata", get(handle_metadata).head(handle_metadata))
         .route("/v1/catalog/public-key", get(handle_public_key).head(handle_public_key))
         .route("/v1/catalog/renew", post(handle_renew))
+        .merge(build_downloads_routes())
         .merge(build_stencil_and_customer_routes())
         .route("/v1/releases/{release_id}/{action}", post(handle_release_action))
         .route("/v1/capabilities/{*tail}", post(handle_capability_action))

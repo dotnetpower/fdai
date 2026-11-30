@@ -13,6 +13,11 @@ const FORBIDDEN_INTERPRETER_TOKENS: [&str; 11] = [
 const ATTRIBUTION_TOKEN_A: [u8; 4] = [98, 111, 114, 105];
 const ATTRIBUTION_TOKEN_B: [u8; 9] = [97, 103, 101, 110, 116, 45, 115, 97, 110];
 const ATTRIBUTION_TOKEN_C: [u8; 9] = [97, 103, 101, 110, 116, 95, 115, 97, 110];
+const ATTRIBUTION_TOKEN_D: [u8; 6] = [0xeb, 0xb3, 0xb4, 0xeb, 0xa6, 0xac];
+
+fn has_exact_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.len() >= needle.len() && hay.windows(needle.len()).any(|w| w == needle)
+}
 
 fn has_ascii_ci_token(hay: &[u8], needle_lower: &[u8], word_bounded: bool) -> bool {
     if needle_lower.is_empty() || hay.len() < needle_lower.len() {
@@ -41,6 +46,7 @@ fn check_no_forbidden_attribution(path: &Path, bytes: &[u8]) -> Result<(), Strin
     if has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_A, true)
         || has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_B, false)
         || has_ascii_ci_token(bytes, &ATTRIBUTION_TOKEN_C, false)
+        || has_exact_bytes(bytes, &ATTRIBUTION_TOKEN_D)
     {
         return Err(format!("Zero-Attribution violation in {}", path.display()));
     }
@@ -320,7 +326,10 @@ fn scan_tree_for_bypasses_and_py(dir: &Path, enforce_zero_py: bool, in_xtask: bo
         if enforce_zero_py && is_legacy_py_artifact {
             return Err(format!("Zero-Python violation: legacy file remains at {}", p.display()));
         }
-        if [".rs", ".toml", ".sql", ".sh", ".json"].iter().any(|ext| ns.ends_with(ext)) {
+        if [".rs", ".toml", ".sql", ".sh", ".json", ".md", ".yaml", ".yml", ".js", ".ts", ".tsx", ".html", ".css"]
+            .iter()
+            .any(|ext| ns.ends_with(ext))
+        {
             let bytes = fs::read(&p).map_err(|e| e.to_string())?;
             check_no_forbidden_attribution(&p, &bytes)?;
         }
@@ -355,5 +364,9 @@ mod tests {
             .map_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")), std::path::PathBuf::from);
         let ws_root = mdir.join("../..");
         assert_eq!(verify_workspace_zero_python_and_core_isolation(&ws_root).err(), None);
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_A).is_err());
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_B).is_err());
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_C).is_err());
+        assert!(check_no_forbidden_attribution(Path::new("x.md"), &ATTRIBUTION_TOKEN_D).is_err());
     }
 }

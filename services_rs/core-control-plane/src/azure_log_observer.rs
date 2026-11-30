@@ -297,7 +297,7 @@ impl AzureLogObserverState {
 
         let now_iso = format_utc_rfc3339_now();
         let (logs_outcome, activity_outcome, metrics_outcome) = tokio::join!(
-            self.probe_log_analytics(),
+            self.probe_log_analytics(dsn),
             self.probe_activity_log(),
             self.probe_azure_metrics(dsn),
         );
@@ -344,14 +344,18 @@ impl AzureLogObserverState {
         s.clone()
     }
 
-    async fn probe_log_analytics(&self) -> Option<LogAnalyticsOutcome> {
-        let ws_id = self.config.workspace_id.as_deref()?;
+    async fn probe_log_analytics(&self, dsn: &str) -> Option<LogAnalyticsOutcome> {
+        let workspaces = discover_approved_log_workspaces(dsn, self.config.workspace_id.as_deref()).await;
+        if workspaces.is_empty() {
+            return None;
+        }
+        let primary_ws = workspaces[0].clone();
         let started = Instant::now();
         let token = match Self::acquire_cached_token(&self.log_token_cache, LOG_ANALYTICS_SCOPE, false).await {
             Ok(t) => t,
             Err(err) => {
                 return Some(LogAnalyticsOutcome {
-                    workspace_id: ws_id.to_string(),
+                    workspace_id: primary_ws,
                     status: String::from("degraded"),
                     coverage: String::from("unreachable"),
                     freshness: String::from("unavailable"),
@@ -364,45 +368,91 @@ impl AzureLogObserverState {
             }
         };
 
-        let url = format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/{ws_id}/query");
-        let kql = "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, AppTraces, Syslog, Heartbeat \
+        let kql = "union isfuzzy=true AzureDiagnostics, AzureActivity, ContainerLogV2, KubeEvents, AppExceptions, AppRequests, AppDependencies, AppTraces, Syslog, Heartbeat \
                    | where TimeGenerated > ago(30m) \
-                   | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical')) by Type \
-                   | top 12 by total desc";
+                   | summarize total=count(), errors=countif(tostring(column_ifexists('Level', '')) in~ ('Error','Critical','Fatal') or tostring(column_ifexists('ActivityStatusValue', '')) =~ 'Failed' or tostring(column_ifexists('LogLevel', '')) in~ ('Error','Critical') or tostring(column_ifexists('Success', '')) =~ 'false' or toint(column_ifexists('SeverityLevel', 0)) >= 3 or Type =~ 'AppExceptions') by Type \
+                   | top 16 by total desc";
         let body = json!({
             "query": kql,
             "timespan": "PT30M"
         })
         .to_string();
 
-        let mut resp = http_json_request(Method::POST, &url, &token, Some(body.clone())).await;
-        if let Err(ref err) = resp {
-            if is_auth_token_error(err) {
-                if let Ok(refreshed) =
-                    Self::acquire_cached_token(&self.log_token_cache, LOG_ANALYTICS_SCOPE, true).await
-                {
-                    resp = http_json_request(Method::POST, &url, &refreshed, Some(body)).await;
+        let mut total_rows = 0u64;
+        let mut error_rows = 0u64;
+        let mut merged_tables: std::collections::BTreeMap<String, (u64, u64)> =
+            std::collections::BTreeMap::new();
+        let mut any_succeeded = false;
+        let mut any_partial = false;
+        let mut first_err: Option<String> = None;
+
+        for ws_id in &workspaces {
+            let url = format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/{ws_id}/query");
+            let mut resp = http_json_request(Method::POST, &url, &token, Some(body.clone())).await;
+            if let Err(ref err) = resp {
+                if is_auth_token_error(err) {
+                    if let Ok(refreshed) =
+                        Self::acquire_cached_token(&self.log_token_cache, LOG_ANALYTICS_SCOPE, true).await
+                    {
+                        resp = http_json_request(Method::POST, &url, &refreshed, Some(body.clone())).await;
+                    }
+                }
+            }
+            match resp {
+                Ok(val) => {
+                    any_succeeded = true;
+                    let health = fdai_domain_core::telemetry_governance::parse_log_analytics_response_health(&val);
+                    if health.has_partial_error || health.truncated {
+                        any_partial = true;
+                        if first_err.is_none() {
+                            first_err = health.error_message.or(health.error_code);
+                        }
+                    }
+                    let (rows, errs, tbls) = parse_log_analytics_summary(&val);
+                    total_rows = total_rows.saturating_add(rows);
+                    error_rows = error_rows.saturating_add(errs);
+                    for (tname, trows, terrs) in tbls {
+                        let entry = merged_tables.entry(tname).or_insert((0, 0));
+                        entry.0 = entry.0.saturating_add(trows);
+                        entry.1 = entry.1.saturating_add(terrs);
+                    }
+                }
+                Err(err) => {
+                    any_partial = true;
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
                 }
             }
         }
+
         let duration_ms = started.elapsed().as_millis() as u64;
-        match resp {
-            Ok(val) => {
-                let (total_rows, error_rows, tables) = parse_log_analytics_summary(&val);
-                Some(LogAnalyticsOutcome {
-                    workspace_id: ws_id.to_string(),
-                    status: String::from("healthy"),
-                    coverage: String::from("ready"),
-                    freshness: String::from("fresh"),
-                    duration_ms,
-                    total_rows,
-                    error_rows,
-                    tables,
-                    error: None,
-                })
-            }
-            Err(err) => Some(LogAnalyticsOutcome {
-                workspace_id: ws_id.to_string(),
+        let mut tables: Vec<(String, u64, u64)> = merged_tables
+            .into_iter()
+            .map(|(k, (r, e))| (k, r, e))
+            .collect();
+        tables.sort_by(|a, b| b.1.cmp(&a.1));
+
+        if any_succeeded {
+            let (status, coverage) = if any_partial {
+                ("partial", "partial")
+            } else {
+                ("healthy", "ready")
+            };
+            Some(LogAnalyticsOutcome {
+                workspace_id: primary_ws,
+                status: String::from(status),
+                coverage: String::from(coverage),
+                freshness: String::from("fresh"),
+                duration_ms,
+                total_rows,
+                error_rows,
+                tables,
+                error: if any_partial { first_err } else { None },
+            })
+        } else {
+            Some(LogAnalyticsOutcome {
+                workspace_id: primary_ws,
                 status: String::from("degraded"),
                 coverage: String::from("unreachable"),
                 freshness: String::from("unavailable"),
@@ -410,8 +460,8 @@ impl AzureLogObserverState {
                 total_rows: 0,
                 error_rows: 0,
                 tables: Vec::new(),
-                error: Some(err),
-            }),
+                error: first_err.or_else(|| Some(String::from("log_analytics_probe_failed"))),
+            })
         }
     }
 
@@ -434,8 +484,36 @@ impl AzureLogObserverState {
         };
 
         let since_iso = format_utc_rfc3339_offset_secs(-1800);
-        let filter = format!("eventTimestamp ge '{since_iso}'");
-        let encoded_filter = filter.replace(' ', "%20").replace('\'', "%27");
+        let rg_scopes = match parse_authorized_rg_scopes_for_subscription(sub_id) {
+            Ok(scopes) => scopes,
+            Err(err) => {
+                return Some(ActivityLogOutcome {
+                    subscription_id: sub_id.to_string(),
+                    status: String::from("degraded"),
+                    coverage: String::from("restricted"),
+                    freshness: String::from("unavailable"),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    events: Vec::new(),
+                    error: Some(err),
+                });
+            }
+        };
+        let rg_scope_truncated = rg_scopes.as_ref().is_some_and(|rgs| rgs.len() > 8);
+        let filter = match rg_scopes {
+            Some(rgs) if rgs.len() == 1 => {
+                format!("eventTimestamp ge '{since_iso}' and resourceGroupName eq '{}'", rgs[0])
+            }
+            Some(rgs) => {
+                let rg_clauses: Vec<String> = rgs
+                    .iter()
+                    .take(8)
+                    .map(|rg| format!("resourceGroupName eq '{rg}'"))
+                    .collect();
+                format!("eventTimestamp ge '{since_iso}' and ({})", rg_clauses.join(" or "))
+            }
+            None => format!("eventTimestamp ge '{since_iso}'"),
+        };
+        let encoded_filter = encode_odata_query_value(&filter);
         let url = format!(
             "{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={encoded_filter}&$top=15"
         );
@@ -455,12 +533,16 @@ impl AzureLogObserverState {
                 let events = parse_activity_log_events(&val, sub_id);
                 Some(ActivityLogOutcome {
                     subscription_id: sub_id.to_string(),
-                    status: String::from("healthy"),
-                    coverage: String::from("ready"),
+                    status: String::from(if rg_scope_truncated { "partial" } else { "healthy" }),
+                    coverage: String::from(if rg_scope_truncated { "partial" } else { "ready" }),
                     freshness: String::from("fresh"),
                     duration_ms,
                     events,
-                    error: None,
+                    error: if rg_scope_truncated {
+                        Some(String::from("rg_scope_truncated_over_8_groups"))
+                    } else {
+                        None
+                    },
                 })
             }
             Err(err) => Some(ActivityLogOutcome {
@@ -881,6 +963,196 @@ async fn http_json_request(
     serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("json parse error: {e}"))
 }
 
+fn encode_odata_query_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Parse `FDAI_AZURE_RESOURCE_GROUP_SCOPES` supporting both `rg-name` and `sub-id/rg-name`.
+/// Fails closed on ANY malformed token (even when mixed with valid tokens) or unmatched subscription.
+fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Vec<String>>, String> {
+    let Ok(raw) = std::env::var("FDAI_AZURE_RESOURCE_GROUP_SCOPES") else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut rgs = Vec::new();
+    for entry in trimmed.split([',', ';']) {
+        let tok = entry.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        let rg_part = if let Some((sub_part, rg)) = tok.split_once('/') {
+            let clean_sub = sub_part.trim();
+            if clean_sub.is_empty() || rg.contains('/') {
+                return Err(String::from("invalid_rg_scope_token_fail_closed"));
+            }
+            if !clean_sub.eq_ignore_ascii_case(sub_id.trim()) {
+                continue;
+            }
+            rg.trim()
+        } else {
+            tok
+        };
+        if rg_part.is_empty()
+            || !rg_part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(String::from("invalid_rg_scope_token_fail_closed"));
+        }
+        rgs.push(rg_part.to_string());
+    }
+    if rgs.is_empty() {
+        Err(String::from(
+            "invalid_or_unmatched_rg_scope_config_fail_closed",
+        ))
+    } else {
+        Ok(Some(rgs))
+    }
+}
+
+/// Discover approved Log Analytics workspace IDs (`customerId`) inside `AuthorizedScopeEnvelope`,
+/// skipping any workspace suppressed by `evaluate_permission_suppression` with policy/etag/backend checks.
+async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -> Vec<String> {
+    use fdai_domain_core::telemetry_governance::{
+        evaluate_permission_suppression, DenialDisposition, PermissionDecisionRecord,
+        PermissionSuppressionOutcome, ScopeMembership, TelemetryBackendKind,
+    };
+
+    let gw_cfg = crate::telemetry_gateway::TelemetryGatewayConfig::from_env();
+    let envelope = &gw_cfg.envelope;
+    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
+        return Vec::new();
+    };
+    let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+        return Vec::new();
+    };
+
+    let now_secs = current_unix_secs() as i64;
+    let mut denied_scopes = std::collections::BTreeSet::new();
+    let denied_sql = format!(
+        "SELECT LOWER(scope_arm_id), permission_fingerprint, disposition, COALESCE(downgraded_mode, ''), \
+                policy_revision, role_assignment_etag, COALESCE(incident_id, ''), \
+                COALESCE(EXTRACT(EPOCH FROM expires_at)::bigint, 0) \
+         FROM telemetry_permission_decision_ledger \
+         WHERE LOWER(tenant_id) = LOWER({}) \
+           AND LOWER(target_backend) = LOWER({})",
+        pg_quote_literal(&envelope.tenant_id),
+        pg_quote_literal(TelemetryBackendKind::AzureLogAnalytics.as_str()),
+    );
+    match client.simple_query(&denied_sql).await {
+        Ok(res) => {
+            for row in &res.rows {
+                let g = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("");
+                let scope = g(0).trim().to_ascii_lowercase();
+                let Some(disp) = DenialDisposition::parse_disposition(g(2)) else {
+                    continue;
+                };
+                let downgraded = g(3).trim();
+                let inc = g(6).trim();
+                let exp_raw: i64 = g(7).parse().unwrap_or(0);
+                let rec = PermissionDecisionRecord {
+                    permission_fingerprint: g(1).to_string(),
+                    disposition: disp,
+                    downgraded_mode: if downgraded.is_empty() {
+                        None
+                    } else {
+                        Some(downgraded.to_string())
+                    },
+                    policy_revision: g(4).to_string(),
+                    role_assignment_etag: g(5).to_string(),
+                    incident_id: if inc.is_empty() {
+                        None
+                    } else {
+                        Some(inc.to_string())
+                    },
+                    expires_at_epoch_secs: if exp_raw > 0 { Some(exp_raw) } else { None },
+                };
+                let outcome = evaluate_permission_suppression(
+                    &rec,
+                    now_secs,
+                    &gw_cfg.policy_revision,
+                    &gw_cfg.role_assignment_etag,
+                    None,
+                );
+                if matches!(
+                    outcome,
+                    PermissionSuppressionOutcome::SuppressPermanent
+                        | PermissionSuppressionOutcome::SuppressUntilTtl
+                        | PermissionSuppressionOutcome::DowngradeTo(_)
+                ) && !scope.is_empty()
+                {
+                    denied_scopes.insert(scope);
+                }
+            }
+        }
+        Err(err) => {
+            if !err.to_string().contains("42P01") && !err.to_string().contains("does not exist") {
+                let _ = client.terminate().await;
+                return Vec::new();
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(ws) = default_ws.filter(|s| is_valid_azure_guid_or_slug(s)) {
+        if !denied_scopes.contains(&ws.to_ascii_lowercase())
+            && seen.insert(ws.to_ascii_lowercase())
+        {
+            out.push(ws.to_string());
+        }
+    }
+
+    let ws_sql = "SELECT COALESCE(properties->'properties'->'properties'->>'customerId', ''), \
+                         LOWER(COALESCE(\
+                            NULLIF(properties->'properties'->>'providerRef', ''), \
+                            CASE WHEN NULLIF(properties->'properties'->>'subscriptionId', '') IS NOT NULL \
+                                  AND NULLIF(properties->'properties'->>'resourceGroup', '') IS NOT NULL \
+                                  AND NULLIF(properties->>'name', '') IS NOT NULL \
+                                 THEN '/subscriptions/' || (properties->'properties'->>'subscriptionId') \
+                                   || '/resourceGroups/' || (properties->'properties'->>'resourceGroup') \
+                                   || '/providers/Microsoft.OperationalInsights/workspaces/' || (properties->>'name') \
+                                 ELSE '' END\
+                         )), \
+                         LOWER(COALESCE(properties->'properties'->'properties'->>'publicNetworkAccessForQuery', 'enabled')) \
+                  FROM ontology_resource \
+                  WHERE object_type = 'Resource' \
+                    AND LOWER(COALESCE(properties->'properties'->>'providerType', '')) = 'microsoft.operationalinsights/workspaces' \
+                  ORDER BY updated_at DESC LIMIT 8";
+    if let Ok(res) = client.simple_query(ws_sql).await {
+        for row in &res.rows {
+            let cid = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let pref = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
+            let pub_q = row.get(2).and_then(|v| v.as_deref()).unwrap_or("enabled").trim();
+            if !is_valid_azure_guid_or_slug(cid) || pub_q == "disabled" {
+                continue;
+            }
+            if pref.is_empty() || envelope.check_arm_scope(pref) != ScopeMembership::InsideEnvelope {
+                continue;
+            }
+            if denied_scopes.contains(&cid.to_ascii_lowercase()) || denied_scopes.contains(pref) {
+                continue;
+            }
+            if seen.insert(cid.to_ascii_lowercase()) && out.len() < 8 {
+                out.push(cid.to_string());
+            }
+        }
+    }
+    let _ = client.terminate().await;
+    out
+}
+
 fn parse_log_analytics_summary(val: &Value) -> (u64, u64, Vec<(String, u64, u64)>) {
     let mut total_rows = 0u64;
     let mut error_rows = 0u64;
@@ -1036,12 +1308,18 @@ async fn load_metric_targets_from_pg(dsn: &str) -> Vec<MetricTarget> {
             if neutral_id.is_empty() || name.is_empty() || sub.is_empty() || rg.is_empty() || ptype.is_empty() {
                 continue;
             }
+            let arm_id = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
+            let envelope = crate::telemetry_gateway::TelemetryGatewayConfig::from_env().envelope;
+            if envelope.check_arm_scope(&arm_id)
+                != fdai_domain_core::telemetry_governance::ScopeMembership::InsideEnvelope
+            {
+                continue;
+            }
             let cnt = per_type_count.entry(rtype.to_string()).or_insert(0);
             if *cnt >= 2 {
                 continue;
             }
             *cnt += 1;
-            let arm_id = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
             out.push(MetricTarget {
                 neutral_id: neutral_id.to_string(),
                 arm_id,
@@ -1290,11 +1568,12 @@ async fn persist_activity_outcome(
     if outcome.error.is_none() {
         for ev in outcome.events.iter().take(10) {
             let idem_key = format!("azure-activity-log:{}", ev.event_id);
+            let safe_caller = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.caller).sanitized;
             let props_str = json!({
                 "operation": ev.operation,
                 "status": ev.operation_status,
                 "level": ev.level,
-                "caller": ev.caller,
+                "caller": safe_caller,
                 "event_timestamp": ev.timestamp,
             })
             .to_string();

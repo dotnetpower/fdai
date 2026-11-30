@@ -3101,7 +3101,7 @@
     }
     .delib-detail-head-copy .card-desc { margin: 0; font-size: 12px; }
     .delib-detail-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .delib-detail-badges .cs-badge { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .delib-detail-badges .cs-badge { max-width: 100%; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
     .delib-participants-strip {
       display: flex;
       flex-wrap: wrap;
@@ -3414,6 +3414,116 @@
       padding: 5px 9px;
       max-width: 100%;
       overflow-wrap: anywhere;
+    }
+    .delib-hot-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .delib-hot-card {
+      display: grid;
+      gap: 2px;
+      padding: 7px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      min-width: 0;
+    }
+    .delib-hot-card span { font-size: 12px; color: var(--cs-text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .delib-hot-card strong { font-size: 12.5px; color: var(--cs-text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .cs-delib-hot-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .cs-delib-hot-chip.is-downgraded {
+      color: var(--sig-amber, var(--cs-text));
+      border-color: var(--cs-hairline);
+      font-weight: 600;
+    }
+    .delib-intervene-bar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+    }
+    .delib-intervene-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 13px;
+    }
+    .delib-intervene-bar button {
+      flex: 0 0 auto;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .cs-delib-turn.is-operator-msg .cs-delib-bubble {
+      background: var(--cs-shade);
+      border-color: var(--cs-hairline);
+    }
+    .cs-delib-research-details {
+      margin-top: 6px;
+      padding: 7px 10px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      font-size: 12px;
+      color: var(--cs-text-soft);
+    }
+    .cs-delib-research-details summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--cs-text);
+      list-style: none;
+    }
+    .cs-delib-research-list {
+      margin: 6px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 5px;
+    }
+    .cs-delib-research-item {
+      padding: 6px 8px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-card);
+      color: var(--cs-text);
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .cs-delib-research-samples {
+      margin: 4px 0 0;
+      padding-left: 16px;
+      color: var(--cs-text-soft);
+      font-family: var(--cs-font-mono);
+      font-size: 12px;
+    }
+    .cs-delib-bid-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border: 1px solid var(--cs-hairline-soft);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .delib-session-signal {
       display: inline-flex;

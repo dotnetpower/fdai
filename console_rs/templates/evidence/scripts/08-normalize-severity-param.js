@@ -341,7 +341,8 @@
       return Math.min(traceState.spanIdx || 0, tr.spans.length - 1);
     }
 
-    function applyDeepLinkForPanel(panelId, explicitRaw) {
+    function applyDeepLinkForPanel(panelId, explicitRaw, opts) {
+      opts = opts || {};
       var sp = getEvidenceUrlParams();
       var filtersChanged = applyUrlQueryFiltersForPanel(panelId);
       var rawItem = explicitRaw !== undefined ? explicitRaw : (getUrlSelectedItem() || (panelId === "reports" ? (sp.get("report_id") || "").trim() : ""));
@@ -494,7 +495,11 @@
             relaxedAudit = true;
           }
           auditState.selectedSeq = existing.seq;
-          setAuditDrawerOpen(true);
+          var canAutoOpenAudit = isEvidenceDeepLinkAutoOpenAllowed("audit", rawItem || ("audit:" + existing.seq), opts);
+          if (canAutoOpenAudit) {
+            setAuditDrawerOpen(true, { autoDeepLink: true, itemId: rawItem || ("audit:" + existing.seq), force: !!opts.force });
+            markEvidenceDeepLinkApplied("audit", rawItem || ("audit:" + existing.seq));
+          }
           renderAuditList();
           if (relaxedAudit) {
             setPanelDeepLinkNotice("audit", {
@@ -505,7 +510,7 @@
             setPanelDeepLinkNotice("audit", null);
           }
           var rowEl = document.querySelector('#evAuditTbody tr[data-audit-seq="' + existing.seq + '"]');
-          if (rowEl && dlKey !== lastAppliedDeepLinkKey) {
+          if (rowEl && dlKey !== lastAppliedDeepLinkKey && !isEvidenceChatOpen()) {
             lastAppliedDeepLinkKey = dlKey;
             focusDeepLinkElement(rowEl);
           }
@@ -546,12 +551,16 @@
               auditState.corr = "";
             }
             auditState.selectedSeq = mapped.seq;
-            setAuditDrawerOpen(true);
+            var fetchedAuditKey = rawItem || ("audit:" + mapped.seq);
+            if (isEvidenceDeepLinkAutoOpenAllowed("audit", fetchedAuditKey, opts)) {
+              setAuditDrawerOpen(true, { autoDeepLink: true, itemId: fetchedAuditKey, force: !!opts.force });
+              markEvidenceDeepLinkApplied("audit", fetchedAuditKey);
+            }
             setPanelDeepLinkNotice("audit", null);
             renderAuditList();
             lastAppliedDeepLinkKey = dlKey;
             var insertedRow = document.querySelector('#evAuditTbody tr[data-audit-seq="' + mapped.seq + '"]');
-            if (insertedRow) focusDeepLinkElement(insertedRow);
+            if (insertedRow && !isEvidenceChatOpen()) focusDeepLinkElement(insertedRow);
           });
         } else if (!isEvidenceLiveMode()) {
           setPanelDeepLinkNotice("audit", {
@@ -881,6 +890,63 @@
     var lastHydrateKey = "";
     var lastHydrateAt = 0;
     var panelReqGen = {};
+    var lastPulsePayloadSig = {};
+    var lastPulseFetchAtByPanel = {};
+    var SLOW_PANEL_PULSE_COOLDOWN_MS = 60000;
+    var SLOW_PULSE_PANELS = {
+      reports: true,
+      "browser-evidence": true,
+      "conversation-search": true,
+      rca: true
+    };
+
+    function computeEvidencePayloadSig(panelId, d) {
+      try {
+        var data = (d && d.data) || {};
+        if (panelId === "audit") {
+          var aItems = Array.isArray(data.items) ? data.items : [];
+          return String(data.total_count || aItems.length) + "|" + aItems.map(function (it) {
+            return String(it.seq || "") + ":" + String(it.action_kind || "") + ":" + String(it.status_ko || "");
+          }).join(",");
+        }
+        if (panelId === "trace") {
+          var tSpans = Array.isArray(data.spans) ? data.spans : [];
+          var tAvail = Array.isArray(data.available_correlations) ? data.available_correlations : [];
+          return String(data.correlation_id || "") + "|" + tAvail.length + "|" + tSpans.map(function (sp) {
+            return String(sp.seq || sp.step_id || sp.action_kind || sp.name || "") + ":" + String(sp.status || sp.state || "");
+          }).join(",");
+        }
+        if (panelId === "rca") {
+          var rCases = Array.isArray(data.cases) ? data.cases : [];
+          var rHyps = Array.isArray(data.recent_hypotheses) ? data.recent_hypotheses : [];
+          var rTrans = Array.isArray(data.state_transitions) ? data.state_transitions : [];
+          return rHyps.length + "|" + rTrans.length + "|" + rCases.map(function (c) {
+            return String(c.id || c.case_id || c.correlation_id || "") + ":" + String(c.status || c.verdict || "") + ":" + String(c.history_count || 0);
+          }).join(",");
+        }
+        if (panelId === "browser-evidence") {
+          var bItems = Array.isArray(data.items) ? data.items : [];
+          var bSum = data.summary || {};
+          return String(bSum.total || bItems.length) + "|" + String(bSum.injection_blocked || 0) + "|" + bItems.map(function (it) {
+            return String(it.id || it.artifact_id || "") + ":" + String(it.retention || "");
+          }).join(",");
+        }
+        if (panelId === "conversation-search") {
+          var cItems = Array.isArray(data.items) ? data.items : (Array.isArray(data.conversations) ? data.conversations : []);
+          return cItems.length + "|" + cItems.map(function (it) {
+            return String(it.id || it.conversation_id || "") + ":" + String(it.state || it.status_ko || "") + ":" + String(it.attempt_count || 0);
+          }).join(",");
+        }
+        if (panelId === "reports") {
+          var rpItems = Array.isArray(data.items) ? data.items : [];
+          return rpItems.map(function (r) {
+            var rowsSig = Array.isArray(r.rows) ? r.rows.map(function (x) { return String(x.result || ""); }).join("|") : "";
+            return String(r.id || "") + ":" + String(r.status || "") + ":" + String(r.integrity_summary || "") + ":" + rowsSig;
+          }).join(";");
+        }
+      } catch (_e) {}
+      return "";
+    }
 
     function hydrateEvidencePanel(panelId, corrId, opts) {
       opts = opts || {};
@@ -947,7 +1013,15 @@
           renderLiveBridgeBadge();
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
-          badge.setAttribute("data-ut-body", "실시간 운영 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          var nextSig = computeEvidencePayloadSig(targetPanel, d);
+          if (opts.fromPulse && nextSig && lastPulsePayloadSig[targetPanel] === nextSig) {
+            return;
+          }
+          if (nextSig) {
+            lastPulsePayloadSig[targetPanel] = nextSig;
+          }
+          lastPulseFetchAtByPanel[targetPanel] = Date.now();
           if (d.data && Array.isArray(d.data.available_scopes)) {
             applyLiveScopesToSelects(d.data.available_scopes, d.data.ontology_resource_count);
           }
@@ -1018,7 +1092,8 @@
     }
 
     function handleLivePulse(payload) {
-      if (!isEvidenceLiveMode() || !payload || payload.measurement_status !== "measured") return;
+      if (!isEvidenceLiveMode() || !payload) return;
+      if (payload.measurement_status && payload.measurement_status !== "measured") return;
       /* R037: Power-save when tab is backgrounded — defer until tab becomes visible */
       if (document.hidden) {
         deferredPulsePending = true;
@@ -1028,9 +1103,10 @@
         if (payload.tick === lastPulseTick) return;
         lastPulseTick = payload.tick;
       } else {
-        var fp = String(payload.audit_latest_seq || "") + ":" + String(payload.audit_total || "");
+        var fp = String(payload.audit_latest_seq || "") + ":" + String(payload.audit_total || "") +
+          ":" + String(payload.delta_audit || 0) + ":" + String(payload.delta_watermark || 0);
         var nowTs = Date.now();
-        if (fp === lastPulseFingerPrint && (nowTs - lastPulseFingerPrintAt) < 150) return;
+        if (fp === lastPulseFingerPrint && (nowTs - lastPulseFingerPrintAt) < 250) return;
         lastPulseFingerPrint = fp;
         lastPulseFingerPrintAt = nowTs;
       }
@@ -1072,47 +1148,66 @@
         lastPulseAuditSeq = seq;
       }
 
+      /* P0: Never refresh/rerender/shimmer while chat sidebar, drawer, floating inspector, modal, or search input is active */
+      if (isEvidenceChatOpen() || isEvidenceAnyOverlayOpen() || isUserEditingEvidenceInput()) {
+        if (hasNewAudit) stalePanels[activePanel] = true;
+        return;
+      }
+
       /* R032: Differential refresh ONLY for the currently active panel when sequence actually advanced */
       if (hasNewAudit) {
         ["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].forEach(function (pid) {
           if (pid !== activePanel) stalePanels[pid] = true;
         });
-        if (badge) shimmerPulse(badge, 1400);
         var panelSeqChanged = seq === null || lastSyncedSeqByPanel[activePanel] !== seq;
         if (!panelSeqChanged) return;
-        if (isUserEditingEvidenceInput() || (activePanel === "audit" && auditState.drawerOpen)) {
-          stalePanels[activePanel] = true;
-          return;
+        /* P0: 60s cooldown on static/analytical panels so every 10s delta_audit never churns them */
+        var nowMs = Date.now();
+        if (SLOW_PULSE_PANELS[activePanel]) {
+          var lastSlowAt = lastPulseFetchAtByPanel[activePanel] || 0;
+          if (lastSlowAt > 0 && (nowMs - lastSlowAt) < SLOW_PANEL_PULSE_COOLDOWN_MS) {
+            stalePanels[activePanel] = true;
+            return;
+          }
         }
         if (activePanel === "audit" && liveHydrationFlags.audit && !auditLiveMeta.loading) {
+          lastPulseFetchAtByPanel.audit = nowMs;
           fetchLiveAudit({ append: false, fromPulse: true });
           var moreInfo = document.getElementById("evAuditMoreInfo");
           if (moreInfo) {
             moreInfo.textContent = "실시간 동기화 · 신규 감사 기록 +" + Math.max(1, delta) + "건 자동 반영됨";
           }
         } else if (activePanel === "trace" && liveHydrationFlags.trace) {
+          lastPulseFetchAtByPanel.trace = nowMs;
           hydrateEvidencePanel("trace", traceState.id || undefined, { fromPulse: true });
         } else if (activePanel === "rca" && liveHydrationFlags.rca) {
+          lastPulseFetchAtByPanel.rca = nowMs;
           hydrateEvidencePanel("rca", undefined, { fromPulse: true });
         } else if (activePanel === "browser-evidence" && liveHydrationFlags.browser) {
+          lastPulseFetchAtByPanel["browser-evidence"] = nowMs;
           hydrateEvidencePanel("browser-evidence", undefined, { fromPulse: true });
         } else if (activePanel === "conversation-search" && liveHydrationFlags.conv) {
+          lastPulseFetchAtByPanel["conversation-search"] = nowMs;
           hydrateEvidencePanel("conversation-search", undefined, { fromPulse: true });
         } else if (activePanel === "reports" && liveHydrationFlags.reports) {
+          lastPulseFetchAtByPanel.reports = nowMs;
           hydrateEvidencePanel("reports", undefined, { fromPulse: true });
         }
-      } else {
-        shimmerActivePanelOnPulse(activePanel);
-        if (totalChanged) {
-          shimmerPulse(document.getElementById("evAuditKpiAll"), 1200);
-        }
+      } else if (totalChanged) {
+        shimmerPulse(document.getElementById("evAuditKpiAll"), 1200);
       }
     }
 
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden && deferredPulsePending && isEvidenceLiveMode()) {
         deferredPulsePending = false;
+        if (isEvidenceChatOpen() || isEvidenceAnyOverlayOpen() || isUserEditingEvidenceInput()) return;
         var active = activeEvidencePanelId();
+        var nowMs = Date.now();
+        if (SLOW_PULSE_PANELS[active] && (nowMs - (lastPulseFetchAtByPanel[active] || 0)) < SLOW_PANEL_PULSE_COOLDOWN_MS) {
+          return;
+        }
+        lastPulseFetchAtByPanel[active] = nowMs;
         hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined, { fromPulse: true });
       }
     });
@@ -1332,6 +1427,7 @@
         setTimeout(syncFromBrowserUrl, 25);
       });
       window.addEventListener("popstate", function () {
+        evAppliedDeepLinkKeys = {};
         setTimeout(syncFromBrowserUrl, 25);
       });
       window.addEventListener("fdai:urlstatechange", function () {
