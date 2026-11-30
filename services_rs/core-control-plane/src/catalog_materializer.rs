@@ -46,6 +46,8 @@ pub struct CatalogMaterializeReceipt {
     pub caf_count: usize,
     pub action_types_count: usize,
     pub workflows_count: usize,
+    pub workflow_definitions_seeded: usize,
+    pub capabilities_count: usize,
     pub stewardship_agents_count: usize,
     pub ontology_object_types: usize,
     pub ontology_link_types: usize,
@@ -952,6 +954,117 @@ fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
     (doc, PANTHEON_AGENTS.len())
 }
 
+fn build_capabilities_projection(repo_root: &Path) -> (Value, usize) {
+    let p = repo_root.join("config/capability-catalog.json");
+    if let Ok(meta) = fs::metadata(&p) {
+        if meta.len() <= MAX_JSON_BYTES {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if let Ok(doc) = fdai_http_runtime::serde_json::from_str::<Value>(&raw) {
+                    let count = doc
+                        .get("capabilities")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    if count > 0 {
+                        return (doc, count);
+                    }
+                }
+            }
+        }
+    }
+    let fallback = json!({
+        "source": "default-capability-catalog",
+        "count": 0,
+        "execution_eligibility": false,
+        "capabilities": [],
+        "_revision": fnv1a_hex_revision(b"capabilities:0"),
+    });
+    (fallback, 0)
+}
+
+async fn seed_builtin_workflow_definitions(
+    cfg: &PgConnectionConfig,
+    wf_doc: &Value,
+    action_catalog_digest: &str,
+) -> Result<usize, String> {
+    let Some(workflows) = wf_doc.get("workflows").and_then(Value::as_array) else {
+        return Ok(0);
+    };
+    let mut seeded = 0_usize;
+    for wf in workflows {
+        let Some(obj) = wf.as_object() else { continue };
+        let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let version = obj.get("version").and_then(Value::as_str).unwrap_or("1.0.0").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let mut clean_doc = obj.clone();
+        clean_doc.remove("step_count");
+        clean_doc.remove("yaml");
+        clean_doc
+            .entry(String::from("schema_version"))
+            .or_insert_with(|| Value::String(String::from("1.0.0")));
+        let schema_version = clean_doc
+            .get("schema_version")
+            .and_then(Value::as_str)
+            .unwrap_or("1.0.0")
+            .to_string();
+        let doc_json = fdai_http_runtime::serde_json::to_string(&Value::Object(clean_doc))
+            .unwrap_or_else(|_| String::from("{}"));
+        let definition_id = format!("workflow-definition:upstream:{name}:{version}");
+        let definition_hash = fnv1a_hex_revision(doc_json.as_bytes());
+        let source_ref = format!("rule-catalog/workflows/{name}.yaml");
+
+        // Extract action_type_ref map from steps
+        let mut action_versions = Map::new();
+        if let Some(steps) = obj.get("steps").and_then(Value::as_array) {
+            for s in steps {
+                if let Some(aref) = s.get("action_type_ref").and_then(Value::as_str) {
+                    if !aref.trim().is_empty() {
+                        action_versions
+                            .insert(aref.trim().to_string(), Value::String(String::from("1.0.0")));
+                    }
+                }
+            }
+        }
+        let action_versions_json = fdai_http_runtime::serde_json::to_string(&Value::Object(
+            action_versions,
+        ))
+        .unwrap_or_else(|_| String::from("{}"));
+
+        let sql = format!(
+            "INSERT INTO workflow_definition (\
+                definition_id, workflow_name, workflow_version, schema_version, \
+                definition_hash, action_catalog_digest, resolved_action_versions, \
+                workflow_document, origin, visibility, lifecycle, owner_ref, \
+                derived_from, source_ref, created_at\
+            ) VALUES (\
+                {}, {}, {}, {}, {}, {}, {}::jsonb, {}::jsonb, \
+                'upstream', 'global', 'shadow', NULL, NULL, {}, NOW()\
+            ) ON CONFLICT (definition_id) DO UPDATE SET \
+                definition_hash = EXCLUDED.definition_hash, \
+                action_catalog_digest = EXCLUDED.action_catalog_digest, \
+                resolved_action_versions = EXCLUDED.resolved_action_versions, \
+                workflow_document = EXCLUDED.workflow_document, \
+                lifecycle = 'shadow', \
+                source_ref = EXCLUDED.source_ref \
+            WHERE workflow_definition.origin = 'upstream'",
+            pg_quote_literal(&definition_id),
+            pg_quote_literal(name),
+            pg_quote_literal(version),
+            pg_quote_literal(&schema_version),
+            pg_quote_literal(&definition_hash),
+            pg_quote_literal(action_catalog_digest),
+            pg_quote_literal(&action_versions_json),
+            pg_quote_literal(&doc_json),
+            pg_quote_literal(&source_ref),
+        );
+        if PgWireClient::query_once(cfg, &sql).await.is_ok() {
+            seeded += 1;
+        }
+    }
+    Ok(seeded)
+}
+
 async fn upsert_state_kv(cfg: &PgConnectionConfig, key: &str, value: &Value) -> Result<(), String> {
     let serialized = fdai_http_runtime::serde_json::to_string(value)
         .map_err(|e| format!("serialize {key} failed: {e}"))?;
@@ -979,8 +1092,14 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         let (mcsb_doc, mcsb_assess_doc, mcsb_cnt) = build_mcsb_projections(&root);
         let (caf_doc, caf_cnt) = build_caf_projection(&root);
         let (at_doc, gates_doc, at_cnt) = build_action_types_and_gates(&root);
+        let at_digest = at_doc
+            .get("_revision")
+            .and_then(Value::as_str)
+            .unwrap_or("fnv1a128:0")
+            .to_string();
         let (wf_doc, wf_cnt) = build_workflow_catalog(&root);
         let (stew_doc, stew_cnt) = build_stewardship_projection(&root);
+        let (cap_doc, cap_cnt) = build_capabilities_projection(&root);
         (
             vec![
                 (RULE_LIST_KEY, rule_doc),
@@ -991,9 +1110,12 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
                 (CAF_LIST_KEY, caf_doc),
                 (ACTION_TYPE_LIST_KEY, at_doc),
                 (PROMOTION_GATE_LIST_KEY, gates_doc),
-                (WORKFLOW_CATALOG_KEY, wf_doc),
+                (WORKFLOW_CATALOG_KEY, wf_doc.clone()),
                 (STEWARDSHIP_KEY, stew_doc),
+                (CAPABILITY_LIST_KEY, cap_doc),
             ],
+            wf_doc,
+            at_digest,
             curated_cnt,
             collected_cnt,
             bp_cnt,
@@ -1002,6 +1124,7 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
             caf_cnt,
             at_cnt,
             wf_cnt,
+            cap_cnt,
             stew_cnt,
         )
     })
@@ -1010,6 +1133,8 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
 
     let (
         entries,
+        wf_doc,
+        at_digest,
         curated_rules_count,
         collected_rules_count,
         best_practices_count,
@@ -1018,6 +1143,7 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         caf_count,
         action_types_count,
         workflows_count,
+        capabilities_count,
         stewardship_agents_count,
     ) = built;
 
@@ -1026,6 +1152,11 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         upsert_state_kv(cfg, key, &val).await?;
         keys_written += 1;
     }
+
+    let workflow_definitions_seeded =
+        seed_builtin_workflow_definitions(cfg, &wf_doc, &at_digest)
+            .await
+            .unwrap_or(0);
 
     let (ontology_object_types, ontology_link_types) =
         match crate::ontology_catalog_sync::sync_catalog_to_postgres_from_env().await {
@@ -1043,6 +1174,8 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
         caf_count,
         action_types_count,
         workflows_count,
+        workflow_definitions_seeded,
+        capabilities_count,
         stewardship_agents_count,
         ontology_object_types,
         ontology_link_types,
@@ -1079,16 +1212,18 @@ pub fn spawn_startup_catalog_bootstrap() {
             false
         } else {
             let check_sql = format!(
-                "SELECT count(*) FROM state_kv WHERE key IN ({}, {})",
+                "SELECT (SELECT count(*) FROM state_kv WHERE key IN ({}, {}, {})) \
+                 + (SELECT CASE WHEN count(*) > 0 THEN 1 ELSE 0 END FROM workflow_definition)",
                 pg_quote_literal(RULE_LIST_KEY),
-                pg_quote_literal(STEWARDSHIP_KEY)
+                pg_quote_literal(STEWARDSHIP_KEY),
+                pg_quote_literal(CAPABILITY_LIST_KEY)
             );
             PgWireClient::query_once(&cfg, &check_sql)
                 .await
                 .ok()
                 .and_then(|r| r.rows.first().and_then(|row| row.first()).cloned().flatten())
                 .and_then(|s| s.parse::<usize>().ok())
-                .is_some_and(|c| c >= 2)
+                .is_some_and(|c| c >= 4)
         };
         if already_populated {
             return;
@@ -1150,5 +1285,8 @@ mod tests {
 
         let (_stew, stew_cnt) = build_stewardship_projection(&root);
         assert_eq!(stew_cnt, 15);
+
+        let (_caps, cap_cnt) = build_capabilities_projection(&root);
+        assert!(cap_cnt >= 50, "expected >= 50 capabilities, got {cap_cnt}");
     }
 }

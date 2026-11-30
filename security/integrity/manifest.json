@@ -2550,7 +2550,7 @@
     "services_rs/core-control-plane/src/azure_inventory_observer.rs": "d5743e394abb28acb99fa822e0f27a08345390d1fdac6de0e41e71395dc96b20",
     "services_rs/core-control-plane/src/azure_log_observer.rs": "59e66fe71225ec957fc0ff488621c056ce1da16bcde7c160bfa8031e3201789e",
     "services_rs/core-control-plane/src/bin/fdai-aks-observer.rs": "24aed5d9bc0f88b7ac9cb84a16d69d04ab3c862db2113cb3d1e03b6883e56931",
-    "services_rs/core-control-plane/src/catalog_materializer.rs": "5b28020e43dae661e75586635f10a11a0d639b908664f9b6450196f6098cac7d",
+    "services_rs/core-control-plane/src/catalog_materializer.rs": "a72203bf6a616dfaf7d4fc5d3b3c5d6729426667d12f7299e576b865914faa5b",
     "services_rs/core-control-plane/src/lib.rs": "6017b8edf1d01f22cf9c414d1dfb685ec0ad483ce030938bf34544df5530ec75",
     "services_rs/core-control-plane/src/main.rs": "ec8c1485d8d19f15a12abbe3b7450a4806900bb33926d9147a2b54cdef52d4c2",
     "services_rs/core-control-plane/src/migrated/fdai/agents/bragi.rs": "feb0c73aae56ee22793ed2b3dcafd2faaa299c17d9df513e9316c3b2219c2fae",
@@ -4542,7 +4542,7 @@
     "tools_rs/fdai-xtask/src/main.rs": "308cbb2a9dbf74676402e09c129ca63bbedb394b015469209d3652fa2db21c49",
     "tools_rs/fdai-xtask/src/ops.rs": "36891efe4186589a09affc00c95c5d91de8f107547548968ba072fab3e96e300"
   },
-  "generated_at": "2026-11-30T11:19:44Z",
+  "generated_at": "2026-11-30T12:02:10Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

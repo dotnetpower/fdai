@@ -1,0 +1,1113 @@
+{
+  "_revision": "sha256:3aec2cbef417f989b206fd221fe33b233f848e7d95f9ffc56441216b06f54621",
+  "capabilities": [
+    {
+      "capability_id": "chaos.run_experiment",
+      "category": "chaos",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Run a fault-injection experiment",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "approver",
+      "side_effect_class": "execute",
+      "slide_ref": "9",
+      "summary": "Validate detect->mitigate with a governed, reversible fault injection.",
+      "tags": [
+        "resilience",
+        "hil"
+      ]
+    },
+    {
+      "capability_id": "cost.metering",
+      "category": "cost",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Usage + cost metering",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": "21",
+      "summary": "Token-to-cost rollups per conversation, day, and month.",
+      "tags": [
+        "finops",
+        "aau"
+      ]
+    },
+    {
+      "capability_id": "observability.trend-analysis",
+      "category": "detection",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/detection/anomaly.py",
+        "services/core-control-plane/src/fdai/core/detection/forecast.py"
+      ],
+      "name": "Analyze trends and anomalies",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Detect anomaly, forecast, and composite multi-signal conditions.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.resource-discovery",
+      "category": "detection",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/inventory.py"
+      ],
+      "name": "Discover Azure resources",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Discover bounded Azure inventory across configured scopes.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.metric-query",
+      "category": "detection",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/composition/wire_metric_provider.py"
+      ],
+      "name": "Query Azure Monitor metrics",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Route metric reads across Prometheus, Metrics API, and KQL.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.metric-discovery",
+      "category": "detection",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/shared/providers/routed_metric.py",
+        "services/core-control-plane/src/fdai/delivery/azure/metrics_api_queries.py"
+      ],
+      "name": "Resolve supported metrics",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Select the fastest configured backend for each known metric.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.create",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Create an incident",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "contributor",
+      "side_effect_class": "execute",
+      "slide_ref": "15",
+      "summary": "Prepare and confirm an incident with severity and correlation; audit it and notify subscribers.",
+      "tags": [
+        "gitops",
+        "handoff"
+      ]
+    },
+    {
+      "capability_id": "paging.pagerduty",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/notifications/pagerduty.py",
+        "services/core-control-plane/src/fdai/delivery/notifications/pagerduty.py"
+      ],
+      "name": "Page PagerDuty",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-platforms",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Trigger deduplicated operational paging and synchronize incident lifecycle.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.platform-reception",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/incident/platform_sync.py"
+      ],
+      "name": "Receive external incidents",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-platforms",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Poll bounded incident sources and publish stable idempotent events.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.rich-card",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/chatops/teams_adapter.py",
+        "services/core-control-plane/src/fdai/delivery/notifications/slack.py"
+      ],
+      "name": "Render rich incident cards",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-platforms",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Render severity, status, action, and evidence in Teams and Slack cards.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "paging.on-call",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/oncall/resolver.py",
+        "services/core-control-plane/src/fdai/delivery/notifications/pagerduty.py"
+      ],
+      "name": "Resolve on-call responders",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-platforms",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Resolve schedule-aware escalation targets with fail-safe fallback.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.platform-writeback",
+      "category": "incident",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/notifications/pagerduty.py"
+      ],
+      "name": "Update external incidents",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-platforms",
+      "parity": "external-binding",
+      "required_role": "approver",
+      "side_effect_class": "execute",
+      "slide_ref": null,
+      "summary": "Acknowledge, resolve, and add notes through injected PagerDuty or ServiceNow adapters.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.background",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/background_task/"
+      ],
+      "name": "Continue long investigations",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Persist bounded detached investigation state with cancellation and completion handoff.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.cross-source",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/rca/evidence.py",
+        "services/core-control-plane/src/fdai/core/rca/change_evidence.py"
+      ],
+      "name": "Correlate cross-source evidence",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Combine inventory, telemetry, changes, audit, and knowledge citations.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.delegation",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/task_worker/"
+      ],
+      "name": "Delegate bounded exploration",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Delegate depth-one read tasks with attenuated tool capabilities.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.run",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Investigate across resources",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": "10-14",
+      "summary": "On-demand cross-resource investigation producing RCA + P1..P3 recommendations.",
+      "tags": [
+        "rca",
+        "timeline"
+      ]
+    },
+    {
+      "capability_id": "observability.topology",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/operator-service/src/fdai_operator_service/projections.py",
+        "services/core-control-plane/src/fdai/core/rca/causal_chain.py"
+      ],
+      "name": "Map application topology",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Project resource relationships and dependency paths.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.log-query",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/log_query.py",
+        "services/core-control-plane/src/fdai/delivery/azure/log_query.py"
+      ],
+      "name": "Query Log Analytics",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Run bounded single-workspace KQL and render verified rows.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.activity-log",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/activity_log.py"
+      ],
+      "name": "Read Azure activity changes",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Read and correlate administrative changes and deployments.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.parallel",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/investigation/coordinator.py",
+        "services/core-control-plane/src/fdai/core/task_worker/runtime.py"
+      ],
+      "name": "Run independent diagnostics concurrently",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Bound concurrent analyzers and isolated task workers.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.deep-diagnostics",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/investigation/analyzers.py",
+        "services/core-control-plane/src/fdai/core/python_task/"
+      ],
+      "name": "Run resource diagnostics",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Use resource analyzers plus governed Python and shell task artifacts.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "operations.azure-cli-read",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/shared/providers/command_runner.py",
+        "services/core-control-plane/src/fdai/core/tools/default_commands.py"
+      ],
+      "name": "Run typed Azure reads",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Execute cataloged Azure reads with exact argv and trusted subscription scope.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "observability.trace-query",
+      "category": "investigation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/telemetry_query.py",
+        "services/core-control-plane/src/fdai/shared/providers/trace_query.py"
+      ],
+      "name": "Trace distributed requests",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Project AppRequests and AppDependencies into typed RCA spans.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.graph",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/persistence/postgres_ontology.py",
+        "services/core-control-plane/src/fdai/shared/ontology/"
+      ],
+      "name": "Build persistent knowledge graph",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Project ontology objects and links into durable PostgreSQL state.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.http",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/tools/executor.py",
+        "services/core-control-plane/src/fdai/delivery/notifications/webhook.py"
+      ],
+      "name": "Call governed HTTP tools",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Use registered MCP, webhook, and ToolExecutor adapters with server-owned authentication.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.mcp",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/tools/"
+      ],
+      "name": "Connect MCP tools",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Discover, govern, and execute MCP tools through catalog and management adapters.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.kusto",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/demo_queries.py",
+        "services/core-control-plane/src/fdai/delivery/azure/log_query.py"
+      ],
+      "name": "Create bounded Kusto capabilities",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Use trusted metric KQL templates and bounded explicit Command Deck KQL.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.link",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/rca/contract.py",
+        "services/operator-service/src/fdai_operator_service/contracts.py"
+      ],
+      "name": "Generate evidence links",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Carry bounded evidence and source references instead of executable browser templates.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.auto-learning",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/learning/",
+        "services/core-control-plane/src/fdai/runtime/post_turn_review.py"
+      ],
+      "name": "Learn from completed work",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Run consent-gated post-turn review and inert proposal generation.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.resource-priority",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/operator_memory/types.py",
+        "services/core-control-plane/src/fdai/core/rca/"
+      ],
+      "name": "Prioritize same-resource evidence",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Scope memory, pattern, and incident retrieval to the active resource.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "devops.azure-devops",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure_devops/change_feed.py"
+      ],
+      "name": "Read Azure DevOps changes",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Read normalized Azure DevOps change evidence and deliver through the PR seam.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "devops.github",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/github/",
+        "services/core-control-plane/src/fdai/delivery/gitops_pr/"
+      ],
+      "name": "Read and write GitHub operations",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Read deployment changes and deliver governed PR, issue, and workflow operations.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.register",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Register knowledge + code sources",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "contributor",
+      "side_effect_class": "execute",
+      "slide_ref": "8",
+      "summary": "Connect knowledge documents and code repositories to ground analysis.",
+      "tags": [
+        "rag",
+        "code-access"
+      ]
+    },
+    {
+      "capability_id": "knowledge.tsg",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/knowledge/models.py",
+        "services/core-control-plane/src/fdai/delivery/pgvector/knowledge.py"
+      ],
+      "name": "Retrieve troubleshooting guides",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Ingest governed wiki and document sources through the knowledge seam.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.past-incidents",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/tiers/t1_lightweight/",
+        "services/core-control-plane/src/fdai/delivery/persistence/pgvector_pattern_library.py"
+      ],
+      "name": "Reuse past incident patterns",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Retrieve and reverify similar resolved incidents through T1.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.python",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/python_task/",
+        "services/core-control-plane/src/fdai/core/programmatic_pipeline/"
+      ],
+      "name": "Run governed Python tasks",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Validate inert multi-file artifacts before isolated execution planning.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "extensibility.shell",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/python_task/shell_validator.py",
+        "services/core-control-plane/src/fdai/core/sandbox/"
+      ],
+      "name": "Run governed shell tasks",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Validate shell artifacts and execute only in registered sandbox profiles.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.document-search",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/pgvector/knowledge.py",
+        "services/core-control-plane/src/fdai/core/knowledge/"
+      ],
+      "name": "Search operational documents",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Index and retrieve runbooks, architecture guides, and procedures with citations.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "knowledge.user-memory",
+      "category": "knowledge",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/shared/providers/user_context.py",
+        "services/core-control-plane/src/fdai/delivery/persistence/postgres_user_context.py"
+      ],
+      "name": "Store confirmed operator facts",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/memory",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Persist principal-scoped confirmed facts with provenance and expiry.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "operations.typed-mutation",
+      "category": "remediation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/executor/",
+        "services/core-control-plane/src/fdai/core/risk_gate/"
+      ],
+      "name": "Apply governed Azure changes",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "approver",
+      "side_effect_class": "execute",
+      "slide_ref": null,
+      "summary": "Replace arbitrary write CLI with ActionType, dry-run, lock, rollback, risk, and audit gates.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "safety.human-approval",
+      "category": "remediation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/risk_gate/",
+        "services/core-control-plane/src/fdai/core/hil_resume/"
+      ],
+      "name": "Require risk-based approval",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-response-plans",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Require deterministic eligibility, risk, role, and approval gates instead of global auto-approval.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "operations.kubectl",
+      "category": "remediation",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/azure/gateway_direct_api.py",
+        "services/core-control-plane/src/fdai/delivery/chaos/live_injectors.py"
+      ],
+      "name": "Run governed Kubernetes operations",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "safer-alternative",
+      "required_role": "approver",
+      "side_effect_class": "execute",
+      "slide_ref": null,
+      "summary": "Run cataloged kubectl diagnostics and promoted direct actions.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "reporting.pdf",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/reporting/formats/defaults.py"
+      ],
+      "name": "Generate PDF reports",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Encode print-quality reports with the optional PDF runtime.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "reporting.visualization",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/reporting/widgets/"
+      ],
+      "name": "Generate charts and dashboards",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Render declarative time-series, chart, heatmap, flow, and reliability widgets.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "investigation.report",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Investigation report",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": "13-14",
+      "summary": "Timeline + correlation + prioritized recommendations within a latency budget.",
+      "tags": [
+        "report"
+      ]
+    },
+    {
+      "capability_id": "measurement.dora",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/measurement/dora.py"
+      ],
+      "name": "Measure DORA outcomes",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/workflow-automation",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Compute deployment frequency, lead time, change failure, and recovery distributions.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "measurement.slo",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/slo/"
+      ],
+      "name": "Measure SLO error budgets",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/diagnose-azure-observability",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Evaluate multi-window burn rates and publish breach events.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "audit.append-only",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/audit/"
+      ],
+      "name": "Record complete operational evidence",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/workflow-automation",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Write every terminal path to append-only hash-chained audit state.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "communication.teams",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/notifications/teams.py"
+      ],
+      "name": "Send Teams updates",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Send signed contextual cards and threaded replies.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "communication.email",
+      "category": "reporting",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/delivery/notifications/email.py",
+        "services/core-control-plane/src/fdai/core/notifications/briefing.py"
+      ],
+      "name": "Send email reports",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/tools",
+      "parity": "external-binding",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Send reports and stakeholder briefings through the email channel.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "irp.author",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Author an incident response plan",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "contributor",
+      "side_effect_class": "simulate",
+      "slide_ref": "17",
+      "summary": "Author a gated response plan and pretest it against similar incidents.",
+      "tags": [
+        "irp",
+        "pretest"
+      ]
+    },
+    {
+      "capability_id": "automation.workflow",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/workflow/",
+        "services/operator-service/src/fdai_operator_service/families/workflow/routes.py"
+      ],
+      "name": "Author governed workflows",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/workflow-automation",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Validate versioned workflow definitions and execute through the normal action pipeline.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.response-filter",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/workflow/trigger_index.py",
+        "services/core-control-plane/src/fdai/core/workflow/definition.py"
+      ],
+      "name": "Filter incident response plans",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-response-plans",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Compile event triggers, principal bindings, and enabled workflow definitions.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "irp.respond",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Respond to an alert (IRP)",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "approver",
+      "side_effect_class": "approve",
+      "slide_ref": "18",
+      "summary": "Alert -> budgeted investigation -> proposed mitigation -> HIL -> notify.",
+      "tags": [
+        "irp",
+        "hil",
+        "chatops"
+      ]
+    },
+    {
+      "capability_id": "incident.specialist-routing",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/agents/_framework/pantheon.py"
+      ],
+      "name": "Route incidents to specialists",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-response-plans",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Route typed owned-object work to fixed accountable Pantheon specialists.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "incident.run-mode",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/risk_gate/ceiling.py",
+        "services/core-control-plane/src/fdai/core/risk_gate/gate.py"
+      ],
+      "name": "Select review or autonomous mode",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/incident-response-plans",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Derive autonomy from promotion, policy, risk, evidence, and role instead of a yolo toggle.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "automation.specialists",
+      "category": "response_plan",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/agents/_framework/pantheon.py",
+        "services/core-control-plane/src/fdai/core/skills/"
+      ],
+      "name": "Use specialized agents",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/workflow-automation",
+      "parity": "safer-alternative",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Use a fixed role-invariant 15-agent Pantheon plus governed skills and bundles.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "scheduler.create_task",
+      "category": "scheduling",
+      "default_mode": "shadow",
+      "evidence_refs": [],
+      "name": "Create a scheduled monitoring task",
+      "official_source": null,
+      "parity": "native",
+      "required_role": "contributor",
+      "side_effect_class": "execute",
+      "slide_ref": "16",
+      "summary": "Create a recurring monitoring job that re-enters the control loop.",
+      "tags": [
+        "scheduler"
+      ]
+    },
+    {
+      "capability_id": "scheduling.history",
+      "category": "scheduling",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/scheduler/run_ledger.py",
+        "services/core-control-plane/src/fdai/core/scheduler/history.py"
+      ],
+      "name": "Inspect scheduled executions",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/scheduled-tasks",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Record idempotent dispatch attempts and expose bounded run history.",
+      "tags": [
+        "sre-parity"
+      ]
+    },
+    {
+      "capability_id": "scheduling.lifecycle",
+      "category": "scheduling",
+      "default_mode": "shadow",
+      "evidence_refs": [
+        "services/core-control-plane/src/fdai/core/scheduler/",
+        "services/core-control-plane/src/fdai/delivery/persistence/postgres_scheduler_store.py"
+      ],
+      "name": "Manage scheduled tasks",
+      "official_source": "https://learn.microsoft.com/azure/sre-agent/scheduled-tasks",
+      "parity": "native",
+      "required_role": "reader",
+      "side_effect_class": "read",
+      "slide_ref": null,
+      "summary": "Create, pause, resume, edit, run now, cancel, persist, and inspect tasks.",
+      "tags": [
+        "sre-parity"
+      ]
+    }
+  ],
+  "count": 60,
+  "execution_eligibility": false,
+  "source": "default-capability-catalog"
+}

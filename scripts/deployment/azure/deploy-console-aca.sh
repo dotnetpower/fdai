@@ -313,6 +313,8 @@ az containerapp create -g "$RG" -n ca-fdai-core \
     AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
     FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
     FDAI_MAINTAINERS="${DEPLOYER_OID}" \
+    FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
+    FDAI_API_AUDIENCE="api://${APP_ID}" \
   -o none
 
 az containerapp create -g "$RG" -n ca-fdai-operator \
@@ -346,6 +348,9 @@ CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
   --env-vars \
     FDAI_REPO_ROOT=/app \
     FDAI_OPERATOR_URL=http://ca-fdai-operator \
+    FDAI_CORE_URL=http://ca-fdai-core \
+    AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+    FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
     FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
     FDAI_DATABASE_URL=secretref:fdai-database-url \
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
