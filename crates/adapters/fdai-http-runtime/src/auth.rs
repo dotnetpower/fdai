@@ -1,6 +1,9 @@
 //! Entra ID RS256 JWKS, Local Azure CLI, Static Bearer, Dev Mode, and RBAC authentication.
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{
+    STANDARD as BASE64_STANDARD, STANDARD_NO_PAD as BASE64_STANDARD_NO_PAD, URL_SAFE,
+    URL_SAFE_NO_PAD,
+};
 use base64::Engine as _;
 use http_body_util::BodyExt as _;
 use hyper::Request;
@@ -8,6 +11,7 @@ use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use ring::digest::{digest, SHA256};
+use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
 use serde::{Deserialize, Serialize};
@@ -177,6 +181,12 @@ struct CachedJwks {
     keys: Vec<JwkRsaKey>,
 }
 
+const EASY_AUTH_ASSERTION_ISS: &str = "urn:fdai:easy-auth-bridge";
+const EASY_AUTH_ASSERTION_AUD: &str = "fdai-operator";
+const EASY_AUTH_ASSERTION_TTL_SECS: i64 = 60;
+const EASY_AUTH_ASSERTION_MAX_LIFETIME_SECS: i64 = 120;
+const EASY_AUTH_MIN_SECRET_BYTES: usize = 32;
+
 #[derive(Clone, Debug)]
 pub struct EntraJwtConfig {
     pub tenant_id: String,
@@ -185,6 +195,7 @@ pub struct EntraJwtConfig {
     pub jwks_uri: String,
     pub group_ids: BTreeMap<OperatorRole, String>,
     pub static_jwks_json: Option<String>,
+    pub easy_auth_assertion_key: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -296,6 +307,8 @@ impl OperatorAuthenticator {
                 }
             }
             let static_jwks_json = non_empty(env_map, "FDAI_ENTRA_STATIC_JWKS_JSON");
+            let easy_auth_assertion_key = non_empty(env_map, "FDAI_EASY_AUTH_ASSERTION_KEY")
+                .filter(|k| k.len() >= EASY_AUTH_MIN_SECRET_BYTES);
             return Ok(Self::new(AuthMode::EntraJwt(EntraJwtConfig {
                 tenant_id,
                 audience: aud,
@@ -303,6 +316,7 @@ impl OperatorAuthenticator {
                 jwks_uri,
                 group_ids,
                 static_jwks_json,
+                easy_auth_assertion_key,
             })));
         }
 
@@ -404,6 +418,11 @@ impl OperatorAuthenticator {
                 let token = extract_bearer(authorization_header)?;
                 let now_epoch = unix_now_secs();
                 let header = decode_jwt_header(token)?;
+                if header.alg == "HS256" {
+                    if let Some(ref secret) = cfg.easy_auth_assertion_key {
+                        return verify_easy_auth_assertion_jwt(token, secret, &cfg.group_ids, now_epoch);
+                    }
+                }
                 if header.alg != "RS256" {
                     return Err(AuthError::Unauthenticated(String::from(
                         "Entra token verification failed: unsupported alg (RS256 required)",
@@ -1109,6 +1128,214 @@ fn unix_now_secs() -> i64 {
         .map_or(0_i64, |d| d.as_secs() as i64)
 }
 
+/// Mints a short-lived (60s) HMAC-SHA256 internal assertion JWT from an Azure Easy Auth
+/// `x-ms-client-principal` header (injected by ACA / App Service after Entra ID login when
+/// external blob tokenStore is disabled by subscription storage policy).
+/// Returns `None` if the secret is shorter than 32 bytes, `auth_typ != "aad"`, or `oid` is absent.
+#[must_use]
+pub fn mint_easy_auth_assertion_jwt(
+    secret: &str,
+    principal_b64: &str,
+    fallback_idp: Option<&str>,
+    fallback_oid: Option<&str>,
+    fallback_name: Option<&str>,
+) -> Option<String> {
+    if secret.len() < EASY_AUTH_MIN_SECRET_BYTES {
+        return None;
+    }
+    let clean_b64: String = principal_b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let decoded = BASE64_STANDARD
+        .decode(&clean_b64)
+        .or_else(|_| BASE64_STANDARD_NO_PAD.decode(&clean_b64))
+        .or_else(|_| URL_SAFE.decode(&clean_b64))
+        .or_else(|_| URL_SAFE_NO_PAD.decode(&clean_b64))
+        .ok()?;
+    let doc: Value = serde_json::from_slice(&decoded).ok()?;
+    let is_entra_label = |raw: &str| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "aad" | "azureactivedirectory" | "microsoft" | "entra" | "entraid"
+        )
+    };
+    let doc_idp = doc
+        .get("auth_typ")
+        .or_else(|| doc.get("identityProvider"))
+        .and_then(Value::as_str);
+    let is_entra_idp = fallback_idp.is_some_and(is_entra_label)
+        || doc_idp.is_some_and(is_entra_label);
+    if !is_entra_idp {
+        return None;
+    }
+    let mut oid: Option<String> = None;
+    let mut username: Option<String> = None;
+    let mut roles: BTreeSet<String> = BTreeSet::new();
+    let mut groups: BTreeSet<String> = BTreeSet::new();
+    if let Some(claims) = doc.get("claims").and_then(Value::as_array) {
+        for c in claims {
+            let typ = c.get("typ").and_then(Value::as_str).unwrap_or("");
+            let val = c.get("val").and_then(Value::as_str).map(str::trim).unwrap_or("");
+            if val.is_empty() {
+                continue;
+            }
+            match typ {
+                "oid" | "http://schemas.microsoft.com/identity/claims/objectidentifier" => {
+                    oid = Some(val.to_string());
+                }
+                "roles"
+                | "role"
+                | "http://schemas.microsoft.com/ws/2008/06/identity/claims/role" => {
+                    if OperatorRole::parse_str(val).is_some() {
+                        roles.insert(val.to_string());
+                    }
+                }
+                "groups" => {
+                    if groups.len() < 64 {
+                        groups.insert(val.to_string());
+                    }
+                }
+                "preferred_username"
+                | "upn"
+                | "email"
+                | "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"
+                | "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress" => {
+                    if username.is_none() {
+                        username = Some(val.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(user_roles) = doc.get("userRoles").and_then(Value::as_array) {
+        for r in user_roles {
+            if let Some(s) = r.as_str().map(str::trim) {
+                if OperatorRole::parse_str(s).is_some() {
+                    roles.insert(s.to_string());
+                }
+            }
+        }
+    }
+    let oid = oid
+        .or_else(|| {
+            doc.get("userId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| fallback_oid.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))?;
+    let username = username
+        .or_else(|| {
+            doc.get("userDetails")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| fallback_name.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
+
+    let now = unix_now_secs();
+    let header_b64 = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+    let mut payload_obj = serde_json::Map::new();
+    payload_obj.insert(String::from("iss"), Value::String(String::from(EASY_AUTH_ASSERTION_ISS)));
+    payload_obj.insert(String::from("aud"), Value::String(String::from(EASY_AUTH_ASSERTION_AUD)));
+    payload_obj.insert(String::from("idtyp"), Value::String(String::from("user")));
+    payload_obj.insert(String::from("oid"), Value::String(oid));
+    payload_obj.insert(String::from("iat"), Value::Number(now.into()));
+    payload_obj.insert(
+        String::from("exp"),
+        Value::Number((now + EASY_AUTH_ASSERTION_TTL_SECS).into()),
+    );
+    if !roles.is_empty() {
+        payload_obj.insert(
+            String::from("roles"),
+            Value::Array(roles.into_iter().map(Value::String).collect()),
+        );
+    }
+    if !groups.is_empty() {
+        payload_obj.insert(
+            String::from("groups"),
+            Value::Array(groups.into_iter().map(Value::String).collect()),
+        );
+    }
+    if let Some(u) = username {
+        payload_obj.insert(String::from("preferred_username"), Value::String(u));
+    }
+    let payload_bytes = serde_json::to_vec(&Value::Object(payload_obj)).ok()?;
+    let payload_b64 = URL_SAFE_NO_PAD.encode(payload_bytes);
+    let signing_input = format!("{header_b64}.{payload_b64}");
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = hmac::sign(&key, signing_input.as_bytes());
+    let sig_b64 = URL_SAFE_NO_PAD.encode(tag.as_ref());
+    Some(format!("{signing_input}.{sig_b64}"))
+}
+
+fn verify_easy_auth_assertion_jwt(
+    token: &str,
+    secret: &str,
+    group_ids: &BTreeMap<OperatorRole, String>,
+    now_epoch: i64,
+) -> Result<VerifiedOperatorIdentity, AuthError> {
+    if secret.len() < EASY_AUTH_MIN_SECRET_BYTES {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion key is not configured",
+        )));
+    }
+    let mut parts = token.split('.');
+    let (Some(h_b64), Some(p_b64), Some(s_b64), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: token must contain 3 JWT segments",
+        )));
+    };
+    let sig_bytes = URL_SAFE_NO_PAD.decode(s_b64).map_err(|_| {
+        AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: invalid signature encoding",
+        ))
+    })?;
+    let signing_input = format!("{h_b64}.{p_b64}");
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    hmac::verify(&key, signing_input.as_bytes(), &sig_bytes).map_err(|_| {
+        AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: InvalidSignatureError",
+        ))
+    })?;
+    let payload_bytes = URL_SAFE_NO_PAD.decode(p_b64).map_err(|_| {
+        AuthError::Unauthenticated(String::from("Easy Auth assertion failed: malformed payload"))
+    })?;
+    let claims: Value = serde_json::from_slice(&payload_bytes).map_err(|_| {
+        AuthError::Unauthenticated(String::from("Easy Auth assertion failed: invalid payload JSON"))
+    })?;
+    if claims.get("iss").and_then(Value::as_str) != Some(EASY_AUTH_ASSERTION_ISS) {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: InvalidIssuerError",
+        )));
+    }
+    if claims.get("aud").and_then(Value::as_str) != Some(EASY_AUTH_ASSERTION_AUD) {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: InvalidAudienceError",
+        )));
+    }
+    let iat = claims.get("iat").and_then(Value::as_i64).ok_or_else(|| {
+        AuthError::Unauthenticated(String::from("Easy Auth assertion failed: missing iat"))
+    })?;
+    let exp = claims.get("exp").and_then(Value::as_i64).ok_or_else(|| {
+        AuthError::Unauthenticated(String::from("Easy Auth assertion failed: missing exp"))
+    })?;
+    if exp <= iat || (exp - iat) > EASY_AUTH_ASSERTION_MAX_LIFETIME_SECS {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: invalid lifetime",
+        )));
+    }
+    if now_epoch > exp + JWT_LEEWAY_SECS || now_epoch + JWT_LEEWAY_SECS < iat {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Easy Auth assertion failed: ExpiredSignatureError",
+        )));
+    }
+    build_verified_identity_from_claims(&claims, group_ids)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1177,9 +1404,97 @@ mod tests {
             jwks_uri: String::from("https://login.microsoftonline.com/t-123/discovery/v2.0/keys"),
             group_ids: BTreeMap::new(),
             static_jwks_json: None,
+            easy_auth_assertion_key: None,
         };
         assert!(issuer_matches_entra("https://login.microsoftonline.com/t-123/v2.0", &cfg));
         assert!(issuer_matches_entra("https://sts.windows.net/t-123/", &cfg));
         assert!(!issuer_matches_entra("https://sts.windows.net/other-tenant/", &cfg));
+    }
+
+    #[tokio::test]
+    async fn easy_auth_assertion_jwt_roundtrip_enforces_signature_aad_and_fail_closed() {
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let principal_json = serde_json::json!({
+            "auth_typ": "aad",
+            "claims": [
+                {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": "oid-owner-1"},
+                {"typ": "roles", "val": "Owner"},
+                {"typ": "preferred_username", "val": "owner@contoso.com"}
+            ]
+        });
+        let principal_b64 = BASE64_STANDARD.encode(principal_json.to_string());
+        let jwt = mint_easy_auth_assertion_jwt(secret, &principal_b64, None, None, None)
+            .expect("mint should succeed for aad principal");
+        let auth_hdr = format!("Bearer {jwt}");
+
+        // 1. Fail-closed when easy_auth_assertion_key is not set on EntraJwtConfig
+        let mut env_no_key = BTreeMap::new();
+        env_no_key.insert(String::from("FDAI_ENTRA_TENANT_ID"), String::from("t-1"));
+        env_no_key.insert(String::from("FDAI_API_AUDIENCE"), String::from("api://app-1"));
+        let auth_no_key = OperatorAuthenticator::from_env_map(&env_no_key, None).unwrap();
+        assert!(auth_no_key.authenticate(Some(&auth_hdr)).await.is_err());
+
+        // 2. Succeeds when matching FDAI_EASY_AUTH_ASSERTION_KEY is configured
+        let mut env_with_key = env_no_key.clone();
+        env_with_key.insert(String::from("FDAI_EASY_AUTH_ASSERTION_KEY"), String::from(secret));
+        let auth_with_key = OperatorAuthenticator::from_env_map(&env_with_key, None).unwrap();
+        let id = auth_with_key
+            .require_any(Some(&auth_hdr), &APPROVAL_ROLES)
+            .await
+            .expect("verified owner assertion should pass APPROVAL_ROLES");
+        assert_eq!(id.principal.subject_id, "oid-owner-1");
+        assert!(id.principal.roles.contains(&OperatorRole::Owner));
+        assert_eq!(id.username.as_deref(), Some("owner@contoso.com"));
+
+        // 3. Rejects tampered signature or wrong key
+        let mut env_wrong_key = env_no_key;
+        env_wrong_key.insert(
+            String::from("FDAI_EASY_AUTH_ASSERTION_KEY"),
+            String::from("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        );
+        let auth_wrong = OperatorAuthenticator::from_env_map(&env_wrong_key, None).unwrap();
+        assert!(auth_wrong.authenticate(Some(&auth_hdr)).await.is_err());
+
+        // 4. Rejects non-AAD auth_typ / identityProvider
+        let non_aad = BASE64_STANDARD.encode(r#"{"auth_typ":"github","claims":[]}"#);
+        assert!(mint_easy_auth_assertion_jwt(secret, &non_aad, None, Some("oid-1"), None).is_none());
+
+        // 5. Supports Azure Container Apps identityProvider + userId + userDetails + userRoles schema
+        let aca_principal = serde_json::json!({
+            "identityProvider": "aad",
+            "userId": "oid-aca-2",
+            "userDetails": "aca-owner@contoso.com",
+            "userRoles": ["anonymous", "authenticated", "Owner"],
+            "claims": []
+        });
+        let aca_b64 = BASE64_STANDARD.encode(aca_principal.to_string());
+        let aca_jwt = mint_easy_auth_assertion_jwt(secret, &aca_b64, None, None, None)
+            .expect("ACA identityProvider schema should mint");
+        let aca_id = auth_with_key
+            .require_any(Some(&format!("Bearer {aca_jwt}")), &APPROVAL_ROLES)
+            .await
+            .expect("ACA minted assertion should pass APPROVAL_ROLES");
+        assert_eq!(aca_id.principal.subject_id, "oid-aca-2");
+        assert!(aca_id.principal.roles.contains(&OperatorRole::Owner));
+        assert_eq!(aca_id.username.as_deref(), Some("aca-owner@contoso.com"));
+
+        // 6. Supports Easy Auth v2 .NET ClaimsIdentity auth_typ="AuthenticationTypes.Federation" with x-ms-client-principal-idp="aad"
+        let fed_principal = serde_json::json!({
+            "auth_typ": "AuthenticationTypes.Federation",
+            "claims": [
+                {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": "oid-fed-3"},
+                {"typ": "http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "val": "Owner"},
+                {"typ": "preferred_username", "val": "fed-owner@contoso.com"}
+            ]
+        });
+        let fed_b64 = BASE64_STANDARD.encode(fed_principal.to_string());
+        let fed_jwt = mint_easy_auth_assertion_jwt(secret, &fed_b64, Some("aad"), None, None)
+            .expect("Federation auth_typ with aad idp header should mint");
+        let fed_id = auth_with_key
+            .require_any(Some(&format!("Bearer {fed_jwt}")), &APPROVAL_ROLES)
+            .await
+            .expect("Federation minted assertion should pass APPROVAL_ROLES");
+        assert_eq!(fed_id.principal.subject_id, "oid-fed-3");
+        assert!(fed_id.principal.roles.contains(&OperatorRole::Owner));
     }
 }

@@ -182,6 +182,25 @@ pub struct AppState {
     pub agent_icons_dir: PathBuf,
     pub stencil: Arc<stencil::StencilPolicy>,
     pub self_knowledge: fdai_domain_core::self_knowledge_distiller::LiveSelfKnowledgeStore,
+    pub trust_easy_auth: bool,
+    pub easy_auth_assertion_key: Option<String>,
+}
+
+fn trust_easy_auth_from_env() -> bool {
+    matches!(
+        std::env::var("FDAI_CONSOLE_V4_TRUST_EASY_AUTH")
+            .ok()
+            .as_deref()
+            .map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+fn easy_auth_assertion_key_from_env() -> Option<String> {
+    std::env::var("FDAI_EASY_AUTH_ASSERTION_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 32)
 }
 
 impl AppState {
@@ -214,6 +233,8 @@ impl AppState {
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
             self_knowledge,
+            trust_easy_auth: trust_easy_auth_from_env(),
+            easy_auth_assertion_key: easy_auth_assertion_key_from_env(),
         }
     }
 
@@ -246,12 +267,26 @@ impl AppState {
             agent_icons_dir,
             stencil: Arc::new(stencil::StencilPolicy::from_current_env_fail_closed()),
             self_knowledge,
+            trust_easy_auth: trust_easy_auth_from_env(),
+            easy_auth_assertion_key: easy_auth_assertion_key_from_env(),
         }
     }
 
     #[must_use]
     pub fn with_stencil(mut self, policy: stencil::StencilPolicy) -> Self {
         self.stencil = Arc::new(policy);
+        self
+    }
+
+    #[must_use]
+    pub fn with_trust_easy_auth(mut self, enabled: bool) -> Self {
+        self.trust_easy_auth = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn with_easy_auth_assertion_key(mut self, key: Option<String>) -> Self {
+        self.easy_auth_assertion_key = key.filter(|s| s.len() >= 32);
         self
     }
 }
@@ -456,9 +491,78 @@ fn stencil_blocked_response(
     }
 }
 
+/// Opt-in middleware for Azure Container Apps / App Service Built-in Authentication (Easy Auth).
+/// Only active when `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1` (default false = fail-closed).
+/// Promotes `x-ms-token-aad-access-token` (or `x-ms-token-aad-id-token` fallback) to
+/// `Authorization: Bearer <token>`, or mints a short-lived (60s) HMAC-SHA256 signed assertion
+/// from `x-ms-client-principal` when `FDAI_EASY_AUTH_ASSERTION_KEY` is configured (for
+/// environments where Azure Policy disables public blob token stores).
+async fn bridge_easy_auth_bearer(
+    State(state): State<AppState>,
+    mut req: Request<Body>,
+    next: Next,
+) -> Response {
+    if state.trust_easy_auth && !req.headers().contains_key(header::AUTHORIZATION) {
+        let candidate = ["x-ms-token-aad-access-token", "x-ms-token-aad-id-token"]
+            .into_iter()
+            .find_map(|hdr| {
+                req.headers()
+                    .get(hdr)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|t| {
+                        !t.is_empty() && !t.chars().any(|c| c.is_whitespace() || c.is_control())
+                    })
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                let secret = state.easy_auth_assertion_key.as_deref()?;
+                let principal_b64 = req
+                    .headers()
+                    .get("x-ms-client-principal")
+                    .and_then(|v| v.to_str().ok())?;
+                let fallback_idp = req
+                    .headers()
+                    .get("x-ms-client-principal-idp")
+                    .and_then(|v| v.to_str().ok());
+                let fallback_oid = req
+                    .headers()
+                    .get("x-ms-client-principal-id")
+                    .and_then(|v| v.to_str().ok());
+                let fallback_name = req
+                    .headers()
+                    .get("x-ms-client-principal-name")
+                    .and_then(|v| v.to_str().ok());
+                let minted = fdai_http_runtime::auth::mint_easy_auth_assertion_jwt(
+                    secret,
+                    principal_b64,
+                    fallback_idp,
+                    fallback_oid,
+                    fallback_name,
+                );
+                if minted.is_none() {
+                    eprintln!(
+                        "easy_auth_bridge: mint_easy_auth_assertion_jwt returned None (idp_hdr={:?}, has_oid_hdr={}, principal_len={})",
+                        fallback_idp,
+                        fallback_oid.is_some(),
+                        principal_b64.len()
+                    );
+                }
+                minted
+            });
+        if let Some(raw) = candidate {
+            if let Ok(val) = HeaderValue::from_str(&format!("Bearer {raw}")) {
+                req.headers_mut().insert(header::AUTHORIZATION, val);
+            }
+        }
+    }
+    next.run(req).await
+}
+
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer();
     let gate_state = state.clone();
+    let auth_state = state.clone();
 
     Router::new()
         .route("/healthz", get(healthz))
@@ -476,6 +580,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/overview-components.html", get(|| async { Redirect::temporary("/components") }))
         .merge(assets::router())
         .merge(domains::router())
+        .layer(middleware::from_fn_with_state(
+            auth_state,
+            bridge_easy_auth_bearer,
+        ))
         .layer(middleware::from_fn_with_state(
             gate_state,
             enforce_stencil_menu_gate,
@@ -521,13 +629,20 @@ async fn readyz(State(state): State<AppState>) -> Response {
         .into_response()
 }
 
-async fn api_meta(State(state): State<AppState>) -> Response {
+async fn api_meta(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
     Json(json!({
         "service": "fdai-console-v4",
         "engine": "pure-rust-axum",
         "python_free": true,
         "db_configured": state.db.is_configured(),
         "operator_url": state.operator_url,
+        "easy_auth_bridge_enabled": state.trust_easy_auth,
+        "easy_auth_assertion_key_configured": state.easy_auth_assertion_key.is_some(),
+        "request_has_authorization": headers.contains_key(header::AUTHORIZATION),
+        "request_has_client_principal": headers.contains_key("x-ms-client-principal"),
         "domains": state.stencil.filtered_domain_manifest(),
         "total_panels": domains::all_panel_ids().len(),
         "enabled_panels": state.stencil.enabled_panels.len(),
@@ -1102,6 +1217,114 @@ mod tests {
                 "missing early locale bootstrap on {path}"
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn easy_auth_bridge_promotes_aad_token_only_when_trusted_and_preserves_explicit_auth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let echo = Router::new().route(
+            "/echo-auth",
+            get(|headers: axum::http::HeaderMap| async move {
+                headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("NONE")
+                    .to_string()
+            }),
+        );
+
+        // 1. Default fail-closed (trust_easy_auth = false) ignores Easy Auth header
+        let disabled_state = test_state().with_trust_easy_auth(false);
+        let disabled_app = echo
+            .clone()
+            .layer(middleware::from_fn_with_state(
+                disabled_state.clone(),
+                bridge_easy_auth_bearer,
+            ))
+            .with_state(disabled_state);
+        let resp = disabled_app
+            .oneshot(
+                Request::builder()
+                    .uri("/echo-auth")
+                    .header("x-ms-token-aad-access-token", "eyJ.fake.jwt")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
+        assert_eq!(body, "NONE");
+
+        // 2. Trusted Easy Auth promotes x-ms-token-aad-access-token to Bearer
+        let enabled_state = test_state().with_trust_easy_auth(true);
+        let enabled_app = echo
+            .clone()
+            .layer(middleware::from_fn_with_state(
+                enabled_state.clone(),
+                bridge_easy_auth_bearer,
+            ))
+            .with_state(enabled_state);
+        let resp2 = enabled_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/echo-auth")
+                    .header("x-ms-token-aad-access-token", "eyJ.entra.jwt")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body2 = String::from_utf8(resp2.into_body().collect().await?.to_bytes().to_vec())?;
+        assert_eq!(body2, "Bearer eyJ.entra.jwt");
+
+        // 3. Explicit Authorization header always wins over Easy Auth header
+        let resp3 = enabled_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/echo-auth")
+                    .header(header::AUTHORIZATION, "Bearer explicit.tok")
+                    .header("x-ms-token-aad-access-token", "eyJ.entra.jwt")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body3 = String::from_utf8(resp3.into_body().collect().await?.to_bytes().to_vec())?;
+        assert_eq!(body3, "Bearer explicit.tok");
+
+        // 4. Falls back to x-ms-token-aad-id-token when access-token header is absent
+        let resp4 = enabled_app
+            .oneshot(
+                Request::builder()
+                    .uri("/echo-auth")
+                    .header("x-ms-token-aad-id-token", "eyJ.entra.idtok")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body4 = String::from_utf8(resp4.into_body().collect().await?.to_bytes().to_vec())?;
+        assert_eq!(body4, "Bearer eyJ.entra.idtok");
+
+        // 5. Mints signed HS256 assertion from x-ms-client-principal when assertion key is set
+        let key_state = test_state()
+            .with_trust_easy_auth(true)
+            .with_easy_auth_assertion_key(Some(String::from(
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )));
+        let key_app = echo
+            .layer(middleware::from_fn_with_state(
+                key_state.clone(),
+                bridge_easy_auth_bearer,
+            ))
+            .with_state(key_state);
+        let principal_b64 = "eyJhdXRoX3R5cCI6ImFhZCIsImNsYWltcyI6W3sidHlwIjoib2lkIiwidmFsIjoib2lkLTEifSx7InR5cCI6InJvbGVzIiwidmFsIjoiT3duZXIifV19";
+        let resp5 = key_app
+            .oneshot(
+                Request::builder()
+                    .uri("/echo-auth")
+                    .header("x-ms-client-principal", principal_b64)
+                    .body(Body::empty())?,
+            )
+            .await?;
+        let body5 = String::from_utf8(resp5.into_body().collect().await?.to_bytes().to_vec())?;
+        assert!(body5.starts_with("Bearer eyJ"), "expected signed HS256 JWT, got: {body5}");
+        assert_eq!(body5.split('.').count(), 3);
         Ok(())
     }
 }
