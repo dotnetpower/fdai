@@ -1819,10 +1819,13 @@
     const toggleBriefRail = (nextOpen) => {
       const wb = document.getElementById("delibWorkbench");
       const btn = document.getElementById("delibBriefToggleBtn");
-      delibState.briefOpen = typeof nextOpen === "boolean" ? nextOpen : !delibState.briefOpen;
+      const isNarrow = window.innerWidth <= 1180;
+      const currentlyOpen = wb
+        ? (isNarrow ? wb.classList.contains("is-brief-force-open") : !wb.classList.contains("is-brief-collapsed"))
+        : !!delibState.briefOpen;
+      delibState.briefOpen = typeof nextOpen === "boolean" ? nextOpen : !currentlyOpen;
       if (wb) {
-        const isNarrow = window.innerWidth <= 1180;
-        wb.classList.toggle("is-brief-collapsed", !delibState.briefOpen);
+        wb.classList.toggle("is-brief-collapsed", !isNarrow && !delibState.briefOpen);
         wb.classList.toggle("is-brief-force-open", isNarrow && delibState.briefOpen);
       }
       if (btn) btn.setAttribute("aria-expanded", String(delibState.briefOpen));
@@ -1869,6 +1872,12 @@
       if (bd && !bd.hidden) {
         e.preventDefault();
         closeDelibDrawer();
+        return;
+      }
+      const wb = document.getElementById("delibWorkbench");
+      if (wb && wb.classList.contains("is-brief-force-open")) {
+        e.preventDefault();
+        toggleBriefRail(false);
       }
     });
 

@@ -357,6 +357,17 @@
           }
         }
       });
+      document.getElementById("linInspCloseBtn")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const aside = ev.currentTarget.closest(".lin-inspector")
+          || document.querySelector('.panel-view[data-panel-id="ontology"] .lin-inspector, body > .lin-inspector.is-float-open');
+        if (!aside) return;
+        if (typeof window.fdaiCloseInlineInspector === "function") {
+          window.fdaiCloseInlineInspector(aside);
+        } else {
+          aside.classList.remove("is-float-open");
+        }
+      });
       document.getElementById("linToggleAncestors")?.addEventListener("click", (e) => {
         linGraphState.showAncestors = !linGraphState.showAncestors;
         e.currentTarget?.setAttribute("aria-pressed", linGraphState.showAncestors ? "true" : "false");

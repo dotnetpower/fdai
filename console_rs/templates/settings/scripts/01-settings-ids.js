@@ -1298,10 +1298,16 @@
         }
         const memModal = document.getElementById("slMemoryConfirmModal");
         if (memModal && !memModal.hidden) return;
-        const blockingSurface = document.querySelector(
-          "#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), #fdaiExplorer:not([hidden]), #settings-overlay:not([hidden]), #fdaiCmdPaletteBackdrop:not([hidden]), [role=\"dialog\"]:not([hidden])"
-        );
-        if (blockingSurface) return;
+        const hasVisibleBlockingSurface = Array.from(document.querySelectorAll(
+          "#fdaiDrawerBackdrop, #fdaiFloatDrawer, #fdaiExplorer, #settings-overlay, #fdaiCmdPaletteBackdrop, [role=\"dialog\"]"
+        )).some((el) => {
+          if (el.hidden || el.closest("[hidden]")) return false;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (hasVisibleBlockingSurface) return;
         const activeEl = document.activeElement;
         if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) {
           activeEl.blur();

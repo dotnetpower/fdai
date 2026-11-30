@@ -82,10 +82,15 @@
     .panel-view .insp-summary,
     .panel-view .wb-center-title,
     .panel-view .wb-item-sub,
-    .panel-view .ops-tile-title,
     .panel-view .ops-inc-brief-row dd {
       word-break: keep-all;
       overflow-wrap: break-word;
+    }
+    .panel-view .ops-tile-title {
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      min-width: 0;
+      max-width: 100%;
     }
     .panel-view .ops-mono,
     .panel-view .cell-mono,
@@ -96,20 +101,35 @@
     }
     .panel-view .card-head,
     .panel-view .ops-tile-head,
-    .panel-view .wb-center-head,
-    #fdaiDrawerPanel .drawer-head,
-    .ops-modal-head {
+    .panel-view .wb-center-head {
       flex-wrap: wrap;
       gap: 8px;
     }
     .panel-view .card-head > :first-child,
     .panel-view .ops-tile-head > :first-child,
-    .panel-view .wb-center-head > :first-child,
-    #fdaiDrawerPanel .adv-drawer-title-block,
-    .ops-modal-head > :first-child {
-      flex: 1 0 100%;
+    .panel-view .wb-center-head > :first-child {
+      flex: 1 1 240px;
       min-width: 0;
       overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .drawer-head {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    #fdaiDrawerPanel .adv-drawer-title-block,
+    #fdaiDrawerPanel .drawer-head > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #fdaiDrawerPanel .drawer-head > .icon-btn,
+    #fdaiDrawerPanel .drawer-head > button:last-child {
+      flex: 0 0 auto;
+      align-self: flex-start;
+      margin-left: auto;
     }
     .panel-view .cs-code-pre,
     .panel-view .cs-code-pre code,
@@ -436,6 +456,9 @@
     .ops-tile-wall[data-view="queue"] { grid-template-columns: minmax(0, 1fr); }
     .ops-tile {
       width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
       text-align: left;
       padding: 13px 14px;
       border: 1px solid var(--cs-hairline);
@@ -447,10 +470,11 @@
       gap: 8px;
       cursor: pointer;
     }
+    .ops-tile > * { min-width: 0; max-width: 100%; }
     .ops-tile:hover { border-color: var(--cs-text-soft); background: var(--cs-bg); }
     .ops-tile:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
-    .ops-tile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
-    .ops-tile-title { font-size: 13.5px; font-weight: 700; color: var(--cs-text); overflow-wrap: anywhere; }
+    .ops-tile-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .ops-tile-title { font-size: 13.5px; font-weight: 700; color: var(--cs-text); min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
     .ops-tile-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--cs-text-soft); }
     .ops-stage-dots { display: inline-flex; align-items: center; gap: 4px; }
     .ops-stage-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cs-hairline); display: inline-block; }
@@ -1154,25 +1178,51 @@
     .ops-modal-card {
       width: min(640px, 100%);
       max-height: min(88vh, 820px);
-      overflow-y: auto;
+      overflow: hidden;
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
       color: var(--cs-text);
       box-shadow: var(--cs-shadow-lg);
-      display: grid;
+      display: flex;
+      flex-direction: column;
+    }
+    .ops-modal-card > form {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
     }
     .ops-modal-head {
+      flex: 0 0 auto;
       padding: 15px 18px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       display: flex;
+      flex-wrap: nowrap;
       align-items: flex-start;
       justify-content: space-between;
       gap: 12px;
+      background: var(--cs-card);
+    }
+    .ops-modal-head > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    .ops-modal-head > .icon-btn,
+    .ops-modal-head > button:last-child {
+      flex: 0 0 auto;
+      align-self: flex-start;
+      margin-left: auto;
     }
     .ops-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       padding: 16px 18px;
       display: grid;
+      align-content: start;
       gap: 12px;
     }
     .ops-modal-grid {
@@ -1188,6 +1238,7 @@
       color: var(--cs-text);
     }
     .ops-modal-foot {
+      flex: 0 0 auto;
       padding: 13px 18px;
       border-top: 1px solid var(--cs-hairline-soft);
       display: flex;
@@ -1219,6 +1270,16 @@
       overflow: hidden;
       box-shadow: var(--cs-card-lift);
       min-height: 540px;
+    }
+    .ops-facet-3col > .facet-rail {
+      min-width: 0;
+      min-height: 0;
+      max-height: calc(100vh - 160px);
+      overflow-y: auto;
+    }
+    .ops-facet-3col > .facet-main {
+      min-width: 0;
+      min-height: 0;
     }
     .ops-code-block {
       margin: 0;
@@ -1662,7 +1723,7 @@
     .wb-3pane[data-ops-wb="incidents"] > .wb-col-list {
       min-width: 0;
       max-width: 100%;
-      min-height: 580px;
+      min-height: min(520px, calc(100vh - 160px));
       max-height: calc(100vh - 150px);
       overflow: hidden;
       display: flex;
@@ -1765,16 +1826,20 @@
       max-height: 280px;
       overflow: auto;
     }
-    .wb-3pane[data-ops-wb] > .wb-col-list,
+    .wb-3pane[data-ops-wb] > .wb-col-list {
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      z-index: 2;
+    }
     .wb-3pane[data-ops-wb] > .wb-col-center {
       min-width: 0;
       min-height: 0;
       overflow-x: hidden;
       overflow-y: auto;
       position: relative;
+      z-index: 1;
     }
-    .wb-3pane[data-ops-wb] > .wb-col-list { z-index: 2; }
-    .wb-3pane[data-ops-wb] > .wb-col-center { z-index: 1; }
     .wb-3pane[data-ops-wb] .wb-item {
       width: 100%;
       min-width: 0;

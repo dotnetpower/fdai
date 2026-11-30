@@ -947,7 +947,9 @@
     delegateTableRows("slConvTable", "data-conv-id", (tr, cid) => {
       const wasSelected = cid === activeConvId;
       selectConvRow(tr);
-      if (wasSelected || window.innerWidth < 1100) openConvDetailDrawer(cid, tr);
+      const floatPanel = document.getElementById("slConvDetail");
+      const usesFloatInspector = floatPanel && floatPanel.getAttribute("data-float-inspector") === "panel";
+      if (!usesFloatInspector && (wasSelected || window.innerWidth < 1100)) openConvDetailDrawer(cid, tr);
     });
     delegateTableRows("slAbTable", "data-ab-id", (tr, rid) => {
       const wasSelected = rid === activeAbRunId;
@@ -959,6 +961,10 @@
       openTwinDetailDrawer(activeTwinPrKey, ev.currentTarget);
     });
     document.getElementById("slConvOpenDrawerBtn")?.addEventListener("click", (ev) => {
+      const floatPanel = document.getElementById("slConvDetail");
+      if (floatPanel && floatPanel.classList.contains("is-float-open")) {
+        floatPanel.classList.remove("is-float-open");
+      }
       openConvDetailDrawer(activeConvId, ev.currentTarget);
     });
     document.getElementById("slAbOpenDrawerBtn")?.addEventListener("click", (ev) => {

@@ -299,17 +299,19 @@
     <div class="delib-drawer-backdrop" id="delibDrawerBackdrop" hidden>
       <aside class="delib-drawer-panel" id="delibDrawerPanel" role="dialog" aria-modal="true" aria-labelledby="delibDrawerTitle">
         <header class="delib-drawer-head">
-          <div>
-            <h3 id="delibDrawerTitle">토론 주기 · 토큰 예산 설정</h3>
-            <p class="card-desc" id="delibDrawerSub">오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.</p>
+          <div class="delib-drawer-top">
+            <div class="delib-drawer-title-wrap">
+              <h3 id="delibDrawerTitle">토론 주기 · 토큰 예산 설정</h3>
+              <p class="card-desc" id="delibDrawerSub">오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.</p>
+            </div>
+            <button type="button" class="icon-btn delib-drawer-close-btn" id="delibDrawerCloseBtn" aria-label="토론 설정 드로어 닫기">×</button>
           </div>
-          <div class="ag-filter-row">
+          <div class="delib-drawer-tabs">
             <div class="seg-group" role="tablist" aria-label="토론 설정 드로어 전환">
               <button type="button" role="tab" class="seg-btn is-active" id="delibDrawerTabPolicy" aria-selected="true">주기 · 예산</button>
               <button type="button" role="tab" class="seg-btn" id="delibDrawerTabRun" aria-selected="false">1회 실행</button>
               <button type="button" role="tab" class="seg-btn" id="delibDrawerTabPrompts" aria-selected="false">전체 프롬프트</button>
             </div>
-            <button type="button" class="icon-btn" id="delibDrawerCloseBtn" aria-label="토론 설정 드로어 닫기">×</button>
           </div>
         </header>
         <div class="delib-drawer-body">

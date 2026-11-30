@@ -1048,6 +1048,15 @@
         }
       }
 
+      document.getElementById("ovInspOpenDrawerBtn")?.addEventListener("click", () => {
+        const aside = document.getElementById("ovResInspector");
+        if (aside && aside.classList.contains("is-float-open") && typeof window.fdaiCloseFloatingDrawer === "function") {
+          window.requestAnimationFrame(() => {
+            window.fdaiCloseFloatingDrawer(true);
+          });
+        }
+      });
+
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
         const aside = document.getElementById("ovResInspector");

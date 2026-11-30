@@ -520,14 +520,22 @@
             ])
           ]),
           mk("div", { className: "wf-track" }, [
-            mk("div", {
-              className: "wf-bar",
-              style: { left: sp.left + "%", width: sp.width + "%", background: sp.color },
-              "data-ut-title": sp.name,
-              "data-ut-val": sp.offset + " · " + sp.status,
-              "data-ut-body": sp.body,
-              "data-ut-tone": spTone
-            })
+            (function () {
+              var rawLeft = Number(sp.left);
+              var clampedLeft = Number.isFinite(rawLeft) ? Math.max(0, Math.min(94, rawLeft)) : 0;
+              var rawWidth = Number(sp.width);
+              var clampedWidth = Number.isFinite(rawWidth)
+                ? Math.max(4, Math.min(rawWidth, Math.max(4, 100 - clampedLeft)))
+                : Math.min(18, Math.max(4, 100 - clampedLeft));
+              return mk("div", {
+                className: "wf-bar",
+                style: { left: clampedLeft + "%", width: clampedWidth + "%", background: sp.color },
+                "data-ut-title": sp.name,
+                "data-ut-val": sp.offset + " · " + sp.status,
+                "data-ut-body": sp.body,
+                "data-ut-tone": spTone
+              });
+            })()
           ]),
           mk("span", { className: "ev-wf-time" }, [
             mk("span", { className: "ev-wf-time-main", text: sp.offset }),

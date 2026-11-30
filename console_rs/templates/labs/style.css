@@ -50,13 +50,46 @@
     }
     body[data-domain="settings_labs"] .page-head-actions,
     body[data-domain="settings_labs"] .toolbar-inline,
-    body[data-domain="settings_labs"] .cs-float-inline-actions,
     body[data-domain="settings_labs"] .sl-insp-actions,
     body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-foot {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       min-width: 0;
+    }
+    body[data-domain="settings_labs"] .cs-float-inline-head {
+      align-items: flex-start;
+    }
+    body[data-domain="settings_labs"] .cs-float-inline-actions {
+      display: inline-flex;
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    body[data-domain="settings_labs"] .cs-float-inline-head .icon-btn,
+    body[data-domain="settings_labs"] #fdaiDrawerClose {
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      min-width: 32px;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .adv-drawer-head-top {
+      align-items: flex-start;
+    }
+    body[data-domain="settings_labs"] #fdaiDrawerPanel .drawer-body {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    body[data-domain="settings_labs"] [data-float-inspector="panel"].is-float-open {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    body[data-domain="settings_labs"] .cs-prompt-copy-body.is-expanded {
+      max-height: min(68vh, 680px);
+      overflow: auto;
     }
     body[data-domain="settings_labs"] .page-subtitle,
     body[data-domain="settings_labs"] .card-desc {
@@ -768,6 +801,7 @@
       word-break: break-word;
     }
     #fdaiMain .insp-card.cs-sticky-aside {
+      min-height: 0;
       scrollbar-gutter: stable;
       overscroll-behavior: contain;
       scroll-behavior: smooth;
@@ -1184,6 +1218,7 @@
       padding: 14px;
       flex: 1 1 auto;
       min-width: 0;
+      min-height: 0;
     }
     .ag-pg-controls-row,
     .ag-pg-meta-inputs {
@@ -1222,6 +1257,9 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
     }
+    .ag-pg-stepper .cs-step-sep {
+      font-size: 12px;
+    }
     .ag-pg-stepper .cs-step.is-blocked {
       border-color: var(--sig-sec, #b91c1c);
       color: var(--sig-sec, #b91c1c);
@@ -1234,6 +1272,7 @@
       padding: 10px 12px;
       display: grid;
       gap: 8px;
+      min-height: 0;
     }
     .ag-sse-timeline[hidden] { display: none; }
     .ag-sse-head {
@@ -1248,6 +1287,9 @@
       padding: 0;
       display: grid;
       gap: 0;
+      max-height: 180px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
     .ag-sse-item {
       display: flex;
@@ -1275,9 +1317,10 @@
       line-height: 1.6;
       white-space: pre-wrap;
       word-break: break-word;
-      max-height: 310px;
-      min-height: 200px;
+      max-height: min(42vh, 360px);
+      min-height: 180px;
       overflow: auto;
+      overscroll-behavior: contain;
       flex: 1 1 auto;
       color: var(--cs-text);
     }

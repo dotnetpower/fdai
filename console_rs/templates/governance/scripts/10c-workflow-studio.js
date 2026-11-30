@@ -377,6 +377,13 @@
       });
     }
 
+    function openWorkflowInspectorPanel(triggerEl) {
+      const aside = document.querySelector('.panel-view[data-panel-id="workflow-builder"] [data-float-inspector="panel"], .panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+      if (aside && typeof window.fdaiOpenInlineInspector === "function") {
+        window.fdaiOpenInlineInspector(aside, triggerEl || null);
+      }
+    }
+
     function renderWorkflowDagSvg(model) {
       const svg = document.getElementById("wfDynamicSvg");
       if (!svg || !model) return;
@@ -479,6 +486,7 @@
           ev?.stopPropagation?.();
           wfStudioState.selectedIdx = nd.idx;
           syncWorkflowStudioUi(true);
+          openWorkflowInspectorPanel(g);
         };
         g.addEventListener("click", onPick);
         g.addEventListener("keydown", (ev) => {
@@ -511,6 +519,7 @@
       trigBtn.addEventListener("click", () => {
         wfStudioState.selectedIdx = -1;
         syncWorkflowStudioUi(true);
+        openWorkflowInspectorPanel(trigBtn);
       });
       tree.appendChild(trigBtn);
 
@@ -530,6 +539,7 @@
         btn.addEventListener("click", () => {
           wfStudioState.selectedIdx = idx;
           syncWorkflowStudioUi(true);
+          openWorkflowInspectorPanel(btn);
         });
         tree.appendChild(btn);
       });
@@ -576,6 +586,7 @@
       wfStudioState.selectedIdx = wfStudioState.steps.length - 1;
       localWorkflowDraftActive = true;
       syncWorkflowStudioUi(true);
+      openWorkflowInspectorPanel(document.getElementById("wfOpenInspectorBtn"));
       focusWorkflowStepTarget(wfStudioState.selectedIdx);
     }
 
@@ -1068,6 +1079,7 @@
       panel.querySelectorAll("[data-wf-add-kind]").forEach((btn) => {
         btn.addEventListener("click", () => addWorkflowStep(btn.getAttribute("data-wf-add-kind") || "gate"));
       });
+      document.getElementById("wfOpenInspectorBtn")?.addEventListener("click", (ev) => openWorkflowInspectorPanel(ev.currentTarget));
       document.getElementById("wfSaveDraftBtn")?.addEventListener("click", () => saveWorkflowDraftToLedger());
       document.getElementById("wfDeleteDraftBtn")?.addEventListener("click", (ev) => deleteWorkflowDraftFromLedger(ev.currentTarget));
       document.getElementById("wfCopyYamlBtn")?.addEventListener("click", async () => {

@@ -437,6 +437,89 @@
     .lin-workbench > .lin-inspector:not(.is-float-open) {
       display: none !important;
     }
+    .lin-inspector.is-float-open {
+      display: flex !important;
+      flex-direction: column;
+      overflow: hidden !important;
+    }
+    .lin-inspector .lin-insp-head {
+      flex: 0 0 auto;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+      display: grid;
+      gap: 6px;
+    }
+    .lin-inspector .lin-insp-top {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+    .lin-inspector .lin-insp-title-col {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .lin-inspector .lin-insp-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--cs-text);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .lin-inspector .lin-insp-close-btn {
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      min-width: 32px;
+      min-height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius-sm);
+      background: var(--cs-bg);
+      color: var(--cs-text);
+      cursor: pointer;
+    }
+    .lin-inspector .lin-insp-close-btn:hover {
+      background: var(--cs-hover-tint);
+    }
+    .lin-inspector .lin-tab-bar {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 4px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-bg);
+      overflow-x: auto;
+    }
+    .lin-inspector .lin-insp-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 12px 16px;
+      overscroll-behavior: contain;
+    }
+    .lin-inspector .lin-insp-foot {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      background: var(--cs-card);
+    }
     .lin-webgl-host {
       position: relative;
       width: 100%;
@@ -1031,14 +1114,26 @@
       z-index: 2;
       margin: 14px 16px 24px !important;
     }
-    .panel-view[data-panel-id="rules"] .gov-rules-wb > *:not([data-float-inspector="panel"]),
-    .panel-view[data-panel-id="documents"] .gov-doc-3pane > *:not([data-float-inspector="panel"]),
+    .panel-view[data-panel-id="rules"] .gov-rules-wb > *:not([data-float-inspector="panel"]):not(.is-float-open),
+    .panel-view[data-panel-id="documents"] .gov-doc-3pane > *:not([data-float-inspector="panel"]):not(.is-float-open),
     .panel-view[data-panel-id="blast-radius"] .graph-tree,
-    .panel-view[data-panel-id="blast-radius"] .wb-col-inspector,
+    .panel-view[data-panel-id="blast-radius"] .wb-col-inspector:not([data-float-inspector="panel"]):not(.is-float-open),
     .panel-view[data-panel-id="blast-radius"] .graph-canvas-wrap {
       max-height: none !important;
       overflow: visible !important;
       padding-bottom: 12px;
+    }
+    @media (max-width: 1199px) {
+      .panel-view[data-panel-id="architecture"] .graph-tree,
+      .panel-view[data-panel-id="blast-radius"] .graph-tree,
+      .panel-view[data-panel-id="workflow-builder"] .graph-tree {
+        max-height: 280px !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+      }
+    }
+    .panel-view[data-panel-id="documents"] .gov-center-card .card-head > :last-child {
+      flex-shrink: 0;
     }
     .panel-view[data-panel-id="ontology"] .graph-grid,
     .panel-view[data-panel-id="architecture"] .graph-grid,
