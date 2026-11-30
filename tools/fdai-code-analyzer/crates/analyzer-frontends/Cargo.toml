@@ -1,0 +1,21 @@
+[package]
+name = "analyzer-frontends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "8-language Dual-Tier EDB extractors (Tier A Pure-Rust AST/SSA/CFG/Field-Points-To + Tier B SCIP/JVM .class/ECMA-335 IL/LLVM-IR semantic overlays)"
+
+[lints]
+workspace = true
+
+[dependencies]
+analyzer-edb = { path = "../analyzer-edb" }
+serde.workspace = true
+syn.workspace = true
+tree-sitter.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-c-sharp.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-cpp.workspace = true

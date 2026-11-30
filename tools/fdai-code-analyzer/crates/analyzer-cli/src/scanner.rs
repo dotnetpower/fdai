@@ -1,0 +1,157 @@
+//! Sandbox-safe recursive repository collector (symlink-rejecting, bounded file size & count).
+
+use std::fs;
+use std::path::Path;
+
+use analyzer_edb::{CoverageLimit, Language};
+use analyzer_frontends::SourceUnit;
+
+const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
+const MAX_DEPTH: usize = 20;
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    "_archive",
+    ".next",
+    ".mypy_cache",
+    ".pytest_cache",
+    "vendor",
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct CollectionResult {
+    pub units: Vec<SourceUnit>,
+    pub coverage_limits: Vec<CoverageLimit>,
+    pub skipped_files: usize,
+}
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    max_files: usize,
+    out: &mut CollectionResult,
+) {
+    if depth > MAX_DEPTH || out.units.len() >= max_files {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        out.coverage_limits.push(CoverageLimit::new(
+            "scanner.unreadable_dir",
+            format!("could not read directory: {}", dir.display()),
+        ));
+        return;
+    };
+
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        if out.units.len() >= max_files {
+            out.coverage_limits.push(CoverageLimit::new(
+                "scanner.max_files_reached",
+                format!("stopped collecting after max_files={max_files}"),
+            ));
+            return;
+        }
+        let path = entry.path();
+        // Reject symlinks to prevent directory traversal outside mounted source root.
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            out.skipped_files += 1;
+            continue;
+        }
+
+        if meta.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if IGNORED_DIRS.contains(&name) {
+                continue;
+            }
+            walk(root, &path, depth + 1, max_files, out);
+        } else if meta.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Some(language) = Language::from_path(&rel) else {
+                continue;
+            };
+            if meta.len() > MAX_FILE_BYTES {
+                out.skipped_files += 1;
+                out.coverage_limits.push(CoverageLimit::new(
+                    "scanner.file_too_large",
+                    format!("skipped {rel} ({} bytes > {MAX_FILE_BYTES})", meta.len()),
+                ));
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(&path) {
+                out.units.push(SourceUnit {
+                    path: rel,
+                    content,
+                    language,
+                });
+            } else {
+                out.skipped_files += 1;
+            }
+        }
+    }
+}
+
+/// Collects supported 8-ecosystem source units under `root` deterministically and safely.
+#[must_use]
+pub fn collect_repo_units(root: &Path, max_files: usize) -> CollectionResult {
+    let mut out = CollectionResult::default();
+    // Enforce non-symlink & size bounds on root path itself (including single-file inputs, `CA-RT-09`).
+    let Ok(root_meta) = fs::symlink_metadata(root) else {
+        out.coverage_limits.push(CoverageLimit::new(
+            "scanner.unreadable_root",
+            format!("cannot stat root: {}", root.display()),
+        ));
+        return out;
+    };
+    if root_meta.file_type().is_symlink() {
+        out.skipped_files += 1;
+        out.coverage_limits.push(CoverageLimit::new(
+            "scanner.symlink_rejected",
+            format!("rejected symlink target root: {}", root.display()),
+        ));
+        return out;
+    }
+    if root_meta.is_file() {
+        let rel = root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("input")
+            .to_owned();
+        if root_meta.len() > MAX_FILE_BYTES {
+            out.skipped_files += 1;
+            out.coverage_limits.push(CoverageLimit::new(
+                "scanner.file_too_large",
+                format!("skipped {rel} ({} bytes > {MAX_FILE_BYTES})", root_meta.len()),
+            ));
+            return out;
+        }
+        if let Some(language) = Language::from_path(&rel) {
+            if let Ok(content) = fs::read_to_string(root) {
+                out.units.push(SourceUnit {
+                    path: rel,
+                    content,
+                    language,
+                });
+            }
+        }
+        return out;
+    }
+    walk(root, root, 0, max_files, &mut out);
+    out
+}
